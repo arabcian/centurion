@@ -183,6 +183,10 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
         if (info_.loads.contains(QLatin1String("sse"))) load_->addItem(tr("SSE (highest boost)"), QStringLiteral("sse"));
         if (info_.loads.contains(QLatin1String("avx2"))) load_->addItem(QStringLiteral("AVX2"), QStringLiteral("avx2"));
         if (info_.loads.contains(QLatin1String("avx512"))) load_->addItem(QStringLiteral("AVX-512"), QStringLiteral("avx512"));
+        if (info_.loads.contains(QLatin1String("fftram"))) {
+            load_->addItem(tr("FFT in RAM"), QStringLiteral("fftram"));
+            load_->setItemData(load_->count() - 1, tr("An FFT larger than the L3 cache: the memory controller and RAM work together with the core."), Qt::ToolTipRole);
+        }
         run_->setEnabled(!info_.cores.isEmpty() && load_->count()>0);
         if (!run_->isEnabled()) {
             if (status_->text().contains(tr("Reading CPU test capabilities…"))) note(tr("centurion-cpustress could not read the CPU topology."),theme::WARN);
@@ -456,7 +460,9 @@ void CpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
                            .arg(run_state_.errors).arg(faults_);
         if (!run_state_.failed.isEmpty()) body += QLatin1Char(' ') + tr("Wrong results on: %1.").arg(cpuList(run_state_.failed));
         if (!faultCpus_.isEmpty()) body += QLatin1Char(' ') + tr("Kernel errors named: %1.").arg(cpuList(faultCpus_));
-        if (sysinfo::isAmd()) body += QLatin1Char(' ') + tr("Make the offset of those slots less negative (for example by 5) in Ryzen Curve and test again.");
+        if (load_name_ == QLatin1String("fftram"))
+            body += QLatin1Char(' ') + tr("This load also uses the RAM: run the memory test before you blame the core.");
+        else if (sysinfo::isAmd()) body += QLatin1Char(' ') + tr("Make the offset of those slots less negative (for example by 5) in Ryzen Curve and test again.");
         text = QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, body.toHtmlEscaped());
     } else {
         text = tr("Not finished: the test was stopped or ended early (exit code %1).").arg(exitCode).toHtmlEscaped();

@@ -2421,6 +2421,17 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
         counter("dirty_segments", tr("Dirty segments  %1"));
         counter("pending_discard", tr("Pending discard commands  %1"));
     }
+    if (r.available && o.contains("npu")) {
+        const auto npu = o.value("npu").toObject();
+        const auto value = [&](const char *key) { return npu.value(QLatin1String(key)).toVariant().toString(); };
+        const auto line = [&](const char *key, const QString &label) { if (npu.contains(QLatin1String(key))) liveTip += QLatin1Char('\n') + label; };
+        line("name", tr("NPU  %1").arg(value("name")));
+        line("firmware", tr("NPU firmware  %1").arg(value("firmware")));
+        line("columns", tr("NPU size  %1 columns × %2 rows").arg(value("columns"), value("rows")));
+        line("npu_mhz", tr("NPU clocks  %1 / %2 MHz").arg(value("npu_mhz"), value("h_mhz")));
+        line("watts", tr("NPU power  %1 W").arg(value("watts")));
+        line("tops", tr("NPU load  %1 of %2 TOPS, %3 of %4 tasks").arg(value("tops"), value("tops_max"), value("tasks"), value("tasks_max")));
+    }
     r.cur->setToolTip(liveTip);
 
     // Keep a user edit; otherwise follow the live value. A spin box mid-edit

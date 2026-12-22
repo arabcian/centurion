@@ -1,8 +1,12 @@
 # Knob envanteri (kalibrasyon ve autotune)
 
+## 22 Aralık 2026 güncellemesi
+
+Toplam 357 ayar tanımı var. Yeni satır: `npu.power_mode` (Optimize → Devices), `amdxdna` sürücüsünün beş güç modu. NPU'su olmayan işlemcide görünmez. Yerleşik profiller, kalibrasyon ve Autotune bu değeri seçmez.
+
 ## 21 Aralık 2026 güncellemesi
 
-Toplam 356 ayar tanımı var. Bu sürümde eklenen 33 satırı elle seçebilirsiniz. Yerleşik profiller, kalibrasyon ve Autotune bu yeni değerleri seçmez. Çekirdeğin sunmadığı dosyanın satırı görünmez.
+Toplam 356 ayar tanımı vardı. Bu sürümde eklenen 33 satırı elle seçebilirsiniz. Yerleşik profiller, kalibrasyon ve Autotune bu yeni değerleri seçmez. Çekirdeğin sunmadığı dosyanın satırı görünmez.
 
 | Sayfa | Anahtar | Kapsam ve sınırlar |
 |---|---|---|

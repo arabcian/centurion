@@ -169,6 +169,8 @@ pub enum Target {
     Mce,
     /// power_dpm_force_performance_level of every amdgpu (vendor 0x1002) device.
     AmdgpuDpm,
+    /// Firmware power mode of every AMD XDNA NPU, through the amdxdna driver's ioctl.
+    NpuMode,
     /// PCI latency-timer byte (config offset 0x0D) of every PCI function.
     PciLatency,
     /// Unbound workqueue cpumask; value = CCD role.
@@ -1373,6 +1375,9 @@ pub const TUNABLES: &[Tunable] = &[
     amd(t("gpu.amdgpu_dpm", "Devices", "iGPU DPM level (amdgpu)",
       "Forces the integrated Radeon GPU's power state. 'low' pins the iGPU to its lowest performance level, freeing shared SoC power/thermal budget for the CPU cores - worth trying specifically when gaming on the discrete GPU, since the iGPU is doing nothing but display output/compositing anyway. 'auto' (default) lets the driver manage it dynamically. 'high' forces maximum iGPU performance, only useful running GPU work on the iGPU itself (rare on a laptop with a discrete GPU) - not something a gaming preset should set.",
       Kind::Choice, Options::Fixed(&["auto", "low", "high"]), Target::AmdgpuDpm)),
+    amd(t("npu.power_mode", "Devices", "NPU power mode (amdxdna)",
+      "Asks the firmware of an AMD Ryzen AI NPU (amdxdna driver) for one of its power modes. 'default' lets the firmware pick the clock from the load. 'low' and 'medium' save power, 'high' and 'turbo' hold higher clocks for local AI work and cost power and heat, shared with the CPU cores. Games do not use the NPU. The driver offers no clock or voltage control. The row is hidden on CPUs without this NPU. Hover the live value for the NPU's firmware, size, clocks and power.",
+      Kind::Choice, Options::Fixed(crate::npu::MODES), Target::NpuMode)),
     intel(t("gpu.intel_max_mhz", "Devices", "iGPU max frequency (Intel, MHz)",
       "Ceiling of the Intel integrated GPU (i915 rps_max_freq_mhz / xe max_freq). Same idea as the amdgpu 'low' level on AMD: while the game renders on the NVIDIA dGPU the iGPU only composites the desktop, so capping it hands the shared package power budget to the CPU cores. The kernel refuses values outside RPn…RP0 and a max below the current min.",
       int(100, 4000), NO, Target::IntelGt { i915: "rps_max_freq_mhz", xe: "max_freq" })),
@@ -2649,6 +2654,8 @@ fn eee_get(f: &Path) -> Option<String> {
     None
 }
 
+fn npu_get(f: &Path) -> Option<String> { crate::npu::mode(f).ok().map(str::to_owned) }
+
 fn eee_set(f: &Path, data: &str) -> Result<(), String> {
     let dev = wifi_ifname(f).ok_or_else(|| format!("{}: not a network interface path", f.display()))?;
     let bin = ethtool().ok_or("ethtool not found (install sys-apps/ethtool)")?;
@@ -3360,6 +3367,7 @@ pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
         Target::WifiPowerSave => wifi_set(f, data),
         Target::EthWol => wol_set(f, data),
         Target::EthEee => eee_set(f, data),
+        Target::NpuMode => crate::npu::set_mode(f, data),
         Target::DiskApm(_) => apm_set(f, data),
         Target::SchedExt | Target::SchedExtMode if f == Path::new(crate::scx::STATE) => crate::scx::write(data),
         Target::SchedExt | Target::SchedExtMode => Err("invalid scheduler transaction target".into()),
@@ -3467,6 +3475,9 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
         Target::NetIf(a) => net_if_files(Path::new("/sys/class/net"), a),
         Target::BtrfsDiscard(a) => btrfs_discard_files(Path::new("/sys/fs/btrfs"), a),
         Target::SchedDomain(level, a) => sched_domain_files(Path::new("/sys/kernel/debug/sched/domains"), level, a),
+        // An NPU whose driver has no power modes is left out; one this user may not open stays (root can).
+        Target::NpuMode => crate::npu::devices().into_iter()
+            .filter(|d| !crate::npu::mode(d).is_err_and(|e| e.kind() != std::io::ErrorKind::PermissionDenied)).collect(),
         Target::EthEee => eth_ifaces().into_iter().filter(|p| eee_get(p).is_some()).collect(),
         Target::PciAspm => pci_aspm_files(),
         Target::PcieLinkCap(slot) => pcie_cap_files(slot),
@@ -3729,8 +3740,8 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
         Target::SchedExt => return crate::scx::current(),
         Target::SchedExtMode => return crate::scx::current_mode(),
         Target::DiskApm(_) => return fs.first().and_then(|f| apm_get(f)),
-        Target::WifiPowerSave | Target::EthWol | Target::EthEee => {
-            let get = |f: &PathBuf| match t.target { Target::EthWol => wol_get(f), Target::EthEee => eee_get(f), _ => wifi_get(f) };
+        Target::WifiPowerSave | Target::EthWol | Target::EthEee | Target::NpuMode => {
+            let get = |f: &PathBuf| match t.target { Target::EthWol => wol_get(f), Target::EthEee => eee_get(f), Target::NpuMode => npu_get(f), _ => wifi_get(f) };
             let mut vals = fs.iter().filter_map(get);
             let first = vals.next()?;
             return Some(if vals.all(|v| v == first) { first } else { "mixed".into() });
@@ -3956,6 +3967,7 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
         Target::WifiPowerSave => return wifi_get(f),
         Target::EthWol => return wol_get(f),
         Target::EthEee => return eee_get(f),
+        Target::NpuMode => return npu_get(f),
         Target::DiskApm(_) => return apm_get(f),
         Target::SchedExt | Target::SchedExtMode => return crate::scx::baseline(),
         // cur_state follows the link's live speed, so the "original" would be a cap at whatever speed
@@ -4242,9 +4254,9 @@ pub fn discovered() -> Vec<Value> {
     discover_in(Path::new("/proc/sys/kernel"), feats.as_deref()).into_iter().map(|(k, v)| json!({"name": k, "value": v})).collect()
 }
 
-/// Rows whose state costs a child process (iw, ethtool, hdparm) or PCI config-space reads.
+/// Rows whose state costs a child process (iw, ethtool, hdparm), PCI config-space reads or waking the NPU.
 fn slow_to_read(t: &Tunable) -> bool {
-    matches!(t.target, Target::WifiPowerSave | Target::EthWol | Target::EthEee | Target::DiskApm(_) | Target::PciLatency)
+    matches!(t.target, Target::WifiPowerSave | Target::EthWol | Target::EthEee | Target::DiskApm(_) | Target::PciLatency | Target::NpuMode)
 }
 
 /// Read-only hardware policy contradictions; no firmware or GPU wake-up writes.
@@ -4424,6 +4436,7 @@ pub fn describe_with(light: bool) -> Value {
                 row["available"] = json!(false);
             }
         }
+        if let (Target::NpuMode, Some(dev)) = (t.target, fs.first()) { row["npu"] = crate::npu::describe(dev); }
         if matches!(t.target, Target::NvmeQueue("max_sectors_kb", _)) {
             if let Some((step, ceiling)) = fs.first().and_then(|p| nvme_request_limits(p)) {
                 row["min"] = json!(step.max(4));

@@ -69,7 +69,7 @@ thousands, the one scenario the research named that the old layout did not cover
 | Integer multiplier | yes (BKT, N63) | yes | yes (ntt, 64×64→128) |
 | Idle ↔ load transitions | only with our scheduler | coarse (process suspend) | ten patterns + wake bursts every cycle |
 | Core-to-core switching, every pair | only with our scheduler | once per core turn (minutes) | 24 switches/s, every ordered pair |
-| Data beyond L3 (Huge FFT, VT3) | yes | yes | no (largest kernel 1 MiB) |
+| Data beyond L3 (Huge FFT, VT3) | yes | yes | no (largest kernel 1 MiB; since 2026-12-22 the CPU test has `fftram`) |
 | Result checked | per FFT size / per test | per test, by parsing logs | every chunk (45 µs - few ms), CPU named |
 
 Counting the seven stress dimensions above, the binaries cover 4 fully and 2 coarsely, our own design 6 of 7

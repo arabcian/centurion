@@ -32,7 +32,7 @@ QString modeName(Mode m);  // "percore" / "allcore": the tool's argument and the
 
 struct Info {
     QList<QList<int>> cores;  // logical CPUs of each physical core, the first one is what the per-core test loads
-    QStringList loads;        // of "sse", "avx2", "avx512": the ones this CPU can run
+    QStringList loads;        // of "sse", "avx2", "avx512", "fftram": the ones this CPU can run
 };
 Info parseInfo(const QByteArray &infoJson);
 

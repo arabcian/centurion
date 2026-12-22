@@ -258,7 +258,7 @@ mod tests {
 // AM5-family DDR5 UMC register map (Zen 4 / Zen 5), channel 0 at SMN 0x50000,
 // channel N at +N*0x100000. Every field below was checked against ZenTimings 1.39
 // on a Ryzen 9 9955HX3D (Fire Range, SMCN19WW) with hand-tuned BIOS timings.
-// tRFCsb is deliberately absent: its register is not in this block.
+// tRFCsb is deliberately absent here: safe_floor() trusts every value in this table. It is only shown (controller_modes).
 // Read through ryzen_smu's SMN interface; nothing is written to the UMC.
 
 const SMN: &str = "/sys/kernel/ryzen_smu_drv/smn";
@@ -277,7 +277,8 @@ const UMC_FIELDS: &[(&str, u32, u32, u32)] = &[
     ("tWrWrScl", 0x224, 24, 6), ("tWrWrSc", 0x224, 16, 4), ("tWrWrSd", 0x224, 8, 4), ("tWrWrDd", 0x224, 0, 4),
     ("tWrRd", 0x228, 0, 4), ("tRdWr", 0x228, 8, 6),
     ("tREFI", 0x230, 0, 16),
-    ("tMOD", 0x234, 0, 8), ("tMRD", 0x234, 8, 8), ("tMODPDA", 0x234, 16, 8), ("tMRDPDA", 0x234, 24, 8),
+    // Order from ZenSMU ops/memory/umc.rs. Our capture runs equal pairs (40/40, 32/32), so it cannot confirm which is which.
+    ("tMRD", 0x234, 0, 6), ("tMOD", 0x234, 8, 6), ("tMRDPDA", 0x234, 16, 6), ("tMODPDA", 0x234, 24, 6),
     ("tSTAG", 0x250, 16, 8),
     ("tPHYWRL", 0x258, 8, 8), ("tPHYRDL", 0x258, 16, 8), ("tPHYWRD", 0x258, 24, 8),
     ("tRFC1", 0x260, 0, 11), ("tRFC2", 0x260, 16, 11),
@@ -352,6 +353,37 @@ pub fn decode_umc(regs: &dyn Fn(u32) -> Result<u32, String>) -> Result<Value, St
     Ok(json!({"mclk_mhz": mclk, "speed_mts": mclk * 2, "timings": t}))
 }
 
+/// Controller modes and refresh details for display only (bit map: ZenSMU ops/memory/umc.rs, DDR5).
+/// Kept out of "timings": the BIOS editor's floors and layout check trust those, and these are not
+/// checked against ZenTimings on this machine. A register that cannot be read leaves its keys out.
+fn controller_modes(regs: &dyn Fn(u32) -> Result<u32, String>) -> Value {
+    let word = |off: u32| regs(off).ok().filter(|w| *w != 0 && *w != u32::MAX);
+    let mut m = serde_json::Map::new();
+    let mclk = word(0x200).map_or(0, |w| w & 0xFFFF);
+    let ns = |clk: u32| (clk as f64 * 1000.0 / mclk as f64 * 100.0).round() / 100.0;
+    if let Some(w) = word(0x200) {
+        m.insert("command_rate".into(), json!(if w & (1 << 17) != 0 { "2T" } else { "1T" }));
+        m.insert("gear_down".into(), json!(w & (1 << 18) != 0));
+    }
+    if let Some(w) = word(0x12C) {
+        let fgr = (w >> 16) & 7;
+        if fgr <= 2 { m.insert("refresh_mode".into(), json!(if fgr == 0 { "1x" } else { "2x (FGR)" })); }
+        m.insert("power_down".into(), json!(match (w & (1 << 28) != 0, w & (1 << 29) != 0) {
+            (false, _) => "off", (true, false) => "active", (true, true) => "precharge",
+        }));
+    }
+    if mclk > 0 {
+        if let Some(w) = word(0x230).filter(|w| w & 0xFFFF != 0) { m.insert("tREFI_ns".into(), json!(ns(w & 0xFFFF))); }
+        // The first populated chip select, as tRFC1/tRFC2 above.
+        let cs = (0..4).find(|cs| word(cs * 4).is_some_and(|w| w & 1 != 0));
+        if let Some(clk) = cs.and_then(|cs| word(0x2C0 + cs * 4)).map(|w| w & 0x7FF).filter(|c| *c != 0) {
+            m.insert("tRFCsb".into(), json!(clk));
+            m.insert("tRFCsb_ns".into(), json!(ns(clk)));
+        }
+    }
+    Value::Object(m)
+}
+
 pub fn read_umc() -> Result<Value, String> {
     match amd_family() {
         Some(f) if f >= 0x19 => {}
@@ -369,6 +401,7 @@ pub fn read_umc() -> Result<Value, String> {
     // Second channel: report whether it runs the same timings.
     let ch1 = decode_umc(&|off| smn_read(UMC0 + UMC_STRIDE + off)).ok();
     let mut v = ch0.clone();
+    v["modes"] = controller_modes(&|off| smn_read(UMC0 + off));
     v["channels_match"] = json!(ch1.as_ref().map(|c| c["timings"] == ch0["timings"]));
     Ok(v)
 }
@@ -383,7 +416,10 @@ pub fn read_everything() -> Value {
     }
     let ddr4 = v["modules"].as_array().is_some_and(|a| a.iter().any(|m| m["type"] == "DDR4"));
     match if ddr4 { Err("DDR4: DDR5 UMC decoder disabled".to_owned()) } else { read_umc() } {
-        Ok(u) => v["umc"] = u,
+        Ok(u) => {
+            v["umc"] = u;
+            if let Some(e) = crate::aod_inventory::memory_electrical() { v["electrical"] = e; }
+        }
         Err(e) => v["umc_error"] = json!(e),
     }
     let ok = spd_ok || v.get("umc").is_some();
@@ -448,6 +484,22 @@ mod umc_tests {
             assert_eq!(t[k], want, "{k}");
         }
         assert_eq!(t["tRFC1_ns"], 200.0);
+        // Same capture: GDM on, 1T. Registers it does not hold are left out, not reported as "off".
+        let m = controller_modes(&regs);
+        assert_eq!(m, json!({"command_rate": "1T", "gear_down": true, "tREFI_ns": 3890.0}));
+        assert!(t.get("tRFCsb").is_none());
+    }
+    #[test]
+    fn controller_modes_from_the_populated_chip_select() {
+        let regs = |off: u32| -> Result<u32, String> {
+            Ok(match off {
+                0x200 => 0x00020af0, 0x12C => 0x3001_0000, 0x004 => 1, 0x2C0 => 0x003C_0111, 0x2C4 => 0x003C_017B,
+                0x230 => u32::MAX, _ => 0,
+            })
+        };
+        assert_eq!(controller_modes(&regs), json!({"command_rate": "2T", "gear_down": false,
+            "refresh_mode": "2x (FGR)", "power_down": "precharge", "tRFCsb": 379, "tRFCsb_ns": 135.36}));
+        assert_eq!(controller_modes(&|_| Err("x".into())), json!({}));
     }
 }
 

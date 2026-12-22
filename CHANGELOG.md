@@ -10,6 +10,24 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
   an installed 2.0.0.
 
+### Ideas from ZenSMU
+Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardware yet. Memory timings stay read-only.
+- Memory dialog: command rate, gear-down mode, power-down, refresh mode, tRFCsb, tREFI and tRFCsb in ns, and the BIOS's
+  voltages, termination and drive strength (AOD). The order of tMRD and tMOD now
+  follows ZenSMU; our own readings (equal values) cannot confirm it.
+- Machine checks name the memory controller, Data Fabric or SMU when the record's IPID does. CO Search then stops instead
+  of blaming a core.
+- `cpu_uncap` reads the clock limit back. When amd-pstate stays stuck it goes through guided and back to active, and
+  restores boost, governor, EPP and the minimum clock; a limit set by the firmware is reported, not fought.
+- Health → power limits: *What Can Change These Limits* lists the firmware's clock limit, amd_pmf, nvidia-powerd and
+  running power tools.
+- The drift detector also watches the SMU limits of the active scene's CPU profile. It only warns.
+- CO Search: *Own test* runs your own stress command (never as root) at the end of every verification round; the
+  repeated confirmation shows how long it has been error-free. A search interrupted in that mode can be resumed again:
+  its journal was refused as inconsistent, and the crashed offset was not kept.
+- CPU test: *FFT in RAM*, larger than the L3 cache (`centurion-cpustress --load fftram`).
+- Optimizations → Devices: NPU power mode, with firmware, clocks, power and load on hover. Only where `amdxdna` runs.
+
 ### Calibration
 - Sequential calibration batches keep two fifths of their runs for the knobs and values measured least, at the same total
   number of runs. Strong effects are missed less often (AT-A3); the independent acceptance simulation still fails on one

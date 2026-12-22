@@ -12390,6 +12390,18 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <source>short scan</source>
             <translation>kısa tarama</translation>
         </message>
+        <message>
+            <source>An FFT larger than the L3 cache: the memory controller and RAM work together with the core.</source>
+            <translation>L3 önbelleğinden büyük bir FFT: çekirdekle birlikte bellek denetleyicisi ve RAM de çalışır.</translation>
+        </message>
+        <message>
+            <source>FFT in RAM</source>
+            <translation>RAM&apos;de FFT</translation>
+        </message>
+        <message>
+            <source>This load also uses the RAM: run the memory test before you blame the core.</source>
+            <translation>Bu yük RAM&apos;i de kullanır: çekirdeği suçlamadan önce bellek testini çalıştırın.</translation>
+        </message>
     </context>
     <context>
         <name>GpuStressBox</name>
@@ -16724,6 +16736,30 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
             <source>Command CCD%1/S%2 -&gt; offset %3 (%4)</source>
             <translation>Komut CCD%1/S%2 -&gt; ofset %3 (%4)</translation>
         </message>
+        <message>
+            <source>NPU  %1</source>
+            <translation>NPU  %1</translation>
+        </message>
+        <message>
+            <source>NPU clocks  %1 / %2 MHz</source>
+            <translation>NPU saatleri  %1 / %2 MHz</translation>
+        </message>
+        <message>
+            <source>NPU firmware  %1</source>
+            <translation>NPU donanım yazılımı  %1</translation>
+        </message>
+        <message>
+            <source>NPU load  %1 of %2 TOPS, %3 of %4 tasks</source>
+            <translation>NPU yükü  %1 / %2 TOPS, %3 / %4 görev</translation>
+        </message>
+        <message>
+            <source>NPU power  %1 W</source>
+            <translation>NPU gücü  %1 W</translation>
+        </message>
+        <message>
+            <source>NPU size  %1 columns × %2 rows</source>
+            <translation>NPU boyutu  %1 sütun × %2 satır</translation>
+        </message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -18319,6 +18355,10 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
             <source>How often (ms) the kernel polls removable disks that cannot report a media change by themselves (USB card readers, optical drives) to see whether a card or disc was inserted; systemd sets 2000 at boot. Every poll wakes the reader, which keeps it (and its USB port) out of autosuspend: 0 stops the polling and saves that idle power. With 0, a card put into such a reader may not show up until something opens the device or it is replugged. Applies at once to every disk that uses the default interval.</source>
             <translation>Çekirdeğin, ortam değişikliğini kendisi bildiremeyen çıkarılabilir diskleri (USB kart okuyucular, optik sürücüler) bir kart ya da disk takılıp takılmadığını görmek için ne sıklıkta (ms) yokladığı; systemd açılışta 2000 yapar. Her yoklama okuyucuyu uyandırır ve onu (ve USB bağlantı noktasını) otomatik askıya almanın dışında tutar: 0 yoklamayı durdurur ve bu boşta güç tüketimini kurtarır. 0 iken böyle bir okuyucuya takılan kart, aygıtı bir şey açana ya da okuyucu yeniden takılana kadar görünmeyebilir. Varsayılan aralığı kullanan her diske hemen uygulanır.</translation>
         </message>
+        <message>
+            <source>Asks the firmware of an AMD Ryzen AI NPU (amdxdna driver) for one of its power modes. &apos;default&apos; lets the firmware pick the clock from the load. &apos;low&apos; and &apos;medium&apos; save power, &apos;high&apos; and &apos;turbo&apos; hold higher clocks for local AI work and cost power and heat, shared with the CPU cores. Games do not use the NPU. The driver offers no clock or voltage control. The row is hidden on CPUs without this NPU. Hover the live value for the NPU&apos;s firmware, size, clocks and power.</source>
+            <translation>AMD Ryzen AI NPU&apos;sunun (amdxdna sürücüsü) donanım yazılımından güç modlarından birini ister. &apos;default&apos; saati yüke göre donanım yazılımına bırakır. &apos;low&apos; ve &apos;medium&apos; güç tasarrufu sağlar; &apos;high&apos; ve &apos;turbo&apos; yerel yapay zekâ işleri için daha yüksek saatleri korur, işlemci çekirdekleriyle paylaşılan güç ve ısı bütçesinden harcar. Oyunlar NPU&apos;yu kullanmaz. Sürücü saat veya voltaj denetimi sunmaz. Bu NPU&apos;su olmayan işlemcilerde satır gizlidir. NPU&apos;nun donanım yazılımı, boyutu, saatleri ve gücü için canlı değerin üzerinde bekleyin.</translation>
+        </message>
     </context>
     <context>
         <name>OptimizationLabels</name>
@@ -19745,6 +19785,10 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message>
             <source>Removable-disk polling interval (ms)</source>
             <translation>Çıkarılabilir disk yoklama aralığı (ms)</translation>
+        </message>
+        <message>
+            <source>NPU power mode (amdxdna)</source>
+            <translation>NPU güç modu (amdxdna)</translation>
         </message>
     </context>
     <context>
@@ -22148,6 +22192,38 @@ system-profile/ altında saklanır ve hiçbir zaman otomatik olarak geri yüklen
             <source>Back up first. Then run %1 on the unmounted volume (from a live USB for the root file system).</source>
             <translation>Önce yedekleyin. Sonra bağlı olmayan birimde %1 çalıştırın (kök dosya sistemi için canlı USB'den).</translation>
         </message>
+        <message>
+            <source>Fabric (FCLK) or memory controller (UCLK) clock or voltage</source>
+            <translation>Fabric (FCLK) veya bellek denetleyicisi (UCLK) saati ya da voltajı</translation>
+        </message>
+        <message>
+            <source>RAM timings, speed or XMP/EXPO profile at the edge of stability</source>
+            <translation>RAM zamanlamaları, hızı veya XMP/EXPO profili kararlılık sınırında</translation>
+        </message>
+        <message>
+            <source>Rarely, a failing memory module</source>
+            <translation>Nadiren, arızalanan bir bellek modülü</translation>
+        </message>
+        <message>
+            <source>Run the memory at stock settings and run a memory test.</source>
+            <translation>Belleği stok ayarlarda çalıştırın ve bellek testi yapın.</translation>
+        </message>
+        <message>
+            <source>This is not a core error. The CPU named in the record is the one that read it, usually CPU 0.</source>
+            <translation>Bu bir çekirdek hatası değildir. Kayıtta adı geçen işlemci yalnızca kaydı okuyandır, genellikle CPU 0.</translation>
+        </message>
+        <message>
+            <source>Unit: Data Fabric (Infinity Fabric)</source>
+            <translation>Birim: Data Fabric (Infinity Fabric)</translation>
+        </message>
+        <message>
+            <source>Unit: SMU (power management)</source>
+            <translation>Birim: SMU (güç yönetimi)</translation>
+        </message>
+        <message>
+            <source>Unit: memory controller (UMC)</source>
+            <translation>Birim: bellek denetleyicisi (UMC)</translation>
+        </message>
     </context>
     <context>
         <name>FirewallTab</name>
@@ -24434,7 +24510,61 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
             <source>Restart with continuous verification enabled to record stock throughput.</source>
             <translation>Varsayılan (stok) verimi kaydetmek için sürekli doğrulama etkinken yeniden başlatın.</translation>
         </message>
-        </context>
+            <message>
+            <source> min</source>
+            <translation> dk</translation>
+        </message>
+        <message>
+            <source>&apos;%1&apos; was not found or cannot be run. Correct or clear your own test.</source>
+            <translation>&apos;%1&apos; bulunamadı veya çalıştırılamıyor. Kendi testinizi düzeltin veya boş bırakın.</translation>
+        </message>
+        <message>
+            <source>Hardware error in the %1, not in a CPU core: the curve cannot be judged. Test the memory at stock timings first.</source>
+            <translation>Donanım hatası bir işlemci çekirdeğinde değil, şurada: %1. Eğri bu sonuçla değerlendirilemez. Önce belleği stok zamanlamalarla test edin.</translation>
+        </message>
+        <message>
+            <source>Optional: your own stress command, for example mprime -t</source>
+            <translation>İsteğe bağlı: kendi stres komutunuz, örneğin mprime -t</translation>
+        </message>
+        <message>
+            <source>Own test</source>
+            <translation>Kendi testiniz</translation>
+        </message>
+        <message>
+            <source>Own test:</source>
+            <translation>Kendi testiniz:</translation>
+        </message>
+        <message>
+            <source>Runs as you, never as root, at the end of every verification round with the whole curve applied. It passes when it
+is still running after this time (Centurion then ends it) or exits with code 0. Another exit code, a crash
+or a Prime95 error message is a failure: every undervolted core backs off by 1. No shell is used; for shell
+syntax or a working folder write sh -c &quot;cd ~/folder &amp;&amp; ./program&quot;.</source>
+            <translation>Her doğrulama turunun sonunda, eğrinin tamamı uygulanmışken, root olarak değil sizin kullanıcınızla çalışır. Bu sürenin
+sonunda hâlâ çalışıyorsa (Centurion o zaman durdurur) veya 0 koduyla çıkarsa geçer. Başka bir çıkış kodu, çökme
+veya Prime95 hata iletisi başarısızlıktır: undervolt uygulanan her çekirdek 1 adım geri çekilir. Kabuk kullanılmaz;
+kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&amp; ./program&quot; yazın.</translation>
+        </message>
+        <message>
+            <source>Trial %1: your own test, %2 min</source>
+            <translation>Deneme %1: kendi testiniz, %2 dk</translation>
+        </message>
+        <message>
+            <source>Your own test ended after %1 s with code %2 without testing: check the command.</source>
+            <translation>Kendi testiniz %1 sn sonra %2 koduyla, test yapmadan bitti: komutu denetleyin.</translation>
+        </message>
+        <message>
+            <source>Your own test never runs as root: clear it, or start Centurion as your user.</source>
+            <translation>Kendi testiniz root olarak çalıştırılmaz: komutu silin veya Centurion’u kendi kullanıcınızla başlatın.</translation>
+        </message>
+        <message>
+            <source>Your own test reported a wrong result.</source>
+            <translation>Kendi testiniz yanlış sonuç bildirdi.</translation>
+        </message>
+        <message>
+            <source>error-free for %1 h %2 min</source>
+            <translation>%1 sa %2 dk hatasız</translation>
+        </message>
+    </context>
     <context>
         <name>coevidence</name>
         <message>
@@ -24464,6 +24594,18 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         <message>
             <source>Machine check(s) on %1 (at %2) in its own core units: that core is blamed.</source>
             <translation>%1 (%2 değerinde) kendi çekirdek birimlerinde machine check: bu çekirdek suçlandı.</translation>
+        </message>
+        <message>
+            <source>Data Fabric (Infinity Fabric)</source>
+            <translation>Data Fabric (Infinity Fabric)</translation>
+        </message>
+        <message>
+            <source>SMU (power management)</source>
+            <translation>SMU (güç yönetimi)</translation>
+        </message>
+        <message>
+            <source>memory controller (UMC)</source>
+            <translation>bellek denetleyicisi (UMC)</translation>
         </message>
     </context>
     <context>
@@ -29308,6 +29450,78 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         <message><source>Last: %1</source><translation>Son ölçüm: %1</translation></message>
         <message><source>Source: Linux sysfs. Link speed and width use PCIe link attributes. AER uses software counters and has a separate timestamp. Root port totals cover messages received by the port. Previous link readings are labeled and require the same boot and device identity.</source><translation>Kaynak Linux sysfs. Bağlantı hızı ve genişliği PCIe özniteliklerinden okunur. AER yazılım sayaçlarından okunur ve ayrı bir ölçüm saati vardır. Kök port toplamları portun aldığı mesajları kapsar. Önceki bağlantı örnekleri etiketlenir ve aynı açılış ile aygıt kimliğini gerektirir.</translation></message>
         <message><source>Access denied</source><translation>Erişim reddedildi</translation></message>
+        <message>
+            <source>AMD Platform Management Framework (amd_pmf)</source>
+            <translation>AMD Platform Management Framework (amd_pmf)</translation>
+        </message>
+        <message>
+            <source>Actor</source>
+            <translation>Kim</translation>
+        </message>
+        <message>
+            <source>Check the charger and temperatures first. The boot parameter processor.ignore_ppc=1 makes the kernel ignore it.</source>
+            <translation>Önce şarj aletini ve sıcaklıkları denetleyin. processor.ignore_ppc=1 önyükleme parametresi çekirdeğin bu sınırı yok saymasını sağlar.</translation>
+        </message>
+        <message>
+            <source>Firmware clock limit (_PPC, bios_limit)</source>
+            <translation>Donanım yazılımı saat sınırı (_PPC, bios_limit)</translation>
+        </message>
+        <message>
+            <source>Moves power between CPU and GPU.</source>
+            <translation>Gücü CPU ile GPU arasında kaydırır.</translation>
+        </message>
+        <message>
+            <source>On supported laptops it sets STAPM, fast and slow limits by itself, by profile and load.</source>
+            <translation>Desteklenen dizüstülerde STAPM, fast ve slow sınırlarını profile ve yüke göre kendisi ayarlar.</translation>
+        </message>
+        <message>
+            <source>Power tools</source>
+            <translation>Güç araçları</translation>
+        </message>
+        <message>
+            <source>Present means it can change a limit, not that it did. The embedded controller and the firmware&apos;s own ACPI code change power limits too, on fan, temperature and charger events; the kernel does not report when they do.</source>
+            <translation>Burada görünmesi bir sınırı değiştirebileceğini gösterir, değiştirdiğini göstermez. Gömülü denetleyici ve donanım yazılımının ACPI kodu da fan, sıcaklık ve şarj olaylarında güç sınırlarını değiştirir; çekirdek bunu bildirmez.</translation>
+        </message>
+        <message>
+            <source>The firmware limits the CPU clock to %1 MHz</source>
+            <translation>Donanım yazılımı işlemci saatini %1 MHz ile sınırlıyor</translation>
+        </message>
+        <message>
+            <source>The kernel ignores it (processor.ignore_ppc=1).</source>
+            <translation>Çekirdek bunu yok sayıyor (processor.ignore_ppc=1).</translation>
+        </message>
+        <message>
+            <source>The kernel keeps every CPU clock at or below it.</source>
+            <translation>Çekirdek tüm işlemci saatlerini bu değerde veya altında tutar.</translation>
+        </message>
+        <message>
+            <source>The limit comes from the BIOS (ACPI _PPC, shown as bios_limit), often on battery, with a weak charger or when hot. Raising scaling_max_freq does not pass it.</source>
+            <translation>Sınır BIOS&apos;tan gelir (ACPI _PPC, bios_limit olarak görünür); çoğunlukla pilde, zayıf şarj aletiyle veya sıcakken konur. scaling_max_freq değerini yükseltmek bunu aşmaz.</translation>
+        </message>
+        <message>
+            <source>They write clock caps, EPP, profiles or power limits on their own events.</source>
+            <translation>Kendi olaylarında saat sınırı, EPP, profil veya güç sınırı yazarlar.</translation>
+        </message>
+        <message>
+            <source>What Can Change These Limits</source>
+            <translation>Bu Sınırları Neler Değiştirebilir</translation>
+        </message>
+        <message>
+            <source>What it does</source>
+            <translation>Ne yapar</translation>
+        </message>
+        <message>
+            <source>loaded</source>
+            <translation>yüklü</translation>
+        </message>
+        <message>
+            <source>none running</source>
+            <translation>çalışan yok</translation>
+        </message>
+        <message>
+            <source>not loaded</source>
+            <translation>yüklü değil</translation>
+        </message>
     </context>
     <context>
         <name>diagnostictools</name>
@@ -38182,6 +38396,42 @@ Etkin CPU eğrisi: </translation>
         <message>
             <source>UCLK/MCLK %1 · FCLK/MCLK %2 · FCLK/UCLK %3 · PM %4</source>
             <translation>UCLK/MCLK %1 · FCLK/MCLK %2 · FCLK/UCLK %3 · PM %4</translation>
+        </message>
+        <message>
+            <source>BIOS voltages, termination and drive strength (AOD, raw firmware values; voltages in mV): %1</source>
+            <translation>BIOS voltajları, sonlandırma ve sürücü gücü (AOD, ham donanım yazılımı değerleri; voltajlar mV): %1</translation>
+        </message>
+        <message>
+            <source>Command rate</source>
+            <translation>Komut hızı</translation>
+        </message>
+        <message>
+            <source>Gear-down mode (GDM)</source>
+            <translation>Gear-down modu (GDM)</translation>
+        </message>
+        <message>
+            <source>Off</source>
+            <translation>Kapalı</translation>
+        </message>
+        <message>
+            <source>On</source>
+            <translation>Açık</translation>
+        </message>
+        <message>
+            <source>On (active)</source>
+            <translation>Açık (active)</translation>
+        </message>
+        <message>
+            <source>On (precharge)</source>
+            <translation>Açık (precharge)</translation>
+        </message>
+        <message>
+            <source>Power-down</source>
+            <translation>Güç tasarrufu (power-down)</translation>
+        </message>
+        <message>
+            <source>Refresh mode</source>
+            <translation>Yenileme modu</translation>
         </message>
     </context>
     <context>

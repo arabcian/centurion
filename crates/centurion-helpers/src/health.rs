@@ -248,6 +248,31 @@ fn mce_status_corrected(msg: &str) -> bool {
     u64::from_str_radix(hex.trim_start_matches("0x"), 16).is_ok_and(|s| s >> 63 & 1 == 1 && s >> 61 & 1 == 0)
 }
 
+/// The shared unit an IPID names: the hardware ID (bits 43:32) of the MCA bank that logged the error, as in
+/// the kernel's smca_hwid_mcatypes. Core and L3 banks (0x0B0) and IDs not listed here give None: the bank
+/// number keeps deciding there. The CPU printed next to such an error is only the one that read the bank.
+fn ipid_source(msg: &str) -> Option<&'static str> {
+    if !msg.contains("[Hardware Error]") { return None; }
+    let tail = msg.split_once("IPID")?.1.trim_start_matches([':', ' ']);
+    let tail = tail.strip_prefix("0x").unwrap_or(tail);
+    let hex: String = tail.chars().take_while(char::is_ascii_hexdigit).collect();
+    match (u64::from_str_radix(&hex, 16).ok()? >> 32) & 0xFFF {
+        0x096 => Some("umc"),
+        0x02E => Some("fabric"),
+        0x001 => Some("smu"),
+        _ => None,
+    }
+}
+
+/// Adds "source" to the machine check each IPID line belongs to: the last one printed just before it.
+fn attach_sources(events: &mut [Value], sources: &[(u64, &'static str)]) {
+    for &(seq, source) in sources {
+        if let Some(e) = events.iter_mut().rev().find(|e| e["seq"].as_u64().is_some_and(|s| s < seq)) {
+            if e["kind"] == "mce" && e["bank"].is_u64() && e["seq"].as_u64().is_some_and(|s| seq - s <= 4) { e["source"] = json!(source); }
+        }
+    }
+}
+
 /// What one pass over /dev/kmsg covered. `more`: the page filled up before the end of the buffer, so
 /// the cursor stops at the last record handed back and the caller asks again at once. `lost`: records
 /// the kernel overwrote before they were read (gaps in the sequence numbers after the cursor).
@@ -309,14 +334,21 @@ fn read_kmsg<R: Read>(f: &mut R, since: u64, cap: usize, mut keep: impl FnMut(&K
 /// Reads /dev/kmsg records with seq > since, classified events only, one page of at most MAX_EVENTS.
 /// Err("EPERM") when the caller may not read the kernel log (kernel.dmesg_restrict).
 fn kmsg_events(since: u64) -> Result<(Vec<Value>, u64, Coverage), String> {
-    let mut f = open_kmsg()?;
-    read_kmsg(&mut f, since, MAX_EVENTS, |r| {
+    events_from(&mut open_kmsg()?, since)
+}
+
+fn events_from<R: Read>(f: &mut R, since: u64) -> Result<(Vec<Value>, u64, Coverage), String> {
+    let mut sources = Vec::new();
+    let mut page = read_kmsg(f, since, MAX_EVENTS, |r| {
         let msg = r.body.lines().next().unwrap_or("");
+        if let Some(source) = ipid_source(msg) { sources.push((r.seq, source)); }
         let mut e = classify(msg)?;
         e["seq"] = json!(r.seq);
         e["ts_us"] = json!(r.ts);
         Some(e)
-    })
+    })?;
+    attach_sources(&mut page.0, &sources);
+    Ok(page)
 }
 
 /// Whether the Kernel log keeps a record: every record of level warning or worse (level <= 4), and
@@ -593,6 +625,27 @@ mod tests {
         is("Bluetooth: hci0: command tx timeout", "bluetooth", "warn");
         assert!(classify("Bluetooth: hci0: Device setup in 421 ms").is_none());
         assert!(classify("iwlwifi 0000:02:00.0: associated with 00:11:22:33:44:55").is_none());
+    }
+    #[test]
+    fn ipid_names_the_shared_unit_of_its_own_record() {
+        assert_eq!(ipid_source("[Hardware Error]: IPID: 0x0000009600150f00, Syndrome: 0x0"), Some("umc"));
+        assert_eq!(ipid_source("mce: [Hardware Error]: TSC 0 ADDR 1 SYND 4d000000 IPID 2e00000000"), Some("fabric"));
+        assert_eq!(ipid_source("[Hardware Error]: IPID: 0x0000000103b30400"), Some("smu"));
+        assert_eq!(ipid_source("mce: [Hardware Error]: TSC 0 ADDR 1ffffffe0 SYND 4d000000 IPID 1000b000000000"), None);  // core
+        assert_eq!(ipid_source("usb: IPID 0x0000009600150f00"), None);
+        // Two decoded errors: the memory controller's IPID goes to the second one only.
+        let mut f = FakeKmsg((1u64..).zip([
+            "[Hardware Error]: CPU:0 (1a:44:0) MC1_STATUS[-|CE|MiscV]: 0x9c2040000000011b",
+            "[Hardware Error]: Error Addr: 0x1",
+            "[Hardware Error]: IPID: 0x000100b000000000, Syndrome: 0x0",
+            "[Hardware Error]: CPU:0 (1a:44:0) MC17_STATUS[-|CE|MiscV]: 0x9c2040000000011b",
+            "[Hardware Error]: Error Addr: 0x1",
+            "[Hardware Error]: IPID: 0x0000009600150f00, Syndrome: 0x0",
+        ]).map(|(seq, m)| Ok(format!("4,{seq},1,-;{m}\n"))).collect());
+        let (events, ..) = events_from(&mut f, 0).unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(events[0].get("source").is_none());
+        assert_eq!(events[1]["source"], "umc");
     }
     #[test]
     fn mce_metadata_is_evidence_not_guesswork() {

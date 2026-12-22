@@ -150,7 +150,7 @@ set(CENTURION_GUI_SOURCES
     src/gpustressbox.cpp src/gpustressbox.h
     src/cpustress.cpp    src/cpustress.h
     src/cpustressbox.cpp src/cpustressbox.h
-    src/driftwatch.cpp   src/driftwatch.h
+    src/driftwatch.cpp   src/driftwatch.h src/smudrift.h
     src/smartwatch.cpp   src/smartwatch.h src/smarthistory.cpp src/smarttrend.h
     src/lidwatch.cpp     src/lidwatch.h
     src/acpievents.cpp   src/acpievents.h
@@ -689,6 +689,9 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME gpucurve-minimal-nvml COMMAND centurion-gpucurve-test --minimal)
     set_tests_properties(gpucurve-minimal-nvml PROPERTIES TIMEOUT 30 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml-minimal")
+    add_executable(centurion-smudrift-test tests/smudrift_test.cpp src/smudrift.h)
+    target_link_libraries(centurion-smudrift-test PRIVATE Qt6::Core)
+    add_test(NAME smudrift COMMAND centurion-smudrift-test)
     add_executable(centurion-ryzenadvanced-test tests/ryzenadvanced_test.cpp src/ryzenadvanced.cpp src/ryzenadvanced.h)
     target_link_libraries(centurion-ryzenadvanced-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-ryzenadvanced-test PRIVATE QT_NO_KEYWORDS)

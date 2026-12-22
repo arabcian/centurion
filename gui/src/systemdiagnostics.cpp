@@ -695,12 +695,14 @@ Report powerLimits(const QString &root) {
     }
     // cpufreq: a scaling cap below the hardware maximum.
     const qint64 hwMax = rd(root, QStringLiteral("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")).toLongLong();
-    qint64 capMin = 0;
+    qint64 capMin = 0, biosMin = 0;
     int capped = 0, cpus = 0, readableCpus = 0;
     for (const QString &c : ls(root, QStringLiteral("/sys/devices/system/cpu/cpufreq"), {QStringLiteral("policy*")})) {
         const qint64 m = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/") + c + QStringLiteral("/scaling_max_freq")).toLongLong();
         const qint64 hm = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/") + c + QStringLiteral("/cpuinfo_max_freq")).toLongLong();
         ++cpus;
+        const qint64 fw = rd(root, QStringLiteral("/sys/devices/system/cpu/cpufreq/") + c + QStringLiteral("/bios_limit")).toLongLong();
+        if (fw > 0) biosMin = biosMin ? std::min(biosMin, fw) : fw;
         if (m > 0 && hm > 0) ++readableCpus;
         if (m > 0 && hm > 0 && m < hm * 98 / 100) { ++capped; capMin = capMin ? std::min(capMin, m) : m; }
     }
@@ -746,8 +748,16 @@ Report powerLimits(const QString &root) {
     if (onBattery) r.add(Level::Info, tr("Running on battery"), tr("Firmware applies its battery power limits (often less than half the AC limits); measurements taken now do not hold on AC."));
     // NVIDIA Dynamic Boost moves power between CPU and GPU.
     bool powerd = false;
-    for (const QString &pid : ls(root, QStringLiteral("/proc"), {QStringLiteral("[0-9]*")}))
-        if (rd(root, QStringLiteral("/proc/") + pid + QStringLiteral("/comm"), 64) == QStringLiteral("nvidia-powerd")) { powerd = true; break; }
+    // comm is cut to 15 characters. The daemons of DriftWatch::culprits() that set clocks or power limits.
+    static const QStringList TOOLS{QStringLiteral("power-profiles-"), QStringLiteral("tuned"), QStringLiteral("auto-cpufreq"),
+        QStringLiteral("thermald"), QStringLiteral("system76-power"), QStringLiteral("laptop_mode"), QStringLiteral("gamemoded"),
+        QStringLiteral("asusd")};
+    QStringList tools;
+    for (const QString &pid : ls(root, QStringLiteral("/proc"), {QStringLiteral("[0-9]*")})) {
+        const QString comm = rd(root, QStringLiteral("/proc/") + pid + QStringLiteral("/comm"), 64);
+        if (comm == QStringLiteral("nvidia-powerd")) powerd = true;
+        for (const QString &tool : TOOLS) if (comm.startsWith(tool) && !tools.contains(comm)) tools << comm;
+    }
     t.add({tr("NVIDIA Dynamic Boost"), QStringLiteral("nvidia-powerd"), powerd ? tr("running") : tr("not running"), QString()});
     if (powerd) r.add(Level::Info, tr("NVIDIA Dynamic Boost is active"),
                       tr("nvidia-powerd shifts the shared power budget between CPU and GPU: CPU limits measured under a GPU load are lower than at a CPU-only load."));
@@ -766,6 +776,28 @@ Report powerLimits(const QString &root) {
         hierarchy.parents << sourceRows.value(source); hierarchy.add(row, t.levels.at(i));
     }
     r.tables << hierarchy;
+    // Who can move these limits while Centurion is not writing them.
+    Table who; who.title = tr("What Can Change These Limits");
+    who.headers = {tr("Actor"), tr("State"), tr("What it does")};
+    who.note = tr("Present means it can change a limit, not that it did. The embedded controller and the firmware's own ACPI code "
+                  "change power limits too, on fan, temperature and charger events; the kernel does not report when they do.");
+    const bool fwCap = hwMax > 0 && biosMin > 0 && biosMin < hwMax * 98 / 100;
+    const QString ignorePpc = rd(root, QStringLiteral("/sys/module/processor/parameters/ignore_ppc"));
+    who.add({tr("Firmware clock limit (_PPC, bios_limit)"), biosMin > 0 ? QStringLiteral("%1 MHz").arg(biosMin / 1000) : tr("not reported"),
+             ignorePpc == QStringLiteral("1") ? tr("The kernel ignores it (processor.ignore_ppc=1).")
+                                              : tr("The kernel keeps every CPU clock at or below it.")}, fwCap ? Level::Review : Level::Info);
+    const bool pmf = QFileInfo::exists(root + QStringLiteral("/sys/module/amd_pmf"));
+    who.add({tr("AMD Platform Management Framework (amd_pmf)"), pmf ? tr("loaded") : tr("not loaded"),
+             tr("On supported laptops it sets STAPM, fast and slow limits by itself, by profile and load.")}, Level::Info);
+    who.add({QStringLiteral("nvidia-powerd"), powerd ? tr("running") : tr("not running"), tr("Moves power between CPU and GPU.")});
+    who.add({tr("Power tools"), tools.isEmpty() ? tr("none running") : tools.join(QStringLiteral(", ")),
+             tr("They write clock caps, EPP, profiles or power limits on their own events.")}, Level::Info);
+    r.tables << who;
+    if (fwCap && ignorePpc != QStringLiteral("1"))
+        r.add(Level::Review, tr("The firmware limits the CPU clock to %1 MHz").arg(biosMin / 1000),
+              tr("The limit comes from the BIOS (ACPI _PPC, shown as bios_limit), often on battery, with a weak charger or when hot. "
+                 "Raising scaling_max_freq does not pass it."),
+              tr("Check the charger and temperatures first. The boot parameter processor.ignore_ppc=1 makes the kernel ignore it."));
     if (cpus == 0 || readableCpus != cpus || (boost != QStringLiteral("0") && boost != QStringLiteral("1"))) r.add(Level::Unknown, tr("CPU cap or boost state is incomplete"));
     else if (!r.count(Level::Review) && !r.count(Level::Attention)) r.add(Level::Ok, tr("No unexpected cap on CPU clocks or boost"));
     return r;

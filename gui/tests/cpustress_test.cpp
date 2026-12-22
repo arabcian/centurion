@@ -38,6 +38,8 @@ int main(int argc, char **argv) {
     // info: cores with their siblings, only the loads this CPU runs.
     const Info info = parseInfo(R"j({"cores":[{"cpus":[0,16],"l3":0},{"cpus":[1,17],"l3":0},{"cpus":[],"l3":1}],"loads":{"sse":true,"avx2":true,"avx512":false}})j");
     CHECK(info.cores.size() == 2 && info.cores[1] == (QList<int>{1, 17}) && info.loads == (QStringList{"sse", "avx2"}));
+    CHECK(parseInfo(R"j({"cores":[],"loads":{"sse":true,"fftram":true}})j").loads == (QStringList{"sse", "fftram"}));
+    CHECK(plan(Mode::AllCore, "fftram", 600, false).args == (QStringList{"allcore", "--load", "fftram", "--seconds", "600"}));
     CHECK(parseInfo("garbage").cores.isEmpty());
 
     // Output lines: a pass of the per-core test.

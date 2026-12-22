@@ -36,14 +36,14 @@ Info parseInfo(const QByteArray &infoJson) {
         if (!cpus.isEmpty()) info.cores.append(cpus);
     }
     const QJsonObject loads = o.value(QStringLiteral("loads")).toObject();
-    for (const char *l : {"sse", "avx2", "avx512"})
+    for (const char *l : {"sse", "avx2", "avx512", "fftram"})
         if (loads.value(QLatin1String(l)).toBool()) info.loads.append(QLatin1String(l));
     return info;
 }
 
 Plan plan(Mode m, const QString &load, int seconds, bool transitions, int cycles) {
     Plan p;
-    if (!QStringList{QStringLiteral("sse"), QStringLiteral("avx2"), QStringLiteral("avx512")}.contains(load)) { p.error = QStringLiteral("load"); return p; }
+    if (!QStringList{QStringLiteral("sse"), QStringLiteral("avx2"), QStringLiteral("avx512"), QStringLiteral("fftram")}.contains(load)) { p.error = QStringLiteral("load"); return p; }
     if (seconds < 1 || (m == Mode::PerCore && (cycles < 1 || cycles > MAX_CYCLES))) { p.error = QStringLiteral("seconds"); return p; }
     p.args = {modeName(m), QStringLiteral("--load"), load, QStringLiteral("--seconds"), QString::number(seconds)};
     if (m == Mode::PerCore && cycles > 1) p.args << QStringLiteral("--cycles") << QString::number(cycles);

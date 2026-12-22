@@ -457,6 +457,21 @@ int main(int argc, char **argv) {
         CHECK(d.next()->allCore == -5);  // default start: the previous fixed behaviour
     }
 
+    // The user's own stress command: split like a command line, never judged on a run that did not test anything.
+    {
+        const auto t = ownTest("sh -c \"cd ~/mprime && ./mprime -t\"", 10);
+        CHECK(t && t->own && t->seconds == 600 && t->args == (QStringList{"sh", "-c", "cd ~/mprime && ./mprime -t"}));
+        CHECK(!ownTest("  ", 10));
+        CHECK(judgeOwn(true, 600000, 0, true, false, false) == OwnResult::Pass);      // ended by Centurion's signal
+        CHECK(judgeOwn(true, 600000, 0, true, true, false) == OwnResult::Fail);       // a wrong result was printed
+        CHECK(judgeOwn(false, 300000, 1, false, false, false) == OwnResult::Fail);
+        CHECK(judgeOwn(false, 300000, 0, false, false, false) == OwnResult::Pass);
+        CHECK(judgeOwn(false, 2000, 0, true, false, false) == OwnResult::Fail);       // died by a signal
+        CHECK(judgeOwn(false, 2000, 127, false, false, false) == OwnResult::Invalid); // wrong command
+        CHECK(judgeOwn(false, 60000, 0, false, false, true) == OwnResult::Invalid);   // only a launcher
+        CHECK(ownErrorIn("[Worker #3] FATAL ERROR: Rounding was 0.5, expected less than 0.4") && !ownErrorIn("Self-test 8K passed!"));
+    }
+
     // The 30-minute verification: whole curve applied; light and heavy parts alternate, power limit twice, hop.
     for (int n : {1, 2, 3, 4, 6, 8, 16, 17, 18, 25}) {  // 2n cores
         Search s(Mode::PerCore, Level::Fast, -30, cpu(n));

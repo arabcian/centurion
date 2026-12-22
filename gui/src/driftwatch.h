@@ -4,10 +4,12 @@
 //
 // After an apply settles (scene finished, preset changed) it takes a reference snapshot of exactly the
 // settings Centurion put in place — the Optimizations knobs it changed (tune-helper's state) and the
-// firmware limits of the active scene — as they read back then. Later checks compare against that
+// firmware limits of the active scene, and the SMU limits of its CPU profile — as they read back then. Later checks compare against that
 // snapshot in the same representation, so a value that merely reads back differently from how it was
 // written never counts. Checks: 30 s after a power-source change, every 10 min, and when asked.
-// Unprivileged throughout (tune-helper describe as the user, sysfs reads).
+// Unprivileged (tune-helper describe as the user, sysfs reads), except the SMU limits: the read-only
+// health-reader, asked only while the active scene's CPU profile sets some. Nothing is written back
+// unless the user presses Re-apply.
 #include <QHash>
 #include <QObject>
 #include <QStringList>
@@ -32,6 +34,7 @@ Q_SIGNALS:
 private:
     void run(bool snapshot);
     void onDescribe(const QJsonObject &d, bool snapshot);
+    void compare(const QHash<QString, QString> &now, const QString &sig, bool snapshot);
 
     MainWindow *win_;
     QTimer *periodic_, *soon_;

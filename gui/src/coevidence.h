@@ -35,6 +35,10 @@ struct Record {
 /// One classified kernel-log line (health-reader text, or a pstore line): a machine check naming a CPU, a
 /// lockup naming a CPU, or nullopt.
 std::optional<Record> fromKernelText(const QString &text, const QString &source);
+/// The same for a health-reader event: its "source" (health.rs, from the record's IPID) names the shared unit.
+std::optional<Record> fromEvent(const QJsonObject &event, const QString &source);
+/// "umc" / "fabric" / "smu" for people; empty for anything else.
+QString sharedUnitName(const QString &source);
 /// A threshold counter that moved: .../machinecheckN/<unit>/<block>/error_count.
 std::optional<Record> fromCounterPath(const QString &path);
 

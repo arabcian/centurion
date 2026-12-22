@@ -1,5 +1,6 @@
 #include "costrategy.h"
 
+#include <QProcess>
 #include <QJsonArray>
 #include <QMap>
 #include <algorithm>
@@ -191,6 +192,25 @@ Trial Search::confirmTrial() const {
     t.tests << Test{cpustress(true, firsts, s.confirmPerCore, trials_), s.confirmPerCore * int(firsts.size()) * FULL_SECONDS}
             << Test{cpustress(false, {}, s.confirmAllCore, trials_ + 1), s.confirmAllCore * FULL_SECONDS};
     return t;
+}
+
+std::optional<Test> ownTest(const QString &command, int minutes) {
+    const QStringList args = QProcess::splitCommand(command);
+    if (args.isEmpty() || minutes < 1) return std::nullopt;
+    return Test{args, minutes * 60, true};
+}
+
+OwnResult judgeOwn(bool timeUp, qint64 ranMs, int exitCode, bool crashed, bool errorPrinted, bool leftRunning) {
+    if (errorPrinted) return OwnResult::Fail;
+    if (timeUp) return OwnResult::Pass;
+    if (crashed) return OwnResult::Fail;
+    // A wrong argument or a launcher that only starts something else must not cost the cores their offsets.
+    if (ranMs < 10000 || leftRunning) return OwnResult::Invalid;
+    return exitCode == 0 ? OwnResult::Pass : OwnResult::Fail;
+}
+
+bool ownErrorIn(const QByteArray &output) {
+    return output.contains("FATAL ERROR") || output.contains("Hardware failure detected");
 }
 
 Trial Search::verifyTrial() const {

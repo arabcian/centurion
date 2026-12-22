@@ -196,6 +196,28 @@ fn fft_chunk<const F: bool>(seed: u64, s: &mut Scratch, flip: u32) -> u64 {
     fft_square::<F>(seed, s, flip, log, iters)
 }
 
+/// One square of 2^log points with the widest vectors, for `--load fftram` (see main.rs): the 40 bytes a point
+/// takes (values, digits, twiddles) stream through the memory controller once they no longer fit in L3.
+pub fn ram_chunk(log: u32, seed: u64, s: &mut Scratch) -> u64 { ram_chunk_with(log, seed, s, NO_FLIP) }
+pub const RAM_POINT_BYTES: u64 = 40;
+
+fn ram_chunk_with(log: u32, seed: u64, s: &mut Scratch, flip: u32) -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2,fma")]
+    unsafe fn avx2(log: u32, seed: u64, s: &mut Scratch, flip: u32) -> u64 { fft_square::<true>(seed, s, flip, log, 1) }
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx512f,avx2,fma")]
+    unsafe fn avx512(log: u32, seed: u64, s: &mut Scratch, flip: u32) -> u64 { fft_square::<true>(seed, s, flip, log, 1) }
+    match wide() {
+        // SAFETY: wide() has just detected these features.
+        #[cfg(target_arch = "x86_64")]
+        Some(Wide::Avx512) => unsafe { avx512(log, seed, s, flip) },
+        #[cfg(target_arch = "x86_64")]
+        Some(Wide::Avx2) => unsafe { avx2(log, seed, s, flip) },
+        _ => fft_square::<false>(seed, s, flip, log, 1),
+    }
+}
+
 /// A single 2K SSE FFT square for brief wakes, checked against its own per-seed references.
 pub fn wake_chunk(seed: u64, s: &mut Scratch) -> u64 {
     fft_square::<false>(seed, s, NO_FLIP, 11, 1)
@@ -391,6 +413,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn ram_chunk_repeats_and_catches_a_flipped_bit() {
+        let mut s = Scratch::new();
+        let good = ram_chunk(17, 3, &mut s);
+        assert_eq!(good, ram_chunk(17, 3, &mut Scratch::new()));
+        assert_ne!(good, ram_chunk(17, 4, &mut s));
+        assert_ne!(good, ram_chunk_with(17, 3, &mut s, 0));
     }
 
     #[test]

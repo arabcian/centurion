@@ -96,6 +96,7 @@ void MemoryDialog::load() {
         const QJsonObject umc = r.json.value("umc").toObject();
         const QJsonObject run = umc.value("timings").toObject();
         const bool haveRun = !run.isEmpty();
+        const QJsonObject modes = umc.value("modes").toObject();
 
         // One row per timing. spd: how to show it from a module (empty = no SPD value);
         // live: key in the UMC timings (empty = not read from the controller).
@@ -138,13 +139,15 @@ void MemoryDialog::load() {
             {"tRCD (wr)", none, "tRCDWR"}, {"tRP", timing("tRP"), "tRP", true},
             {"tRAS", timing("tRAS"), "tRAS", true}, {"tRC", timing("tRC"), "tRC", true},
             {"tWR", timing("tWR"), "tWR", true},
-            {"tRFC1", ns("tRFC1_ns"), "tRFC1"}, {"tRFC2", ns("tRFC2_ns"), "tRFC2"}, {"tRFCsb", ns("tRFCsb_ns"), {}},
+            {"tRFC1", ns("tRFC1_ns"), "tRFC1"}, {"tRFC2", ns("tRFC2_ns"), "tRFC2"}, {"tRFCsb", ns("tRFCsb_ns"), "__rfcsb"},
             {"tCWL", none, "tCWL"}, {"tRRD_S", timing("tRRDS"), "tRRDS"}, {"tRRD_L", timing("tRRDL"), "tRRDL"}, {"tFAW", timing("tFAW"), "tFAW"},
             {"tRTP", none, "tRTP"}, {"tWTR_S", timing("tWTRS"), "tWTRS"}, {"tWTR_L", timing("tWTRL"), "tWTRL"},
             {"tRdWr", none, "tRdWr"}, {"tWrRd", none, "tWrRd"},
             {"tRdRd SCL/SC/SD/DD", none, "__rdrd"}, {"tWrWr SCL/SC/SD/DD", none, "__wrwr"},
-            {"tREFI", none, "tREFI"}, {"tMOD / tMRD", none, "__mod"}, {"tMODPDA / tMRDPDA", none, "__pda"},
+            {"tREFI", none, "__refi"}, {"tMOD / tMRD", none, "__mod"}, {"tMODPDA / tMRDPDA", none, "__pda"},
             {"tSTAG", none, "tSTAG"}, {"tPHY WRD/RDL/WRL", none, "__phy"},
+            {tr("Command rate"), none, "__rate"}, {tr("Gear-down mode (GDM)"), none, "__gdm"},
+            {tr("Power-down"), none, "__pd"}, {tr("Refresh mode"), none, "__refresh"},
             {"Profiles (CL / RCD / RP)", [](const QJsonObject &m) {
                 QStringList list;
                 for (const auto &v : m.value("profiles").toArray()) {
@@ -179,6 +182,17 @@ void MemoryDialog::load() {
             if (key == "__speed") return QStringLiteral("%1 MT/s").arg(umc.value("speed_mts").toInt());
             if (key == "__rdrd") return iv("tRdRdScl") + " / " + iv("tRdRdSc") + " / " + iv("tRdRdSd") + " / " + iv("tRdRdDd");
             if (key == "__wrwr") return iv("tWrWrScl") + " / " + iv("tWrWrSc") + " / " + iv("tWrWrSd") + " / " + iv("tWrWrDd");
+            if (key == "__rfcsb") return !modes.contains("tRFCsb") ? QString()
+                : QStringLiteral("%1  (%2 ns)").arg(modes.value("tRFCsb").toInt()).arg(modes.value("tRFCsb_ns").toDouble(), 0, 'f', 0);
+            if (key == "__refi") return !modes.contains("tREFI_ns") ? iv("tREFI")
+                : QStringLiteral("%1  (%2 ns)").arg(iv("tREFI")).arg(modes.value("tREFI_ns").toDouble(), 0, 'f', 0);
+            if (key == "__rate") return modes.value("command_rate").toString();
+            if (key == "__gdm") return !modes.contains("gear_down") ? QString() : modes.value("gear_down").toBool() ? tr("On") : tr("Off");
+            if (key == "__pd") {
+                const QString pd = modes.value("power_down").toString();
+                return pd == "off" ? tr("Off") : pd == "active" ? tr("On (active)") : pd == "precharge" ? tr("On (precharge)") : QString();
+            }
+            if (key == "__refresh") return modes.value("refresh_mode").toString();
             if (key == "__mod") return iv("tMOD") + " / " + iv("tMRD");
             if (key == "__pda") return iv("tMODPDA") + " / " + iv("tMRDPDA");
             if (key == "__phy") return iv("tPHYWRD") + " / " + iv("tPHYRDL") + " / " + iv("tPHYWRL");
@@ -238,8 +252,11 @@ void MemoryDialog::load() {
             ? QStringLiteral("<span style='color:%1'>%2 module(s) read%3. Orange = tighter than the module's JEDEC profile.</span>")
                   .arg(theme::OK).arg(mods.size()).arg(haveRun ? QStringLiteral(", live timings from the memory controller") : QString())
             : QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::WARN, notes.join("<br>").toHtmlEscaped().replace("&lt;br&gt;", "<br>")));
+        QStringList electrical;
+        for (const auto &x : r.json.value("electrical").toArray())
+            electrical << QStringLiteral("%1 %2").arg(x.toObject().value("name").toString()).arg(x.toObject().value("value").toInt());
         const auto clocks=r.json.value("memory_clocks").toObject();
-        userhelper::run({{"op", "mem_snapshot"}}, this, [this, revision, run, umc, clocks](const QJsonObject &reply) {
+        userhelper::run({{"op", "mem_snapshot"}}, this, [this, revision, run, umc, clocks, electrical](const QJsonObject &reply) {
             if (property("memoryReadRevision").toULongLong() != revision) return;
             const auto bios = reply.value("available").isBool() ? reply : reply.value("result").toObject();
             QStringList report;
@@ -252,6 +269,9 @@ void MemoryDialog::load() {
             }
             if (umc.value("mclk_mhz").toInt() > 0)
                 report << tr("MCLK %1 MHz (DDR %2 MT/s)").arg(umc.value("mclk_mhz").toInt()).arg(umc.value("speed_mts").toInt());
+            if (!electrical.isEmpty())
+                report << tr("BIOS voltages, termination and drive strength (AOD, raw firmware values; voltages in mV): %1")
+                    .arg(electrical.join(QStringLiteral(" · ")));
             if (!bios.value("available").toBool() || run.isEmpty()) {
                 report << tr("BIOS versus running timings unavailable.");
             } else {

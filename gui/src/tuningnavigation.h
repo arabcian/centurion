@@ -353,6 +353,7 @@ inline constexpr Entry entries[] = {
     {"pm.nvme2_latency_us", "Power", "NVMe 2 · APST latency (µs)", ""},
     {"pm.nvme_latency_us", "Power", "NVMe APST latency tolerance (µs)", ""},
     {"gpu.amdgpu_dpm", "Devices", "iGPU DPM level (amdgpu)", ""},
+    {"npu.power_mode", "Devices", "NPU power mode (amdxdna)", ""},
     {"gpu.intel_max_mhz", "Devices", "iGPU max frequency (Intel, MHz)", ""},
     {"gpu.intel_min_mhz", "Devices", "iGPU min frequency (Intel, MHz)", ""},
     {"gpu.intel_slpc_profile", "Devices", "iGPU SLPC power profile (i915)", ""},

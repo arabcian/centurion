@@ -151,6 +151,19 @@ Info explain(const QJsonObject &e) {
                    tr("If the RAM runs an XMP/EXPO profile or tuned timings, test at stock and run a memory test."),
                    tr("Check CPU temperatures under load."),
                    tr("rasdaemon (ras-mc-ctl --summary) decodes machine checks in more detail.")};
+        // health.rs names the unit from the record's IPID; without it only the bank number is known.
+        const QString source = e.value(QStringLiteral("source")).toString();
+        if (source == QLatin1String("umc") || source == QLatin1String("fabric")) {
+            i.causes = {tr("RAM timings, speed or XMP/EXPO profile at the edge of stability"),
+                        tr("Fabric (FCLK) or memory controller (UCLK) clock or voltage"), tr("Rarely, a failing memory module")};
+            i.steps = {tr("Run the memory at stock settings and run a memory test."),
+                       tr("rasdaemon (ras-mc-ctl --summary) decodes machine checks in more detail.")};
+        }
+        if (source == QLatin1String("umc")) i.facts << tr("Unit: memory controller (UMC)");
+        else if (source == QLatin1String("fabric")) i.facts << tr("Unit: Data Fabric (Infinity Fabric)");
+        else if (source == QLatin1String("smu")) i.facts << tr("Unit: SMU (power management)");
+        if (!i.facts.isEmpty())
+            i.facts << tr("This is not a core error. The CPU named in the record is the one that read it, usually CPU 0.");
         static const QRegularExpression bankRe(QStringLiteral(R"(Bank (\d+))"));
         if (const QString bank = cap(text, bankRe); !bank.isEmpty()) {
             i.facts << tr("MCA bank: %1").arg(bank);

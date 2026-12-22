@@ -70,8 +70,18 @@ int main(int argc, char **argv) {
     put(fwBase + "type", "integer"); put(fwBase + "current_value", "140");
     put(fwBase + "default_value", "120"); put(fwBase + "min_value", "30");
     put(fwBase + "max_value", "150"); put(fwBase + "scalar_increment", "1");
+    const QString policy = QStringLiteral("/sys/devices/system/cpu/cpufreq/policy0/");
+    put("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq", "5400000");
+    put(policy + "cpuinfo_max_freq", "5400000"); put(policy + "scaling_max_freq", "5400000"); put(policy + "bios_limit", "2500000");
+    put("/proc/4242/comm", "auto-cpufreq");
     bool seenTarget = false;
-    for (const auto &table : systemdiagnostics::powerLimits(root).tables) {
+    const auto limits = systemdiagnostics::powerLimits(root);
+    CHECK(limits.tables.size() == 2 && limits.tables.last().title == "What Can Change These Limits");
+    CHECK(limits.tables.last().rows.first().value(1) == "2500 MHz" && limits.tables.last().rows.last().value(1) == "auto-cpufreq");
+    CHECK(limits.count(Level::Review) == 1);  // the firmware's clock limit
+    put("/sys/module/processor/parameters/ignore_ppc", "1");
+    CHECK(systemdiagnostics::powerLimits(root).count(Level::Review) == 0);
+    for (const auto &table : limits.tables.mid(0, 1)) {
         // One grouped table: no flat copy and no separate firmware table repeat the same rows.
         CHECK(table.title == "Limits and Their Sources" && !table.parents.isEmpty());
         for (const auto &row : table.rows) {
@@ -83,7 +93,8 @@ int main(int argc, char **argv) {
         }
     }
     CHECK(seenTarget);
-    CHECK(systemdiagnostics::powerLimits(root).tables.size() == 1);
+    QDir(root + QStringLiteral("/sys/devices/system/cpu/cpufreq")).removeRecursively();
+    QDir(root + QStringLiteral("/proc/4242")).removeRecursively();
     QDir(root + QStringLiteral("/sys/class/firmware-attributes")).removeRecursively();
     QDir(root + QStringLiteral("/sys/bus/event_source")).removeRecursively();
 

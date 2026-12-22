@@ -76,6 +76,37 @@ pub fn limit_max(id:u32)->Option<i64> {
     bounds(6,&query(&open().ok()?,6,id)?)?["max"].as_i64()
 }
 
+/// Memory voltage / termination / drive-strength parameters (names: ZenSMU ops/memory/aod.rs): (key, AOD names).
+const ELECTRICAL: &[(&str,&[&str])]=&[
+    ("VDDIO",&["VDDIO","MemVddio"]),("VDDQ",&["DIMM VDDQ","VDDQ","MemVddq"]),("VPP",&["VPP","MemVpp"]),
+    ("APU VDDIO",&["APU VDDIO","ApuVddio"]),("VDDP",&["VDDP","CldoVddp"]),
+    ("ProcODT",&["ProcODT PullUp P0","ProcODT"]),
+    ("RttNom",&["RttNom"]),("RttNomRd",&["RttNomRd"]),("RttNomWr",&["RttNomWr"]),("RttWr",&["RttWr"]),
+    ("RttPark",&["RttPark"]),("RttParkDqs",&["RttParkDqs"]),
+    ("ProcDataDrv",&["ProcDataDrvStren","ProcDataDrvStren P0"]),("DramDataDrv",&["DramDataDrvStren"]),
+    ("AddrCmdDrv",&["CadBusAddrCmdDrvStren"]),("ClkDrv",&["CadBusClkDrvStren"]),
+    ("CsOdtDrv",&["CadBusCsOdtDrvStren"]),("CkeDrv",&["CadBusCkeDrvStren"]),
+];
+
+fn electrical_key(name:&str)->Option<&'static str> {
+    let name=name.strip_prefix("Set ").unwrap_or(name);
+    ELECTRICAL.iter().find(|(_,names)|names.iter().any(|n|n.eq_ignore_ascii_case(name))).map(|(key,_)|*key)
+}
+
+/// [{"name","value"}] in ELECTRICAL order, raw firmware numbers. None when AOD is not readable.
+pub fn memory_electrical()->Option<Value> {
+    let dev=open().ok()?;
+    let mut found=std::collections::HashMap::new();
+    for (id,flag,name) in [3,8].into_iter().filter_map(|t|entries(&query(&dev,t,0)?)).flatten() {
+        let Some(key)=electrical_key(&name) else {continue};
+        if found.contains_key(key) {continue}
+        let method=if flag==1 {6} else {4};
+        if let Some(row)=query(&dev,method,id).and_then(|b|bounds(method,&b)) {found.insert(key,row["current"].clone());}
+    }
+    let list:Vec<_>=ELECTRICAL.iter().filter_map(|(key,_)|Some(json!({"name":key,"value":found.get(key)?}))).collect();
+    (!list.is_empty()).then_some(json!(list))
+}
+
 pub fn read()->Result<Value,String> {
     let dev=open()?;
     let start=Instant::now();
@@ -113,6 +144,12 @@ mod tests {
         let mut b=[0;12]; b[8]=2;
         assert!(bounds(4,&b).is_none());
         assert_eq!(bounds(6,&[0;20]).unwrap()["step"],0);
+    }
+    #[test]
+    fn electrical_names() {
+        assert_eq!(electrical_key("Set DIMM VDDQ"),Some("VDDQ"));
+        assert_eq!(electrical_key("Set ProcOdt"),Some("ProcODT"));
+        assert_eq!(electrical_key("Set PPT Limit"),None);
     }
     #[test]
     fn signed_ranges() {

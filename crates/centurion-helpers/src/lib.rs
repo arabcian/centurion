@@ -67,6 +67,7 @@ pub mod sysadmin;
 pub mod unlock;
 pub mod hibernate;
 pub mod netguard;
+pub mod npu;
 pub mod nvreg;
 pub mod ocjournal;
 pub mod resctrl;

@@ -72,7 +72,17 @@ struct Core {
 struct Test {
     QStringList args;
     int seconds = 0;  // expected test length, without startup/reference overhead
+    bool own = false;  // the user's own stress program (ownTest): args[0] is the program
 };
+
+/// The user's own stress command as the last part of a verification round; nullopt when it is empty.
+std::optional<Test> ownTest(const QString &command, int minutes);
+/// How such a run counts. The program knows nothing of Centurion, so only what every program has is used: whether it
+/// ran for the given time (`timeUp`: Centurion ended it), its exit code or signal, and the messages of Prime95.
+enum class OwnResult { Pass, Fail, Invalid };  // Invalid: no test took place, so the curve is not judged
+OwnResult judgeOwn(bool timeUp, qint64 ranMs, int exitCode, bool crashed, bool errorPrinted, bool leftRunning);
+/// A Prime95 / mprime line that reports a wrong result; its other workers go on after it.
+bool ownErrorIn(const QByteArray &output);
 
 enum class DecisionReason { Unknown, InitialProbe, CoarseDescent, FineDescent, StepDescent, FailedStartRecovery, FinalVerification, Replay };
 /// What to try next: the offsets to apply, then the tests to run in order (stop at the first failure).

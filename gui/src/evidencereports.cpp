@@ -64,9 +64,10 @@ Report mceAtlas(const QJsonObject &scan, const QHash<int, CoreRef> &cores) {
         ++total;
         const CoreRef c = cores.value(cpu);
         const QString core = c.ccd >= 0 ? QStringLiteral("CCD%1 / core %2").arg(c.ccd).arg(c.slot) : (cpu >= 0 ? tr("not mapped") : tr("no CPU named"));
-        const bool own = bank >= 0 && bank < 7;
-        Agg &a = by[core + QLatin1Char('|') + QString::number(bank)];
-        a.core = core; a.cpu = cpu >= 0 ? QString::number(cpu) : QStringLiteral("—"); a.unit = bankUnit(bank); a.own = own;
+        const QString shared = coevidence::sharedUnitName(e.value(QStringLiteral("source")).toString());
+        const bool own = shared.isEmpty() && bank >= 0 && bank < 7;
+        Agg &a = by[core + QLatin1Char('|') + QString::number(bank) + shared];
+        a.core = core; a.cpu = cpu >= 0 ? QString::number(cpu) : QStringLiteral("—"); a.unit = shared.isEmpty() ? bankUnit(bank) : shared; a.own = own;
         (uncorrected ? a.ue : a.ce)++;
         a.last = uptime(e.value(QStringLiteral("ts_us")));
         if (uncorrected) ++ue;

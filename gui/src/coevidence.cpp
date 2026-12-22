@@ -63,6 +63,21 @@ std::optional<Record> fromKernelText(const QString &text, const QString &source)
     return r;
 }
 
+QString sharedUnitName(const QString &source) {
+    return source == QLatin1String("umc") ? tr("memory controller (UMC)")
+         : source == QLatin1String("fabric") ? tr("Data Fabric (Infinity Fabric)")
+         : source == QLatin1String("smu") ? tr("SMU (power management)") : QString();
+}
+
+std::optional<Record> fromEvent(const QJsonObject &event, const QString &source) {
+    auto r = fromKernelText(event.value("text").toString(), source);
+    if (const QString unit = sharedUnitName(event.value("source").toString()); r && !unit.isEmpty()) {
+        r->unit = unit;
+        r->coreUnit = false;
+    }
+    return r;
+}
+
 std::optional<Record> fromCounterPath(const QString &path) {
     static const QRegularExpression re(QStringLiteral(R"(/machinecheck(\d+)/([^/]+)/[^/]+/error_count$)"));
     const auto m = re.match(path);

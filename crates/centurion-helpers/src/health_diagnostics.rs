@@ -247,7 +247,7 @@ fn build(events: &[Value], topology: &[Value], aer: &[Value], mounts: &[Value]) 
                 let cpu = event["cpu"].as_u64();
                 let mapped = cpu.and_then(|id| by_cpu.get(&id));
                 mce.push(json!({"ts_us":event["ts_us"],"text":event["text"],
-                    "severity":event["level"],"cpu":event["cpu"],"bank":event["bank"],
+                    "severity":event["level"],"cpu":event["cpu"],"bank":event["bank"],"source":event["source"],
                     "apic_id":event["apic_id"],"topology":mapped,
                     "confidence":if mapped.is_some() {"logical CPU mapped to current topology; CCD not verified"}
                         else {"Unknown (missing or unmapped CPU identity)"}}));

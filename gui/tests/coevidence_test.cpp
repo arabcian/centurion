@@ -42,6 +42,13 @@ int main(int argc, char **argv) {
         CHECK(!fromKernelText("[Hardware Error]: IPID: 0x000500b000000000, Syndrome: 0x000000005a020001", "boot-kernel"));
         CHECK(!fromKernelText("[Hardware Error]: Execution Unit Ext. Error Code: 0", "boot-kernel"));
         CHECK(!fromKernelText("usb 1-2: new high-speed USB device number 3", "pstore"));
+        // The IPID's unit (health-reader "source") overrides the bank rule and is named in the verdict.
+        const QString bank5 = "mce: [Hardware Error]: CPU 0: Machine Check: 0 Bank 5: bea0000000000108";
+        r = fromEvent({{"text", bank5}, {"source", "umc"}}, "watch-kernel");
+        CHECK(r && r->cpu == 0 && !r->coreUnit && r->unit.contains("UMC"));
+        CHECK(judge({*r}, cpu8(), QList<int>(8, -20)).summary.contains("UMC"));
+        r = fromEvent({{"text", bank5}}, "watch-kernel");
+        CHECK(r && r->coreUnit && r->unit.isEmpty());
         // Threshold counters: the unit name decides whether it is the core's own.
         auto c = fromCounterPath("/sys/devices/system/machinecheck/machinecheck5/execution_unit/misc0/error_count");
         CHECK(c && c->cpu == 5 && c->unit == "execution_unit" && c->coreUnit);

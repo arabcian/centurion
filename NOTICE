@@ -20,7 +20,9 @@ ZenSMU (Braulio Oliveira)
 
   Reference for the RSMU Curve Optimizer query table, signed offset encoding,
   mailbox self-test, defensive response validation, Dragon Range power
-  controls, PM readback and PBO status queries (a634ccf).
+  controls, PM readback and PBO status queries (a634ccf). Also for the UMC
+  mode and tMOD/tMRD fields, the IPID unit of machine checks, the amd-pstate
+  clock-limit repair and the amdxdna ioctls (98aed7a).
 
 Lenovo Legion Toolkit (LLT)
   https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit

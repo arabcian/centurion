@@ -42,9 +42,14 @@
 //!                               the files in the ESP's EFI/Lenovo/Logo. Read-only.
 //!                               See centurion_helpers::bootlogo::status.
 //!
+//! stdin:  {"op": "pm_limits"}   Drift detector: the SMU's present power, current and temperature limits from
+//!                               ryzen_smu's PM table. Read-only. See centurion_helpers::pmtable::sample.
+//!
 //! stdin:  {"op": "testing_knobs", "section": "pcie" | "nvme" | "nvidia" | "limits"}
 //!                               Health → Advanced → Testing: discover the current values and
 //!                               ranges of the supported editors. Applies no settings.
+
+use serde_json::json;
 
 fn main() {
     centurion_helpers::init();
@@ -67,6 +72,9 @@ fn main() {
     if req["op"].as_str() == Some("pcie_targets") {
         centurion_helpers::watchdog(15);
         std::process::exit(centurion_helpers::finish(centurion_helpers::tools::pcie_targets()));
+    }
+    if req["op"].as_str() == Some("pm_limits") {
+        std::process::exit(centurion_helpers::finish(json!({"ok": true, "pm": centurion_helpers::pmtable::sample()})));
     }
     if req["op"].as_str() == Some("testing_knobs") {
         centurion_helpers::watchdog(50);

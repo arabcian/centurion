@@ -271,14 +271,7 @@ fn sysfs_set(key: &str, value: &str) -> Result<String, String> {
             if n == 0 { return Err("this cpufreq driver has no boost switch".into()); }
             Ok(format!("CPU boost {} on {n} policies", if value == "1" { "on" } else { "off" }))
         }
-        "cpu_uncap" => {
-            let mut n = 0;
-            for p in policies() {
-                let hw = crate::read_trimmed(Path::new(&format!("{p}/cpuinfo_max_freq"))).unwrap_or_default();
-                if hw.parse::<u64>().is_ok() { write_sysfs(&format!("{p}/scaling_max_freq"), &hw)?; n += 1; }
-            }
-            Ok(format!("scaling_max_freq raised to the hardware maximum on {n} policies"))
-        }
+        "cpu_uncap" => uncap(Path::new("/sys/devices/system/cpu"), &mut |p, v| write_sysfs(p, v)),
         "zswap" => { one_of(&["Y", "N"])?; write_sysfs("/sys/module/zswap/parameters/enabled", value)?; Ok(format!("zswap {}", if value == "Y" { "on" } else { "off" })) }
         "thp_enabled" => { one_of(&["always", "madvise", "never"])?; write_sysfs("/sys/kernel/mm/transparent_hugepage/enabled", value)?; Ok(format!("transparent huge pages: {value}")) }
         "thp_defrag" => { one_of(&["always", "defer", "defer+madvise", "madvise", "never"])?; write_sysfs("/sys/kernel/mm/transparent_hugepage/defrag", value)?; Ok(format!("huge page defrag: {value}")) }
@@ -303,9 +296,56 @@ fn sysfs_set(key: &str, value: &str) -> Result<String, String> {
     }
 }
 
-fn policies() -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir("/sys/devices/system/cpu/cpufreq").into_iter().flatten().flatten()
-        .filter_map(|e| e.file_name().to_str().filter(|n| n.starts_with("policy")).map(|n| format!("/sys/devices/system/cpu/cpufreq/{n}")))
+/// Raises scaling_max_freq to cpuinfo_max_freq on every policy and reads it back. amd-pstate in active mode can
+/// keep an old maximum (after boost was switched off and on) that no write moves; only leaving and re-entering
+/// active mode clears it (found by ZenSMU, safety/conflicts.rs). That resets the per-policy settings, so they
+/// are put back. A cap that firmware sets (_PPC, "bios_limit") is reported, not fought.
+fn uncap(cpu: &Path, write: &mut dyn FnMut(&str, &str) -> Result<(), String>) -> Result<String, String> {
+    let read = |p: &str, f: &str| crate::read_trimmed(Path::new(&format!("{p}/{f}"))).unwrap_or_default();
+    let khz = |p: &str, f: &str| read(p, f).parse::<u64>().unwrap_or(0);
+    let list: Vec<String> = policies_in(&cpu.join("cpufreq")).into_iter().filter(|p| khz(p, "cpuinfo_max_freq") > 0).collect();
+    if list.is_empty() { return Err("no cpufreq policy reports its hardware maximum".into()); }
+    let raise = |write: &mut dyn FnMut(&str, &str) -> Result<(), String>| -> Result<Vec<String>, String> {
+        for p in &list { write(&format!("{p}/scaling_max_freq"), &read(p, "cpuinfo_max_freq"))?; }
+        // Same 2 % tolerance as the reports that offer this fix.
+        Ok(list.iter().filter(|p| khz(p, "scaling_max_freq") < khz(p, "cpuinfo_max_freq") * 98 / 100).cloned().collect())
+    };
+    let done = format!("scaling_max_freq raised to the hardware maximum on {} policies", list.len());
+    let capped = raise(write)?;
+    if capped.is_empty() { return Ok(done); }
+    let left = |capped: &[String]| capped.iter().map(|p| khz(p, "scaling_max_freq")).min().unwrap_or(0) / 1000;
+    if let Some(limit) = capped.iter().map(|p| khz(p, "bios_limit")).filter(|l| *l > 0).min()
+        .filter(|l| *l < khz(&capped[0], "cpuinfo_max_freq") * 98 / 100) {
+        return Err(format!("still capped at {} MHz: the firmware limits the CPU to {} MHz (bios_limit)", left(&capped), limit / 1000));
+    }
+    let status = cpu.join("amd_pstate/status").to_string_lossy().into_owned();
+    if crate::read_trimmed(Path::new(&status)).unwrap_or_default() != "active" {
+        return Err(format!("still capped at {} MHz on {} policies after the write", left(&capped), capped.len()));
+    }
+    // The governor first: under "performance" the kernel refuses another EPP.
+    const KEEP: &[&str] = &["boost", "scaling_governor", "energy_performance_preference", "scaling_min_freq", "amd_pstate_floor_freq"];
+    let saved: Vec<(String, String)> = list.iter().flat_map(|p| KEEP.iter().map(move |f| format!("{p}/{f}")))
+        .filter_map(|f| crate::read_trimmed(Path::new(&f)).ok().filter(|v| !v.is_empty()).map(|v| (f, v))).collect();
+    let cycled = write(&status, "guided").and_then(|()| write(&status, "active").or_else(|_| write(&status, "active")));
+    let mut lost: Vec<String> = Vec::new();
+    for (f, v) in &saved {
+        if crate::read_trimmed(Path::new(f)).ok().as_ref() == Some(v) { continue; }
+        if write(f, v).is_err() || crate::read_trimmed(Path::new(f)).ok().as_ref() != Some(v) { lost.push(format!("{f} = {v}")); }
+    }
+    cycled.map_err(|e| format!("could not restart amd-pstate: {e}"))?;
+    let capped = raise(write)?;
+    if !capped.is_empty() {
+        return Err(format!("still capped at {} MHz on {} policies, even after restarting amd-pstate", left(&capped), capped.len()));
+    }
+    if !lost.is_empty() { return Err(format!("the cap is gone, but amd-pstate did not take these settings back: {}", lost.join(", "))); }
+    Ok(format!("{done} (amd-pstate held an old limit and was restarted; its other settings were put back)"))
+}
+
+fn policies() -> Vec<String> { policies_in(Path::new("/sys/devices/system/cpu/cpufreq")) }
+
+fn policies_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().to_str().filter(|n| n.starts_with("policy")).map(|n| format!("{}/{n}", dir.display())))
         .collect();
     v.sort();
     v
@@ -533,6 +573,48 @@ pub fn handle(req: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uncap_reads_back_and_restarts_a_stuck_amd_pstate() {
+        let cpu = std::env::temp_dir().join(format!("centurion-uncap-{}", std::process::id()));
+        let p = cpu.join("cpufreq/policy0");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::create_dir_all(cpu.join("amd_pstate")).unwrap();
+        let get = |f: &str| std::fs::read_to_string(p.join(f)).unwrap();
+        let reset = |status: &str| {
+            for (f, v) in [("cpuinfo_max_freq", "5400000"), ("scaling_max_freq", "1801000"), ("scaling_governor", "powersave"),
+                           ("energy_performance_preference", "balance_power"), ("bios_limit", "5400000")] { std::fs::write(p.join(f), v).unwrap(); }
+            std::fs::write(cpu.join("amd_pstate/status"), status).unwrap();
+        };
+        // A kernel whose maximum moves only after `stuck` is cleared by leaving active mode, which also resets the policy.
+        let run = |mut stuck: bool, clears: bool| uncap(&cpu, &mut |path, v| {
+            if path.ends_with("scaling_max_freq") && stuck { return Ok(()); }
+            if path.ends_with("status") {
+                stuck &= !clears;
+                std::fs::write(p.join("scaling_governor"), "performance").unwrap();
+                std::fs::write(p.join("energy_performance_preference"), "performance").unwrap();
+            }
+            std::fs::write(path, v).map_err(|e| e.to_string())
+        });
+        reset("active");
+        assert!(!run(false, false).unwrap().contains("restarted"));
+        assert_eq!(get("scaling_max_freq"), "5400000");
+        reset("active");
+        assert!(run(true, true).unwrap().contains("restarted"));
+        assert_eq!((get("scaling_max_freq"), get("scaling_governor"), get("energy_performance_preference")),
+                   ("5400000".into(), "powersave".into(), "balance_power".into()));
+        reset("active");
+        assert!(run(true, false).unwrap_err().contains("still capped at 1801 MHz"));
+        assert_eq!(get("scaling_governor"), "powersave");
+        // Not active mode, or a firmware limit: reported, amd-pstate is left alone.
+        reset("guided");
+        assert!(run(true, true).is_err());
+        reset("active");
+        std::fs::write(p.join("bios_limit"), "1801000").unwrap();
+        assert!(run(true, true).unwrap_err().contains("bios_limit"));
+        assert_eq!(get("scaling_governor"), "powersave");
+        std::fs::remove_dir_all(&cpu).unwrap();
+    }
 
     #[test]
     fn validators() {

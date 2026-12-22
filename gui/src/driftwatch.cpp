@@ -5,6 +5,10 @@
 #include "optimizetab.h"
 #include "platformprofile.h"
 #include "privileged.h"
+#include "ryzenadvanced.h"
+#include "ryzentab.h"
+#include "smartwatch.h"
+#include "smudrift.h"
 #include "scenes.h"
 #include <QDir>
 #include <QFile>
@@ -71,7 +75,7 @@ void DriftWatch::run(bool snapshot) {
     consolelog::watch(p);
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p, snapshot](int, QProcess::ExitStatus) {
-        busy_ = false;
+        busy_ = false;  // onDescribe() holds it again while it asks for the SMU limits
         const QByteArray out = p->readAllStandardOutput().trimmed();
         p->deleteLater();
         const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
@@ -92,6 +96,7 @@ void DriftWatch::onDescribe(const QJsonObject &d, bool snapshot) {
     for (const QJsonValue &k : st.value("keys").toArray()) keys << k.toString();
     preset_ = st.value("preset").toString();
     const QString sig = st.value("source").toString() + '|' + preset_ + '|' + keys.join(',');
+    snapshot |= sig != refSig_ || ref_.isEmpty();
     QHash<QString, QString> now;
     for (const QJsonValue &v : d.value("tunables").toArray()) {
         const QJsonObject r = v.toObject();
@@ -100,16 +105,34 @@ void DriftWatch::onDescribe(const QJsonObject &d, bool snapshot) {
         const QJsonValue c = r.value("current");
         if (c.isString()) now.insert("tune:" + k, c.toString());
     }
-    // Firmware limits and the power profile of the active scene.
+    // Firmware limits and the power profile of the active scene, and the SMU limits of its CPU profile.
+    QJsonObject targets;
+    QString mode;
     if (const auto s = scenes::load(scenes::activeScene())) {
         if (!s->firmware.isEmpty()) {
             for (const FwAttr &a : FwattrTab::discover())
                 if (s->firmware.contains(a.name) && !a.viaWmi()) now.insert("fw:" + a.name, QString::number(a.current));
         }
-        if (!s->platformProfile.isEmpty())
-            if (const auto cur = pp::currentProfile(pp::primaryHandler())) now.insert(QStringLiteral("profile"), *cur);
+        mode = pp::currentProfile(pp::primaryHandler()).value_or(QString());
+        if (!s->platformProfile.isEmpty() && !mode.isEmpty()) now.insert(QStringLiteral("profile"), mode);
+        QFile f(ryzen::profilesDir() + '/' + s->cpu.name + QStringLiteral(".json"));
+        if (s->cpu.kind == scenes::Choice::Profile && f.open(QIODevice::ReadOnly) && f.size() <= 256 * 1024)
+            targets = RyzenAdvanced::forMode(mode, QJsonDocument::fromJson(f.readAll()).object().value("advanced").toObject());
     }
-    if (snapshot || sig != refSig_ || ref_.isEmpty()) {
+    if (!smart::silentHelperAccess()) targets = {};  // never a password prompt from a background check
+    if (targets.isEmpty()) { compare(now, sig, snapshot); return; }
+    // The keys carry the power mode: another mode brings its own limits, and they are then not compared.
+    busy_ = true;
+    privileged::run(privileged::helperPath("health-reader"), QJsonObject{{"op", "pm_limits"}}, this,
+        [this, now, sig, mode, targets, snapshot](const privileged::Result &r) mutable {
+            busy_ = false;
+            now.insert(smudrift::limits(mode, targets, r.json.value("pm").toObject().value("limits").toArray(), snapshot));
+            compare(now, sig, snapshot);
+        }, 30000);
+}
+
+void DriftWatch::compare(const QHash<QString, QString> &now, const QString &sig, bool snapshot) {
+    if (snapshot) {
         ref_ = now;
         refSig_ = sig;
         if (!last_.isEmpty()) { last_.clear(); Q_EMIT drift({}, {}); }
@@ -120,7 +143,8 @@ void DriftWatch::onDescribe(const QJsonObject &d, bool snapshot) {
         const auto n = now.constFind(it.key());
         if (n == now.cend() || *n == it.value()) continue;
         QString key = it.key();
-        key = key.startsWith(QLatin1String("tune:")) ? key.mid(5) : key.startsWith(QLatin1String("fw:")) ? key.mid(3) + QStringLiteral(" (firmware)") : QStringLiteral("power profile");
+        key = key.startsWith(QLatin1String("tune:")) ? key.mid(5) : key.startsWith(QLatin1String("fw:")) ? key.mid(3) + QStringLiteral(" (firmware)")
+            : key.startsWith(QLatin1String("smu:")) ? key.section(QLatin1Char(':'), 1, 1) + QStringLiteral(" (SMU limit)") : QStringLiteral("power profile");
         lines << QStringLiteral("%1: now %2 (was %3 after Centurion applied it)").arg(key, *n, it.value());
     }
     if (lines == last_) return;

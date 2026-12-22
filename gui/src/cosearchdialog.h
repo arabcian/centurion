@@ -70,6 +70,7 @@ private:
     void launch();
     void step();
     void runTest();
+    void stopTest(int signal);
     void testOutput();
     void testFinished(int code, bool crashed);
     void validateFaultLog(cosearch::Outcome o);
@@ -127,6 +128,11 @@ private:
     std::optional<cosearch::Search> search_;
     std::optional<cosearch::Trial> trial_;
     QCheckBox *refine_, *continuous_;
+    QLineEdit *ownCommand_;      // the user's own stress command, run as the user in every verification round
+    QSpinBox *ownMinutes_;
+    qint64 ownGroup_ = 0;        // its process group while it runs
+    bool ownTimeUp_ = false, ownError_ = false;
+    QJsonObject trialSignature_;  // of trial_ as the search chose it, before this dialog adds its own parts
     QJsonObject initialStock_;
     QElapsedTimer cleanTime_;
     int cleanRounds_ = 0;

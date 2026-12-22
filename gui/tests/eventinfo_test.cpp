@@ -27,6 +27,10 @@ int main(int argc, char **argv) {
     // Xid 79 is a bus problem, Xid 154 a consequence.
     CHECK(explain(QJsonObject{{"kind", "xid"}, {"code", 79}}).meaning.contains(QLatin1String("PCIe")));
     CHECK(explain(QJsonObject{{"kind", "xid"}, {"code", 154}}).meaning.contains(QLatin1String("consequence")));
+    // A machine check whose IPID names the memory controller is about RAM, not the curve.
+    const Info umc = explain(QJsonObject{{"kind", "mce"}, {"level", "warn"}, {"source", "umc"}, {"text", "CPU 0: Machine Check: 0 Bank 17: 1"}});
+    CHECK(anyContains(umc.facts, "UMC") && anyContains(umc.facts, "not a core error") && !anyContains(umc.causes, "Curve Optimizer"));
+    CHECK(!anyContains(explain(QJsonObject{{"kind", "mce"}, {"text", "CPU 0: Machine Check: 0 Bank 5: 1"}}).facts, "not a core error"));
     // Xid 71 (CE4) is a copy-engine error, not an unknown code.
     CHECK(explain(QJsonObject{{"kind", "xid"}, {"code", 71}}).meaning.contains(QLatin1String("copy engines")));
 
