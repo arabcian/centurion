@@ -25,6 +25,10 @@ public:
     void revoke();
     bool operationActive() const { return writing_; }
 
+Q_SIGNALS:
+    /// A driver option was written to Centurion's modprobe file ("" = no override).
+    void nvidiaSaved(const QString &name, const QString &old, const QString &saved);
+
 protected:
     void reject() override;
 

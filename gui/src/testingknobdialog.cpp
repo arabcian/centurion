@@ -329,6 +329,8 @@ void TestingKnobDialog::apply(bool restore) {
             else undoLog_.insert(key, Undo{original, values, result.json.value("aspm_original").toObject(),
                                             result.json.value("aspm_applied").toObject()});
         }
+        if (result.ok() && kind == QLatin1String("nvidia"))
+            Q_EMIT nvidiaSaved(selected_.value("id").toString(), original.at(0).toString(), values.at(0).toString());
         if (!allowed_) {
             reject();
             return;

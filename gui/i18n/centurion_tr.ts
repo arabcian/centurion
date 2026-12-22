@@ -37570,6 +37570,9 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücü güncellemesinden önce bir referans kaydedin. Buradaki düzenleyicide kaydedilen değişiklik, bir sonraki referansa kadar izlenir. Yeniden açılıştan sonra tekrar okuyun, her deneyde tek bir değişkeni değiştirin ve ilgili uyanma davranışını, profil aracı erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
+        <message><source>Tracked driver option changes: %1. Read the running values to see whether they were loaded.</source><translation>İzlenen sürücü seçeneği değişiklikleri: %1. Yüklenip yüklenmediklerini görmek için etkin değerleri okuyun.</translation></message>
+        <message><source>The change was saved, but it cannot be tracked after a restart.</source><translation>Değişiklik kaydedildi, ancak yeniden açılıştan sonra izlenemeyecek.</translation></message>
         <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. Keep this page open during the observation; hiding it ends the run early.</source><translation>CPU veya GPU güç limitleri beklenmedik şekilde değiştiğinde bu testi kullanın. Önce şarj durumu ve profil sabitken gözlemleyin. Ardından bunlardan birini değiştirerek hangi limitlerin buna bağlı olduğunu inceleyin. Gözlem boyunca bu sayfayı açık tutun. Sayfa gizlenirse gözlem erken biter.</translation></message>
         <message><source>Observation length</source><translation>Gözlem süresi</translation></message>
         <message><source>60 seconds</source><translation>60 saniye</translation></message>
@@ -37607,7 +37610,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın.</translation></message>
         <message><source>Read controllers</source><translation>Denetleyicileri oku</translation></message>
         <message><source>NVIDIA Options</source><translation>NVIDIA Seçenekleri</translation></message>
-        <message><source>Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücüyü veya bir modül seçeneğini değiştirmeden önce referansı kaydedin. Açılıştan sonra tekrar okuyun. Her deneyde tek değişkeni değiştirip uykudan dönüşü, profil oluşturucu erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
         <message><source>Read running values</source><translation>Etkin değerleri oku</translation></message>
         <message><source>Save baseline</source><translation>Referansı kaydet</translation></message>
         <message><source>A local NVIDIA baseline is saved.</source><translation>Yerel bir NVIDIA referansı kayıtlı.</translation></message>
@@ -37696,6 +37698,28 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>No override saved</source><translation>Kayıtlı değer yok</translation></message>
+        <message><source>Set by another source</source><translation>Başka bir kaynakta ayarlı</translation></message>
+        <message><source>Override removed before this boot</source><translation>Kayıt bu açılıştan önce kaldırıldı</translation></message>
+        <message><source>Override removed. Waiting for the next module load</source><translation>Kayıt kaldırıldı. Modülün yeniden yüklenmesi bekleniyor</translation></message>
+        <message><source>The tracked override is no longer in Centurion's file</source><translation>İzlenen değer artık Centurion dosyasında yok</translation></message>
+        <message><source>Saved. The running value cannot be read, so loading is not confirmed</source><translation>Kaydedildi. Etkin değer okunamadığı için yüklendiği doğrulanamıyor</translation></message>
+        <message><source>The same value was already running before the change</source><translation>Aynı değer değişiklikten önce de çalışıyordu</translation></message>
+        <message><source>Loaded. The running value matches</source><translation>Yüklendi. Etkin değer eşleşiyor</translation></message>
+        <message><source>Another source overrides the saved value</source><translation>Başka bir kaynak kayıtlı değeri geçersiz kılıyor</translation></message>
+        <message><source>Not loaded after a restart. Check whether the initramfs was rebuilt</source><translation>Yeniden açılıştan sonra yüklenmedi. initramfs'in yeniden oluşturulduğunu kontrol edin</translation></message>
+        <message><source>Saved. Waiting for the next module load</source><translation>Kaydedildi. Modülün yeniden yüklenmesi bekleniyor</translation></message>
+        <message><source>Saved, but not the running value</source><translation>Kaydedildi, ancak etkin değer farklı</translation></message>
+        <message><source>Option Changes</source><translation>Seçenek Değişiklikleri</translation></message>
+        <message><source>Before</source><translation>Önceki</translation></message>
+        <message><source>Saved by Centurion</source><translation>Centurion kaydı</translation></message>
+        <message><source>Also set in</source><translation>Diğer kaynaklar</translation></message>
+        <message><source>State</source><translation>Durum</translation></message>
+        <message><source>Before is the value that was running when a change was saved in the editor here. Without a tracked change it comes from the saved baseline.</source><translation>Önceki değer, buradaki düzenleyicide değişiklik kaydedildiği anda etkin değerdir. İzlenen bir değişiklik yoksa kaydedilmiş referanstan alınır.</translation></message>
+        <message><source>Not set</source><translation>Ayarlı değil</translation></message>
+        <message><source>The saved configuration could not be read</source><translation>Kayıtlı yapılandırma okunamadı</translation></message>
+        <message><source>Related Driver Settings</source><translation>İlgili Sürücü Ayarları</translation></message>
+        <message><source>Shown for context only. Keep them unchanged during an experiment.</source><translation>Yalnızca bilgi içindir. Deney sırasında bunları değiştirmeyin.</translation></message>
         <message><source>GPU limit reported by the driver</source><translation>Sürücünün bildirdiği GPU limiti</translation></message>
         <message><source>%1 W</source><translation>%1 W</translation></message>
         <message><source>Partly applied</source><translation>Kısmen uygulandı</translation></message>
@@ -37892,7 +37916,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Headroom uses the lowest readable enabled threshold or warning temperature. Counter deltas require the same controller and boot.</source><translation>Kalan fark, okunabilen en düşük etkin eşik veya uyarı sıcaklığına göre hesaplanır. Sayaç farkları için denetleyici ve açılış aynı olmalıdır.</translation></message>
         <message><source>No NVMe controller was found.</source><translation>NVMe denetleyicisi bulunamadı.</translation></message>
         <message><source>NVIDIA Driver Options</source><translation>NVIDIA Sürücü Seçenekleri</translation></message>
-        <message><source>Running Module Values</source><translation>Etkin Modül Değerleri</translation></message>
         <message><source>Parameter</source><translation>Parametre</translation></message>
         <message><source>Baseline</source><translation>Referans</translation></message>
         <message><source>Running</source><translation>Etkin</translation></message>

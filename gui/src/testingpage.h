@@ -48,6 +48,7 @@ private:
     void markLoad();
     void readNvme();
     void readNvidia(bool baseline);
+    void trackNvidia(const QString &name, const QString &old, const QString &saved);
     void startWmi(bool idle);
     void stopWmi(bool complete);
     void showWmi();
@@ -80,7 +81,7 @@ private:
     std::shared_ptr<LimitSampler> limitSampler_;  // exists while an observation runs
     int limitSourceReads_ = 0;
     healthtesting::LinkRun linkRuns_[2];
-    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_;
+    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_;
     QMap<uint, QStringList> wmiInventory_;
     healthtesting::WmiWindow idleWindow_, currentWindow_;
     QList<healthtesting::WmiWindow> actionWindows_;

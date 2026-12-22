@@ -27,6 +27,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   scene, profile, adapter and power-service changes on the same timeline, counts battery lost while the adapter is
   connected, and compares the kernel's limits with the firmware method at the start and end. Read-only; live GPU
   readings are optional and never wake the GPU. **Not tested on Legion hardware yet**.
+- Health → Testing → NVIDIA Options tracks a driver option saved in its editor across restarts: the value before the
+  change, Centurion's saved value, the running value and every other source on one row. A saved value counts as loaded
+  only when the running value matches. **Not tested on NVIDIA hardware yet**.
 
 ### Recommended sysctl settings
 - *Configuration files* → sysctl: **Recommended settings…** offers general performance and latency values (swap, writeback,

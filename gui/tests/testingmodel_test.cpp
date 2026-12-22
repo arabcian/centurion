@@ -123,9 +123,48 @@ int main(int argc, char **argv) {
     put(root, "/sys/module/nvidia/parameters/NVreg_EnableGpuFirmwareLogs", "0x2");
     put(root, "/proc/driver/nvidia/params", "EnableGpuFirmwareLogs: 0\nRestrictProfilingToAdminUsers: Y\nEnablePCIeErrorRecovery: 1\n");
     const auto nvidia = nvidiaOptions({}, nvidiaSnapshot(root)).tables.first().rows;
-    CHECK(nvidia.at(1).value(2) == "1" && nvidia.at(1).value(3) == "procfs");
-    CHECK(nvidia.at(2).value(2) == "1");
-    CHECK(nvidia.at(3).value(2) == "2" && nvidia.at(3).value(3) == "sysfs");
+    CHECK(nvidia.at(1).value(3) == "1" && nvidia.at(1).value(4) == "procfs");
+    CHECK(nvidia.at(2).value(3) == "1");
+    CHECK(nvidia.at(3).value(3) == "2" && nvidia.at(3).value(4) == "sysfs");
+    CHECK(nvidia.at(1).value(2) == "Unknown"); // configuration not read is not "not set"
+
+    // ── One driver option from the saved change to the next boot ──
+    const QString option = QStringLiteral("NVreg_EnablePCIeErrorRecovery"), ownFile = QStringLiteral("/etc/modprobe.d/zz-centurion-nvidia.conf");
+    const auto loaded = [&](const QString &value, const QString &bootId) {
+        return QJsonObject{{"version", "620"}, {"boot", bootId}, {"options", QJsonObject{{"EnablePCIeErrorRecovery", QJsonObject{{"value", value}, {"source", "procfs"}}}}}};
+    };
+    const auto conf = [&](const QList<QPair<QString, QString>> &sources) {
+        QJsonArray list;
+        for (const auto &[source, value] : sources) list.append(QJsonObject{{"source", source}, {"value", value}});
+        return QJsonObject{{"file", ownFile}, {"params", QJsonArray{QJsonObject{{"module", "nvidia"}, {"name", option}, {"sources", list}}}}};
+    };
+    const auto tracked = nvidiaTrack({}, option, {}, "0x1", loaded("0", "boot-1"));
+    const auto stateOf = [&](const QJsonObject &now, const QJsonObject &config, const QJsonObject &records) {
+        return nvidiaOptions({}, now, config, records).tables.first().rows.at(1);
+    };
+    const auto own = conf({{ownFile, "0x1"}});
+    auto row = stateOf(loaded("0", "boot-1"), own, tracked);
+    CHECK(row.value(1) == "0" && row.value(2) == "Not set → 0x1" && row.value(3) == "0" && row.value(6).contains("Waiting for the next module load"));
+    CHECK(stateOf(loaded("1", "boot-2"), own, tracked).value(6).startsWith("Loaded"));
+    CHECK(stateOf(loaded("0", "boot-2"), own, tracked).value(6).contains("initramfs"));
+    CHECK(stateOf(loaded({}, "boot-2"), own, tracked).value(6).contains("not confirmed"));
+    CHECK(stateOf(loaded("0", {}), own, tracked).value(6) == "Saved, but not the running value"); // boot unknown
+    row = stateOf(loaded("0", "boot-2"), conf({{ownFile, "1"}, {"kernel command line", "0"}}), tracked);
+    CHECK(row.value(5) == "kernel command line = 0" && row.value(6).contains("Another source overrides"));
+    row = stateOf(loaded("1", "boot-2"), conf({{"/etc/modprobe.d/nvidia.conf", "0"}, {ownFile, "1"}}), tracked);
+    CHECK(row.value(5).contains("nvidia.conf = 0") && row.value(6).startsWith("Loaded"));
+    CHECK(stateOf(loaded("0", "boot-1"), conf({}), tracked).value(6).contains("no longer in"));
+    CHECK(stateOf(loaded("0", "boot-1"), QJsonObject{{"ok", false}}, tracked).value(6).contains("could not be read"));
+    CHECK(stateOf(loaded("0", "boot-1"), conf({}), {}).value(6) == "No override saved");
+    // Undone before it was loaded: nothing to track. A second value keeps the original starting point.
+    CHECK(nvidiaTrack(tracked, option, "1", {}, loaded("0", "boot-1")).isEmpty());
+    CHECK(nvidiaTrack(nvidiaTrack({}, option, "0", "1", loaded("0", "boot-1")), option, "1", "0x0", loaded("0", "boot-1")).isEmpty());
+    // Removed after it was loaded: a new experiment that waits for its own boot.
+    const auto removed = nvidiaTrack(tracked, option, "1", {}, loaded("1", "boot-2"));
+    row = stateOf(loaded("1", "boot-2"), conf({}), removed);
+    CHECK(row.value(1) == "1" && row.value(2) == "1 → Not set" && row.value(6).contains("Waiting"));
+    CHECK(stateOf(loaded("0", "boot-3"), conf({}), removed).value(6) == "Override removed before this boot");
+    CHECK(stateOf(loaded("1", "boot-1"), own, nvidiaTrack({}, option, {}, "1", loaded("1", "boot-1"))).value(6).contains("already running"));
 
     LimitSample p1{power, {{"PL1", "60"}}, {}}, p2{power, {{"PL1", "75"}}, {}}, p3 = p2;
     p2.elapsedMs = 2000;

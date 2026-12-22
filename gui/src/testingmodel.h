@@ -29,7 +29,12 @@ diag::Report pcieState(const LinkRun &run);
 diag::Report pcieComparison(const LinkRun &a, const LinkRun &b);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
 QJsonObject nvidiaSnapshot(const QString &root = {});
-diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now);
+/// Driver option changes saved in the Testing editor, by "NVreg_…" name, kept across restarts:
+/// {before: the running value then, old / saved: Centurion's override ("" = none), boot, version}.
+/// Returns `records` with this save added; a save that returns to the old override before it was loaded drops it.
+QJsonObject nvidiaTrack(QJsonObject records, const QString &name, const QString &old, const QString &saved, const QJsonObject &snapshot);
+/// `config`: tune-helper "nvreg_describe" (every modprobe.d and kernel command line source); empty = not read.
+diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now, const QJsonObject &config = {}, const QJsonObject &records = {});
 
 /// One reading of the Power Limit Drift observation. A source that did not read stays empty, never zero.
 struct LimitSample {
