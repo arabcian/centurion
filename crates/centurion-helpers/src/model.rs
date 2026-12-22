@@ -84,7 +84,8 @@ const BUDGET_SD: f64 = 0.10; // log-objective prior per unit of centered power b
 /// 5 = shared immutable feature/kernel matrices and optional progressive validation.
 /// 6 = rows of signature format 11 (power objective of one power source only; older battery
 ///     idle/load power objectives masked): fits kept from older inputs are not read back.
-pub const MODEL_VERSION: u32 = 7;
+/// 8 = outlier weights that hold, and the noise searched again under them.
+pub const MODEL_VERSION: u32 = 8;
 /// Sessions the leave-one-session-out check leaves out in turn (the newest; bounds its cost).
 const LOSO_SESSIONS: usize = 8;
 
@@ -965,16 +966,37 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
             }
         }
     }
-    drop(spare);
-    // Outlier runs count less (Student-t style reweighting from leave-one-out residuals).
+    // Outlier runs count less (Student-t style reweighting from leave-one-out residuals). Each residual is
+    // judged by the variance of a run at its starting weight: by the variance its own weight already
+    // widened, an outlier looked normal in the second round and got its full weight back. The noise was
+    // estimated with the outliers at full weight, so it is searched again under the new weights.
     let mut w = w0.clone();
     let mut res = best_res;
     for _ in 0..2 {
         let d = inv_diag(&res.1, n);
-        for i in 0..n { let z = res.2[i] / d[i].sqrt(); let f = (2.5 / z.abs().max(1e-9)).min(1.0); w[i] = w0[i] * f * f; }
+        let s2 = h.sigma * h.sigma;
+        for i in 0..n {
+            let e = res.2[i] / d[i];
+            let var = 1.0 / d[i] - s2 / w[i] + s2 / w0[i];
+            w[i] = w0[i] * (2.5 * 2.5 * var.max(0.0) / (e * e).max(1e-300)).min(1.0);
+        }
         // The weights are all this factor was still needed for: the next one is worked out in it.
         res = eval(&h, &w, std::mem::take(&mut res.1)).ok()?;
+        for step in [0.8, 1.25] {
+            let from = h.sigma;
+            loop {
+                let c = Hyper { sigma: h.sigma * step, ..h }.clamp();
+                if c.sigma == h.sigma { break; }
+                match eval(&c, &w, std::mem::take(&mut spare)) {
+                    Ok(r) if r.0 > res.0 => { h = c; spare = std::mem::replace(&mut res, r).1; }
+                    Ok(r) => { spare = r.1; break; }
+                    Err(k) => { spare = k; break; }
+                }
+            }
+            if h.sigma != from { break; }
+        }
     }
+    drop(spare);
     let d = inv_diag(&res.1, n);
     let (mut sse, mut cover) = (0.0, 0.0);
     let mut z2: Vec<f64> = Vec::with_capacity(n);
@@ -3007,6 +3029,22 @@ mod tests {
             assert_eq!(p.score(&[2, 1], 0.0), f64::NEG_INFINITY);
         }
     }
+    /// A stray run keeps its low weight and does not set the noise. The second round used to judge it
+    /// by the variance its own low weight had widened, and gave the full weight back.
+    #[test]
+    fn a_stray_run_stays_down_weighted() {
+        let mut rng = Rng::new(23);
+        let fs: Vec<Factor> = ["vm.a", "vm.b", "cpu.c", "cpu.d"].iter().map(|k| fac(k, "0", &["1"])).collect();
+        let d = design(&fs, 100, &mut rng, &Mix::lean(), &[]);
+        let tru = |c: &Cfg| if c.iter().any(|(k, _)| k == "vm.a") { 0.1 } else { 0.0 };
+        let mut rows = rows_of(&d, tru, &mut rng, 0.01);
+        let stray = |i: usize| i % 20 == 7;
+        for (i, r) in rows.iter_mut().enumerate() { if stray(i) { r.y[0] += if i % 40 == 7 { 0.15 } else { -0.15 }; } }
+        let fit = PhaseSet::build(fs, rows.clone()).unwrap().fit_obj(0, None, 1).unwrap();
+        assert_eq!(fit.w.len(), rows.len());
+        for (i, w) in fit.w.iter().enumerate() { assert!(if stray(i) { *w < 0.2 } else { *w > 0.3 }, "run {i}: weight {w}"); }
+        assert!(fit.sigma() < 0.015, "the noise of the other runs: {}", fit.sigma());
+    }
     /// A misspecified fit widens its variances by `var_scale`; what one more run would teach must be
     /// widened the same way. Running the target configuration itself is the textbook case: the
     /// variance after one observation is var * s² / (s² + var). With only the target's own variance
@@ -3024,8 +3062,9 @@ mod tests {
         for _ in 0..20 { d.push(Vec::new()); }
         let rows = rows_of(&d, tru, &mut rng, 0.01);
         let ps = PhaseSet::build_with(fs.clone(), rows, Some(1)).unwrap();
-        let fit = ps.fit_obj(0, None, 2).unwrap();
-        assert!(fit.var_scale > 1.3, "misspecified: {}", fit.var_scale);
+        let mut fit = Arc::try_unwrap(ps.fit_obj(0, None, 2).unwrap()).expect("one owner");
+        fit.var_scale = 1.5; // the calibration a fit can ask for, whatever this one did
+        let fit = Arc::new(fit);
         let m = Model::new(ps.space.clone(), [Some(fit.clone()), None, None, None], [1.0, 0.0, 0.0, 0.0]).unwrap();
         let j = joint_of(m.clone());
         let keys: Vec<String> = fs.iter().map(|f| f.key.clone()).collect();
@@ -3072,7 +3111,10 @@ mod tests {
         let rows = rows_of(&d, tru, &mut rng, 0.01);
         let mains = PhaseSet::build_with(fs.clone(), rows.clone(), Some(1)).unwrap().fit_obj(0, None, 2).unwrap();
         let pairs = PhaseSet::build_with(fs, rows, Some(2)).unwrap().fit_obj(0, None, 2).unwrap();
-        assert!(mains.var_scale > 1.3, "misspecified: {}", mains.var_scale);
+        // The misfit shows in the noise or in the scale; both widen the intervals, which then hold.
+        let spread = |f: &Fit| f.sigma() * f.var_scale.sqrt();
+        assert!(spread(&mains) > 0.05 && spread(&mains) > 8.0 * spread(&pairs), "misspecified: {} vs {}", spread(&mains), spread(&pairs));
+        assert!(mains.cover90 > 0.85, "misspecified: {}", mains.cover90);
         assert!(pairs.var_scale < 1.15, "well specified: {}", pairs.var_scale);
     }
 
