@@ -45,10 +45,25 @@
 //! stdin:  {"op": "testing_knobs", "section": "pcie" | "nvme" | "nvidia" | "limits"}
 //!                               Health → Advanced → Testing: discover the current values and
 //!                               ranges of the supported editors. Applies no settings.
+//!
+//! stdin:  {"op": "disk_latency", "target": "0000:01:00.0/l1_aspm"?}
+//!                               Health → Advanced → Testing: the time of single 4 KiB reads after idle gaps, for every
+//!                               NVMe drive or those behind a Testing row. Returns times, never data. At most ~30 s.
+//!                               See centurion_helpers::testing_latency.
+//!
+//! stdin:  {"op": "nvme_load", "controller": "nvme0"}\n, then kept open
+//!                               Health → Advanced → Testing: three minutes of reads from one drive; one JSON line per second
+//!                               with its temperature, speed and throttling. Closing stdin ends it. Needs the unlocked session.
+//!                               See centurion_helpers::testing_nvme_load.
+//!
+//! stdin:  {"op": "hotkeys"}\n, then kept open
+//!                               Health → Advanced → Testing: keys and switches of hotkey devices, one JSON line each, never of
+//!                               a device that can type or point. Closing stdin ends it. Needs the unlocked session.
+//!                               See centurion_helpers::testing_hotkeys.
 
 fn main() {
     centurion_helpers::init();
-    let req = centurion_helpers::read_request(4096).unwrap_or(serde_json::Value::Null);
+    let req = centurion_helpers::stream::read_request_line(4096).unwrap_or(serde_json::Value::Null);
     if req["op"].as_str() == Some("ksnap") {
         // Only the interactive grant applies to kernel snapshots.
         let interactive = serde_json::Value::Null;
@@ -72,6 +87,18 @@ fn main() {
         centurion_helpers::watchdog(50);
         let section = req["section"].as_str().unwrap_or("");
         std::process::exit(centurion_helpers::finish(centurion_helpers::testing_knobs::describe(section)));
+    }
+    if req["op"].as_str() == Some("disk_latency") {
+        centurion_helpers::watchdog(45);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_latency::run(&req)));
+    }
+    if req["op"].as_str() == Some("nvme_load") {
+        centurion_helpers::watchdog(225);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_nvme_load::run(&req)));
+    }
+    if req["op"].as_str() == Some("hotkeys") {
+        centurion_helpers::watchdog(30);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_hotkeys::run()));
     }
     if req["op"].as_str() == Some("nvme_thermal") {
         centurion_helpers::watchdog(105);

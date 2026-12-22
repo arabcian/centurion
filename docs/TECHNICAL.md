@@ -114,6 +114,28 @@ Calibration and its records: `/var/lib/centurion/{signature.json,exposure.json,c
 `calibrating.json` names a live process, the hardware helpers (profile, firmware attributes,
 GPU WMI, Curve Optimizer, Intel undervolt) refuse writes from anyone but that calibration and
 the scene engine defers automatic switches (docs/AUTOTUNE.md, *Measurement conditions*).
+Health → Advanced → Testing: `/var/lib/centurion/testing-changes.json` (root-owned, 0644) holds the first
+original and the last written value of every setting changed there. It is written before the hardware, so after
+a hang it names what was being tried. A live PCIe or NVMe change is a 15-second trial: a detached root process
+(`sysadmin-config-helper --testing-trial-worker`, refused through pkexec) puts the previous value back unless
+`tune-helper {"op":"testing_keep"}` arrives. `testing_write` takes `"trial_s"` (15 to 180) for the automatic A-B-B-A
+experiment (`gui/src/testingexperiment.cpp`), which measures B during such a trial and ends it with `testing_revert`. Its latency part is
+`health-reader {"op":"disk_latency"}` (`testing_latency.rs`): `O_DIRECT` reads of random 4 KiB blocks after idle gaps, times only.
+A manual capture A or B reads the battery every 0.5 s and counts only values that differ from the one before, without the first
+new one (`newReadings` in `gui/src/testingmodel.cpp`); it ends after 12 s with five of them, or after 45 s.
+Finished experiments are saved in `~/.local/share/centurion/testing-experiments.json` (owner-only, newest 200; delete the file to
+start over). Repeats are matched by setting, PCI address and vendor:device, both values and profile. The NVMe load
+test is `health-reader {"op":"nvme_load"}` (`testing_nvme_load.rs`): eight readers of random 1 MiB `O_DIRECT` blocks, SMART once a
+second, at most 180 s, ended by stdin EOF or the drive's warning temperature (80 °C if it reports none). The power limit
+observation (`gui/src/limitwatch.cpp`) reads the firmware's limits every 5 s (2 s in the one-minute run) and, when `ryzen_smu` is loaded, the PM table's
+through `ryzen-co-helper {"op":"monitor_stream"}`. A change counts once a second reading confirms it. The WMI Events
+capture adds `health-reader {"op":"hotkeys"}` (`testing_hotkeys.rs`): key presses and switch changes of input devices without letters,
+digits, keypad or pointer axes, until stdin EOF, at most 30 s. The sleep test
+is `sysadmin-helper {"op":"sleep_cycles"}` (`testing_sleep.rs`), which asks for the password: it arms the RTC alarm 45 s ahead, pushes it
+until the machine is asleep, suspends through logind and compares devices and settings with those before the first sleep; stdin EOF ends
+it after the current cycle. `testing_revert` and `testing_restore` (one setting or all) also take
+their values from that file only. None of the three asks for a password; all need the unlock PIN. A value changed
+by something else is never overwritten. A restart resets everything except the saved NVIDIA overrides.
 
 ## Supported machines
 

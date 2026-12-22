@@ -48,6 +48,58 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   to stock every time.
 - `nvcurve write` puts the previous offsets back after a driver error too (Linux NvAPI errors are negative codes).
 
+### Testing: way back and trials
+- **Restore original value** returns to the value before the first change, not only one step back, and still works after
+  the window or the app was closed. **Restore all original values** does it for every setting changed in Testing.
+- A live PCIe or NVMe change is a trial: it returns to the previous value after 15 seconds unless it is kept. The timer
+  runs as root on its own, so it also works when the display or the app is gone.
+- Each change is on disk before the hardware is written. After an unexpected end of the session, Testing names the changes
+  that were in effect, the last one first. The stability history no longer charges such a crash to tuning settings.
+
+### Testing: automatic A/B experiment
+- **Run A/B…** in the PCIe settings editor measures battery draw with the running value (A) and a chosen value (B) in
+  A-B-B-A order, three to four minutes, and returns to A. It needs one password prompt. B is a trial of at most three
+  minutes, so A also comes back after a hang of the app.
+- The result compares the difference with how far repeats of the same value varied, and counts only new battery readings.
+  A changed profile or power source ends the experiment.
+- It also shows what the saving costs: the time of single 4 KiB reads after 0.1 s and 3 s pauses on the NVMe drives behind
+  the setting. **Measure drive latency** does the same for every NVMe drive. The test only reads.
+- **Experiment journal** keeps every finished run with its profile, kernel, BIOS and NVIDIA driver, and says in how many
+  runs of the same comparison the result agreed. The report after a run says the same.
+
+### Testing: NVMe load test
+- **Start load test** on the NVMe Thermal tab reads from one drive for up to three minutes and draws its temperature and speed
+  live. The report says for how long the drive throttled, not only how often, and for how long it was slower than at the start.
+- It writes nothing. It stops at the warning temperature the drive reports, when the temperature cannot be read, on **Stop**, and
+  when the tab, the page or the app closes. Earlier tests of the visit stay in the table, to compare HCTM thresholds.
+
+### Testing: power limits for up to an hour
+- **Start observation** on the Limits tab watches for 1, 30 or 60 minutes. It goes on while other pages are open and after the
+  PIN lock closes; it ends on **Stop** or when the app closes.
+- Every lasting change is listed with its time, profile and power source, and with what else happened then: a profile or adapter
+  change, an ACPI event, a suspend or a run of one of Centurion's own helpers.
+- With `ryzen_smu` loaded, it also reads the limits the CPU applies (PPT, TDC, EDC, temperature), not only the firmware's settings.
+
+### Testing: sleep and wake cycles
+- The new Sleep tab puts the machine to sleep and wakes it with the clock's alarm, 1 to 20 times. After every wake it lists missing
+  devices, settings with another value, new hardware errors, how long the devices took, the share of deep sleep and what woke the
+  machine. The test ends at the first missing device or after two failed sleeps in a row.
+- It asks first, because a machine that does not wake has to be switched off. It does not start under 20% battery without the
+  charger, while a program blocks sleep, or when another program has set the wake-up alarm.
+
+### Testing: captures wait for new battery readings
+- **Capture A** and **Capture B** on the PCIe tab last until the battery has reported enough new values, 12 to 45 seconds, instead
+  of taking six readings two seconds apart. A battery that updates slowly repeated the same value, and the comparison counted every
+  repeat; the first readings could still be from before the capture. With too few new values, the report says so and gives no
+  difference.
+
+### Testing: what a WMI code means
+- The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo
+  hotkey and more. On the Legion Pro 7 16AFR10H it also says which action was seen to send a code (Fn+Q, Fn+Space, charger). The
+  power limit observation uses the same names.
+- Each capture window also lists the keys and switches that hotkey devices report, with their scan codes, and says when an action
+  reaches the desktop as a key that a shortcut can use. Keyboards that can type are never read.
+
 ### Calibration
 - Sequential calibration batches keep two fifths of their runs for the knobs and values measured least, at the same total
   number of runs. Strong effects are missed less often (AT-A3); the independent acceptance simulation still fails on one

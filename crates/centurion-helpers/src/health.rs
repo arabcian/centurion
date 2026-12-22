@@ -319,6 +319,27 @@ fn kmsg_events(since: u64) -> Result<(Vec<Value>, u64, Coverage), String> {
     })
 }
 
+/// How long one phase of a suspend took, from "PM: noirq resume of devices complete after 12.345 msecs" (logged only with
+/// /sys/power/pm_debug_messages): (is it part of the resume, ms).
+fn pm_phase(msg: &str) -> Option<(bool, f64)> {
+    let (phase, time) = msg.strip_prefix("PM: ")?.split_once(" of devices complete after ")?;
+    let ms = time.strip_suffix(" msecs")?.parse().ok()?;
+    match phase.split(' ').next_back()? { "suspend" => Some((false, ms)), "resume" => Some((true, ms)), _ => None }
+}
+
+/// After `since`: the classified events, the time devices took to (suspend, resume) in ms, and the next cursor.
+pub fn sleep_log(since: u64) -> (Vec<Value>, Option<f64>, Option<f64>, u64) {
+    let mut took = [None, None];
+    let read = open_kmsg().and_then(|mut f| read_kmsg(&mut f, since, usize::MAX, |r| {
+        let msg = r.body.lines().next().unwrap_or("");
+        if let Some((resume, ms)) = pm_phase(msg) { *took[usize::from(resume)].get_or_insert(0.0) += ms; }
+        classify(msg)
+    }));
+    let (mut events, last) = read.map(|(events, last, _)| (events, last)).unwrap_or((Vec::new(), since));
+    events.truncate(50);
+    (events, took[0], took[1], last)
+}
+
 /// Whether the Kernel log keeps a record: every record of level warning or worse (level <= 4), and
 /// below that only what `classify` recognises as a hardware/driver fault. The NVIDIA driver prints
 /// "NVRM: Xid" below warning level, so a level filter alone dropped Xids that the Events list showed.
@@ -416,6 +437,13 @@ mod tests {
         assert_eq!(e["kind"],"sched_ext");
         assert_eq!(e["level"],"error");
         assert!(classify("sched_ext: BPF scheduler \"lavd_1.0\" unregistered").is_none());
+    }
+    #[test]
+    fn suspend_phases_are_timed() {
+        assert_eq!(pm_phase("PM: suspend of devices complete after 812.345 msecs"), Some((false, 812.345)));
+        assert_eq!(pm_phase("PM: noirq resume of devices complete after 1.5 msecs"), Some((true, 1.5)));
+        assert_eq!(pm_phase("PM: suspend of devices aborted after 812.345 msecs"), None);
+        assert_eq!(pm_phase("PM: suspend entry (s2idle)"), None);
     }
     #[test]
     fn aer_sysfs_format_and_unknowns() {

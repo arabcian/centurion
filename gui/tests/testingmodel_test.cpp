@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <functional>
 
 using namespace healthtesting;
 
@@ -37,14 +38,78 @@ int main(int argc, char **argv) {
     const auto power = powerSample(root);
     CHECK(power.supply == "battery" && power.profile == "balanced" && power.watts == 12.0);
 
+    CHECK(changeLog(root).active.isEmpty() && changeLog(root).crashedBoot.isEmpty());
+    const auto journal = [&](const QByteArray &boot) {
+        put(root, "/var/lib/centurion/testing-changes.json", R"({"boot":")" + boot + R"(","changes":[
+            {"kind":"nvidia","id":"n","label":"NVreg","original":[""],"applied":["1"]},
+            {"kind":"pcie","id":"p","label":"Port","original":[4],"applied":[1]},
+            {"kind":"pcie-l1","id":"l","label":"Link","original":{"l1_1_aspm":"1","l1_aspm":"1"},"applied":{"l1_1_aspm":"0","l1_aspm":"1"}}]})");
+    };
+    journal("test-boot");
+    CHECK((changeLog(root).active == QStringList{"Link · l1_1_aspm 1 → 0", "Port · 4 → 1", "NVreg · — → 1"}));
+    CHECK(changeLog(root).crashed.isEmpty());
+    journal("old-boot");
+    put(root, "/var/lib/centurion/exposure.json", R"({"boots":[{"boot":"old-boot","clean":true}]})");
+    CHECK((changeLog(root).active == QStringList{"NVreg · — → 1"}) && changeLog(root).crashed.isEmpty());
+    put(root, "/var/lib/centurion/exposure.json", R"({"boots":[{"boot":"old-boot","clean":false},{"boot":"test-boot"}]})");
+    CHECK((changeLog(root).crashed == QStringList{"Link · l1_1_aspm 1 → 0", "Port · 4 → 1"}));
+    CHECK(changeLog(root).crashedBoot == "old-boot");
+
     const auto link = [](const char *target, const char *aer, const char *identity) {
         return QJsonObject{{"links", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
             {"port", "0000:00:01.1"}, {"link", "8 GT/s ×16"}, {"target_speed", target}, {"aer", aer}}}}}};
     };
+    AbRun ab{"Port", "Gen 4", "Gen 1", {}, {}, {}, {}};
+    const auto block = [&](double watts, int fresh) {
+        QList<PowerSample> out;
+        for (int i = 0; i < 30; ++i) { out << power; out.last().watts = watts + (i * fresh / 30 - fresh / 2) * 0.1; }
+        return out;
+    };
+    ab.blocks = {block(10.2, 7), block(8, 7), block(8.1, 7), block(10, 7)};
+    CHECK(contains(abReport(ab), "B used 2.05 W (20.3%) less than A"));
+    // A steady fall over the run is no effect of B.
+    ab.blocks = {block(12, 7), block(11, 7), block(10, 7), block(9, 7)};
+    CHECK(contains(abReport(ab), "No clear difference"));
+    // Matching repeats do not hide the noise inside the blocks.
+    ab.blocks = {block(10, 7), block(10.1, 7), block(10.1, 7), block(10, 7)};
+    CHECK(contains(abReport(ab), "No clear difference"));
+    ab.blocks = {block(10, 7), block(8, 2), block(8, 7), block(10, 7)};
+    CHECK(contains(abReport(ab), "too few new readings"));
+
+    const auto disk = [](QJsonArray shortGap, QJsonArray longGap) {
+        return QJsonArray{QJsonObject{{"name", "nvme0n1"}, {"short", shortGap}, {"long", longGap}, {"busy", 3}}};
+    };
+    const QJsonArray fast{80, 82, 84, 90}, similar{81, 83, 85, 200}, late{2000, 2100, 2200, 2300};
+    CHECK(contains(abReport(ab), "no NVMe drive is behind this setting"));
+    ab.latencyA = disk(fast, fast);
+    ab.latencyB = disk(similar, similar);
+    CHECK(contains(abReport(ab), "No clear difference in drive latency"));
+    ab.latencyB = disk(similar, late);
+    CHECK(contains(abReport(ab), "nvme0n1 took 2.02 ms longer to answer with B after a 3 s pause"));
+    CHECK(!contains(abReport(ab), "after a 0.1 s pause"));
+    std::swap(ab.latencyA, ab.latencyB);
+    CHECK(contains(abReport(ab), "nvme0n1 answered 2.02 ms sooner"));
+    ab.latencyB = disk(fast, {80, 82});
+    CHECK(contains(abReport(ab), "could not be compared completely"));
+    ab.latencyB = {};
+    CHECK(contains(abReport(ab), "could not be compared completely"));
+    CHECK(contains(latencyReport(disk(fast, late)), "2.10 ms / 2.30 ms"));
+    CHECK(contains(latencyReport(disk(fast, {})), "in use too often"));
+    CHECK(contains(latencyReport({}), "No NVMe drive was found"));
+    CHECK(contains(latencyReport({QJsonObject{{"name", "nvme1n1"}, {"error", "gone"}}}), "nvme1n1 could not be read"));
+
+    // Every value is read four times; the first value and the first new one can be from before the capture.
+    const auto readings = [&](const QList<double> &values) {
+        QList<PowerSample> out;
+        for (double watts : values) for (int i = 0; i < 4; ++i) { out << power; out.last().watts = watts; }
+        return out;
+    };
+    CHECK((newReadings(readings({40, 30, 12, 13, 12})) == QList<double>{12, 13, 12}));
+    CHECK(newReadings(readings({12})).isEmpty() && newReadings({}).isEmpty());
+
     LinkRun a, b;
-    a.power = QList<PowerSample>(6, power);
-    b.power = a.power;
-    for (auto &sample : b.power) sample.watts = 9.0;
+    a.power = readings({40, 30, 12, 12.1, 12, 11.9, 12});
+    b.power = readings({40, 30, 9, 9.1, 9, 8.9, 9});
     a.start = a.snapshot = link("32 GT/s", "1 / 9 / 0", "identical");
     b.start = b.snapshot = link("8 GT/s", "3 / 5 / 0", "identical");
     const auto links = pcieComparison(a, b);
@@ -54,8 +119,12 @@ int main(int argc, char **argv) {
     a.captureOrder = 2;
     b.captureOrder = 1;
     CHECK(contains(pcieComparison(a, b), "Unknown / 4 / 0"));
+    auto few = b;
+    few.power = readings({9, 9.1, 9, 8.9});
+    CHECK(contains(pcieComparison(a, few), "New battery readings: A 5 · B 2. Each capture needs 5."));
+    CHECK(!contains(pcieComparison(a, few), "W · B"));
     b.power[3].profile = "performance";
-    CHECK(contains(pcieComparison(a, b), "Comparable battery draw was unavailable"));
+    CHECK(contains(pcieComparison(a, b), "Comparable battery draw was unavailable") && !contains(pcieComparison(a, b), "New battery readings"));
 
     const auto withPower = [&](const char *aspm, const char *runtime, const char *aer, const char *identity = "identical") {
         auto snapshot = link("8 GT/s", aer, identity);
@@ -126,15 +195,64 @@ int main(int argc, char **argv) {
     CHECK(nvidia.at(2).value(2) == "1");
     CHECK(nvidia.at(3).value(2) == "2" && nvidia.at(3).value(3) == "sysfs");
 
-    LimitSample p1{power, {{"PL1", "60"}}, {}}, p2{power, {{"PL1", "75"}}, {}}, p3 = p2;
-    p2.elapsedMs = 2000;
-    const auto drift = firmwareLimits({p1, p2, p3});
-    CHECK(contains(drift, "Same profile and power source"));
-    CHECK(contains(drift, "Firmware Limit Coverage") && contains(drift, "60 / 75"));
-    CHECK(contains(drift, "Power Context Timeline") && contains(drift, "2.0 s"));
-    CHECK(!contains(firmwareLimits({p1, p2, p1}), "Same profile and power source"));
-    p3.power.supply = "AC";
-    CHECK(contains(firmwareLimits({p1, p2, p3}), "Profile or power source changed"));
+    // Limits every 5 s; PL1 changes at 20 s.
+    const QDateTime begin(QDate(2026, 12, 21), QTime(12, 0));
+    const auto watch = [&](const QList<double> &values, const std::function<void(LimitLog &, int, LimitSample &)> &during = {}) {
+        LimitLog log;
+        for (int i = 0; i < values.size(); ++i) {
+            LimitSample sample{power, {{"PL1 (W)", values.at(i)}}, {}};
+            if (during) during(log, i, sample);
+            log.add(sample, begin.addSecs(5 * i));
+        }
+        return log;
+    };
+    const QList<double> step{60, 60, 60, 60, 75, 75, 75, 75};
+    auto drift = watch(step).report();
+    CHECK(contains(drift, "1 of 1 limit changes had no visible trigger") && drift.tables.first().rows.size() == 1);
+    CHECK((drift.tables.first().rows.first() == QStringList{"12:00:20", "PL1 (W)", "60", "75", "balanced", "battery", "Nothing seen"}));
+    CHECK(contains(drift, "60 / 75") && contains(drift, "8 / 8"));
+    // One reading that does not last, and noise under 1 W, are no changes.
+    CHECK(contains(watch({60, 60, 75, 60, 60, 60.6, 60, 60}).report(), "No persistent limit change observed"));
+    CHECK(contains(watch({60, 60}).report(), "Not enough readable samples"));
+    CHECK(watch({60, 60, 75, 75, 60, 60, 90, 90}).changes() == 3);
+    // The adapter was plugged in; the other event is too far away.
+    drift = watch(step, [&](LimitLog &log, int i, LimitSample &sample) {
+        if (i == 1) log.event(begin.addSecs(5), "far");
+        if (i >= 4) sample.power.supply = "AC";
+        if (i == 4) { log.event(begin.addSecs(17), "ACPI ac_adapter"); log.event(begin.addSecs(18), "ACPI ac_adapter"); }
+    }).report();
+    CHECK(contains(drift, "Each of the 1 limit changes has an event near it"));
+    CHECK(drift.tables.first().rows.first().last() == "ACPI ac_adapter; Power source battery → AC");
+    CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().first() == "12:00:20");
+    // A profile that could not be read once did not change.
+    CHECK(!contains(watch(step, [](LimitLog &, int i, LimitSample &sample) { if (i == 4) sample.power.profile.clear(); }).report(), "Profile balanced"));
+
+    // Sleep cycles.
+    const auto sleeps = [&](QJsonArray runs, const QJsonObject &more = {}) {
+        QJsonObject run{{"cycles", 3}, {"mode", "s2idle"}, {"ok", true}, {"stopped", "done"}};
+        for (qsizetype i = 0; i < runs.size(); ++i) { auto o = runs.at(i).toObject(); o.insert("cycle", i + 1); runs[i] = o; }
+        run.insert("runs", runs);
+        for (auto it = more.begin(); it != more.end(); ++it) run.insert(it.key(), it.value());
+        return sleepReport(run);
+    };
+    const QJsonObject good{{"ok", true}, {"asleep_ms", 40000}, {"hw_sleep_ms", 38000}, {"wake", "alarm"}, {"irq", "8 rtc0"}, {"suspend_ms", 900.5},
+                           {"resume_ms", 1480}, {"missing", QJsonArray{}}, {"settings", QJsonArray{}}, {"events", QJsonArray{}}};
+    const auto with = [&](const QJsonObject &change) { auto o = good; for (auto it = change.begin(); it != change.end(); ++it) o.insert(it.key(), it.value()); return o; };
+    auto night = sleeps({good, good, good});
+    CHECK(night.findings.size() == 1 && night.findings.first().level == diag::Level::Ok && contains(night, "came back after 3 sleeps"));
+    CHECK((night.tables.first().rows.first() == QStringList{"1", "40.0 s", "95%", "0.9 s", "1.5 s", "The alarm", "Everything came back"}));
+    night = sleeps({good, with({{"missing", QJsonArray{"NVMe nvme1", "USB 1-2"}}, {"events", QJsonArray{QJsonObject{{"level", "critical"}, {"title", "NVMe controller is down"}, {"text", "nvme nvme1: controller is down"}}}}})}, {{"stopped", "devices"}});
+    CHECK(night.findings.first().level == diag::Level::Attention && contains(night, "Missing after sleep 2: NVMe nvme1, USB 1-2."));
+    CHECK(contains(night, "logged 1 hardware events") && !contains(night, "Every device and setting came back"));
+    night = sleeps({with({{"hw_sleep_ms", 4000}, {"settings", QJsonArray{QJsonObject{{"name", "a/current_value"}, {"from", "70"}, {"to", "55"}}}}}),
+                    with({{"wake", "early"}, {"irq", "9 acpi"}, {"hw_sleep_ms", 2000}}), with({{"wake", "late"}, {"hw_sleep_ms", 0}})});
+    CHECK(contains(night, "1 settings had another value") && contains(night, "Woken by IRQ 9 acpi.") && contains(night, "did not wake the machine from 1 sleeps"));
+    CHECK(contains(night, "Only 5% of the sleep was deep.") && night.tables.at(1).rows.first().at(2) == "70");
+    night = sleeps({QJsonObject{{"ok", false}, {"asleep_ms", 0}, {"last_failed_dev", "0000:01:00.0"}, {"last_failed_step", "suspend"}, {"last_failed_errno", "-16"}}, good}, {{"stopped", "stopped"}});
+    CHECK(contains(night, "1 of 2 sleeps failed.") && contains(night, "0000:01:00.0 · suspend · -16") && contains(night, "Stopped after 2 of 3 sleeps."));
+    night = sleeps({}, {{"ok", false}, {"error", "The battery is under 20%."}});
+    CHECK(contains(night, "The test ended after 0 of 3 sleeps.") && contains(night, "under 20%") && night.tables.isEmpty());
+    CHECK(!contains(sleeps({with({{"hw_sleep_ms", 0}})}, {{"mode", "deep"}}), "of the sleep was deep"));
 
     const QString guid = QStringLiteral("12345678-90AB-CDEF-1234-567890ABCDEF");
     put(root, QStringLiteral("/sys/bus/wmi/devices/") + guid + QStringLiteral("/notify_id"), "E3");
@@ -152,11 +270,119 @@ int main(int argc, char **argv) {
     CHECK(contains(timeline, "Notifications by Window") && contains(timeline, "0.75 s"));
     CHECK(contains(timeline, "balanced → performance"));
     CHECK(contains(wmiReport(inventory, trial, {trial, trial}, "Fn+Q"), "Also seen while idle"));
+    // Codes are named by their GUIDs everywhere, by the observed actions only on the model they were observed on.
+    const QStringList power611{"D320289E-8FEA-41E0-86F9-611d83151b5f"};
+    CHECK(wmiMeaning(0xE3, power611, root) == "Power mode changed" && wmiMeaning(0xE3, {guid}, root).isEmpty());
+    put(root, "/sys/class/dmi/id/product_name", "83RU");
+    CHECK(wmiMeaning(0xE3, power611, root) == "Power mode changed · seen with Fn+Q on this model");
+    CHECK(wmiMeaning(0xE8, {}, root).contains("Fn+Space") && wmiMeaning(0xE7, {}, root).contains("Fn+Q / Charger change"));
+    CHECK(wmiMeaning(0xD1, {}, root).isEmpty());
+    CHECK(contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q", root), "seen with Fn+Q on this model"));
+    // Keys: only those of every action window, and none that also came alone, belong to the action.
+    CHECK(keyName({{"key", 203}, {"scan", 0x13d}}) == "KEY_PROG4 · scan 0x13d" && keyName({{"key", 700}, {"scan", QJsonValue()}}) == "KEY 700");
+    CHECK(keyName({{"switch", 9}, {"value", 1}}) == "SW_CAMERA_LENS_COVER" && keyName({{"devices", QJsonArray{}}}).isEmpty());
+    auto keyed = trial, other = trial;
+    keyed.keys = {{{"Ideapad extra buttons", "KEY_PROG4"}, {2, 300}}, {{"Video Bus", "KEY_HELP"}, {1, 400}}};
+    other.keys = {{{"Ideapad extra buttons", "KEY_PROG4"}, {1, 200}}};
+    const QString reaches = "Fn+Q reaches the desktop as KEY_PROG4 (Ideapad extra buttons).";
+    const auto keyReport = wmiReport(inventory, quiet, {keyed, other}, "Fn+Q");
+    CHECK(contains(keyReport, reaches) && contains(keyReport, "Key and Switch Events") && contains(keyReport, "0.30 s"));
+    CHECK(!contains(wmiReport(inventory, quiet, {keyed, trial}, "Fn+Q"), "reaches the desktop"));
+    CHECK(!contains(wmiReport(inventory, other, {keyed, other}, "Fn+Q"), "reaches the desktop"));
+    CHECK(!contains(timeline, "Key events were not read"));
+    other.keyError = "The reading was not authorized.";
+    CHECK(contains(wmiReport(inventory, quiet, {keyed, other}, "Fn+Q"), "Key events were not read. The reading was not authorized."));
     CHECK(contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
     quiet.counts[event] = 1;
     CHECK(!contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
     quiet.counts.clear();
     trial.gaps = 1;
     CHECK(!contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
+
+    // The experiment journal: repeats are found again after a restart, even when nvme0 and nvme1 have swapped.
+    qputenv("XDG_DATA_HOME", (root + "/data").toUtf8());
+    const auto journalPath = root + "/data/centurion/testing-experiments.json";
+    for (const QString boot : {"/one", "/two"}) {
+        put(root + boot, "/proc/sys/kernel/osrelease", boot == "/one" ? "7.3.0" : "7.4.0");
+        put(root + boot, boot == "/one" ? "/sys/class/nvme/nvme0/address" : "/sys/class/nvme/nvme1/address", "0000:01:00.0");
+        put(root + boot, boot == "/one" ? "/sys/class/nvme/nvme1/address" : "/sys/class/nvme/nvme0/address", "0000:02:00.0");
+        for (const QString bdf : {"0000:01:00.0", "0000:02:00.0"}) {
+            put(root + boot, "/sys/bus/pci/devices/" + bdf + "/vendor", "0x144d");
+            put(root + boot, "/sys/bus/pci/devices/" + bdf + "/device", "0xa80c");
+        }
+    }
+    const auto request = [](const char *id) {
+        return QJsonObject{{"kind", "nvme-apst"}, {"id", id}, {"identity", "boot"}, {"expected", QJsonArray{"100000"}}, {"values", QJsonArray{"0"}}};
+    };
+    bool readable = false;
+    CHECK(savedRuns(&readable).isEmpty() && readable && contains(runJournal({}), "No A/B experiment has been saved yet"));
+    ab.latencyError.clear();
+    ab.latencyA = ab.latencyB = {};
+    QJsonArray runs;
+    const auto finish = [&](double b, const char *id, const char *boot) {
+        ab.blocks = {block(10, 7), block(b, 7), block(b, 7), block(10, 7)};
+        const auto record = abRecord(ab, request(id), root + boot);
+        CHECK(saveRun(record, runs).isEmpty() && savedRuns() == runs);
+        return 0;
+    };
+    const auto together = [&] { return repeatFinding(runs, runs.last().toObject()); };
+    CHECK(!finish(8, "nvme0", "/one") && !finish(8, "nvme0", "/one"));
+    CHECK(together().title.contains("B used less power in 2 of 2 runs") && together().action.contains("at least three"));
+    CHECK(!together().detail.contains("changed between"));
+    CHECK(!finish(8, "nvme0", "/two"));                    // the other drive
+    CHECK(together().title.contains("in 1 of 1 runs"));
+    CHECK(!finish(8, "nvme1", "/two"));
+    CHECK(together().title.contains("in 3 of 3 runs") && together().action.isEmpty());
+    CHECK(together().detail.contains("Average difference -2.00 W") && together().detail.contains("changed between"));
+    CHECK(!finish(12, "nvme1", "/two"));
+    CHECK(together().title.contains("less power in 3 and more in 1 of 4 runs") && together().action.contains("Runs differ"));
+    ab.latencyA = disk({80, 80, 80, 80}, {80, 80, 80, 80});
+    ab.latencyB = disk({80, 80, 80, 80}, {2100, 2100, 2100, 2100});
+    ab.blocks[0].first().profile = "quiet";                // another profile is another comparison
+    runs.append(abRecord(ab, request("nvme1"), root + "/two"));
+    CHECK(together().title.contains("in 1 of 1 runs") && together().detail.contains("After a 3 s pause a drive answered later with B in 1 of 1 runs"));
+    CHECK(!together().detail.contains("0.1 s pause"));
+    const auto journalReport = runJournal(runs);
+    CHECK(journalReport.findings.size() == 3 && journalReport.tables.first().rows.size() == 6);
+    CHECK(journalReport.tables.first().rows.first().contains("nvme0n1, 3 s: 80 µs → 2.10 ms"));
+
+    for (int i = 0; i < 200; ++i) CHECK(saveRun(runs.last().toObject(), runs).isEmpty());
+    CHECK(savedRuns().size() == 200);
+    // A damaged file is reported and kept.
+    put({}, journalPath, "{");
+    CHECK(!saveRun(QJsonObject{{"key", "x"}}, runs).isEmpty() && runs.size() == 1);
+    CHECK(savedRuns(&readable).isEmpty() && !readable && contains(runJournal({}, false), "could not be read"));
+    QFile damaged(journalPath);
+    CHECK(damaged.open(QIODevice::ReadOnly) && damaged.readAll() == "{");
+
+    // NVMe load test: 180 s, throttling and a slower drive from second 60 on.
+    const auto loadRun = [](double slowMbs, double throttle, int seconds, const char *stopped, double other) {
+        QJsonArray samples;
+        for (int t = 0; t <= seconds; ++t) {
+            const double late = std::max(0, t - 60);
+            QJsonObject sample{{"t", t}, {"temp_c", std::min(40 + t / 2, 80)}, {"throttle_light", 5 + (late > 0 && throttle > 0)},
+                               {"throttle_heavy", 0}, {"throttle_light_s", 100 + throttle * late}, {"throttle_heavy_s", 0}};
+            if (t) sample.insert("mbs", late > 0 ? slowMbs : 7000 + t % 3);
+            samples << sample;
+        }
+        return QJsonObject{{"name", "nvme0"}, {"samples", samples}, {"thermal", QJsonObject{{"tmt1_k", 353}, {"tmt2_k", 0}}},
+                           {"limit_c", 82}, {"stopped", stopped}, {"read_mb", 100000}, {"other_mb", other}};
+    };
+    const auto throttled = loadRun(3000, 1, 180, "time", 100), steady = loadRun(6900, 0, 180, "time", 100);
+    auto loadReport = nvmeLoad({throttled});
+    CHECK(contains(loadReport, "nvme0 throttled for 120 s of 180 s") && contains(loadReport, "It started after 61 s"));
+    CHECK(contains(loadReport, "read slower than at the start for 120 s of 180 s") && contains(loadReport, "Speed 7001 MB/s at the start, 3000 MB/s at the end"));
+    CHECK(!contains(loadReport, "counted no T1") && !contains(loadReport, "Other programs used the drive"));
+    // The findings are about the last run, the table has both.
+    loadReport = nvmeLoad({throttled, steady});
+    CHECK(loadReport.findings.size() == 1 && contains(loadReport, "nvme0 kept its speed for 180 s. The peak was 80 °C."));
+    CHECK(loadReport.tables.first().rows.size() == 2 && loadReport.tables.first().rows.last().contains("120 s / 0 s"));
+    CHECK(loadReport.tables.first().rows.first().contains("80 °C / Off"));
+    // Slower without host-managed throttling: no cause is claimed.
+    CHECK(contains(nvmeLoad({loadRun(3000, 0, 180, "time", 100)}), "The drive counted no T1 or T2 throttling"));
+    CHECK(contains(nvmeLoad({loadRun(6900, 0, 90, "limit", 9000)}), "reached its limit of 82 °C after 90 s"));
+    CHECK(contains(nvmeLoad({loadRun(6900, 0, 90, "limit", 9000)}), "Other programs used the drive"));
+    CHECK(contains(nvmeLoad({loadRun(6900, 0, 10, "stopped", 0)}), "too short to compare"));
+    CHECK(contains(nvmeLoad({}), "gave no readings"));
     return 0;
 }

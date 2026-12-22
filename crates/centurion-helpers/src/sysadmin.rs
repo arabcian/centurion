@@ -5,6 +5,7 @@
 //! Every operation has a fixed target:
 //!   - one-shot actions (TRIM, drop caches, a SMART self-test, load / unload a module);
 //!   - a fixed table of runtime sysfs knobs, each with its own value check (`sysfs_set`);
+//!   - sleep cycles with the RTC alarm (testing_sleep), which stream one line per cycle while stdin stays open;
 //!   - per-device power switches (rfkill, USB / PCI runtime PM) whose device name is shape-checked;
 //!   - a fixed list of configuration files (`CONFS`), plus the existing *.conf files of /etc/modprobe.d named by
 //!     file name only (`modprobe_d.<name>`): validated, backed up, written atomically.
@@ -221,7 +222,7 @@ fn find_bin(name: &str) -> Option<PathBuf> {
 }
 
 /// Runs a trusted system binary with a clean environment; (success, stdout+stderr), killed after `secs`.
-fn run(name: &str, args: &[&str], secs: u64) -> (bool, String) {
+pub(crate) fn run(name: &str, args: &[&str], secs: u64) -> (bool, String) {
     let Some(bin) = find_bin(name) else { return (false, format!("{name} is not installed")) };
     let output = match crate::child_output::capture(&bin, args, Duration::from_secs(secs), 1 << 20, 64 << 10) {
         Ok(output) => output,
@@ -482,6 +483,7 @@ pub fn handle(req: &Value) -> Value {
             };
             from(write_sysfs(&path, control).map(|_| format!("{dev}: power/control = {control}")))
         }
+        "sleep_cycles" => crate::testing_sleep::run(req),
         "sysfs_set" => from(sysfs_set(s("key"), s("value"))),
         "testing_write" => crate::testing_knobs::apply(req),
         // NVIDIA modprobe options persist and change driver behaviour: password, never a silent grant.

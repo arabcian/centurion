@@ -117,7 +117,7 @@ set(CENTURION_GUI_SOURCES
     src/componentreports.cpp src/componentreports.h
     src/systemdiagnostics.cpp src/systemdiagnostics.h
     src/testingpage.cpp src/testingpage.h src/testingmodel.cpp src/testingmodel.h
-    src/testingknobdialog.cpp src/testingknobdialog.h
+    src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h
     src/distroprofile.cpp src/distroprofile.h
     src/eventinfo.cpp    src/eventinfo.h
     src/klogpage.cpp     src/klogpage.h
@@ -590,6 +590,13 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-testingmodel-test PRIVATE Qt6::Core Qt6::DBus)
     target_compile_definitions(centurion-testingmodel-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME health-testing-model COMMAND centurion-testingmodel-test)
+    add_executable(centurion-testingknobdialog-test tests/testingknobdialog_test.cpp src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h src/acpievents.cpp src/acpievents.h src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h
+        src/testingmodel.cpp src/diagreport.cpp src/diagsources.cpp src/trialbar.cpp src/trialbar.h src/theme.cpp src/theme.h src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
+    target_link_libraries(centurion-testingknobdialog-test PRIVATE Qt6::Widgets Qt6::DBus)
+    target_compile_definitions(centurion-testingknobdialog-test PRIVATE QT_NO_KEYWORDS
+        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
+    add_test(NAME health-testing-dialog COMMAND centurion-testingknobdialog-test)
+    set_tests_properties(health-testing-dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     add_executable(centurion-gui-tests tests/int64spinbox_test.cpp src/int64spinbox.cpp src/int64spinbox.h)
     target_link_libraries(centurion-gui-tests PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-gui-tests PRIVATE QT_NO_KEYWORDS)

@@ -1,7 +1,9 @@
 #pragma once
 #include "diagreport.h"
+#include <QDateTime>
 #include <QJsonArray>
 #include <QMap>
+#include <QPair>
 #include <QSet>
 #include <optional>
 
@@ -11,7 +13,21 @@ struct PowerSample {
     std::optional<double> watts;
 };
 
+/// Same boot, power source and profile, all of them known.
+bool samePower(const PowerSample &a, const PowerSample &b);
 PowerSample powerSample(const QString &root = {});
+/// The battery repeats a reading (W) until its controller has a new one. These are the new ones, without the first: it
+/// may average over what came before the capture. A capture needs MinReadings of them.
+QList<double> newReadings(const QList<PowerSample> &samples);
+constexpr int MinReadings = 5;
+
+/// What Testing changed, from root's journal (centurion_helpers::testing_journal). Newest change first.
+struct ChangeLog {
+    QStringList active;    // can be restored now
+    QStringList crashed;   // in effect when an earlier session ended unexpectedly
+    QString crashedBoot;
+};
+ChangeLog changeLog(const QString &root = {});
 
 struct LinkRun {
     quint64 captureOrder = 0;
@@ -26,27 +42,86 @@ struct LinkRun {
 };
 
 diag::Report pcieState(const LinkRun &run);
-diag::Report pcieComparison(const LinkRun &a, const LinkRun &b);
+/// `judgePower` false leaves out the battery finding, for a caller with its own.
+diag::Report pcieComparison(const LinkRun &a, const LinkRun &b, bool judgePower = true);
+/// One automatic A-B-B-A run (TestingExperiment).
+struct AbRun {
+    QString setting, valueA, valueB;
+    QList<QList<PowerSample>> blocks;  // A, B, B, A
+    LinkRun a, b;                      // link readings around the first A block and around both B blocks
+    QJsonArray latencyA, latencyB;     // health-reader disk_latency; empty when no NVMe drive is behind the setting
+    QString latencyError;
+    QString error;                     // why it ended early; empty = complete
+};
+diag::Report abReport(const AbRun &run);
+
+/// The experiment journal: one record per finished A/B run, in the user's data directory. `write` is the run's
+/// testing_write request. Runs with the same setting, values and profile are repeats of each other.
+QJsonObject abRecord(const AbRun &run, const QJsonObject &write, const QString &root = {});
+/// Every saved run, oldest first. `readable` false = the file exists but cannot be used.
+QJsonArray savedRuns(bool *readable = nullptr);
+/// Adds the record to `runs` and saves them. Empty = saved, else the reason; `runs` holds the record either way.
+QString saveRun(const QJsonObject &record, QJsonArray &runs);
+/// What the repeats of `record` in `runs` say together.
+diag::Finding repeatFinding(const QJsonArray &runs, const QJsonObject &record);
+diag::Report runJournal(const QJsonArray &runs, bool readable = true);
+diag::Report latencyReport(const QJsonArray &disks);
+/// NvmeLoad runs of this visit, oldest first; the findings are about the last one.
+diag::Report nvmeLoad(const QJsonArray &runs);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
 QJsonObject nvidiaSnapshot(const QString &root = {});
 diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now);
 
 struct LimitSample {
     PowerSample power;
-    QMap<QString, QString> limits;
+    QMap<QString, double> limits; // the name ends with the unit
     QMap<QString, QString> actors;
-    qint64 elapsedMs = -1;
 };
 LimitSample limitSample();
-diag::Report firmwareLimits(const QList<LimitSample> &samples);
+
+/// The limits over an observation (LimitWatch): each change that a second sample confirms, and the events near it.
+class LimitLog {
+public:
+    void event(const QDateTime &at, const QString &text);
+    void add(const LimitSample &sample, const QDateTime &at);
+    int samples() const { return samples_; }
+    int changes() const { return int(changes_.size()); }
+    diag::Report report() const;
+    QString effectiveError; // why the CPU's effective limits are missing; empty = read
+
+private:
+    struct Event { QDateTime at; QString text; };
+    struct Pending { QDateTime since, at; double value = 0; };
+    struct Change { QDateTime since, at; QString limit; double from = 0, to = 0; QString profile, supply; };
+    struct Range { double first = 0, last = 0, low = 0, high = 0; int count = 0; };
+    struct Context { QDateTime at; QString profile, supply; };
+    QList<Event> events_;
+    QList<Change> changes_;
+    QList<Context> contexts_;
+    QMap<QString, Range> ranges_;
+    QMap<QString, double> stable_;
+    QMap<QString, Pending> pending_;
+    QMap<QString, QString> actors_;
+    QDateTime last_;
+    int samples_ = 0;
+};
+
+/// A run of `sysadmin-helper sleep_cycles`: {"cycles", "mode", "runs": [one line per sleep], "stopped", "error"}.
+diag::Report sleepReport(const QJsonObject &run);
 
 struct WmiEvent {
     QString deviceClass, busId;
     uint type = 0;
     bool operator<(const WmiEvent &other) const;
 };
+struct KeySeen {
+    int count = 0;
+    qint64 firstMs = -1;
+};
 struct WmiWindow {
     QMap<WmiEvent, int> counts;
+    QMap<QPair<QString, QString>, KeySeen> keys; // {input device, keyName()}
+    QString keyError; // why keys were not read
     bool complete = false;
     int gaps = 0;
     QMap<WmiEvent, qint64> firstMs;
@@ -54,6 +129,12 @@ struct WmiWindow {
     PowerSample before, after;
 };
 QMap<uint, QStringList> wmiInventory(const QString &root = {});
+bool wmiNotification(const QString &deviceClass, const QString &busId);
+/// What a notification code stands for: the names of its GUIDs and, on the model it was observed on, the actions that
+/// send it. Empty when neither is known.
+QString wmiMeaning(uint code, const QStringList &guids, const QString &root = {});
+/// The key or switch in one line of `health-reader hotkeys`, empty for any other line.
+QString keyName(const QJsonObject &line);
 diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,
-                       const QList<WmiWindow> &actions, const QString &action);
+                       const QList<WmiWindow> &actions, const QString &action, const QString &root = {});
 }

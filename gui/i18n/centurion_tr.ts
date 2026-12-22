@@ -37647,28 +37647,83 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Number of sleeps</source><translation>Uyku sayısı</translation></message>
+        <message><source>Sleep</source><translation>Uyku</translation></message>
+        <message><source>Sleep %1 of %2 is over.</source><translation>%2 uykudan %1. bitti.</translation></message>
+        <message><source>Sleep Test</source><translation>Uyku Testi</translation></message>
+        <message><source>Sleep test ended.</source><translation>Uyku testi bitti.</translation></message>
+        <message><source>Sleeps: %1</source><translation>Uyku: %1</translation></message>
+        <message><source>Start sleep test…</source><translation>Uyku testini başlat…</translation></message>
+        <message><source>Starting the sleep test…</source><translation>Uyku testi başlatılıyor…</translation></message>
+        <message><source>Stopping. If the machine is already on its way to sleep, it still wakes itself.</source><translation>Durduruluyor. Bilgisayar uykuya geçmeye başladıysa yine kendi kendine uyanır.</translation></message>
+        <message><source>The machine goes to sleep and wakes itself %1 times. This takes about %2 minutes.
+
+Save your work first. If the machine does not wake, you have to hold the power button to switch it off, and unsaved work is lost.
+
+Leave the lid open and the machine alone until the test ends. Start now?</source><translation>Bilgisayar %1 kez uyuyup kendi kendine uyanır. Bu yaklaşık %2 dakika sürer.
+
+Önce çalışmanızı kaydedin. Bilgisayar uyanmazsa güç düğmesini basılı tutarak kapatmanız gerekir ve kaydedilmemiş çalışmalar kaybolur.
+
+Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi başlatılsın mı?</translation></message>
+        <message><source>The machine goes to sleep now and wakes itself.</source><translation>Bilgisayar şimdi uyuyor ve kendi kendine uyanacak.</translation></message>
+        <message><source>Use this test when something is missing or behaves differently after sleep, or after changing a PCIe, NVMe or NVIDIA setting. The machine sleeps for about 40 seconds and wakes itself, as often as you choose. Every device and setting is compared with its state before the first sleep.</source><translation>Uykudan sonra bir şey kayboluyorsa veya farklı davranıyorsa ya da bir PCIe, NVMe veya NVIDIA ayarını değiştirdiyseniz bu testi kullanın. Bilgisayar seçtiğiniz sayıda, her seferinde yaklaşık 40 saniye uyuyup kendi kendine uyanır. Bütün aygıtlar ve ayarlar ilk uykudan önceki hâlleriyle karşılaştırılır.</translation></message>
+        <message><source>Preparing the capture…</source><translation>Kayıt hazırlanıyor…</translation></message>
+        <message><source>%1 min</source><translation>%1 dk</translation></message>
+        <message><source>Length of the observation</source><translation>Gözlem süresi</translation></message>
+        <message><source>Observing power limits…</source><translation>Güç limitleri izleniyor…</translation></message>
+        <message><source>Observing · %1 of %2 min · %3 samples · changes: %4</source><translation>İzleniyor · %1 / %2 dk · %3 örnek · değişim: %4</translation></message>
+        <message><source>Start observation</source><translation>Gözlemi başlat</translation></message>
+        <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. For a change that comes rarely, observe for 30 or 60 minutes; the observation goes on while you use other pages.</source><translation>İşlemci veya ekran kartı güç limitleri beklenmedik biçimde değişiyorsa bu testi kullanın. Önce şarj aletini ve profili değiştirmeden izleyin. Ardından birini değiştirip hangi limitlerin buna uyduğunu görün. Seyrek görülen değişimler için 30 veya 60 dakika izleyin. Siz başka sayfaları kullanırken gözlem sürer.</translation></message>
+        <message><source>Drive to load</source><translation>Yük uygulanacak disk</translation></message>
+        <message><source>Start load test</source><translation>Yük testini başlat</translation></message>
+        <message><source>Read from the drive for three minutes and record its temperature, speed and throttling. It writes nothing and stops at the drive's warning temperature.</source><translation>Diskten üç dakika boyunca okur; sıcaklığını, hızını ve hız kısmasını kaydeder. Diske bir şey yazmaz ve diskin uyarı sıcaklığında durur.</translation></message>
+        <message><source>Temperature</source><translation>Sıcaklık</translation></message>
+        <message><source>Read speed</source><translation>Okuma hızı</translation></message>
+        <message><source>The drive is already at its temperature limit or reports no temperature. No load was started.</source><translation>Disk zaten sıcaklık sınırında ya da sıcaklık bildirmiyor. Yük başlatılmadı.</translation></message>
+        <message><source>Load test ended. Let the drive cool down before the next one.</source><translation>Yük testi bitti. Yeni testten önce diskin soğumasını bekleyin.</translation></message>
+        <message><source>Starting the load test…</source><translation>Yük testi başlatılıyor…</translation></message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>Reading from %1 · %2 of %3 s · %4 °C, stops at %5 °C</source><translation>%1 okunuyor · %2 / %3 sn · %4 °C, %5 °C’de durur</translation></message>
+        <message><source>Experiment journal</source><translation>Deney günlüğü</translation></message>
+        <message><source>Show every finished A/B experiment and how often repeats agreed.</source><translation>Tamamlanan tüm A/B deneylerini ve tekrarların ne sıklıkla aynı sonucu verdiğini gösterir.</translation></message>
+        <message><source>Saved experiments: %1</source><translation>Kayıtlı deney: %1</translation></message>
+        <message><source>The run was not saved. %1</source><translation>Deney kaydedilemedi. %1</translation></message>
+        <message><source>Measure drive latency</source><translation>Disk gecikmesini ölç</translation></message>
+        <message><source>Time small reads after short and long pauses on every NVMe drive. Takes up to 30 seconds and writes nothing.</source><translation>Tüm NVMe disklerde kısa ve uzun duraklamalardan sonraki küçük okumaların süresini ölçer. En fazla 30 saniye sürer ve diske hiçbir şey yazmaz.</translation></message>
+        <message><source>Measuring drive latency. Leave the machine idle for about 30 seconds…</source><translation>Disk gecikmesi ölçülüyor. Bilgisayarı yaklaşık 30 saniye boşta bırakın…</translation></message>
+        <message><source>Drive latency read complete.</source><translation>Disk gecikmesi ölçümü tamamlandı.</translation></message>
+        <message><source>A/B experiment complete. A · %1 is active again.</source><translation>A/B deneyi tamamlandı. A · %1 yeniden etkin.</translation></message>
+        <message><source>A/B experiment stopped. %1</source><translation>A/B deneyi durdu. %1</translation></message>
+        <message><source>Stopped before completion.</source><translation>Tamamlanmadan durduruldu.</translation></message>
+        <message><source>Restore all original values</source><translation>Tümünü başlangıca döndür</translation></message>
+        <message><source>Dismiss</source><translation>Kapat</translation></message>
+        <message><source>An earlier session ended unexpectedly while Testing changes were in effect. The restart reset them.</source><translation>Test değişiklikleri etkinken önceki bir oturum beklenmedik şekilde sona erdi. Yeniden başlatma bu değişiklikleri sıfırladı.</translation></message>
+        <message><source>Last change: %1</source><translation>Son değişiklik: %1</translation></message>
+        <message><source>Also in effect: %1</source><translation>Etkin olan diğer değişiklikler: %1</translation></message>
+        <message><source>Testing has changed nothing that is still in effect.</source><translation>Test sayfasında yapılmış ve hâlâ etkin olan bir değişiklik yok.</translation></message>
+        <message><source>Restoring the original values…</source><translation>İlk değerler geri yükleniyor…</translation></message>
+        <message><source>All original values are back.</source><translation>Tüm ilk değerler geri yüklendi.</translation></message>
+        <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin. PCIe ve NVMe değişiklikleri, korumayı seçmezseniz 15 saniye sonra önceki değerine döner. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
         <message><source>Unlock Centurion with your PIN to use Testing.</source><translation>Test sayfasını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
-        <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it.</source><translation>CPU veya GPU güç limitleri beklenmedik şekilde değiştiğinde bu testi kullanın. Önce şarj durumu ve profil sabitken gözlemleyin. Ardından bunlardan birini değiştirerek hangi limitlerin buna bağlı olduğunu inceleyin.</translation></message>
-        <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları ve varsa profil değişimini karşılaştırın.</translation></message>
+        <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events, the keys the desktop receives and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları, masaüstüne ulaşan tuşları ve varsa profil değişimini karşılaştırın.</translation></message>
         <message><source>Experimental</source><translation>Deneysel</translation></message>
         <message><source>Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Deneyler salt okunur modda başlar. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
         <message><source>Unlock experimental settings</source><translation>Deneysel ayarların kilidini aç</translation></message>
         <message><source>Experimental Settings</source><translation>Deneysel Ayarlar</translation></message>
-        <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first and keep a record of the original values. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin ve ilk değerleri not edin. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
         <message><source>Edit settings…</source><translation>Ayarları düzenle…</translation></message>
         <message><source>PCIe</source><translation>PCIe</translation></message>
-        <message><source>Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. Ölçümler arasında tek bir PCIe ayarını değiştirin. ASPM veya Runtime PM ölçerken PCIe neslini sabit tutun. Ölçümleri ters sırayla tekrarlayın.</translation></message>
+        <message><source>Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order. Run A/B in Edit settings does the whole sequence for one setting.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. Ölçümler arasında tek bir PCIe ayarını değiştirin. ASPM veya Runtime PM ölçerken PCIe neslini sabit tutun. Ölçümleri ters sırayla tekrarlayın. Ayarları düzenle içindeki A/B deneyi, tek bir ayar için tüm sırayı kendisi yürütür.</translation></message>
         <message><source>Read PCIe state</source><translation>PCIe durumunu oku</translation></message>
         <message><source>Capture A</source><translation>A ölçümünü al</translation></message>
         <message><source>Capture B</source><translation>B ölçümünü al</translation></message>
         <message><source>Stop</source><translation>Durdur</translation></message>
-        <message><source>Take six battery readings and read PCIe settings and AER counters at both ends of the sample.</source><translation>Altı pil ölçümü alır. Ölçümün başında ve sonunda PCIe ayarlarını ve AER sayaçlarını okur.</translation></message>
+        <message><source>Read the battery until it has reported enough new values, 12 to 45 seconds, and read PCIe settings and AER counters at both ends.</source><translation>Pil yeterince yeni değer bildirene kadar 12 ile 45 saniye arasında ölçer. Ölçümün başında ve sonunda PCIe ayarlarını ve AER sayaçlarını okur.</translation></message>
         <message><source>Not entered</source><translation>Girilmedi</translation></message>
         <message><source>Optional. After each capture, enter the same workload latency statistic, such as p95 read latency or p95 network RTT.</source><translation>İsteğe bağlı. Her ölçümden sonra aynı iş yükü gecikme istatistiğini girin. Örneğin p95 okuma gecikmesini veya p95 ağ gidiş dönüş süresini kullanın.</translation></message>
         <message><source>Workload latency</source><translation>İş yükü gecikmesi</translation></message>
         <message><source>Workload latency %1</source><translation>İş yükü gecikmesi %1</translation></message>
         <message><source>NVMe Thermal</source><translation>NVMe Isı Yönetimi</translation></message>
-        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın.</translation></message>
+        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın. Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı canlı gösterir.</translation></message>
         <message><source>Read controllers</source><translation>Denetleyicileri oku</translation></message>
         <message><source>NVIDIA Options</source><translation>NVIDIA Seçenekleri</translation></message>
         <message><source>Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücüyü veya bir modül seçeneğini değiştirmeden önce referansı kaydedin. Açılıştan sonra tekrar okuyun. Her deneyde tek değişkeni değiştirip uykudan dönüşü, profil oluşturucu erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
@@ -37677,7 +37732,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>A local NVIDIA baseline is saved.</source><translation>Yerel bir NVIDIA referansı kayıtlı.</translation></message>
         <message><source>Power Limit Drift</source><translation>Güç Limiti Değişimi</translation></message>
         <message><source>Sample firmware limits for one minute with the profile and charger steady. Repeat while deliberately changing the profile or charger to see expected transitions separately from unexplained drift.</source><translation>Profil ve şarj durumu sabitken firmware limitlerini bir dakika izleyin. Beklenen geçişleri görmek için profili veya şarj durumunu bilerek değiştirirken ölçümü tekrarlayın.</translation></message>
-        <message><source>Start 60-second observation</source><translation>60 saniyelik gözlemi başlat</translation></message>
         <message><source>WMI Events</source><translation>WMI Olayları</translation></message>
         <message><source>Capture a quiet window first. Then trigger the selected action once per window, in at least two separate windows. Candidates must recur in each action window and be absent from the quiet window.</source><translation>Önce sessiz bir kayıt alın. Sonra seçilen işlemi en az iki ayrı kayıtta, kayıt başına bir kez yapın. Aday olay her işlem kaydında görülmeli ve sessiz kayıtta bulunmamalıdır.</translation></message>
         <message><source>Action to correlate</source><translation>Eşleştirilecek işlem</translation></message>
@@ -37688,14 +37742,11 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Capture action window</source><translation>İşlem kaydı al</translation></message>
         <message><source>Ready to capture.</source><translation>Ölçüme hazır.</translation></message>
         <message><source>Experimental evidence. Readings require confirmation before the feature is promoted.</source><translation>Deneysel bulgular. Özellik kalıcı bölüme taşınmadan önce ölçümler doğrulanmalıdır.</translation></message>
-        <message><source>Observing firmware limits…</source><translation>Firmware limitleri izleniyor…</translation></message>
         <message><source>Battery sampling timed out.</source><translation>Pil ölçümü zaman aşımına uğradı.</translation></message>
-        <message><source>%1 s elapsed · %2 samples</source><translation>%1 sn geçti · %2 örnek</translation></message>
-        <message><source>Battery readings %1 / %2</source><translation>Pil ölçümleri %1 / %2</translation></message>
+        <message><source>Measuring, %1 s. New battery readings: %2, at least %3 needed.</source><translation>Ölçülüyor, %1 sn. Yeni pil okuması: %2, en az %3 gerekli.</translation></message>
         <message><source>Reading PCIe settings and state…</source><translation>PCIe ayarları ve durumu okunuyor…</translation></message>
         <message><source>PCIe state read complete.</source><translation>PCIe durumu okundu.</translation></message>
-        <message><source>Capture A complete.</source><translation>A ölçümü tamamlandı.</translation></message>
-        <message><source>Capture B complete.</source><translation>B ölçümü tamamlandı.</translation></message>
+        <message><source>Capture %1 complete. New battery readings: %2.</source><translation>%1 ölçümü tamamlandı. Yeni pil okuması: %2.</translation></message>
         <message><source>Observation ended · %1 samples</source><translation>Gözlem bitti · %1 örnek</translation></message>
         <message><source>Capture stopped. Previous results are available.</source><translation>Ölçüm durduruldu. Önceki sonuçlar görüntülenebilir.</translation></message>
         <message><source>Reading controller capabilities and current thresholds…</source><translation>Denetleyici yetenekleri ve etkin eşikler okunuyor…</translation></message>
@@ -37713,7 +37764,48 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Capture window cancelled.</source><translation>Kayıt iptal edildi.</translation></message>
     </context>
     <context>
+        <name>TestingExperiment</name>
+        <message><source>Measuring drive latency · %1…</source><translation>Disk gecikmesi ölçülüyor · %1…</translation></message>
+        <message><source>Run this experiment on battery. No discharge reading is available.</source><translation>Bu deneyi pilde çalıştırın. Pilin boşalma hızı okunamıyor.</translation></message>
+        <message><source>Reading PCIe settings and state…</source><translation>PCIe ayarları ve durumu okunuyor…</translation></message>
+        <message><source>Stopping after the current step…</source><translation>Geçerli adım bitince durdurulacak…</translation></message>
+        <message><source>Step %1 of 4 · %2</source><translation>Adım %1 / 4 · %2</translation></message>
+        <message><source>%1 · settling, %2 s</source><translation>%1 · durulması bekleniyor, %2 sn</translation></message>
+        <message><source>%1 · measuring, %2 s</source><translation>%1 · ölçülüyor, %2 sn</translation></message>
+        <message><source>The power source, profile or battery reading changed during the experiment.</source><translation>Deney sırasında güç kaynağı, profil veya pil okuması değişti.</translation></message>
+        <message><source>Applying B · %1. Enter your password to continue.</source><translation>B · %1 uygulanıyor. Devam etmek için parolanızı girin.</translation></message>
+        <message><source>The setting did not change.</source><translation>Ayar değişmedi.</translation></message>
+        <message><source>Restoring A · %1…</source><translation>A · %1 geri yükleniyor…</translation></message>
+        <message><source>A was not restored on request (%1). It returns when the trial time ends.</source><translation>A hemen geri yüklenemedi (%1). Deneme süresi dolunca kendiliğinden geri gelir.</translation></message>
+        <message><source>The trial time ended before B was fully measured.</source><translation>B tam ölçülemeden deneme süresi doldu.</translation></message>
+    </context>
+    <context>
         <name>TestingKnobDialog</name>
+        <message><source>Run A/B…</source><translation>A/B deneyi…</translation></message>
+        <message><source>Measure battery draw with the running value (A) and the selected value (B), then return to A.</source><translation>Pil tüketimini şu anki değerle (A) ve seçilen değerle (B) ölçer, sonra A değerine döner.</translation></message>
+        <message><source>A/B Experiment</source><translation>A/B Deneyi</translation></message>
+        <message><source>A · %1
+B · %2
+
+Centurion measures battery draw in A-B-B-A order and then returns to A. It also times the NVMe drives behind the setting. The run takes three to four minutes. Your password is needed once, after about a minute.
+
+Run on battery. Keep the workload, profile and screen brightness the same, and stop the screen from dimming. If B causes a problem, A returns by itself within three minutes.</source><translation>A · %1
+B · %2
+
+Centurion pil tüketimini A-B-B-A sırasıyla ölçer ve sonunda A değerine döner. Ayarın bağlı olduğu NVMe disklerin yanıt süresini de ölçer. Üç dört dakika sürer. Yaklaşık bir dakika sonra bir kez parolanız istenir.
+
+Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını değiştirmeyin, ekranın kararmasını engelleyin. B sorun çıkarırsa A en geç üç dakika içinde kendiliğinden geri gelir.</translation></message>
+        <message><source>Restore original value</source><translation>İlk değeri geri yükle</translation></message>
+        <message><source>The value before the first change in Testing. All L1 states of a PCIe link are restored together.</source><translation>Test sayfasındaki ilk değişiklikten önceki değer. Bir PCIe bağlantısının tüm L1 durumları birlikte geri yüklenir.</translation></message>
+        <message><source>Keep</source><translation>Koru</translation></message>
+        <message><source>Revert now</source><translation>Şimdi geri al</translation></message>
+        <message><source>Keep this change? The previous value returns in %1 s.</source><translation>Bu değişiklik korunsun mu? Önceki değer %1 sn içinde geri gelir.</translation></message>
+        <message><source>Keeping the change…</source><translation>Değişiklik korunuyor…</translation></message>
+        <message><source>Restoring the value…</source><translation>Değer geri yükleniyor…</translation></message>
+        <message><source>Kept. The original value can still be restored.</source><translation>Korundu. İlk değer daha sonra da geri yüklenebilir.</translation></message>
+        <message><source>The original value is back.</source><translation>İlk değer geri yüklendi.</translation></message>
+        <message><source>The previous value is back.</source><translation>Önceki değer geri yüklendi.</translation></message>
+        <message><source>The trial has ended. The running value is shown.</source><translation>Deneme süresi doldu. Şu an geçerli olan değer gösteriliyor.</translation></message>
         <message><source>Temperatures are in Celsius. Select Off at the bottom of the range to disable a threshold. T1 must be below T2 when both are active.</source><translation>Sıcaklıklar santigrat cinsindendir. Eşiği devre dışı bırakmak için aralığın en altındaki Kapalı seçeneğini kullanın. İkisi de etkinse T1, T2’den düşük olmalıdır.</translation></message>
         <message><source>Off</source><translation>Kapalı</translation></message>
         <message><source>Record kernel PCIe link events for this change</source><translation>Bu değişiklik için çekirdeğin PCIe bağlantı olaylarını kaydet</translation></message>
@@ -37737,7 +37829,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Experimental Settings</source><translation>Deneysel Ayarlar</translation></message>
         <message><source>Setting or device</source><translation>Ayar veya aygıt</translation></message>
         <message><source>Refresh</source><translation>Yenile</translation></message>
-        <message><source>Restore previous value</source><translation>Önceki değeri geri yükle</translation></message>
         <message><source>Apply</source><translation>Uygula</translation></message>
         <message><source>Checking writable settings…</source><translation>Yazılabilir ayarlar kontrol ediliyor…</translation></message>
         <message><source>No writable settings in this section are available on the running device.</source><translation>Bu bölümde, çalışan aygıtta yazılabilir bir ayar bulunamadı.</translation></message>
@@ -37761,22 +37852,217 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>The helper timed out and is still finishing. Refresh before retrying.</source><translation>Yardımcı işlem zaman aşımına uğradı ve hâlâ çalışıyor. Tekrar denemeden önce değerleri yenileyin.</translation></message>
     </context>
     <context>
+        <name>HelperStream</name>
+        <message><source>This reading is not available in this session.</source><translation>Bu okuma bu oturumda kullanılamıyor.</translation></message>
+        <message><source>The reading was not authorized.</source><translation>Okumaya izin verilmedi.</translation></message>
+        <message><source>The helper ended (exit code %1).</source><translation>Yardımcı işlem sona erdi (çıkış kodu %1).</translation></message>
+    </context>
+    <context>
+        <name>LimitWatch</name>
+        <message><source>ryzen_smu is not loaded.</source><translation>ryzen_smu yüklü değil.</translation></message>
+        <message><source>Suspend and resume</source><translation>Uyku ve uyanma</translation></message>
+    </context>
+    <context>
+        <name>NvmeLoad</name>
+        <message><source>The load test failed.</source><translation>Yük testi başarısız oldu.</translation></message>
+    </context>
+    <context>
         <name>HealthTesting</name>
-        <message><source>Firmware Limit Coverage</source><translation>Ölçülen Firmware Limitleri</translation></message>
-        <message><source>First (W)</source><translation>İlk ölçüm (W)</translation></message>
-        <message><source>Last (W)</source><translation>Son ölçüm (W)</translation></message>
-        <message><source>Min / max (W)</source><translation>En düşük / en yüksek (W)</translation></message>
+        <message><source>New battery readings: A %1 · B %2. Each capture needs %3.</source><translation>Yeni pil okuması: A %1 · B %2. Her ölçüm için %3 gerekli.</translation></message>
+        <message><source>%1 of %2 sleeps failed.</source><translation>%2 uykudan %1 tanesi başarısız oldu.</translation></message>
+        <message><source>%1 settings had another value after waking.</source><translation>Uyanınca %1 ayarın değeri farklıydı.</translation></message>
+        <message><source>%1 sleeps ended before the alarm.</source><translation>%1 uyku alarmdan önce bitti.</translation></message>
+        <message><source>A charger or profile change during the test can also be the reason.</source><translation>Test sırasında şarj aletinin veya profilin değişmesi de buna yol açabilir.</translation></message>
+        <message><source>Asleep</source><translation>Uyuduğu süre</translation></message>
+        <message><source>Deep sleep</source><translation>Derin uyku</translation></message>
+        <message><source>Devices off in</source><translation>Aygıtlar kapandı</translation></message>
+        <message><source>Devices on in</source><translation>Aygıtlar açıldı</translation></message>
+        <message><source>Did not sleep: %1</source><translation>Uyumadı: %1</translation></message>
+        <message><source>Event</source><translation>Olay</translation></message>
+        <message><source>Message</source><translation>İleti</translation></message>
+        <message><source>Result</source><translation>Sonuç</translation></message>
+        <message><source>Sleep</source><translation>Uyku</translation></message>
+        <message><source>Sleeps</source><translation>Uykular</translation></message>
+        <message><source>Woken by</source><translation>Uyandıran</translation></message>
+        <message><source>Every device and setting came back after %1 sleeps.</source><translation>%1 uykunun ardından bütün aygıtlar ve ayarlar geri geldi.</translation></message>
+        <message><source>Everything came back</source><translation>Her şey geri geldi</translation></message>
+        <message><source>Hardware Events in the Kernel Log</source><translation>Çekirdek Günlüğündeki Donanım Olayları</translation></message>
+        <message><source>Health → Sleep &amp; wake lists the devices that may wake the machine.</source><translation>Bilgisayarı uyandırabilen aygıtlar Sağlık → Uyku ve uyanma sayfasında listelenir.</translation></message>
+        <message><source>Health → Sleep &amp; wake shows what keeps the hardware awake.</source><translation>Donanımı neyin uyanık tuttuğunu Sağlık → Uyku ve uyanma sayfası gösterir.</translation></message>
+        <message><source>If the machine never woke, Health → Investigations → Sleep / Resume Failure Matrix lists that sleep after the restart.</source><translation>Bilgisayar hiç uyanmadıysa, yeniden başlattıktan sonra o uykuyu Sağlık → İncelemeler → Uyku / Uyanma Hata Matrisi listeler.</translation></message>
+        <message><source>It slept on until something else woke it, such as the power button.</source><translation>Güç düğmesi gibi başka bir şey uyandırana kadar uyumaya devam etti.</translation></message>
+        <message><source>Last failure: %1</source><translation>Son hata: %1</translation></message>
+        <message><source>Missing after sleep %1: %2.</source><translation>%1. uykudan sonra kayıp: %2.</translation></message>
+        <message><source>Missing: %1</source><translation>Kayıp: %1</translation></message>
+        <message><source>Only %1% of the sleep was deep.</source><translation>Uykunun yalnızca %%1 kadarı derindi.</translation></message>
+        <message><source>Restart to get them back. If it happens again, repeat the test without the settings changed in Testing.</source><translation>Geri gelmeleri için bilgisayarı yeniden başlatın. Tekrar olursa testi, Deneysel sayfasında değiştirilen ayarlar olmadan yineleyin.</translation></message>
+        <message><source>Settings Changed by Sleep</source><translation>Uykuyla Değişen Ayarlar</translation></message>
+        <message><source>Settings changed</source><translation>Ayarlar değişti</translation></message>
+        <message><source>Sleep Cycles</source><translation>Uyku Döngüsü</translation></message>
+        <message><source>Sleep mode: %1. The kernel gives the share of deep sleep only for s2idle.</source><translation>Uyku kipi: %1. Çekirdek derin uyku oranını yalnızca s2idle için verir.</translation></message>
+        <message><source>Stopped after %1 of %2 sleeps.</source><translation>%2 uykudan %1 tanesi bittikten sonra durduruldu.</translation></message>
+        <message><source>The alarm</source><translation>Alarm</translation></message>
+        <message><source>The alarm did not wake the machine from %1 sleeps.</source><translation>Alarm bilgisayarı %1 uykudan uyandırmadı.</translation></message>
+        <message><source>The first name is the device whose driver refused.</source><translation>İlk ad, sürücüsü uykuyu reddeden aygıttır.</translation></message>
+        <message><source>The kernel logged %1 hardware events during the sleeps.</source><translation>Uykular sırasında çekirdek %1 donanım olayı kaydetti.</translation></message>
+        <message><source>The rest of the time the processor stayed partly awake, which costs battery.</source><translation>Kalan sürede işlemci kısmen uyanık kaldı; bu da pil harcar.</translation></message>
+        <message><source>The test ended after %1 of %2 sleeps.</source><translation>Test %2 uykudan %1 tanesi bittikten sonra sona erdi.</translation></message>
+        <message><source>They had not come back 15 seconds after waking, so the test ended there.</source><translation>Uyandıktan 15 saniye sonra hâlâ geri gelmemişlerdi, bu yüzden test orada bitti.</translation></message>
+        <message><source>They were logged while the machine went to sleep, slept or woke.</source><translation>Bilgisayar uykuya geçerken, uyurken veya uyanırken kaydedildiler.</translation></message>
+        <message><source>Values that no file shows, such as Curve Optimizer offsets, are not compared.</source><translation>Curve Optimizer değerleri gibi hiçbir dosyada görünmeyen değerler karşılaştırılmaz.</translation></message>
+        <message><source>Woken by IRQ %1.</source><translation>Uyandıran IRQ: %1.</translation></message>
+        <message><source>Meaning</source><translation>Anlamı</translation></message>
+        <message><source>Key and Switch Events</source><translation>Tuş ve Anahtar Olayları</translation></message>
+        <message><source>Input device</source><translation>Giriş aygıtı</translation></message>
+        <message><source>Key</source><translation>Tuş</translation></message>
+        <message><source>This is what the desktop receives. Keyboards that can type are never read, so keys they report, such as the brightness keys, can be missing here.</source><translation>Masaüstüne ulaşan olaylar bunlardır. Yazı yazılabilen klavyeler hiç okunmaz. Bu yüzden onların bildirdiği tuşlar, örneğin parlaklık tuşları, burada görünmeyebilir.</translation></message>
+        <message><source>%1 reaches the desktop as %2.</source><translation>%1 masaüstüne %2 olarak ulaşıyor.</translation></message>
+        <message><source>A desktop shortcut can use a key that arrives this way.</source><translation>Bu yolla ulaşan bir tuşa masaüstünde kısayol atanabilir.</translation></message>
+        <message><source>Key events were not read. %1</source><translation>Tuş olayları okunmadı. %1</translation></message>
+        <message><source>Charger change</source><translation>Şarj bağlantısı değişimi</translation></message>
+        <message><source>seen with %1 on this model</source><translation>bu modelde %1 ile görüldü</translation></message>
+        <message><source>Lenovo hotkey</source><translation>Lenovo kısayol tuşu</translation></message>
+        <message><source>Power mode changed</source><translation>Güç modu değişti</translation></message>
+        <message><source>Power mode settings changed</source><translation>Güç modu ayarları değişti</translation></message>
+        <message><source>Charging mode changed</source><translation>Şarj modu değişti</translation></message>
+        <message><source>Effective thermal mode changed</source><translation>Etkin ısı modu değişti</translation></message>
+        <message><source>Fan cooling run finished</source><translation>Fanla soğutma turu bitti</translation></message>
+        <message><source>Key lock changed</source><translation>Tuş kilidi değişti</translation></message>
+        <message><source>GPU state changed</source><translation>GPU durumu değişti</translation></message>
+        <message><source>Overclocking changed</source><translation>Hız aşırtma değişti</translation></message>
+        <message><source>Temperature event</source><translation>Sıcaklık olayı</translation></message>
+        <message><source>Power Limit Changes</source><translation>Güç Limiti Değişimleri</translation></message>
+        <message><source>Limit Changes</source><translation>Limit Değişimleri</translation></message>
+        <message><source>Time</source><translation>Saat</translation></message>
+        <message><source>Before</source><translation>Önce</translation></message>
+        <message><source>After</source><translation>Sonra</translation></message>
+        <message><source>At the same time</source><translation>Aynı sırada</translation></message>
+        <message><source>At the same time lists events from five seconds before the last old value to five seconds after the first new one. Near does not mean cause.</source><translation>“Aynı sırada” sütunu, eski değerin son okunmasından beş saniye öncesi ile yeni değerin ilk okunmasından beş saniye sonrası arasındaki olayları listeler. Yakın olması neden olduğu anlamına gelmez.</translation></message>
+        <message><source>Nothing seen</source><translation>Bir şey görülmedi</translation></message>
+        <message><source>%1 of %2 limit changes had no visible trigger.</source><translation>%2 limit değişiminden %1 tanesinin görünür bir tetikleyicisi yok.</translation></message>
+        <message><source>No profile or power source change, ACPI event, suspend or Centurion helper run was seen near them. The firmware or another program changed the limit.</source><translation>Yakınlarında profil veya güç kaynağı değişimi, ACPI olayı, uyku ya da çalışan bir Centurion yardımcısı görülmedi. Limiti firmware veya başka bir program değiştirdi.</translation></message>
+        <message><source>Check the visible power policy interfaces, stop one of them and observe again.</source><translation>Görünen güç yönetimi arayüzlerini inceleyin, birini durdurup yeniden izleyin.</translation></message>
+        <message><source>Each of the %1 limit changes has an event near it.</source><translation>%1 limit değişiminin her birinin yakınında bir olay var.</translation></message>
+        <message><source>The same event before every change of a limit is the likely trigger.</source><translation>Bir limitin her değişiminden önce aynı olay görülüyorsa olası tetikleyici odur.</translation></message>
+        <message><source>Check the min and max columns for brief changes.</source><translation>Kısa süreli değişimler için en düşük ve en yüksek sütununa bakın.</translation></message>
+        <message><source>A limit needs at least three readable samples. Check whether the firmware or ryzen_smu exports one.</source><translation>Bir limit için en az üç okunabilir örnek gerekir. Firmware’in veya ryzen_smu’nun limit bildirip bildirmediğini denetleyin.</translation></message>
+        <message><source>Observed Limits</source><translation>İzlenen Limitler</translation></message>
+        <message><source>First</source><translation>İlk</translation></message>
+        <message><source>Last</source><translation>Son</translation></message>
+        <message><source>Min / max</source><translation>En düşük / en yüksek</translation></message>
+        <message><source>SMU rows are the limits the CPU applies now. The others are the settings the firmware reports.</source><translation>SMU satırları işlemcinin o anda uyguladığı limitlerdir. Diğerleri firmware’in bildirdiği ayarlardır.</translation></message>
+        <message><source>Profile and Power Source</source><translation>Profil ve Güç Kaynağı</translation></message>
+        <message><source>Since</source><translation>Başlangıç</translation></message>
+        <message><source>The CPU's effective limits were not read. %1</source><translation>İşlemcinin etkin limitleri okunmadı. %1</translation></message>
+        <message><source>NVMe Load Test</source><translation>NVMe Yük Testi</translation></message>
+        <message><source>%1 MB/s</source><translation>%1 MB/s</translation></message>
+        <message><source>Load Tests on This Visit</source><translation>Bu Ziyaretteki Yük Testleri</translation></message>
+        <message><source>Test</source><translation>Test</translation></message>
+        <message><source>T1 / T2</source><translation>T1 / T2</translation></message>
+        <message><source>Length</source><translation>Süre</translation></message>
+        <message><source>Temperature, start to peak</source><translation>Sıcaklık (başlangıç → tepe)</translation></message>
+        <message><source>Speed, start to end</source><translation>Hız (baş → son)</translation></message>
+        <message><source>Slower than at the start</source><translation>Baştan yavaş geçen süre</translation></message>
+        <message><source>T1 / T2 throttling</source><translation>T1 / T2 kısma süresi</translation></message>
+        <message><source>Slower means under 85% of the median speed in the first ten seconds. The drive itself counts the time of T1 (light) and T2 (heavy) throttling.</source><translation>Yavaş, ilk on saniyedeki ortanca hızın yüzde 85’inin altı demektir. T1 (hafif) ve T2 (ağır) kısma süresini diskin kendisi sayar.</translation></message>
+        <message><source>%1 reached its limit of %2 after %3. The load stopped there.</source><translation>%1, %3 sonra %2 sınırına ulaştı. Yük orada durdu.</translation></message>
+        <message><source>The limit is the drive's warning temperature, or 80 °C when it reports none.</source><translation>Sınır, diskin uyarı sıcaklığıdır. Disk bir değer bildirmiyorsa 80 °C kullanılır.</translation></message>
+        <message><source>Check the airflow and the contact between the drive and its heatsink.</source><translation>Hava akışını ve diskin soğutucuya temasını denetleyin.</translation></message>
+        <message><source>%1 throttled for %2 of %3.</source><translation>%1, %3 içinde %2 boyunca hız kıstı.</translation></message>
+        <message><source>%1 throttled for less than a second.</source><translation>%1 bir saniyeden kısa süre hız kıstı.</translation></message>
+        <message><source>Light throttling %1, heavy %2. It started after %3.</source><translation>Hafif kısma %1, ağır kısma %2. Kısma %3 sonra başladı.</translation></message>
+        <message><source>%1 read slower than at the start for %2 of %3.</source><translation>%1, %3 içinde %2 boyunca baştakinden yavaş okudu.</translation></message>
+        <message><source>Speed %1 at the start, %2 at the end.</source><translation>Hız başta %1, sonda %2.</translation></message>
+        <message><source>The drive counted no T1 or T2 throttling. Its own firmware limits or other programs can also slow it down.</source><translation>Disk T1 veya T2 kısması saymadı. Kendi firmware sınırları ya da başka programlar da onu yavaşlatabilir.</translation></message>
+        <message><source>The test was too short to compare speeds.</source><translation>Test hızları karşılaştırmak için çok kısaydı.</translation></message>
+        <message><source>It needs at least 20 seconds.</source><translation>En az 20 saniye gerekir.</translation></message>
+        <message><source>%1 kept its speed for %2. The peak was %3.</source><translation>%1, %2 boyunca hızını korudu. En yüksek sıcaklık %3.</translation></message>
+        <message><source>A read from %1 failed and ended the test.</source><translation>%1 üzerinde bir okuma başarısız oldu ve testi bitirdi.</translation></message>
+        <message><source>Check the drive in Drive health.</source><translation>Diski Disk sağlığı bölümünde denetleyin.</translation></message>
+        <message><source>The temperature could no longer be read, so the load stopped.</source><translation>Sıcaklık artık okunamadığı için yük durduruldu.</translation></message>
+        <message><source>Other programs used the drive during the test.</source><translation>Test sırasında diski başka programlar da kullandı.</translation></message>
+        <message><source>They moved %1 MB. Close them and run the test again for a clean result.</source><translation>%1 MB veri aktardılar. Temiz bir sonuç için onları kapatıp testi tekrarlayın.</translation></message>
+        <message><source>The load test gave no readings.</source><translation>Yük testi hiçbir ölçüm vermedi.</translation></message>
+        <message><source>The experiment journal is unreadable and was not overwritten: %1</source><translation>Deney günlüğü okunamıyor, üzerine yazılmadı: %1</translation></message>
+        <message><source>A %1 · B %2 · profile %3.</source><translation>A %1 · B %2 · profil %3.</translation></message>
+        <message><source>no run had enough battery readings</source><translation>hiçbir deneyde yeterli pil okuması yok</translation></message>
+        <message><source>repeats disagree, B used less power in %1 and more in %2 of %3 runs</source><translation>tekrarlar çelişiyor, %3 deneyin %1 tanesinde B daha az, %2 tanesinde daha çok güç tüketti</translation></message>
+        <message><source>B used less power in %1 of %2 runs</source><translation>%2 deneyin %1 tanesinde B daha az güç tüketti</translation></message>
+        <message><source>B used more power in %1 of %2 runs</source><translation>%2 deneyin %1 tanesinde B daha çok güç tüketti</translation></message>
+        <message><source>no clear difference in battery draw in %1 of %2 runs</source><translation>%2 deneyin %1 tanesinde pil tüketiminde belirgin fark yok</translation></message>
+        <message><source>Average difference %1.</source><translation>Ortalama fark %1.</translation></message>
+        <message><source>After a %1 pause a drive answered later with B in %2 of %3 runs.</source><translation>%1 duraklamadan sonra disk, %3 deneyin %2 tanesinde B ile daha geç yanıt verdi.</translation></message>
+        <message><source>After a %1 pause a drive answered sooner with B in %2 of %3 runs.</source><translation>%1 duraklamadan sonra disk, %3 deneyin %2 tanesinde B ile daha erken yanıt verdi.</translation></message>
+        <message><source>The kernel, BIOS or NVIDIA driver changed between these runs.</source><translation>Bu deneyler arasında çekirdek, BIOS veya NVIDIA sürücüsü değişti.</translation></message>
+        <message><source>Collect at least three runs. A real effect shows the same direction every time.</source><translation>En az üç deney yapın. Gerçek bir etki her seferinde aynı yönde çıkar.</translation></message>
+        <message><source>Runs differ. Keep the workload and screen brightness the same and run it again.</source><translation>Deneyler farklı sonuç verdi. İş yükünü ve ekran parlaklığını sabit tutup deneyi tekrarlayın.</translation></message>
+        <message><source>Experiment Journal</source><translation>Deney Günlüğü</translation></message>
+        <message><source>The experiment journal could not be read.</source><translation>Deney günlüğü okunamadı.</translation></message>
+        <message><source>No A/B experiment has been saved yet.</source><translation>Henüz kayıtlı bir A/B deneyi yok.</translation></message>
+        <message><source>Run A/B in Edit settings. Each finished run is saved here.</source><translation>Ayarları düzenle içinden A/B deneyini çalıştırın. Tamamlanan her deney burada saklanır.</translation></message>
+        <message><source>Saved A/B Experiments</source><translation>Kayıtlı A/B Deneyleri</translation></message>
+        <message><source>Date</source><translation>Tarih</translation></message>
+        <message><source>A</source><translation>A</translation></message>
+        <message><source>B</source><translation>B</translation></message>
+        <message><source>Battery A</source><translation>Pil A</translation></message>
+        <message><source>Battery B</source><translation>Pil B</translation></message>
+        <message><source>Difference</source><translation>Fark</translation></message>
+        <message><source>Drive latency</source><translation>Disk gecikmesi</translation></message>
+        <message><source>Kernel</source><translation>Çekirdek</translation></message>
+        <message><source>BIOS</source><translation>BIOS</translation></message>
+        <message><source>NVIDIA driver</source><translation>NVIDIA sürücüsü</translation></message>
+        <message><source>The newest %1 runs are kept on this computer.</source><translation>En yeni %1 deney bu bilgisayarda saklanır.</translation></message>
+        <message><source>Not clear</source><translation>Belirgin değil</translation></message>
+        <message><source>Not measured</source><translation>Ölçülmedi</translation></message>
+        <message><source>Not loaded</source><translation>Yüklü değil</translation></message>
+        <message><source>Latency was not measured because no NVMe drive is behind this setting. Deeper link sleep can save power and still make the first access after idle slower.</source><translation>Bu ayar bir NVMe diske bağlı olmadığı için gecikme ölçülmedi. Daha derin bağlantı uykusu güç tasarrufu sağlarken boşta kalma sonrası ilk erişimi yavaşlatabilir.</translation></message>
+        <message><source>%1 µs</source><translation>%1 µs</translation></message>
+        <message><source>%1 ms</source><translation>%1 ms</translation></message>
+        <message><source>3 s</source><translation>3 sn</translation></message>
+        <message><source>0.1 s</source><translation>0,1 sn</translation></message>
+        <message><source>Median and 95th percentile of single 4 KiB reads, each after a pause in which nothing else used the drive.</source><translation>Tek tek yapılan 4 KiB okumaların ortancası ve 95. yüzdelik dilimi. Her okuma, diski başka hiçbir şeyin kullanmadığı bir duraklamadan sonra yapılır.</translation></message>
+        <message><source>Drive Latency After a Pause</source><translation>Duraklama Sonrası Disk Gecikmesi</translation></message>
+        <message><source>Drive</source><translation>Disk</translation></message>
+        <message><source>Pause</source><translation>Duraklama</translation></message>
+        <message><source>A median / p95</source><translation>A ortanca / p95</translation></message>
+        <message><source>B median / p95</source><translation>B ortanca / p95</translation></message>
+        <message><source>Median / p95</source><translation>Ortanca / p95</translation></message>
+        <message><source>%1 took %2 longer to answer with B after a %3 pause.</source><translation>%1, %3 duraklamadan sonra B ile %2 daha geç yanıt verdi.</translation></message>
+        <message><source>%1 answered %2 sooner with B after a %3 pause.</source><translation>%1, %3 duraklamadan sonra B ile %2 daha erken yanıt verdi.</translation></message>
+        <message><source>Median read time A %1 · B %2.</source><translation>Ortanca okuma süresi A %1 · B %2.</translation></message>
+        <message><source>Drive latency could not be compared completely.</source><translation>Disk gecikmesi tam olarak karşılaştırılamadı.</translation></message>
+        <message><source>The drive was in use or could not be read.</source><translation>Disk kullanımdaydı veya okunamadı.</translation></message>
+        <message><source>No clear difference in drive latency between A and B.</source><translation>A ile B arasında disk gecikmesinde belirgin bir fark yok.</translation></message>
+        <message><source>Reads</source><translation>Okuma</translation></message>
+        <message><source>Skipped, drive in use</source><translation>Atlanan (disk kullanımda)</translation></message>
+        <message><source>%1 could not be read.</source><translation>%1 okunamadı.</translation></message>
+        <message><source>%1 was in use too often to measure its latency.</source><translation>%1 çok sık kullanıldığı için gecikmesi ölçülemedi.</translation></message>
+        <message><source>Close programs that use the drive and measure again.</source><translation>Diski kullanan programları kapatıp yeniden ölçün.</translation></message>
+        <message><source>No NVMe drive was found.</source><translation>NVMe disk bulunamadı.</translation></message>
+        <message><source>Drive latency was measured.</source><translation>Disk gecikmesi ölçüldü.</translation></message>
+        <message><source>To see what a setting changes, run A/B in Edit settings.</source><translation>Bir ayarın etkisini görmek için Ayarları düzenle içinden A/B deneyini çalıştırın.</translation></message>
+        <message><source>Drive latency could not be measured.</source><translation>Disk gecikmesi ölçülemedi.</translation></message>
+        <message><source>Automatic A/B Experiment</source><translation>Otomatik A/B Deneyi</translation></message>
+        <message><source>Battery Draw in A-B-B-A Order</source><translation>A-B-B-A Sırasıyla Pil Tüketimi</translation></message>
+        <message><source>Step</source><translation>Adım</translation></message>
+        <message><source>Average</source><translation>Ortalama</translation></message>
+        <message><source>Lowest to highest</source><translation>En düşük ve en yüksek</translation></message>
+        <message><source>New battery readings</source><translation>Yeni pil okuması</translation></message>
+        <message><source>Measuring A before and after B cancels a steady drift, such as a machine that is cooling down.</source><translation>A değerini B’den önce ve sonra ölçmek, örneğin makine soğurken oluşan düzenli kaymayı dengeler.</translation></message>
+        <message><source>%1 W</source><translation>%1 W</translation></message>
+        <message><source>%1 to %2 W</source><translation>%1 – %2 W</translation></message>
+        <message><source>The battery reported too few new readings to compare A and B.</source><translation>Pil, A ile B’yi karşılaştırmaya yetecek kadar yeni okuma vermedi.</translation></message>
+        <message><source>%1 W (%2%)</source><translation>%1 W (%%2)</translation></message>
+        <message><source>No clear difference in battery draw between A and B.</source><translation>A ile B arasında pil tüketiminde belirgin bir fark yok.</translation></message>
+        <message><source>B used %1 less than A.</source><translation>B, A’dan %1 daha az tüketti.</translation></message>
+        <message><source>B used %1 more than A.</source><translation>B, A’dan %1 daha fazla tüketti.</translation></message>
+        <message><source>Measured difference %1 W. Repeats of the same value varied by up to %2 W.</source><translation>Ölçülen fark %1 W. Aynı değerin tekrarları arasında %2 W’a varan oynama görüldü.</translation></message>
+        <message><source>If you expect a small effect, close background programs and run it again.</source><translation>Küçük bir etki bekliyorsanız arka plandaki programları kapatıp deneyi tekrarlayın.</translation></message>
         <message><source>Readable samples</source><translation>Okunabilen örnekler</translation></message>
-        <message><source>Power Context Timeline</source><translation>Güç Profili ve Kaynak Zaman Çizelgesi</translation></message>
         <message><source>Elapsed</source><translation>Geçen süre</translation></message>
         <message><source>Profile</source><translation>Profil</translation></message>
         <message><source>Power source</source><translation>Güç kaynağı</translation></message>
-        <message><source>Readable limits</source><translation>Okunabilen limitler</translation></message>
         <message><source>%1 s</source><translation>%1 sn</translation></message>
-        <message><source>%1 persistent changes with the same profile and power source</source><translation>Aynı profil ve güç kaynağında %1 kalıcı değişim</translation></message>
-        <message><source>Compare the timestamps with the profile timeline. Repeat under the same workload to check whether the changes recur.</source><translation>Zaman damgalarını profil zaman çizelgesiyle karşılaştırın. Değişimlerin tekrarlanıp tekrarlanmadığını görmek için aynı iş yüküyle yeniden ölçün.</translation></message>
-        <message><source>A limit needs at least three readable samples. Check firmware support and keep the power source steady.</source><translation>Her limit için en az üç okunabilir örnek gerekir. Firmware desteğini kontrol edin ve güç kaynağını sabit tutun.</translation></message>
-        <message><source>Check the min and max columns for brief changes. Observed limits are firmware settings; measure CPU or GPU power separately.</source><translation>Kısa süreli değişimler için en düşük ve en yüksek değerleri inceleyin. Gözlenen limitler firmware ayarlarıdır. CPU veya GPU gücünü ayrı ölçün.</translation></message>
         <message><source>Notifications by Window</source><translation>Kayıt Başına Bildirimler</translation></message>
         <message><source>Count</source><translation>Sayı</translation></message>
         <message><source>First seen</source><translation>İlk görüldüğü an</translation></message>
@@ -37880,20 +38166,12 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Module present</source><translation>Modül mevcut</translation></message>
         <message><source>D-Bus service present</source><translation>D-Bus hizmeti mevcut</translation></message>
         <message><source>D-Bus service absent</source><translation>D-Bus hizmeti görülmedi</translation></message>
-        <message><source>Firmware Limit Drift</source><translation>Firmware Limiti Değişimi</translation></message>
         <message><source>Last Readable Firmware Limits</source><translation>Son Okunabilen Firmware Limitleri</translation></message>
         <message><source>Limit</source><translation>Sınır</translation></message>
         <message><source>Last reading (W)</source><translation>Son ölçüm (W)</translation></message>
         <message><source>Visible Power Policy Interfaces</source><translation>Görünen Güç Politikası Arayüzleri</translation></message>
         <message><source>Interface</source><translation>Arayüz</translation></message>
         <message><source>Last reading</source><translation>Son ölçüm</translation></message>
-        <message><source>Changes That Persisted in a Second Sample</source><translation>İkinci Örnekte de Görülen Değişimler</translation></message>
-        <message><source>Sample</source><translation>Örnek</translation></message>
-        <message><source>Previous (W)</source><translation>Önceki (W)</translation></message>
-        <message><source>New (W)</source><translation>Yeni (W)</translation></message>
-        <message><source>Context</source><translation>Koşullar</translation></message>
-        <message><source>Same profile and power source</source><translation>Aynı profil ve güç kaynağı</translation></message>
-        <message><source>Profile or power source changed or is unknown</source><translation>Profil veya güç kaynağı değişti ya da bilinmiyor</translation></message>
         <message><source>Not enough readable samples.</source><translation>Yeterli sayıda örnek okunamadı.</translation></message>
         <message><source>No persistent limit change observed.</source><translation>Kalıcı limit değişikliği gözlenmedi.</translation></message>
         <message><source>Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.</source><translation>Görünen modüller ve D-Bus hizmetleri adaydır. Ölçümler limiti hangi işlemin veya firmware bileşeninin değiştirdiğini göstermez.</translation></message>
