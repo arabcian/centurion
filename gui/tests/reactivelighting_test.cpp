@@ -4,6 +4,7 @@
 #include "../src/keygroups.h"
 #include "../src/lampcanvas.h"
 #include "../src/lightingaccess.h"
+#include "../src/lightingpreview.h"
 #include "../src/lightingtab.h"
 #include "../src/privileged.h"
 #include "../src/zone4tab.h"
@@ -11,10 +12,12 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
@@ -25,6 +28,7 @@
 #include <QThread>
 #include <QToolButton>
 #include <QWidget>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -156,10 +160,112 @@ static void keyGroupTests() {
           "a group applies only the keys this keyboard has, in its order");
 }
 
+// The draft animation: every wave runs the way its direction says, and list colours blend.
+static void previewTests() {
+    using lightingpreview::frame;
+    // Follows hue 0.5 over a tenth of a second, across (x) or down (y) the keyboard.
+    const auto moved = [](int type, int direction, bool across) {
+        const auto place = [&](double time) {
+            double best = 9, at = 0;
+            for (int i = 150; i <= 850; ++i) {
+                const double p = i / 1000.0;
+                const double off = std::abs(frame(type, 1, direction, 0, time, across ? p : 0.5, across ? 0.5 : p, 0).hue - 0.5);
+                if (off < best) best = off, at = p;
+            }
+            return at;
+        };
+        return place(4.1) - place(4.0);
+    };
+    for (int type : {int(lighting::RainbowWave), int(lighting::ColorWave)}) {
+        check(moved(type, 4, true) > 0.02 && moved(type, 3, true) < -0.02, "a horizontal wave runs the chosen way");
+        check(moved(type, 2, false) > 0.02 && moved(type, 1, false) < -0.02, "a vertical wave runs the chosen way");
+        check(frame(type, 1, 1, 0, 1, 0.1, 0.3, 0).hue == frame(type, 1, 1, 0, 1, 0.9, 0.3, 0).hue, "a vertical wave lights a row alike");
+    }
+    // What the top shows now, the right side (clockwise) or the left side shows a quarter of a turn later.
+    const auto spiral = [](int rotation, double time, double x, double y) { return frame(lighting::ScrewRainbow, 1, 0, rotation, time, x, y, 0).hue; };
+    check(std::abs(spiral(1, 1, 1, 0.5) - spiral(1, 0, 0.5, 0)) < 1e-9 && std::abs(spiral(2, 1, 0, 0.5) - spiral(2, 0, 0.5, 0)) < 1e-9,
+          "the spiral turns the chosen way");
+    // Two colours: half way through the first half of the cycle the key is half way to the second colour.
+    const auto smooth = frame(lighting::Smooth, 1, 0, 0, 1, 0.5, 0.5, 2);
+    check(smooth.color == 0 && smooth.next == 1 && std::abs(smooth.blend - 0.5) < 1e-9, "list colours blend into each other");
+}
+
+// The profile editor on a small keyboard: colour dialog, painting and the logo switch.
+static void editorTests() {
+    const auto put = [](const QByteArray &effects) {
+        QFile f(testDirectory + "/effects");
+        check(f.open(QIODevice::WriteOnly) && f.write(effects) == effects.size(), "write the stored profile");
+    };
+    LightingAccess access;
+    access.grant();
+    check(waitFor([&] { return access.granted(); }), "unlock the editor");
+    const auto open = [&](LightingTab &tab) { check(waitFor([&] { return tab.ready() && !tab.busy(); }), "the profile is loaded"); };
+    const auto button = [](LightingTab &tab, const char *name) {
+        for (auto *b : tab.findChildren<QAbstractButton *>())
+            if (b->text() == QLatin1String(name)) return b;
+        check(false, name);
+        return static_cast<QAbstractButton *>(nullptr);
+    };
+    {
+        // The profile is read again while the colour dialog is open and has fewer colours now.
+        put(R"([{"type":6,"speed":2,"direction":0,"clockwise":0,"color_mode":2,"colors":["ff0000","00ff00","0000ff"],"keys":[66,67,68,69,70]}])");
+        LightingTab tab(access);
+        open(tab);
+        tab.findChild<QListWidget *>()->setCurrentRow(0);
+        QList<QToolButton *> chips;
+        for (auto *b : tab.findChildren<QToolButton *>())
+            if (b->toolTip().contains("click to change")) chips << b;
+        check(chips.size() == 3, "one chip per colour");
+        QTimer::singleShot(50, &tab, [&] {
+            put(R"([{"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["090909"],"keys":[66]}])");
+            tab.refreshIfClean();
+            check(waitFor([&] { return !tab.busy(); }), "the profile is read again");
+            auto *dialog = qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+            check(dialog, "the colour dialog is open");
+            dialog->setCurrentColor(Qt::white);
+            dialog->accept();
+        });
+        Q_EMIT chips.last()->clicked();
+        check(!tab.hasUnappliedChanges(), "a colour picked for an effect that is gone changes nothing");
+    }
+    {
+        // Painting in the colour of an effect that covers all lights keeps them all.
+        put(R"([{"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["e0a458"],"keys":[101]}])");
+        LightingTab tab(access);
+        open(tab);
+        auto *keyboard = tab.findChild<KeyboardView *>();
+        auto *list = tab.findChild<QListWidget *>();
+        list->setCurrentRow(0);
+        keyboard->setSelection({66});
+        Q_EMIT button(tab, "Paint selection")->clicked();
+        Q_EMIT button(tab, "Select them")->clicked();
+        check(list->count() == 1 && keyboard->selection() == QSet<int>({66, 67, 68, 69, 70}), "painting leaves the other lights in the effect");
+        Q_EMIT button(tab, "Revert")->clicked();
+        list->setCurrentRow(0);
+        keyboard->setSelection({66});
+        Q_EMIT button(tab, "Use selection")->clicked();
+        Q_EMIT button(tab, "Select them")->clicked();
+        check(keyboard->selection() == QSet<int>({66}), "Use selection narrows the effect to the selection");
+    }
+    {
+        // On, then off at once: the slower first request must not win.
+        LightingTab tab(access);
+        open(tab);
+        auto *logo = qobject_cast<QCheckBox *>(button(tab, "Lid logo"));
+        logo->setChecked(true);
+        logo->setChecked(false);
+        check(waitFor([&] { return !tab.operationActive(); }), "the logo requests finish");
+        QFile writes(testDirectory + "/logo-writes");
+        check(writes.open(QIODevice::ReadOnly) && writes.readAll() == "10" && !logo->isChecked() && !tab.logo(), "the last logo choice wins");
+    }
+    check(QFile::remove(testDirectory + "/effects"), "reset the stored profile");
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     fitTests();
     keyGroupTests();
+    previewTests();
     QTemporaryDir temp;
     check(temp.isValid(), "create fixture directory");
     testDirectory = temp.path();
@@ -258,11 +364,20 @@ if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
     if request["op"] == "state":
         state.update(active_profile=state["profile"], keymap_product=1, effects=[],
                      keymap={"rows": 1, "cols": 1, "grid": [66]})
+        # Editor tests: a stored profile on a small keyboard.
+        if (directory / "effects").exists():
+            state.update(effects=json.loads((directory / "effects").read_text()),
+                         keymap={"rows": 1, "cols": 5, "grid": [66, 67, 68, 69, 70]})
     else:
         (directory / "write").write_text(payload)
         if "brightness" in request:
             time.sleep(float(os.environ.get("CENTURION_TEST_SET_DELAY", "0")))
             state["brightness"] = request["brightness"]
+        if "logo" in request:
+            time.sleep(0.4 if request["logo"] else 0)  # switching on answers last
+            state["logo"] = request["logo"]
+            with (directory / "logo-writes").open("a") as writes:
+                writes.write("1" if request["logo"] else "0")
         if "profile" in request:
             state["profile"] = request["profile"]
             profile.write_text(str(request["profile"]))
@@ -325,6 +440,9 @@ print('{"ok":true,"frames":1}', flush=True)
                   && !lighting::isSpectrumCandidate(0x048D, -1) && !lighting::isZone4(0x048D, 0xC2A1, 33),
               "candidate rules match centurion-spectrum");
     }
+    editorTests();
+    check(!QFile::exists(testDirectory + "/write") || QFile::remove(testDirectory + "/write"), "reset the write marker");
+    check(QFile::remove(testDirectory + "/grant"), "reset the grant marker");
     const auto framePath = testDirectory + "/frame";
     const auto eofPath = testDirectory + "/eof";
     const auto streamStart = testDirectory + "/stream-start";

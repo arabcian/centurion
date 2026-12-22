@@ -317,6 +317,16 @@ void KeyboardView::paintEvent(QPaintEvent *) {
     }
 }
 
+QHash<int, QPointF> KeyboardView::positions() const {
+    QRectF all;
+    for (const Cell &c : cells_) all = all.isNull() ? c.rect : all.united(c.rect);
+    QHash<int, QPointF> out;
+    if (all.isEmpty()) return out;
+    for (const Cell &c : cells_)
+        out.insert(c.code, QPointF((c.rect.center().x() - all.left()) / all.width(), (c.rect.center().y() - all.top()) / all.height()));
+    return out;
+}
+
 int KeyboardView::codeAt(const QPointF &pt) const {
     if (width()<=0 || height()<=0 || !rect().contains(pt.toPoint())) return 0;
     const auto inv=viewport_.inverse({pt.x()/width(),pt.y()/height()});
@@ -453,11 +463,13 @@ LightingTab::LightingTab(LightingAccess &access, QWidget *parent) : QWidget(pare
     }
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     connect(&access_, &LightingAccess::changed, this, [this] {
-        if (!access_.granted() && (brightDebounce_->isActive() || queuedBrightness_ >= 0)) {
+        if (!access_.granted() && (brightDebounce_->isActive() || queuedBrightness_ >= 0 || queuedLogo_)) {
             brightDebounce_->stop();
             queuedBrightness_ = -1;
+            queuedLogo_.reset();
             filling_ = true;
             bright_->setValue(brightness_);
+            logoCheck_->setChecked(logo_);
             filling_ = false;
         }
         setBusy(busy_);
@@ -748,7 +760,7 @@ void LightingTab::buildUi() {
         }
     });
     connect(logoCheck_, &QCheckBox::toggled, this, [this](bool on) {
-        if (!filling_) sendSet({{"logo", on}}, on ? "Logo on" : "Logo off");
+        if (!filling_) setLogo(on);
     });
     connect(kb_, &KeyboardView::selectionChanged, this, [this] {
         selLabel_->setText(kb_->selection().isEmpty() ? QString() : QStringLiteral("%1 selected").arg(kb_->selection().size()));
@@ -1070,14 +1082,14 @@ bool LightingTab::applyState(const QJsonObject &j, bool requireKeyMap) {
         bright_->setValue(brightness_);
         brightLabel_->setText(QString::number(brightness_));
     }
-    logoCheck_->setChecked(logo_);
+    if (!logoPending()) logoCheck_->setChecked(logo_);
     filling_ = false;
     refreshAll();
     return true;
 }
 
 bool LightingTab::operationActive() const {
-    return busy_ || pendingSets_ > 0 || brightnessPending();
+    return busy_ || pendingSets_ > 0 || brightnessPending() || logoPending();
 }
 
 bool LightingTab::brightnessPending() const {
@@ -1090,19 +1102,21 @@ bool LightingTab::sendSet(const QJsonObject &fields, const QString &what, std::f
     req["op"] = "set";
     ++pendingSets_;
     operations::notifyChanged();
-    run(req, this, [this, what, done](const privileged::Result &r) {
+    run(req, this, [this, fields, what, done](const privileged::Result &r) {
         --pendingSets_;
         operations::notifyChanged();
         if (r.ok()) {
             active_ = r.json.value("profile").toInt(active_);
-            brightness_ = r.json.value("brightness").toInt(brightness_);  // what the keyboard confirmed
+            // What the keyboard confirmed, for the setting this request wrote: the rest of the reply can be older
+            // than another request's.
+            if (fields.contains("brightness")) brightness_ = r.json.value("brightness").toInt(brightness_);
             if (brightness_ > 0) lastOn_ = brightness_;
-            logo_ = r.json.value("logo").toBool(logo_);
+            if (fields.contains("logo")) logo_ = r.json.value("logo").toBool(logo_);
         }
-        if (done) done();  // may send the queued brightness
+        if (done) done();  // may send the queued brightness or logo choice
         filling_ = true;
         if (!brightnessPending()) bright_->setValue(brightness_);
-        logoCheck_->setChecked(logo_);
+        if (!logoPending()) logoCheck_->setChecked(logo_);
         filling_ = false;
         if (!r.ok()) {
             showStatus(what + " failed: " + r.message(), theme::DANGER);
@@ -1149,6 +1163,21 @@ void LightingTab::setBrightness(int b) {
         if (queuedBrightness_ >= 0) setBrightness(std::exchange(queuedBrightness_, -1));
     });
     if (!sent) brightnessInFlight_ = false;
+}
+
+// Like the brightness: one write at a time, then the newest choice made meanwhile.
+void LightingTab::setLogo(bool on) {
+    if (logoInFlight_) {
+        if (ready_ && access_.granted()) queuedLogo_ = on;
+        operations::notifyChanged();
+        return;
+    }
+    logoInFlight_ = true;
+    const bool sent = sendSet({{"logo", on}}, on ? tr("Logo on") : tr("Logo off"), [this] {
+        logoInFlight_ = false;
+        if (const auto next = std::exchange(queuedLogo_, std::nullopt)) setLogo(*next);
+    });
+    if (!sent) logoInFlight_ = false;
 }
 
 void LightingTab::setLightsOn(bool on) { setBrightness(on ? std::max(1, lastOn_) : 0); }
@@ -1236,6 +1265,8 @@ void LightingTab::paintSelection(const QColor &c) {
         work_.append(Effect{Static, 0, 0, 0, ColorList, {c}, {}});
         into = int(work_.size()) - 1;
     }
+    // An effect on all lights keeps every other key too (moveKeys would narrow it to the selection).
+    if (work_[into].allKeys()) work_[into].keys = map_.unique();
     moveKeys(kb_->selection(), into);
     refreshAll();
 }
@@ -1271,6 +1302,20 @@ void LightingTab::editCurrent(const std::function<void(Effect &)> &f) {
     if (i < 0 || filling_) return;
     f(work_[i]);
     refreshAll();
+}
+
+// The profile may be read again while the dialog is open (Fn+Space, a scene step), so the effect it was opened for can be gone.
+void LightingTab::pickEffectColor(const QColor &initial, const std::function<void(Effect &, const QColor &)> &f) {
+    const int i = current();
+    if (i < 0) return;
+    const Effect before = work_[i];
+    const QColor picked = QColorDialog::getColor(initial, this, tr("Effect colour"));
+    if (!picked.isValid()) return;
+    if (current() != i || work_[i] != before) {
+        showStatus(tr("The effect changed while the colour was being chosen; the colour was not used."), theme::WARN);
+        return;
+    }
+    editCurrent([&](Effect &e) { f(e, picked); });
 }
 
 void LightingTab::resetEditHistory() {
@@ -1345,8 +1390,7 @@ void LightingTab::rebuildColorChips() {
         connect(b, &QToolButton::clicked, this, [this, c] {
             const int i = current();
             if (i < 0 || c >= work_[i].colors.size()) return;
-            const QColor n = QColorDialog::getColor(work_[i].colors[c], this, "Effect colour");
-            if (n.isValid()) editCurrent([&](Effect &e) { e.colors[c] = n; });
+            pickEffectColor(work_[i].colors[c], [c](Effect &e, const QColor &n) { e.colors[c] = n; });
         });
         connect(b, &QToolButton::customContextMenuRequested, this, [this, c] {
             editCurrent([&](Effect &e) { if (e.colors.size() > 1 && c < e.colors.size()) e.colors.removeAt(c); });
@@ -1359,8 +1403,7 @@ void LightingTab::rebuildColorChips() {
         add->setFixedSize(26, 22);
         add->setToolTip("Add a colour");
         connect(add, &QToolButton::clicked, this, [this] {
-            const QColor n = QColorDialog::getColor(paint_, this, "Effect colour");
-            if (n.isValid()) editCurrent([&](Effect &e) { e.colors << n; });
+            pickEffectColor(paint_, [](Effect &e, const QColor &n) { e.colors << n; });
         });
         chips_->addWidget(add);
     }
@@ -1409,6 +1452,7 @@ void LightingTab::refreshPreview() {
     QHash<int,int> ranks;
     for(int i=0;i<order.size();++i)ranks.insert(order[i],i);
     const bool animate=previewTimer_ && previewTimer_->isActive();
+    const auto places=animate ? kb_->positions() : QHash<int,QPointF>();
     const double time=animate?previewClock_.elapsed()/1000.:0.;
     for (const Effect &e : work_) {
         const QList<int> keys = e.allKeys() ? order : e.keys;
@@ -1419,8 +1463,13 @@ void LightingTab::refreshPreview() {
             QColor c;
             const double position=double(ranks.value(k))/std::max<qsizetype>(1,order.size());
             if(moving){
-                const auto frame=lightingpreview::frame(e.type,e.speed,e.direction,e.clockwise,time,position,std::size_t(e.colors.size()));
-                if(e.colorMode==ColorList&&!e.colors.isEmpty())c=e.colors.at(qsizetype(frame.color));
+                const QPointF at=places.value(k,QPointF(.5,.5));
+                const auto frame=lightingpreview::frame(e.type,e.speed,e.direction,e.clockwise,time,at.x(),at.y(),std::size_t(e.colors.size()));
+                if(e.colorMode==ColorList&&!e.colors.isEmpty()){
+                    const QColor from=e.colors.at(qsizetype(frame.color)),to=e.colors.at(qsizetype(frame.next));
+                    const auto between=[&](float a,float b){return float(std::lerp(double(a),double(b),frame.blend));};
+                    c=QColor::fromRgbF(between(from.redF(),to.redF()),between(from.greenF(),to.greenF()),between(from.blueF(),to.blueF()));
+                }
                 else c=QColor::fromHsvF(frame.hue,.75,.92);
                 if(c.isValid())c=QColor::fromRgbF(c.redF()*frame.brightness,c.greenF()*frame.brightness,c.blueF()*frame.brightness);
             } else if (e.colorMode == ColorList && !e.colors.isEmpty()) c = e.colors[n % std::max<qsizetype>(1, e.type == Static ? 1 : e.colors.size())];
