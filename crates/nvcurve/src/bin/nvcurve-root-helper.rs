@@ -305,9 +305,12 @@ fn op_delete_nvcurve_profile(p: &Obj) -> OpResult {
     let target = profile_file(name);
     if !target.is_file() { return Err(format!("Profile not found: {name}")); }
     std::fs::remove_file(&target).map_err(|e| format!("Could not delete profile: {e}"))?;
-    let cleared = ops::clear_default_references(name).unwrap_or(false);
     let mut msg = format!("Profile '{name}' deleted.");
-    if cleared { msg.push_str(" (it was the default profile — default cleared too.)"); }
+    match ops::clear_default_references(name) {
+        Ok(true) => msg.push_str(" (it was the default profile — default cleared too.)"),
+        Ok(false) => {}
+        Err(e) => msg.push_str(&format!("\n⚠️ The default-profile setting could not be checked: {e}. If this was the default, the boot autoload will fail.")),
+    }
     Ok(msg)
 }
 

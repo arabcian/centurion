@@ -32,6 +32,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - A memory P-state the driver reports as "Not Supported" no longer blocks every profile; other read errors still do.
 - The driver's base clocks are also used when every point carries an offset. Without them, a flatten over points held at
   the active core cap is refused: its offsets came out too high.
+- Save As stores the GPU's name, so a profile of another card is refused; it asks before replacing a profile and keeps
+  that profile's power limit.
+- The editor stops at the helper's own offset limit (`max_delta_khz`, +500 MHz by default) instead of failing at Apply.
+- Loading a profile without a VRAM lock says that the active lock stays. Its compensation no longer replaces the stored
+  measured value, and the ★ marks the default of the GPU in use.
+- A damaged `/etc/nvcurve/config.json` is reported instead of overwritten when the default profile changes. Deleting a
+  profile says when its default entry could not be cleared.
+- Snapshots taken with `nvcurve snapshot save` are no longer removed by the automatic ones, and two in one second no
+  longer overwrite each other. Snapshots of earlier versions are kept as well.
+- A profile's VRAM lock is set before its memory offset.
+- The `nvcurve` command and the boot autoload follow the helper's rules: no new GPU state on an unrecognised machine,
+  during a calibration or an active Ryzen CO trial. Resets need only that no calibration runs.
+- When the driver refuses a profile's core cap, the running curve is kept if its own cap is known to hold; it used to go
+  to stock every time.
 - `nvcurve write` puts the previous offsets back after a driver error too (Linux NvAPI errors are negative codes).
 
 ### Calibration

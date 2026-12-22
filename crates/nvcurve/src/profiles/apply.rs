@@ -185,6 +185,13 @@ struct Changed {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Target { nvapi: usize, nvml: u32 }
 
+/// After a failed cap write: is the running curve still under its own cap? Yes when the driver has no caps
+/// at all, or when the cap last set through nvcurve can be written again. Unknown otherwise.
+fn running_cap_holds(error: &str, recorded: Option<Option<(u32, u32)>>,
+                     write: impl FnOnce(Option<(u32, u32)>) -> Result<(), String>) -> bool {
+    crate::nvml::unsupported(error) || recorded.is_some_and(|cap| write(cap).is_ok())
+}
+
 /// Best-effort rollback, not an ACID guarantee. Clock lock readback is not
 /// exposed by NVML, so preexisting lock values cannot be reconstructed.
 fn revert_profile(g: Gpu, t: Target, previous: &vfcurve::PointDeltas,
@@ -371,7 +378,7 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     let mut out = ApplyOutcome { warnings, ..ApplyOutcome::default() };
     let changes = changed_points(&deltas, &previous_offsets);
     let previous = old_deltas(&changes, &previous_offsets);
-    if cfg.auto_snapshot && snapshot::save(g, &gname, &cfg.snapshot_dir, cfg.max_snapshots, Some(raw.bytes())).is_none() {
+    if cfg.auto_snapshot && snapshot::save(g, &gname, &cfg.snapshot_dir, Some(cfg.max_snapshots), Some(raw.bytes())).is_none() {
         warn!("Auto-snapshot failed");
     }
     if let Some((_, _, device)) = expected {
@@ -393,6 +400,14 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     if let Some(max) = cap {
         changed_locks.core_lock = true; // setter can partially succeed
         if let Err(e) = limits::set_gpu_locked_clocks(0, max, idx) {
+            // The curve has not been touched: when its own cap is certain to hold, leave it running.
+            if running_cap_holds(&e, limits::recorded_lock("core_cap", idx), |cap| match cap {
+                Some((min, max)) => limits::set_gpu_locked_clocks(min, max, idx),
+                None => limits::reset_gpu_locked_clocks(idx),
+            }) {
+                out.errors.push(format!("core clock cap failed before the curve was written: {e}; the running curve and its core cap were kept"));
+                return Ok(out);
+            }
             let rollback = revert_profile(g, target, &previous, old_mem, old_power, &changed_locks);
             out.errors.push(format!("core clock cap failed before the curve was written: {e}; {rollback}"));
             return Ok(out);
@@ -420,18 +435,19 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
     // Do not convert NVML failures into non-fatal warnings: a mixed CT and
     // NVML configuration must never be marked as an applied profile.
     let apply_limits = (|| -> Result<(), String> {
+        // VRAM lock: set when the profile has one, otherwise left as it is (what the GUI mirrors).
+        // Resetting it on every apply was an extra memory-clock change at every scene switch.
+        // Before the offset: the raised memory clock must not run unlocked in between.
+        if let Some(max) = p.mem_locked_max_mhz {
+            let min = p.mem_locked_min_mhz.unwrap_or(max);
+            changed_locks.memory_lock = true;
+            limits::set_mem_locked_clocks(min as u32, max as u32, idx)?;
+        }
         let requested_mem = i32::try_from(p.mem_offset_mhz.unwrap_or(0))
             .map_err(|_| "mem_offset_mhz out of i32 range")?;
         if old_mem != Some(requested_mem) {
             changed_locks.memory_offset = true; // setter can partially succeed
             limits::set_clock_offsets(None, Some(requested_mem), idx)?;
-        }
-        // VRAM lock: set when the profile has one, otherwise left as it is (what the GUI mirrors).
-        // Resetting it on every apply was an extra memory-clock change at every scene switch.
-        if let Some(max) = p.mem_locked_max_mhz {
-            let min = p.mem_locked_min_mhz.unwrap_or(max);
-            changed_locks.memory_lock = true;
-            limits::set_mem_locked_clocks(min as u32, max as u32, idx)?;
         }
         // Power limit only when the profile names one (GUI profiles never do). Forcing NVML's default
         // overrode the cTGP / Dynamic Boost the scene's firmware step had just set, or failed and
@@ -632,6 +648,16 @@ mod tests {
         assert_eq!(d[&2], 0);
         assert_eq!(d[&4], 0);
         assert_eq!(warnings.len(), 1);
+    }
+    #[test]
+    fn a_failed_cap_keeps_the_curve_only_under_a_known_cap() {
+        let lost = "NVML error 15: GPU is lost";
+        let never = |_| -> Result<(), String> { panic!("no write expected") };
+        assert!(running_cap_holds("NVML error 3: Not Supported", None, never));
+        assert!(!running_cap_holds(lost, None, never));  // a cap set elsewhere is unknown: stock
+        assert!(running_cap_holds(lost, Some(Some((0, 2_400))), |c| { assert_eq!(c, Some((0, 2_400))); Ok(()) }));
+        assert!(running_cap_holds(lost, Some(None), |c| { assert_eq!(c, None); Ok(()) }));
+        assert!(!running_cap_holds(lost, Some(Some((0, 2_400))), |_| Err(lost.into())));
     }
     #[test]
     fn a_base_hidden_by_the_cap_is_found() {

@@ -13352,6 +13352,26 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <translation>Deneme geri alınamadı: denenen eğri hâlâ etkin olabilir. Korumayı seçmezseniz yeniden denenecek.</translation>
     </message>
     <message>
+        <source>Point %1 is at +%2 MHz, above the limit of +%3 MHz (max_delta_khz in %4). Lower it first.</source>
+        <translation>%1. nokta +%2 MHz&apos;te; sınır +%3 MHz (%4 içindeki max_delta_khz). Önce düşürün.</translation>
+    </message>
+    <message>
+        <source>Replace profile</source>
+        <translation>Profili değiştir</translation>
+    </message>
+    <message>
+        <source>Profile &apos;%1&apos; already exists. Replace it?</source>
+        <translation>&apos;%1&apos; profili zaten var. Üzerine yazılsın mı?</translation>
+    </message>
+    <message>
+        <source>Profile &apos;%1&apos; was saved for %2, not for %3; not loaded.</source>
+        <translation>&apos;%1&apos; profili %3 için değil, %2 için kaydedilmiş; yüklenmedi.</translation>
+    </message>
+    <message>
+        <source>This profile has no VRAM lock. The one set earlier (%1 MHz) stays on the GPU until you press Unlock.</source>
+        <translation>Bu profilde VRAM kilidi yok. Daha önce ayarlanan kilit (%1 MHz), Unlock düğmesine basana kadar GPU&apos;da kalır.</translation>
+    </message>
+    <message>
         <source>The apply timed out: the new curve may be active. Read the curve to check it.</source>
         <translation>Uygulama zaman aşımına uğradı: yeni eğri etkin olabilir. Kontrol etmek için eğriyi okuyun.</translation>
     </message>

@@ -36,6 +36,9 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QMessageBox>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QToolTip>
 #include <algorithm>
@@ -131,6 +134,13 @@ struct NvidiaTabTestAccess {
     void redo() { t.restoreCurveDraft(true); }
     void setBusy(bool busy) { t.busy_ = busy; }
     void capFile(const QString &path) { t.coreCapFile_ = path; }
+    void files(const QString &base) { t.configFile_ = base + "/config.json"; t.profilesDir_ = base; t.memLockFile_ = base + "/mem-lock"; }
+    void refresh() { t.refreshProfiles(); }
+    void gpuName(const QString &name) { t.readGpuName_ = name; }
+    void uuid(const QString &uuid) { t.readGpuDevice_["uuid"] = uuid; }
+    void setOffset(int i, int mhz) { t.setOffsetClamped(i, mhz); t.curveModified_ = true; t.recompute(); }
+    int offset(int i) { return t.offsetOf(i); }
+    void saveAs() { t.saveProfileAs(); }
     void syncCap() { t.syncCoreCap(); }
     void apply() { t.applyOffsets(); }
     void loadProfile(const QJsonObject &data) { t.applyProfileToUi(data, QStringLiteral("test")); }
@@ -512,6 +522,63 @@ static int applying(NvidiaTabTestAccess &a) {
     mouse(QEvent::MouseMove, at + QPointF(0, 40));
     mouse(QEvent::MouseButtonRelease, at + QPointF(0, 40));
     CHECK(a.flatFrom() == -1 && a.curve()->points()[95].y() < before[95].y());
+    // The ★ follows the GPU; a single entry counts while no GPU was read.
+    a.files(dir);
+    write("config.json", R"({"auto_load_profiles":{"GPU-0":"other","GPU-9":"mine"},"max_delta_khz":300000})");
+    a.uuid("GPU-9");
+    CHECK(a.t.defaultProfileName() == QStringLiteral("mine"));
+    a.uuid("GPU-5");
+    CHECK(a.t.defaultProfileName().isEmpty());
+    a.uuid(QString::fromLatin1(UUID));
+    // Edits stop at the helper's own limit; a loaded offset above it is refused before the password prompt.
+    a.refresh();
+    a.setOffset(95, 900);
+    CHECK(a.offset(95) == 300);
+    a.loadProfile({{"curve_deltas", QJsonObject{{"95", 400000}}}});
+    CHECK(a.offset(95) == 400);
+    helperCalls.clear();
+    a.apply();
+    CHECK(helperCalls.isEmpty() && a.log().contains("+400 MHz"));
+    a.setOffset(95, 15);
+    // A profile of another GPU is not loaded; one without a VRAM lock says that the active one stays.
+    a.gpuName("RTX A");
+    a.loadProfile({{"gpu_name", "RTX B"}, {"curve_deltas", QJsonObject{{"95", 30000}}}});
+    CHECK(a.offset(95) == 15);
+    write("mem-lock", R"({"min_mhz":0,"max_mhz":14001})");
+    a.loadProfile({{"gpu_name", "RTX A"}, {"curve_deltas", QJsonObject{{"95", 30000}}}});
+    CHECK(a.offset(95) == 30 && a.log().contains("14001 MHz"));
+    // The compensation of a profile is shown, but the measured value stays stored.
+    const auto storedComp = [] {
+        return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/centurion/nvidia-state.ini",
+                         QSettings::IniFormat).value("core_cap_comp_mhz").toInt();
+    };
+    CHECK(storedComp() == 90);
+    a.loadProfile({{"gpu_clock_cap_mhz", 2400}, {"gpu_clock_comp_mhz", QJsonValue()}});
+    CHECK(a.comp()->value() == 0 && storedComp() == 90);
+    a.comp()->setValue(90);
+    // Save As asks before it replaces a profile and keeps its power limit.
+    write("old.json", R"({"name":"old","power_limit_w":120})");
+    const auto saveAs = [&](const QString &name, QMessageBox::StandardButton answer) {
+        helperCalls.clear();
+        QTimer::singleShot(0, [=] {
+            auto *input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            QTimer::singleShot(100, [=] {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) box->button(answer)->click();
+            });
+            input->setTextValue(name);
+            input->accept();
+        });
+        a.saveAs();
+    };
+    const auto saved = [] { return QJsonDocument::fromJson(helperCalls.first().value("content").toString().toUtf8()).object(); };
+    saveAs("old", QMessageBox::No);
+    CHECK(helperCalls.isEmpty());
+    saveAs("old", QMessageBox::Yes);
+    CHECK(helperCalls.size() == 1 && saved().value("power_limit_w").toInt() == 120 && saved().value("gpu_name") == "RTX A");
+    reply({{"ok", false}});
+    saveAs("new", QMessageBox::No);
+    CHECK(helperCalls.size() == 1 && saved().value("power_limit_w").isNull() && !helperCalls.first().value("replace_existing").toBool(true));
+    reply({{"ok", false}});
     // A failed trial revert stays armed; a successful one ends the trial.
     a.trial()->findChild<QCheckBox *>()->setChecked(true);
     a.startTrial();

@@ -351,15 +351,17 @@ pub fn reset_everything(gpu_index: usize) -> ResetReport { reset_everything_with
 // ── Persistent config (/etc/nvcurve/config.json) as a raw JSON object ──────
 // Edited as a raw object so keys this version doesn't know are preserved.
 
-pub fn persistent_load(path: &str) -> Map<String, Value> {
+/// A missing file is an empty config; one that cannot be read or parsed is an error, so that saving
+/// one changed key never drops the others.
+pub fn persistent_load(path: &str) -> Result<Map<String, Value>, String> {
     let p = Path::new(path);
-    if !p.exists() { return Map::new(); }
+    if matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound) { return Ok(Map::new()); }
     // Same bounds as Config::load: a regular file (no final symlink), at most 256 KiB.
     match crate::atomicio::read_regular(p, crate::config::MAX_CONFIG_BYTES).map_err(|e| e.to_string())
         .and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
-        Ok(Value::Object(m)) => m,
-        Ok(_) => { eprintln!("nvcurve: warning: {path} is not a JSON object — ignoring"); Map::new() }
-        Err(e) => { eprintln!("nvcurve: warning: could not read {path}: {e}"); Map::new() }
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Err(format!("{path} is not a JSON object; repair or remove it first")),
+        Err(e) => Err(format!("cannot read {path}: {e}; repair or remove it first")),
     }
 }
 
@@ -393,7 +395,7 @@ fn migrate_legacy(m: &mut Map<String, Value>) {
 
 /// Set (Some) or clear (None) GPU `index`'s default profile.
 pub fn set_default_profile(index: usize, name: Option<&str>) -> Result<(), String> {
-    let mut m = persistent_load(PERSISTENT_CONFIG_FILE);
+    let mut m = persistent_load(PERSISTENT_CONFIG_FILE)?;
     migrate_legacy(&mut m);
     let key = gpu_stable_key_offline(index).ok_or_else(|| format!("GPU {index} not found"))?;
     let entry = m.entry("auto_load_profiles").or_insert_with(|| json!({}));
@@ -413,7 +415,7 @@ pub fn set_default_profile(index: usize, name: Option<&str>) -> Result<(), Strin
 
 /// Remove every auto-load entry pointing at `name` (any GPU). Returns true if any.
 pub fn clear_default_references(name: &str) -> Result<bool, String> {
-    let mut m = persistent_load(PERSISTENT_CONFIG_FILE);
+    let mut m = persistent_load(PERSISTENT_CONFIG_FILE)?;
     migrate_legacy(&mut m);
     let Some(Value::Object(profiles)) = m.get_mut("auto_load_profiles") else { return Ok(false) };
     let before = profiles.len();
@@ -430,6 +432,20 @@ pub fn clear_default_references(name: &str) -> Result<bool, String> {
 mod reset_tests {
     use super::*;
     use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn a_damaged_config_is_not_an_empty_one() {
+        let path = std::env::temp_dir().join(format!("nvcurve-config-{}", std::process::id()));
+        let p = path.to_str().unwrap();
+        assert_eq!(persistent_load(p), Ok(Map::new()));
+        for bad in ["", "{\"max_delta_khz\": 1000000,", "[]"] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(persistent_load(p).is_err(), "{bad}");
+        }
+        std::fs::write(&path, r#"{"max_delta_khz":1000000}"#).unwrap();
+        assert_eq!(persistent_load(p).unwrap()["max_delta_khz"], 1000000);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     struct Fake {
         identity: Option<String>, curve: Option<String>, offsets: Option<String>,

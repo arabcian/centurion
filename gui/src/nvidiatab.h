@@ -107,6 +107,9 @@ private:
     void vramLock();
     void vramUnlock();
     void saveProfileAs();
+    QJsonObject nvcurveConfig() const;
+    bool offsetsWithinLimit();
+    void showProfileCap(const QJsonObject &profile);
     void refreshProfiles();
     void onProfileSelected();
     void applyProfileToUi(const QJsonObject &data, const QString &name);
@@ -173,6 +176,10 @@ private:
     QJsonObject lastReadDraft_;
     QString pciDevicesDir_ = QStringLiteral("/sys/bus/pci/devices");
     bool curveReadbackValid_ = false;
+    // Root-owned: configuration, profiles and the VRAM lock last set (hal/limits.rs).
+    QString configFile_ = QStringLiteral("/etc/nvcurve/config.json"), profilesDir_ = QStringLiteral("/etc/nvcurve/profiles");
+    QString memLockFile_ = QStringLiteral("/run/nvcurve-gui/mem_lock_0.json");
+    int maxOffset_ = 500;  // MHz per point the helper accepts (max_delta_khz)
     QString coreCapFile_ = QStringLiteral("/run/nvcurve-gui/core_cap_0.json");  // hal/limits.rs: last cap written
     int knownCap_ = 0;               // cap in effect (MHz, incl. compensation; 0 = none) the Core cap box last accounted for
     std::optional<int> recordedCap() const;

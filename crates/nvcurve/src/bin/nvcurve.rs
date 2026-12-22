@@ -324,7 +324,7 @@ fn cmd_write(a: &Args, cfg: &Config) {
     }
 
     if cfg.auto_snapshot {
-        snapshot::save(g, &name, &cfg.snapshot_dir, cfg.max_snapshots, Some(raw.bytes()));
+        snapshot::save(g, &name, &cfg.snapshot_dir, Some(cfg.max_snapshots), Some(raw.bytes()));
     }
     let (rc, d) = vfcurve::write_offsets(g, &deltas, false, false, Some(raw.bytes()));
     if rc != 0 {
@@ -361,7 +361,7 @@ fn cmd_snapshot(a: &Args, cfg: &Config) {
         Some("save") => {
             require_root();
             let (g, name) = open_gpu(a);
-            match snapshot::save(g, &name, &cfg.snapshot_dir, cfg.max_snapshots, None) {
+            match snapshot::save(g, &name, &cfg.snapshot_dir, None, None) {
                 Some(p) => println!("Snapshot saved: {}", p.display()),
                 None => die(1, "Failed to save snapshot."),
             }
@@ -668,6 +668,18 @@ fn cmd_validate_draft(a: &Args, cfg: &Config) {
     }
 }
 
+/// New GPU state only on a recognised machine and without an active CPU curve trial; resets need neither.
+/// Nothing while a calibration measures. Holds the hardware lock while the returned file lives.
+fn write_allowed(reset: bool) -> Result<std::fs::File, String> {
+    use centurion_helpers::{calctx, calibration_hold, machine};
+    if !reset { machine::check()?; }
+    let lock = if reset { calctx::recovery_lock() } else { calctx::hardware_lock() }?;
+    match calibration_hold() {
+        Some(pid) => Err(format!("centurion-calibrate (pid {pid}) is measuring: the GPU curve and clocks stay as they are until it ends")),
+        None => Ok(lock),
+    }
+}
+
 fn main() {
     let a = parse_args();
     let default_level = if a.pos.first().map(String::as_str) == Some("autoload") { log::Level::Info } else { log::Level::Warn };
@@ -680,7 +692,13 @@ fn main() {
         | (Some("memlock"), Some("set" | "reset")) | (Some("powermizer"), Some("set")));
     if c0 == Some("autoload") && a.flag("--dry-run") { die(2, "autoload does not support --dry-run"); }
     let sensor_probe = c0 == Some("sensors");
-    let _lock = ((writes || sensor_probe) && !a.flag("--dry-run") && unsafe { libc::geteuid() } == 0)
+    let as_root = unsafe { libc::geteuid() } == 0;
+    let resets = matches!((c0, c1), (Some("reset-all"), _) | (Some("memlock"), Some("reset")))
+        || (c0 == Some("write") && (a.flag("--reset") || a.flag("--reset-all")));
+    // The same conditions as nvcurve-root-helper, in the same lock order.
+    let _hardware = (writes && !a.flag("--dry-run") && as_root)
+        .then(|| write_allowed(resets).unwrap_or_else(|e| die(1, format!("nvcurve: {e}"))));
+    let _lock = ((writes || sensor_probe) && !a.flag("--dry-run") && as_root)
         .then(|| ops::gpu_write_lock().unwrap_or_else(|e| die(1, format!("nvcurve: {e}"))));
     match a.pos.first().map(String::as_str) {
         Some("read") => cmd_read(&a),
