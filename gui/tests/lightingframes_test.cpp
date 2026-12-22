@@ -563,6 +563,30 @@ static void loomTests() {
     check(crossings >= 4, "the threads cross");
 }
 
+// E-09: a stem's height follows its note, and the strips show the root of the chord.
+static void gardenTests(const LampLayout &board) {
+    AudioLevels levels;
+    levels.seconds = 0;
+    levels.noteReference = 1;
+    levels.notes[0] = 0.3;
+    const auto stem = audioFrame(board, QByteArray(AudioBlockBytes, '\0'), nullptr, &levels, LiveMode::ChordGarden);
+    for (int lamp = 0; lamp < 102; ++lamp) {
+        const auto at = board.place(lamp);
+        if (at.x() < 0.07 && at.y() < 0.3) check(!lit(lampColor(stem, lamp)), "a quiet note's stem stays below the middle");
+        if (at.x() < 0.07 && at.y() > 0.7) check(lit(lampColor(stem, lamp)), "a quiet note has a stem");
+    }
+    for (const auto &[root, name] : {std::pair{0, "C"}, std::pair{5, "F"}, std::pair{7, "G"}}) {
+        AudioLevels song;
+        song.fresh = 1600;
+        song.seconds = 1.0 / 30;
+        const double base = 261.63 * std::pow(2, root / 12.0);
+        for (int i = 1; i <= 60; ++i)
+            audioFrame(board, history(i * 1600, [&](int at) { return 0.2 * (sine(base, at) + sine(base * 1.26, at) + sine(base * 1.4983, at)); }),
+                       nullptr, &song, LiveMode::ChordGarden);
+        check(song.root == root && song.chord > 0.9, name);
+    }
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -936,6 +960,7 @@ int main() {
     bloomTests(board);
     spiralTests(board);
     loomTests();
+    gardenTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

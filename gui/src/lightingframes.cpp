@@ -359,10 +359,22 @@ static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels
     }
     updateBeat(state, levels[0]);
     for (size_t i = 0; i < pitches.size(); ++i)
-        state.notes[i] = std::lerp(state.notes[i], pitches[i], approach(pitches[i] > state.notes[i] ? 0.67 : 0.18, ticks));
+        state.notes[i] = std::lerp(state.notes[i], pitches[i], approach(pitches[i] > state.notes[i] ? 0.45 : 0.1, ticks));
     // Chord garden scales the notes to the loudest recent one, so a quiet chord grows full stems.
     const double strongest = *std::max_element(state.notes.begin(), state.notes.end());
     state.noteReference = std::max(strongest, state.noteReference * std::pow(0.5, ticks * EffectTick / 2.0));
+    // The root is the note whose fifth and third sound with it best; another one takes over when it is clearly better.
+    const auto fits = [&](int root) {
+        const auto note = [&](int steps) { return state.notes[(root + steps) % 12]; };
+        return note(0) + 0.8 * note(7) + 0.6 * std::max(note(3), note(4));
+    };
+    for (int root = 0; root < 12; ++root)
+        if (fits(root) > 1.15 * fits(state.root)) state.root = root;
+    const double turn = state.root / 12.0 - state.rootHue;
+    state.rootHue += (turn - std::round(turn)) * approach(0.25, ticks);
+    const auto sounding = std::count_if(state.notes.begin(), state.notes.end(),
+                                        [&](double note) { return note > std::max(0.03, 0.3 * state.noteReference); });
+    state.chord = std::lerp(state.chord, sounding >= 3 ? 1.0 : 0.0, approach(0.15, ticks));
 }
 
 // The beat's own light: full when it falls, gone after half a second.
@@ -434,9 +446,18 @@ static QRgb rhythmColor(LiveMode mode, const QPointF &point, LampRole role, cons
             const auto first = state.notes.begin() + 3 * std::min(3, int(4 * x));
             note = int(std::max_element(first, first + 3) - state.notes.begin());
         }
-        const double power = std::min(1.0, state.notes[note] / std::max(state.noteReference, 0.08));
-        const double stem = std::clamp((power * 3 - (1 - y)) * 3, 0.0, 1.0);
-        return hsv(note / 12.0 + 0.17 * (1 - y) + power * 0.08, 0.97 - 0.17 * stem, std::min(1.0, power * 4) * (0.18 + 0.82 * stem));
+        // Twelve stems, one per note, each with a blossom in the complementary colour. The notes of a chord lean towards
+        // the colour of its root, which the strips show.
+        const double reference = std::max(state.noteReference, 0.08);
+        if (role != LampRole::Key)
+            return hsv(state.rootHue, 0.95, 0.8 * std::sqrt(std::min(1.0, state.notes[state.root] / reference)));
+        const double height = 0.9 * std::sqrt(std::min(1.0, state.notes[note] / reference));
+        const double away = state.rootHue - note / 12.0;
+        const double hue = note / 12.0 + 0.6 * state.chord * (away - std::round(away)) + 0.08 * (1 - y);
+        if (zoned) return hsv(hue, 0.95, height / 0.9);
+        const double stem = std::clamp((height - (1 - y)) * 8 + 0.5, 0.0, 1.0) * std::min(1.0, 5 * height);
+        const double blossom = height > 0.15 ? std::clamp(1.7 - std::abs(1 - y - height) / 0.1, 0.0, 1.0) : 0;
+        return mix(hsv(hue, 0.95, stem * (0.45 + 0.35 * (1 - y))), hsv(hue + 0.5, 0.7, 1), blossom);
     }
     case LiveMode::RhythmWeave: {
         const double position = x * 15;

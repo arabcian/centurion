@@ -90,6 +90,9 @@ struct AudioLevels {
     std::array<double, 4> lastOnset{};
     std::array<bool, 4> onsetSeen{};
     std::array<double, 12> notes{};
+    /// Chord garden: the chord's root note, the hue that follows it, and how much of a chord sounds (0..1).
+    int root = 0;
+    double rootHue = 0, chord = 0;
     std::array<double, 16> measure{}, previousMeasure{};
     /// The kick detector: the bass amplitude a hit rises from, and the recent strongest rise.
     double bassFloor = 0, bassRise = 0;

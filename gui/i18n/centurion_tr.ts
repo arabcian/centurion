@@ -38572,8 +38572,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Işıktan bir sarkaç her vuruşta yön değiştirir.</translation>
     </message>
     <message>
-        <source>Each note grows its own column.</source>
-        <translation>Her nota kendi sütununu büyütür.</translation>
+        <source>Each note grows a stem with a blossom; the strips show the root of the chord.</source>
+        <translation>Her nota çiçekli bir sap büyütür; şeritler akorun kök notasını gösterir.</translation>
     </message>
     <message>
         <source>One measure of beats repeats across the keys.</source>
