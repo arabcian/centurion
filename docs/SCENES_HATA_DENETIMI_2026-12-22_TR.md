@@ -11,7 +11,7 @@ Yalnızca denetim yapıldı, **ürün kodu değişmedi**. Satır numaraları `4f
 En önemlisi SC-01: üst sahnesi (parent) olan bir sahne oyun sahnesi seçilirse oyun başlarken **hiçbir ayar uygulanmıyor, ama
 sonuç "başarılı" görünüyor**. Düzeltilene kadar oyun sahnesi olarak üst sahnesiz, Studio ayarı olmayan bir sahne seç.
 
-12 bulgu için denenmiş yama önerisi `docs/qa/scenes-2026-12-22/` içinde. Yamalar ürüne uygulanmadı; gerçek donanımda hiçbir şey
+12 bulgu için denenmiş yama, 3 bulgu (SC-01, SC-05, SC-06) için eksik kalan yama önerisi `docs/qa/scenes-2026-12-22/` içinde. Yamalar ürüne uygulanmadı; gerçek donanımda hiçbir şey
 denenmedi.
 
 **Kapsam:** sahne motoru, Scenes sekmesi, Studio, otomatik geçiş ve kurallar, katmanlar, geçici sahne yığını, kilitler, import,
