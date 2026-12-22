@@ -6,8 +6,7 @@
 #include <QJsonObject>
 
 namespace scenepowerd {
-inline bool requestsOffline(const QJsonObject &values) {
-    if (values.value("cpu.smt").toString() == QStringLiteral("off")) return true;
+inline bool requestsPark(const QJsonObject &values) {
     const auto park = values.value("cpu.ccd_park").toString();
     if (park == "cache" || park == "frequency" || park == "pcore" || park == "ecore") return true;
     if (!park.startsWith(QStringLiteral("ccd"))) return false;
@@ -20,6 +19,10 @@ inline bool requestsOffline(const QJsonObject &values) {
     bool valid = false;
     idx.toULongLong(&valid);
     return valid;
+}
+
+inline bool requestsOffline(const QJsonObject &values) {
+    return values.value("cpu.smt").toString() == QStringLiteral("off") || requestsPark(values);
 }
 
 inline bool running(const QString &procRoot = QStringLiteral("/proc")) {

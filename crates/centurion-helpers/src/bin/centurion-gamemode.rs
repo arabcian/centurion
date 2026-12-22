@@ -985,6 +985,17 @@ fn overlay_line(scene: Option<&str>, profile: Option<&str>) -> String {
     [scene.filter(|s| !s.is_empty()).map(str::to_owned), label].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
+/// Whether the scene's Optimizations step must run before its CPU curve: a CCD is parked, the scene applies a curve
+/// profile, and its preset (or "restore originals") does not park one again. A scene that parks keeps the curve first.
+fn unparks_before_curve(s: &Value, parked: bool, preset: impl FnOnce(&str) -> Option<Value>) -> bool {
+    if !parked || !matches!(scene_choice(&s["cpu_curve"]), Some(Ok(_))) { return false; }
+    match scene_choice(&s["tuning"]) {
+        None => false,
+        Some(Err(())) => true,
+        Some(Ok(name)) => preset(&name).is_some_and(|p| matches!(p["values"]["cpu.ccd_park"].as_str(), None | Some("none"))),
+    }
+}
+
 fn scene_choice(v: &Value) -> Option<Result<String, ()>> {
     if v["reset"] == true { return Some(Err(())); }
     v["profile"].as_str().filter(|n| valid_name(n)).map(|n| Ok(n.to_owned()))
@@ -1216,6 +1227,44 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     }
 
     if superseded() { return false; }
+    let tuning_step = |c: Result<String, ()>| -> Result<String, String> {
+        let preset = match &c { Err(()) => Value::Null, Ok(n) => json!(n) };
+        let v = pkexec(&json!({"op": "apply_scene_preset", "preset": preset}))?;
+        if v["game_active"] == true {
+            defer_tuning(&id, c.as_ref().ok().map(String::as_str));
+            return Ok(TUNING_DEFERRED_MSG.into());
+        }
+        if v["ok"] != true {
+            let mut details = vec![v["error"].as_str().unwrap_or("failed").to_owned()];
+            for row in v["results"].as_array().into_iter().flatten()
+                .chain(v["restored"]["errors"].as_array().into_iter().flatten()) {
+                if let Some(error) = row["error"].as_str() {
+                    details.push(format!("{}: {error}", row["key"].as_str().unwrap_or("?")));
+                }
+            }
+            return Err(details.join("; "));
+        }
+        let omitted: Vec<_> = v["approval_omitted_keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if !omitted.is_empty() {
+            return Err(format!("preset applied with settings omitted from approval: {}", omitted.join(", ")));
+        }
+        let mut out = match c { Err(()) => "originals restored".to_owned(), Ok(n) => format!("\"{n}\"") };
+        // Same note as the GUI scene step: written, but read back differently.
+        let stuck: Vec<(&str, u64)> = v["results"].as_array().into_iter().flatten()
+            .filter_map(|r| Some((r["key"].as_str()?, r["mismatch_count"].as_u64().filter(|&m| m > 0)?))).collect();
+        if !stuck.is_empty() {
+            let keys: Vec<&str> = stuck.iter().map(|(k, _)| *k).collect();
+            out += &format!(" · ⚠ {} value(s) did not stick ({})", stuck.iter().map(|(_, m)| m).sum::<u64>(), keys.join(", "));
+        }
+        Ok(out)
+    };
+    // The curve of a parked CCD cannot be written per core: a preset that brings it back goes first (as in the GUI).
+    let tuning_first = parts.tuning && parts.cpu && unparks_before_curve(&s, tune::cpu_vendor() == tune::Vendor::Amd && tune::ccd_parked(),
+        |name| load_preset(Some(name)).ok().map(|(_, preset)| preset));
+    if tuning_first {
+        if let Some(c) = scene_choice(&s["tuning"]) { line("Optimizations", tuning_step(c)); }
+        if superseded() { return false; }
+    }
     // 3. CPU curve, 4. GPU curve — CPU first, GPU a moment later, as for undervolt
     let mut did_cpu = false;
     if parts.cpu {
@@ -1256,40 +1305,9 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     if superseded() { return false; }
     // 5. Optimizations preset — switched, not stacked ("replace"); a preset
     //    is applied by name from the approved store (tune-profile-helper).
-    if parts.tuning {
+    if parts.tuning && !tuning_first {
         if let Some(c) = scene_choice(&s["tuning"]) {
-            let r = (|| -> Result<String, String> {
-                let preset = match &c { Err(()) => Value::Null, Ok(n) => json!(n) };
-                let v = pkexec(&json!({"op": "apply_scene_preset", "preset": preset}))?;
-                if v["game_active"] == true {
-                    defer_tuning(&id, c.as_ref().ok().map(String::as_str));
-                    return Ok(TUNING_DEFERRED_MSG.into());
-                }
-                if v["ok"] != true {
-                    let mut details = vec![v["error"].as_str().unwrap_or("failed").to_owned()];
-                    for row in v["results"].as_array().into_iter().flatten()
-                        .chain(v["restored"]["errors"].as_array().into_iter().flatten()) {
-                        if let Some(error) = row["error"].as_str() {
-                            details.push(format!("{}: {error}", row["key"].as_str().unwrap_or("?")));
-                        }
-                    }
-                    return Err(details.join("; "));
-                }
-                let omitted: Vec<_> = v["approval_omitted_keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                if !omitted.is_empty() {
-                    return Err(format!("preset applied with settings omitted from approval: {}", omitted.join(", ")));
-                }
-                let mut out = match c { Err(()) => "originals restored".to_owned(), Ok(n) => format!("\"{n}\"") };
-                // Same note as the GUI scene step: written, but read back differently.
-                let stuck: Vec<(&str, u64)> = v["results"].as_array().into_iter().flatten()
-                    .filter_map(|r| Some((r["key"].as_str()?, r["mismatch_count"].as_u64().filter(|&m| m > 0)?))).collect();
-                if !stuck.is_empty() {
-                    let keys: Vec<&str> = stuck.iter().map(|(k, _)| *k).collect();
-                    out += &format!(" · ⚠ {} value(s) did not stick ({})", stuck.iter().map(|(_, m)| m).sum::<u64>(), keys.join(", "));
-                }
-                Ok(out)
-            })();
-            line("Optimizations", r);
+            line("Optimizations", tuning_step(c));
         }
     }
 
@@ -2303,6 +2321,22 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_scene_unparks_before_its_cpu_curve_only_when_the_preset_does_not_park() {
+        let first = |tuning: Value, cpu: Value, parked: bool, park: Value|
+            unparks_before_curve(&json!({"cpu_curve": cpu, "tuning": tuning}), parked, |_| Some(json!({"values": {"cpu.ccd_park": park}})));
+        let (preset, curve) = (json!({"profile": "Desk"}), json!({"profile": "CO"}));
+        assert!(first(preset.clone(), curve.clone(), true, Value::Null));
+        assert!(first(preset.clone(), curve.clone(), true, json!("none")));
+        assert!(first(json!({"reset": true}), curve.clone(), true, json!("ccd1")));
+        assert!(!first(preset.clone(), curve.clone(), true, json!("ccd1")));
+        assert!(!first(preset.clone(), curve.clone(), false, Value::Null));
+        assert!(!first(json!({}), curve.clone(), true, Value::Null));
+        assert!(!first(preset.clone(), json!({"reset": true}), true, Value::Null));
+        // An unapproved preset is refused at its step, so it unparks nothing.
+        assert!(!unparks_before_curve(&json!({"cpu_curve": curve, "tuning": preset}), true, |_| None));
+    }
+
     #[test]
     fn firmware_rejection_reports_attribute_and_requested_value() {
         let v = serde_json::json!({"ok":false,"error":"request rejected","results":[

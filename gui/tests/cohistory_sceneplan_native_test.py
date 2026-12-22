@@ -28,6 +28,13 @@ int main(){
         assert(contains(p,Step::Firmware)==bit(2));assert(contains(p,Step::Gpu)==bit(4));assert(contains(p,Step::Command)==bit(12));assert(contains(p,Step::Brightness)==bit(13));
         if(bit(13))assert(p.back()==Step::Brightness);
     }
+    {   // A preset that unparks a CCD moves before the CPU curve; nothing else moves and it is never listed twice.
+        Inputs i;i.firmware=i.cpu=i.gpu=i.optimization=i.fanCurve=true;i.cpuBackend=Cpu::Ryzen;
+        assert((steps(i)==std::vector<Step>{Step::Firmware,Step::CpuRyzen,Step::Gpu,Step::Optimization,Step::FanCurve}));
+        i.optimizationFirst=true;
+        assert((steps(i)==std::vector<Step>{Step::Firmware,Step::Optimization,Step::CpuRyzen,Step::Gpu,Step::FanCurve}));
+        i.optimization=false;assert(!contains(steps(i),Step::Optimization));
+    }
     for(unsigned m=0;m<64;++m){bool pause=m&1,cal=m&2,game=m&4,target=m&8,busy=m&16,same=m&32;
         const auto a=sourceAction(pause,cal,game,target,busy,same);
         assert(a==(pause?SourceAction::Paused:cal?SourceAction::CalibrationDeferred:game?SourceAction::GameDeferred:!target?SourceAction::NoTarget:busy?(same?SourceAction::Coalesce:SourceAction::Queue):SourceAction::Apply));}

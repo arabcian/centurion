@@ -9,6 +9,34 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Opt-in `CENTURION_HEAT_BLOCK_AB` now alternates mixed thermal blocks across initial and sequential designs, skipping single-state blocks when advancing the orientation. Report observed order, elapsed-time and measured temperature balance; add prespecified synthetic order-bias acceptance. Default routing and thermal gates are unchanged.
 - Reject under-sampled or strongly serially dependent latency tails instead of treating them as measured objectives. Preserve medians and other available metrics; keep existing probe duration caps.
 - Opt-in `CENTURION_FAST_SCAN` now uses full idle probes for decision-uncertainty candidates, while keeping periodic full coverage, reference and confirmation probes. The default full-measurement path is unchanged. Quality and hardware acceptance are pending.
+- The saved calibration file keeps the benchmark protocol of single-knob measurements; it was dropped on every save.
+
+### Ryzen Curve page (RC-01 … RC-15)
+Findings and checks: `docs/RYZEN_CURVE_DENETIM_DEVIR_2026-12-22_TR.md`. Tested against a simulated SMU, not on hardware.
+- Saving asks which offsets to keep when the all-core value differs from the per-core ones; a profile no longer stores a
+  curve other than the one it was tried with. A write carries the profile's name only if it is the write that profile applies.
+- The fields follow the processor after an apply, a reset or a reverted trial. A loaded profile and unsaved edits are kept,
+  with a note that the active curve may differ; returning to the tab no longer overwrites unsaved edits.
+- Texts say what happens to slots that are not sent (disabled, empty, *CCD0 only*): their offset returns to 0.
+- *Apply Per-Core* is off while a CCD is parked, and the per-core table is monitoring-only on Strix Point, Krackan and
+  Strix Halo; the reason is shown.
+- A scene that brings a parked CCD back applies its Optimizations preset before the Ryzen curve, so the per-core curve
+  is no longer refused. Every other scene, also one that parks a CCD, keeps the curve first. Same rule in the preview and
+  in `centurion-gamemode`.
+- A CCD with missing or offline cores shows "–" for MHz, V, W and CPPC instead of another core's values.
+- A telemetry recording can be stopped while the page is locked. A refused *Keep* leaves the trial buttons in place.
+  Rollback conflicts are logged. Out-of-range offsets are not saved. A deleted profile's name is no longer attached to
+  later writes. Readings of a stopped stream are cleared. Locked core tables scroll. Remaining texts are translated.
+
+### Ryzen Curve sub-pages (RC-16 … RC-24)
+Curve Shaper / iGPU, PBO / DPTC, SMU Telemetry, Raw PM Table and CO Search. Not tested on hardware.
+- *Reset* during a Curve Shaper / PBO trial no longer leaves both pages and the curve buttons locked until restart.
+- CO Search: *Repeat confirmation* can no longer be checked mid-search without its stock measurement, which ended the
+  search at its verification. Time estimates include the own test and each core's Start. *Start search* works again after
+  a failed reset. *Verify a profile* says that Curve Shaper, iGPU and PBO / DPTC settings are not applied or copied.
+  A session export without a file extension uses the chosen file type.
+- Raw PM Table: the index column follows a theme change. Turkish: the *Start* column header and the clipped *Apply*
+  buttons.
 
 ### Version numbering
 - Versions are renumbered: this release is 0.9.0 and later ones continue from it. It contains 2.0.0 and every change

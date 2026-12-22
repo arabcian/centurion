@@ -1,0 +1,33 @@
+== main
+[0] live       coall=-20 cores=-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20
+[1] SMU after Apply All-Core -10: -10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10
+[1] page: coall=-10 cores=-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20
+[1] saved coall= -10  cores at -20: 16 loadedName A
+[2] before reset coall=-10 cores=-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10
+[2] after reset SMU 0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 | page coall=-10 cores=-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10
+[3] unsaved S0=-7,S1=-8 after tab switch+scene write: coall=0 cores=0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+[4] typed 25 → field 25  saved S2: [{"ccd":0,"ccx":0,"coper":null,"disabled":false,"slot":2}]
+[5] CCD0-only apply, SMU -20,-20,-20,-20,-20,-20,-20,-20,0,0,0,0,0,0,0,0
+[6] S4 disabled, apply, SMU -20,-20,-20,-20,0,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20,-20
+[7] recording while locked: stop enabled false text Record telemetry… still recording true
+[8] log: [07:59:28] >> Sending 'set_coall' via pkexec... (you may be prompted for a password)
+[07:59:28] !! Live CO values did not match.
+[07:59:28] >> Requested all-core offset: -5
+[07:59:28] !! Operation failed: CO mismatch
+[07:59:28] !! The current Curve Optimizer state is unknown.
+[9] trial running true
+[9] keep refused: running false revert visible false bar: Trial outcome unavailable. See the curve log. | log [07:59:28] !! Trial operation failed: Locked
+[10] stream dead 2.3s, pkg shown 55.5 W
+[11] deleted; namedProfile {"profile":"A"}
+== badge
+request {"op":"set_coall","params":{"profile":"A","value":-10}} SMU -10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10,-10
+== harv
+S 0 live CO -10 | MHz 3000 | OS CPUs 0, 16
+S 1 live CO -11 | MHz 3001 | OS CPUs 1, 17
+S 2 live CO  | MHz 3003 | OS CPUs 3, 19
+S 3 live CO -13 | MHz 3004 | OS CPUs 4, 20
+S 4 live CO -14 | MHz 3006 | OS CPUs 6, 22
+S 5 live CO  | MHz 3007 | OS CPUs 7, 23
+S 6 live CO -16 | MHz – | OS CPU mapping unknown (topology mismatch)
+S 7 live CO -17 | MHz – | OS CPU mapping unknown (topology mismatch)
+problem: CCD0: the cores' physical numbering has a gap or is out of order, so list position and SMU slot can differ. The search is not run on this layout.

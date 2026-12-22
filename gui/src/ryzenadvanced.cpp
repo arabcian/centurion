@@ -603,19 +603,22 @@ void RyzenAdvanced::decide(bool keep) {
              applying_ = canKeep_ = false;
              const bool ok = error.isEmpty() && r.value("ok").toBool() &&
                              (keep ? r.value("kept").toBool() : r.value("state").toString() == "original");
-             if (ok) id_.clear();
+             // Closed elsewhere, for example by Reset: there is nothing left to keep or revert.
+             const bool ended = r.value("trial_missing").toBool();
+             if (ok || ended) id_.clear();
              invalidate();
-             status_->setText(!ok       ? tr("Unverified. %1").arg(error)
+             status_->setText(ended     ? tr("This trial had already ended. Check the live values.")
+                              : !ok     ? tr("Unverified. %1").arg(error)
                               : !keep   ? tr("Original values restored and verified.")
                               : approve && !r.value("approved").toBool() ? tr("Kept for this session, but scene approval failed: %1").arg(r.value("approval_warning").toString())
                               : approve ? tr("Approved for this mode. Save the profile to use it in scenes.")
                                         : tr("Kept for this session."));
              refresh();
              Q_EMIT activityChanged();
-             if (keep && !ok) {
+             if (keep && !ok && !ended) {
                  keepFailure_ = error;
                  decide(false);
-             } else if (ok && !page().isEmpty()) {
+             } else if ((ok || ended) && !page().isEmpty()) {
                  afterRead_ = status_->text();
                  if (!keepFailure_.isEmpty()) {
                      afterRead_ = tr("Could not keep settings. %1").arg(keepFailure_) + " " + afterRead_;

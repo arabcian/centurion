@@ -1669,25 +1669,38 @@ static bool usesLiveLighting(const Scene &s) {
     return !id.isEmpty() && id != "off";
 }
 
-static std::vector<sceneplan::Step> requestedSteps(const Scene &s, sceneplan::Cpu cpu) {
+// The executor applies the approved root copy by name. Use its exact values when fresh,
+// otherwise the locally requested preset (approval may still be needed).
+static QJsonObject requestedTuning(const Scene &s, const OptimizeTab *optimize) {
+    const auto preset = optimize->presetObject(s.tuning.name);
+    QByteArray approved;
+    if (OptimizeTab::storeFresh(s.tuning.name, preset, &approved))
+        return QJsonDocument::fromJson(approved).object().value("values").toObject();
+    return preset.value("values").toObject();
+}
+
+// A per-core Ryzen curve is refused while a CCD is parked. A scene that brings it back (the preset replaces
+// the old one, park included) does so before the curve; one that parks a CCD keeps the curve first.
+static bool unparksBeforeCurve(const Scene &s, const OptimizeTab *optimize) {
+    if (s.cpu.kind != Choice::Profile || s.tuning.kind == Choice::Unchanged || ryzen::parkedCpus().isEmpty()) return false;
+    if (s.tuning.kind == Choice::Reset) return true;
+    if (!optimize || optimize->presetObject(s.tuning.name).isEmpty()) return false;
+    return !scenepowerd::requestsPark(requestedTuning(s, optimize));
+}
+
+static std::vector<sceneplan::Step> requestedSteps(const Scene &s, sceneplan::Cpu cpu, const OptimizeTab *optimize) {
     return sceneplan::steps({s.fanFullSpeed >= 0, !s.platformProfile.isEmpty(), !s.firmware.isEmpty(),
         s.cpu.kind != Choice::Unchanged, s.gpu.kind != Choice::Unchanged, s.tuning.kind != Choice::Unchanged,
         s.fanTable.size() == 10, s.lightProfile >= 0 || (!usesLiveLighting(s) && s.lightBrightness >= 0), !s.zone4.isEmpty(),
-        s.kbdLevel >= 0, s.panelOd >= 0, s.refresh > 0, !s.command.isEmpty(), s.screenBrightness > 0, cpu});
+        s.kbdLevel >= 0, s.panelOd >= 0, s.refresh > 0, !s.command.isEmpty(), s.screenBrightness > 0, cpu,
+        cpu == sceneplan::Cpu::Ryzen && unparksBeforeCurve(s, optimize)});
 }
 
 #include "scenestudio.inc"
 
-// The executor applies the approved root copy by name. Use its exact values when fresh,
-// otherwise describe the locally requested preset conditionally (approval may still be needed).
 static QString powerdPreviewNote(const Scene &s, const OptimizeTab *optimize) {
     if (s.tuning.kind != Choice::Profile || !optimize) return {};
-    const auto preset = optimize->presetObject(s.tuning.name);
-    auto values = preset.value("values").toObject();
-    QByteArray approved;
-    if (OptimizeTab::storeFresh(s.tuning.name, preset, &approved))
-        values = QJsonDocument::fromJson(approved).object().value("values").toObject();
-    if (!scenepowerd::requestsOffline(values)) return {};
+    if (!scenepowerd::requestsOffline(requestedTuning(s, optimize))) return {};
     if (scenepowerd::running())
         return QCoreApplication::translate("SceneEngine", "nvidia-powerd detected. Before taking CPUs offline, the helper stops it (Dynamic Boost unavailable while paused). If stopping fails, offlining is skipped.");
     return QCoreApplication::translate("SceneEngine", "nvidia-powerd not detected in visible processes. If running at execution, the helper stops it before offlining CPUs; Dynamic Boost is unavailable while paused.");
@@ -1696,7 +1709,7 @@ static QString powerdPreviewNote(const Scene &s, const OptimizeTab *optimize) {
 QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
     using PlanStep = sceneplan::Step;
     auto tr=[](const char *text){return QCoreApplication::translate("SceneEngine",text);};
-    const auto plan=requestedSteps(s, win_->ryzen()?sceneplan::Cpu::Ryzen:win_->intel()?sceneplan::Cpu::Intel:sceneplan::Cpu::None);
+    const auto plan=requestedSteps(s, win_->ryzen()?sceneplan::Cpu::Ryzen:win_->intel()?sceneplan::Cpu::Intel:sceneplan::Cpu::None, win_->optimize());
     const auto current=pp::currentProfile(pp::primaryHandler()).value_or(QString());
     const auto after=s.platformProfile.isEmpty()?current:s.platformProfile;
     auto choice=[&](const Choice& c){return c.kind==Choice::Reset?tr("Reset to defaults"):tr("Profile: %1").arg(c.name);};
@@ -1982,7 +1995,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     Q_EMIT transactionState(transactionId_, current_, {}, QStringLiteral("started"), {});
 
     using PlanStep = sceneplan::Step;
-    const auto planned=requestedSteps(s, win_->ryzen()?sceneplan::Cpu::Ryzen:win_->intel()?sceneplan::Cpu::Intel:sceneplan::Cpu::None);
+    const auto planned=requestedSteps(s, win_->ryzen()?sceneplan::Cpu::Ryzen:win_->intel()?sceneplan::Cpu::Intel:sceneplan::Cpu::None, win_->optimize());
     const auto has=[&](PlanStep step){return sceneplan::contains(planned,step);};
     const auto before = s.studio.value("recover").toBool() ? pp::currentProfile(pp::primaryHandler()).value_or(QString()) : QString();
     if (sameOwner && previous != current_ && !trackedDone_ && !rulePending_)
@@ -2119,6 +2132,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     }
 
     // 3. CPU curve: Ryzen Curve Optimizer or Intel undervolt, by vendor.
+    const auto cpuPosition = steps_.size();
     if (has(PlanStep::CpuRyzen) || has(PlanStep::CpuIntel) || has(PlanStep::CpuUnsupported)) {
         if (has(PlanStep::CpuRyzen)) {
             addStep("CPU curve", [this, c = s.cpu, mode = s.platformProfile](Done done) {
@@ -2254,6 +2268,11 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                             }, 120000, {}, trackedCpuLease_);
         });
     }
+
+    // The plan puts the preset before the CPU curve when it brings a parked CCD back.
+    if (has(PlanStep::Optimization) && has(PlanStep::CpuRyzen)
+        && std::find(planned.begin(), planned.end(), PlanStep::Optimization) < std::find(planned.begin(), planned.end(), PlanStep::CpuRyzen))
+        steps_.move(steps_.size() - 1, cpuPosition);
 
     // 5a. Custom-mode fan curve — only while the Custom power profile is active (the EC follows
     //     the table there and nowhere else); skipped with a note otherwise, not an error.

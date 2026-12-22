@@ -776,7 +776,8 @@ impl serde::Serialize for RecView<'_> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let r = self.0;
-        let mut m = s.serialize_map(Some(6))?;
+        let mut m = s.serialize_map(Some(7))?;
+        m.serialize_entry("bv", &r.bv)?;
         m.serialize_entry("k", &r.kernel)?;
         m.serialize_entry("lat", &r.m.lat)?;
         m.serialize_entry("mem", &r.m.mem)?;
