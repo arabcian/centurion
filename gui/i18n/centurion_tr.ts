@@ -9264,6 +9264,10 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Işık, ekran ve kısayol</translation>
         </message>
         <message>
+            <source>No rules yet</source>
+            <translation>Henüz kural yok</translation>
+        </message>
+        <message>
             <source>Last Apply</source>
             <translation>Son Uygulama</translation>
         </message>

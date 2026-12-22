@@ -1036,7 +1036,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         // Side by side under the editor: what switches scenes, and what the last switch did.
         below = new experimentalui::ColumnBox(theme::GAP_S);
         below->addPart(autoBox);
-        right->addWidget(below, 1);
+        right->addWidget(below);
     } else {
         right->addWidget(autoBox);
     }
@@ -1083,9 +1083,21 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         noApply_->setWordWrap(true);
         result->insertWidget(0, noApply_);
         result->addStretch(1);
-        static_cast<QGridLayout *>(autoBox->layout())->setRowStretch(5, 1);
+        rulesView_ = new QTreeWidget;
+        rulesView_->setObjectName(QStringLiteral("sceneRulesView"));
+        rulesView_->setAccessibleName(tr("Automatic app and game rules"));
+        rulesView_->setHeaderLabels({tr("When"), tr("Process"), tr("Use this scene")});
+        rulesView_->setRootIsDecorated(false);
+        rulesView_->setAlternatingRowColors(true);
+        rulesView_->setSelectionMode(QAbstractItemView::NoSelection);
+        rulesView_->header()->setSectionResizeMode(QHeaderView::Stretch);
+        rulesView_->setMinimumHeight(fontMetrics().height() * 5);
+        rulesView_->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);  // as tall as its rules, no empty box
+        connect(rulesView_, &QTreeWidget::itemDoubleClicked, this, &ScenesTab::editRules);
+        ag->addWidget(rulesView_, 5, 0, 1, 4);
+        ag->setRowStretch(5, 1);
     }
-    if (!below) right->addStretch(1);
+    right->addStretch(1);
     if (theme::experimentalEnabled()) {
         work->setStretchFactor(0, 2);
         work->setStretchFactor(1, 8);
@@ -2076,6 +2088,13 @@ void ScenesTab::updatePowerLabel() {
     power_->setText(t);
     if (!rulesNote_) return;
     const auto a = eng_->autoConfig();
+    if (rulesView_) {
+        rulesView_->clear();
+        for (const auto &r : a.rules)
+            rulesView_->addTopLevelItem(new QTreeWidgetItem({!r.gameMode ? tr("An app is running") : r.process.isEmpty() ? tr("Any GameMode game") : tr("A specific GameMode game"),
+                                                             r.process.isEmpty() ? QStringLiteral("—") : r.process, r.scene}));
+        if (a.rules.isEmpty()) rulesView_->addTopLevelItem(new QTreeWidgetItem({tr("No rules yet"), QStringLiteral("—"), QStringLiteral("—")}));
+    }
     if (a.rules.isEmpty()) rulesNote_->setText(tr("Switch power profiles while an app or GameMode game runs."));
     else {
         const auto baseline = scenes::load(a.onAc);

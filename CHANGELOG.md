@@ -14,7 +14,8 @@ Classic keeps its layout. No setting, shortcut or page was removed, and nothing 
   core rows fill the page and draw each core's clock and power. The GPU tools stand in three titled groups.
 - **Health** cards show their figure and every recorded value without a click. *Recent Events* and *What Was Checked* stand
   below them.
-- **Scenes** splits the editor into two columns; *Automatic Switching* and *Last Apply* are visible side by side.
+- **Scenes** splits the editor into two columns; *Automatic Switching*, with its app and game
+  rules, and *Last Apply* are visible side by side.
 - **Firmware** puts processor and graphics limits side by side. **Optimize** shows what a setting does beside its name.
 - All of these fold into fewer columns in a narrow window.
 - Fixed: the battery status on Home and some *Optimize* labels stayed English in the Turkish interface.

@@ -289,14 +289,14 @@ static QLabel *lbl(const QString &t, const char *color, bool bold = false) {
     return l;
 }
 
-// Dedicated metric hues remain distinguishable even in monochrome/custom
-// palettes. Choose the light/dark shade against the current card surface.
 // "Temp: 56 °C": Classic names every reading in one line; in Experimental the tile's caption names it.
 static void setMetric(QLabel *label, const char *name, const QString &value) {
     const QString text = theme::experimentalEnabled() ? value : QLatin1String(name) + QStringLiteral(": ") + value;
     if (label->text() != text) label->setText(text);
 }
 
+// Dedicated metric hues remain distinguishable even in monochrome/custom
+// palettes. Choose the light/dark shade against the current card surface.
 static QLabel *metricLabel(const QString &text, const char *light, const char *dark, bool bold = true) {
     auto *label = new QLabel(text);
     theme::setLiveSheet(label, [light, dark, bold] {
