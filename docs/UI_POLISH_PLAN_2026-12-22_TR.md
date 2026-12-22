@@ -55,5 +55,5 @@ Watt veya pil süresi ölçülmedi; sayılar gerçek dizüstünde değil, sanal 
 
 - Python testleri: 70/70 geçti.
 - Ekran görüntüsü: açık ve koyu tema, Türkçe, 760×540, 1280×760, 1844×852 ve 1,5 ölçek. Classic GPU sayfası öncekiyle aynı.
-- C++ testleri (ctest): bu commit sırasında henüz derleniyordu, çalıştırılmadı.
+- C++ testleri (ctest): 179/179 geçti; vurgu rengi için yeni test `theme_runtime_test.cpp` içinde.
 - Denenmeyenler: gerçek donanım, KDE Wayland oturumu ve Qt 6.12 (burada Qt 6.4.2 kullanıldı).
