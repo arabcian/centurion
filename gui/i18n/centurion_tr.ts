@@ -38544,8 +38544,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>On altı çubuk müzikle yükselir, tepeleri düşer; davul vuruşları ön şeritte koşar.</translation>
     </message>
     <message>
-        <source>Bass opens light from the center; treble adds sparks.</source>
-        <translation>Bas, ışığı ortadan açar; tizler kıvılcım ekler.</translation>
+        <source>Every kick sends a ring of light from the center to the edges; treble adds sparks.</source>
+        <translation>Her davul vuruşu ortadan kenarlara bir ışık halkası yollar; tizler kıvılcım ekler.</translation>
     </message>
     <message>
         <source>A rainbow spiral turns with the sound.</source>

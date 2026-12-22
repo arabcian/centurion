@@ -64,7 +64,7 @@ QString description(lighting::LiveMode mode) {
     using Mode = lighting::LiveMode;
     switch (mode) {
     case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music under falling caps; kicks run along the front strip.");
-    case Mode::BassBloom: return ReactiveLighting::tr("Bass opens light from the center; treble adds sparks.");
+    case Mode::BassBloom: return ReactiveLighting::tr("Every kick sends a ring of light from the center to the edges; treble adds sparks.");
     case Mode::SpiralRainbow: return ReactiveLighting::tr("A rainbow spiral turns with the sound.");
     case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads.");
     case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two feathered wings that sway with the sound.");

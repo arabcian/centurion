@@ -72,6 +72,8 @@ struct AudioLevels {
     /// Sound loom rows: bass, mids, treble and the hue they were woven with. A row is one tick.
     std::array<std::array<double, 4>, 16> history{};
     double loomTicks = 0;
+    /// Bass bloom: seconds since the latest three kicks and how strong they were.
+    std::array<double, 3> ringAge{10, 10, 10}, ringPower{};
     std::array<double, 2> stereo{};
     /// Stereo wings: how far each wing is open and how fast it moves; time not yet stepped through, in seconds.
     std::array<double, 2> wing{}, wingSpeed{};

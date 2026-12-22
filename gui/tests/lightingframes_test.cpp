@@ -511,6 +511,30 @@ static void capTests(const LampLayout &board) {
     check(frames >= 15 && frames <= 30, "the cap lands within a second");
 }
 
+// E-02: a kick's ring leaves the centre with darkness around it and flashes the strips when it arrives.
+static void bloomTests(const LampLayout &board) {
+    AudioLevels levels;
+    levels.fresh = 1600;
+    levels.seconds = 1.0 / 30;
+    bool flashed = false;
+    for (int frame = 1; frame <= 24; ++frame) {
+        const auto shown = audioFrame(board, history(frame * 1600, [](int i) { return i < 0 ? 0 : 0.7 * std::exp(-i / 2000.0) * sine(55, i); }),
+                                      nullptr, &levels, LiveMode::BassBloom);
+        int dark = 0, bright = -1;
+        for (int lamp = 0; lamp < 102; ++lamp) {
+            dark += !lit(lampColor(shown, lamp));
+            if (bright < 0 || QColor(lampColor(shown, lamp)).value() > QColor(lampColor(shown, bright)).value()) bright = lamp;
+        }
+        if (frame == 10) {
+            check(std::abs(board.place(bright).x() - 0.5) > 0.15, "the ring has left the centre after 0.3 s");
+            check(dark >= 21, "dark keys lie between the rings");
+        }
+        flashed |= lit(lampColor(shown, 102)) && frame >= 18;
+        check(frame >= 18 || !lit(lampColor(shown, 102)), "the strips wait for the ring");
+    }
+    check(flashed, "the ring flashes the strips");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -881,6 +905,7 @@ int main() {
     emberTests(board);
     compassTests(board);
     capTests(board);
+    bloomTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

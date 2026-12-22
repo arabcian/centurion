@@ -569,6 +569,12 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             if (state.beat || raw[2] > state.baseline[2] + 0.12)
                 state.measure[index] = std::min(1.0, 2 * std::max(raw[0], raw[2]));
         }
+    } else if (mode == LiveMode::BassBloom) {
+        for (double &age : state.ringAge) age += seconds;
+        if (state.hit) {
+            state.ringAge = {0, state.ringAge[0], state.ringAge[1]};
+            state.ringPower = {std::min(1.0, 1.2 * raw[0]), state.ringPower[0], state.ringPower[1]};
+        }
     } else if (mode == LiveMode::SoundLoom) {
         const std::array<double, 4> row{lit(energy[0]), lit(energy[1] + energy[2]), lit(energy[3]),
                                         state.hue + 0.21 * (brightness[3] - brightness[0])};
@@ -671,11 +677,19 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             hue = state.hue + (pan < 0 ? 0.52 + 0.29 * tip + 0.12 * brightness[2] : 0.09 - 0.29 * tip - 0.10 * brightness[3]);
             color = hsv(hue, 0.95 - 0.6 * std::exp(-9 * std::abs(tip - open)), glow);
         } else if (mode == LiveMode::BassBloom) {
-            // At first a hot pink core cooling through violet to an electric blue rim. The mids shift
-            // the colours, and treble scatters sparks in the complementary colour.
+            // A core breathes with the bass, and every kick sends a ring from it that reaches the edge in 0.6 s, where
+            // the strips flash. At first hot pink in the middle, cooling through violet to an electric blue rim. The
+            // mids shift the colours, and treble scatters sparks in the complementary colour.
             const double bass = std::max(brightness[0], 0.36 * std::max(brightness[1], brightness[2]));
             const double radius = std::hypot(2.0 * point.x() - 1.0, (2.0 * point.y() - 1.0) / layout.placeAspect());
-            const double glow = bass * std::clamp(1.0 + bass - radius, 0.0, 1.0);
+            const bool strip = layout.role(lamp) != LampRole::Key;
+            double glow = strip ? 0 : bass * std::clamp((0.3 + 0.5 * bass - radius) / 0.3, 0.0, 1.0);
+            for (size_t ring = 0; ring < state.ringAge.size(); ++ring) {
+                const double age = state.ringAge[ring], front = age / 0.6;
+                const double off = (radius - 1.05 * front) / (zoned ? 0.3 : 0.12);
+                const double light = strip ? double(age >= 0.6 && age < 0.68) : std::exp(-off * off) * std::clamp((1.15 - front) / 0.3, 0.0, 1.0);
+                glow = std::max(glow, state.ringPower[ring] * light);
+            }
             hue = state.hue + 0.92 - 0.35 * radius + 0.15 * (brightness[1] + brightness[2]);
             color = hsv(hue, 1.0 - 0.4 * glow * glow, glow > 0 ? std::pow(glow, 0.75) : 0.0);  // unlit: black, without the pow
             if (sparkle(lamp, unsigned(state.clock)) < 0.35 * brightness[3]) color = add(color, hsv(hue + 0.5, 0.35, brightness[3]));
