@@ -1,7 +1,7 @@
 # Canlı RGB efektleri: inceleme, öneri ve devir tablosu — 22 Aralık 2026
 
 - **İncelenen kod:** `4f7bee6`, `gui/src/lightingframes.cpp`, `gui/src/reactivelighting.cpp`
-- **Durum:** Yalnızca inceleme ve plan. Efekt kodu değişmedi.
+- **Durum:** Yalnızca plan. T-01, T-05 ve bölüm 5 hata düzeltmeleriyle yapıldı; gerisi onay bekliyor. Güncel ölçümler ve düzeltilen kabuller: `docs/LIGHTING_KALAN_ISLER_DEVIR_2026-12-22_TR.md`.
 - **Kapsam:** 10 ses efekti, 9 ekran efekti, Resource Reactive ve önerilen 1 yeni efekt
 - **Eş belge:** Hatalar (LT-01 … LT-19) `docs/LIGHTING_DENETIM_DEVIR_2026-12-22_TR.md` içinde
 - **Görüntü:** `docs/qa/lighting-2026-12-22/effects-sheet.png`. Her satır bir efekt, soldan sağa altı ardışık an. Sıra, bölüm 2'deki tabloyla aynı.

@@ -13,7 +13,7 @@ cmake -S "$gui" -B "$work/build" -G Ninja -DCENTURION_SANITIZE=ON -DCENTURION_BU
 ninja -C "$work/build" centurion-reactivelighting-test >/dev/null
 
 flags="-std=gnu++20 -O2 -fPIC -I$gui/src $(pkg-config --cflags Qt6Gui)"
-for name in frames notes sheet; do
+for name in frames notes sheet beat cost; do
     c++ $flags "$here/$name.cpp" "$gui/src/lightingframes.cpp" -o "$work/$name" $(pkg-config --libs Qt6Gui) &
 done
 end=$(grep -n '^int main' "$gui/tests/reactivelighting_test.cpp" | cut -d: -f1)
@@ -26,7 +26,7 @@ c++ -std=gnu++20 -O1 -g -fPIC -fsanitize=address,undefined -DQT_NO_KEYWORDS -DCE
 wait
 
 cd "$work"
-for name in frames notes sheet; do echo "== $name"; ./$name 2>/dev/null; done
+for name in frames notes sheet beat cost; do echo "== $name"; ./$name 2>/dev/null; done
 for case in status probe layout minimized logo chip; do echo "== $case"; ./gui $case 2>&1 | grep -v 'propagateSizeHints\|XDG_RUNTIME_DIR\|^    #\|^  0x\|^=>\|^  [A-Z].*:  *[0-9a-f][0-9a-f]\|^Shadow\|^==.*ABORT' || true; done
 for button in "Paint selection" "Use selection"; do echo "== paint: $button"; ./gui paint "$button" 2>/dev/null; done
 echo "contact sheet: $work/sheet.png"
