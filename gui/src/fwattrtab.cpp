@@ -566,6 +566,9 @@ void FwattrTab::rebuild() {
         auto *pl = new QVBoxLayout(page);
         pl->setContentsMargins(2, 4, 2, 2);
         pl->setSpacing(6);
+        // Experimental: processor and graphics side by side, equal halves, instead of page-wide sliders.
+        auto *halves = theme::experimentalEnabled() ? new experimentalui::ColumnBox(theme::GAP_S) : nullptr;
+        if (halves) pl->addWidget(halves);
         for (const QString &group : {QStringLiteral("CPU"), QStringLiteral("GPU"), QStringLiteral("Other")}) {
             QList<FwAttr> items;
             for (const FwAttr &a : *it) if (category(a.name) == group) items.append(a);
@@ -573,7 +576,7 @@ void FwattrTab::rebuild() {
             auto *box = new QGroupBox(group);
             auto *g = new QGridLayout(box);
             g->setHorizontalSpacing(8);
-            g->setVerticalSpacing(2);
+            g->setVerticalSpacing(halves ? theme::GAP_XS : 2);
             g->setColumnStretch(1, 1);
             int r = 0;
             for (const FwAttr &a : items) {
@@ -591,6 +594,7 @@ void FwattrTab::rebuild() {
                 const int lo = std::max(1, a.viaWmi() ? a.wmiMin : a.min), hi = std::max(lo, a.viaWmi() ? a.wmiMax : a.max);
                 if (a.ranged || a.viaWmi()) {
                     slider = new QSlider(Qt::Horizontal);
+                    if (halves) slider->setMinimumWidth(140);  // too narrow for that beside each other: one below the other
                     slider->setRange(lo, hi);
                     slider->setSingleStep(a.viaWmi() ? 1 : a.step);
                     slider->setPageStep(a.viaWmi() ? 1 : a.step);
@@ -620,7 +624,7 @@ void FwattrTab::rebuild() {
                 connect(apply, &QPushButton::clicked, this, [this, index] { applyRow(index); });
                 g->addWidget(apply, r, 3);
                 auto *def = new QPushButton(tr("Default"));
-                def->setMinimumWidth(72);
+                def->setMinimumWidth(std::max(72, def->sizeHint().width()));
                 connect(def, &QPushButton::clicked, spin, [spin, d = a.def] { spin->setValue(d); });
                 g->addWidget(def, r, 4);
                 // No authoritative range → nothing safe to offer: whole row disabled.
@@ -641,6 +645,14 @@ void FwattrTab::rebuild() {
                 }
                 rows_.append({a, slider, spin, apply, def, baselineNote});
                 ++r;
+                if (halves) {
+                    // What the slider spans, under it; the tooltip has the attribute name and step.
+                    auto *range = new QLabel(!slider ? QString()
+                        : a.def >= lo ? tr("%1 to %2 · default %3").arg(lo).arg(hi).arg(a.def) : tr("%1 to %2").arg(lo).arg(hi));
+                    range->setProperty("role", "muted");
+                    g->addWidget(range, r, 1, 1, 4, Qt::AlignTop);
+                    g->setRowMinimumHeight(r++, range->fontMetrics().height() + theme::GAP_S);
+                }
             }
             if (group == QLatin1String("CPU") && !tauSlider_) {
                 // PL1 tau: laid out like the rows above but never editable (no kernel attribute; on AMD
@@ -688,7 +700,12 @@ void FwattrTab::rebuild() {
                 note->setProperty("role", "muted");
                 g->addWidget(note, r++, 0, 1, 5);
             }
-            pl->addWidget(box);
+            if (halves) {
+                g->setRowStretch(r, 1);  // the shorter half keeps its rows at the top
+                halves->addPart(box);
+            } else {
+                pl->addWidget(box);
+            }
         }
         pl->addStretch();
         scroll->setWidget(page);

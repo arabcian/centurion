@@ -108,6 +108,7 @@ private:
         QComboBox *filter = nullptr;
         QGridLayout *grid = nullptr;
         QWidget *stripe = nullptr;
+        QLabel *hint = nullptr;  // Experimental: the help beside the name, where the page is wide enough
         int gridLine = -1;
         QComboBox *combo = nullptr;
         Int64SpinBox *spin = nullptr;  // 64-bit: dirty limits exceed INT_MAX
