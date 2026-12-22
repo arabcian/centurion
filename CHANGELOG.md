@@ -82,6 +82,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### GUI
 - Health → This boot saves the report filter once typing pauses instead of on every key, and says when it cannot be saved.
 - The Autotune report's source, objective, table and score labels follow the interface language (Turkish added).
+- The Autotune report marks risky recommendations with ⚠ and says when a live value is stale, cached, unreadable or the
+  setting is unavailable. Selecting a row also shows its risk, support, live value and what undo returns; settings left out
+  show the reason (CAL-A08).
 - The Scenes tab opens faster the first time (PERF-01): its page is built in place, so each part is styled once.
 
 ### Recommended sysctl settings
