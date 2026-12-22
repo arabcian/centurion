@@ -1493,7 +1493,7 @@ QString loadName(Load load) {
 
 void LimitLog::setLoad(const QDateTime &at, Load load) {
     event(at, Text::tr("Load marked: %1").arg(loadName(load)));
-    phases_.append({at, load, {}, {}});
+    phases_.append({at, load, {}, {}, {}});
 }
 
 void LimitLog::count(Range &range, double value) {
@@ -1505,10 +1505,25 @@ void LimitLog::count(Range &range, double value) {
 
 void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
     ++samples_;
-    if (phases_.isEmpty()) phases_.append({at, Load::None, {}, {}});
+    if (phases_.isEmpty()) phases_.append({at, Load::None, {}, {}, {}});
     auto &phase = phases_.last();
     for (auto it = sample.measured.cbegin(); it != sample.measured.cend(); ++it) phase.measured[it.key()] << it.value();
     if (!sample.gpuHeld.isEmpty()) ++phase.held[sample.gpuHeld];
+    for (auto it = sample.dimms.cbegin(); it != sample.dimms.cend(); ++it) {
+        if (!dimms_.contains(it.key())) dimms_.insert(it.key(), {*it, *it, {}, {}});
+        auto &dimm = dimms_[it.key()];
+        dimm.last = *it;
+        phase.dimmPeak.insert(it.key(), std::max(phase.dimmPeak.value(it.key(), it->celsius), it->celsius));
+        const auto alarm = [&at](Alarm &seen, const std::optional<bool> &on) {
+            if (!on) return;
+            if (!seen.read) seen.atStart = *on;
+            else if (*on && !seen.now && !seen.appeared.isValid()) seen.appeared = at;
+            seen.read = true;
+            seen.now = *on;
+        };
+        alarm(dimm.max, it->maxAlarm);
+        alarm(dimm.crit, it->critAlarm);
+    }
     trackFans(sample, at, last_.isValid() && last_.msecsTo(at) <= MaxGapMs && std::abs(sample.suspendNs - lastSuspendNs_) <= 10000000);
     // A value that could not be read once did not change. No active scene is a value of its own.
     const auto changes = [&](QMap<QString, QString> &known, const QMap<QString, QString> &now) {
@@ -1795,6 +1810,49 @@ void LimitLog::addFans(diag::Report &out) const {
     if (!t.rows.isEmpty()) out.tables << t;
 }
 
+/// Memory module temperatures by load, with the alarm bits as they were at the start and as they appeared.
+void LimitLog::addDimms(diag::Report &out) const {
+    diag::Table t;
+    t.title = Text::tr("Memory Module Temperatures");
+    t.headers = {Text::tr("Module"), Text::tr("First (°C)"), Text::tr("Highest by load (°C)"), Text::tr("High / critical limit (°C)"),
+                 Text::tr("High alarm"), Text::tr("Critical alarm"), Text::tr("Assessment")};
+    t.note = Text::tr("An alarm bit can stay set from an earlier time, and reading it can clear it. An alarm at the start does not show when the limit was passed, and no alarm shows whether the memory is stable.");
+    const auto celsius = [](const std::optional<double> &v) { return v ? QString::number(*v, 'f', 2) : QStringLiteral("—"); };
+    const auto alarm = [](const Alarm &a) {
+        if (!a.read) return Text::tr("Not reported");
+        QStringList seen;
+        if (a.atStart) seen << Text::tr("At the start");
+        if (a.appeared.isValid()) seen << Text::tr("Appeared at %1").arg(clockTime(a.appeared));
+        return seen.isEmpty() ? Text::tr("None") : seen.join(QStringLiteral(" · "));
+    };
+    QStringList hot;
+    for (auto it = dimms_.cbegin(); it != dimms_.cend(); ++it) {
+        QStringList peaks;
+        double peak = it->first.celsius;
+        for (const auto &phase : phases_)
+            if (phase.dimmPeak.contains(it.key())) {
+                const double value = phase.dimmPeak.value(it.key());
+                peak = std::max(peak, value);
+                peaks << (phases_.size() < 2 ? celsius(value) : QStringLiteral("%1 %2").arg(loadName(phase.load), celsius(value)));
+            }
+        const auto limit = it->last.max ? it->last.max : it->last.crit;
+        const bool over = limit && peak >= *limit, appeared = it->max.appeared.isValid() || it->crit.appeared.isValid();
+        const bool atStart = it->max.atStart || it->crit.atStart;
+        if (over || appeared) hot << it.key();
+        t.add({it.key(), celsius(it->first.celsius), peaks.join(QStringLiteral(" · ")), QStringLiteral("%1 / %2").arg(celsius(it->last.max), celsius(it->last.crit)),
+               alarm(it->max), alarm(it->crit),
+               over ? Text::tr("Reached its limit") : appeared ? Text::tr("Alarm appeared, readings below the limit")
+               : atStart ? (limit ? Text::tr("Alarm at the start, readings below the limit") : Text::tr("Alarm at the start"))
+               : limit ? Text::tr("Below its limit") : Text::tr("No limit reported")},
+              over || appeared ? diag::Level::Review : limit ? diag::Level::Info : diag::Level::Unknown);
+    }
+    if (t.rows.isEmpty()) return;
+    if (!hot.isEmpty())
+        out.add(diag::Level::Review, Text::tr("A memory module reached its temperature limit or raised an alarm: %1.").arg(hot.join(QStringLiteral(", "))),
+                Text::tr("The limit is the one stored in the module's sensor. This does not show a memory error."));
+    out.tables << t;
+}
+
 diag::Report LimitLog::report() const {
     auto out = healthtesting::report(QStringLiteral("limits"), Text::tr("Power Limit Changes"));
     const auto time = clockTime;
@@ -1886,6 +1944,7 @@ diag::Report LimitLog::report() const {
     for (const auto &table : {changes, limits, contexts, measured, brief}) if (!table.rows.isEmpty()) out.tables << table;
     addPhases(out);
     addFans(out);
+    addDimms(out);
     addLoss(out);
     addSources(out);
     if (!actors.rows.isEmpty()) out.tables << actors;

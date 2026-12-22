@@ -39059,6 +39059,24 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>%1 – %2 s</source><translation>%1 – %2 sn</translation></message>
         <message><source>No lasting rise</source><translation>Kalıcı yükselme yok</translation></message>
         <message><source>Not seen in this observation</source><translation>Bu gözlemde görülmedi</translation></message>
+        <message><source>Memory Module Temperatures</source><translation>Bellek Modülü Sıcaklıkları</translation></message>
+        <message><source>Module</source><translation>Modül</translation></message>
+        <message><source>First (°C)</source><translation>İlk (°C)</translation></message>
+        <message><source>Highest by load (°C)</source><translation>Yüke göre en yüksek (°C)</translation></message>
+        <message><source>High / critical limit (°C)</source><translation>Üst / kritik sınır (°C)</translation></message>
+        <message><source>High alarm</source><translation>Üst sınır alarmı</translation></message>
+        <message><source>Critical alarm</source><translation>Kritik alarm</translation></message>
+        <message><source>An alarm bit can stay set from an earlier time, and reading it can clear it. An alarm at the start does not show when the limit was passed, and no alarm shows whether the memory is stable.</source><translation>Bir alarm biti daha önceki bir zamandan kalmış olabilir ve okunduğunda silinebilir. Başlangıçtaki alarm, sınırın ne zaman aşıldığını göstermez. Hiçbir alarm belleğin kararlı olup olmadığını göstermez.</translation></message>
+        <message><source>At the start</source><translation>Başlangıçta</translation></message>
+        <message><source>Appeared at %1</source><translation>%1 anında göründü</translation></message>
+        <message><source>Reached its limit</source><translation>Sınırına ulaştı</translation></message>
+        <message><source>Alarm appeared, readings below the limit</source><translation>Alarm göründü, okumalar sınırın altında</translation></message>
+        <message><source>Alarm at the start, readings below the limit</source><translation>Başlangıçta alarm var, okumalar sınırın altında</translation></message>
+        <message><source>Alarm at the start</source><translation>Başlangıçta alarm var</translation></message>
+        <message><source>Below its limit</source><translation>Sınırının altında</translation></message>
+        <message><source>No limit reported</source><translation>Sınır bildirilmiyor</translation></message>
+        <message><source>A memory module reached its temperature limit or raised an alarm: %1.</source><translation>Bir bellek modülü sıcaklık sınırına ulaştı veya alarm verdi: %1.</translation></message>
+        <message><source>The limit is the one stored in the module's sensor. This does not show a memory error.</source><translation>Sınır, modülün sensöründe kayıtlı olandır. Bu, bellek hatası olduğunu göstermez.</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

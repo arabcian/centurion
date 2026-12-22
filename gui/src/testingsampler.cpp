@@ -75,6 +75,7 @@ LimitSample LimitSampler::sample(bool liveGpu) {
     if (const auto fans = sysinfo::presentationReading(sysinfo::PresentationMetric::Fans); fans.fresh())
         for (const auto &fan : fans.metrics) // "fan4_rpm"
             out.fans.insert(QStringView(fan.key).mid(3).chopped(4).toInt(), {fan.value, fan.source});
+    out.dimms = dimmReadings(true);
     if (liveGpu) readGpu(out);
 
     scenes::onAc(false, &out.adapterOnline);

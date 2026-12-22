@@ -2,6 +2,7 @@
 #include "acdrain.h"
 #include "diagreport.h"
 #include "diagsources.h"
+#include "dimmtemperatures.h"
 #include <QDateTime>
 #include <QJsonArray>
 #include <QMap>
@@ -111,6 +112,7 @@ struct LimitSample {
     qint64 suspendNs = -1;             // CLOCK_BOOTTIME - CLOCK_MONOTONIC: a jump means the machine slept
     struct Fan { double rpm = 0; QString source; };
     QMap<int, Fan> fans;               // by fan number; a fan that several drivers report is in here once
+    QMap<QString, DimmReading> dimms;
     QString gpuHeld;                   // the driver's reasons for lower GPU clocks; empty = none or not read
     bool adapterOnline = false;        // confirmed, not inferred from the battery status
     int batteryPct = -1;
@@ -166,6 +168,7 @@ private:
         Load load = Load::None;
         QMap<QString, QList<double>> measured;
         QMap<QString, int> held; // samples by reason
+        QMap<QString, double> dimmPeak;
     };
     void addPhases(diag::Report &out) const;
     /// `run` changes where the readings cannot be compared with the earlier ones; `cut` says why.
@@ -173,6 +176,10 @@ private:
     void trackFans(const LimitSample &sample, const QDateTime &at, bool steady);
     void addFans(diag::Report &out) const;
     QMap<int, QList<FanReading>> fans_;
+    struct Alarm { bool read = false, atStart = false, now = false; QDateTime appeared; }; // appeared: went from off to on
+    struct Dimm { DimmReading first, last; Alarm max, crit; };
+    void addDimms(diag::Report &out) const;
+    QMap<QString, Dimm> dimms_;
     QList<Phase> phases_;
     QList<Event> events_;
     QList<Change> changes_, brief_; // brief_: a value seen in one reading only

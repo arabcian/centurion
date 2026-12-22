@@ -430,6 +430,41 @@ int main(int argc, char **argv) {
     CHECK(response(fans([](int i, LimitSample &s) { if (i < 3) s.fans.clear(); })).first().at(2) == "Too few readings");
     CHECK(response(watch(step, [](LimitLog &, int, LimitSample &s) { s.fans = {{1, {2000, "a"}}}; }).report()).isEmpty());
 
+    // Memory modules: an old alarm, a new one, and a jc42 without limits; other chips and absurd limits are left out.
+    {
+    const auto chip = [&](const QString &n, const QByteArray &name, const QMap<QString, QByteArray> &files) {
+        const QString path = "/dimm/sys/class/hwmon/hwmon" + n;
+        put(root, path + "/name", name + "\n");
+        put(root, "/dimm/i2c/0-005" + n + "/x", "");
+        QFile::link(root + "/dimm/i2c/0-005" + n, root + path + "/device");
+        for (auto it = files.cbegin(); it != files.cend(); ++it) put(root, path + "/temp1_" + it.key(), *it);
+    };
+    chip("0", "spd5118", {{"input", "48250"}, {"max", "55000"}, {"crit", "85000"}, {"max_alarm", "1"}, {"crit_alarm", "0"}});
+    chip("1", "jc42", {{"input", "45250"}, {"max", "655350"}});
+    chip("2", "nvme", {{"input", "45250"}});
+    const auto modules = dimmReadings(true, root + "/dimm");
+    CHECK(modules.keys() == QStringList({"0-0050", "0-0051"}) && modules["0-0050"].max == 55 && modules["0-0050"].maxAlarm == true);
+    CHECK(modules["0-0051"].celsius == 45.25 && !modules["0-0051"].max && !modules["0-0051"].maxAlarm);
+    CHECK(!dimmReadings(false, root + "/dimm")["0-0050"].maxAlarm);
+    const auto memory = [&](const std::function<void(int, DimmReading &)> &edit = {}) {
+        return watch(QList<double>(6, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+            if (i == 3) log.setLoad(begin.addSecs(14), Load::Cpu);
+            sample.dimms = modules;
+            if (i) sample.dimms["0-0050"].maxAlarm = false; // the driver cleared it with the first reading
+            if (edit) edit(i, sample.dimms["0-0050"]);
+        }).report();
+    };
+    const auto module = [](const diag::Report &report) { return report.tables.last().rows.first(); };
+    drift = memory();
+    CHECK(drift.tables.last().title == "Memory Module Temperatures" && drift.tables.last().rows.size() == 2 && drift.count(diag::Level::Review) == 0);
+    CHECK((module(drift) == QStringList{"0-0050", "48.25", "No load 48.25 · CPU load 48.25", "55.00 / 85.00", "At the start", "None",
+                                        "Alarm at the start, readings below the limit"}));
+    CHECK(drift.tables.last().rows.last().at(4) == "Not reported" && drift.tables.last().rows.last().last() == "No limit reported");
+    drift = memory([](int i, DimmReading &r) { if (i == 4) { r.celsius = 56; r.maxAlarm = true; } });
+    CHECK(module(drift).at(4) == "At the start · Appeared at 12:00:20" && module(drift).last() == "Reached its limit" && contains(drift, "raised an alarm: 0-0050"));
+    CHECK(module(memory([](int i, DimmReading &r) { r.critAlarm = i == 5; })).at(5) == "Appeared at 12:00:25");
+    }
+
     // Battery loss while the adapter stays connected, whatever the status text says.
     struct Charge { int pct; double wh = -1; bool online = true; qint64 suspendNs = 0; };
     const auto battery = [&](const QList<Charge> &charges) {
