@@ -702,6 +702,20 @@ pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
     }).collect()
 }
 
+/// The firmware method's value of one unranged GPU limit, for comparison with sysfs. Read-only: loads
+/// no module, and asks the firmware only after support was confirmed.
+pub(crate) fn testing_gpu_read(attr: &str) -> Result<i64, &'static str> {
+    let f = FEATURES.iter().find(|f| f.via_acpi && f.attr == attr).ok_or("not_applicable")?;
+    if !acpi_available() { return Err("acpi_call_missing"); }
+    if !crate::dgpu_usable() { return Err("gpu_unavailable"); }
+    let caps = cached_capabilities().or_else(|| read_capdata00(false));
+    let supported = if caps.as_ref().is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
+        cap_usable_in(caps.as_deref(), f.id, CAP_GET)
+    } else { kernel_gpu_power_confirmed(f) };
+    if !supported { return Err("unsupported"); }
+    wmae_get(f.id).map_err(|_| "read_failed")
+}
+
 pub(crate) fn testing_gpu_set(key: &str, expected: i64, value: i64) -> Result<(), String> {
     let f = testing_gpu_feature(key).ok_or("Unknown WMAE GPU limit")?;
     let _hardware = crate::calctx::hardware_lock()?;

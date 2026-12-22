@@ -45,6 +45,10 @@
 //! stdin:  {"op": "testing_knobs", "section": "pcie" | "nvme" | "nvidia" | "limits"}
 //!                               Health → Advanced → Testing: discover the current values and
 //!                               ranges of the supported editors. Applies no settings.
+//!
+//! stdin:  {"op": "limit_sources"}
+//!                               Health → Advanced → Testing: each firmware power limit as sysfs reports it
+//!                               and, where supported, as the firmware method answers. Read-only.
 
 fn main() {
     centurion_helpers::init();
@@ -72,6 +76,10 @@ fn main() {
         centurion_helpers::watchdog(50);
         let section = req["section"].as_str().unwrap_or("");
         std::process::exit(centurion_helpers::finish(centurion_helpers::testing_knobs::describe(section)));
+    }
+    if req["op"].as_str() == Some("limit_sources") {
+        centurion_helpers::watchdog(25);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_knobs::describe_limit_sources()));
     }
     if req["op"].as_str() == Some("nvme_thermal") {
         centurion_helpers::watchdog(105);
