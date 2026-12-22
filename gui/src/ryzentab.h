@@ -44,6 +44,12 @@ constexpr int coFloorFor(int family, int model) {
 }
 /// coFloorFor() for this CPU (/proc/cpuinfo, read once).
 int coFloor();
+/// Whether ryzen-co-helper takes per-core offsets on a CPU (smu.rs, `per_core`): not on Strix Point, Krackan and Strix Halo.
+constexpr bool perCoreSupportedFor(int family, int model) {
+    return !(family == 0x1A && (model == 32 || model == 36 || model == 96 || model == 112));
+}
+/// perCoreSupportedFor() for this CPU.
+bool perCoreSupported();
 bool confirmExtreme(QWidget *parent, int mostNegative);
 }
 
@@ -100,6 +106,10 @@ private:
     bool runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {}, bool preview = false);
     void setBusy(bool b);
     void refreshWriteButtons();
+    void updateCoreNote();
+    void refreshRecordButton();
+    /// `fieldsMatch`: the fields that count still show the active curve.
+    void curveChanged(bool fieldsMatch);
     void log(const QString &msg, const QString &level = "info");
     void requestLiveOffsets();
     void refreshLiveOffsets();
@@ -109,7 +119,8 @@ private:
 
     void reloadProfiles();
     void updateVerified();
-    QJsonObject namedProfile();
+    QJsonObject namedProfile(const QString &op);
+    static QString profileOp(const QJsonObject &state);
     void saveProfile();
     bool loadProfile();
     void deleteProfile();
@@ -130,6 +141,10 @@ private:
     QPushButton *liveCoRefresh_ = nullptr;
     QSet<QLineEdit *> liveCoFields_;
     quint64 coFieldRevision_ = 0;
+    bool fillingFields_ = false;                       // a live read is writing the fields
+    bool coallEdited_ = false, slotsEdited_ = false;   // typed since the last live read, load or apply
+    QLabel *liveNote_ = nullptr, *coreNote_ = nullptr, *mapNote_ = nullptr;
+    QPushButton *perCoreApply_ = nullptr;
     bool liveReadPending_ = false, liveReadInFlight_ = false;
     QString liveReadToken_;       // co-state.json identity at the last successful live read
     qint64 liveReadSuspend_ = -1;  // suspend offset at that read
@@ -167,10 +182,12 @@ private:
     QLabel *verified_ = nullptr;  // CPU test result of the selected profile (cpustress.h)
     QString loadedName_;          // profile last loaded or saved, and the grid state it gave (namedProfile)
     QJsonObject loadedState_;
+    QString loadedOp_;            // the write that profile applies: set_coall or set_coper_batch
     QPlainTextEdit *log_ = nullptr;
     class RyzenAdvanced *advanced_ = nullptr;
     bool busy_ = false, profilesReady_ = true;
     TrialBar *trial_ = nullptr;
-    void trialControl(const QString &op, const QString &id);
+    void offerTrial(const QString &id, qint64 deadline);
+    void trialControl(const QString &op, const QString &id, qint64 deadline);
     void reportRollback(const QJsonObject &result);
 };

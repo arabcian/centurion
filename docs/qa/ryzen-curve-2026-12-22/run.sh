@@ -23,8 +23,13 @@ fixture() {  # 2 x 8 cores, SMT, V-Cache on CCD0
         printf 'processor\t: %d\ncpu family\t: 26\nmodel\t\t: 68\ncpu MHz\t\t: %d\n\n' $i $((3000+c)) >> "$FX/cpuinfo"; done
 }
 export XDG_RUNTIME_DIR=$FX/rt XDG_CONFIG_HOME=$FX/cfg XDG_DATA_HOME=$FX/data QT_QPA_PLATFORM=offscreen
-go() { echo "== ${1:-main}"; timeout 30 ./t $1 2>&1 | grep -v propagateSizeHints; }
-fixture; go; fixture; go badge
+RC=0; go() { echo "== ${1:-main}"; timeout 60 ./t "$@" > out 2>&1 || RC=1; grep -v propagateSizeHints out || true; }
+fixture; go
+fixture; echo 0-15 > "$FX/cpu/online"; for i in $(seq 16 31); do rm -r "$FX/cpu/cpu$i"/{cache,topology}; echo $((i-16)) > "$FX/cpu/cpu$((i-16))/topology/core_cpus_list"; done; go smtoff
+fixture; mkdir "$FX/run/tune"; echo '{"cpus":[8,9,10,11,12,13,14,15,24,25,26,27,28,29,30,31]}' > "$FX/run/tune/ccd-park.json"; echo 0-7,16-23 > "$FX/cpu/online"; go parked
+fixture; sed -i 's/^model.*/model\t\t: 112/' "$FX/cpuinfo"; go strix
 fixture; for i in 2 5 18 21; do rm -r "$FX/cpu/cpu$i"; done   # CCD0 without physical cores 2 and 5
 echo 0-1,3-4,6-17,19-20,22-31 | tee "$FX/cpu/online" > "$FX/cpu/present"
 for i in 0 1 3 4 6 7 16 17 19 20 22 23; do echo 0-1,3-4,6-7,16-17,19-20,22-23 > "$FX/cpu/cpu$i/cache/index3/shared_cpu_list"; done; go harv
+if [ -n "$SHOTS" ]; then fixture; go shot "$SHOTS"; fi  # SHOTS=<folder>: also save screenshots, in the language of QM=<.qm file>
+exit $RC

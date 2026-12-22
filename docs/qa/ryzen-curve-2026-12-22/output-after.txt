@@ -1,0 +1,56 @@
+== main
+ok   live values shown 
+ok   RC-01 a mixed grid asks which offsets to save 
+ok   RC-01 all-core profile holds no per-core value 
+ok   RC-01 all-core profile named by all-core apply 
+ok   RC-01 all-core profile not named by per-core apply 
+ok   RC-01 per-core profile holds no all-core value 
+ok   RC-01 per-core profile not named by all-core apply 
+ok   RC-02 a loaded profile is kept, with a note 
+ok   RC-01 per-core profile named by per-core apply 
+ok   RC-01 Cancel saves nothing 
+ok   RC-02 slots follow an all-core apply 
+ok   RC-02 fields are 0 after reset 
+ok   RC-02 unsaved per-core edits survive an all-core apply 
+ok   RC-05 unsaved offsets survive a tab switch 
+ok   RC-05 the change is noted 
+ok   RC-05 Refresh replaces them 
+ok   RC-05 an unedited page still refreshes itself 
+ok   RC-10 an out-of-range offset is not saved 
+ok   RC-03 CCD0 only says the other CCD returns to 0 
+ok   RC-03 and it does 
+ok   RC-03 no note for all CCDs 
+ok   RC-07 a recording can be stopped while locked 
+ok   RC-07 and only stopped 
+ok   RC-15 locked cores scroll but cannot be edited 
+ok   RC-08 the conflict is logged 
+ok   RC-09 a refused Keep keeps the buttons 
+ok   RC-02 fields follow a revert 
+ok   RC-09 an accepted Keep ends the trial 
+ok   RC-13 a stopped stream leaves no live value 
+ok   RC-14 loaded profile is named 
+ok   RC-14 a deleted profile is not 
+ok   RC-15 an oversized profile names the reason 
+all passed
+== smtoff
+ok   RC-06 SMT off keeps the telemetry 
+ok   RC-06 SMT off shows no notice 
+== parked
+ok   RC-04 Apply Per-Core is off while a CCD is parked 
+ok   RC-04 the reason is on screen 
+ok   RC-04 no request is sent 
+ok   RC-04 no all-core trial is sent 
+ok   RC-04 plain all-core still works 
+ok   RC-04 the button returns when the CCD is online 
+== strix
+ok   RC-11 per-core inputs are off 
+ok   RC-11 the reason is on screen 
+ok   RC-11 all-core stays available 
+== harv
+ok   RC-06 CCD with missing cores shows no telemetry per slot 
+ok   RC-06 the reason is on screen 
+ok   RC-06 tooltip does not name a CPU 
+ok   RC-06 the complete CCD keeps its telemetry 
+ok   RC-06 offsets stay in their slot 
+ok   RC-06 the CCD total stays 
+== shot

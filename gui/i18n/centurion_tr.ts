@@ -16251,10 +16251,6 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>at limit since start: %1</source><translation>başlangıçtan beri limitte: %1</translation></message>
         <message><source>%1 (PM table %2)</source><translation>%1 (PM tablosu %2)</translation></message>
         <message>
-            <source>Detected a partially populated CCD (%1). SMU slot IDs can differ from OS core IDs. Live CO fills only the slots confirmed by the SMU. Check Disable to exclude a slot from writes.</source>
-            <translation>Kısmen dolu CCD algılandı (%1). SMU yuva kimlikleri işletim sistemindeki çekirdek kimliklerinden farklı olabilir. Canlı CO, SMU’nun doğruladığı yuvaları doldurur. Bir yuvaya yazmayı engellemek için Devre Dışı kutusunu işaretleyin.</translation>
-        </message>
-        <message>
             <source>Refresh live CO</source>
             <translation>Canlı CO’yu yenile</translation>
         </message>
@@ -16485,7 +16481,6 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
         <message><source>No Input</source><translation>Girdi yok</translation></message>
         <message><source>No per-core values have been entered.</source><translation>Çekirdek başına değer girilmedi.</translation></message>
         <message><source>Skipping %1 slot(s) on the parked CCD (kept in the profile).</source><translation>Park edilmiş CCD'deki %1 yuva atlanıyor (profilde tutuluyor).</translation></message>
-        <message><source>Skipping %1 disabled slot(s).</source><translation>Devre dışı %1 yuva atlanıyor.</translation></message>
         <message><source>Previous operation still running, please wait.</source><translation>Önceki işlem hâlâ sürüyor, lütfen bekleyin.</translation></message>
         <message><source>Sending '%1' via pkexec... (you may be prompted for a password)</source><translation>'%1' pkexec ile gönderiliyor... (parola sorulabilir)</translation></message>
         <message><source>Operation applied successfully.</source><translation>İşlem başarıyla uygulandı.</translation></message>
@@ -16518,7 +16513,6 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
         <message><source>3D V-Cache mode: cache — firmware ranks the V-Cache CCD first. The CPPC column shows it reversed back to the frequency-mode view (each CCD keeps its core order and takes the other CCD's ranks).</source><translation>3D V-Cache kipi: cache — firmware V-Cache CCD'sini öne sıralıyor. CPPC sütunu bunu frekans kipi görünümüne ters çevirerek gösterir (her CCD çekirdek sırasını korur ve diğer CCD'nin sıralarını alır).</translation></message>
         <message><source>3D V-Cache mode: %1 — CPPC column shows the live ranking and records it for cache mode.</source><translation>3D V-Cache kipi: %1 — CPPC sütunu canlı sıralamayı gösterir ve cache kipi için kaydeder.</translation></message>
         <message><source>Apply profile</source><translation>Profili uygula</translation></message>
-        <message><source>Apply the saved profile. New or changed offsets need a one-time approval while unlocked.</source><translation>Kayıtlı profili uygular. Yeni ya da değişmiş ofsetler kilit açıkken bir kerelik onay ister.</translation></message>
         <message>
             <source>✓ Saved profile</source>
             <translation>✓ Kayıtlı profil</translation>
@@ -16713,10 +16707,6 @@ X3D yongalarında 3D V-Cache modu (Optimizasyonlar) bu sıralamayı değiştirir
             <translation>CPU testi (Sağlık → Eğri kararlılığı), %1 %2, %3: %4</translation>
         </message>
         <message>
-            <source>CCD%1 is parked (offline) by Optimizations. Its offsets are kept in the profile but not sent until it is back online.</source>
-            <translation>CCD%1 Optimizasyonlar tarafından park edildi (çevrimdışı). Ofsetleri profilde saklanır ve yeniden çevrimiçi olduğunda gönderilir.</translation>
-        </message>
-        <message>
             <source>
 ★ marks the two best on this CCD.</source>
             <translation>
@@ -16828,6 +16818,242 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message>
             <source>NPU size  %1 columns × %2 rows</source>
             <translation>NPU boyutu  %1 sütun × %2 satır</translation>
+        </message>
+        <message>
+            <source>Notice</source>
+            <translation>Bildirim</translation>
+        </message>
+        <message>
+            <source>Profile</source>
+            <translation>Profil</translation>
+        </message>
+        <message>
+            <source>Global</source>
+            <translation>Genel</translation>
+        </message>
+        <message>
+            <source>Slot</source>
+            <translation>Yuva</translation>
+        </message>
+        <message>
+            <source>Offset</source>
+            <translation>Ofset</translation>
+        </message>
+        <message>
+            <source>Disable</source>
+            <translation>Devre dışı</translation>
+        </message>
+        <message>
+            <source>parked</source>
+            <translation>park edildi</translation>
+        </message>
+        <message>
+            <source>Detected a partially populated CCD (%1). SMU slot IDs can differ from OS core IDs. Live CO fills only the slots confirmed by the SMU. A slot with Disable checked is not sent; its offset returns to 0.</source>
+            <translation>Kısmen dolu CCD algılandı (%1). SMU yuva kimlikleri işletim sistemindeki çekirdek kimliklerinden farklı olabilir. Canlı CO, SMU’nun doğruladığı yuvaları doldurur. Devre dışı işaretli yuva gönderilmez; ofseti 0'a döner.</translation>
+        </message>
+        <message>
+            <source>The fields may differ from the active curve. Click 'Refresh live CO' to read it.</source>
+            <translation>Alanlar etkin eğriden farklı olabilir. Okumak için 'Canlı CO’yu yenile' düğmesine tıklayın.</translation>
+        </message>
+        <message>
+            <source>Apply the saved profile. New or changed offsets need a one-time approval while unlocked.
+This applies directly: Trial apply is not used.</source>
+            <translation>Kayıtlı profili uygular. Yeni ya da değişmiş ofsetler kilit açıkken bir kerelik onay ister.
+Doğrudan uygulanır: deneme uygulaması kullanılmaz.</translation>
+        </message>
+        <message>
+            <source>Send --set-coall=0: clears the all-core offset AND every per-core offset.</source>
+            <translation>--set-coall=0 gönderir: tüm çekirdek ofsetini VE çekirdek başına bütün ofsetleri temizler.</translation>
+        </message>
+        <message>
+            <source>All-Core Offset  (--set-coall)</source>
+            <translation>Tüm Çekirdek Ofseti  (--set-coall)</translation>
+        </message>
+        <message>
+            <source>Per-Core Offsets  (fixed SMU slot layout)</source>
+            <translation>Çekirdek Başına Ofsetler  (sabit SMU yuva düzeni)</translation>
+        </message>
+        <message>
+            <source>Slots on the other CCDs are not sent; their offsets return to 0.</source>
+            <translation>Diğer CCD'lerdeki yuvalar gönderilmez; ofsetleri 0'a döner.</translation>
+        </message>
+        <message>
+            <source>Per-core VID (MSR 0xC0010293) and RAPL core/package energy (MSR 0xC001029A/B), the same
+registers CoreFreq reads, through the stock msr driver: one root helper per session
+(ryzen-co-helper monitor_stream), only while this tab is visible. No CoreFreq module.</source>
+            <translation>Çekirdek başına VID (MSR 0xC0010293) ve RAPL çekirdek/paket enerjisi (MSR 0xC001029A/B); CoreFreq'in
+okuduğu yazmaçların aynısı, standart msr sürücüsüyle: oturum başına bir root yardımcısı
+(ryzen-co-helper monitor_stream), yalnızca bu sekme görünürken. CoreFreq modülü gerekmez.</translation>
+        </message>
+        <message>
+            <source>Empty every per-core field and untick Disable (nothing is sent)</source>
+            <translation>Çekirdek başına bütün alanları boşaltır ve Devre dışı işaretlerini kaldırır (hiçbir şey gönderilmez)</translation>
+        </message>
+        <message>
+            <source>Output / Log</source>
+            <translation>Çıktı / Günlük</translation>
+        </message>
+        <message>
+            <source>Effective clock (APERF/MPERF, /proc/cpuinfo), highest thread of the core.</source>
+            <translation>Etkin saat hızı (APERF/MPERF, /proc/cpuinfo), çekirdeğin en yüksek iş parçacığı.</translation>
+        </message>
+        <message>
+            <source>Requested core voltage from the VID (needs 'VID + power').</source>
+            <translation>VID'den istenen çekirdek gerilimi ('VID + güç' gerekir).</translation>
+        </message>
+        <message>
+            <source>RAPL core energy per second (needs 'VID + power').</source>
+            <translation>Saniye başına RAPL çekirdek enerjisi ('VID + güç' gerekir).</translation>
+        </message>
+        <message>
+            <source>Empty: not sent; its offset returns to 0.</source>
+            <translation>Boş: gönderilmez; ofseti 0'a döner.</translation>
+        </message>
+        <message>
+            <source>Disable this SMU slot.
+Tick it if your CPU has no physical core here (e.g. a 6-core CCD uses only 6 of the 8 SMU slots). Not sent; its offset returns to 0.</source>
+            <translation>Bu SMU yuvasını devre dışı bırakır.
+İşlemcinizin burada fiziksel çekirdeği yoksa işaretleyin (örn. 6 çekirdekli CCD, 8 SMU yuvasının yalnızca 6'sını kullanır). Gönderilmez; ofseti 0'a döner.</translation>
+        </message>
+        <message>
+            <source>Per-core offsets are not supported on this processor; the table is for monitoring only.</source>
+            <translation>Bu işlemcide çekirdek başına ofset desteklenmiyor; tablo yalnızca izleme içindir.</translation>
+        </message>
+        <message>
+            <source>Bring the parked CCD online first.</source>
+            <translation>Önce park edilmiş CCD'yi çevrimiçi yapın.</translation>
+        </message>
+        <message>
+            <source>Applying sets the other CCDs to 0.</source>
+            <translation>Uygulanınca diğer CCD'ler 0 olur.</translation>
+        </message>
+        <message>
+            <source>pkexec or ryzen-co-helper not found</source>
+            <translation>pkexec veya ryzen-co-helper bulunamadı</translation>
+        </message>
+        <message>
+            <source>installed ryzen-co-helper predates the monitor — reinstall</source>
+            <translation>kurulu ryzen-co-helper bu izleyiciden eski — yeniden kurun</translation>
+        </message>
+        <message>
+            <source>authorization dismissed</source>
+            <translation>yetkilendirme iptal edildi</translation>
+        </message>
+        <message>
+            <source>polkit did not authorize the monitor</source>
+            <translation>polkit izleyiciye yetki vermedi</translation>
+        </message>
+        <message>
+            <source>%1 disabled slot(s) not sent; their offsets return to 0.</source>
+            <translation>Devre dışı %1 yuva gönderilmedi; ofsetleri 0'a döner.</translation>
+        </message>
+        <message>
+            <source>The previous CO curve was not fully restored: %1</source>
+            <translation>Önceki CO eğrisi tam olarak geri yüklenmedi: %1</translation>
+        </message>
+        <message>
+            <source>✓ verified</source>
+            <translation>✓ doğrulandı</translation>
+        </message>
+        <message>
+            <source>✗ crashed</source>
+            <translation>✗ çöktü</translation>
+        </message>
+        <message>
+            <source>✗ failed</source>
+            <translation>✗ başarısız</translation>
+        </message>
+        <message>
+            <source>the machine went down</source>
+            <translation>makine çöktü</translation>
+        </message>
+        <message>
+            <source>passed</source>
+            <translation>geçti</translation>
+        </message>
+        <message>
+            <source>failed</source>
+            <translation>başarısız</translation>
+        </message>
+        <message>
+            <source>per-core</source>
+            <translation>çekirdek başına</translation>
+        </message>
+        <message>
+            <source>all-core</source>
+            <translation>tüm çekirdekler</translation>
+        </message>
+        <message>
+            <source>All-core</source>
+            <translation>Tüm çekirdekler</translation>
+        </message>
+        <message>
+            <source>Per-core</source>
+            <translation>Çekirdek başına</translation>
+        </message>
+        <message>
+            <source>Nothing was saved. Fix these first:
+
+%1</source>
+            <translation>Hiçbir şey kaydedilmedi. Önce bunları düzeltin:
+
+%1</translation>
+        </message>
+        <message>
+            <source>The all-core offset (%1) differs from the per-core offsets. A profile applies only one of them. Which one should it save?</source>
+            <translation>Tüm çekirdek ofseti (%1) çekirdek başına ofsetlerden farklı. Profil bunlardan yalnızca birini uygular. Hangisi kaydedilsin?</translation>
+        </message>
+        <message>
+            <source>The profile file is larger than 256 KiB.</source>
+            <translation>Profil dosyası 256 KiB'den büyük.</translation>
+        </message>
+        <message>
+            <source>The active offsets may have changed. Your edits are kept; click to read the active offsets.</source>
+            <translation>Etkin ofsetler değişmiş olabilir. Düzenlemeleriniz korundu; etkin ofsetleri okumak için tıklayın.</translation>
+        </message>
+        <message>
+            <source>CCD%1 is parked (offline) by Optimizations. Its offsets are kept in the profile. Per-core offsets cannot be applied until it is back online.</source>
+            <translation>CCD%1 Optimizasyonlar tarafından park edildi (çevrimdışı). Ofsetleri profilde saklanır. Yeniden çevrimiçi olana kadar çekirdek başına ofsetler uygulanamaz.</translation>
+        </message>
+        <message>
+            <source>%1: a core is missing or offline, so SMU slots cannot be matched to CPUs. CPPC, MHz, V and W are not shown for its slots.</source>
+            <translation>%1: bir çekirdek eksik veya çevrimdışı olduğundan SMU yuvaları CPU'larla eşleştirilemiyor. Yuvalarında CPPC, MHz, V ve W gösterilmiyor.</translation>
+        </message>
+        <message>
+            <source>Firmware preferred-core rank (CPPC highest_perf)</source>
+            <translation>Firmware'in tercihli çekirdek sırası (CPPC highest_perf)</translation>
+        </message>
+        <message>
+            <source>(not available)</source>
+            <translation>(kullanılamıyor)</translation>
+        </message>
+        <message>
+            <source>
+Shown as in frequency mode (%1). Live value in cache mode: %2.</source>
+            <translation>
+Frekans kipindeki haliyle gösteriliyor (%1). Önbellek kipindeki canlı değer: %2.</translation>
+        </message>
+        <message>
+            <source>recorded</source>
+            <translation>kayıtlı</translation>
+        </message>
+        <message>
+            <source>CCD rank sets exchanged</source>
+            <translation>CCD sıra kümeleri değiştirildi</translation>
+        </message>
+        <message>
+            <source>
+= cache mode gives these cores the same rank, so their order is not known yet.
+One visit to frequency mode (Optimizations) records it.</source>
+            <translation>
+= önbellek kipi bu çekirdeklere aynı sırayı verir, bu yüzden sıralamaları henüz bilinmiyor.
+Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</translation>
+        </message>
+        <message>
+            <source>
+↑ = live cache-mode value (the other CCD is not readable, e.g. parked).</source>
+            <translation>
+↑ = önbellek kipindeki canlı değer (diğer CCD okunamıyor, örn. park edilmiş).</translation>
         </message>
     </context>
     <context>

@@ -2,7 +2,14 @@
 
 22 Aralık 2026 · arabcian/centurion · incelenen commit: `d49e45b` (`experimental` ile aynı)
 
-Uygulama kodu **değiştirilmedi**. Bu rapor bulguları, çözüm önerilerini ve devir talimatını içerir.
+**Durum: RC-01 … RC-15 kodlandı** (0.9.0). Aşağıdaki bulgular ve satır numaraları düzeltmeden önceki koda aittir.
+
+- Kararlarda raporun önerileri uygulandı: RC-01 kaydederken sorar; RC-03'te ofset 0'a döner, metinler düzeldi; RC-12'de
+  yalnızca ipucu ve el kitabı düzeldi.
+- **Açık karar:** RC-04'te sahne sırası değişmedi. CCD'yi parktan çıkaran sahne aynı geçişte per-core eğriyi uygulayamaz.
+- RC-06'da SMT kapalıyken telemetri korunur, çünkü 8 çekirdeği de görünen CCD'de kayma olmaz.
+- `run.sh` artık geçti/kaldı denetimidir; önceki çıktı `output.txt`, yeni çıktı `output-after.txt` içinde.
+- Gerçek donanımda denenmedi. Bölüm 6'daki 9955HX3D kabulü hâlâ gerekli.
 
 ## 1. Özet
 
