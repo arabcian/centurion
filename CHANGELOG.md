@@ -12,6 +12,32 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Opt-in `CENTURION_FAST_SCAN` now uses full idle probes for decision-uncertainty candidates, while keeping periodic full coverage, reference and confirmation probes. The default full-measurement path is unchanged. Quality and hardware acceptance are pending.
 - The saved calibration file keeps the benchmark protocol of single-knob measurements; it was dropped on every save.
 
+### Scenes page (SC-01 … SC-34)
+Findings: `docs/SCENES_HATA_DENETIMI_2026-12-22_TR.md`. Tested with a simulated helper, not on hardware.
+- A scene applied by `centurion-gamemode` includes what it inherits from its parent and layers. Steps only the window can
+  run (AMD trial, live effect, *before* / *after* commands) are reported and make the result partial. A GPU curve that is
+  dropped is reported too.
+- A failing *On exit*, *After success* or similar command no longer undoes the scene or cancels its GPU curve; a failing
+  *before* command still does. A command whose condition is not met counts as not needed. Commands of a scene picked by
+  hand run during a game. A skipped AMD step no longer cancels the NVIDIA curve.
+- Waiting for another scene writer is shown. After the 30 s limit the page says the scene was not applied, and CO Search
+  gets its answer instead of staying busy. A pick dropped because a game started is reported.
+- Thermal control and the workload rule continue after a game and after a restart of the window. Waking from sleep keeps
+  the profile of an active rule. *Return* skips deleted scenes.
+- A scene can replace an inherited display mode with a refresh rate (and the reverse). Choosing a profile other than
+  Custom ends the inheritance of firmware limits and the fan table.
+- With the NVIDIA GPU off, CPU limits written over WMI are still applied. **CPU and GPU limits are now two root requests:
+  a scene with both needs one manual Apply before automatic switching can use them again.**
+- The question about extreme Curve Optimizer offsets comes before the scene starts. A lighting failure no longer turns
+  off the later check of the power profile. A late live-effect failure stays in the Execution Log.
+- 59.94 and 60 Hz are told apart. A missing scene keeps its place in automatic switching ("missing"). A scene deleted
+  outside the app while it has unsaved edits is reported on the page, and Save restores it. *Scene options* stays open
+  when the options cannot be stored. A discarded capture says so. A new scene does not inherit the lock of a deleted one.
+- The workload rule is off, with the reason, where no GPU reports its load. The preview lists read-only firmware values
+  and recovery steps. The rules window can clear its AC scene and ignores empty rows.
+- Import skips names the page would not list, and asks before it turns automatic switching on (default: off).
+- Remaining page texts are translated.
+
 ### Ryzen Curve page (RC-01 … RC-15)
 Findings and checks: `docs/RYZEN_CURVE_DENETIM_DEVIR_2026-12-22_TR.md`. Tested against a simulated SMU, not on hardware.
 - Saving asks which offsets to keep when the all-core value differs from the per-core ones; a profile no longer stores a

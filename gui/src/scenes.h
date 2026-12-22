@@ -93,6 +93,10 @@ QString shortcutRevision(const QString &name);
 QJsonObject withShortcutRevision(const QString &name, QJsonObject scene);
 bool save(const Scene &s, QString *err = nullptr);
 bool remove(const QString &name);
+/// Forgets the lock of a scene whose file was deleted outside the app: a new scene of that name starts unlocked.
+void dropStaleLock(const QString &name);
+/// An active GPU whose load the workload rule can read (gpu_busy_percent). The NVIDIA driver has no such file.
+bool gpuLoadReadable();
 /// centurion-display (internal-panel refresh rate and brightness; runs as the user).
 QString displayTool();
 QString outcomeLabel(const QString &state);
@@ -213,7 +217,7 @@ private:
     void applyScene(const QString &name, const QString &trigger, const QString &expectedGeneration = {});
     void start(const scenes::Scene &s, const QString &expectedGeneration = {});
     void addStep(const QString &what, Step step);
-    void addLightingStep(const QString &what, Step step);
+    void addSoftStep(const QString &what, Step step);
     void emitStep(const QString &step, const QString &state, const QString &detail = {});
     void confirmSteps(const QStringList &steps);
     void next();
@@ -226,6 +230,7 @@ private:
     void watchUevents();
     void watchSceneState();
     void externalStateChanged();
+    void adoptScene();
     void checkGameEnd();
     void recoverGameScene(const QString &generation, bool orphan);
     void armVerify();
@@ -270,7 +275,7 @@ private:
     // Keep scene-write.lock across asynchronous steps and terminal publication.
     std::shared_ptr<void> transactionLock_;
     bool ok_ = true, busy_ = false;
-    // Lighting steps make the apply partial (folded into ok_ / incomplete_ in finish()), but never cancel the deferred GPU curve.
+    // Lighting steps and the commands around a scene (all hooks except "before") make the apply partial (folded into ok_ / incomplete_ in finish()), but never cancel the deferred GPU curve.
     bool lightingFailed_ = false, lightingIncomplete_ = false;
     std::uint64_t trackedCpuLease_ = 0;
     std::function<void(const QString &, bool)> trackedDone_;
@@ -294,6 +299,7 @@ private:
     // The running apply was started by the user (Scenes tab, tray): its gated steps carry "approve", so root records
     // their values as approved (crates/centurion-helpers/src/unlock.rs). Automatic applies only reuse approved values.
     bool approveSteps_ = false;
+    int confirmedOffset_ = 0;  // the lowest Curve Optimizer offset the user accepted for the apply being started
     bool nextAuto_ = false, pendingAuto_ = false, autoApply_ = false;  // the apply being started / queued / running came from automatic switching
     QString applyExpect_, scenePowerExpect_;  // profile ruleTick observed before an automatic write; handed to the helper as "expect"
     QString expectedProfile_;   // platform profile of the scene that was just applied ("" = scene does not set one)
@@ -319,7 +325,11 @@ private:
     bool flapHold_ = false;   // source keeps flipping: automatic switching is held until it settles
     bool sourcePending_ = false;  // a source change was blocked (CO search, game recovery): apply it afterwards
     QElapsedTimer lockWait_;      // how long the current request has waited for the scene write lock
+#ifdef CENTURION_HOME_TEST
+    static constexpr int LOCK_WAIT_MAX_MS = 1000;
+#else
     static constexpr int LOCK_WAIT_MAX_MS = 30000;
+#endif
     int gameGoneReads_ = 0;
     bool sawGameScene_ = false;
     bool gameTookOver_ = false;  // an automatic switch gave way to a starting game

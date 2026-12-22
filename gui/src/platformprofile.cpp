@@ -15,7 +15,12 @@
 
 namespace pp {
 
+#ifdef CENTURION_HOME_TEST
+QString testClassDir = QStringLiteral("/sys/class/platform-profile");
+static const QString &CLASS_DIR = testClassDir;
+#else
 static const QString CLASS_DIR = QStringLiteral("/sys/class/platform-profile");
+#endif
 static const QString LEGACY_PROFILE = QStringLiteral("/sys/firmware/acpi/platform_profile");
 static const QString LEGACY_CHOICES = QStringLiteral("/sys/firmware/acpi/platform_profile_choices");
 

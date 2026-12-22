@@ -112,7 +112,7 @@ static void fillChoice(QComboBox *c, const QStringList &names, const QString &re
         c->addItem(display ? display(n) : presetstorage::label(n), "p:" + n);
         if (!display) c->setItemData(c->count() - 1, QCoreApplication::translate("ScenesTab", "✓ Saved profile"), Qt::ToolTipRole);
     }
-    if (keep.kind == Choice::Profile && !names.contains(keep.name)) c->addItem(keep.name + QStringLiteral("  (missing)"), "p:" + keep.name);
+    if (keep.kind == Choice::Profile && !names.contains(keep.name)) c->addItem(QCoreApplication::translate("ScenesTab", "%1 (missing)").arg(keep.name), "p:" + keep.name);
     c->setCurrentIndex(std::max(0, c->findData(encode(keep))));
 }
 
@@ -133,7 +133,7 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
     });
     connect(engine_, &SceneEngine::started, this, [this](const QString &name) {
         applying_ = true;
-        status_ = "Applying '" + name + "'…";
+        status_ = ScenesTab::tr("Applying '%1'…").arg(name);
         statusColor_ = nullptr;
     });
     connect(engine_, &SceneEngine::finished, this, [this](const QString &name, bool ok, const QStringList &log) {
@@ -244,17 +244,17 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     io->setSpacing(4);
     auto *exp = new QPushButton(tr("Export…"));
     auto *imp = new QPushButton(tr("Import…"));
-    exp->setToolTip("Save scenes, Optimizations presets, game-launch settings and every CPU / GPU curve profile to one file");
-    imp->setToolTip("Load a file made with Export… (backup, reinstall, another machine of the same model)");
+    exp->setToolTip(tr("Save scenes, Optimizations presets, game-launch settings and every CPU / GPU curve profile to one file"));
+    imp->setToolTip(tr("Load a file made with Export… (backup, reinstall, another machine of the same model)"));
     for (QPushButton *b : {exp, imp}) { b->setObjectName("btnMini"); io->addWidget(b); }
     ll->addLayout(io);
     connect(exp, &QPushButton::clicked, this, [this] {
         const QString def = QDir::homePath() + "/centurion-" + QDate::currentDate().toString(Qt::ISODate) + ".centurion.json";
-        const QString path = QFileDialog::getSaveFileName(this, "Export settings", def, "Centurion bundle (*.centurion.json *.json)");
+        const QString path = QFileDialog::getSaveFileName(this, tr("Export settings"), def, tr("Centurion bundle (*.centurion.json *.json)"));
         if (path.isEmpty()) return;
         QString err;
         const QString r = bundle::exportTo(path, &err);
-        setStatus(r.isEmpty() ? "Export failed: " + err : r + "  →  " + path, r.isEmpty() ? theme::DANGER : theme::OK);
+        setStatus(r.isEmpty() ? tr("Export failed: %1").arg(err) : r + "  →  " + path, r.isEmpty() ? theme::DANGER : theme::OK);
     });
     auto &lock = unlock::Manager::instance();
     imp->setEnabled(lock.unlocked());
@@ -262,7 +262,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     connect(imp, &QPushButton::clicked, this, [this] {
         const auto session = unlock::Manager::instance().writeSession();
         if (!session) return;
-        const QString path = QFileDialog::getOpenFileName(this, "Import settings", QDir::homePath(), "Centurion bundle (*.centurion.json *.json)");
+        const QString path = QFileDialog::getOpenFileName(this, tr("Import settings"), QDir::homePath(), tr("Centurion bundle (*.centurion.json *.json)"));
         if (path.isEmpty()) return;
         if (!unlock::Manager::instance().canWrite(session)) return;
         bundle::importFrom(path, this, [this](const QString &r) {
@@ -278,7 +278,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         });
     });
     dup_ = new QPushButton(tr("Copy…"));
-    dup_->setToolTip("Duplicate this scene under a new name");
+    dup_->setToolTip(tr("Duplicate this scene under a new name"));
     del_ = new QPushButton(tr("Delete"));
     del_->setObjectName("btnDanger");
     // A little wider in Experimental so long scene names do not truncate.
@@ -321,7 +321,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         g->addWidget(w, row++, 1, 1, 3);
     };
     profile_ = new QComboBox;
-    addRow(tr("Power profile"), profile_, "Platform profile set first. Firmware limits below only take effect in Custom.");
+    addRow(tr("Power profile"), profile_, tr("Platform profile set first. Firmware limits below only take effect in Custom."));
 
     fwLabel_ = new QLabel;
     // A rich-text table: no word wrap (QLabel under-measures a wrapped table and cut its last row off).
@@ -329,7 +329,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     fwLabel_->setTextFormat(Qt::RichText);
     fwCapture_ = new QPushButton(tr("Capture current"));
     fwCapture_->setObjectName("btnMini");
-    fwCapture_->setToolTip("Store the firmware attributes as they are right now (set them in Firmware Attributes first).");
+    fwCapture_->setToolTip(tr("Store the firmware attributes as they are right now (set them in Firmware Attributes first)."));
     fwClear_ = new QPushButton(tr("Clear"));
     fwClear_->setObjectName("btnMini");
     // One row per captured value: label and buttons stay at the top of the list.
@@ -339,23 +339,23 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     g->addWidget(fwClear_, row++, 3, Qt::AlignTop);
     fan_ = new QComboBox;
     fan_->addItem(tr("Unchanged"), -1);
-    fan_->addItem("Auto (EC fan curve)", 0);
-    fan_->addItem("Turbo (EC full speed)", 1);
+    fan_->addItem(tr("Auto (EC fan curve)"), 0);
+    fan_->addItem(tr("Turbo (EC full speed)"), 1);
     fanTableLabel_ = new QLabel;
     fanTableLabel_->setWordWrap(true);
     fanClear_ = new QPushButton(tr("Clear"));
     fanClear_->setObjectName("btnMini");
-    fanTableLabel_->setToolTip("Custom-mode EC fan curve (10 temperature steps, level 1-10). Stored by Capture current above; "
-                               "applied only while the scene uses the Custom power profile.");
+    fanTableLabel_->setToolTip(tr("Custom-mode EC fan curve (10 temperature steps, level 1-10). Stored by Capture current above; "
+                               "applied only while the scene uses the Custom power profile."));
     g->addWidget(muted(tr("Fan curve")), row, 0);
     g->addWidget(fanTableLabel_, row, 1, 1, 2);
     g->addWidget(fanClear_, row++, 3);
-    addRow(tr("Fan boost"), fan_, "EC Full Speed flag (the Turbo fan switch). Applied after the power profile; Capture current reads it too.");
+    addRow(tr("Fan boost"), fan_, tr("EC Full Speed flag (the Turbo fan switch). Applied after the power profile; Capture current reads it too."));
 
     if (win_->ryzen() || win_->intel()) {
         cpu_ = new QComboBox;
-        addRow(win_->ryzen() ? "CPU curve (Ryzen)" : "CPU undervolt (Intel)", cpu_,
-               "A profile saved in the CPU tab. Reset sets every offset back to 0.");
+        addRow(win_->ryzen() ? tr("CPU curve (Ryzen)") : tr("CPU undervolt (Intel)"), cpu_,
+               tr("A profile saved in the CPU tab. Reset sets every offset back to 0."));
         if (win_->ryzen()) {
             auto *note = muted(RyzenAdvanced::customHint());
             note->setWordWrap(true);
@@ -374,7 +374,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     // Always laid out, shown only while there is an NVIDIA tab: the dGPU can
     // come back after start-up ("Bring NVIDIA back"), and the row with it.
     gpu_ = new QComboBox(this);
-    addRow(tr("GPU curve (NVIDIA)"), gpu_, "A profile saved in the NVIDIA tab. Reset clears the curve offsets.");
+    addRow(tr("GPU curve (NVIDIA)"), gpu_, tr("A profile saved in the NVIDIA tab. Reset clears the curve offsets."));
     gpuLabel_ = qobject_cast<QLabel *>(g->itemAtPosition(row - 1, 0)->widget());
     const auto showGpuRow = [this] {
         const bool on = win_->nvidia() != nullptr;
@@ -392,39 +392,39 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     });
     tuning_ = new QComboBox;
     addRow(tr("Optimizations"), tuning_,
-           "An Optimizations preset. Switching presets restores every knob the new one does not set, "
-           "so nothing from the previous scene lingers. A running game's tuning is never touched.");
+           tr("An Optimizations preset. Switching presets restores every knob the new one does not set, "
+           "so nothing from the previous scene lingers. A running game's tuning is never touched."));
     if (win_->lighting()) {
         lightProfile_ = new QComboBox;
         lightProfile_->addItem(tr("Unchanged"), -1);
-        for (int p = lighting::MIN_PROFILE; p <= lighting::MAX_PROFILE; ++p) lightProfile_->addItem(QStringLiteral("Profile %1").arg(p), p);
+        for (int p = lighting::MIN_PROFILE; p <= lighting::MAX_PROFILE; ++p) lightProfile_->addItem(tr("Profile %1").arg(p), p);
         lightBright_ = new QComboBox;
         lightBright_->addItem(tr("Unchanged"), -1);
         lightBright_->addItem(tr("Off"), 0);
-        for (int b = 1; b <= lighting::MAX_BRIGHTNESS; ++b) lightBright_->addItem(QStringLiteral("Brightness %1").arg(b), b);
+        for (int b = 1; b <= lighting::MAX_BRIGHTNESS; ++b) lightBright_->addItem(tr("Brightness %1").arg(b), b);
         auto *lh = new QWidget;
         auto *ll = new QHBoxLayout(lh);
         ll->setContentsMargins(0, 0, 0, 0);
         ll->addWidget(lightProfile_, 1);
         ll->addWidget(lightBright_, 1);
-        addRow(tr("Keyboard lighting"), lh, "A lighting profile of the keyboard controller (edit them in the Lighting tab) "
-                                        "and its brightness. With a live effect, brightness scales only the stream (0 = dark, 9 = full). Stored profiles require lighting access.");
+        addRow(tr("Keyboard lighting"), lh, tr("A lighting profile of the keyboard controller (edit them in the Lighting tab) "
+                                        "and its brightness. With a live effect, brightness scales only the stream (0 = dark, 9 = full). Stored profiles require lighting access."));
     }
     if (lighting::zone4Present()) {
         zone4Label_ = new QLabel;
         zone4Label_->setWordWrap(true);
         zone4Capture_ = new QPushButton(tr("Capture"));
         zone4Capture_->setObjectName("btnMini");
-        zone4Capture_->setToolTip("Store the 4-zone settings the Lighting tab last applied (effect, colours, speed, brightness).");
+        zone4Capture_->setToolTip(tr("Store the 4-zone settings the Lighting tab last applied (effect, colours, speed, brightness)."));
         zone4Clear_ = new QPushButton(tr("Clear"));
         zone4Clear_->setObjectName("btnMini");
-        g->addWidget(muted("4-zone lighting"), row, 0);
+        g->addWidget(muted(tr("4-zone lighting")), row, 0);
         g->addWidget(zone4Label_, row, 1);
         g->addWidget(zone4Capture_, row, 2);
         g->addWidget(zone4Clear_, row++, 3);
         connect(zone4Capture_, &QPushButton::clicked, this, [this] {
             const QString ini = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/zone4.ini");
-            if (!QFileInfo::exists(ini)) { setStatus("Apply a 4-zone setting in the Lighting tab first.", theme::WARN); return; }
+            if (!QFileInfo::exists(ini)) { setStatus(tr("Apply a 4-zone setting in the Lighting tab first."), theme::WARN); return; }
             QSettings st(ini, QSettings::IniFormat);
             QJsonArray cols;
             for (int i = 0; i < 4; ++i) cols.append(QColor(st.value(QStringLiteral("zone4/color%1").arg(i), QStringLiteral("#ffffff")).toString()).name().mid(1));
@@ -443,24 +443,24 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         kbdLevel_->addItem(tr("Unchanged"), -1);
         kbdLevel_->addItem(tr("Off"), 0);
         for (int i = 1; i <= max; ++i) kbdLevel_->addItem(max == 1 ? tr("On") : tr("Level %1").arg(i), i);
-        addRow(tr("Keyboard light"), kbdLevel_, "White keyboard backlight level (the same setting Fn+Space cycles).");
+        addRow(tr("Keyboard light"), kbdLevel_, tr("White keyboard backlight level (the same setting Fn+Space cycles)."));
     }
     // Always laid out; shown when the firmware reported Over Drive (Home probes it) or the scene already sets it.
     panelOd_ = new QComboBox;
     panelOd_->addItem(tr("Unchanged"), -1);
     panelOd_->addItem(tr("On"), 1);
     panelOd_->addItem(tr("Off"), 0);
-    addRow(tr("Panel Over Drive"), panelOd_, "Faster pixel response of the internal panel (less ghosting, a little overshoot). "
-                                         "Offered where the firmware reports it.");
+    addRow(tr("Panel Over Drive"), panelOd_, tr("Faster pixel response of the internal panel (less ghosting, a little overshoot). "
+                                         "Offered where the firmware reports it."));
     panelOdLabel_ = g->itemAtPosition(row - 1, 0)->widget();
     refresh_ = new QComboBox;
-    addRow(tr("Refresh rate"), refresh_, "Internal panel refresh rate at its current resolution, set as you through the desktop's own tool "
-                                     "(KDE kscreen-doctor, wlr-randr or X11 xrandr). A lower rate saves noticeable power on battery.");
+    addRow(tr("Refresh rate"), refresh_, tr("Internal panel refresh rate at its current resolution, set as you through the desktop's own tool "
+                                     "(KDE kscreen-doctor, wlr-randr or X11 xrandr). A lower rate saves noticeable power on battery."));
     refreshLabel_ = g->itemAtPosition(row - 1, 0)->widget();
     command_ = new QLineEdit;
-    command_->setPlaceholderText("optional, e.g.  pactl set-card-profile …");
-    addRow(tr("Run command"), command_, "Runs as you, without a shell, after everything else except the screen brightness — for things "
-                                    "this app does not manage itself (audio profile, a script…).");
+    command_->setPlaceholderText(tr("optional, e.g.  pactl set-card-profile …"));
+    addRow(tr("Run command"), command_, tr("Runs as you, without a shell, after everything else except the screen brightness — for things "
+                                    "this app does not manage itself (audio profile, a script…)."));
     // Screen brightness: the very last step, after the command. Shown where there is a backlight (or the scene sets one).
     screenBright_ = new QSpinBox;
     screenBright_->setRange(0, 100);
@@ -469,7 +469,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     screenBright_->setSpecialValueText(tr("Unchanged"));
     auto *sbCapture = new QPushButton(tr("Capture"));
     sbCapture->setObjectName("btnMini");
-    sbCapture->setToolTip("Store the screen brightness as it is right now.");
+    sbCapture->setToolTip(tr("Store the screen brightness as it is right now."));
     auto *sbClear = new QPushButton(tr("Clear"));
     sbClear->setObjectName("btnMini");
     screenBrightRow_ = new QWidget;
@@ -478,8 +478,8 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     sbl->addWidget(screenBright_, 1);
     sbl->addWidget(sbCapture);
     sbl->addWidget(sbClear);
-    addRow(tr("Screen brightness"), screenBrightRow_, "Internal panel backlight, set as you after the run command has been started "
-                                                  "(the command may change display mode and reset it). Unchanged leaves it alone.");
+    addRow(tr("Screen brightness"), screenBrightRow_, tr("Internal panel backlight, set as you after the run command has been started "
+                                                  "(the command may change display mode and reset it). Unchanged leaves it alone."));
     screenBright_->setToolTip(screenBrightRow_->toolTip());
     screenBrightLabel_ = g->itemAtPosition(row - 1, 0)->widget();
     connect(sbCapture, &QPushButton::clicked, this, &ScenesTab::captureScreenBrightness);
@@ -519,7 +519,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     // The desktop's own dialog for our shortcuts (portal v2): change keys where the desktop keeps them.
     shortcutConfigure_ = new QPushButton(tr("Change on desktop…"));
     shortcutConfigure_->setObjectName("btnMini");
-    shortcutConfigure_->setToolTip("Opens the desktop's shortcut dialog for Centurion's scene shortcuts.");
+    shortcutConfigure_->setToolTip(tr("Opens the desktop's shortcut dialog for Centurion's scene shortcuts."));
     shortcutConfigure_->setVisible(false);
     connect(shortcutConfigure_, &QPushButton::clicked, win_->shortcuts(), &GlobalShortcuts::configure);
     auto *scl = new QHBoxLayout;
@@ -529,9 +529,9 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     scl->addWidget(shortcutConfigure_);
     scv->addLayout(scl);
     scv->addWidget(shortcutNote_);
-    addRow(tr("Shortcut"), scRow, "A key combination that applies this scene from anywhere. Click the field and press the keys, then Save. "
+    addRow(tr("Shortcut"), scRow, tr("A key combination that applies this scene from anywhere. Click the field and press the keys, then Save. "
                               "It is registered with the desktop (global-shortcuts portal), which may ask you to confirm it and "
-                              "can change it later in its own shortcut settings.");
+                              "can change it later in its own shortcut settings."));
     for (int i=0; i<g->count(); ++i) {
         auto *field = g->itemAt(i)->widget();
         if (field && !qobject_cast<QLabel *>(field)) field->setProperty("sceneField",true);
@@ -575,7 +575,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     preview_->setToolTip(tr("Shows what Apply would change on this machine; writes nothing"));
     apply_ = new QPushButton(tr("Apply"));
     apply_->setObjectName("btnAccent");
-    apply_->setToolTip("Saves the scene if changed, then applies it");
+    apply_->setToolTip(tr("Saves the scene if changed, then applies it"));
     eb->addWidget(save_);
     eb->addWidget(preview_);
     auto *execution = new QPushButton(tr("Execution Log…"));
@@ -663,7 +663,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                     const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
                     auto &transaction = result.archived.emplaceBack();
                     // A deferred GPU completion is a component event, not a second scene apply.
-                    if (record["event"].toString() != QLatin1String("deferred_gpu"))
+                    if (!record["event"].toString().startsWith(QLatin1String("deferred_")))
                         transaction.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
                     for (const auto &value : record["components"].toArray()) {
                         const auto component = value.toObject();
@@ -722,6 +722,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                         const auto part = v.toObject();
                         if (!part["ok"].isBool() || part["step"].toString().isEmpty()) continue;
                         const auto stepResult = !part["ok"].toBool() ? QStringLiteral("failed")
+                            : part["skipped"].toBool() ? QStringLiteral("skipped")
                             : part["pending"].toBool() ? QStringLiteral("deferred_pending") : QStringLiteral("returned_unverified");
                         result.games.append(StepEvent{time, id, scene, part["step"].toString(), stepResult, part["detail"].toString()});
                     }
@@ -767,6 +768,12 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             QList<StepEvent> events;
             if (!gameOnly->isChecked()) {
                 events = state_->history_;
+                // The live list keeps the last 200 events: a transaction whose start fell off it is
+                // incomplete there, so its saved record is shown instead.
+                QSet<QString> liveStarted, saved;
+                for (const auto &event : std::as_const(events)) if (event.state == "started") liveStarted.insert(event.id);
+                for (const auto &transaction : cache.archived) saved.insert(transaction.constFirst().id);
+                events.removeIf([&](const StepEvent &event) { return saved.contains(event.id) && !liveStarted.contains(event.id); });
                 QSet<QString> liveIds;
                 for (const auto &event : std::as_const(events)) liveIds.insert(event.id);
                 qsizetype start = cache.archived.size();
@@ -898,8 +905,8 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     eb->addWidget(apply_);
     g->addLayout(eb, row++, 0, 1, 4);
 
-    empty_ = muted("No scenes yet. A scene bundles a power profile, firmware limits, CPU and GPU curves and an "
-                   "Optimizations preset (and keyboard lighting) under one name — create one with New…");
+    empty_ = muted(tr("No scenes yet. A scene bundles a power profile, firmware limits, CPU and GPU curves and an "
+                   "Optimizations preset (and keyboard lighting) under one name — create one with New…"));
     empty_->setWordWrap(true);
     right->addWidget(empty_);
 
@@ -910,20 +917,20 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     ag->setColumnStretch(1, 1);
     ag->setColumnStretch(3, 1);
     auto_ = new QCheckBox(tr("Switch scenes with the power source"));
-    auto_->setToolTip("Applies the chosen scene when the charger is plugged in or pulled (and at login). "
-                      "A charger that stays connected under heavy load counts as AC even if the battery dips.");
+    auto_->setToolTip(tr("Applies the chosen scene when the charger is plugged in or pulled (and at login). "
+                      "A charger that stays connected under heavy load counts as AC even if the battery dips."));
     onAc_ = new QComboBox;
     onBattery_ = new QComboBox;
     ag->addWidget(auto_, 0, 0, 1, 3);
-    ag->addWidget(muted("On AC"), 1, 0);
+    ag->addWidget(muted(tr("On AC")), 1, 0);
     ag->addWidget(onAc_, 1, 1);
     ag->addWidget(muted(tr("On battery")), 1, 2);
     ag->addWidget(onBattery_, 1, 3);
     power_ = muted(QString());
     ag->addWidget(power_, 2, 0, 1, 4);
     resume_ = new QCheckBox(tr("Reapply the scene after waking from suspend"));
-    resume_->setToolTip("Firmware and the EC can reset limits during sleep. After a wake the scene for the current power source is "
-                        "applied again (5 s after waking, once more 30 s later). Needs automatic switching; honours Pause and running games.");
+    resume_->setToolTip(tr("Firmware and the EC can reset limits during sleep. After a wake the scene for the current power source is "
+                        "applied again (5 s after waking, once more 30 s later). Needs automatic switching; honours Pause and running games."));
     ag->addWidget(resume_, 3, 0, 1, 4);
     auto *rules = new QPushButton(tr("Automatic app and game rules…"));
     rules->setToolTip(tr("Temporarily switch power profiles on AC while an app or GameMode game runs."));
@@ -935,12 +942,12 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     connect(eng_, &SceneEngine::pausedChanged, this, &ScenesTab::updatePowerLabel);
     pause_ = new QPushButton;
     pause_->setCheckable(true);
-    pause_->setToolTip("Pause every automatic scene change (power source, login, game scene). Apply still works.");
+    pause_->setToolTip(tr("Pause every automatic scene change (power source, login, game scene). Apply still works."));
     ag->addWidget(pause_, 0, 3, Qt::AlignRight);
     auto syncPause = [this](bool on) {
         const QSignalBlocker b(pause_);
         pause_->setChecked(on);
-        pause_->setText(on ? QStringLiteral("▶ Resume scenes") : QStringLiteral("⏸ Pause scenes"));
+        pause_->setText(on ? tr("▶ Resume scenes") : tr("⏸ Pause scenes"));
     };
     syncPause(eng_->paused());
     connect(eng_, &SceneEngine::pausedChanged, this, syncPause);
@@ -962,10 +969,10 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
 
     if (mangohud::available()) {
         mangohud_ = new QCheckBox(tr("Show the active scene and power profile in games (MangoHud)"));
-        mangohud_->setToolTip("Adds a marked block to " + mangohud::configPath() + ": a \"Centurion\" line read from a small file "
+        mangohud_->setToolTip(tr("Adds a marked block to %1: a \"Centurion\" line read from a small file "
                               "Centurion keeps current (empty while Centurion is not running). MangoHud runs it only with legacy_layout=0, which draws just the listed "
                               "elements, so the block also lists MangoHud's default ones when your file does not. "
-                              "Unticking removes the block and leaves the file as it was.");
+                              "Unticking removes the block and leaves the file as it was.").arg(mangohud::configPath()));
         mangohud_->setChecked(mangohud::enabled());
         connect(mangohud_, &QCheckBox::toggled, this, [this](bool on) {
             QString err;
@@ -976,7 +983,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                 return;
             }
             win_->updateOverlay();
-            setStatus(on ? QStringLiteral("MangoHud shows the scene from the next game start.") : QStringLiteral("MangoHud line removed."), theme::OK);
+            setStatus(on ? tr("MangoHud shows the scene from the next game start.") : tr("MangoHud line removed."), theme::OK);
         });
         right->addWidget(mangohud_);
     }
@@ -1012,7 +1019,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         tuning_->hidePopup();
         refreshTuningOptions(decode(tuning_->currentData().toString()));
     });
-    connect(save_, &QPushButton::clicked, this, [this] { if (saveCurrent()) setStatus("Saved.", theme::OK); });
+    connect(save_, &QPushButton::clicked, this, [this] { if (saveCurrent()) setStatus(tr("Saved."), theme::OK); });
     connect(apply_, &QPushButton::clicked, this, &ScenesTab::applyCurrent);
     connect(preview_, &QPushButton::clicked, this, [this] {
         QString error;
@@ -1100,6 +1107,7 @@ void ScenesTab::showEvent(QShowEvent *e) {
         setEditor(loaded_);
     }
     updateDirty();
+    if (listChanged) noteDeletedScene();
     reloadAuto();
     updatePowerLabel();
     queryRates();      // once: the panel's refresh rates (as the user, through the desktop's tool)
@@ -1114,7 +1122,7 @@ void ScenesTab::fillOptions() {
     for (const QString &p : win_->home()->offeredProfiles()) profile_->addItem(HomeTab::profileLabel(p), p);
     // Same as setEditor(): the scene's own profile stays selected even when it is not offered now.
     if (!keepProfile.isEmpty() && profile_->findData(keepProfile) < 0)
-        profile_->addItem(HomeTab::profileLabel(keepProfile) + "  (not offered)", keepProfile);
+        profile_->addItem(tr("%1 (not offered)").arg(HomeTab::profileLabel(keepProfile)), keepProfile);
     profile_->setCurrentIndex(std::max(0, profile_->findData(keepProfile)));
     // Component combos are (re)filled by setEditor() with the scene's own choice kept.
     filling_ = false;
@@ -1140,13 +1148,13 @@ void ScenesTab::setEditor(const Scene &s) {
     filling_ = true;
     int pi = profile_->findData(s.platformProfile);
     if (pi < 0 && !s.platformProfile.isEmpty()) {
-        profile_->addItem(HomeTab::profileLabel(s.platformProfile) + "  (not offered)", s.platformProfile);
+        profile_->addItem(tr("%1 (not offered)").arg(HomeTab::profileLabel(s.platformProfile)), s.platformProfile);
         pi = profile_->count() - 1;
     }
     profile_->setCurrentIndex(std::max(0, pi));
     if (cpu_) {
         const QStringList names = win_->ryzen() ? win_->ryzen()->savedProfileNames() : win_->intel()->savedProfileNames();
-        fillChoice(cpu_, names, win_->ryzen() ? "Reset (0 offset)" : "Reset (0 mV)", s.cpu);
+        fillChoice(cpu_, names, win_->ryzen() ? tr("Reset (0 offset)") : tr("Reset (0 mV)"), s.cpu);
     }
     fillChoice(gpu_, win_->nvidia() ? win_->nvidia()->profileNames() : QStringList(), tr("Reset curve"), s.gpu);
     refreshTuningOptions(s.tuning);
@@ -1157,7 +1165,7 @@ void ScenesTab::setEditor(const Scene &s) {
     fan_->setCurrentIndex(std::max(0, fan_->findData(s.fanFullSpeed)));
     panelOd_->setCurrentIndex(std::max(0, panelOd_->findData(s.panelOd)));
     if (kbdLevel_) {
-        if (kbdLevel_->findData(s.kbdLevel) < 0) kbdLevel_->addItem(QStringLiteral("Level %1  (not offered)").arg(s.kbdLevel), s.kbdLevel);
+        if (kbdLevel_->findData(s.kbdLevel) < 0) kbdLevel_->addItem(tr("Level %1  (not offered)").arg(s.kbdLevel), s.kbdLevel);
         kbdLevel_->setCurrentIndex(std::max(0, kbdLevel_->findData(s.kbdLevel)));
     }
     studio_ = s.studio;
@@ -1183,7 +1191,7 @@ void ScenesTab::updateShortcutNote() {
     GlobalShortcuts *g = win_->shortcuts();
     QString t;
     if (!g->available())
-        t = QStringLiteral("no global-shortcut portal on this desktop — bind  centurion-gamemode SCENE \"%1\"  in its shortcut settings").arg(loaded_.name);
+        t = tr("no global-shortcut portal on this desktop — bind  centurion-gamemode SCENE \"%1\"  in its shortcut settings").arg(loaded_.name);
     else if (shortcut_->keySequence().toString(QKeySequence::PortableText) != loaded_.shortcut)
         t = tr("Save to update the desktop shortcut.");
     else if (!loaded_.shortcut.isEmpty() && g->registering())
@@ -1230,10 +1238,10 @@ Scene ScenesTab::fromEditor() const {
 void ScenesTab::updateZone4Label() {
     if (!zone4Label_) return;
     zone4Clear_->setEnabled(!zone4_.isEmpty());
-    if (zone4_.isEmpty()) { zone4Label_->setText(QStringLiteral("<span style='color:%1'>Unchanged</span>").arg(theme::MUTED)); return; }
+    if (zone4_.isEmpty()) { zone4Label_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::MUTED), tr("Unchanged"))); return; }
     QString sw;
     for (const QJsonValue &c : zone4_.value("colors").toArray()) sw += QStringLiteral("<span style='color:#%1'>■</span>").arg(c.toString());
-    zone4Label_->setText(zone4_.value("effect").toString() + QStringLiteral(" · brightness %1  ").arg(zone4_.value("brightness").toInt()) + sw);
+    zone4Label_->setText(zone4_.value("effect").toString() + tr(" · brightness %1  ").arg(zone4_.value("brightness").toInt()) + sw);
 }
 
 /// Refresh combo: Unchanged + the rates the panel offers now; the scene's own value stays selectable when it is not offered.
@@ -1245,8 +1253,11 @@ void ScenesTab::fillRefresh(double keep) {
     for (double r : rates_) refresh_->addItem(QStringLiteral("%1 Hz").arg(r, 0, 'f', r == std::floor(r) ? 0 : 2), r);
     int i = 0;
     if (keep > 0) {
-        for (int k = 1; k < refresh_->count(); ++k) if (std::abs(refresh_->itemData(k).toDouble() - keep) < 0.5) i = k;
-        if (i == 0) { refresh_->addItem(QStringLiteral("%1 Hz  (not offered now)").arg(keep, 0, 'f', 0), keep); i = refresh_->count() - 1; }
+        double best = 0.5;
+        for (int k = 1; k < refresh_->count(); ++k)
+            if (const double d = std::abs(refresh_->itemData(k).toDouble() - keep); d < best) { best = d; i = k; }
+        if (i > 0) refresh_->setItemData(i, keep);  // the stored value: opening a scene does not change it
+        if (i == 0) { refresh_->addItem(tr("%1 Hz  (not offered now)").arg(keep, 0, 'f', 0), keep); i = refresh_->count() - 1; }
     }
     refresh_->setCurrentIndex(i);
     filling_ = was;
@@ -1292,15 +1303,15 @@ void ScenesTab::captureScreenBrightness() {
     connect(p, &QProcess::finished, this, [this, p, revision = editorRevision_](int, QProcess::ExitStatus) {
         const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed().split('\n').last()).object();
         p->deleteLater();
-        if (revision != editorRevision_) return;
-        if (!o.value("ok").toBool()) { setStatus("Could not read the screen brightness: " + o.value("error").toString("centurion-display failed"), theme::WARN); return; }
+        if (revision != editorRevision_) { captureDiscarded(); return; }
+        if (!o.value("ok").toBool()) { setStatus(tr("Could not read the screen brightness: %1").arg(o.value("error").toString("centurion-display failed")), theme::WARN); return; }
         screenBright_->setValue(std::clamp(o.value("percent").toInt(), 1, 100));
-        setStatus(QStringLiteral("Screen brightness %1 % captured (%2).").arg(screenBright_->value()).arg(o.value("device").toString()), theme::OK);
+        setStatus(tr("Screen brightness %1 % captured (%2).").arg(screenBright_->value()).arg(o.value("device").toString()), theme::OK);
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         p->deleteLater();
-        setStatus("centurion-display not found.", theme::DANGER);
+        setStatus(tr("centurion-display not found."), theme::DANGER);
     });
     p->start(scenes::displayTool(), {QStringLiteral("brightness")});
 }
@@ -1336,7 +1347,7 @@ void ScenesTab::reloadList(const QString &selectName) {
     for (const QString &n : names) {
         QStringList tags;
         if (a.enabled && n == a.onAc) tags << QStringLiteral("AC");
-        if (a.enabled && n == a.onBattery) tags << QStringLiteral("battery");
+        if (a.enabled && n == a.onBattery) tags << tr("battery");
         const QString label = presetstorage::label(n);
         auto *it = new QListWidgetItem(tags.isEmpty() ? label : label + QStringLiteral("  ·  ") + tags.join('/'));
         it->setData(Qt::UserRole, n);
@@ -1352,16 +1363,28 @@ void ScenesTab::reloadList(const QString &selectName) {
         list_->addItem(it);
     }
     filling_ = false;
-    const bool any = !names.isEmpty();
+    // Unsaved edits of a scene whose file was deleted outside the app stay in the editor, without a question.
+    const bool orphan = !names.contains(loaded_.name) && hasUnappliedChanges();
+    const bool any = !names.isEmpty() || orphan;
     apply_->setEnabled(any && !state_->applying_);
     editor_->setVisible(any);
     empty_->setVisible(!any);
     dup_->setEnabled(any);
     del_->setEnabled(any && !scenes::locked(want) && unlock::Manager::instance().unlocked());
     if (!any) { ++editorRevision_; loaded_ = {}; return; }
+    if (orphan && want == loaded_.name) {
+        list_->setCurrentRow(-1);
+        colorList();
+        return;
+    }
     const int i = names.indexOf(want);
     list_->setCurrentRow(i < 0 ? 0 : i);  // fires select(); a no-op for the scene already loaded
     colorList();
+}
+
+void ScenesTab::noteDeletedScene() {
+    if (!hasUnappliedChanges() || scenes::names().contains(loaded_.name)) return;
+    setStatus(tr("Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.").arg(loaded_.name), theme::WARN);
 }
 
 void ScenesTab::select(const QString &name) {
@@ -1392,8 +1415,10 @@ void ScenesTab::select(const QString &name) {
             return;
         }
     }
-    if (auto s = scenes::load(name)) setEditor(*s);
-    else {
+    if (auto s = scenes::load(name)) {
+        setEditor(*s);
+        restoreSelection();  // saving a deleted scene rebuilt the list
+    } else {
         setStatus(tr("Could not load the selected scene."), theme::DANGER);
         restoreSelection();
     }
@@ -1416,18 +1441,21 @@ void ScenesTab::updateDirty() {
     save_->setEnabled(!locked && dirty && unlock::Manager::instance().unlocked());
     editor_->setTitle(dirty ? tr("%1 (unsaved changes)").arg(loaded_.name) : presetstorage::label(loaded_.name));
     // Firmware limits need Custom: say so where the choice is made.
-    if (!firmware_.isEmpty() && profile_->currentData().toString() != QLatin1String("custom"))
-        setStatus("Firmware limits only apply in the Custom power profile — pick Custom above or they will be skipped.", theme::WARN);
+    if (!firmware_.isEmpty() && profile_->currentData().toString() != QLatin1String("custom")) {
+        const auto resolved = scenes::resolve(fromEditor());  // Custom may come from the parent or a layer
+        if (!resolved || resolved->platformProfile != QLatin1String("custom"))
+            setStatus(tr("Firmware limits need the Custom power profile: choose Custom above. Otherwise this step fails unless Custom is already active."), theme::WARN);
+    }
 }
 
 // Readable name and unit of a firmware attribute for the scene summary.
 struct FwShown { QString name, unit; };
 static FwShown fwShown(const QString &key) {
     static const struct { const char *key, *name; } KNOWN[] = {
-        {"ppt_pl1_spl", "CPU PL1 · sustained"}, {"ppt_pl2_sppt", "CPU PL2 · short boost"}, {"ppt_pl3_fppt", "CPU PL3 · fast peak"},
-        {"cpu_temp", "CPU temperature target"}, {"gpu_nv_ctgp", "GPU cTGP"}, {"gpu_nv_ppab", "GPU Dynamic Boost ceiling"},
-        {"gpu_nv_cpu_boost", "GPU Dynamic Boost floor"}, {"gpu_temp", "GPU temperature target"},
-        {"ppt_cpu_cl", "CPU cross-load limit"}, {"gpu_nv_ac_offset", "GPU AC baseline offset"},
+        {"ppt_pl1_spl", QT_TRANSLATE_NOOP("ScenesTab", "CPU PL1 · sustained")}, {"ppt_pl2_sppt", QT_TRANSLATE_NOOP("ScenesTab", "CPU PL2 · short boost")}, {"ppt_pl3_fppt", QT_TRANSLATE_NOOP("ScenesTab", "CPU PL3 · fast peak")},
+        {"cpu_temp", QT_TRANSLATE_NOOP("ScenesTab", "CPU temperature target")}, {"gpu_nv_ctgp", QT_TRANSLATE_NOOP("ScenesTab", "GPU cTGP")}, {"gpu_nv_ppab", QT_TRANSLATE_NOOP("ScenesTab", "GPU Dynamic Boost ceiling")},
+        {"gpu_nv_cpu_boost", QT_TRANSLATE_NOOP("ScenesTab", "GPU Dynamic Boost floor")}, {"gpu_temp", QT_TRANSLATE_NOOP("ScenesTab", "GPU temperature target")},
+        {"ppt_cpu_cl", QT_TRANSLATE_NOOP("ScenesTab", "CPU cross-load limit")}, {"gpu_nv_ac_offset", QT_TRANSLATE_NOOP("ScenesTab", "GPU AC baseline offset")},
     };
     // The firmware's own display names (sysfs), read once: they do not change while the app runs.
     static const QHash<QString, QString> display = [] {
@@ -1446,7 +1474,7 @@ static FwShown fwShown(const QString &key) {
     }();
     FwShown f{display.value(key, key), QString()};
     for (const auto &k : KNOWN)
-        if (key == QLatin1String(k.key)) { f.name = QString::fromUtf8(k.name); break; }
+        if (key == QLatin1String(k.key)) { f.name = QCoreApplication::translate("ScenesTab", k.name); break; }
     if (key.contains(QLatin1String("temp"))) f.unit = QStringLiteral("°C");
     else if (key.contains(QLatin1String("tau")) || key.endsWith(QLatin1String("_time"))) f.unit = QStringLiteral("s");
     else if (key.startsWith(QLatin1String("ppt_")) || key == QLatin1String("gpu_nv_ctgp") || key == QLatin1String("gpu_nv_ppab")
@@ -1457,7 +1485,7 @@ static FwShown fwShown(const QString &key) {
 void ScenesTab::updateFirmwareLabel() {
     fwClear_->setEnabled(!scenes::locked(loaded_.name) && !firmware_.isEmpty());
     if (firmware_.isEmpty()) {
-        fwLabel_->setText(QStringLiteral("<span style='color:%1'>Unchanged</span>").arg(theme::MUTED));
+        fwLabel_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::MUTED), tr("Unchanged")));
         fwLabel_->setToolTip(QString());
         return;
     }
@@ -1503,7 +1531,7 @@ void ScenesTab::updateFirmwareLabel() {
 void ScenesTab::updateFanTableLabel() {
     QStringList l;
     for (int x : fanTable_) l << QString::number(x);
-    fanTableLabel_->setText(fanTable_.isEmpty() ? QStringLiteral("unchanged") : l.join(QStringLiteral(" · ")));
+    fanTableLabel_->setText(fanTable_.isEmpty() ? tr("unchanged") : l.join(QStringLiteral(" · ")));
 }
 
 QMap<QString, int> ScenesTab::firmwareSnapshot(MainWindow *win, bool *wmiUnread) {
@@ -1519,21 +1547,25 @@ QMap<QString, int> ScenesTab::firmwareSnapshot(MainWindow *win, bool *wmiUnread)
     return fw;
 }
 
+void ScenesTab::captureDiscarded() {
+    setStatus(tr("The editor was reloaded while the current value was being read, so it was not stored. Capture again."), theme::WARN);
+}
+
 void ScenesTab::captureFirmware() {
     bool wmiUnread = false;
     const QMap<QString, int> fw = firmwareSnapshot(win_, &wmiUnread);
     if (fw.isEmpty()) {
         // No firmware attributes: the fan curve alone can still be captured.
         captureFanTable(QString());
-        setStatus("This machine exposes no writable firmware attributes.", theme::WARN);
+        setStatus(tr("This machine exposes no writable firmware attributes."), theme::WARN);
         return;
     }
     firmware_ = fw;
-    QString note = QStringLiteral("Captured %1 firmware value(s).").arg(fw.size());
-    if (wmiUnread) note += " The GPU cTGP/boost values were not read yet — open Firmware Attributes once and capture again to include them.";
+    QString note = tr("Captured %1 firmware value(s).").arg(fw.size());
+    if (wmiUnread) note += QLatin1Char(' ') + tr("The GPU cTGP/boost values were not read yet — open Firmware Attributes once and capture again to include them.");
     if (profile_->currentData().toString() != QLatin1String("custom") && profile_->findData(QStringLiteral("custom")) >= 0) {
         profile_->setCurrentIndex(profile_->findData(QStringLiteral("custom")));
-        note += " Power profile set to Custom (required for these).";
+        note += QLatin1Char(' ') + tr("Power profile set to Custom (required for these).");
     }
     updateFirmwareLabel();
     updateDirty();
@@ -1541,40 +1573,44 @@ void ScenesTab::captureFirmware() {
     // The EC fan boost state belongs to the same custom-mode snapshot.
     privileged::run(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_fullspeed", "get"}}, this,
                     [this, note, revision = editorRevision_](const privileged::Result &r) {
-                        if (!r.ok() || revision != editorRevision_) return;
+                        if (!r.ok()) return;
+                        if (revision != editorRevision_) { captureDiscarded(); return; }
                         fan_->setCurrentIndex(std::max(0, fan_->findData(r.json.value("on").toBool() ? 1 : 0)));
                         updateDirty();
-                        setStatus(note + QStringLiteral(" Fan boost: %1.").arg(r.json.value("on").toBool() ? "turbo" : "auto"), theme::OK);
+                        setStatus(note + QLatin1Char(' ') + (r.json.value("on").toBool() ? tr("Fan boost: turbo.") : tr("Fan boost: auto.")), theme::OK);
                     });
     captureFanTable(note);
 }
 
 // The active Custom-mode fan curve (EC table) belongs to the same snapshot; machines without
-// the fan-table interface answer "unsupported" and simply keep it "unchanged".
+// the fan-table interface answer "unsupported" and simply keep it tr("unchanged").
 void ScenesTab::captureFanTable(const QString &note) {
     privileged::run(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_table", "get"}}, this,
                     [this, note, revision = editorRevision_](const privileged::Result &r) {
-                        if (!r.ok() || revision != editorRevision_) return;
+                        if (!r.ok()) return;
                         const QJsonArray a = r.json.value("levels").toArray();
                         if (a.size() != 10) return;
+                        if (revision != editorRevision_) { captureDiscarded(); return; }
                         fanTable_.clear();
                         for (const QJsonValue &v : a) fanTable_ << v.toInt();
                         updateFanTableLabel();
                         updateDirty();
-                        setStatus((note.isEmpty() ? QString() : note + ' ') + QStringLiteral("Fan curve captured."), theme::OK);
+                        setStatus((note.isEmpty() ? QString() : note + ' ') + tr("Fan curve captured."), theme::OK);
                     });
 }
 
 bool ScenesTab::saveCurrent() {
-    if (!unlock::Manager::instance().unlocked()) return false;
+    if (!unlock::Manager::instance().unlocked()) { setStatus(tr("Unlock Centurion first."), theme::WARN); return false; }
     const Scene s = fromEditor();
     QString err;
     if (!scenes::save(s, &err)) { setStatus(tr("Could not save: %1").arg(err), theme::DANGER); return false; }
     loaded_ = s;
+    bool listed = false;
     for (int i=0; i<list_->count(); ++i) {
         auto *it = list_->item(i);
-        if (it->data(Qt::UserRole).toString() == s.name) decorateCard(it,s);
+        if (it->data(Qt::UserRole).toString() == s.name) { decorateCard(it,s); listed = true; }
     }
+    if (!listed) reloadList(s.name);
     updateDirty();
     win_->shortcuts()->sync();
     updateShortcutNote();
@@ -1601,14 +1637,14 @@ void ScenesTab::newScene(bool duplicate) {
     }
     bool ok = false;
     const QString title = duplicate ? tr("Duplicate scene") : tr("New scene");
-    const QString name = QInputDialog::getText(this, title, "Scene name:", QLineEdit::Normal,
-                                               duplicate ? loaded_.name + " copy" : QString(), &ok).trimmed();
+    const QString name = QInputDialog::getText(this, title, tr("Scene name:"), QLineEdit::Normal,
+                                               duplicate ? tr("%1 copy").arg(loaded_.name) : QString(), &ok).trimmed();
     if (!ok || name.isEmpty()) return;
     if (!scenes::validName(name)) {
-        QMessageBox::warning(this, title, "Use 1-64 characters: letters, digits, space, underscore or hyphen, starting with a letter or digit.");
+        QMessageBox::warning(this, title, tr("Use 1-64 characters: letters, digits, space, underscore or hyphen, starting with a letter or digit."));
         return;
     }
-    if (scenes::names().contains(name)) { QMessageBox::warning(this, title, "A scene named '" + name + "' already exists."); return; }
+    if (scenes::names().contains(name)) { QMessageBox::warning(this, title, tr("A scene named '%1' already exists.").arg(name)); return; }
     Scene s = duplicate ? fromEditor() : Scene{};
     s.name = name;
     s.shortcut.clear();  // a copy does not take the same key
@@ -1616,7 +1652,7 @@ void ScenesTab::newScene(bool duplicate) {
     if (!scenes::save(s, &err)) { setStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
     loaded_ = {};  // no unsaved-changes prompt for the scene we are leaving (duplicate carries them)
     reloadList(name);
-    setStatus(duplicate ? "Duplicated as '" + name + "'." : "Created '" + name + "'. Pick what it should set, then Save.", theme::OK);
+    setStatus(duplicate ? tr("Duplicated as '%1'.").arg(name) : tr("Created '%1'. Pick what it should set, then Save.").arg(name), theme::OK);
 }
 
 void ScenesTab::deleteScene() {
@@ -1686,7 +1722,7 @@ void ScenesTab::deleteScene() {
     loaded_ = {};
     reloadList();
     reloadAuto();
-    if (kept.isEmpty()) setStatus("Deleted '" + n + "'.");
+    if (kept.isEmpty()) setStatus(tr("Deleted '%1'.").arg(n));
     else setStatus(tr("Deleted '%1'. Locked scenes still name it as their high load scene: %2").arg(n, kept.join(", ")), theme::WARN);
 }
 
@@ -1696,8 +1732,9 @@ void ScenesTab::reloadAuto() {
     const QStringList names = scenes::names();
     for (auto [c, sel] : {std::pair{onAc_, a.onAc}, std::pair{onBattery_, a.onBattery}}) {
         c->clear();
-        c->addItem(QStringLiteral("— leave as is"), QString());
+        c->addItem(tr("— leave as is"), QString());
         for (const QString &n : names) c->addItem(presetstorage::label(n), n);
+        if (!sel.isEmpty() && c->findData(sel) < 0) c->addItem(tr("%1 (missing)").arg(sel), sel);
         c->setCurrentIndex(std::max(0, c->findData(sel)));
     }
     auto_->setChecked(a.enabled);
@@ -1716,7 +1753,7 @@ void ScenesTab::storeAuto() {
     a.onBattery = onBattery_->currentData().toString();
     QString err;
     if (!eng_->setAuto(a, &err)) { setStatus(tr("Could not save the automatic switching setting: %1").arg(err), theme::DANGER); return; }
-    if (a.enabled && a.onAc.isEmpty() && a.onBattery.isEmpty()) setStatus("Pick a scene for AC and/or battery.", theme::WARN);
+    if (a.enabled && a.onAc.isEmpty() && a.onBattery.isEmpty()) setStatus(tr("Pick a scene for AC and/or battery."), theme::WARN);
     reloadList(loaded_.name);
     updatePowerLabel();
 }
@@ -1884,6 +1921,7 @@ void ScenesTab::editRules() {
         for (int row = 0; row < table->rowCount(); ++row) {
             const auto rule = read(row);
             const auto when = static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex();
+            if (rule.scene.isEmpty() && rule.process.trimmed().isEmpty()) continue;  // never filled in
             if ((when != 0 && rule.process.trimmed().isEmpty()) || rule.process.toUtf8().size() > 15 ||
                 rule.process.contains(QLatin1Char('\n')) || !usable(rule.scene)) {
                 table->selectRow(row);
@@ -1918,12 +1956,12 @@ void ScenesTab::editRules() {
             created.insert(value, scene.name);
             return scene.name;
         };
-        if (!a.rules.isEmpty()) a.onAc = resolve(ac);
+        a.onAc = resolve(ac);
         for (auto &rule : a.rules) {
             if (!err.isEmpty()) break;
             rule.scene = resolve(rule.scene);
         }
-        if (err.isEmpty() && eng_->setAuto(a, &err, !a.rules.isEmpty() && applyAc->isChecked())) {
+        if (err.isEmpty() && eng_->setAuto(a, &err, applyAc->isChecked())) {
             dlg.accept();
             return;
         }
@@ -1941,9 +1979,9 @@ void ScenesTab::editRules() {
 void ScenesTab::updatePowerLabel() {
     const auto ac = eng_->powerSource();
     const QString active = eng_->active();
-    QString t = !ac ? QStringLiteral("Power source: unknown (no charger or battery reported)")
+    QString t = !ac ? tr("Power source: unknown (no charger or battery reported)")
                     : *ac ? tr("Now on AC power") : tr("Now on battery");
-    if (!active.isEmpty()) t += "  ·  active scene: " + active;
+    if (!active.isEmpty()) t += QStringLiteral("  ·  ") + tr("active scene: %1").arg(active);
     power_->setText(t);
     if (!rulesNote_) return;
     const auto a = eng_->autoConfig();

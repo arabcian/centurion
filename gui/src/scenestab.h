@@ -65,6 +65,8 @@ private:
     void newScene(bool duplicate);
     void deleteScene();
     void captureFirmware();
+    void captureDiscarded();
+    void noteDeletedScene();
     void captureFanTable(const QString &note);
     void setStatus(const QString &msg, const char *color = nullptr);
     void syncActivity();

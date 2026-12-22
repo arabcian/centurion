@@ -8029,6 +8029,99 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Applying '%1'…</source><translation>'%1' uygulanıyor…</translation></message>
+        <message><source>Save scenes, Optimizations presets, game-launch settings and every CPU / GPU curve profile to one file</source><translation>Sahneleri, Optimizasyon ön ayarlarını, oyun başlatma ayarlarını ve tüm CPU / GPU eğri profillerini tek dosyaya kaydeder</translation></message>
+        <message><source>Load a file made with Export… (backup, reinstall, another machine of the same model)</source><translation>Dışa aktar… ile oluşturulmuş bir dosyayı yükler (yedek, yeniden kurulum veya aynı modelden başka bir makine)</translation></message>
+        <message><source>Export settings</source><translation>Ayarları dışa aktar</translation></message>
+        <message><source>Import settings</source><translation>Ayarları içe aktar</translation></message>
+        <message><source>Centurion bundle (*.centurion.json *.json)</source><translation>Centurion paketi (*.centurion.json *.json)</translation></message>
+        <message><source>Export failed: %1</source><translation>Dışa aktarma başarısız: %1</translation></message>
+        <message><source>Duplicate this scene under a new name</source><translation>Bu sahneyi yeni bir adla çoğaltır</translation></message>
+        <message><source>Platform profile set first. Firmware limits below only take effect in Custom.</source><translation>İlk olarak platform profili ayarlanır. Aşağıdaki donanım yazılımı sınırları yalnızca Özel modda etkili olur.</translation></message>
+        <message><source>Store the firmware attributes as they are right now (set them in Firmware Attributes first).</source><translation>Donanım yazılımı özniteliklerinin şu anki değerlerini kaydeder (önce Donanım Yazılımı Öznitelikleri'nde ayarlayın).</translation></message>
+        <message><source>Auto (EC fan curve)</source><translation>Otomatik (EC fan eğrisi)</translation></message>
+        <message><source>Turbo (EC full speed)</source><translation>Turbo (EC tam hız)</translation></message>
+        <message><source>Custom-mode EC fan curve (10 temperature steps, level 1-10). Stored by Capture current above; applied only while the scene uses the Custom power profile.</source><translation>Özel moddaki EC fan eğrisi (10 sıcaklık basamağı, seviye 1-10). Yukarıdaki Mevcut durumu yakala düğmesiyle kaydedilir; yalnızca sahne Özel güç profilini kullanıyorsa uygulanır.</translation></message>
+        <message><source>EC Full Speed flag (the Turbo fan switch). Applied after the power profile; Capture current reads it too.</source><translation>EC tam hız bayrağı (Turbo fan anahtarı). Güç profilinden sonra uygulanır; Mevcut durumu yakala düğmesi bunu da okur.</translation></message>
+        <message><source>CPU curve (Ryzen)</source><translation>CPU eğrisi (Ryzen)</translation></message>
+        <message><source>CPU undervolt (Intel)</source><translation>CPU gerilim düşürme (Intel)</translation></message>
+        <message><source>A profile saved in the CPU tab. Reset sets every offset back to 0.</source><translation>CPU sekmesinde kaydedilmiş bir profil. Sıfırla, tüm ofsetleri 0'a döndürür.</translation></message>
+        <message><source>A profile saved in the NVIDIA tab. Reset clears the curve offsets.</source><translation>NVIDIA sekmesinde kaydedilmiş bir profil. Sıfırla, eğri ofsetlerini temizler.</translation></message>
+        <message><source>An Optimizations preset. Switching presets restores every knob the new one does not set, so nothing from the previous scene lingers. A running game's tuning is never touched.</source><translation>Bir Optimizasyon ön ayarı. Ön ayar değiştiğinde yenisinin ayarlamadığı tüm ayarlar eski hâline döner; önceki sahneden iz kalmaz. Çalışan bir oyunun ayarlarına asla dokunulmaz.</translation></message>
+        <message><source>Profile %1</source><translation>Profil %1</translation></message>
+        <message><source>Brightness %1</source><translation>Parlaklık %1</translation></message>
+        <message><source>A lighting profile of the keyboard controller (edit them in the Lighting tab) and its brightness. With a live effect, brightness scales only the stream (0 = dark, 9 = full). Stored profiles require lighting access.</source><translation>Klavye denetleyicisinin bir ışık profili (Aydınlatma sekmesinde düzenlenir) ve parlaklığı. Canlı efektte parlaklık yalnızca akışı ölçekler (0 = karanlık, 9 = tam). Kayıtlı profiller için aydınlatma erişimi gerekir.</translation></message>
+        <message><source>Store the 4-zone settings the Lighting tab last applied (effect, colours, speed, brightness).</source><translation>Aydınlatma sekmesinin en son uyguladığı 4 bölge ayarlarını kaydeder (efekt, renkler, hız, parlaklık).</translation></message>
+        <message><source>4-zone lighting</source><translation>4 bölge aydınlatma</translation></message>
+        <message><source>Apply a 4-zone setting in the Lighting tab first.</source><translation>Önce Aydınlatma sekmesinde bir 4 bölge ayarı uygulayın.</translation></message>
+        <message><source>White keyboard backlight level (the same setting Fn+Space cycles).</source><translation>Beyaz klavye arka ışığının seviyesi (Fn+Boşluk ile değişen ayarın aynısı).</translation></message>
+        <message><source>Faster pixel response of the internal panel (less ghosting, a little overshoot). Offered where the firmware reports it.</source><translation>Dahili panelde daha hızlı piksel tepkisi (daha az gölgelenme, biraz aşma). Donanım yazılımı bildiriyorsa sunulur.</translation></message>
+        <message><source>Internal panel refresh rate at its current resolution, set as you through the desktop's own tool (KDE kscreen-doctor, wlr-randr or X11 xrandr). A lower rate saves noticeable power on battery.</source><translation>Dahili panelin geçerli çözünürlükteki yenileme hızı; masaüstünün kendi aracıyla (KDE kscreen-doctor, wlr-randr veya X11 xrandr) sizin kullanıcınızla ayarlanır. Düşük hız pilde belirgin güç tasarrufu sağlar.</translation></message>
+        <message><source>optional, e.g.  pactl set-card-profile …</source><translation>isteğe bağlı, ör.  pactl set-card-profile …</translation></message>
+        <message><source>Runs as you, without a shell, after everything else except the screen brightness — for things this app does not manage itself (audio profile, a script…).</source><translation>Sizin kullanıcınızla, kabuk olmadan, ekran parlaklığı dışındaki her şeyden sonra çalışır. Bu uygulamanın yönetmediği işler içindir (ses profili, betik…).</translation></message>
+        <message><source>Store the screen brightness as it is right now.</source><translation>Ekran parlaklığının şu anki değerini kaydeder.</translation></message>
+        <message><source>Internal panel backlight, set as you after the run command has been started (the command may change display mode and reset it). Unchanged leaves it alone.</source><translation>Dahili panelin arka ışığı; çalıştırılacak komut başlatıldıktan sonra sizin kullanıcınızla ayarlanır (komut ekran modunu değiştirip parlaklığı sıfırlayabilir). Değiştirme seçiliyse dokunulmaz.</translation></message>
+        <message><source>Opens the desktop's shortcut dialog for Centurion's scene shortcuts.</source><translation>Centurion sahne kısayolları için masaüstünün kısayol penceresini açar.</translation></message>
+        <message><source>A key combination that applies this scene from anywhere. Click the field and press the keys, then Save. It is registered with the desktop (global-shortcuts portal), which may ask you to confirm it and can change it later in its own shortcut settings.</source><translation>Bu sahneyi her yerden uygulayan tuş birleşimi. Alana tıklayıp tuşlara basın, sonra Kaydet'e tıklayın. Kısayol masaüstüne kaydedilir (global-shortcuts portalı); masaüstü onay isteyebilir ve kısayol daha sonra masaüstünün kısayol ayarlarından değiştirilebilir.</translation></message>
+        <message><source>Saves the scene if changed, then applies it</source><translation>Sahne değiştiyse önce kaydeder, sonra uygular</translation></message>
+        <message><source>No scenes yet. A scene bundles a power profile, firmware limits, CPU and GPU curves and an Optimizations preset (and keyboard lighting) under one name — create one with New…</source><translation>Henüz sahne yok. Sahne; güç profilini, donanım yazılımı sınırlarını, CPU ve GPU eğrilerini, Optimizasyon ön ayarını (ve klavye aydınlatmasını) tek ad altında toplar. Yeni sahne… ile bir tane oluşturun.</translation></message>
+        <message><source>Applies the chosen scene when the charger is plugged in or pulled (and at login). A charger that stays connected under heavy load counts as AC even if the battery dips.</source><translation>Şarj aleti takıldığında veya çıkarıldığında (ve oturum açılışında) seçilen sahneyi uygular. Ağır yükte takılı kalan şarj aleti, pil düşse bile adaptör sayılır.</translation></message>
+        <message><source>Firmware and the EC can reset limits during sleep. After a wake the scene for the current power source is applied again (5 s after waking, once more 30 s later). Needs automatic switching; honours Pause and running games.</source><translation>Donanım yazılımı ve EC uyku sırasında sınırları sıfırlayabilir. Uyanınca geçerli güç kaynağının sahnesi yeniden uygulanır (uyandıktan 5 sn sonra, bir kez de 30 sn sonra). Otomatik geçiş açık olmalıdır; duraklatmaya ve çalışan oyunlara uyar.</translation></message>
+        <message><source>Pause every automatic scene change (power source, login, game scene). Apply still works.</source><translation>Tüm otomatik sahne değişikliklerini duraklatır (güç kaynağı, oturum açılışı, oyun sahnesi). Uygula çalışmaya devam eder.</translation></message>
+        <message><source>▶ Resume scenes</source><translation>▶ Sahneleri sürdür</translation></message>
+        <message><source>⏸ Pause scenes</source><translation>⏸ Sahneleri duraklat</translation></message>
+        <message><source>Adds a marked block to %1: a "Centurion" line read from a small file Centurion keeps current (empty while Centurion is not running). MangoHud runs it only with legacy_layout=0, which draws just the listed elements, so the block also lists MangoHud's default ones when your file does not. Unticking removes the block and leaves the file as it was.</source><translation>%1 dosyasına işaretli bir blok ekler: Centurion'un güncel tuttuğu küçük bir dosyadan okunan "Centurion" satırı (Centurion çalışmıyorken boştur). MangoHud bunu yalnızca legacy_layout=0 ile çalıştırır; bu ayar sadece listelenen öğeleri çizer, bu yüzden dosyanızda yoksa blok MangoHud'un varsayılan öğelerini de listeler. İşareti kaldırınca blok silinir ve dosya eski hâline döner.</translation></message>
+        <message><source>MangoHud shows the scene from the next game start.</source><translation>MangoHud sahneyi bir sonraki oyun açılışından itibaren gösterir.</translation></message>
+        <message><source>MangoHud line removed.</source><translation>MangoHud satırı kaldırıldı.</translation></message>
+        <message><source>Saved.</source><translation>Kaydedildi.</translation></message>
+        <message><source>%1 (not offered)</source><translation>%1 (sunulmuyor)</translation></message>
+        <message><source>Reset (0 offset)</source><translation>Sıfırla (ofset 0)</translation></message>
+        <message><source>Reset (0 mV)</source><translation>Sıfırla (0 mV)</translation></message>
+        <message><source>Level %1  (not offered)</source><translation>Seviye %1  (sunulmuyor)</translation></message>
+        <message><source>no global-shortcut portal on this desktop — bind  centurion-gamemode SCENE "%1"  in its shortcut settings</source><translation>bu masaüstünde global kısayol portalı yok; masaüstünün kısayol ayarlarında  centurion-gamemode SCENE "%1"  komutunu bir tuşa atayın</translation></message>
+        <message><source> · brightness %1  </source><translation> · parlaklık %1  </translation></message>
+        <message><source>%1 Hz  (not offered now)</source><translation>%1 Hz  (şu an sunulmuyor)</translation></message>
+        <message><source>Could not read the screen brightness: %1</source><translation>Ekran parlaklığı okunamadı: %1</translation></message>
+        <message><source>Screen brightness %1 % captured (%2).</source><translation>Ekran parlaklığı %1 % olarak kaydedildi (%2).</translation></message>
+        <message><source>centurion-display not found.</source><translation>centurion-display bulunamadı.</translation></message>
+        <message><source>battery</source><translation>pil</translation></message>
+        <message><source>CPU PL1 · sustained</source><translation>CPU PL1 · sürekli</translation></message>
+        <message><source>CPU PL2 · short boost</source><translation>CPU PL2 · kısa süreli artış</translation></message>
+        <message><source>CPU PL3 · fast peak</source><translation>CPU PL3 · hızlı tepe</translation></message>
+        <message><source>CPU temperature target</source><translation>CPU sıcaklık hedefi</translation></message>
+        <message><source>GPU cTGP</source><translation>GPU cTGP</translation></message>
+        <message><source>GPU Dynamic Boost ceiling</source><translation>GPU Dynamic Boost üst sınırı</translation></message>
+        <message><source>GPU Dynamic Boost floor</source><translation>GPU Dynamic Boost alt sınırı</translation></message>
+        <message><source>GPU temperature target</source><translation>GPU sıcaklık hedefi</translation></message>
+        <message><source>CPU cross-load limit</source><translation>CPU çapraz yük sınırı</translation></message>
+        <message><source>GPU AC baseline offset</source><translation>GPU adaptör taban ofseti</translation></message>
+        <message><source>unchanged</source><translation>değiştirme</translation></message>
+        <message><source>This machine exposes no writable firmware attributes.</source><translation>Bu makinede yazılabilir donanım yazılımı özniteliği yok.</translation></message>
+        <message><source>Captured %1 firmware value(s).</source><translation>%1 donanım yazılımı değeri kaydedildi.</translation></message>
+        <message><source>The GPU cTGP/boost values were not read yet — open Firmware Attributes once and capture again to include them.</source><translation>GPU cTGP/boost değerleri henüz okunmadı. Bunları da eklemek için Donanım Yazılımı Öznitelikleri'ni bir kez açıp yeniden kaydedin.</translation></message>
+        <message><source>Power profile set to Custom (required for these).</source><translation>Güç profili Özel yapıldı (bu değerler için gerekli).</translation></message>
+        <message><source>Fan boost: turbo.</source><translation>Fan artırımı: turbo.</translation></message>
+        <message><source>Fan boost: auto.</source><translation>Fan artırımı: otomatik.</translation></message>
+        <message><source>Fan curve captured.</source><translation>Fan eğrisi kaydedildi.</translation></message>
+        <message><source>Scene name:</source><translation>Sahne adı:</translation></message>
+        <message><source>%1 copy</source><translation>%1 kopya</translation></message>
+        <message><source>Use 1-64 characters: letters, digits, space, underscore or hyphen, starting with a letter or digit.</source><translation>1-64 karakter kullanın: harf, rakam, boşluk, alt çizgi veya tire. Ad bir harf veya rakamla başlamalıdır.</translation></message>
+        <message><source>A scene named '%1' already exists.</source><translation>'%1' adlı bir sahne zaten var.</translation></message>
+        <message><source>Duplicated as '%1'.</source><translation>'%1' adıyla çoğaltıldı.</translation></message>
+        <message><source>Created '%1'. Pick what it should set, then Save.</source><translation>'%1' oluşturuldu. Neleri ayarlayacağını seçip Kaydet'e tıklayın.</translation></message>
+        <message><source>Deleted '%1'.</source><translation>'%1' silindi.</translation></message>
+        <message><source>— leave as is</source><translation>— olduğu gibi bırak</translation></message>
+        <message><source>Pick a scene for AC and/or battery.</source><translation>Adaptör ve/veya pil için bir sahne seçin.</translation></message>
+        <message><source>Power source: unknown (no charger or battery reported)</source><translation>Güç kaynağı: bilinmiyor (şarj aleti veya pil bildirilmedi)</translation></message>
+        <message><source>active scene: %1</source><translation>etkin sahne: %1</translation></message>
+        <message><source>Firmware limits need the Custom power profile: choose Custom above. Otherwise this step fails unless Custom is already active.</source><translation>Donanım yazılımı sınırları Özel güç profilini gerektirir: yukarıdan Özel'i seçin. Aksi hâlde Özel zaten etkin değilse bu adım başarısız olur.</translation></message>
+        <message><source>Import and turn on</source><translation>İçe aktar ve aç</translation></message>
+        <message><source>Import switched off</source><translation>Kapalı olarak içe aktar</translation></message>
+        <message><source>Not available here: no GPU on this machine reports its load through gpu_busy_percent (NVIDIA GPUs do not).</source><translation>Burada kullanılamıyor: bu makinede yükünü gpu_busy_percent ile bildiren bir GPU yok (NVIDIA GPU'lar bildirmez).</translation></message>
+        <message><source>Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.</source><translation>'%1' sahnesi Centurion dışında silindi. Kaydedilmemiş değişikliklerinizi korumak için kaydedin veya başka bir sahne seçin.</translation></message>
+        <message><source>The editor was reloaded while the current value was being read, so it was not stored. Capture again.</source><translation>Mevcut değer okunurken düzenleyici yeniden yüklendi, bu yüzden değer kaydedilmedi. Yeniden yakalayın.</translation></message>
+        <message><source>The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again.</source><translation>Bu pencere açıkken sahne düzenleyicisi yeniden yüklendi veya sahne kilitlendi, bu yüzden bu seçenekler kaydedilemiyor. Seçenekleri not alın, pencereyi kapatın ve sahne seçeneklerini yeniden açın.</translation></message>
+        <message><source>This bundle switches scenes automatically (AC: %1, battery: %2, app rules: %3). Turn automatic switching on here?</source><translation>Bu paket sahneleri otomatik değiştiriyor (adaptör: %1, pil: %2, uygulama kuralı: %3). Otomatik geçiş burada da açılsın mı?</translation></message>
         <message>
             <source>Copilot + F…</source>
             <translation>Copilot + F…</translation>
@@ -33800,6 +33893,17 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>SceneEngine</name>
+        <message><source>; WMI phase not sent because sysfs did not verify</source><translation>; sysfs doğrulanmadığı için WMI aşaması gönderilmedi</translation></message>
+        <message><source>Another scene operation started meanwhile. Apply the scene again.</source><translation>Bu sırada başka bir sahne işlemi başladı. Sahneyi yeniden uygulayın.</translation></message>
+        <message><source>Brightness recovery</source><translation>Parlaklığı geri yükleme</translation></message>
+        <message><source>Power recovery</source><translation>Güç profilini geri yükleme</translation></message>
+        <message><source>If a step fails: restore the power profile (%1)</source><translation>Bir adım başarısız olursa: güç profilini geri yükle (%1)</translation></message>
+        <message><source>If a step fails: restore the previous screen brightness</source><translation>Bir adım başarısız olursa: önceki ekran parlaklığını geri yükle</translation></message>
+        <message><source>Only if a step fails</source><translation>Yalnızca bir adım başarısız olursa</translation></message>
+        <message><source>Scene '%1' is waiting for another scene operation to finish…</source><translation>'%1' sahnesi başka bir sahne işleminin bitmesini bekliyor…</translation></message>
+        <message><source>Scene '%1' no longer exists; skipped</source><translation>'%1' sahnesi artık yok; atlandı</translation></message>
+        <message><source>Scene '%1' not applied: a game started. Apply it again if you still want it.</source><translation>'%1' sahnesi uygulanmadı: bir oyun başladı. Hâlâ istiyorsanız yeniden uygulayın.</translation></message>
+        <message><source>✗ Firmware limits: %1 read-only value(s) will be skipped</source><translation>✗ Donanım yazılımı sınırları: %1 salt okunur değer atlanacak</translation></message>
         <message>
             <source>nvidia-powerd detected. Before taking CPUs offline, the helper stops it (Dynamic Boost unavailable while paused). If stopping fails, offlining is skipped.</source>
             <translation>nvidia-powerd algılandı. Yardımcı, CPU'ları çevrimdışı bırakmadan önce servisi durdurur (servis duraklatıldığı sürece Dynamic Boost kullanılamaz). Servis durdurulamazsa çevrimdışı bırakma işlemi atlanır.</translation>

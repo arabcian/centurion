@@ -2,7 +2,12 @@
 
 22 Aralık 2026 · arabcian/centurion · incelenen commit: `4f7bee6` (`main` ve `experimental` aynı)
 
-Yalnızca denetim yapıldı, **ürün kodu değişmedi**. Satır numaraları `4f7bee6` içindir.
+Bu not denetimin kaydıdır; satır numaraları ve aşağıdaki "Yama" sütunu `4f7bee6` içindir.
+
+**Durum (22 Aralık 2026):** 34 bulgunun hepsi `claude/blissful-brown-nmyejv` dalında düzeltildi; gerçek donanımda denenmedi
+(bölüm 6 hâlâ geçerli). SC-01 kararı: yalnızca pencerenin çalıştırabildiği adımlar sahneyi "kısmi" yapar, GPU eğrisi iptal
+edilmez. Testler: `gui/tests/sceneengine_test.cpp`, `gui/tests/scenepolicy_test.cpp`, `gui/tests/scenes_audit_static_test.py`
+ve `centurion-gamemode` birim testleri. `run.sh` yalnızca `4f7bee6` içindir; yerine `ctest -R "^scenes-"` kullanılır.
 
 ## 1. Özet
 

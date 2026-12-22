@@ -74,6 +74,7 @@ public:
     static bool storeFresh(const QString &name, const QJsonObject &preset, QByteArray *storeBytes = nullptr);
     void setPresetApprovalCheck(bool running, bool complete);
 
+    static bool validPresetName(const QString &n);
     static QString presetsDir();
     static QString configFile();
 
