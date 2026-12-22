@@ -353,6 +353,7 @@ void KeyboardView::mousePressEvent(QMouseEvent *e) {
     if (!additive) sel_.clear();
     dragAdd_ = !(additive && sel_.contains(code));
     dragging_ = true;
+    dragFrom_ = e->position();
     lastCode_ = 0;
     if (code) touch(code);
     else { update(); Q_EMIT selectionChanged(); }
@@ -360,7 +361,8 @@ void KeyboardView::mousePressEvent(QMouseEvent *e) {
 
 void KeyboardView::mouseMoveEvent(QMouseEvent *e) {
     if(panning_ && width()>0 && height()>0) { const auto d=e->position()-panStart_; panStart_=e->position(); viewport_.pan({d.x()/width(),d.y()/height()}); update(); return; }
-    if (dragging_) touch(codeAt(e->position()));
+    if (dragging_)
+        canvasviewport::along(std::exchange(dragFrom_, e->position()), e->position(), [this](QPointF at) { touch(codeAt(at)); });
 }
 void KeyboardView::mouseReleaseEvent(QMouseEvent *e) {
     if(e->button()==Qt::MiddleButton) panning_=false;

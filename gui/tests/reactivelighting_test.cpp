@@ -302,6 +302,15 @@ static void lampCanvasTests() {
     click(QPointF(image.width() / 2, image.height() / 2));
     check(picked == 1, "a key is still picked");
 
+    // One mouse event from the first to the last key of a row: the keys between are taken too.
+    QSet<int> dragged;
+    QObject::connect(&canvas, &LampCanvas::keyDragged, &canvas, [&](int id) { dragged.insert(id); });
+    const QPointF from(50, image.height() / 2), to(image.width() - 50, image.height() / 2);
+    click(from);
+    QMouseEvent move(QEvent::MouseMove, to, to, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&canvas, &move);
+    check(dragged.size() >= 15, "a fast drag skips no key");
+
     board.keys.fill(0);
     const auto lamps = lampcanvas::keys(board);
     check(lamps.size() == 319 && lampcanvas::strips(board, lamps).isEmpty(), "a keyboard that reports no key usages is drawn lamp by lamp");

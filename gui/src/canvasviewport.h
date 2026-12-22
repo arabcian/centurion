@@ -26,4 +26,9 @@ private:
     void clamp() { const auto max=(zoom_-1)/2; offset_.x=std::clamp(offset_.x,-max,max); offset_.y=std::clamp(offset_.y,-max,max); }
     double zoom_=1; Point offset_{};
 };
+/// Calls `visit` for points at most 4 px apart from `from` to `to`, `to` included: a fast drag skips no key between two mouse events.
+template <class P, class F> void along(P from, P to, F visit) {
+    const int steps=std::max(1,int(std::ceil(std::hypot(to.x()-from.x(),to.y()-from.y())/4)));
+    for(int i=1;i<=steps;++i) visit(from+(to-from)*(double(i)/steps));
+}
 }

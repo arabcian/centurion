@@ -98,7 +98,7 @@ private:
     QHash<int, Mark> marks_;
     QString placeholder_;
     canvasviewport::View view_;
-    QPointF panFrom_;
+    QPointF panFrom_, dragFrom_;
     int hover_ = 0, dragLast_ = 0;
     bool interactive_ = false, dragging_ = false, panning_ = false;
 };

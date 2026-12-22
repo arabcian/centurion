@@ -78,14 +78,19 @@ static QRgb hsv(double hue, double saturation, double value) {
                             float(std::clamp(value, 0.0, 1.0))).rgb();
 }
 
+static QRgb mix(QRgb a, QRgb b, double weight);
+
 // Rotate the finished effect so its contours, accents and LED drive level survive.
+// Bright whites (saturation under 0.30, value over 0.75) are highlights and stay white, with a soft
+// transition around them; darker neutral inputs get a visible tint.
 static QRgb paletteColor(QRgb color, const QPointF &point, std::optional<double> turns) {
     if (!turns) return color;
     float hue, saturation, value;
     QColor(color).getHsvF(&hue, &saturation, &value);
-    // Spread a uniform scene across the keyboard. Neutral inputs also get a visible tint.
+    const double white = std::clamp((0.45 - saturation) / 0.15, 0.0, 1.0) * std::clamp((value - 0.60) / 0.15, 0.0, 1.0);
+    // Spread a uniform scene across the keyboard.
     const double offset = 0.42 * point.x() + 0.12 * point.y();
-    return hsv(*turns + std::max(0.0f, hue) + offset, 0.62 + 0.38 * saturation, value);
+    return mix(hsv(*turns + std::max(0.0f, hue) + offset, 0.62 + 0.38 * saturation, value), color, white);
 }
 
 // Additive light mixing, saturating at white.

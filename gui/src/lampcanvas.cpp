@@ -395,6 +395,7 @@ void LampCanvas::mousePressEvent(QMouseEvent *e) {
     const int id = keyAt(e->position());
     if (!id) return;
     dragging_ = true;
+    dragFrom_ = e->position();
     dragLast_ = id;
     Q_EMIT keyPressed(id);
 }
@@ -414,10 +415,13 @@ void LampCanvas::mouseMoveEvent(QMouseEvent *e) {
         setToolTip(key != keys_.cend() && key->usage ? label(key->usage) : QString());
         update();
     }
-    if (dragging_ && (e->buttons() & Qt::LeftButton) && id && id != dragLast_) {
+    if (!dragging_ || !(e->buttons() & Qt::LeftButton)) return;
+    canvasviewport::along(std::exchange(dragFrom_, e->position()), e->position(), [this](QPointF at) {
+        const int id = keyAt(at);
+        if (!id || id == dragLast_) return;
         dragLast_ = id;
         Q_EMIT keyDragged(id);
-    }
+    });
 }
 
 void LampCanvas::mouseReleaseEvent(QMouseEvent *e) {

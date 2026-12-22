@@ -5713,8 +5713,8 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
         <translation>Canlı efektler</translation>
     </message>
     <message>
-        <source>Sound and screen effects, sensor columns</source>
-        <translation>Ses ve ekran efektleri, sensör sütunları</translation>
+        <source>Sound and screen effects</source>
+        <translation>Ses ve ekran efektleri</translation>
     </message>
     <message>
         <source>Resource Reactive</source>

@@ -1,5 +1,6 @@
 #include "resourcereactive.h"
 #include "lightingaccess.h"
+#include "onscreen.h"
 #include "theme.h"
 
 #include <QButtonGroup>
@@ -275,28 +276,19 @@ QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
 }
 
-// Calls `tick` every `ms` only while `page` is shown, and once at once when it appears.
-class WhileShown final : public QObject {
-public:
-    WhileShown(QWidget *page, int ms, std::function<void()> tick) : QObject(page), tick_(std::move(tick)) {
-        timer_.setInterval(ms);
-        connect(&timer_, &QTimer::timeout, this, [this] { tick_(); });
-        page->installEventFilter(this);
-    }
-    bool eventFilter(QObject *, QEvent *event) override {
-        if (event->type() == QEvent::Show) {
-            timer_.start();
-            tick_();
-        } else if (event->type() == QEvent::Hide) {
-            timer_.stop();
-        }
-        return false;
-    }
-
-private:
-    QTimer timer_;
-    std::function<void()> tick_;
-};
+// Calls `tick` every `ms` only while `page` can be seen, and once at once when it appears.
+void whileShown(QWidget *page, int ms, std::function<void()> tick) {
+    auto *timer = new QTimer(page);
+    timer->setInterval(ms);
+    QObject::connect(timer, &QTimer::timeout, page, [page, timer, tick] {
+        if (onscreen::visible(page)) tick();
+        else timer->stop();
+    });
+    onscreen::whenShown(page, [timer, tick] {
+        timer->start();
+        tick();
+    });
+}
 
 QString withUnit(double value, bool percent) {
     return percent ? ResourceReactive::tr("%1 %").arg(value, 0, 'f', 0) : QStringLiteral("%1 °C").arg(value, 0, 'f', 0);
@@ -1038,7 +1030,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         canvas->setInteractive(granted && !config_.indicators.isEmpty());
         // Only while shown: a preview asks for new readings, and each reading changes the page again, so a
         // hidden page kept the sensors sampling for good. The animation below draws it as soon as it is shown.
-        if (page->isVisible()) canvas->setColors(previewColors());
+        if (onscreen::visible(page)) canvas->setColors(previewColors());
         QHash<int, LampCanvas::Mark> marks;
         QHash<int, int> keyOfLamp;
         for (const auto &cap : caps_)
@@ -1064,6 +1056,6 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     connect(this, &ResourceReactive::changed, page, refresh);
     refresh();
     // The keyboard follows the gauges at about 12 frames a second while the page is open.
-    new WhileShown(page, 80, [this, canvas] { canvas->setColors(previewColors()); });
+    whileShown(page, 80, [this, canvas] { canvas->setColors(previewColors()); });
     return page;
 }

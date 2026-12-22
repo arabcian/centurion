@@ -493,6 +493,27 @@ int main(int argc, char **argv) {
         auto *canvas = page->findChild<LampCanvas *>(QStringLiteral("rrCanvas"));
         check(canvas && canvas->hasLayout() && canvas->keyCaps().size() == 8, "the keyboard is drawn from the layout");
         check(page->findChildren<QFrame *>(QStringLiteral("rrIndicator")).size() == 2, "one card per indicator");
+        // LT-13: a minimized window reads no sensors; opened again it is up to date within a second.
+        const auto wait = [](int ms) {
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < ms) {
+                QCoreApplication::processEvents();
+                QThread::msleep(10);
+            }
+        };
+        const auto readAt = [&] {
+            const auto reading = sources.reading(QStringLiteral("cpu/usage"));
+            return reading ? reading->at : qint64(-1);
+        };
+        host.showMinimized();
+        wait(1700);  // a demand lasts one second, and a sample may be under way
+        const qint64 minimized = readAt();
+        wait(1200);
+        check(readAt() == minimized, "a minimized window does not keep the sensors sampling");
+        host.showNormal();
+        wait(1000);
+        check(readAt() > minimized, "the page is up to date again within a second of being opened");
         Q_EMIT canvas->keyPressed(W);
         check(rr->config().indicators[1].keys == QList<int>{Q, W}, "clicking a key gives it to the selected indicator");
         Q_EMIT canvas->keyPressed(Q);

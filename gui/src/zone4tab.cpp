@@ -190,7 +190,7 @@ void Zone4Tab::load() {
     }
 }
 
-void Zone4Tab::save() const {
+bool Zone4Tab::save() const {
     QDir().mkpath(QFileInfo(storePath()).absolutePath());
     QSettings st(storePath(), QSettings::IniFormat);
     st.setValue(QStringLiteral("zone4/effect"), effect_->currentData().toString());
@@ -198,6 +198,8 @@ void Zone4Tab::save() const {
     st.setValue(QStringLiteral("zone4/speed"), speed_->currentData().toInt());
     st.setValue(QStringLiteral("zone4/right_to_left"), direction_->currentData().toBool());
     for (int i = 0; i < 4; ++i) st.setValue(QStringLiteral("zone4/color%1").arg(i), colors_[i].name(QColor::HexRgb));
+    st.sync();
+    return st.status() == QSettings::NoError;
 }
 
 void Zone4Tab::apply(bool off) {
@@ -224,7 +226,11 @@ void Zone4Tab::apply(bool off) {
             status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, r.message().toHtmlEscaped()));
             return;
         }
-        if (!off) save();
+        if (!off && !save()) {
+            status_->setText(QStringLiteral("<span style='color:%1'>%2</span>")
+                                 .arg(theme::WARN, tr("Sent to controller, but the settings could not be saved; the next start shows the old ones.")));
+            return;
+        }
         status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::OK, off ? QStringLiteral("Lights off") : tr("Sent to controller; readback unavailable")));
     }, &access_);
 }

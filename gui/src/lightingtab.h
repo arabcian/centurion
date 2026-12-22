@@ -75,7 +75,7 @@ private:
     QHash<int, QColor> colors_;
     QSet<int> animated_, sel_;
     canvasviewport::View viewport_;
-    QPointF panStart_;
+    QPointF panStart_, dragFrom_;
     bool panning_=false;
     bool dragging_ = false, dragAdd_ = true;
     int lastCode_ = 0;

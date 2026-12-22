@@ -59,6 +59,33 @@ bool usesScreen(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::DepthOfField;
 }
 
+// What an effect does, in one sentence (its tile's tooltip).
+QString description(lighting::LiveMode mode) {
+    using Mode = lighting::LiveMode;
+    switch (mode) {
+    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music.");
+    case Mode::BassBloom: return ReactiveLighting::tr("Bass opens light from the center; treble adds sparks.");
+    case Mode::SpiralRainbow: return ReactiveLighting::tr("A rainbow spiral turns with the sound.");
+    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads.");
+    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two wings.");
+    case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves meet in the middle.");
+    case Mode::VinylGroove: return ReactiveLighting::tr("A needle circles the keyboard on each beat.");
+    case Mode::Pendulum: return ReactiveLighting::tr("Light swings to the beat.");
+    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own column.");
+    case Mode::RhythmWeave: return ReactiveLighting::tr("One measure of beats repeats across the keys.");
+    case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
+    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
+    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
+    case Mode::PanCompass: return ReactiveLighting::tr("Camera pans send colored bands across the keys.");
+    case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");
+    case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
+    case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
+    case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");
+    case Mode::ShadowTheatre: return ReactiveLighting::tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.");
+    default: return {};
+    }
+}
+
 // The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
 constexpr auto RotateColorsKey = "lighting/rotate_colors";
 /// The lamp layout of the last live stream, so the previews show the keyboard before the next one starts.
@@ -564,10 +591,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             tile->setToolTip(!modeAvailable(mode) && usesAudio(mode) ? tr("Needs parec and a playback monitor.")
                              : !modeAvailable(mode) && usesScreen(mode) ? tr("Needs X11 or Wayland screen capture support.")
                              : !access_.granted() ? tr("Unlock keyboard lighting to choose an effect.")
-                             : mode == Mode::ScreenEdge ? tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.")
-                             : mode == Mode::SceneCurtain ? tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.")
-                             : mode == Mode::ShadowTheatre ? tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.")
-                             : QString());
+                             : description(mode));
         }
         // Why a whole group is unavailable, where it shows.
         soundBox->setTitle(audioTool().isEmpty() ? tr("Sound effects · needs parec and a playback monitor") : tr("Sound effects"));

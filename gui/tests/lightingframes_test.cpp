@@ -658,6 +658,12 @@ int main() {
             check(color.value() == first.value(), "cycling maintains peak LED drive");
         }
     };
+    // White stays white (LT-16), so the wheel is shown on a colour; a white picture and a white beat keep their light.
+    for (double turns : {0.0, 0.1, 0.35, 0.8})
+        for (int lamp = 0; lamp < 4; ++lamp)
+            check(QColor(lampColor(screenFrame(lamps, image, LiveMode::Screen, nullptr, turns), lamp)).saturationF() <= 0.15,
+                  "rotating the colours leaves bright whites alone");
+    image.fill(QColor(200, 60, 60));
     verifyCycle([&](double turns) { return screenFrame(lamps, image, LiveMode::Screen, nullptr, turns); });
     verifyCycle([&](double turns) { return audioFrame(lamps, pcm, nullptr, nullptr, LiveMode::Pendulum, turns); });
     check(hueDistance(lampColor(screenFrame(lamps, image, LiveMode::Screen, nullptr, 0), 0),
