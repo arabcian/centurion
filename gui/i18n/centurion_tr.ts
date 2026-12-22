@@ -17052,6 +17052,14 @@ Tick it if your CPU has no physical core here (e.g. a 6-core CCD uses only 6 of 
             <translation>✗ başarısız</translation>
         </message>
         <message>
+            <source>⚠ RAM or core</source>
+            <translation>⚠ RAM veya çekirdek</translation>
+        </message>
+        <message>
+            <source>This load also uses the RAM: run the memory test before you blame the core.</source>
+            <translation>Bu yük RAM&apos;i de kullanır: çekirdeği suçlamadan önce bellek testini çalıştırın.</translation>
+        </message>
+        <message>
             <source>the machine went down</source>
             <translation>makine çöktü</translation>
         </message>

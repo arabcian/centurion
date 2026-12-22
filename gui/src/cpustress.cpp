@@ -132,6 +132,11 @@ QJsonObject verification(const QJsonArray &all, const QString &profile, const QS
     return {};
 }
 
+bool ramSuspect(const QJsonObject &record) {
+    return record.value(QStringLiteral("verdict")).toString() == QLatin1String("fail")
+        && usesRam(record.value(QStringLiteral("load")).toString()) && record.value(QStringLiteral("faults")).toInt() == 0;
+}
+
 QString stateFile() {
     QString dir = qEnvironmentVariable("XDG_STATE_HOME");
     if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");

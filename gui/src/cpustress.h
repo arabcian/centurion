@@ -81,6 +81,9 @@ QString verdictName(Verdict v);
 QString profileHash(const QByteArray &profileFile);
 /// The newest finished test (pass / fail / crashed) of this profile with this content, or {} when none.
 QJsonObject verification(const QJsonArray &all, const QString &profile, const QString &hash);
+/// A failed test whose wrong results can come from the RAM as well as the core: a usesRam() load, and no machine
+/// check or lockup during the run.
+bool ramSuspect(const QJsonObject &record);
 
 QString stateFile();
 QJsonArray load();
