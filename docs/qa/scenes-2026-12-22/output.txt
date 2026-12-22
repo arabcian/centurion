@@ -1,0 +1,83 @@
+== lock (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT prior scene A outcome returned_unverified ok true profile balanced partial false 
+    Power profile=verified (Balanced) | Live verification=verified (confirmed: balanced)
+AUDIT tracked started true
+AUDIT   finished B false Scene 'B' not applied: another scene writer kept the lock for 30 s
+AUDIT after 33s: busy false callback calls 0 trackedDone_ still set true lease true lastOutcome returned_unverified
+AUDIT   finished A false ✗ Power profile: A conflicting operation is still running; no helper was started.
+AUDIT later unrelated manual apply -> callback calls 1 partial
+== lockmanual (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT prior scene A outcome returned_unverified ok true profile balanced partial false 
+    Power profile=verified (Balanced) | Live verification=verified (confirmed: balanced)
+AUDIT   finished B false Scene 'B' not applied: another scene writer kept the lock for 30 s
+AUDIT timeout: started signals 0 lastOutcome returned_unverified components Power profile=verified (Balanced) | Live verification=verified (confirmed: balanced)
+== exit (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT A(auto) scene A outcome returned_unverified ok true profile balanced partial false 
+    Power profile=verified (Balanced) | Live verification=verified (confirmed: balanced)
+AUDIT   finished B false ✗ Hook · exit: command not approved: not approved // Power profile: Performance // GPU curve: 'UV' in 20 s, in the background // Live verification: confirmed: performance // Power recovery: previous power profile restored // GPU curve 'UV' skipped: A prerequisite did not complete: Hook · exit: Approval required — command not approved: not approved
+AUDIT B(manual) scene B outcome partial ok false profile balanced partial true 
+    Hook · exit=approval_required (command not approved: not approved) | Power profile=verified (Performance) | GPU curve=deferred_skipped (A prerequisite did not complete: Hook · exit: Approval required — command not approved: not approved) | Live verification=verified (confirmed: performance) | Power recovery=returned_ok (previous power profile restored)
+== after (exit 0)
+AUDIT   finished B false Power profile: Performance // GPU curve: 'UV' in 20 s, in the background // Live verification: confirmed: performance // ✗ Hook · after: user command launch // Power recovery: previous power profile restored // GPU curve 'UV' skipped: A prerequisite did not complete: Hook · after: Failed — user command launch
+AUDIT B after-hook fails scene B outcome partial ok false profile balanced partial true 
+    Power profile=verified (Performance) | GPU curve=deferred_skipped (A prerequisite did not complete: Hook · after: Failed — user command launch) | Live verification=verified (confirmed: performance) | Hook · after=failed (user command launch) | Power recovery=returned_ok (previous power profile restored)
+== cond (exit 0)
+AUDIT   finished B true Approve · failure: approved without launching // Power profile: Performance // Live verification: confirmed: performance // Hook · failure: condition not met
+AUDIT failure hook on success scene B outcome returned_unverified ok true profile performance partial false 
+    Approve · failure=returned_ok (approved without launching) | Power profile=verified (Performance) | Live verification=verified (confirmed: performance) | Hook · failure=returned_ok (condition not met)
+== gamehook (exit 0)
+AUDIT   finished B false ✗ Hook · before: scene ownership changed before launch; command not started // Power profile: Performance // GPU curve: 'UV' in 20 s, in the background // Command: user command launch // Live verification: confirmed: performance // GPU curve 'UV' skipped: A prerequisite did not complete: Hook · before: Failed — scene ownership changed before launch; command not started
+AUDIT manual during game scene B outcome partial ok false profile performance partial true 
+    Hook · before=failed (scene ownership changed before launch; command not started) | Power profile=verified (Performance) | GPU curve=deferred_skipped (A prerequisite did not complete: Hook · before: Failed — scene ownership changed before launch; command not started) | Command=returned_ok (user command launch) | Live verification=verified (confirmed: performance)
+== amd (exit 0)
+AUDIT   finished B true Power profile: Performance // GPU curve: 'UV' in 20 s, in the background // AMD GPU: skipped · AMD trial requires manual Apply in unlocked window // Live verification: confirmed: performance // GPU curve 'UV' skipped: A prerequisite did not complete: AMD GPU: Skipped — skipped · AMD trial requires manual Apply in unlocked window
+AUDIT tray amd scene B outcome partial ok true profile performance partial true 
+    Power profile=verified (Performance) | GPU curve=deferred_skipped (A prerequisite did not complete: AMD GPU: Skipped — skipped · AMD trial requires manual Apply in unlocked window) | AMD GPU=skipped (skipped · AMD trial requires manual Apply in unlocked window) | Live verification=verified (confirmed: performance)
+== policy (exit 0)
+AUDIT   finished B true Power profile: Performance // Live verification: confirmed: performance
+AUDIT adaptive scene B outcome returned_unverified ok true profile performance partial false 
+    Power profile=verified (Performance) | Live verification=verified (confirmed: performance)
+AUDIT policy timer after GUI apply true allowed true
+AUDIT back in B after game: active B policy timer false activeStudio empty true
+== restart (exit 0)
+AUDIT fresh engine: active B policy timer false studio empty true
+== pending (exit 0)
+AUDIT queued A auto false
+AUDIT   finished B true Power profile: Performance // A game started; the game owns further changes; remaining steps skipped
+AUDIT pending after game takeover  outcome interrupted active 
+AUDIT later active 
+== rule (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT   finished B true Power profile: Performance
+AUDIT rule active: owner true performance
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT after resume pass: active A balanced owner set true
+== pop (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT   finished B true Power profile: Performance // Live verification: confirmed: performance
+AUDIT stack A
+AUDIT   finished A false ✗ scene 'A' not found
+AUDIT stack after pop A active B
+AUDIT   finished A false ✗ scene 'A' not found
+AUDIT stack after 2nd pop A
+== refresh (exit 0)
+AUDIT stored 59.94 editor 60 dirty true title C (unsaved changes)
+AUDIT order 60,59.94 stored 60 -> editor 59.94 dirty true
+AUDIT locked true
+AUDIT locked apply -> active  status Could not save: Unlock this scene before saving.
+== autosave (exit 0)
+AUDIT before: battery Gone combo text — leave as is rules 1
+AUDIT after toggling unrelated checkbox: battery [] { "auto": true, "on_ac": "A", "on_battery": "", "on_resume": false, "paused": false, "rules": [ { "gamemode": false, "process": "foo", "scene": "B" } ] }
+== layers (exit 0)
+AUDIT resolved refresh 60 mode 2560x1600@165 profile balanced fw 1
+AUDIT    Power profile | balanced | balanced | Readback at execution
+AUDIT    Firmware limits | Read at execution / unknown | ppt_pl1_spl = 55 | Custom prerequisite not currently satisfied
+AUDIT    Display | Read at execution / unknown | set-mode 2560 1600 165 | Desktop helper
+AUDIT   finished K false Power profile: Balanced // ✗ Firmware limits: needs the Custom power profile (set it in this scene) // ✗ Display · set-mode: helper is not installed // Live verification: confirmed: balanced · unverified: ppt_pl1_spl // ✗ Display readback: display unavailable
+AUDIT K scene K outcome partial ok false profile balanced partial true 
+    Power profile=verified (Balanced) | Firmware limits=failed (needs the Custom power profile (set it in this scene)) | Display · set-mode=failed (helper is not installed) | Live verification=partly_verified (confirmed: balanced · unverified: ppt_pl1_spl) | Display readback=failed (display unavailable)
+== names (exit 0)
+AUDIT visible A,B
