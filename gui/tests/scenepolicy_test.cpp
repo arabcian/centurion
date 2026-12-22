@@ -1,6 +1,8 @@
 // Scene engine policy without hardware: deferred GPU enable state, thermal priority over workload rules,
 // temporary-scene histories, deletion dependencies and recovery outcomes (gui/src/scenepolicy.h).
 #include "../src/scenepolicy.h"
+#include "../src/scenepowerd.h"
+#include <QTemporaryDir>
 
 #include <cstdio>
 
@@ -149,7 +151,41 @@ static void recovery() {
     CHECK(recoveryOutcome(C{{"Power recovery", "failed"}, {"Brightness recovery", "recovery_held"}}) == "failed");
 }
 
+// SC-PREVIEW: no real sysfs, process or service operations in these checks.
+static void powerdPreview() {
+    using scenepowerd::requestsOffline;
+    CHECK(!requestsOffline({}));
+    CHECK(!requestsOffline(QJsonObject{{"cpu.smt","on"},{"cpu.ccd_park","none"}}));
+    CHECK(requestsOffline(QJsonObject{{"cpu.smt","off"},{"cpu.ccd_park","none"}}));
+    for (const auto *role : {"ccd1","ccd12","frequency","cache","ecore","pcore"})
+        CHECK(requestsOffline(QJsonObject{{"cpu.ccd_park",QString::fromLatin1(role)}}));
+    for (const auto *role : {"ccd","ccdfoo","ccd-1","ccd999999999999999999999999999999","none",""})
+        CHECK(!requestsOffline(QJsonObject{{"cpu.ccd_park",QString::fromLatin1(role)}}));
+    CHECK(!requestsOffline(QJsonObject{{"cpu.smt",false},{"cpu.ccd_park",1}}));
+    CHECK(!requestsOffline(QJsonObject{{"cpu.x3d_mode","cache"},{"irq.affinity","ecore"}}));
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    if (!tmp.isValid()) return;
+    const QDir proc(tmp.path());
+    auto put = [&](const QString &pid, const QByteArray &name) {
+        CHECK(proc.mkpath(pid));
+        QFile f(proc.filePath(pid + "/comm"));
+        CHECK(f.open(QIODevice::WriteOnly));
+        CHECK(f.write(name) == name.size());
+    };
+    CHECK(!scenepowerd::running(tmp.path()));
+    put("test", "nvidia-powerd\n"); // non-PID directory
+    put("12", "nvidia-powerd-x\n"); // no prefix match
+    put("13", "nvidia-persistenced\n");
+    CHECK(!scenepowerd::running(tmp.path()));
+    put("42", "nvidia-powerd\n");
+    CHECK(scenepowerd::running(tmp.path()));
+    CHECK(QFile::remove(proc.filePath("42/comm")));
+    CHECK(!scenepowerd::running(tmp.path()));
+}
+
 int main() {
+    powerdPreview();
     deferredGpu();
     gpuPrerequisites();
     thermalPriority();

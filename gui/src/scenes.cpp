@@ -2,6 +2,7 @@
 #include "amdgputab.h"
 #include "reactivelighting.h"
 #include "scenepolicy.h"
+#include "scenepowerd.h"
 #include <QSettings>
 #include <QLabel>
 #include <QScreen>
@@ -1677,6 +1678,21 @@ static std::vector<sceneplan::Step> requestedSteps(const Scene &s, sceneplan::Cp
 
 #include "scenestudio.inc"
 
+// The executor applies the approved root copy by name. Use its exact values when fresh,
+// otherwise describe the locally requested preset conditionally (approval may still be needed).
+static QString powerdPreviewNote(const Scene &s, const OptimizeTab *optimize) {
+    if (s.tuning.kind != Choice::Profile || !optimize) return {};
+    const auto preset = optimize->presetObject(s.tuning.name);
+    auto values = preset.value("values").toObject();
+    QByteArray approved;
+    if (OptimizeTab::storeFresh(s.tuning.name, preset, &approved))
+        values = QJsonDocument::fromJson(approved).object().value("values").toObject();
+    if (!scenepowerd::requestsOffline(values)) return {};
+    if (scenepowerd::running())
+        return QCoreApplication::translate("SceneEngine", "nvidia-powerd detected. Before taking CPUs offline, the helper stops it (Dynamic Boost unavailable while paused). If stopping fails, offlining is skipped.");
+    return QCoreApplication::translate("SceneEngine", "nvidia-powerd not detected in visible processes. If running at execution, the helper stops it before offlining CPUs; Dynamic Boost is unavailable while paused.");
+}
+
 QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
     using PlanStep = sceneplan::Step;
     auto tr=[](const char *text){return QCoreApplication::translate("SceneEngine",text);};
@@ -1704,7 +1720,13 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
         case PlanStep::CpuIntel: row={tr("CPU undervolt"),unknown,choice(s.cpu),QString()};break;
         case PlanStep::CpuUnsupported: row={tr("CPU tuning"),unknown,choice(s.cpu),tr("Unsupported backend; skipped")};break;
         case PlanStep::Gpu: row={tr("GPU curve"),unknown,choice(s.gpu),s.gpu.kind==Choice::Profile?tr("Deferred profile after scene completion; GPU must be usable"):tr("GPU must be usable; reset is immediate after any CPU gap")};break;
-        case PlanStep::Optimization: row={tr("Optimizations"),unknown,s.tuning.kind==Choice::Reset?tr("Restore originals"):choice(s.tuning),tr("Replace preset; game ownership checked at execution")};break;
+        case PlanStep::Optimization: {
+            auto note = tr("Replace preset; game ownership checked at execution");
+            const auto powerd = powerdPreviewNote(s, win_->optimize());
+            if (!powerd.isEmpty()) note += QLatin1Char('\n') + powerd;
+            row={tr("Optimizations"),unknown,s.tuning.kind==Choice::Reset?tr("Restore originals"):choice(s.tuning),note};
+            break;
+        }
         case PlanStep::FanCurve: {QStringList levels;for(int n:s.fanTable)levels<<QString::number(n);row={tr("Fan curve"),unknown,levels.join(QLatin1Char(' ')),custom};break;}
         case PlanStep::Spectrum: row={tr("Lighting"),unknown,tr("Profile %1 / brightness %2").arg(s.lightProfile<0?tr("Unchanged"):QString::number(s.lightProfile),usesLiveLighting(s)||s.lightBrightness<0?tr("Unchanged"):QString::number(s.lightBrightness)),tr("Stored keyboard settings require lighting access")};break;
         case PlanStep::Zone4: row={tr("4-zone lighting"),unknown,QString::fromUtf8(QJsonDocument(s.zone4).toJson(QJsonDocument::Compact)),tr("Keyboard capability checked at execution")};break;
@@ -1796,6 +1818,8 @@ QStringList SceneEngine::preview(const Scene &s) const {
     missing(s.tuning, win_->optimize() ? win_->optimize()->presetNames() : QStringList(), QCoreApplication::translate("SceneEngine", "Optimizations"));
     if (s.tuning.kind != Choice::Unchanged)
         out << (s.tuning.kind == Choice::Reset ? QStringLiteral("Optimizations: restore originals") : "Optimizations: preset '" + s.tuning.name + "'");
+    const auto powerd = powerdPreviewNote(s, win_->optimize());
+    if (!powerd.isEmpty()) out << powerd;
     if (s.fanTable.size() == 10)
         out << (profileAfter == QStringLiteral("custom") ? QStringLiteral("Fan curve: custom EC table") : QStringLiteral("✗ Fan curve: needs the Custom power profile"));
     if (usesLiveLighting(s) && s.lightBrightness >= 0)

@@ -33571,6 +33571,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     <context>
         <name>SceneEngine</name>
         <message>
+            <source>nvidia-powerd detected. Before taking CPUs offline, the helper stops it (Dynamic Boost unavailable while paused). If stopping fails, offlining is skipped.</source>
+            <translation>nvidia-powerd algılandı. Yardımcı, CPU'ları çevrimdışı bırakmadan önce servisi durdurur (servis duraklatıldığı sürece Dynamic Boost kullanılamaz). Servis durdurulamazsa çevrimdışı bırakma işlemi atlanır.</translation>
+        </message>
+        <message>
+            <source>nvidia-powerd not detected in visible processes. If running at execution, the helper stops it before offlining CPUs; Dynamic Boost is unavailable while paused.</source>
+            <translation>Görünür süreçlerde nvidia-powerd algılanmadı. Uygulama sırasında çalışıyorsa yardımcı, CPU'ları çevrimdışı bırakmadan önce servisi durdurur; servis duraklatıldığı sürece Dynamic Boost kullanılamaz.</translation>
+        </message>
+        <message>
             <source>Finish the current CPU trial before applying a scene.</source>
             <translation>Sahne uygulamadan önce geçerli CPU denemesini tamamlayın.</translation>
         </message>

@@ -1,10 +1,10 @@
-# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04, CAL-K10
+# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04, CAL-K10, SC-PREVIEW
 
-22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · önceki kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` · CAL-K10: bu belgeyi kodla birlikte değiştiren commit
+22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · önceki kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` · CAL-K10: `332ca127` · SC-PREVIEW: bu belgeyi kodla birlikte değiştiren commit
 
 ## 1. Devralacak ChatGPT modeline
 
-Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. CAL-K10 kodu eklendi; sonraki geliştirme SC-PREVIEW'dur.
+Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. CAL-K10 ve SC-PREVIEW kodu eklendi; sonraki adım PERF-02 ölçümüdür.
 
 Kullanıcının CLAUDE.md ilkeleri: varsayımları açıkla, önce sorunu doğrula, minimum kodla çöz, yalnız ilgili çağrı zincirine dokun, başarıyı testle doğrula. İlgisiz ölü kod varsa bildir; silme. Test işini artık Claude değil ChatGPT modeli yürütür. Önceki karar dosyasındaki Claude atıfları bu tur için geçersizdir.
 
@@ -19,7 +19,8 @@ Kaynaklar:
 | CAL-K01 | P2 | 1 — yalnız FAST_SCAN bayrağı | `9195f85a98e3185b2dfe0706ce5a040e25e257f8` | Kodlandı; kabul açık |
 | CAL-K02 | P2 | 1 — yaz | `d7342111265644be27ff42095f0a5438559498fb` | Kodlandı; kabul açık |
 | CAL-K07 + CAL-S04 | P2 | Yaz; ChatGPT test devri | `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` | Kodlandı; kabul açık |
-| CAL-K10 | P2 | 1 — yaz | bu belgeyi CAL-K10 koduyla değiştiren commit | Kodlandı; kabul açık |
+| CAL-K10 | P2 | 1 — yaz | `332ca12726284cf992abe46233fa29d8d9de4533` | Kodlandı; kabul açık |
+| SC-PREVIEW | P2 | 1 — yaz | bu belgeyi SC-PREVIEW koduyla değiştiren commit | Kodlandı; kabul açık |
 
 Kodlayan modelin yaptığı doğrulamalar: uzak dosyaların blob SHA eşliği, lokal statik diff ve çağrı zinciri kontrolü, commit parent/ilerleme kontrolü. **Cargo, CTest, simülasyon veya gerçek donanım testleri çalıştırılmadı.** Önceki raporların PASS sonuçları bu SHA'ya taşınamaz. Handoff belgesi kod ucunun üzerine yalnız doküman commit'i olarak eklenecektir; test edilen gerçek HEAD'i ve kod ucunu ayrı kaydet.
 
@@ -141,4 +142,13 @@ cargo test --locked -p centurion-helpers --lib
 - Önce mock/sahte sysfs: reddedilen yazım, STOP, OOM/şüpheli örnek, drop, eksik metrik/hedef, değişen AC/pil/bağlam, değişen baseline, güç geçişi, geri yükleme hatası; hiçbirinde öneri yok. Kalibrasyon hold, journal ve fan restorasyonunu, önceki Verify kayıtlarının ve öğrenme satırlarının değişmediğini ve yarıştan Apply makbuzu çıkmadığını kontrol et. Normal tam/Sequential/managed Verify regresyonları ayrı. Canlı cihazda çalıştırmadan önce açık izin ve güvenli geri dönüş sağla; eski makbuzlar yarış tarafından iptal edilmez.
 - Gerçek donanımda sadece izin verilen idle presetleri ve olağan Verify güvenlik sınırlarıyla ölç. CAL-K10 kabulü için gerçek rollback, güç/termal istikrar, süre/örnek karşılaştırması ve karar kalitesi gerekli; henüz NOT RUN.
 
-Kalan ilk madde: SC-PREVIEW; ardından PERF-02 ölçümü. Bu devir yeni kod veya push izni değildir.
+## 10. SC-PREVIEW — NVIDIA PowerD önizlemesi (NOT RUN)
+
+Kod commit'ini `git log -1 --format=%H --grep='Explain NVIDIA powerd in scene previews'` ile doğrula. Qt6 GUI build ve CTest `scenepolicy` (ör. `ctest --test-dir <gui-build> -R '^scenepolicy
+ --output-on-failure`) ve mevcut scene testlerini çalıştır.
+
+- Sentetik proc fixture: tam `nvidia-powerd` eşleşmesi, olmayan süreç, benzer önek, farklı NVIDIA süreci, PID olmayan dizin, kaybolan süreç. SMT off/on, park CCD indeksleri ve legacy roller, none, boş/geçersiz tip/değer, IRQ/CPU affinity gibi ilgisiz alanlar.
+- GUI: düz sahne, parent/layer ve yerel override, Reset/Unchanged, eksik preset, fresh onaylı kopyada canonical/filtrelenmiş değerler ve onay bekleyen yerel istek; Execution plan içindeki Optimizations notu ile Current dependencies satırı aynı koşullu bilgiyi göstermeli. PowerD görünürken, görünmezken/hidepid ve henüz park edilmiş CPU senaryosunda cihazın kesin offline olacağını veya daemon'ın kesin kapalı olduğunu iddia etmemeli. EN/TR metinleri, 1000×620 pencere ve dar boyutlarda okunurluk.
+- Salt okunurluk kabulü: preview öncesi/sonrası CPU online seti, SMT, PowerD PID, root preset ve tuning state hash'leri değişmemeli; servis/privileged helper/Apply/preset_save çağrısı olmamalı. Önce mock/izole ortam, canlı test ancak kullanıcı izniyle; bu madde mevcut PowerD stop/resume uygulamasını değiştirmez.
+
+Kalan ilk adım: PERF-02 ölçümü (HealthTab açılış payı, lazy-load fizibilitesi). Bu devir yeni kod veya push izni değildir.
