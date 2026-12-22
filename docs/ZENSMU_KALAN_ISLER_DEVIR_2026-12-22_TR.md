@@ -11,7 +11,8 @@
 | Ryzen Curve rozetinin ipucu yükün tam adını yazıyor; yinelenen "Recently used" çevirisi silindi | `d6329ec` |
 | `fftram` / `mem` yanlış sonuç verir ve makine denetimi hatası ya da kilitlenme olmazsa rozet sarı "⚠ RAM veya çekirdek" | `e60b4c9` |
 | tMRD / tMOD sırası `irusanov/ZenStates-Core` kaynağıyla doğrulandı (aşağıya bakın); değer değişmedi, kod yorumu güncellendi | `64ce709` |
-| tWrWrSd artık 6 bit okunuyor (`0x224`, 13:8; önceden 4 bit). 15'in üstündeki değer kırpılmıyor, `safe_floor()` da düşmüyor. Testi: `twrwrsd_above_15_is_not_cut` | bu satırla aynı commit |
+| tWrWrSd artık 6 bit okunuyor (`0x224`, 13:8; önceden 4 bit). 15'in üstündeki değer kırpılmıyor, `safe_floor()` da düşmüyor. Testi: `twrwrsd_above_15_is_not_cut` | `07ce443` |
+| BIOS zamanlama düzenleyicisi: izin verilen aralığın dışındaki kayıtlı değer olduğu gibi gösteriliyor ve kullanıcı değiştirmedikçe yazılmıyor (önceden sınıra çekilip başka bir değişiklikle birlikte yazılıyordu; Auto kayıtlar dahil). Yazılabilen aralık değişmedi. Testi: `memorydialog` | bu satırla aynı commit |
 
 **tMRD / tMOD:** ZenStates-Core `Dictionaries/DDR5Dictionary.cs`, `0x50234`: MRD 5:0, MOD 13:8, MRDPDA 21:16, MODPDA 29:24.
 `memory_spd.rs` içindeki sırayla aynı. Kaynak, kullanıcının verdiği `ZenStates-Core-master.zip` dosyasıdır (sürümü zip'te yazmıyor).
@@ -42,17 +43,16 @@ bir kaydın `verdict` alanını `fail`, `load` alanını `mem`, `faults` alanın
 
 ## 3. Açık kod kararları: ZenStates-Core ile farklar
 
-Hepsi `crates/centurion-helpers/src/memory_spd.rs` içinde. Eldeki 9955HX3D okumasında sonuç değiştirmezler (B–C), tWrWrSd 12 olduğu için A da görülmez ya da o
-okumada ilgili kayıt yoktur (D–F). Fark tek kaynağa dayanır; hangisinin doğru olduğu donanımda görülmedi.
+Hepsi `crates/centurion-helpers/src/memory_spd.rs` içinde. Eldeki 9955HX3D okumasında sonuç değiştirmezler (A–B) ya da o
+okumada ilgili kayıt yoktur (C–E). Fark tek kaynağa dayanır; hangisinin doğru olduğu donanımda görülmedi.
 
 | # | Alan | Centurion | ZenStates-Core | Etki |
 |---|---|---|---|---|
-| A | BIOS düzenleyicisinde tWrWrSd üst sınırı (`AOD_FIELDS`) | 15 | Yazmaç 6 bit (en çok 63) | Kayıtlı değer 15'in üstündeyse `memorydialog.cpp` kutusu onu 15'e indirir ve başka bir alan değiştirilip uygulanınca 15 de yazılmak istenir. Çalışan değer 15'in üstündeyse artık ek onay sorulur. Sınırı yükseltmek EFI'ye yazılabilen aralığı genişletir; kullanıcı kararı |
-| B | tPHYWRD (`0x258`) | 31:24 | 26:24 (29:28 = PARINL) | PARINL sıfır değilse yanlış gösterilir; yalnız gösterim |
-| C | tSTAG (`0x250`) | 23:16 | 26:16 | 256 ve üstü kırpılır; yalnız gösterim |
-| D | tRFC1 / tRFC2 | Yalnız `0x260` (CS0) | İlk etkin CS'nin yazmacı (`0x260 + 4 × CS`) | CS0 boşsa yanlış değer. `controller_modes` içindeki "as tRFC1/tRFC2 above" yorumu da bu yüzden doğru değil |
-| E | Power-down türü (`0x12C`, bit 29) | 0 active, 1 precharge | "0 = Full, 1 = Partial ?" (kaynak da emin değil) | Etiket yanlış olabilir; açık/kapalı bilgisi (bit 28) iki tarafta aynı |
-| F | Yenileme modu (`0x12C`) | Yalnız 18:16; 2 değeri "2x" sayılır | 18:16 ile bit 1 ve 19: Normal, FGR, Mixed, Per-Bank Only; 2 ayrılmış | Banka başına yenileme gösterilmiyor |
+| A | tPHYWRD (`0x258`) | 31:24 | 26:24 (29:28 = PARINL) | PARINL sıfır değilse yanlış gösterilir; yalnız gösterim |
+| B | tSTAG (`0x250`) | 23:16 | 26:16 | 256 ve üstü kırpılır; yalnız gösterim |
+| C | tRFC1 / tRFC2 | Yalnız `0x260` (CS0) | İlk etkin CS'nin yazmacı (`0x260 + 4 × CS`) | CS0 boşsa yanlış değer. `controller_modes` içindeki "as tRFC1/tRFC2 above" yorumu da bu yüzden doğru değil |
+| D | Power-down türü (`0x12C`, bit 29) | 0 active, 1 precharge | "0 = Full, 1 = Partial ?" (kaynak da emin değil) | Etiket yanlış olabilir; açık/kapalı bilgisi (bit 28) iki tarafta aynı |
+| E | Yenileme modu (`0x12C`) | Yalnız 18:16; 2 değeri "2x" sayılır | 18:16 ile bit 1 ve 19: Normal, FGR, Mixed, Per-Bank Only; 2 ayrılmış | Banka başına yenileme gösterilmiyor |
 
 ZenStates-Core ayrıca `0x200–0x2DF` yazmaçlarını etkin bellek P-state'ine göre (`0xD6C`, bit 2:0) okur; Centurion hep P-state 0'ı
 okur. Kaynak bunu APU'lar için gerekli görüyor; `read_umc()` family 0x19 ve üstü APU'larda da çalışır.

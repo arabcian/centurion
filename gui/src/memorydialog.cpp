@@ -346,8 +346,10 @@ void MemoryDialog::openEditor() {
         for (const auto &x : r.json.value("fields").toArray()) {
             const QJsonObject f = x.toObject();
             auto *sp = new QSpinBox;
-            sp->setRange(f.value("min").toInt(), f.value("max").toInt());
-            sp->setValue(f.value("value").toInt());
+            // A stored value outside the editable range stays visible: clamped, it would look like an edit and be written.
+            const int stored = f.value("value").toInt();
+            sp->setRange(qMin(f.value("min").toInt(), stored), qMax(f.value("max").toInt(), stored));
+            sp->setValue(stored);
             if (f.value("name").toString() == "tCL") sp->setSingleStep(2);
             QStringList tip;
             if (!f.value("manual").toBool()) tip << "Currently Auto in BIOS; setting it makes it Manual.";
@@ -359,7 +361,7 @@ void MemoryDialog::openEditor() {
             if (!tip.isEmpty()) sp->setToolTip(tip.join("\n"));
             fl->addRow(f.value("name").toString() + (f.value("manual").toBool() ? "" : "  (auto)"), sp);
             spins << qMakePair(f.value("name").toString(), sp);
-            orig[f.value("name").toString()] = f.value("value").toInt();
+            orig[f.value("name").toString()] = stored;
         }
         area->setWidget(form);
         v->addWidget(area, 1);
