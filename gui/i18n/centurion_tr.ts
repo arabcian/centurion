@@ -38560,8 +38560,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Sol ve sağ kanal iki kanat açar.</translation>
     </message>
     <message>
-        <source>Kick and snare waves meet in the middle.</source>
-        <translation>Davul ve trampet dalgaları ortada buluşur.</translation>
+        <source>Kick and snare waves cross the keys with echoes and spark where they meet.</source>
+        <translation>Davul ve trampet dalgaları yankılarıyla tuşlardan geçer, karşılaştıkları yerde kıvılcım çıkar.</translation>
     </message>
     <message>
         <source>A record turns with the beat; its needle circles the keyboard once a measure.</source>

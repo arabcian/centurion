@@ -239,6 +239,44 @@ static void vinylTests(const LampLayout &board) {
     check(std::abs(turns / (6.0 - 1.0 / 30) * 2 - 1) < 0.05, "the needle takes two seconds for a turn at 120 BPM");
 }
 
+// E-06: a kick alone travels with three echoes behind it; a kick and a snare throw white sparks where they meet.
+static void echoTests() {
+    LampLayout row;
+    for (int i = 0; i <= 200; ++i) row.lamps.append({i / 200.0, 0.5});
+    const auto play = [&](bool snare, int frames) {
+        AudioLevels levels;
+        levels.fresh = 1600;
+        levels.seconds = 1.0 / 30;
+        QByteArray frame;
+        for (int i = 1; i <= frames; ++i) {
+            frame = audioFrame(row, history(i * 1600, [&](int at) {
+                if (at < 0) return 0.0;
+                const double t = at / double(AudioRate);
+                return 0.6 * std::exp(-t * 18) * std::sin(2 * std::numbers::pi * 50 * t)
+                    + (snare ? 0.4 * std::exp(-t * 22) * (sine(1500, at) + sine(2300, at)) / 2 : 0);
+            }), nullptr, &levels, LiveMode::CrossEcho);
+        }
+        return frame;
+    };
+    const auto kick = play(false, 14);  // the front is at about 0.95 by now
+    QVector<int> red;
+    for (int i = 0; i <= 200; ++i) red << qRed(lampColor(kick, i));
+    QVector<double> peaks;
+    for (int i = 5; i < 196; ++i)
+        if (red[i] > 60 && red[i] == *std::max_element(red.begin() + i - 5, red.begin() + i + 6) && red[i] > red[i - 5] + 8
+            && (peaks.isEmpty() || i / 200.0 - peaks.last() > 0.05)) peaks << i / 200.0;
+    check(peaks.size() >= 4, "a kick shows with three separate echoes");
+    for (qsizetype i = peaks.size() - 3; i < peaks.size(); ++i)
+        check(std::abs(peaks[i] - peaks[i - 1] - 0.16) < 0.04, "the echoes follow each other evenly");
+    const auto meeting = play(true, 8);
+    int white = 0;
+    double at = 0;
+    for (int i = 0; i <= 200; ++i)
+        if (const QColor c(lampColor(meeting, i)); std::min({c.red(), c.green(), c.blue()}) > white)
+            white = std::min({c.red(), c.green(), c.blue()}), at = i / 200.0;
+    check(white > 150 && std::abs(at - 0.5) < 0.12, "a kick and a snare flash white where they meet");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -604,6 +642,7 @@ int main() {
     beatGridTests(lamps);
     pendulumTests(board, lamps);
     vinylTests(board);
+    echoTests();
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);

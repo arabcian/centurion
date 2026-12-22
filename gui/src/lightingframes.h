@@ -95,7 +95,7 @@ struct AudioLevels {
     bool hit = false;
     /// The beat grid: its latest point (the next one is a period later), how sure it is (0..1), and whether a beat
     /// falls into this frame. A beat is a kick, or where one is missing the moment it was expected.
-    double grid = 0, lastBeat = -1000, confidence = 0, beatPower = 0;
+    double grid = 0, lastBeat = -1000, confidence = 0, beatPower = 0, snarePower = 0;
     int missed = 0;
     bool beat = false, counted = false;
     /// The latest kicks and snares, oldest first: the beat length is measured from the distances between them.

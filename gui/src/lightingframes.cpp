@@ -338,6 +338,7 @@ static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels
                 state.onsetSeen[i] = true;
                 state.lastOnset[i] = now;
                 state.onsets[i] = levels[i];
+                if (i == 2) state.snarePower = levels[i];
             }
         }
         state.baseline[i] = std::lerp(state.baseline[i], levels[i], approach(0.18, ticks));
@@ -374,11 +375,25 @@ static QRgb rhythmColor(LiveMode mode, const QPointF &point, LampRole role, cons
     constexpr double turn = 2 * std::numbers::pi;
     switch (mode) {
     case LiveMode::CrossEcho: {
-        const double snareAge = state.clock - state.lastOnset[2];
-        const double bass = 2 * state.onsets[0] * beam(x - beatAge / 9, 0.16);
-        const double snare = 2 * state.onsets[2] * beam(x - 1 + snareAge / 9, 0.16);
-        return add(add(hsv(0.02 + 0.13 * x + state.onsets[1] * 0.09, 0.94, std::min(1.0, bass)), hsv(0.54 + 0.22 * (1 - x), 0.95, std::min(1.0, snare))),
-                   hsv(0, 0, std::min({1.0, bass, snare})));
+        // Kicks run from left to right and snares from right to left, each with three fading echoes behind it. Where they
+        // meet, white sparks fly to both sides. A wave that has crossed the keys comes back along the rear strip.
+        constexpr double crossing = 9, echoGap = 0.16;
+        const double kick = beatAge / crossing, snare = (state.clock - state.lastOnset[2]) / crossing;
+        const double snarePower = state.onsetSeen[2] ? std::min(1.0, 1.3 * state.snarePower) : 0;
+        const double kickPower = std::min(1.0, 1.3 * state.beatPower);
+        const auto wave = [&](double front, double at, double power) {
+            double light = 0;
+            for (int echo = 0; echo < (zoned ? 1 : 4); ++echo)
+                light = std::max(light, std::pow(0.55, echo) * beam(at - front + echo * echoGap, zoned ? 0.18 : 0.055));
+            if (role == LampRole::Rear) light = std::max(light, 0.8 * beam(2 - front - at, 0.12));
+            return power * light * std::clamp(2.2 - front, 0.0, 1.0);
+        };
+        const double bass = wave(kick, x, kickPower), drum = wave(snare, 1 - x, snarePower);
+        // The fronts met this many crossings ago, half way between where they are now.
+        const double since = (kick + snare - 1) / 2, meeting = (kick + 1 - snare) / 2;
+        const double spark = since >= 0 && since < 0.55 && meeting > 0 && meeting < 1
+            ? std::min(kickPower, snarePower) * (1 - since / 0.55) * beam(std::abs(x - meeting) - 0.5 * since, zoned ? 0.15 : 0.05) : 0;
+        return add(add(hsv(0.02 + 0.10 * x + state.onsets[1] * 0.09, 0.94, bass), hsv(0.54 + 0.22 * (1 - x), 0.95, drum)), hsv(0, 0, spark));
     }
     case LiveMode::VinylGroove: {
         // A dark record with three grooves and a sheen that turns with it; the needle's light goes round once a
@@ -579,7 +594,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                 const double wave = 0.5 + 0.38 * std::sin(6.28 * (point.x() + state.hue) + 2 * air);
                 const double distance = zoned ? point.x() - mids : point.y() - wave;
                 const double ribbon = std::exp(-18 * distance * distance) * std::min(1.0, 0.7 * mids + 0.45 * air);
-                color = over(color, hsv(0.65 + 0.26 * point.x() - 0.35 * air, 0.92, ribbon));
+                color = over(color, hsv(0.65 + 0.26 * point.x() - 0.35 * air, 0.92, 0.6 * ribbon), 0.6);
             }
             // A soft phrase can continue after the last detected beat. Spread its
             // actual spectral energy across neighboring keys while the accents rest.
@@ -587,8 +602,8 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             const int band = int(bandPosition);
             const double local = std::lerp(brightness[band], brightness[std::min(3, band + 1)], bandPosition - band);
             // Effects with a figure of their own keep it low, and lower still right after a beat.
-            const bool figure = mode == LiveMode::Pendulum || mode == LiveMode::VinylGroove;
-            const double share = figure ? 0.25 * (1 - 0.8 * std::exp(-(state.clock - state.lastBeat) / 8)) : 0.6;
+            const bool figure = mode == LiveMode::Pendulum || mode == LiveMode::VinylGroove || mode == LiveMode::CrossEcho;
+            const double share = figure ? 0.32 * (1 - 0.8 * std::exp(-(state.clock - state.lastBeat) / 8)) : 0.6;
             const double bed = share * local * std::exp(-1.5 * local);
             hue = state.hue + 0.65 * point.x();
             color = over(color, hsv(hue, 0.86, bed));
