@@ -3218,6 +3218,18 @@ Kernel uptime: %2
     <context>
         <name>HomeTab</name>
         <message>
+            <source>Accent</source>
+            <translation>Vurgu</translation>
+        </message>
+        <message>
+            <source>Accent color, used with every theme. It is adjusted where it would be hard to read.</source>
+            <translation>Vurgu rengi; her temada kullanılır. Zor okunacağı temalarda tonu ayarlanır.</translation>
+        </message>
+        <message>
+            <source>Could not save the accent color.</source>
+            <translation>Vurgu rengi kaydedilemedi.</translation>
+        </message>
+        <message>
             <source>Logo light (firmware)</source>
             <translation>Logo ışığı (firmware)</translation>
         </message>
@@ -8788,7 +8800,7 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Kullanılabilir açılış geçmişi yok. Kayıtlı oturumları inceleyin.</translation>
         </message>
         <message>
-            <source>Health &amp; conflicts…</source>
+            <source>Health &amp;&amp; conflicts…</source>
             <translation>Sağlık ve çakışmalar…</translation>
         </message>
         <message>
@@ -34307,6 +34319,46 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
 </context>
     <context>
         <name>theme</name>
+        <message>
+            <source>Theme's own accent</source>
+            <translation>Temanın kendi vurgu rengi</translation>
+        </message>
+        <message>
+            <source>Ice</source>
+            <translation>Buz mavisi</translation>
+        </message>
+        <message>
+            <source>Teal</source>
+            <translation>Turkuaz</translation>
+        </message>
+        <message>
+            <source>Green</source>
+            <translation>Yeşil</translation>
+        </message>
+        <message>
+            <source>Gold</source>
+            <translation>Altın</translation>
+        </message>
+        <message>
+            <source>Orange</source>
+            <translation>Turuncu</translation>
+        </message>
+        <message>
+            <source>Red</source>
+            <translation>Kırmızı</translation>
+        </message>
+        <message>
+            <source>Pink</source>
+            <translation>Pembe</translation>
+        </message>
+        <message>
+            <source>Violet</source>
+            <translation>Mor</translation>
+        </message>
+        <message>
+            <source>Choose an accent color…</source>
+            <translation>Vurgu rengi seç…</translation>
+        </message>
         <message>
             <source>Follow KDE Plasma</source>
             <translation>KDE Plasma’yı izle</translation>

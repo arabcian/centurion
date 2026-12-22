@@ -428,7 +428,7 @@ protected:
                                + effects_->widget()->minimumSizeHint().width()
                                + splitter_->handleWidth() + theme::GAP_M;
         if (width() < minimumWidth && currentWidget() == splitter_) {
-            wideSizes_ = splitter_->sizes();
+            wideState_ = splitter_->saveState();
             tabs_->addTab(keyboard_, keyboard_->title());
             tabs_->addTab(effects_, effectsTitle_);
             tabs_->setCurrentIndex(compactTab_);
@@ -445,7 +445,7 @@ protected:
             effects_->show();
             splitter_->setStretchFactor(0, 7);
             splitter_->setStretchFactor(1, 3);
-            splitter_->setSizes(wideSizes_);
+            splitter_->restoreState(wideState_);
             setCurrentWidget(splitter_);
         }
     }
@@ -456,7 +456,7 @@ private:
     QScrollArea *effects_;
     QString effectsTitle_;
     QTabWidget *tabs_;
-    QList<int> wideSizes_;
+    QByteArray wideState_;  // not sizes(): those are still zero when the first layout is a narrow one
     int compactTab_ = 0;
 };
 } // namespace

@@ -433,7 +433,16 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     const bool experimental = theme::experimentalEnabled();
     auto *profBox = box(tr("Profile"), "box_purple");
     // Keep profile management available on every tab, including the monitoring views.
-    outer->insertWidget(0,profBox);
+    if (!experimental) {
+        outer->insertWidget(0,profBox);
+    } else {
+        // The same page inset as the cards in the tabs below it and on every other page.
+        auto *profileRow = new QHBoxLayout;
+        profileRow->setContentsMargins(8, 6, 8, 0);
+        profileRow->addWidget(profBox);
+        outer->insertLayout(0, profileRow);
+        tabs->setObjectName(QStringLiteral("ryzenPages"));
+    }
     auto *pl = new QHBoxLayout(profBox);
     profileCombo_ = new QComboBox;
     profileCombo_->setToolTip(tr("✓ Saved profile"));

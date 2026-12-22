@@ -167,6 +167,13 @@ const Palette PALETTES[] = {
         "#243b44", "#324b55", "#40565d", "#235562", "#386773", "#255541", "#694719", "#883442", "#8e4954", "#285574", "#574b77"}},
     {"lavender-snow", "Lavender Snow · Light", {"#e6e5ef", "#deddea", "#d7d6e5", "#d0cfdf", "#c9c9db", "#efedf5", "#aaa8be", "#d0cfdf",
         "#30314b", "#40415b", "#4b4d62", "#554780", "#655b89", "#275344", "#69451c", "#88304b", "#904358", "#2a5171", "#654278"}},
+    // Centurion's own: gilded bronze, carbon with an ice accent, and a cool porcelain light theme.
+    {"praetorian", "Praetorian", {"#14120f", "#1d1a16", "#25211c", "#2d2822", "#37312a", "#0d0b09", "#5a4f3f", "#332d25",
+        "#ebe6dc", "#c9c1b3", "#b0a798", "#e0b968", "#9c7f45", "#9fca92", "#f0b86c", "#f2938a", "#8c4640", "#8fbbd6", "#c6acdc"}},
+    {"carbon", "Carbon", {"#121315", "#1a1b1e", "#212327", "#292b30", "#32353a", "#0c0d0e", "#4a4e56", "#2a2d32",
+        "#e6e8eb", "#bfc3c9", "#a3a8b0", "#6cc7f2", "#3f8bb0", "#8fce98", "#e8c272", "#f2938f", "#8c4644", "#92b4f5", "#c0a8ea"}},
+    {"porcelain", "Porcelain · Light", {"#eff1f4", "#e7eaee", "#dfe3e8", "#d6dbe2", "#cdd3db", "#fafbfc", "#a9b1bd", "#d0d6de",
+        "#1f2733", "#374151", "#465060", "#1d4f91", "#2c65ad", "#1d5a35", "#674405", "#932120", "#a03a38", "#174f72", "#5a3589"}},
     {"oled-black", "OLED Black", {"#000000", "#101010", "#181818", "#222222", "#303030", "#000000", "#414141", "#282828",
         "#dedede", "#bcbcbc", "#a0a0a0", "#9bc8b4", "#5b8873", "#a4ce9a", "#e5c78b", "#e8a19e", "#8a4846", "#99c7da", "#c5acd9"}},
 };
@@ -183,6 +190,7 @@ bool g_refreshing = false;
 bool g_restart = false;
 bool g_experimental = true;
 bool g_navColor = false;
+QString g_accent;  // "#rrggbb" laid over the palette's own accent; empty: none
 bool g_compact = false;
 Typography g_typography;
 QString g_numericFamily;
@@ -205,7 +213,7 @@ QList<QPair<QString, QString>> themes() {
     QList<QPair<QString, QString>> out;
     if (plasmaSession())
         out.append({PLASMA_ID, QCoreApplication::translate("theme", "Follow KDE Plasma")});
-    for (const Palette &p : PALETTES) out.append({QString::fromLatin1(p.id), QString::fromLatin1(p.name)});
+    for (const Palette &p : PALETTES) out.append({QString::fromLatin1(p.id), QString::fromUtf8(p.name)});
     if (validCustomPalette(settings().value(QStringLiteral("customTheme/colors")).toStringList()))
         out.append({QStringLiteral("custom"), QCoreApplication::translate("theme", "Custom palette")});
     return out;
@@ -342,6 +350,23 @@ bool saveTypography(const Typography &v) {
     s.sync(); return s.status() == QSettings::NoError;
 }
 
+QString accentPreference() { return g_accent; }
+
+static QString mix(const QColor &x, const QColor &y, double t);
+/// `colors` with the preferred accent in place of its own. The accent is darkened or lightened until it is
+/// readable on this palette's surfaces; one that cannot be leaves the palette as it is.
+static QStringList withAccent(const QStringList &colors) {
+    if (g_accent.isEmpty()) return colors;
+    QStringList out = colors;
+    out[11] = g_accent;
+    out[12] = mix(QColor(g_accent), QColor(colors.at(2)), 0.35);
+    const auto readable = repairPaletteContrast(out);
+    if (!readable) return colors;
+    out[11] = readable->at(11);
+    out[12] = readable->at(12);
+    return out;
+}
+
 static bool knownPalette(const QString &id) { return !lookupPalette(id).isEmpty(); }
 
 static bool setTokens(const QString &id, const QStringList &colors) {
@@ -349,16 +374,17 @@ static bool setTokens(const QString &id, const QStringList &colors) {
     if (!validCustomPalette(colors)) return false;
     const char **tok[] = {&BG0, &BG1, &BG2, &BG3, &BG4, &WELL, &BORDER, &BORDER_SOFT, &FG, &FG_DIM, &MUTED,
                           &ACCENT, &ACCENT_SOFT, &OK, &WARN, &DANGER, &DANGER_SOFT, &INFO, &PURPLE};
+    const QStringList shown = withAccent(colors);
     for (int i = 0; i < 19; ++i) {
         // Every code unit is known ASCII and the string has exactly seven units.
         // Avoid the fixed-width memcpy from a QByteArray empty-storage pointer under LTO.
-        const QString &value = colors.at(i);
+        const QString &value = shown.at(i);
         for (int j = 0; j < 7; ++j) activeStorage[i][j] = value.at(j).toLatin1();
         activeStorage[i][7] = '\0';
         *tok[i] = activeStorage[i].data();
     }
     g_current = id;
-    g_activeColors = colors;
+    g_activeColors = colors;  // without the accent: compared with the palette's source
     g_sheetCurrent = false;
     return true;
 }
@@ -368,6 +394,8 @@ void load() {
     g_compact = settings().value(QStringLiteral("ui/compact_density"), false).toBool();
     g_navColor = settings().value(QStringLiteral("ui/nav_icon_colors"), false).toBool();
     g_experimental = readExperimentalChoice();
+    const QString accent = settings().value(QStringLiteral("ui/accent")).toString();
+    g_accent = validPaletteColor(accent) ? accent : QString();
     const QString want = settings().value(QStringLiteral("theme")).toString();
     const auto colors = lookupPalette(want);
     if (!setTokens(want, colors))
@@ -827,6 +855,8 @@ QMenuBar { background: @BG0; } QMenuBar::item:selected { background: @BG3; }
     if (studio) s += QStringLiteral(R"QSS(
 /* Experimental / Studio: the accent marks the current page, primary actions and focus. */
 QScrollArea { border: 0; }
+/* A card that is a scroll area's own content keeps its face (the shared rule above clears plain hosts). */
+QScrollArea > QWidget > QGroupBox { background: @PANEL_FACE; }
 QSplitter::handle { background: @BORDER_SOFT; }
 QSplitter::handle:horizontal { width: 1px; }
 QSplitter::handle:vertical { height: 1px; }
@@ -838,6 +868,7 @@ QToolButton#expDisclosure { background: transparent; color: @FG_DIM; text-align:
     border: 0; border-top: 1px solid @BORDER_SOFT; border-radius: 0;
     font-weight: 700; font-size: 8pt; padding: 6px 4px; }
 QToolButton#expDisclosure:hover { color: @FG; background: @HILITE; }
+QTabWidget#ryzenPages::tab-bar { left: 8px; }
 QTabWidget#intelWorkflows::pane { border-top: 1px solid @BORDER_SOFT; }
 QTabWidget#intelWorkflows QTabBar::tab { padding: 4px 12px; }
 
@@ -852,35 +883,36 @@ QLabel#expBrandIcon { background: transparent; }
 QFrame#expRailDivider { background: @BORDER_SOFT; border: 0; }
 QLabel#expNavHeading { color: @MUTED; background: transparent;
     padding: @GAP_Mpx 6px @GAP_XSpx @GAP_Mpx; font-size: 8pt; font-weight: 600; letter-spacing: 1px; }
-/* Navigation keys: the current page is a softly tinted key with an accent marker. */
+/* Navigation keys: the current page is a softly tinted key; experimentalui::NavButton paints its accent marker. */
 QPushButton#expNavButton { text-align: left; color: @FG_DIM; background: transparent;
-    border: 1px solid transparent; border-left: 2px solid transparent; border-radius: 10px;
-    font-weight: 500; padding: 3px @GAP_Spx; }
+    border: 1px solid transparent; border-radius: 8px; font-weight: 500; padding: 3px @GAP_Spx; min-height: 22px; }
 QPushButton#expNavButton:hover { background: @HILITE; color: @FG; }
 QPushButton#expNavButton:pressed { background: @HILITE2; }
-QPushButton#expNavButton:checked { color: @FG; background: @NAV_FACE; border-left-color: @ACCENT; font-weight: 600; }
+QPushButton#expNavButton:checked { color: @FG; background: @NAV_FACE; font-weight: 600; }
 QPushButton#expNavButton:disabled { color: @MUTED; }
 QPushButton#expNavButton[collapsed="true"] { text-align: center; padding: 3px 1px; }
-/* The boxes at the foot of the rail (the lock button is styled with them): one height, one look. */
+/* The foot of the rail: the lock is the one raised key, the helpers under it are quiet rows. Kept
+   low enough for eight pages and the foot to fit a 568 px high window (1.5 scale) without scrolling. */
 QPushButton#expRailAction, QPushButton#expRailToggle { text-align: left; color: @FG_DIM;
-    border-radius: 9px; padding: 0 @GAP_Spx; min-height: 0; }
-QPushButton#expRailAction:hover, QPushButton#expRailToggle:hover { color: @FG; }
+    background: transparent; border: 1px solid transparent; border-radius: 8px;
+    padding: 0 @GAP_Spx; min-height: 24px; }
+QPushButton#expRailAction:hover, QPushButton#expRailToggle:hover { color: @FG; background: @HILITE; }
+QPushButton#expRailAction:pressed, QPushButton#expRailToggle:pressed { background: @HILITE2; }
 QPushButton#expRailAction:disabled, QPushButton#expRailToggle:disabled { color: @MUTED; }
-QPushButton#expRailAction[collapsed="true"], QPushButton#expRailToggle[collapsed="true"] { text-align: center; padding: 0; }
-QToolButton#lockButton:hover { background: @BG3; border-color: @EDGE; }
+QPushButton#expRailAction[collapsed="true"], QPushButton#expRailToggle[collapsed="true"] { text-align: center; padding: 0; min-height: 34px; }
+QToolButton#lockButton { background: @BTN_BG; border: 1px solid @BORDER; border-radius: 8px; }
+QToolButton#lockButton:hover { background: @BTN_HI; border-color: @EDGE; }
 /* Keyboard focus: a soft accent ring on the rail and top-bar keys. */
 QPushButton#expNavButton:focus, QPushButton#expRailToggle:focus, QPushButton#expRailAction:focus,
 QToolButton#lockButton:focus, QPushButton#expChip:focus { border-color: @ACCENT_SOFT; }
-QPushButton#expNavButton:checked:focus { border-left-color: @ACCENT; }
-/* Top bar: flat, one hairline below; path, title and hint read as one block. */
+/* Top bar: flat; the hairline below lights up in the accent under the page title. */
 QFrame#expTopbar { background: @BG0; border: 0; }
-QFrame#expSignal { background: @BORDER_SOFT; border: 0; }
+QFrame#expSignal { background: @TOP_LINE; border: 0; }
 QLabel#expTopPath { color: @MUTED; font-size: 8pt; font-weight: 600; letter-spacing: 1.2px; }
-QLabel#expTopTitle { color: @FG; font-size: 13pt; font-weight: 700; }
+QLabel#expTopTitle { color: @FG; font-size: 14pt; font-weight: 700; }
 QLabel#expTopHint { color: @MUTED; font-size: 8pt; padding-bottom: 2px; }
 /* Search field look-alike: opens the navigator (Ctrl+K). Same height as the chips beside it. */
-QPushButton#expSearch { background: @WELL_FACE; border: 1px solid @BORDER;
-    border-top-color: @RAIL_SHADE; border-radius: 9px;
+QPushButton#expSearch { background: @WELL; border: 1px solid @BORDER; border-radius: 11px;
     padding: 0; min-height: @CTRL_FLATpx; }
 QPushButton#expSearch:hover { border-color: @EDGE; }
 QPushButton#expSearch:pressed, QPushButton#expSearch:focus { border-color: @ACCENT_SOFT; }
@@ -888,9 +920,9 @@ QLabel#expSearchText { color: @MUTED; font-size: 8pt; }
 QLabel#expKeycap { color: @MUTED; background: transparent; border: 1px solid @BORDER;
     border-radius: 4px; padding: 0 4px; font-size: 8pt; font-weight: 600; }
 /* Status chips (power profile, active scene): quiet outlines; the profile keeps its coloured dot. */
-QPushButton#expChip { background: transparent; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 11px;
+QPushButton#expChip { background: transparent; color: @FG_DIM; border: 1px solid @BORDER; border-radius: 11px;
     padding: 0 @GAP_Spx 0 6px; min-height: @CTRL_FLATpx; font-size: 8pt; font-weight: 500; }
-QPushButton#expChip:hover { color: @FG; background: @HILITE; border-color: @BORDER; }
+QPushButton#expChip:hover { color: @FG; background: @HILITE; border-color: @EDGE; }
 QPushButton#expChip:pressed { background: @HILITE2; }
 /* Command palette (Ctrl+K). */
 QDialog#expPalette { background: @BG1; border: 1px solid @BORDER; }
@@ -899,17 +931,22 @@ QLineEdit#experimentalQuickSearch { background: transparent; border: 0; border-r
 QLineEdit#experimentalQuickSearch:focus { background: transparent; border: 0; }
 QListWidget#experimentalQuickResults { background: transparent; border: 0; border-top: 1px solid @BORDER_SOFT;
     border-radius: 0; padding: 6px; }
-QListWidget#experimentalQuickResults::item { padding: 5px 8px; border: 0; border-left: 2px solid transparent;
-    border-radius: 6px; color: @FG_DIM; }
+QListWidget#experimentalQuickResults::item { padding: 5px 10px; border: 0; border-radius: 6px; color: @FG_DIM; }
 QListWidget#experimentalQuickResults::item:hover:!selected { background: @HILITE; }
-QListWidget#experimentalQuickResults::item:selected { background: @HILITE2; color: @FG; border-left: 2px solid @ACCENT; }
+QListWidget#experimentalQuickResults::item:selected { background: @ACCENT_TINT; color: @FG; }
 QLabel#expPaletteHint { color: @MUTED; background: @SIDEBAR; border-top: 1px solid @BORDER_SOFT;
     padding: 6px @GAP_Lpx; font-size: 8pt; }
 QTabWidget#expPageStack::pane { border: 0; background: @BG0; }
 QTabWidget#expPageStack > QTabBar { max-height: 0px; }
 
+/* Tabs: quiet pills; the current one is tinted. One hairline all round, no heavy lower edge. */
+QTabBar::tab { background: transparent; color: @FG_DIM; border: 1px solid transparent; border-radius: 8px;
+    padding: 5px 12px; margin: 3px 2px 5px 0; }
+QTabBar::tab:hover:!selected { background: @HILITE; border-color: transparent; color: @FG; }
+QTabBar::tab:selected { background: @ACCENT_TINT; border-color: @ACCENT_LINE; color: @FG; }
+QTabBar::tab:disabled { background: transparent; border-color: transparent; color: @MUTED; }
 /* Cards use a thin title marker for caution and danger. */
-QGroupBox {
+QGroupBox { border: 1px solid @CARD_EDGE; border-top-color: @CARD_LIT;
     margin-top: 0; padding: @HEAD_PADpx @GAP_Spx @GAP_Spx @GAP_Spx; color: @FG; font-weight: 600; }
 QGroupBox[title=""] { padding-top: @GAP_Spx; }
 QGroupBox::title { subcontrol-origin: border; subcontrol-position: top left;
@@ -924,13 +961,21 @@ QGroupBox QGroupBox { background: transparent; border: 0; border-top: 1px solid 
     border-radius: 0; padding: @SUB_HEADpx 0 0 0; }
 QGroupBox QGroupBox::title { left: 0; top: 6px; color: @FG_DIM; border-left: 0; padding: 0; font-size: 8pt; }
 QLabel[role="title"] { color: @FG; font-size: 13pt; font-weight: 700; }
+/* Live readings are the page's headline: the number first, its caption quiet above it. */
+QFrame#telemetryReading { background: @WELL; border: 1px solid @BORDER_SOFT; border-radius: 9px; }
+QWidget#liveTiles QLabel[role="telemetryValue"] { font-size: 12pt; font-weight: 700; }
 QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
 
 /* ── Controls: one height on every row (buttons, line edits, combos, spin boxes). ── */
-QPushButton { border-radius: 9px; padding: 3px @GAP_Spx; min-height: @CTRL_MINpx; }
+QPushButton { background: @BTN_BG; border: 1px solid @BORDER; border-radius: 8px;
+    padding: 3px @GAP_Spx; min-height: @CTRL_MINpx; }
+QPushButton:hover { background: @BTN_HI; border-color: @EDGE; }
+QPushButton:pressed { background: @WELL; border-color: @BORDER; }
+QPushButton:focus { border-color: @ACCENT; }
+QPushButton:disabled { background: transparent; border-color: @BORDER_SOFT; color: @MUTED; }
 QPushButton:checked:enabled { background: @ACCENT_TINT; border-color: @ACCENT_SOFT; color: @FG; }
 QPushButton::menu-indicator { image: url(:/theme/chev-down.png); subcontrol-origin: content;
-    subcontrol-position: center right; width: 8px; height: 8px; }
+    subcontrol-position: center right; width: 14px; height: 8px; image-position: right; }
 QPushButton#btnAccent { background: @ACCENT; color: @ON_ACCENT; font-weight: 600; border: 1px solid @ACCENT; }
 QPushButton#btnAccent:hover { background: @ACCENT_HI; border-color: @ACCENT_HI; }
 QPushButton#btnAccent:pressed { background: @ACCENT_SOFT; border-color: @ACCENT_SOFT; }
@@ -940,12 +985,12 @@ QPushButton#btnDanger { color: @DANGER; border-color: @DANGER_SOFT; background: 
 QPushButton#btnDanger:hover { background: @DANGER_WASH; border-color: @DANGER; }
 QPushButton#btnDanger:pressed { background: @DANGER_TINT; }
 QPushButton#btnAccent:disabled, QPushButton#btnDanger:disabled {
-    background: @BUTTON_DISABLED; color: @MUTED; border-color: @BORDER_SOFT;
-    border-top-color: @BORDER; border-bottom-color: @PANEL_SHADOW; }
+    background: transparent; color: @MUTED; border-color: @BORDER_SOFT; }
 QPushButton#btnMini { font-size: 8pt; padding: 1px 8px; min-height: 16px; }
 QToolButton:hover { background: @HILITE; border-color: @BORDER_SOFT; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, Int64SpinBox {
-    border-radius: 9px; padding: 3px @GAP_Spx; min-height: @CTRL_MINpx; }
+    background: @WELL; border: 1px solid @BORDER; border-radius: 8px;
+    padding: 3px @GAP_Spx; min-height: @CTRL_MINpx; }
 QComboBox { padding-right: 22px; }
 QSpinBox, QDoubleSpinBox, Int64SpinBox { padding-right: 18px; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, Int64SpinBox:hover {
@@ -953,7 +998,8 @@ QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, Int64Spi
 QLineEdit:focus, QComboBox:focus, QComboBox:on, QSpinBox:focus, QDoubleSpinBox:focus, Int64SpinBox:focus {
     border-color: @ACCENT; background: @FOCUS_WELL; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, Int64SpinBox:disabled {
-    border-color: @BORDER_SOFT; }
+    background: transparent; border-color: @BORDER_SOFT; }
+QLineEdit:read-only { background: @BG1; }
 QCheckBox::indicator, QRadioButton::indicator { border: 1px solid @BORDER; }
 QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: @ACCENT; background: @WELL; }
 QCheckBox::indicator:checked { background: @ACCENT; border-color: @ACCENT; }
@@ -962,10 +1008,15 @@ QRadioButton::indicator:checked { border-color: @ACCENT;
 QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { border-color: @BORDER_SOFT; }
 QCheckBox::indicator:checked:disabled { background: @BG4; border-color: @BG4; }
 /* Sliders: a plain rail, a flat accent fill, a knob with a neutral ring. */
-QSlider::groove:horizontal { background: @WELL; border: 1px solid @BORDER; }
-QSlider::sub-page:horizontal { background: @ACCENT; }
-QSlider::handle:horizontal { background: @ACCENT; border-color: @BORDER; }
-QSlider::handle:horizontal:hover { background: @ACCENT_HI; border-color: @EDGE; }
+/* Groove height + two margins = the knob's outer size, so the knob is a circle. */
+QSlider::groove:horizontal { background: @BG4; border: 0; height: 4px; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: @ACCENT; border-radius: 2px; }
+QSlider::handle:horizontal { background: @FG; border: 3px solid @ACCENT; width: 8px; height: 8px;
+    margin: -5px 0; border-radius: 7px; }
+QSlider::handle:horizontal:hover { background: @ACCENT_HI; border-color: @ACCENT_HI; }
+QSlider::handle:horizontal:disabled { background: @BG2; border-color: @MUTED; }
+QSlider#miniSlider::groove:horizontal { height: 4px; border-radius: 2px; }
+QSlider#miniSlider::handle:horizontal { border-width: 2px; width: 6px; height: 6px; margin: -3px 0; border-radius: 5px; }
 QProgressBar { background: @WELL; border: 1px solid @BORDER; }
 QProgressBar::chunk { background: @ACCENT; }
 QPlainTextEdit, QTextEdit, QListView, QTreeView, QTableView {
@@ -975,25 +1026,26 @@ QFrame#expInlineDivider { background: @BORDER_SOFT; border: 0; max-height: 1px; 
 QHeaderView::section { background: @BG1; border: 0; border-bottom: 1px solid @BORDER;
     color: @FG_DIM; font-weight: 600; font-size: 8pt; padding: 4px @GAP_Spx; }
 QTreeView::item:hover:!selected, QTableView::item:hover:!selected { background: @HILITE; }
-QTreeView::item:selected, QListView::item:selected { border-radius: 4px; }
+QTreeView::item:selected { border-radius: 4px; }
+QListView::item:selected { border-left: 0; border-radius: 6px; }
 
 /* Home: the detail card is a card like its neighbours; its tab bar stands where a title would. */
-QFrame[homeCard="true"] { background: @PANEL_FACE; border: 1px solid @BORDER;
-    border-top-color: @LIT_EDGE; border-bottom-color: @PANEL_SHADOW; border-radius: @RADpx; }
+QFrame[homeCard="true"] { background: @PANEL_FACE; border: 1px solid @CARD_EDGE;
+    border-top-color: @CARD_LIT; border-radius: @RADpx; }
 QTabWidget[homeCard="true"]::pane { border: 0; border-top: 1px solid @BORDER_SOFT; background: transparent; }
-QTabWidget[homeCard="true"] > QTabBar::tab { padding: 4px 10px; }
+QTabWidget[homeCard="true"] > QTabBar::tab { padding: 4px 12px; }
 QTabWidget[homeCard="true"] > QStackedWidget { background: transparent; }
 QTabWidget[homeCard="true"] > QStackedWidget > QGroupBox { border: 0; background: transparent; padding: @GAP_Spx @GAP_XSpx @GAP_XSpx @GAP_XSpx; }
 
 /* Health's page list speaks the main rail's language. */
-QTreeWidget#healthNav::item { border-left: 2px solid transparent; border-radius: 10px; margin: 1px 0; }
+QTreeWidget#healthNav::item { border-radius: 8px; margin: 1px 0; }
 QTreeWidget#healthNav::item:hover:!selected { background: @HILITE; color: @FG; }
-QTreeWidget#healthNav::item:selected { color: @FG; border-left: 2px solid @ACCENT; background: @NAV_FACE; }
+QTreeWidget#healthNav::item:selected { color: @FG; background: @NAV_FACE; }
 
 /* Menus and the tooltip: one surface and a hairline. */
 QMenu { background: @BG1; border: 1px solid @BORDER; border-radius: 12px; padding: @GAP_XSpx; }
-QMenu::item { padding: 5px 24px 5px 10px; margin: 0 3px; border-radius: 5px; border-left: 2px solid transparent; }
-QMenu::item:selected { background: @ACCENT_TINT; color: @FG; border-left-color: @ACCENT; }
+QMenu::item { padding: 5px 24px 5px 10px; margin: 0 3px; border-radius: 6px; }
+QMenu::item:selected { background: @ACCENT_TINT; color: @FG; }
 QToolTip { background: @BG2; color: @FG; border: 1px solid @BORDER; border-radius: 9px; padding: 5px @GAP_Spx; }
 /* Scrollbars: slim, out of the way until hovered. */
 QScrollBar:vertical { width: 9px; margin: @GAP_XSpx 2px @GAP_XSpx 0; }
@@ -1040,6 +1092,11 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
                                       mix(panel, QColor(QString::fromLatin1(BG2)), 0.36))},
         {"@WELL_FACE", gradient(isLight ? mix(WELL, BORDER, 0.20) : mix(WELL, "#000000", 0.14),
                                 isLight ? well.name() : mix(WELL, BG1, 0.28))},
+        // Experimental controls: one flat fill per state and one hairline all round.
+        {"@BTN_BG", button.name()}, {"@BTN_HI", mix(button, highlight, isLight ? 0.45 : 0.07)},
+        {"@CARD_EDGE", mix(BORDER_SOFT, BORDER, 0.35)}, {"@CARD_LIT", isLight ? mix(BORDER_SOFT, BORDER, 0.35) : mix(BORDER, FG, 0.04)},
+        {"@TOP_LINE", QStringLiteral("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:0.03 %2, stop:0.32 %1, stop:1 %1)")
+                          .arg(QString::fromLatin1(BORDER_SOFT), QString::fromLatin1(ACCENT))},
         {"@CTRL_MIN", QString::number(CONTROL_H - 8)}, {"@CTRL_FLAT", QString::number(CONTROL_H - 2)},
         {"@GAP_XS", QString::number(GAP_XS)}, {"@GAP_S", QString::number(GAP_S)}, {"@GAP_M", QString::number(GAP_M)},
         {"@GAP_L", QString::number(GAP_L)}, {"@GAP_XL", QString::number(GAP_XL)},
@@ -1062,6 +1119,15 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
         {"@BG0", BG0}, {"@BG1", BG1}, {"@BG2", BG2}, {"@BG3", BG3}, {"@BG4", BG4}, {"@FG", FG},
         {"@FONT", QString::number(FONT_PT)}, {"@RAD", QString::number(RADIUS)}};
     for (const auto &[k, v] : toks) s.replace(QString::fromLatin1(k), v);
+    // The marks are pictures drawn for dark palettes. Light surfaces take the darker chevrons (and the light ones
+    // for "off"); a deep accent takes the light check mark.
+    if (isLight) {
+        s.replace(QStringLiteral("-off.png)"), QStringLiteral("-OFF.png)"));
+        for (const auto &way : {QStringLiteral("chev-down"), QStringLiteral("chev-up")})
+            s.replace(way + QStringLiteral(".png)"), way + QStringLiteral("-off.png)"));
+        s.replace(QStringLiteral("-OFF.png)"), QStringLiteral(".png)"));
+    }
+    if (textOnAccent() == QColor(Qt::white)) s.replace(QStringLiteral("check.png)"), QStringLiteral("check-light.png)"));
     if (g_compact) s += QStringLiteral(R"QSS(
 QPushButton { padding: 2px 6px; }
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { padding-top: 1px; padding-bottom: 1px; }
@@ -1256,6 +1322,19 @@ bool applyLivePreference(QApplication &app, const QString &id) {
 
 bool applyLiveCustomPreference(QApplication &app, const QStringList &colors) {
     return persistAndApply(app, QStringLiteral("custom"), colors, true);
+}
+
+bool applyLiveAccent(QApplication &app, const QString &color) {
+    if (QThread::currentThread() != app.thread() || g_refreshing || (!color.isEmpty() && !validPaletteColor(color))) return false;
+    if (color == g_accent) return true;
+    auto s = settings();
+    if (color.isEmpty()) s.remove(QStringLiteral("ui/accent"));
+    else s.setValue(QStringLiteral("ui/accent"), color);
+    s.sync();
+    if (s.status() != QSettings::NoError) return false;
+    g_accent = color;
+    g_sheetCurrent = false;  // same palette, other tokens
+    return applyPaletteSnapshot(app, g_current, QStringList(g_activeColors));
 }
 
 namespace {

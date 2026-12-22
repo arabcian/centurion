@@ -51,7 +51,7 @@ set(CENTURION_GUI_SOURCES
     src/panelcontrols.cpp src/panelcontrols.h
     src/platformprofile.cpp src/platformprofile.h
     src/sysinfo.cpp      src/sysinfo.h
-    src/hometab.cpp      src/hometab.h src/onscreen.h
+    src/hometab.cpp      src/hometab.h src/onscreen.h src/themepicker.h
     src/fancurvedialog.cpp src/fancurvedialog.h
     src/memorydialog.cpp src/memorydialog.h
     src/bootlogodialog.cpp src/bootlogodialog.h
@@ -192,7 +192,7 @@ qt_add_resources(centurion theme
     PREFIX /theme
     BASE data/theme
     FILES
-        data/theme/check.png data/theme/check@2x.png
+        data/theme/check.png data/theme/check@2x.png data/theme/check-light.png data/theme/check-light@2x.png
         data/theme/chev-down.png data/theme/chev-down@2x.png
         data/theme/chev-up.png data/theme/chev-up@2x.png
         data/theme/chev-down-off.png data/theme/chev-down-off@2x.png
@@ -479,7 +479,7 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-simulation-visual-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-simulation-visual-test PRIVATE QT_NO_KEYWORDS)
     qt_add_resources(centurion-simulation-visual-test visualtheme PREFIX /theme BASE data/theme FILES
-        data/theme/check.png data/theme/check@2x.png data/theme/chev-down.png data/theme/chev-down@2x.png
+        data/theme/check.png data/theme/check@2x.png data/theme/check-light.png data/theme/check-light@2x.png data/theme/chev-down.png data/theme/chev-down@2x.png
         data/theme/chev-up.png data/theme/chev-up@2x.png data/theme/chev-down-off.png data/theme/chev-down-off@2x.png)
     if(Qt6LinguistTools_FOUND)
         add_dependencies(centurion-simulation-visual-test centurion)

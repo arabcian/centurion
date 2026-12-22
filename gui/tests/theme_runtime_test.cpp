@@ -201,6 +201,34 @@ int main(int argc, char **argv) {
     CHECK(theme::currentTheme()==QStringLiteral("custom") && QByteArray(theme::FG)==custom[8].toLatin1());
     CHECK(!theme::restartRequested());
 
+    // An accent of the user's own: laid over every palette, readable on each, and gone without a trace.
+    {
+        CHECK(theme::applyLivePreference(app, QStringLiteral("graphite")) && theme::accentPreference().isEmpty());
+        const auto before = settingsBytes(); const auto start = theme::revision();
+        for (const char *bad : {"red", "#12345", "#12345g", "#112233;"}) CHECK(!theme::applyLiveAccent(app, QString::fromLatin1(bad)));
+        CHECK(settingsBytes() == before && theme::revision() == start);
+        const QString gold = QStringLiteral("#e0b968");
+        CHECK(theme::applyLiveAccent(app, gold) && theme::revision() == start + 1);
+        CHECK(theme::ACCENT == gold && theme::currentTheme() == QStringLiteral("graphite") && theme::accentPreference() == gold);
+        CHECK(QByteArray(theme::FG) == original[8].toLatin1() && theme::paletteColors(QStringLiteral("graphite")) == original);
+        CHECK(theme::applyLiveAccent(app, gold) && theme::revision() == start + 1);  // nothing to do
+        int own = 0;
+        for (const auto &entry : theme::themes()) {
+            const auto raw = theme::paletteColors(entry.first);
+            CHECK(theme::saveTheme(entry.first)); theme::load();
+            CHECK(theme::currentTheme() == entry.first);
+            for (const char *surface : {theme::BG0, theme::BG1, theme::BG2, theme::BG3, theme::BG4, theme::WELL})
+                CHECK(theme::contrastRatio(QColor(theme::ACCENT), QColor(surface)) >= 4.5);
+            CHECK(theme::contrastRatio(QColor(theme::ACCENT_SOFT), QColor(theme::BG2)) >= 3.0);
+            if (theme::ACCENT == raw[11]) ++own;
+        }
+        CHECK(own <= 1);  // the custom palette of this test may have no room for it
+        CHECK(theme::saveTheme(QStringLiteral("graphite"))); theme::load();
+        CHECK(theme::ACCENT == gold && theme::applyLiveAccent(app, QString()));
+        CHECK(theme::ACCENT == original[11] && theme::ACCENT_SOFT == original[12]);
+        CHECK(!settingsBytes().contains("accent"));
+    }
+
     const QString configDir = tmp.filePath(QStringLiteral("config"));
     const QString dataDir = tmp.filePath(QStringLiteral("data"));
     CHECK(QDir().mkpath(configDir));

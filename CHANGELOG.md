@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Interface polish and themes (Experimental)
+Plan and measurements: `docs/UI_POLISH_PLAN_2026-12-22_TR.md`.
+- One hairline and one flat fill for buttons, fields and tabs instead of a dark lower edge that looked cut off. The current
+  page has a rounded key with an accent bar and an accent icon. Live readings are larger, slider knobs are round, and the
+  active power profile is lit in its own colour.
+- Accent colour of your own, on top of any theme: eight presets or a free choice, adjusted until it is readable. Three new
+  themes: Praetorian, Carbon and Porcelain. The gallery shows every theme as a small window.
+- Fixed: rail, lock, brand and tray icons kept the old theme's colours after a live theme change; arrows and check marks
+  were hard to see on light themes; *Rosé Pine* was misspelt; the *Effects* panel on Lighting could open cut off; the CPU
+  Curve and Scenes pages did not line up with the others; *Health & conflicts* showed an underscore.
+- A Home refresh runs about 35 % fewer instructions: a new reading no longer measures the whole page again. The scene status
+  timer stops while Home is not on screen.
+
 ### Autotune
 - A calibrated knob whose boot value differs from the one the calibration started from is weighed again, against the boot
   value. It was left out of the joint pass, and its measured effects were ignored. Boot values that were never measured are

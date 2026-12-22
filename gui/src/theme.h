@@ -59,6 +59,10 @@ bool saveCompactDensity(bool compact);
 /// Saving refreshes bound icons in place; no hardware state changes.
 bool colorNavIcons();
 bool saveColorNavIcons(bool on);
+/// Accent colour used instead of the palette's own, with every palette ("#rrggbb"; empty: the palette's own).
+/// Saved and applied in place; adjusted per palette until it is readable there.
+QString accentPreference();
+bool applyLiveAccent(QApplication &app, const QString &color);
 struct Typography { QString family, numericFamily; int points = FONT_PT; };
 Typography typographyPreference();
 bool saveTypography(const Typography &value);

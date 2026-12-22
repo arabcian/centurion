@@ -22,6 +22,7 @@
 #include "sysinfo.h"
 #include "telemetryservice.h"
 #include "theme.h"
+#include "themepicker.h"
 #include "experimentalui.h"
 
 #include <QApplication>
@@ -317,15 +318,14 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
         b->setIcon(profileDot(accent));
         const QByteArray a = accent.toLatin1();
         if (theme::experimentalEnabled()) {
-            // Flat keys: the profile's colour is its marker; the active key is a raised neutral surface.
+            // Flat keys: the dot carries the profile's colour; the active key is lit in it.
             b->setStyleSheet(QStringLiteral(
-                "QPushButton { background: transparent; color: %1; border: 1px solid transparent; border-left: 2px solid %2;"
-                " border-radius: 6px; border-top-left-radius: 0; border-bottom-left-radius: 0;"
-                " padding: 3px 12px 3px 10px; font-weight: 500; text-align: left; }"
-                "QPushButton:hover { background: %3; color: %4; }"
-                "QPushButton:checked { background: %5; color: %4; border-color: %6; border-left-color: %7; font-weight: 600; }")
-                .arg(theme::FG_DIM, theme::rgba(a.constData(), 0.45), theme::rgba(theme::FG, 0.05), theme::FG,
-                     theme::rgba(theme::FG, 0.08), theme::BORDER, accent));
+                "QPushButton { background: %1; color: %2; border: 1px solid %3; border-radius: 9px;"
+                " padding: 3px 12px; font-weight: 500; text-align: left; }"
+                "QPushButton:hover { background: %4; color: %5; }"
+                "QPushButton:checked { background: %6; color: %5; border-color: %7; font-weight: 700; }")
+                .arg(theme::rgba(theme::FG, 0.02), theme::FG_DIM, theme::BORDER_SOFT, theme::rgba(theme::FG, 0.06), theme::FG,
+                     theme::rgba(a.constData(), 0.11), theme::rgba(a.constData(), 0.40)));
             return;
         }
         // A plate per profile with its LED colour on the left edge; the active one is lit
@@ -411,11 +411,14 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     });
     auto *themeGallery = new QPushButton(tr("Theme Gallery…"));
     connect(themeGallery, &QPushButton::clicked, this, [this, themeBox] {
-        QDialog dlg(this); dlg.setObjectName(QStringLiteral("themeGallery")); dlg.setWindowTitle(tr("Theme Gallery")); dlg.resize(650, 500);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("themeGallery")); dlg.setWindowTitle(tr("Theme Gallery")); dlg.resize(712, 560);
         auto *layout = new QVBoxLayout(&dlg);
         auto *search = new QLineEdit; search->setPlaceholderText(tr("Search themes…")); search->setClearButtonEnabled(true); layout->addWidget(search);
         auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), tr("Pastel themes")}); layout->addWidget(family);
-        auto *list = new QListWidget; list->setIconSize(QSize(76, 36)); layout->addWidget(list, 1);
+        auto *list = new QListWidget; layout->addWidget(list, 1);
+        list->setViewMode(QListView::IconMode); list->setMovement(QListView::Static); list->setResizeMode(QListView::Adjust);
+        list->setUniformItemSizes(true); list->setMouseTracking(true); list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        list->setItemDelegate(new themepicker::CardDelegate(list));
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); layout->addWidget(buttons);
         const auto rebuild = [=] {
             const auto previous = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : themeBox->currentData().toString();
@@ -424,7 +427,8 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                 if (!name.contains(search->text(), Qt::CaseInsensitive) && !id.contains(search->text(), Qt::CaseInsensitive)) continue;
                 const bool light = QColor(theme::paletteColors(id).at(0)).lightnessF() > 0.62;
                 if ((family->currentIndex()==1 && light) || (family->currentIndex()==2 && !light) || (family->currentIndex()==3 && !id.startsWith(QStringLiteral("pastel-")))) continue;
-                auto *item = new QListWidgetItem(theme::themePreviewIcon(id), name, list); item->setData(Qt::UserRole, id);
+                auto *item = new QListWidgetItem(name, list); item->setData(Qt::UserRole, id); item->setToolTip(name);
+                item->setData(themepicker::CardDelegate::ColorsRole, theme::paletteColors(id));
                 if (id==previous) list->setCurrentItem(item);
             }
             if (!list->currentItem() && list->count()) list->setCurrentRow(0);
@@ -433,7 +437,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         connect(search, &QLineEdit::textChanged, &dlg, rebuild); connect(family, &QComboBox::currentIndexChanged, &dlg, rebuild);
         connect(list, &QListWidget::currentItemChanged, &dlg, [=](QListWidgetItem *item) { buttons->button(QDialogButtonBox::Ok)->setEnabled(item!=nullptr); });
         connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-        rebuild(); if (dlg.exec()!=QDialog::Accepted || !list->currentItem()) return;
+        connect(list, &QListWidget::itemDoubleClicked, &dlg, &QDialog::accept);
+        rebuild(); QTimer::singleShot(0, list, [list] { list->scrollToItem(list->currentItem(), QAbstractItemView::PositionAtCenter); });
+        if (dlg.exec()!=QDialog::Accepted || !list->currentItem()) return;
         const QString id = list->currentItem()->data(Qt::UserRole).toString();
         if (!theme::applyLivePreference(*qApp, id)) { showStatus(tr("Could not save the theme choice."),6000); return; }
         showStatus(tr("Theme applied."), 4000);
@@ -477,6 +483,8 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         if (!theme::saveCompactDensity(on)) { QSignalBlocker blocker(density); density->setChecked(!on); showStatus(tr("Could not save the density choice."),6000); return; }
         if (on!=theme::compactDensity() && QMessageBox::question(this,tr("Appearance"),tr("Restart Centurion now to change control density?"))==QMessageBox::Yes) theme::requestRestart();
     });
+    auto *accent = themepicker::accentRow(this, [this] { showStatus(tr("Could not save the accent color."), 6000); });
+    accent->setToolTip(tr("Accent color, used with every theme. It is adjusted where it would be hard to read."));
     auto *themeLabel = muted(tr("Theme"));
     themeLabel->setWordWrap(false);
     // Preferences stay discoverable without dominating the monitoring surface.
@@ -593,6 +601,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         preferencesRow->setContentsMargins(3, 3, 3, 3);
         preferencesRow->setSpacing(6);
         preferencesRow->addRow(themeLabel, themeBox);
+        auto *accentLabel = muted(tr("Accent"));
+        accentLabel->setWordWrap(false);
+        preferencesRow->addRow(accentLabel, accent);
         preferencesRow->addRow(customTheme);
         preferencesRow->addRow(themeGallery);
         preferencesRow->addRow(contrastAudit);
@@ -609,7 +620,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         headRow->addWidget(themeLabel, 0, Qt::AlignVCenter);
         headRow->addWidget(themeBox, 0, Qt::AlignVCenter);
         auto *appearance = new QMenu(this);
-        for (QWidget *w : {static_cast<QWidget *>(customTheme), static_cast<QWidget *>(themeGallery), static_cast<QWidget *>(contrastAudit), static_cast<QWidget *>(density), static_cast<QWidget *>(typography)}) { auto *a = new QWidgetAction(appearance); a->setDefaultWidget(w); appearance->addAction(a); }
+        for (QWidget *w : {accent, static_cast<QWidget *>(customTheme), static_cast<QWidget *>(themeGallery), static_cast<QWidget *>(contrastAudit), static_cast<QWidget *>(density), static_cast<QWidget *>(typography)}) { auto *a = new QWidgetAction(appearance); a->setDefaultWidget(w); appearance->addAction(a); }
         auto *appearanceButton = new QPushButton(tr("Appearance")); appearanceButton->setMenu(appearance); headRow->addWidget(appearanceButton);
     }
     // Both UI modes use the exact same hardware features. Saving the mode
@@ -1078,8 +1089,10 @@ QGroupBox *HomeTab::buildLiveBox() {
     sceneStatus->setTextFormat(Qt::PlainText);
     sceneStatus->setWordWrap(true);
     auto *sceneTimer=new QTimer(sceneStatus);
-    auto updateScene=[sceneStatus] {
-        if (!sceneStatus->parentWidget()->isVisible()) return;
+    auto updateScene=[sceneStatus,sceneTimer] {
+        // Nobody can see it: stop, do not just skip. whenShown() below starts it again.
+        if (!onscreen::visible(sceneStatus->parentWidget())) { sceneTimer->stop(); return; }
+        if (!sceneTimer->isActive()) sceneTimer->start(3000);
         QStringList state;
         const auto active=scenes::activeScene();
         if (!active.isEmpty()) state<<tr("Scene · %1").arg(active);
@@ -1090,8 +1103,7 @@ QGroupBox *HomeTab::buildLiveBox() {
         sceneStatus->setVisible(!state.isEmpty());
     };
     connect(sceneTimer,&QTimer::timeout,sceneStatus,updateScene);
-    sceneTimer->start(3000);
-    QTimer::singleShot(0,sceneStatus,updateScene);
+    onscreen::whenShown(box,updateScene);
     outer->addWidget(sceneStatus);
 #endif
     auto *tiles = new livetiles::TileGrid;

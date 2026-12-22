@@ -18,6 +18,7 @@ struct HomeTabTest;
 #include <QToolButton>
 #include <QSettings>
 #include <QSplitter>
+#include <QStyledItemDelegate>
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidget>
@@ -151,7 +152,11 @@ inline QIcon navigationIcon(const QString &page) {
         p.end();
         return px;
     };
-    if (!theme::colorNavIcons()) return QIcon(draw(theme::FG_DIM));
+    if (!theme::colorNavIcons()) {
+        QIcon icon(draw(theme::FG_DIM));
+        icon.addPixmap(draw(theme::ACCENT), QIcon::Normal, QIcon::On);  // the checked key: the current page
+        return icon;
+    }
     const char *color = theme::ACCENT;
     if (page == "Ryzen Curve" || page == "AMD GPU") color = "#ED1C24";  // same vendor colour, different symbol
     else if (page == "NVIDIA Curve") color = "#76B900";
@@ -163,6 +168,39 @@ inline QIcon navigationIcon(const QString &page) {
     else if (page == "Lighting") color = theme::WARN;
     return QIcon(draw(color));
 }
+
+// The current page's marker: a short rounded accent bar on the leading edge of its key.
+inline void paintPageMarker(QPainter &p, const QRect &key, Qt::LayoutDirection direction) {
+    const qreal h = std::min(18.0, key.height() * 0.5);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(QString::fromLatin1(theme::ACCENT)));
+    p.drawRoundedRect(QRectF(direction == Qt::RightToLeft ? key.right() - 3 : key.left() + 1,
+                             key.center().y() + 0.5 - h / 2, 3, h), 1.5, 1.5);
+    p.restore();
+}
+// A rail key: the style sheet draws the key, this adds the marker of the current page.
+class NavButton final : public QPushButton {
+public:
+    using QPushButton::QPushButton;
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        QPushButton::paintEvent(event);
+        if (!isChecked()) return;
+        QPainter p(this);
+        paintPageMarker(p, rect(), layoutDirection());
+    }
+};
+// The same marker for the page lists inside a tab (Health).
+class PageMarkerDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyledItemDelegate::paint(p, option, index);
+        if (option.state & QStyle::State_Selected) paintPageMarker(*p, option.rect, option.direction);
+    }
+};
 
 // Magnifier for the top bar's search field and the navigator, same stroke as the page icons.
 inline QIcon searchIcon(const char *color) {

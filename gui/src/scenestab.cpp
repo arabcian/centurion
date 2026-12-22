@@ -182,6 +182,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         work->setObjectName(QStringLiteral("scenesWorkspace"));
         work->setChildrenCollapsible(false);
         work->addWidget(leftHost);
+        left->setContentsMargins(0, 0, theme::GAP_S, 0);  // the page's own margin is the inset
     } else {
         root->addWidget(leftHost);
     }
@@ -224,7 +225,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         }
     });
     ll->addWidget(list_, 1);
-    auto *diagnose = new QPushButton(tr("Health & conflicts…"));
+    auto *diagnose = new QPushButton(tr("Health && conflicts…"));
     ll->addWidget(diagnose);
     connect(diagnose,&QPushButton::clicked,this,&ScenesTab::healthReport);
     auto *stackRow = new QHBoxLayout;

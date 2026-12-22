@@ -102,7 +102,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
         tint.setAlpha(0);
         wash.setColorAt(1, tint);
         p.fillPath(area, wash);
-        p.setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
         p.drawPath(path);
     }
     p.setPen(Qt::NoPen);
@@ -117,53 +117,71 @@ TileGrid::TileGrid(QWidget *parent) : QWidget(parent), rows_(new QVBoxLayout(thi
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 
+namespace {
+// Caption, reading and trace on top of each other. Not a QLayout: every new reading would then mark all
+// layouts up to the page as changed and measure the whole page again, every two seconds. Here the page
+// only hears of a reading that needs a different height.
+class TileFrame final : public QFrame {
+public:
+    TileFrame(QWidget *parent, QLabel *caption, QLabel *value)
+        : QFrame(parent), caption_(caption), value_(value), spark_(new Sparkline(this)) {
+        caption->setParent(this);
+        value->setParent(this);
+        spark_->hide();
+    }
+    Sparkline *spark() const { return spark_; }
+
+protected:
+    bool event(QEvent *e) override {
+        const bool done = QFrame::event(e);
+        if (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show) arrange();
+        return done;
+    }
+
+private:
+    void arrange() {
+        const QRect r = contentsRect().adjusted(theme::GAP_S, theme::GAP_XS, -theme::GAP_S, -theme::GAP_XS);
+        if (r.width() <= 0) return;
+        constexpr int gap = 2;
+        const auto height = [&r](const QLabel *l) {
+            return l->hasHeightForWidth() ? l->heightForWidth(r.width()) : l->sizeHint().height();
+        };
+        const bool plot = !spark_->isHidden();
+        const int title = height(caption_), reading = height(value_);
+        const int plotTop = title + gap + reading + gap;
+        const int needed = plotTop - gap + (plot ? gap + spark_->minimumSizeHint().height() : 0)
+                         + this->height() - r.height();
+        // The enclosing tab stack can lose height-for-width information: a plain minimum always arrives.
+        if (needed != minimumHeight()) setMinimumHeight(needed);
+        caption_->setGeometry(r.x(), r.y(), r.width(), title);
+        // Without a trace the reading gets the spare height; it stays directly under the caption.
+        value_->setGeometry(r.x(), r.y() + title + gap, r.width(),
+                            plot ? reading : std::max(reading, r.height() - title - gap));
+        if (plot) spark_->setGeometry(r.x(), r.y() + plotTop, r.width(), std::max(0, r.height() - plotTop));
+    }
+    QLabel *caption_, *value_;
+    Sparkline *spark_;
+};
+}
+
 Sparkline *TileGrid::add(QLabel *caption, QLabel *value) {
-    auto *frame = new QFrame(this);
+    auto *frame = new TileFrame(this, caption, value);
     frame->setObjectName(QStringLiteral("telemetryReading"));
     // Ignored: the row, not the text, decides the width, so every tile in a row is equally wide.
     frame->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    auto *v = new QVBoxLayout(frame);
-    v->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
-    v->setSpacing(2);
     value->setProperty("role", "telemetryValue");
     value->setWordWrap(true);
-    auto valuePolicy = value->sizePolicy();
-    valuePolicy.setVerticalPolicy(QSizePolicy::Expanding);
-    value->setSizePolicy(valuePolicy);
-    // Without a trace the reading gets the spare height: keep it under the caption.
     value->setAlignment(Qt::AlignLeading | Qt::AlignTop);
     value->setAccessibleDescription(caption->text());
-    // Let both labels wrap at the full tile width. Only the plot gets the
-    // spare height. Text-only sensors never reserve a strip for an empty plot.
-    auto *spark = new Sparkline(frame);
-    spark->hide();
-    auto titlePolicy = caption->sizePolicy();
-    titlePolicy.setVerticalPolicy(QSizePolicy::Maximum);
-    caption->setSizePolicy(titlePolicy);
-    v->addWidget(caption);
-    v->addWidget(value);
-    v->addWidget(spark, 1);
-    frame->installEventFilter(this);
     frame->hide();  // placed by reflow()
     tiles_.append({frame, value});
     value->installEventFilter(this);
     scheduleReflow();
-    return spark;
+    return frame->spark();
 }
 
 bool TileGrid::eventFilter(QObject *watched, QEvent *event) {
-    if (event->type() == QEvent::ShowToParent || event->type() == QEvent::HideToParent) {
-        if (qobject_cast<QLabel *>(watched)) scheduleReflow();
-    }
-    // The enclosing tab stack can lose height-for-width information. Pass
-    // wrapped text + minimum plot height up to the dashboard scroll area.
-    if (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest) {
-        auto *frame = qobject_cast<QFrame *>(watched);
-        if (frame && frame->layout() && !frame->isHidden() && frame->width() > 0) {
-            const int needed = frame->layout()->totalHeightForWidth(frame->width());
-            if (needed > 0 && needed != frame->minimumHeight()) frame->setMinimumHeight(needed);
-        }
-    }
+    if (event->type() == QEvent::ShowToParent || event->type() == QEvent::HideToParent) scheduleReflow();
     return QWidget::eventFilter(watched, event);
 }
 
