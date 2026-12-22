@@ -20692,6 +20692,22 @@ Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya ok tuşlarıyla kaydı
             <source>Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove</source>
             <translation>Bir tuşu seçmek için tıklayın, birden çok tuş için sürükleyin. Seçime eklemek veya seçimden çıkarmak için Ctrl ya da Shift tuşuna basarak tıklayın.</translation>
         </message>
+        <message>
+            <source>
+Layout: controller matrix (unknown board)</source>
+            <translation>
+Düzen: denetleyici matrisi (tanınmayan klavye)</translation>
+        </message>
+        <message>
+            <source>
+Layout: %1 · legends: %2</source>
+            <translation>
+Düzen: %1 · harfler: %2</translation>
+        </message>
+        <message>
+            <source>No key map yet</source>
+            <translation>Henüz tuş haritası yok</translation>
+        </message>
   </context>
     <context>
         <name>FanCurveWidget</name>
@@ -33423,6 +33439,38 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message><source>Enable administrator rights</source><translation>Yönetici haklarını etkinleştir</translation></message>
         <message><source>Keyboard lighting authorization was cancelled or denied.</source><translation>Klavye aydınlatması yetkilendirmesi iptal edildi veya reddedildi.</translation></message>
         <message><source>Could not unlock keyboard lighting. %1</source><translation>Klavye aydınlatması kilidi açılamadı. %1</translation></message>
+        <message>
+            <source>lighting helper disabled during simulation or training</source>
+            <translation>aydınlatma yardımcısı simülasyon veya eğitim sırasında kapalı</translation>
+        </message>
+        <message>
+            <source>helper not found: %1</source>
+            <translation>yardımcı program bulunamadı: %1</translation>
+        </message>
+        <message>
+            <source>pkexec was not found</source>
+            <translation>pkexec bulunamadı</translation>
+        </message>
+        <message>
+            <source>lighting-helper exceeded the reply size limit</source>
+            <translation>lighting-helper yanıt boyutu sınırını aştı</translation>
+        </message>
+        <message>
+            <source>lighting-helper timed out; result unknown</source>
+            <translation>lighting-helper zaman aşımına uğradı; sonuç bilinmiyor</translation>
+        </message>
+        <message>
+            <source>could not start lighting-helper: %1</source>
+            <translation>lighting-helper başlatılamadı: %1</translation>
+        </message>
+        <message>
+            <source>lighting-helper crashed; result unknown</source>
+            <translation>lighting-helper çöktü; sonuç bilinmiyor</translation>
+        </message>
+        <message>
+            <source>lighting-helper invalid reply or unsuccessful exit (%1)</source>
+            <translation>lighting-helper geçersiz yanıt verdi veya hatayla kapandı (%1)</translation>
+        </message>
     </context>
     <context>
         <name>LightingTab</name>
@@ -33771,6 +33819,322 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message>
             <source>Merged colours: %1 bytes saved, %2 key(s) changed colour.</source>
             <translation>Renkler birleştirildi: %1 bayt kazanıldı, %2 tuşun rengi değişti.</translation>
+        </message>
+        <message>
+            <source>Profile %1</source>
+            <translation>Profil %1</translation>
+        </message>
+        <message>
+            <source>The controller keeps six lighting profiles (shared with Windows / Legion Space). Choosing one activates it and loads it into the editor.</source>
+            <translation>Denetleyici altı aydınlatma profili saklar (Windows / Legion Space ile ortaktır). Seçilen profil etkinleşir ve düzenleyiciye yüklenir.</translation>
+        </message>
+        <message>
+            <source>Backlight brightness (0 = off). Applies immediately.</source>
+            <translation>Arka ışık parlaklığı (0 = kapalı). Hemen uygulanır.</translation>
+        </message>
+        <message>
+            <source>Turns the LEGION logo on the lid on or off (its colour is set like a key below).</source>
+            <translation>Kapaktaki LEGION logosunu açar veya kapatır (rengi aşağıda bir tuş gibi ayarlanır).</translation>
+        </message>
+        <message>
+            <source>Reload</source>
+            <translation>Yeniden oku</translation>
+        </message>
+        <message>
+            <source>Profile</source>
+            <translation>Profil</translation>
+        </message>
+        <message>
+            <source>Brightness</source>
+            <translation>Parlaklık</translation>
+        </message>
+        <message>
+            <source>Keys</source>
+            <translation>Tuşlar</translation>
+        </message>
+        <message>
+            <source>Edge</source>
+            <translation>Kenar</translation>
+        </message>
+        <message>
+            <source>Rear and front/side accent lights</source>
+            <translation>Arka ve ön/yan vurgu ışıkları</translation>
+        </message>
+        <message>
+            <source>Logo</source>
+            <translation>Logo</translation>
+        </message>
+        <message>
+            <source>All</source>
+            <translation>Tümü</translation>
+        </message>
+        <message>
+            <source>None</source>
+            <translation>Hiçbiri</translation>
+        </message>
+        <message>
+            <source>Paint colour</source>
+            <translation>Boya rengi</translation>
+        </message>
+        <message>
+            <source>Paint selection</source>
+            <translation>Seçimi boya</translation>
+        </message>
+        <message>
+            <source>Selected keys become a static colour (taken out of any other effect)</source>
+            <translation>Seçili tuşlar sabit renk alır (diğer efektlerden çıkarılır)</translation>
+        </message>
+        <message>
+            <source>Turn off selection</source>
+            <translation>Seçimi söndür</translation>
+        </message>
+        <message>
+            <source>Selected keys are removed from every effect and stay dark</source>
+            <translation>Seçili tuşlar bütün efektlerden çıkarılır ve sönük kalır</translation>
+        </message>
+        <message>
+            <source>Add</source>
+            <translation>Ekle</translation>
+        </message>
+        <message>
+            <source>New effect on the selected keys (they leave their current effect)</source>
+            <translation>Seçili tuşlarda yeni efekt (tuşlar şimdiki efektlerinden çıkar)</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>Kaldır</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>Tür</translation>
+        </message>
+        <message>
+            <source>Slow</source>
+            <translation>Yavaş</translation>
+        </message>
+        <message>
+            <source>Medium</source>
+            <translation>Orta</translation>
+        </message>
+        <message>
+            <source>Fast</source>
+            <translation>Hızlı</translation>
+        </message>
+        <message>
+            <source>Speed</source>
+            <translation>Hız</translation>
+        </message>
+        <message>
+            <source>Left → right</source>
+            <translation>Sol → sağ</translation>
+        </message>
+        <message>
+            <source>Right → left</source>
+            <translation>Sağ → sol</translation>
+        </message>
+        <message>
+            <source>Bottom → top</source>
+            <translation>Alt → üst</translation>
+        </message>
+        <message>
+            <source>Top → bottom</source>
+            <translation>Üst → alt</translation>
+        </message>
+        <message>
+            <source>Direction</source>
+            <translation>Yön</translation>
+        </message>
+        <message>
+            <source>Clockwise</source>
+            <translation>Saat yönünde</translation>
+        </message>
+        <message>
+            <source>Counter-clockwise</source>
+            <translation>Saat yönünün tersine</translation>
+        </message>
+        <message>
+            <source>Rotation</source>
+            <translation>Dönüş</translation>
+        </message>
+        <message>
+            <source>Use selection</source>
+            <translation>Seçimi kullan</translation>
+        </message>
+        <message>
+            <source>This effect takes the selected keys (they leave any other effect)</source>
+            <translation>Bu efekt seçili tuşları alır (tuşlar diğer efektlerden çıkar)</translation>
+        </message>
+        <message>
+            <source>Select them</source>
+            <translation>Tuşlarını seç</translation>
+        </message>
+        <message>
+            <source>Select the lights this effect uses</source>
+            <translation>Bu efektin kullandığı ışıkları seç</translation>
+        </message>
+        <message>
+            <source>The whole profile has to fit one 960-byte report to the controller. Each colour group costs ~19 bytes, each key 2 — roughly 36 distinct colours when every light is used.</source>
+            <translation>Profilin tamamı denetleyiciye giden 960 baytlık tek rapora sığmalıdır. Her renk grubu yaklaşık 19 bayt, her tuş 2 bayt tutar; bütün ışıklar kullanılıyorsa yaklaşık 36 farklı renk sığar.</translation>
+        </message>
+        <message>
+            <source>Writes the effect list into the keyboard controller. It is stored there (survives reboots and Windows), so apply when done rather than after every click.</source>
+            <translation>Efekt listesini klavye denetleyicisine yazar. Liste orada saklanır (yeniden başlatmada ve Windows’ta korunur); bu yüzden her tıklamada değil, işiniz bitince uygulayın.</translation>
+        </message>
+        <message>
+            <source>%1 selected</source>
+            <translation>%1 seçili</translation>
+        </message>
+        <message>
+            <source>Select some keys first.</source>
+            <translation>Önce tuş seçin.</translation>
+        </message>
+        <message>
+            <source>Lighting</source>
+            <translation>Aydınlatma</translation>
+        </message>
+        <message>
+            <source>Discard the changes not applied to the keyboard yet?</source>
+            <translation>Klavyeye henüz uygulanmamış değişiklikler silinsin mi?</translation>
+        </message>
+        <message>
+            <source>%1 failed: %2</source>
+            <translation>%1 — başarısız: %2</translation>
+        </message>
+        <message>
+            <source>Switching profile failed: %1</source>
+            <translation>Profil değiştirilemedi: %1</translation>
+        </message>
+        <message>
+            <source>Profile %1 active.</source>
+            <translation>Profil %1 etkin.</translation>
+        </message>
+        <message>
+            <source>Brightness %1</source>
+            <translation>Parlaklık %1</translation>
+        </message>
+        <message>
+            <source>Lights off</source>
+            <translation>Işıklar kapalı</translation>
+        </message>
+        <message>
+            <source>Logo on</source>
+            <translation>Logo açık</translation>
+        </message>
+        <message>
+            <source>Logo off</source>
+            <translation>Logo kapalı</translation>
+        </message>
+        <message>
+            <source>Writing the profile failed: %1</source>
+            <translation>Profil yazılamadı: %1</translation>
+        </message>
+        <message>
+            <source>Reset failed: %1</source>
+            <translation>Sıfırlanamadı: %1</translation>
+        </message>
+        <message>
+            <source>Profile %1 reset to factory defaults.</source>
+            <translation>Profil %1 fabrika ayarlarına döndürüldü.</translation>
+        </message>
+        <message>
+            <source>Too many effects in one profile.</source>
+            <translation>Bir profilde çok fazla efekt var.</translation>
+        </message>
+        <message>
+            <source>Effect colour</source>
+            <translation>Efekt rengi</translation>
+        </message>
+        <message>
+            <source>The effect changed while the colour was being chosen; the colour was not used.</source>
+            <translation>Renk seçilirken efekt değişti; renk kullanılmadı.</translation>
+        </message>
+        <message>
+            <source>all lights</source>
+            <translation>tüm ışıklar</translation>
+        </message>
+        <message>
+            <source>%1 lights</source>
+            <translation>%1 ışık</translation>
+        </message>
+        <message>
+            <source>  — click to change, right-click to remove</source>
+            <translation>  — değiştirmek için tıklayın, kaldırmak için sağ tıklayın</translation>
+        </message>
+        <message>
+            <source>  — click to change</source>
+            <translation>  — değiştirmek için tıklayın</translation>
+        </message>
+        <message>
+            <source>Add a colour</source>
+            <translation>Renk ekle</translation>
+        </message>
+        <message>
+            <source>All lights</source>
+            <translation>Tüm ışıklar</translation>
+        </message>
+        <message>
+            <source>%1 / %2 bytes · %3 effect(s)%4</source>
+            <translation>%1 / %2 bayt · %3 efekt%4</translation>
+        </message>
+        <message>
+            <source> · not applied</source>
+            <translation> · uygulanmadı</translation>
+        </message>
+        <message>
+            <source>&lt;td style='background:%1;padding:12px'&gt;&amp;nbsp;&lt;/td&gt;&lt;td&gt;Zone %2&lt;br&gt;%1&lt;/td&gt;</source>
+            <translation>&lt;td style='background:%1;padding:12px'&gt;&amp;nbsp;&lt;/td&gt;&lt;td&gt;Bölge %2&lt;br&gt;%1&lt;/td&gt;</translation>
+        </message>
+        <message>
+            <source>Rainbow wave</source>
+            <translation>Gökkuşağı dalgası</translation>
+        </message>
+        <message>
+            <source>Colour change</source>
+            <translation>Renk değişimi</translation>
+        </message>
+        <message>
+            <source>Colour pulse</source>
+            <translation>Renk nabzı</translation>
+        </message>
+        <message>
+            <source>Colour wave</source>
+            <translation>Renk dalgası</translation>
+        </message>
+        <message>
+            <source>Smooth</source>
+            <translation>Yumuşak geçiş</translation>
+        </message>
+        <message>
+            <source>Rain</source>
+            <translation>Yağmur</translation>
+        </message>
+        <message>
+            <source>Ripple</source>
+            <translation>Halka dalga</translation>
+        </message>
+        <message>
+            <source>Audio bounce</source>
+            <translation>Ses zıplaması</translation>
+        </message>
+        <message>
+            <source>Audio ripple</source>
+            <translation>Ses dalgası</translation>
+        </message>
+        <message>
+            <source>Static</source>
+            <translation>Statik</translation>
+        </message>
+        <message>
+            <source>Type lighting</source>
+            <translation>Yazarken ışık</translation>
+        </message>
+        <message>
+            <source>Aurora sync</source>
+            <translation>Aurora eşitleme</translation>
+        </message>
+        <message>
+            <source>Unknown (%1)</source>
+            <translation>Bilinmeyen (%1)</translation>
         </message>
 </context>
     <context>
@@ -35085,6 +35449,88 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Apply</source>
             <translation>Uygula</translation>
         </message>
+    <message>
+        <source>Static</source>
+        <translation>Statik</translation>
+    </message>
+    <message>
+        <source>Breath</source>
+        <translation>Nefes</translation>
+    </message>
+    <message>
+        <source>Wave</source>
+        <translation>Dalga</translation>
+    </message>
+    <message>
+        <source>Smooth</source>
+        <translation>Yumuşak geçiş</translation>
+    </message>
+    <message>
+        <source>Static and Breath use the four zone colours below.
+Wave and Smooth cycle through the keyboard's own colours.</source>
+        <translation>Statik ve Nefes aşağıdaki dört bölge rengini kullanır.
+Dalga ve Yumuşak geçiş klavyenin kendi renklerini dolaşır.</translation>
+    </message>
+    <message>
+        <source>Effect</source>
+        <translation>Efekt</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Düşük</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Yüksek</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>Parlaklık</translation>
+    </message>
+    <message>
+        <source>Slowest</source>
+        <translation>En yavaş</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>Yavaş</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Hızlı</translation>
+    </message>
+    <message>
+        <source>Fastest</source>
+        <translation>En hızlı</translation>
+    </message>
+    <message>
+        <source>Speed</source>
+        <translation>Hız</translation>
+    </message>
+    <message>
+        <source>Left to right</source>
+        <translation>Soldan sağa</translation>
+    </message>
+    <message>
+        <source>Right to left</source>
+        <translation>Sağdan sola</translation>
+    </message>
+    <message>
+        <source>Direction</source>
+        <translation>Yön</translation>
+    </message>
+    <message>
+        <source>This keyboard cannot be read back: the values shown are the ones last applied from here. Fn+Space on the keyboard still cycles the firmware's own presets.</source>
+        <translation>Bu klavyenin ayarları geri okunamaz: gösterilen değerler buradan en son uygulananlardır. Klavyedeki Fn+Boşluk, donanım yazılımının kendi ayarları arasında geçiş yapmayı sürdürür.</translation>
+    </message>
+    <message>
+        <source>Applying…</source>
+        <translation>Uygulanıyor…</translation>
+    </message>
+    <message>
+        <source>Sent to controller, but the settings could not be saved; the next start shows the old ones.</source>
+        <translation>Denetleyiciye gönderildi ama ayarlar kaydedilemedi; sonraki açılışta eski ayarlar görünür.</translation>
+    </message>
 </context>
   <context>
     <name>NavigationTargets</name>
@@ -37985,6 +38431,74 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <source>Unknown live effect: %1</source>
             <translation>Bilinmeyen canlı efekt: %1</translation>
         </message>
+    <message>
+        <source>Sixteen bars rise with the music.</source>
+        <translation>On altı çubuk müzikle yükselir.</translation>
+    </message>
+    <message>
+        <source>Bass opens light from the center; treble adds sparks.</source>
+        <translation>Bas, ışığı ortadan açar; tizler kıvılcım ekler.</translation>
+    </message>
+    <message>
+        <source>A rainbow spiral turns with the sound.</source>
+        <translation>Gökkuşağı spirali sesle döner.</translation>
+    </message>
+    <message>
+        <source>Bass, mids and treble travel as three threads.</source>
+        <translation>Bas, orta ve tiz üç iplik gibi ilerler.</translation>
+    </message>
+    <message>
+        <source>The left and right channels open two wings.</source>
+        <translation>Sol ve sağ kanal iki kanat açar.</translation>
+    </message>
+    <message>
+        <source>Kick and snare waves meet in the middle.</source>
+        <translation>Davul ve trampet dalgaları ortada buluşur.</translation>
+    </message>
+    <message>
+        <source>A needle circles the keyboard on each beat.</source>
+        <translation>İğne her vuruşta klavyenin çevresinde ilerler.</translation>
+    </message>
+    <message>
+        <source>Light swings to the beat.</source>
+        <translation>Işık ritimle sallanır.</translation>
+    </message>
+    <message>
+        <source>Each note grows its own column.</source>
+        <translation>Her nota kendi sütununu büyütür.</translation>
+    </message>
+    <message>
+        <source>One measure of beats repeats across the keys.</source>
+        <translation>Bir ölçülük ritim tuşlarda tekrar eder.</translation>
+    </message>
+    <message>
+        <source>The keys take the colors of the picture.</source>
+        <translation>Tuşlar görüntünün renklerini alır.</translation>
+    </message>
+    <message>
+        <source>Movement on the screen glows and cools.</source>
+        <translation>Ekrandaki hareket köz gibi yanar ve soğur.</translation>
+    </message>
+    <message>
+        <source>Screen colors become panes of glass.</source>
+        <translation>Ekran renkleri vitray camlarına dönüşür.</translation>
+    </message>
+    <message>
+        <source>Camera pans send colored bands across the keys.</source>
+        <translation>Kamera dönüşleri tuşlardan renkli bantlar geçirir.</translation>
+    </message>
+    <message>
+        <source>Edges in the picture are drawn in two inks.</source>
+        <translation>Görüntüdeki kenarlar iki renk mürekkeple çizilir.</translation>
+    </message>
+    <message>
+        <source>The sharpest part of the picture stays in focus.</source>
+        <translation>Görüntünün en keskin yeri odakta kalır.</translation>
+    </message>
+    <message>
+        <source>Restarting the live effect after sleep…</source>
+        <translation>Uykudan sonra canlı efekt yeniden başlatılıyor…</translation>
+    </message>
 </context>
 <context>
     <name>ScreenPortal</name>

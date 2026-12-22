@@ -12,6 +12,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Opt-in `CENTURION_FAST_SCAN` now uses full idle probes for decision-uncertainty candidates, while keeping periodic full coverage, reference and confirmation probes. The default full-measurement path is unchanged. Quality and hardware acceptance are pending.
 - The saved calibration file keeps the benchmark protocol of single-knob measurements; it was dropped on every save.
 
+### Lighting page (LT-01 … LT-19)
+Findings and checks: `docs/LIGHTING_DENETIM_DEVIR_2026-12-22_TR.md`. Tested with stand-in helpers, not on a keyboard.
+- Profile editor: a colour picked while the profile changed underneath is dropped instead of written to the wrong effect
+  (or past its end). Clicking *Lid logo* quickly ends on the last choice. *Paint selection* takes only the painted keys out
+  of an all-lights effect. The animated preview runs in the direction the effect has.
+- Live effects start again after sleep, or when the playback monitor drops out (at most three tries). A screen capture
+  that ends is not restarted: it looks the same as the user ending the share. *Off* clears an old message and works while
+  screen capture support is being checked.
+- Chord garden tells neighbouring notes apart, short hits between two frames are no longer missed, beats are found over
+  a bass line, Scene curtain reaches its colours, and Screen edge glow no longer flickers between two balanced colours.
+- *Rotate colors* leaves bright whites white; before, a white picture was tinted.
+- The live keyboard drawing shows the light strips and the legends of the active keyboard layout, also on a keyboard that
+  reports no key codes. Resource Reactive keeps the lamps chosen there, and reads no sensors while the window is minimized.
+- Dragging fast over the keys skips none, every effect tile says what it does, 4-zone lighting reports when its settings
+  could not be saved, and the remaining texts of both pages are translated.
+
 ### Ryzen Curve page (RC-01 … RC-15)
 Findings and checks: `docs/RYZEN_CURVE_DENETIM_DEVIR_2026-12-22_TR.md`. Tested against a simulated SMU, not on hardware.
 - Saving asks which offsets to keep when the all-core value differs from the per-core ones; a profile no longer stores a

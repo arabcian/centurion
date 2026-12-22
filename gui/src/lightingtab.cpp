@@ -109,7 +109,7 @@ KeyboardView::KeyboardView(QWidget *parent) : QWidget(parent) {
     QSizePolicy sp(QSizePolicy::Expanding, QSizePolicy::Preferred);
     sp.setHeightForWidth(true);
     setSizePolicy(sp);
-    setToolTip("Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove");
+    setToolTip(tr("Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove"));
     // The X11 layout arrives after the first legends were drawn with the fallback.
     connect(&kblayout::notifier(), &kblayout::Notifier::detected, this, [this] {
         legends_ = kblayout::legends(phys_);
@@ -134,8 +134,8 @@ void KeyboardView::setKeyMap(const KeyMap &m) {
 void KeyboardView::updateToolTip() {
     if (!isEnabled()) { setToolTip(tr("Read-only keyboard layout")); return; }
     setToolTip(tr("Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove")
-               + (phys_.isEmpty() ? QStringLiteral("\nLayout: controller matrix (unknown board)")
-                                  : QStringLiteral("\nLayout: %1 · legends: %2")
+               + (phys_.isEmpty() ? tr("\nLayout: controller matrix (unknown board)")
+                                  : tr("\nLayout: %1 · legends: %2")
                                         .arg(kblayout::formName(kblayout::formOf(map_)), kblayout::activeLayoutName()))
                + tr("\nCtrl+wheel: zoom; middle drag or arrow keys: pan; Home: fit."));
 }
@@ -265,7 +265,7 @@ void KeyboardView::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     if (cells_.isEmpty()) {
         p.setPen(QColor(QString::fromLatin1(theme::MUTED)));
-        p.drawText(rect(), Qt::AlignCenter, "No key map yet");
+        p.drawText(rect(), Qt::AlignCenter, tr("No key map yet"));
         return;
     }
     const auto shift=viewport_.offset();
@@ -509,25 +509,25 @@ void LightingTab::buildUi() {
     auto *dl = new QHBoxLayout(dev);
     dl->setSpacing(5);
     profile_ = new QComboBox;
-    for (int p = MIN_PROFILE; p <= MAX_PROFILE; ++p) profile_->addItem(QStringLiteral("Profile %1").arg(p), p);
-    profile_->setToolTip("The controller keeps six lighting profiles (shared with Windows / Legion Space). "
-                         "Choosing one activates it and loads it into the editor.");
+    for (int p = MIN_PROFILE; p <= MAX_PROFILE; ++p) profile_->addItem(tr("Profile %1").arg(p), p);
+    profile_->setToolTip(tr("The controller keeps six lighting profiles (shared with Windows / Legion Space). "
+                         "Choosing one activates it and loads it into the editor."));
     bright_ = new QSlider(Qt::Horizontal);
     bright_->setRange(0, MAX_BRIGHTNESS);
     bright_->setPageStep(1);
     bright_->setMinimumWidth(fontMetrics().horizontalAdvance(QStringLiteral("100%")) + 32);
     bright_->setMaximumWidth(220);
-    bright_->setToolTip("Backlight brightness (0 = off). Applies immediately.");
+    bright_->setToolTip(tr("Backlight brightness (0 = off). Applies immediately."));
     brightLabel_ = new QLabel("–");
     brightLabel_->setMinimumWidth(fontMetrics().horizontalAdvance(QStringLiteral("100%")) + 4);
     logoCheck_ = new QCheckBox(tr("Lid logo"));
-    logoCheck_->setToolTip("Turns the LEGION logo on the lid on or off (its colour is set like a key below).");
-    reloadBtn_ = mini("Reload", tr("Read the current lighting settings from the keyboard"));
+    logoCheck_->setToolTip(tr("Turns the LEGION logo on the lid on or off (its colour is set like a key below)."));
+    reloadBtn_ = mini(tr("Reload"), tr("Read the current lighting settings from the keyboard"));
     detectLayout_ = mini(tr("Detect layout again"), tr("Read the key map again if the keyboard has been replaced."));
-    dl->addWidget(muted("Profile"));
+    dl->addWidget(muted(tr("Profile")));
     dl->addWidget(profile_);
     dl->addSpacing(12);
-    dl->addWidget(muted("Brightness"));
+    dl->addWidget(muted(tr("Brightness")));
     dl->addWidget(bright_);
     dl->addWidget(brightLabel_);
     dl->addSpacing(12);
@@ -575,9 +575,9 @@ void LightingTab::buildUi() {
     kl->addWidget(kb_);
     auto *selRow = new QHBoxLayout;
     selRow->setSpacing(4);
-    selRow->addWidget(muted("Select"));
-    auto *selKb = mini("Keys"), *selEdge = mini("Edge", "Rear and front/side accent lights"),
-         *selLogo = mini("Logo"), *selAll = mini("All"), *selNone = mini("None");
+    selRow->addWidget(muted(tr("Select")));
+    auto *selKb = mini(tr("Keys")), *selEdge = mini(tr("Edge"), tr("Rear and front/side accent lights")),
+         *selLogo = mini(tr("Logo")), *selAll = mini(tr("All")), *selNone = mini(tr("None"));
     auto *groupsBtn = mini(tr("Groups…"), tr("Named key groups: save the selection under a name, then select, paint or "
                                               "assign the group to the current effect with one click."));
     for (QPushButton *b : {selKb, selEdge, selLogo, selAll, selNone, groupsBtn}) selRow->addWidget(b);
@@ -589,10 +589,10 @@ void LightingTab::buildUi() {
     auto *paintRow = new QHBoxLayout;
     paintRow->setSpacing(4);
     paintColor_ = new QToolButton;
-    paintColor_->setToolTip("Paint colour");
+    paintColor_->setToolTip(tr("Paint colour"));
     paintColor_->setFixedSize(26, 22);
-    auto *paintBtn = mini("Paint selection", "Selected keys become a static colour (taken out of any other effect)");
-    auto *offBtn = mini("Turn off selection", "Selected keys are removed from every effect and stay dark");
+    auto *paintBtn = mini(tr("Paint selection"), tr("Selected keys become a static colour (taken out of any other effect)"));
+    auto *offBtn = mini(tr("Turn off selection"), tr("Selected keys are removed from every effect and stay dark"));
     paintRow->addWidget(paintColor_);
     auto *savedColors = new QPushButton(tr("Saved Colors…"));
     paintRow->addWidget(savedColors);
@@ -622,8 +622,8 @@ void LightingTab::buildUi() {
     fl->addWidget(list_, 1);
     auto *listBtns = new QHBoxLayout;
     listBtns->setSpacing(4);
-    auto *addBtn = mini("Add", "New effect on the selected keys (they leave their current effect)");
-    auto *delBtn = mini("Remove");
+    auto *addBtn = mini(tr("Add"), tr("New effect on the selected keys (they leave their current effect)"));
+    auto *delBtn = mini(tr("Remove"));
     auto *upBtn = mini("▲"), *downBtn = mini("▼");
     for (QPushButton *b : {addBtn, delBtn, upBtn, downBtn}) listBtns->addWidget(b);
     listBtns->addStretch(1);
@@ -645,22 +645,22 @@ void LightingTab::buildUi() {
     };
     type_ = new QComboBox;
     for (int t : editableTypes()) type_->addItem(typeName(t), t);
-    addRow("Type", type_, nullptr);
+    addRow(tr("Type"), type_, nullptr);
     speed_ = new QComboBox;
-    speed_->addItem("Slow", 1);
-    speed_->addItem("Medium", 2);
-    speed_->addItem("Fast", 3);
-    addRow("Speed", speed_, &speedRow_);
+    speed_->addItem(tr("Slow"), 1);
+    speed_->addItem(tr("Medium"), 2);
+    speed_->addItem(tr("Fast"), 3);
+    addRow(tr("Speed"), speed_, &speedRow_);
     dir_ = new QComboBox;
-    dir_->addItem("Left → right", 4);
-    dir_->addItem("Right → left", 3);
-    dir_->addItem("Bottom → top", 1);
-    dir_->addItem("Top → bottom", 2);
-    addRow("Direction", dir_, &dirRow_);
+    dir_->addItem(tr("Left → right"), 4);
+    dir_->addItem(tr("Right → left"), 3);
+    dir_->addItem(tr("Bottom → top"), 1);
+    dir_->addItem(tr("Top → bottom"), 2);
+    addRow(tr("Direction"), dir_, &dirRow_);
     cw_ = new QComboBox;
-    cw_->addItem("Clockwise", 1);
-    cw_->addItem("Counter-clockwise", 2);
-    addRow("Rotation", cw_, &cwRow_);
+    cw_->addItem(tr("Clockwise"), 1);
+    cw_->addItem(tr("Counter-clockwise"), 2);
+    addRow(tr("Rotation"), cw_, &cwRow_);
     colorRow_ = new QWidget;
     auto *cl = new QVBoxLayout(colorRow_);
     cl->setContentsMargins(0, 0, 0, 0);
@@ -677,8 +677,8 @@ void LightingTab::buildUi() {
     eg->addWidget(keysLabel_, row++, 0, 1, 2);
     auto *keysRow = new QHBoxLayout;
     keysRow->setSpacing(4);
-    auto *assign = mini("Use selection", "This effect takes the selected keys (they leave any other effect)");
-    auto *show = mini("Select them", "Select the lights this effect uses");
+    auto *assign = mini(tr("Use selection"), tr("This effect takes the selected keys (they leave any other effect)"));
+    auto *show = mini(tr("Select them"), tr("Select the lights this effect uses"));
     keysRow->addWidget(assign, 1);
     keysRow->addWidget(show, 1);
     eg->addLayout(keysRow, row++, 0, 1, 2);
@@ -707,16 +707,16 @@ void LightingTab::buildUi() {
     // ── bottom bar ──
     auto *bottom = new QHBoxLayout;
     budget_ = muted(QString());
-    budget_->setToolTip("The whole profile has to fit one 960-byte report to the controller. "
+    budget_->setToolTip(tr("The whole profile has to fit one 960-byte report to the controller. "
                         "Each colour group costs ~19 bytes, each key 2 — roughly 36 distinct colours "
-                        "when every light is used.");
+                        "when every light is used."));
     reset_ = new QPushButton(tr("Factory reset profile"));
     reset_->setObjectName("btnDanger");
     revert_ = new QPushButton(tr("Revert"));
     apply_ = new QPushButton(tr("Apply to profile"));
     apply_->setObjectName("btnAccent");
-    apply_->setToolTip("Writes the effect list into the keyboard controller. It is stored there "
-                       "(survives reboots and Windows), so apply when done rather than after every click.");
+    apply_->setToolTip(tr("Writes the effect list into the keyboard controller. It is stored there "
+                       "(survives reboots and Windows), so apply when done rather than after every click."));
     fit_ = new QPushButton(tr("Fit to 960 bytes…"));
     fit_->setToolTip(tr("Merges static effects of the same colour (nothing changes on the keyboard). If that is not "
                         "enough, proposes merging the closest colours and lists the keys that would change."));
@@ -765,7 +765,7 @@ void LightingTab::buildUi() {
         if (!filling_) setLogo(on);
     });
     connect(kb_, &KeyboardView::selectionChanged, this, [this] {
-        selLabel_->setText(kb_->selection().isEmpty() ? QString() : QStringLiteral("%1 selected").arg(kb_->selection().size()));
+        selLabel_->setText(kb_->selection().isEmpty() ? QString() : tr("%1 selected").arg(kb_->selection().size()));
     });
     connect(selKb, &QPushButton::clicked, this, [this] { kb_->setSelection(zoneKeys(Zone::Keyboard)); });
     connect(selEdge, &QPushButton::clicked, this, [this] { kb_->setSelection(zoneKeys(Zone::Perimeter)); });
@@ -782,7 +782,7 @@ void LightingTab::buildUi() {
     };
     updatePaintIcon();
     connect(paintColor_, &QToolButton::clicked, this, [this, updatePaintIcon] {
-        const QColor c = QColorDialog::getColor(paint_, this, "Paint colour");
+        const QColor c = QColorDialog::getColor(paint_, this, tr("Paint colour"));
         if (c.isValid()) { paint_ = c; updatePaintIcon(); }
     });
     connect(savedColors,&QPushButton::clicked,this,[this,savedColors,updatePaintIcon] {
@@ -888,7 +888,7 @@ void LightingTab::buildUi() {
     });
     connect(paintBtn, &QPushButton::clicked, this, [this] { paintSelection(paint_); });
     connect(offBtn, &QPushButton::clicked, this, [this] {
-        if (kb_->selection().isEmpty()) { showStatus("Select some keys first."); return; }
+        if (kb_->selection().isEmpty()) { showStatus(tr("Select some keys first.")); return; }
         moveKeys(kb_->selection(), -1);
         refreshAll();
     });
@@ -924,7 +924,7 @@ void LightingTab::buildUi() {
     connect(assign, &QPushButton::clicked, this, [this] {
         const int i = current();
         if (i < 0) return;
-        if (kb_->selection().isEmpty()) { showStatus("Select some keys first."); return; }
+        if (kb_->selection().isEmpty()) { showStatus(tr("Select some keys first.")); return; }
         moveKeys(kb_->selection(), i);
         refreshAll();
     });
@@ -1014,7 +1014,7 @@ void LightingTab::showBanner(const QString &msg) {
 
 bool LightingTab::confirmDiscard() {
     if (!dirty()) return true;
-    return QMessageBox::question(this, "Lighting", "Discard the changes not applied to the keyboard yet?",
+    return QMessageBox::question(this, tr("Lighting"), tr("Discard the changes not applied to the keyboard yet?"),
                                  QMessageBox::Discard | QMessageBox::Cancel) == QMessageBox::Discard;
 }
 
@@ -1078,7 +1078,7 @@ bool LightingTab::applyState(const QJsonObject &j, bool requireKeyMap) {
 
     filling_ = true;
     if (profile_->findData(editProfile_) < 0)  // profile 0 exists on some firmware
-        profile_->insertItem(0, QStringLiteral("Profile %1").arg(editProfile_), editProfile_);
+        profile_->insertItem(0, tr("Profile %1").arg(editProfile_), editProfile_);
     profile_->setCurrentIndex(profile_->findData(editProfile_));
     if (!brightnessPending()) {
         bright_->setValue(brightness_);
@@ -1121,7 +1121,7 @@ bool LightingTab::sendSet(const QJsonObject &fields, const QString &what, std::f
         if (!logoPending()) logoCheck_->setChecked(logo_);
         filling_ = false;
         if (!r.ok()) {
-            showStatus(what + " failed: " + r.message(), theme::DANGER);
+            showStatus(tr("%1 failed: %2").arg(what, r.message()), theme::DANGER);
             if (!dirty()) reload();
             return;
         }
@@ -1141,11 +1141,11 @@ void LightingTab::activateProfile(int p) {
         setBusy(false);
         if (!r.ok()) {
             profile_->setCurrentIndex(profile_->findData(editProfile_));
-            showStatus("Switching profile failed: " + r.message(), theme::DANGER);
+            showStatus(tr("Switching profile failed: %1").arg(r.message()), theme::DANGER);
             return;
         }
         active_ = editProfile_ = p;
-        showStatus(QStringLiteral("Profile %1 active.").arg(p), theme::OK);
+        showStatus(tr("Profile %1 active.").arg(p), theme::OK);
         reload();  // loads that profile's effects (and emits stateChanged)
     }, &access_);
 }
@@ -1160,7 +1160,7 @@ void LightingTab::setBrightness(int b) {
         return;
     }
     brightnessInFlight_ = true;
-    const bool sent = sendSet({{"brightness", b}}, b ? QStringLiteral("Brightness %1").arg(b) : QStringLiteral("Lights off"), [this] {
+    const bool sent = sendSet({{"brightness", b}}, b ? tr("Brightness %1").arg(b) : tr("Lights off"), [this] {
         brightnessInFlight_ = false;
         if (queuedBrightness_ >= 0) setBrightness(std::exchange(queuedBrightness_, -1));
     });
@@ -1194,7 +1194,7 @@ void LightingTab::write() {
     run({{"op", "write"}, {"profile", p}, {"effects", fx}, {"activate", true}}, this, [this, p, sent](const privileged::Result &r) {
         setBusy(false);
         if (!r.ok() && r.json.value("written").toBool()) { writePartial(p, sent, r.message()); return; }
-        if (!r.ok()) { showStatus("Writing the profile failed: " + r.message(), theme::DANGER); return; }
+        if (!r.ok()) { showStatus(tr("Writing the profile failed: %1").arg(r.message()), theme::DANGER); return; }
         loaded_ = sent;
         resetEditHistory();
         active_ = p;
@@ -1218,17 +1218,17 @@ void LightingTab::writePartial(int p, const QList<Effect> &sent, const QString &
 void LightingTab::factoryReset() {
     if (!canEditEffects()) return;
     const int p = editProfile_;
-    if (QMessageBox::warning(this, "Lighting", tr("Put profile %1 back to its factory effects?").arg(p),
+    if (QMessageBox::warning(this, tr("Lighting"), tr("Put profile %1 back to its factory effects?").arg(p),
                              QMessageBox::Reset | QMessageBox::Cancel) != QMessageBox::Reset || !canEditEffects())
         return;
     setBusy(true);
     run({{"op", "reset"}, {"profile", p}}, this, [this, p](const privileged::Result &r) {
         setBusy(false);
-        if (!r.ok()) { showStatus("Reset failed: " + r.message(), theme::DANGER); return; }
+        if (!r.ok()) { showStatus(tr("Reset failed: %1").arg(r.message()), theme::DANGER); return; }
         loaded_.clear();
         work_.clear();  // so reload() does not ask to discard
         resetEditHistory();
-        showStatus(QStringLiteral("Profile %1 reset to factory defaults.").arg(p), theme::OK);
+        showStatus(tr("Profile %1 reset to factory defaults.").arg(p), theme::OK);
         reload();
     }, &access_);
 }
@@ -1258,12 +1258,12 @@ void LightingTab::moveKeys(const QSet<int> &keys, int into) {
 }
 
 void LightingTab::paintSelection(const QColor &c) {
-    if (kb_->selection().isEmpty()) { showStatus("Select some keys first."); return; }
+    if (kb_->selection().isEmpty()) { showStatus(tr("Select some keys first.")); return; }
     int into = -1;
     for (int i = 0; i < work_.size(); ++i)
         if (work_[i].type == Static && work_[i].colorMode == ColorList && work_[i].colors == QList<QColor>{c}) { into = i; break; }
     if (into < 0) {
-        if (work_.size() >= MAX_EFFECTS) { showStatus("Too many effects in one profile."); return; }
+        if (work_.size() >= MAX_EFFECTS) { showStatus(tr("Too many effects in one profile.")); return; }
         work_.append(Effect{Static, 0, 0, 0, ColorList, {c}, {}});
         into = int(work_.size()) - 1;
     }
@@ -1274,7 +1274,7 @@ void LightingTab::paintSelection(const QColor &c) {
 }
 
 void LightingTab::addEffect() {
-    if (work_.size() >= MAX_EFFECTS) { showStatus("Too many effects in one profile."); return; }
+    if (work_.size() >= MAX_EFFECTS) { showStatus(tr("Too many effects in one profile.")); return; }
     QSet<int> keys = kb_->selection();
     if (keys.isEmpty()) keys = zoneKeys(Zone::Keyboard);
     work_.append(Effect{RainbowWave, 2, 4, 0, NoColors, {}, {}});
@@ -1356,7 +1356,7 @@ void LightingTab::refreshList() {
     int step=0;
     for (const Effect &e : work_) {
         ++step;
-        const QString keys = e.allKeys() ? QStringLiteral("all lights") : QStringLiteral("%1 lights").arg(e.keys.size());
+        const QString keys = e.allKeys() ? tr("all lights") : tr("%1 lights").arg(e.keys.size());
         auto *it = new QListWidgetItem(swatch(e), QStringLiteral("%1. ").arg(step) + typeName(e.type) + QStringLiteral("  ·  ") + keys);
         QStringList details;
         if(hasSpeed(e.type))details<<tr("Speed: %1").arg(e.speed);
@@ -1387,7 +1387,7 @@ void LightingTab::rebuildColorChips() {
         QPixmap pm(18, 12);
         pm.fill(e.colors[c]);
         b->setIcon(QIcon(pm));
-        b->setToolTip(e.colors[c].name() + (multiColor(e.type) ? "  — click to change, right-click to remove" : "  — click to change"));
+        b->setToolTip(e.colors[c].name() + (multiColor(e.type) ? tr("  — click to change, right-click to remove") : tr("  — click to change")));
         b->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(b, &QToolButton::clicked, this, [this, c] {
             const int i = current();
@@ -1403,7 +1403,7 @@ void LightingTab::rebuildColorChips() {
         auto *add = new QToolButton;
         add->setText("+");
         add->setFixedSize(26, 22);
-        add->setToolTip("Add a colour");
+        add->setToolTip(tr("Add a colour"));
         connect(add, &QToolButton::clicked, this, [this] {
             pickEffectColor(paint_, [](Effect &e, const QColor &n) { e.colors << n; });
         });
@@ -1434,11 +1434,11 @@ void LightingTab::refreshEditor() {
         dirRow_->setVisible(hasDirection(e.type));
         cwRow_->setVisible(hasClockwise(e.type));
         colorRow_->setVisible(hasColorMode(e.type));
-        keysLabel_->setText(e.allKeys() ? QStringLiteral("All lights") : QStringLiteral("%1 lights").arg(e.keys.size()));
+        keysLabel_->setText(e.allKeys() ? tr("All lights") : tr("%1 lights").arg(e.keys.size()));
         editor_->setTitle(tr("Effect %1").arg(i + 1));
     } else {
         keysLabel_->clear();
-        editor_->setTitle("Effect");
+        editor_->setTitle(tr("Effect"));
     }
     // Drop stale non-editable entries appended for a previous selection.
     for (int t = type_->count() - 1; t >= 0; --t)
@@ -1498,8 +1498,8 @@ bool LightingTab::draftFits() const {
 void LightingTab::refreshBudget() {
     const int used = encodedLen(work_);
     const bool fits = draftFits();
-    budget_->setText(QStringLiteral("%1 / %2 bytes · %3 effect(s)%4").arg(used).arg(REPORT_LEN).arg(work_.size())
-                         .arg(dirty() ? QStringLiteral(" · not applied") : QString()));
+    budget_->setText(tr("%1 / %2 bytes · %3 effect(s)%4").arg(used).arg(REPORT_LEN).arg(work_.size())
+                         .arg(dirty() ? tr(" · not applied") : QString()));
     theme::setLiveSheet(budget_, [fits] { return fits ? QString() : QStringLiteral("color: %1;").arg(theme::DANGER); });
     budget_->setToolTip(!fits?tr("Draft exceeds controller capacity or contains invalid effect fields."):tr("Draft report size; Apply sends the effect list to the controller."));
     const bool edit = canEditEffects();
@@ -1573,7 +1573,7 @@ void LightingTab::showZone4Preview() {
         const QString name = r.zones[i] ? QColor(r.zones[i]->r, r.zones[i]->g, r.zones[i]->b).name() : QString();
         hex << (name.isEmpty() ? QStringLiteral("-") : name);
         cells << (name.isEmpty() ? tr("<td>Zone %1<br>(no static colour)</td>").arg(i + 1)
-                                 : QStringLiteral("<td style='background:%1;padding:12px'>&nbsp;</td><td>Zone %2<br>%1</td>").arg(name).arg(i + 1));
+                                 : tr("<td style='background:%1;padding:12px'>&nbsp;</td><td>Zone %2<br>%1</td>").arg(name).arg(i + 1));
     }
     QMessageBox box(this);
     box.setWindowTitle(tr("4-zone preview"));

@@ -1,10 +1,11 @@
 # Lighting sayfası denetimi ve devir notu — 22 Aralık 2026
 
 - **İncelenen kod:** `4f7bee6`, dal `claude/affectionate-rubin-hi88hq`
-- **Durum:** Yalnızca inceleme. Kaynak kod değişmedi.
+- **Durum:** 19 maddenin hepsi onaylandı ve düzeltildi (`claude/practical-clarke-7c720q`). Bilerek dışarıda kalanlar: klavyeyle tuş seçimi, X11 yakalama süresi, 10. ekran efekti, ölü kod. Klavyede denenmedi; "Donanım" kabulleri açık.
+- **LT-17 kararı:** Kendiliğinden biten ekran yakalama yeniden başlatılmaz; kullanıcının paylaşımı kapatmasından ayırt edilemiyor. Ses kaynağı ve yeniden denenebilir portal hataları en çok üç kez denenir.
 - **Kapsam:** Profil düzenleyici, Live effects, Resource Reactive, 4 bölgeli klavye, kilit/helper, tepsi ve sahne bağlantıları
 - **Eş belge:** Efekt algoritması önerileri `docs/LIGHTING_EFEKT_ONERI_DEVIR_2026-12-22_TR.md` içinde
-- **Tekrar çalıştırma:** `docs/qa/lighting-2026-12-22/run.sh` (yaklaşık 1 dakika; sahte helper kullanır, klavyeye dokunmaz). Çıktı: aynı klasörde `output.txt`
+- **Tekrar çalıştırma:** `docs/qa/lighting-2026-12-22/run.sh` (yaklaşık 1 dakika; sahte helper kullanır, klavyeye dokunmaz). Çıktı: aynı klasörde `output.txt` (önce) ve `output-after.txt` (sonra)
 
 Kanıt sütunu:
 - **Çalıştırıldı:** hata, gerçek sınıflarla ve sahte helper ile görüldü.

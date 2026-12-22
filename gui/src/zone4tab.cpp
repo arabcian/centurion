@@ -42,38 +42,38 @@ Zone4Tab::Zone4Tab(LightingAccess &access, QWidget *parent) : QWidget(parent), a
     int row = 0;
 
     effect_ = new QComboBox;
-    effect_->addItem("Static", "static");
-    effect_->addItem("Breath", "breath");
-    effect_->addItem("Wave", "wave");
-    effect_->addItem("Smooth", "smooth");
-    effect_->setToolTip("Static and Breath use the four zone colours below.\n"
-                        "Wave and Smooth cycle through the keyboard's own colours.");
-    g->addWidget(muted("Effect"), row, 0);
+    effect_->addItem(tr("Static"), "static");
+    effect_->addItem(tr("Breath"), "breath");
+    effect_->addItem(tr("Wave"), "wave");
+    effect_->addItem(tr("Smooth"), "smooth");
+    effect_->setToolTip(tr("Static and Breath use the four zone colours below.\n"
+                        "Wave and Smooth cycle through the keyboard's own colours."));
+    g->addWidget(muted(tr("Effect")), row, 0);
     g->addWidget(effect_, row++, 1);
 
     brightness_ = new QComboBox;
-    brightness_->addItem("Low", 1);
-    brightness_->addItem("High", 2);
-    g->addWidget(muted("Brightness"), row, 0);
+    brightness_->addItem(tr("Low"), 1);
+    brightness_->addItem(tr("High"), 2);
+    g->addWidget(muted(tr("Brightness")), row, 0);
     g->addWidget(brightness_, row++, 1);
 
     speed_ = new QComboBox;
-    speed_->addItem("Slowest", 1);
-    speed_->addItem("Slow", 2);
-    speed_->addItem("Fast", 3);
-    speed_->addItem("Fastest", 4);
-    speedLabel_ = muted("Speed");
+    speed_->addItem(tr("Slowest"), 1);
+    speed_->addItem(tr("Slow"), 2);
+    speed_->addItem(tr("Fast"), 3);
+    speed_->addItem(tr("Fastest"), 4);
+    speedLabel_ = muted(tr("Speed"));
     g->addWidget(speedLabel_, row, 0);
     g->addWidget(speed_, row++, 1);
 
     direction_ = new QComboBox;
-    direction_->addItem("Left to right", false);
-    direction_->addItem("Right to left", true);
-    directionLabel_ = muted("Direction");
+    direction_->addItem(tr("Left to right"), false);
+    direction_->addItem(tr("Right to left"), true);
+    directionLabel_ = muted(tr("Direction"));
     g->addWidget(directionLabel_, row, 0);
     g->addWidget(direction_, row++, 1);
 
-    zonesLabel_ = muted("Zone colours");
+    zonesLabel_ = muted(tr("Zone colours"));
     zonesLayout_=new QGridLayout;
     zonesLayout_->setSpacing(6);
     for (int i = 0; i < 4; ++i) {
@@ -102,8 +102,8 @@ Zone4Tab::Zone4Tab(LightingAccess &access, QWidget *parent) : QWidget(parent), a
     g->setColumnStretch(1, 1);
     v->addWidget(box);
 
-    auto *note = muted("This keyboard cannot be read back: the values shown are the ones last applied from here. "
-                       "Fn+Space on the keyboard still cycles the firmware's own presets.");
+    auto *note = muted(tr("This keyboard cannot be read back: the values shown are the ones last applied from here. "
+                       "Fn+Space on the keyboard still cycles the firmware's own presets."));
     note->setWordWrap(true);
     v->addWidget(note);
 
@@ -218,7 +218,7 @@ void Zone4Tab::apply(bool off) {
     }
     busy_ = true;
     syncEnabled();
-    status_->setText(QStringLiteral("<span style='color:%1'>Applying…</span>").arg(theme::MUTED));
+    status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED, tr("Applying…")));
     lighting::run(req, this, [this, off](const privileged::Result &r) {
         busy_ = false;
         syncEnabled();
@@ -231,6 +231,6 @@ void Zone4Tab::apply(bool off) {
                                  .arg(theme::WARN, tr("Sent to controller, but the settings could not be saved; the next start shows the old ones.")));
             return;
         }
-        status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::OK, off ? QStringLiteral("Lights off") : tr("Sent to controller; readback unavailable")));
+        status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::OK, off ? tr("Lights off") : tr("Sent to controller; readback unavailable")));
     }, &access_);
 }

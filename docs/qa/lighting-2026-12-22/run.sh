@@ -22,7 +22,7 @@ cat "$here/gui_cases.cpp" >> "$work/gui.cpp"
 c++ -std=gnu++20 -O1 -g -fPIC -fsanitize=address,undefined -DQT_NO_KEYWORDS -DCENTURION_HELPER_DIR='"/usr/libexec/centurion"' \
     -I"$gui/src" $(pkg-config --cflags Qt6Widgets Qt6DBus) "$work/gui.cpp" \
     $(find "$work/build/CMakeFiles/centurion-reactivelighting-test.dir" -name '*.o' ! -path '*/tests/*') \
-    -o "$work/gui" $(pkg-config --libs Qt6Widgets Qt6DBus)
+    -o "$work/gui" $(pkg-config --libs Qt6Widgets Qt6DBus) $(pkg-config --libs xkbcommon 2>/dev/null)
 wait
 
 cd "$work"
