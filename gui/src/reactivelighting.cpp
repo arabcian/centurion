@@ -88,7 +88,8 @@ QString description(lighting::LiveMode mode) {
 }
 
 // The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
-constexpr auto RotateColorsKey = "lighting/rotate_colors";
+constexpr auto RotateColorsKey = "lighting/rotate_colors";  // sound effects; screen effects too until they had their own
+constexpr auto RotateScreenKey = "lighting/rotate_screen_colors";
 /// The lamp layout of the last live stream, so the previews show the keyboard before the next one starts.
 constexpr auto LayoutKey = "lighting/lamp_layout";
 constexpr auto LiveAreaKey = "lighting/live_area", LettersKey = "lighting/live_letters", WasdKey = "lighting/live_wasd";
@@ -169,7 +170,10 @@ struct ReactiveLighting::ScreenCapture {
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     : QObject(parent), access_(access), sources_(new LightingSources(this)),
       resource_(new ResourceReactive(access, *sources_, this)),
-      rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+      rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()),
+      // Screen effects show the picture's own colours, unless the user had chosen rotation for every effect.
+      rotateScreen_(guiSettings().value(QLatin1String(RotateScreenKey),
+                                        guiSettings().value(QLatin1String(RotateColorsKey), false)).toBool()) {
     rearOnly_ = guiSettings().value(QLatin1String(LiveAreaKey)).toString() == QStringLiteral("rear");
     lettersColor_ = savedColor(LettersKey, lettersColor_);
     wasdColor_ = savedColor(WasdKey, wasdColor_);
@@ -435,7 +439,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     headRow->addWidget(statusLine(head), 1);
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
-    rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors."));
+    rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors. Sound and screen effects each keep their own choice."));
     auto *off = new QPushButton(tr("Live effects off"), head);
     off->setObjectName(QStringLiteral("liveOff"));
     off->setToolTip(tr("Stop the live effect: the keyboard shows its stored effect again."));
@@ -448,8 +452,11 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             Q_EMIT changed();
             return;
         }
-        rotateColors_ = enabled;
-        guiSettings().setValue(QLatin1String(RotateColorsKey), enabled);
+        const bool screen = usesScreen(shownMode());
+        // Until it is saved the screen effects' choice follows this one: fix it before they part.
+        if (!screen) guiSettings().setValue(QLatin1String(RotateScreenKey), rotateScreen_);
+        (screen ? rotateScreen_ : rotateColors_) = enabled;
+        guiSettings().setValue(QLatin1String(screen ? RotateScreenKey : RotateColorsKey), enabled);
         screenDirty_ = true;
         Q_EMIT changed();
     });
@@ -585,7 +592,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
                           : known && lighting::rearStripLamps(layout_).isEmpty()
                               ? tr("This keyboard reports no rear strip: the whole keyboard shows the effect.")
                               : tr("Applies to screen effects."));
-        rotate->setChecked(rotateColors_);
+        rotate->setChecked(rotates(shownMode()));
         rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
         off->setEnabled(canSelect(Mode::Off) && (mode_ != Mode::Off || restoreAttempts_ > 0 || pending_ != Mode::Off || probeFor_ != Mode::Off));
         for (const auto &[tile, mode] : tiles) {
@@ -697,7 +704,7 @@ QString ReactiveLighting::streamingMode() const {
 }
 
 QString ReactiveLighting::requestedMode() const {
-    const Mode mode = pending_ != Mode::Off ? pending_ : probeFor_ != Mode::Off ? probeFor_ : mode_;
+    const Mode mode = shownMode();
     if (mode == Mode::Off) return {};
     for (const auto &[value, key] : ModeNames)
         if (value == mode) return QString::fromLatin1(key);
@@ -1006,8 +1013,10 @@ double ReactiveLighting::frameSeconds() {
     return lighting::EffectTick;
 }
 
+bool ReactiveLighting::rotates(Mode mode) const { return usesScreen(mode) ? rotateScreen_ : rotateColors_; }
+
 std::optional<double> ReactiveLighting::paletteTurns() const {
-    if (!rotateColors_) return {};
+    if (!rotates(mode_)) return {};
     constexpr int cycleMs = 16000;
     return double(paletteClock_.elapsed() % cycleMs) / cycleMs;
 }
@@ -1094,7 +1103,7 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    if (!screenDirty_ && !motion_.moving && !history_.moving && !rotateColors_) return;
+    if (!screenDirty_ && !motion_.moving && !history_.moving && !rotates(mode_)) return;
     motion_.seconds = frameSeconds();
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
     lighting::easeFrame(frame, history_, motion_.seconds);
