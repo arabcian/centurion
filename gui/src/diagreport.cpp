@@ -162,17 +162,18 @@ void redactPrivateFields(Report &report) {
     auto paths = report.privatePaths;
     paths.removeDuplicates();
     std::sort(paths.begin(), paths.end(), [](const QString &a, const QString &b) { return a.size() > b.size(); });
-    for (const auto &path : paths) {
-        if (path.size() <= 1 || !path.startsWith(QLatin1Char('/'))) continue;
-        const auto maskPath = [&](QString &text) { text.replace(path, QStringLiteral("[redacted]")); };
-        maskPath(report.raw);
+    const auto mask = [&report](const QString &from, const QString &to) {
+        report.raw.replace(from, to);
         for (auto &finding : report.findings) {
-            maskPath(finding.title); maskPath(finding.detail); maskPath(finding.action);
+            finding.title.replace(from, to); finding.detail.replace(from, to); finding.action.replace(from, to);
         }
         for (auto &table : report.tables)
             for (auto &row : table.rows)
-                for (auto &cell : row) maskPath(cell);
-    }
+                for (auto &cell : row) cell.replace(from, to);
+    };
+    for (const auto &path : paths)
+        if (path.size() > 1 && path.startsWith(QLatin1Char('/'))) mask(path, QStringLiteral("[redacted]"));
+    for (auto it = report.privateNames.cbegin(); it != report.privateNames.cend(); ++it) mask(it.key(), it.value());
 }
 
 QJsonObject archiveSnapshot(const Report &source) {

@@ -2,7 +2,7 @@
 # Centurion sleep log (systemd / elogind system-sleep hook): one JSON line per sleep in
 # /var/log/centurion/sleep.log for Health → Sleep — how long, how much battery it cost, which
 # source woke the machine, the hardware sleep residency and the NVIDIA dGPU state on the way in and out.
-# Reads sysfs only, writes nothing else, and never holds up a suspend (every read is a plain file read).
+# Reads sysfs and the kernel log only, writes nothing else, and never holds up a suspend.
 #   $1 = pre | post     $2 = suspend | hibernate | hybrid-sleep | suspend-then-hibernate
 STATE=/run/centurion/sleep-pre
 LOG=/var/log/centurion/sleep.log
@@ -73,6 +73,9 @@ wakecounts() {
 	done
 }
 
+# The kernel's latest "PM: suspend entry (deep)" with its time stamp: mem_sleep only says which state is selected.
+entry() { dmesg 2>/dev/null | grep 'PM: suspend entry (' | tail -n 1; }
+
 mkdir -p /run/centurion /var/log/centurion /var/lib/centurion 2>/dev/null
 BOOT=$(rd /proc/sys/kernel/random/boot_id)
 
@@ -91,6 +94,7 @@ pre)
 		printf '%s\n' "$(date +%s)" "$2" "$(bat)" "$(dgpu)" "$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/power/mem_sleep 2>/dev/null)"
 		devices=$(connected_devices)
 		[ -z "$devices" ] || printf 'devices %s\n' "$devices"
+		printf 'entry %s\n' "$(entry)"
 		wakecounts
 	} > "$STATE.tmp" 2>/dev/null && mv -f "$STATE.tmp" "$STATE"
 	;;
@@ -104,7 +108,11 @@ post)
 	t1=$(date +%s); b1=$(bat); g1=$(dgpu)
 	devices=$(sed -n '6s/^devices //p' "$STATE")
 	[ -z "$devices" ] || devices=",\"connected_devices\":$devices"
-	woke=$(wakecounts | awk -v f="$STATE" 'BEGIN { while ((getline l < f) > 0) { n++; if (n > 5 && l !~ /^devices /) { split(l, a, " "); c[a[1]] = a[2] } } }
+	# The same line as before the sleep, or none: the entry is unknown.
+	entered=$(entry)
+	[ "$entered" != "$(sed -n '6,7s/^entry //p' "$STATE")" ] || entered=
+	case "$entered" in *'(s2idle)') entered=s2idle ;; *'(shallow)') entered=shallow ;; *'(deep)') entered=deep ;; *) entered= ;; esac
+	woke=$(wakecounts | awk -v f="$STATE" 'BEGIN { while ((getline l < f) > 0) { n++; if (n > 5 && l !~ /^(devices|entry) /) { split(l, a, " "); c[a[1]] = a[2] } } }
 		{ if (($1 in c) && $2 > c[$1]) { printf "%s%s", s, $1; s = "," } }')
 	set -- $b0; e0=${1:-0}; full=${2:-0}; unit=${3:-uWh}; c0=${4:-}; st0=${5:-}
 	set -- $b1; e1=${1:-0}; unit1=${3:-}; c1=${4:-}; st1=${5:-}
@@ -115,8 +123,8 @@ post)
 	hw=$(rd /sys/power/suspend_stats/last_hw_sleep)
 	fails=$(rd /sys/power/suspend_stats/fail)
 	irq=$(rd /sys/power/pm_wakeup_irq)
-	line=$(printf '{"start":%s,"end":%s,"kind":"%s","mode":"%s","energy_before":%s,"energy_after":%s,"full":%s,"unit":"%s","unit_after":"%s","status_after":"%s","boot":"%s","cap_before":"%s","cap_after":"%s","status_before":"%s","dgpu_before":"%s","dgpu_after":"%s","hw_sleep_us":"%s","fail_total":"%s","wake_irq":"%s","woke_by":"%s"%s}' \
-		"${t0:-0}" "$t1" "$kind" "$mode" "$e0" "$e1" "$full" "$unit" "$unit1" "$st1" "$preboot" "$c0" "$c1" "$st0" "$g0" "$g1" "$hw" "$fails" "$irq" "$woke" "$devices")
+	line=$(printf '{"start":%s,"end":%s,"kind":"%s","mode":"%s","entered":"%s","energy_before":%s,"energy_after":%s,"full":%s,"unit":"%s","unit_after":"%s","status_after":"%s","boot":"%s","cap_before":"%s","cap_after":"%s","status_before":"%s","dgpu_before":"%s","dgpu_after":"%s","hw_sleep_us":"%s","fail_total":"%s","wake_irq":"%s","woke_by":"%s"%s}' \
+		"${t0:-0}" "$t1" "$kind" "$mode" "$entered" "$e0" "$e1" "$full" "$unit" "$unit1" "$st1" "$preboot" "$c0" "$c1" "$st0" "$g0" "$g1" "$hw" "$fails" "$irq" "$woke" "$devices")
 	if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt "$MAX" ]; then
 		tail -c "$((MAX * 3 / 4))" "$LOG" | sed '1d' > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG"
 	fi

@@ -122,23 +122,34 @@ impl Journal {
     }
 
     /// Restores the originals, newest change first: all of them, or only `target`. A value that something else has set
-    /// since is reported once and is then no longer Testing's.
-    pub fn restore(&mut self, hw: &dyn Hardware, target: Option<&Change>) -> Result<(), String> {
-        let mut errors = Vec::new();
+    /// since is reported once and is then no longer Testing's. One row per setting, whatever became of the others:
+    /// {"kind", "label", "original", "applied", "live": the value now, null when unreadable, "error"?}.
+    pub fn restore(&mut self, hw: &dyn Hardware, target: Option<&Change>) -> Vec<Value> {
+        let mut rows = Vec::new();
         for i in (0..self.changes.len()).rev() {
             let change = &mut self.changes[i];
             if target.is_some_and(|t| !t.same_target(change)) { continue; }
             let foreign = hw.live(change).is_some_and(|v| v != change.original && v != change.applied);
             let result = put_back(hw, change, &change.original);
             let done = foreign || result.is_ok();
-            if let Err(e) = result { errors.push(format!("{}: {e}", change.label)); }
+            let live = hw.live(change);
+            let mut row = json!({"kind": change.kind, "label": change.label, "original": change.original,
+                "applied": change.applied, "live": live});
+            if let Err(e) = result { row["error"] = json!(e); }
+            rows.push(row);
             if done {
                 if i + 1 == self.changes.len() { self.trial = None; }
                 self.changes.remove(i);
-            } else if let Some(live) = hw.live(change) { change.applied = live; }
+            } else if let Some(live) = live { change.applied = live; }
         }
-        if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+        rows
     }
+}
+
+/// The errors in the rows of `Journal::restore`, one line each; None = every setting is back.
+pub fn restore_error(rows: &[Value]) -> Option<String> {
+    let errors: Vec<_> = rows.iter().filter_map(|r| Some(format!("{}: {}", r["label"].as_str()?, r["error"].as_str()?))).collect();
+    (!errors.is_empty()).then(|| errors.join("\n"))
 }
 
 /// Never overwrites a value that something else has set since.
@@ -233,7 +244,7 @@ mod tests {
         let (hw, mut j) = (Fake::with(&[("a", 4)]), Journal::default());
         for v in [3, 2, 1] { hw.change(&mut j, "a", v, false); }
         assert_eq!((j.changes.len(), &j.changes[0].original, &j.changes[0].applied), (1, &json!([4]), &json!([1])));
-        j.restore(&hw, None).unwrap();
+        assert_eq!(j.restore(&hw, None), [json!({"kind": "pcie", "label": "a", "original": [4], "applied": [1], "live": [4]})]);
         assert_eq!(hw.get("a"), json!([4]));
         assert!(j.changes.is_empty());
     }
@@ -283,9 +294,13 @@ mod tests {
         for id in ["a", "b", "c"] { hw.change(&mut j, id, 1, false); }
         hw.set("a", 2);
         hw.values.borrow_mut().remove("b");
-        let error = j.restore(&hw, None).unwrap_err();
+        let rows = j.restore(&hw, None);
+        let error = restore_error(&rows).unwrap();
         assert!(error.contains("a: Changed outside") && error.contains("b: The setting is no longer"), "{error}");
         assert_eq!(*hw.writes.borrow(), ["c"]);
+        // Newest first: c is back, b is gone, a keeps the foreign value, which only this reply still knows.
+        assert_eq!(rows.iter().map(|r| r["live"].clone()).collect::<Vec<_>>(), [json!([4]), Value::Null, json!([2])]);
+        assert!(rows[0].get("error").is_none());
         assert_eq!(j.changes.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["b"], "a foreign value is reported once");
         // Changed elsewhere to 2, then again in Testing: 2 is the value to return to.
         let (hw, mut j) = (Fake::with(&[("a", 4)]), Journal::default());
@@ -306,12 +321,12 @@ mod tests {
         hw.change(&mut j, "a", 1, false);
         hw.change(&mut j, "b", 1, true);
         let a = j.changes[0].clone();
-        j.restore(&hw, Some(&a)).unwrap();
+        assert_eq!(restore_error(&j.restore(&hw, Some(&a))), None);
         assert_eq!((hw.get("a"), hw.get("b"), j.trial.is_some()), (json!([4]), json!([1]), true));
         // Restore all: newest first, and the trial is over.
         hw.change(&mut j, "a", 1, false);
         hw.writes.borrow_mut().clear();
-        j.restore(&hw, None).unwrap();
+        assert_eq!(restore_error(&j.restore(&hw, None)), None);
         assert_eq!(*hw.writes.borrow(), ["a", "b"]);
         assert!(j.trial.is_none());
     }

@@ -39117,11 +39117,8 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Stop</source><translation>Durdur</translation></message>
         <message><source>Read the battery until it has reported enough new values, 12 to 45 seconds, and read PCIe settings and AER counters at both ends.</source><translation>Pil yeterince yeni değer bildirene kadar 12 ile 45 saniye arasında ölçer. Ölçümün başında ve sonunda PCIe ayarlarını ve AER sayaçlarını okur.</translation></message>
         <message><source>Not entered</source><translation>Girilmedi</translation></message>
-        <message><source>Optional. After each capture, enter the same workload latency statistic, such as p95 read latency or p95 network RTT.</source><translation>İsteğe bağlı. Her ölçümden sonra aynı iş yükü gecikme istatistiğini girin. Örneğin p95 okuma gecikmesini veya p95 ağ gidiş dönüş süresini kullanın.</translation></message>
         <message><source>Workload latency</source><translation>İş yükü gecikmesi</translation></message>
-        <message><source>Workload latency %1</source><translation>İş yükü gecikmesi %1</translation></message>
         <message><source>NVMe Thermal</source><translation>NVMe Isı Yönetimi</translation></message>
-        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın. Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı canlı gösterir.</translation></message>
         <message><source>Read controllers</source><translation>Denetleyicileri oku</translation></message>
         <message><source>NVIDIA Options</source><translation>NVIDIA Seçenekleri</translation></message>
         <message><source>Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücüyü veya bir modül seçeneğini değiştirmeden önce referansı kaydedin. Açılıştan sonra tekrar okuyun. Her deneyde tek değişkeni değiştirip uykudan dönüşü, profil oluşturucu erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
@@ -39148,7 +39145,6 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Observation ended · %1 samples</source><translation>Gözlem bitti · %1 örnek</translation></message>
         <message><source>Capture stopped. Previous results are available.</source><translation>Ölçüm durduruldu. Önceki sonuçlar görüntülenebilir.</translation></message>
         <message><source>Reading controller capabilities and current thresholds…</source><translation>Denetleyici yetenekleri ve etkin eşikler okunuyor…</translation></message>
-        <message><source>Read complete. The next reading will compare SMART counters.</source><translation>Okuma tamamlandı. Sonraki okumada SMART sayaçları karşılaştırılacak.</translation></message>
         <message><source>Reading loaded module values…</source><translation>Yüklü modülün değerleri okunuyor…</translation></message>
         <message><source>Saved as the comparison baseline.</source><translation>Karşılaştırma referansı olarak kaydedildi.</translation></message>
         <message><source>Could not save the local baseline.</source><translation>Yerel referans kaydedilemedi.</translation></message>
@@ -39182,6 +39178,58 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>What is running now</source><translation>Şu anda çalışan yük</translation></message>
         <message><source>Choose this when you start or stop a load yourself. The report compares the readings under each load.</source><translation>Yükü kendiniz başlattığınızda veya durdurduğunuzda bunu seçin. Rapor her yükteki ölçümleri karşılaştırır.</translation></message>
         <message><source>Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone.</source><translation>Her örnekte NVML ile GPU gücünü, sürücünün sınırını, yükü ve sıcaklığı, ayrıca PCIe bağlantısının hızını ve hatalarını okur. Bunu yalnızca GPU zaten uyanıkken yapar. Bu çalışırken GPU uykuya geçemez. Kapalıyken GPU'ya dokunulmaz.</translation></message>
+        <message><source>Optional. After each capture, enter the latencies another program measured during it: one number per line, pasted or from a file.</source><translation>İsteğe bağlı. Her ölçümden sonra, başka bir programın ölçüm sırasında kaydettiği gecikmeleri girin. Her satıra bir sayı yazın, yapıştırın veya dosyadan açın.</translation></message>
+        <message><source>Pin reference</source><translation>Referansı sabitle</translation></message>
+        <message><source>The reading of %1 is the reference now.</source><translation>Referans artık %1 okuması.</translation></message>
+        <message><source>The next readings are compared with the last one. Without this, they are compared with the first reading of this visit.</source><translation>Sonraki okumalar son okumayla karşılaştırılır. Buna basmazsanız bu ziyaretin ilk okumasıyla karşılaştırılır.</translation></message>
+        <message><source>Watch temperatures</source><translation>Sıcaklığı izle</translation></message>
+        <message><source>Reads the drive&apos;s sensors every 10 seconds for up to an hour while you run your own workload, or the load test. Starts no load. Goes on while you use other pages.</source><translation>Siz kendi iş yükünüzü veya yük testini çalıştırırken diskin sensörlerini 10 saniyede bir, en çok bir saat okur. Yük başlatmaz. Başka sayfaları kullanırken de sürer.</translation></message>
+        <message><source>Save setup</source><translation>Düzeni kaydet</translation></message>
+        <message><source>Saves the length, the GPU choice, the profile, the power source and the computer model of the last observation. No command and no setting value is saved.</source><translation>Son gözlemin süresini, GPU seçimini, profilini, güç kaynağını ve bilgisayar modelini kaydeder. Komut veya ayar değeri kaydedilmez.</translation></message>
+        <message><source>Repeat…</source><translation>Tekrarla…</translation></message>
+        <message><source>Shows the saved setup and what is different now, before anything starts.</source><translation>Hiçbir şey başlamadan önce kayıtlı düzeni ve şimdi neyin farklı olduğunu gösterir.</translation></message>
+        <message><source>GPU power</source><translation>GPU gücü</translation></message>
+        <message><source>CPU package power</source><translation>CPU paket gücü</translation></message>
+        <message><source>All original values are back. For NVIDIA options this is the saved value; the running module keeps its value until the driver is loaded again.</source><translation>Özgün değerlerin hepsi geri geldi. NVIDIA seçeneklerinde bu, kayıtlı değerdir. Çalışan modül, sürücü yeniden yüklenene kadar kendi değerini korur.</translation></message>
+        <message><source>Restored Values</source><translation>Geri Alınan Değerler</translation></message>
+        <message><source>Stop watching</source><translation>İzlemeyi durdur</translation></message>
+        <message><source>%1 · %2, readings: %3</source><translation>%1 · %2, okuma: %3</translation></message>
+        <message><source>Enter latency for %1…</source><translation>%1 için gecikme gir…</translation></message>
+        <message><source>Workload Latency, Capture %1</source><translation>İş Yükü Gecikmesi, Ölçüm %1</translation></message>
+        <message><source>Paste the latencies another program measured during this capture, one number per line. A point or a comma marks decimals. Use the same kind and unit for A and B.</source><translation>Başka bir programın bu ölçüm sırasında kaydettiği gecikmeleri yapıştırın, her satırda bir sayı olsun. Ondalık için nokta veya virgül kullanılabilir. A ve B için aynı türü ve birimi seçin.</translation></message>
+        <message><source>s</source><translation>sn</translation></message>
+        <message><source>Measured</source><translation>Ölçülen</translation></message>
+        <message><source>Unit</source><translation>Birim</translation></message>
+        <message><source>Latencies, one per line</source><translation>Gecikmeler, her satırda bir tane</translation></message>
+        <message><source>Open file…</source><translation>Dosya aç…</translation></message>
+        <message><source>Too long. At most 1 MiB and %1 lines are read.</source><translation>Çok uzun. En çok 1 MiB ve %1 satır okunur.</translation></message>
+        <message><source>Open Latencies</source><translation>Gecikmeleri Aç</translation></message>
+        <message><source>No line is a number.</source><translation>Hiçbir satır sayı değil.</translation></message>
+        <message><source>The setup of the last observation is saved.</source><translation>Son gözlemin düzeni kaydedildi.</translation></message>
+        <message><source>The setup could not be saved.</source><translation>Düzen kaydedilemedi.</translation></message>
+        <message><source>Repeat Observation</source><translation>Gözlemi Tekrarla</translation></message>
+        <message><source>Saved setup: %1 min · live GPU readings %2 · profile %3 · power source %4</source><translation>Kayıtlı düzen: %1 dk · canlı GPU okumaları %2 · profil %3 · güç kaynağı %4</translation></message>
+        <message><source>on</source><translation>açık</translation></message>
+        <message><source>off</source><translation>kapalı</translation></message>
+        <message><source>The conditions are the same now.</source><translation>Koşullar şimdi de aynı.</translation></message>
+        <message><source>Different now:
+%1
+
+The results may not be comparable. Change this yourself first, or start anyway.</source><translation>Şimdi farklı:
+%1
+
+Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya da yine de başlatın.</translation></message>
+        <message><source>Load test ended. The temperature is watched until the drive has cooled down.</source><translation>Yük testi bitti. Sıcaklık, disk soğuyana kadar izleniyor.</translation></message>
+        <message><source>Read complete. This is the reference for the next readings.</source><translation>Okuma bitti. Sonraki okumaların referansı bu.</translation></message>
+        <message><source>Read complete. Compared with the reading of %1.</source><translation>Okuma bitti. %1 okumasıyla karşılaştırıldı.</translation></message>
+        <message><source>NVMe Temperature Watch</source><translation>NVMe Sıcaklık İzleme</translation></message>
+        <message><source>Watching the temperatures…</source><translation>Sıcaklıklar izleniyor…</translation></message>
+        <message><source>Reads and writes</source><translation>Okuma ve yazma</translation></message>
+        <message><source>Watching %1 · no temperature could be read</source><translation>%1 izleniyor · sıcaklık okunamadı</translation></message>
+        <message><source>Watching %1 · %2 min · %3 °C</source><translation>%1 izleniyor · %2 dk · %3 °C</translation></message>
+        <message><source>Temperature watch ended · %1 readings</source><translation>Sıcaklık izleme bitti · %1 okuma</translation></message>
+        <message><source>Reading the drive&apos;s counters…</source><translation>Diskin sayaçları okunuyor…</translation></message>
+        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload, and to compare HCTM or APST values over several runs.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın. Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı canlı gösterir. Sıcaklığı izle düğmesi yük başlatmaz: kendi iş yükünüz için ve HCTM veya APST değerlerini birkaç koşuda karşılaştırmak için kullanın.</translation></message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -39223,7 +39271,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Keeping the change…</source><translation>Değişiklik korunuyor…</translation></message>
         <message><source>Restoring the value…</source><translation>Değer geri yükleniyor…</translation></message>
         <message><source>Kept. The original value can still be restored.</source><translation>Korundu. İlk değer daha sonra da geri yüklenebilir.</translation></message>
-        <message><source>The original value is back.</source><translation>İlk değer geri yüklendi.</translation></message>
         <message><source>The previous value is back.</source><translation>Önceki değer geri yüklendi.</translation></message>
         <message><source>The trial has ended. The running value is shown.</source><translation>Deneme süresi doldu. Şu an geçerli olan değer gösteriliyor.</translation></message>
         <message><source>Temperatures are in Celsius. Select Off at the bottom of the range to disable a threshold. T1 must be below T2 when both are active.</source><translation>Sıcaklıklar santigrat cinsindendir. Eşiği devre dışı bırakmak için aralığın en altındaki Kapalı seçeneğini kullanın. İkisi de etkinse T1, T2’den düşük olmalıdır.</translation></message>
@@ -39270,6 +39317,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Saved for the next module load.</source><translation>Modülün sonraki yüklenmesi için kaydedildi.</translation></message>
         <message><source>Applied and confirmed.</source><translation>Uygulandı ve doğrulandı.</translation></message>
         <message><source>The helper timed out and is still finishing. Refresh before retrying.</source><translation>Yardımcı işlem zaman aşımına uğradı ve hâlâ çalışıyor. Tekrar denemeden önce değerleri yenileyin.</translation></message>
+        <message><source>%1: original %2 · set in Testing %3 · now %4. %5</source><translation>%1: özgün %2 · Testing&apos;de yazılan %3 · şimdi %4. %5</translation></message>
     </context>
     <context>
         <name>HelperStream</name>
@@ -39439,7 +39487,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>%1 ms</source><translation>%1 ms</translation></message>
         <message><source>3 s</source><translation>3 sn</translation></message>
         <message><source>0.1 s</source><translation>0,1 sn</translation></message>
-        <message><source>Median and 95th percentile of single 4 KiB reads, each after a pause in which nothing else used the drive.</source><translation>Tek tek yapılan 4 KiB okumaların ortancası ve 95. yüzdelik dilimi. Her okuma, diski başka hiçbir şeyin kullanmadığı bir duraklamadan sonra yapılır.</translation></message>
         <message><source>Drive Latency After a Pause</source><translation>Duraklama Sonrası Disk Gecikmesi</translation></message>
         <message><source>Drive</source><translation>Disk</translation></message>
         <message><source>Pause</source><translation>Duraklama</translation></message>
@@ -39467,7 +39514,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Average</source><translation>Ortalama</translation></message>
         <message><source>Lowest to highest</source><translation>En düşük ve en yüksek</translation></message>
         <message><source>New battery readings</source><translation>Yeni pil okuması</translation></message>
-        <message><source>Measuring A before and after B cancels a steady drift, such as a machine that is cooling down.</source><translation>A değerini B’den önce ve sonra ölçmek, örneğin makine soğurken oluşan düzenli kaymayı dengeler.</translation></message>
         <message><source>%1 W</source><translation>%1 W</translation></message>
         <message><source>%1 to %2 W</source><translation>%1 – %2 W</translation></message>
         <message><source>The battery reported too few new readings to compare A and B.</source><translation>Pil, A ile B’yi karşılaştırmaya yetecek kadar yeni okuma vermedi.</translation></message>
@@ -39526,8 +39572,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Capture durations A %1 s · B %2 s. Compare counts over similar durations.</source><translation>Ölçüm süreleri A %1 sn · B %2 sn. Sayaçları benzer sürelerle karşılaştırın.</translation></message>
         <message><source>A fixed PCIe generation and width could not be verified for the changed setting.</source><translation>Değişen ayar için PCIe neslinin ve bağlantı genişliğinin sabit kaldığı doğrulanamadı.</translation></message>
         <message><source>Some PCIe values changed during a capture, were unreadable or belonged to a different device.</source><translation>Bazı PCIe değerleri ölçüm sırasında değişti, okunamadı veya farklı bir aygıta aitti.</translation></message>
-        <message><source>Workload latency A %1 ms · B %2 ms · Δ %3 ms</source><translation>İş yükü gecikmesi A %1 ms · B %2 ms · Δ %3 ms</translation></message>
-        <message><source>Entered from an external workload measurement.</source><translation>Harici iş yükü ölçümünden girildi.</translation></message>
         <message><source>Enter workload latency for both captures to compare it.</source><translation>Gecikmeyi karşılaştırmak için her iki ölçümün değerini girin.</translation></message>
         <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
         <message><source>Compare suspend and resume with S0ix enabled, using the same VRAM load.</source><translation>S0ix açıkken, aynı VRAM yüküyle uykuya geçişi ve uykudan dönüşü karşılaştırın.</translation></message>
@@ -39928,7 +39972,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Xid / GSP events</source><translation>Xid / GSP olayları</translation></message>
         <message><source>Display</source><translation>Ekran</translation></message>
         <message><source>Differences after the wake</source><translation>Uyanma sonrası farklar</translation></message>
-        <message><source>Mode is the setting selected when the sleep began. Hardware sleep is the measured share of the time; it stays unknown when nothing reports it. Events are searched until 5 minutes after the wake and need Centurion&apos;s saved event log.</source><translation>Kip, uyku başladığında seçili olan ayardır. Donanım uykusu, sürenin ölçülen payıdır; hiçbir kaynak bildirmezse bilinmiyor olarak kalır. Olaylar uyanmadan 5 dakika sonrasına kadar aranır ve Centurion&apos;ın kayıtlı olay günlüğü gerekir.</translation></message>
         <message><source>Sleep Trials by Condition</source><translation>Koşula Göre Uyku Denemeleri</translation></message>
         <message><source>Driver</source><translation>Sürücü</translation></message>
         <message><source>GPU mode</source><translation>GPU kipi</translation></message>
@@ -39938,7 +39981,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Resumed</source><translation>Uyandı</translation></message>
         <message><source>With GPU events</source><translation>GPU olaylı</translation></message>
         <message><source>Display returned</source><translation>Ekran geri geldi</translation></message>
-        <message><source>Each result is counted out of the trials where it is known. Compare two rows only when one condition differs. A few trials do not prove a difference. VRAM in use was read when the sleep was marked.</source><translation>Her sonuç, bilindiği denemeler içinden sayılır. İki satırı yalnızca tek bir koşul farklıysa karşılaştırın. Birkaç deneme farkı kanıtlamaz. Kullanılan VRAM, uyku işaretlendiğinde okunmuştur.</translation></message>
         <message><source>Never resumed</source><translation>Hiç uyanmadı</translation></message>
         <message><source>Sleep attempt failed</source><translation>Uyku girişimi başarısız</translation></message>
         <message><source>No sleep recorded</source><translation>Kayıtlı uyku yok</translation></message>
@@ -40040,6 +40082,120 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>The port's target speed keeps it below the %1 GT/s both ends can do.</source><translation>Bağlantı noktasının hedef hızı, bağlantıyı iki ucun desteklediği %1 GT/s değerinin altında tutuyor.</translation></message>
         <message><source>The GPU's link reported new errors: %1 corrected, %2 uncorrected.</source><translation>GPU bağlantısı yeni hatalar bildirdi: %1 düzeltilmiş, %2 düzeltilemeyen.</translation></message>
         <message><source>Errors counted before the observation are left out. The table shows under which load they came; this does not name the cause.</source><translation>Gözlemden önce sayılan hatalar dahil değildir. Tablo, hataların hangi yükte geldiğini gösterir. Bu, nedeni belirtmez.</translation></message>
+        <message><source>(only %1 readings)</source><translation>(yalnızca %1 okuma)</translation></message>
+        <message><source>s</source><translation>sn</translation></message>
+        <message><source>B used less power, but PCIe errors came with it: A %1 · B %2 new errors.</source><translation>B daha az güç harcadı ama PCIe hataları arttı: yeni hata A %1 · B %2.</translation></message>
+        <message><source>Errors are repeated transfers and can cost more than the setting saves.</source><translation>Her hata yinelenen bir aktarımdır. Bunun bedeli, ayarın sağladığı kazancı aşabilir.</translation></message>
+        <message><source>Keep A unless a repeat shows no errors with B.</source><translation>Tekrarında B hatasız çıkmadıkça A&apos;da kalın.</translation></message>
+        <message><source>Disk read</source><translation>Disk okuması</translation></message>
+        <message><source>Network round trip</source><translation>Ağ gidiş dönüşü</translation></message>
+        <message><source>Frame time</source><translation>Kare süresi</translation></message>
+        <message><source>Other</source><translation>Diğer</translation></message>
+        <message><source>Restored Values</source><translation>Geri Alınan Değerler</translation></message>
+        <message><source>Original</source><translation>Özgün</translation></message>
+        <message><source>Set in Testing</source><translation>Testing&apos;de yazılan</translation></message>
+        <message><source>Now</source><translation>Şimdi</translation></message>
+        <message><source>Now was read after the restore. A value that something else has set since is left as it is.</source><translation>Şimdi sütunu geri almadan sonra okundu. Sonradan başka bir şeyin değiştirdiği değere dokunulmaz.</translation></message>
+        <message><source>Saved value restored. The running module keeps its value until the driver is loaded again.</source><translation>Kayıtlı değer geri alındı. Çalışan modül, sürücü yeniden yüklenene kadar kendi değerini korur.</translation></message>
+        <message><source>Restored</source><translation>Geri alındı</translation></message>
+        <message><source>%1 (saved)</source><translation>%1 (kayıtlı)</translation></message>
+        <message><source>A/B Summary</source><translation>A/B Özeti</translation></message>
+        <message><source>Capture</source><translation>Ölçüm</translation></message>
+        <message><source>Battery draw</source><translation>Pil tüketimi</translation></message>
+        <message><source>Workload latency, median</source><translation>İş yükü gecikmesi, ortanca</translation></message>
+        <message><source>Workload latency, p95</source><translation>İş yükü gecikmesi, p95</translation></message>
+        <message><source>Latency readings</source><translation>Gecikme okuması</translation></message>
+        <message><source>New PCIe errors</source><translation>Yeni PCIe hatası</translation></message>
+        <message><source>Time suspended</source><translation>Askıda geçen süre</translation></message>
+        <message><source>Errors are the sum of all devices without the root ports&apos; totals. Time suspended belongs to the one device whose setting changed. Fewer than 20 latency readings: p95 is the largest of them.</source><translation>Hatalar, kök bağlantı noktalarının toplamları dışında bütün aygıtların toplamıdır. Askıda geçen süre, ayarı değişen tek aygıta aittir. 20&apos;den az gecikme okumasında p95, okumaların en büyüğüdür.</translation></message>
+        <message><source>Not entered</source><translation>Girilmedi</translation></message>
+        <message><source>not numbers: %1</source><translation>sayı olmayan: %1</translation></message>
+        <message><source>The two workload measurements are of different kinds or units and are not compared.</source><translation>İki iş yükü ölçümünün türü veya birimi farklı, bu yüzden karşılaştırılmadı.</translation></message>
+        <message><source>Each workload measurement needs at least four numbers to be compared.</source><translation>Karşılaştırma için her iş yükü ölçümünde en az dört sayı gerekir.</translation></message>
+        <message><source>The workload took longer with B.</source><translation>İş yükü B ile daha uzun sürdü.</translation></message>
+        <message><source>The workload was quicker with B.</source><translation>İş yükü B ile daha kısa sürdü.</translation></message>
+        <message><source>No clear difference in workload latency between A and B.</source><translation>A ile B arasında iş yükü gecikmesinde belirgin fark yok.</translation></message>
+        <message><source>Measured outside Centurion. A and B count as different when their middle halves do not overlap.</source><translation>Centurion dışında ölçüldü. A ve B, orta yarıları çakışmıyorsa farklı sayılır.</translation></message>
+        <message><source>Median and 95th percentile of single 4 KiB reads, each after a pause in which nothing else used the drive. Under 20 readings the 95th percentile is the largest of them.</source><translation>Tek tek 4 KiB okumaların ortancası ve 95. yüzdelik değeri. Her okumadan önce, diski başka hiçbir şeyin kullanmadığı bir bekleme var. 20&apos;den az okumada 95. yüzdelik değer, okumaların en büyüğüdür.</translation></message>
+        <message><source>B − A of the pair</source><translation>Çiftin B − A farkı</translation></message>
+        <message><source>Measuring A before and after B cancels a steady drift, such as a machine that is cooling down. The average is used because the battery repeats each value until it has a new one: every value counts for as long as it was reported. The journal keeps the same averages.</source><translation>A&apos;yı B&apos;den önce ve sonra ölçmek, bilgisayarın soğuması gibi düzenli bir kaymayı dengeler. Pil, yenisi gelene kadar aynı değeri yineler. Bu yüzden ortalama kullanılır: her değer, bildirildiği süre kadar ağırlık alır. Günlük de aynı ortalamaları saklar.</translation></message>
+        <message><source>The two pairs disagree: B − A was %1 in the first and %2 in the second.</source><translation>İki çift tutarsız: B − A farkı ilkinde %1, ikincisinde %2.</translation></message>
+        <message><source>The draw moved one way through all four steps. A steady drift, such as cooling down, looks like this without any effect of B.</source><translation>Tüketim dört adım boyunca hep aynı yönde değişti. Soğuma gibi düzenli bir kayma, B&apos;nin hiçbir etkisi olmadan da böyle görünür.</translation></message>
+        <message><source>Let the machine settle, keep the workload and screen brightness the same and run it again.</source><translation>Bilgisayarın durulmasını bekleyin, iş yükünü ve ekran parlaklığını aynı tutup yeniden çalıştırın.</translation></message>
+        <message><source>Inconsistent</source><translation>Tutarsız</translation></message>
+        <message><source>New warning / critical minutes</source><translation>Yeni uyarı / kritik dakikası</translation></message>
+        <message><source>%1 min %2 s</source><translation>%1 dk %2 sn</translation></message>
+        <message><source>Temperature Watch, %1</source><translation>Sıcaklık İzleme, %1</translation></message>
+        <message><source>Sensor</source><translation>Sensör</translation></message>
+        <message><source>Peak</source><translation>En yüksek</translation></message>
+        <message><source>Time to the peak</source><translation>En yükseğe varış süresi</translation></message>
+        <message><source>Least headroom</source><translation>En düşük pay</translation></message>
+        <message><source>At the end</source><translation>Sonda</translation></message>
+        <message><source>Back within 3 °C of the start, after the peak</source><translation>En yüksekten sonra başlangıcın 3 °C yakınına dönüş</translation></message>
+        <message><source>Watched for %1, one reading every 10 s. Each reading asks the drive for its temperature, which can keep it from its deepest sleep state. Every sensor is compared with its own limit only.</source><translation>%1 izlendi, 10 saniyede bir okundu. Her okuma diske sıcaklığını sorar ve en derin uyku durumuna geçmesini engelleyebilir. Her sensör yalnızca kendi sınırıyla karşılaştırılır.</translation></message>
+        <message><source>It rose by less than 3 °C</source><translation>3 °C&apos;den az yükseldi</translation></message>
+        <message><source>After %1 to %2</source><translation>%1 ile %2 arasında</translation></message>
+        <message><source>Unknown, readings are missing</source><translation>Bilinmiyor, eksik okuma var</translation></message>
+        <message><source>Not yet back</source><translation>Henüz dönmedi</translation></message>
+        <message><source>%1, %2: %3 reached the sensor&apos;s limit of %4.</source><translation>%1, %2: %3 ile sensörün %4 sınırına ulaştı.</translation></message>
+        <message><source>%1 went from %2 to %3.</source><translation>%1, %2 sıcaklıktan %3 sıcaklığa çıktı.</translation></message>
+        <message><source>Back within 3 °C of the start, after the peak: %1.</source><translation>En yüksekten sonra başlangıcın 3 °C yakınına dönüş: %1.</translation></message>
+        <message><source>%1 reports no temperature.</source><translation>%1 sıcaklık bildirmiyor.</translation></message>
+        <message><source>HCTM and APST, Watched Runs</source><translation>HCTM ve APST, İzlenen Koşular</translation></message>
+        <message><source>Run</source><translation>Koşu</translation></message>
+        <message><source>APST latency tolerance</source><translation>APST gecikme toleransı</translation></message>
+        <message><source>Read and written</source><translation>Okunan ve yazılan</translation></message>
+        <message><source>Composite, peak</source><translation>Composite, en yüksek</translation></message>
+        <message><source>T1 / T2 time</source><translation>T1 / T2 süresi</translation></message>
+        <message><source>Read latency, 3 s pause, median / p95</source><translation>Okuma gecikmesi, 3 sn bekleme, ortanca / p95</translation></message>
+        <message><source>The drive&apos;s counters are read at the start and end of a run, and only the same drive, firmware and boot are compared. The latency comes from Measure drive latency on the PCIe tab, when it runs after the watch with the same APST value. The tolerance is a permission: whether the drive entered its deepest sleep state is not read.</source><translation>Diskin sayaçları koşunun başında ve sonunda okunur. Yalnızca aynı disk, aynı firmware ve aynı açılış karşılaştırılır. Gecikme, izlemeden sonra aynı APST değeriyle çalıştırılan PCIe sekmesindeki Disk gecikmesini ölç düğmesinden gelir. Tolerans yalnızca bir izindir: diskin en derin uyku durumuna girip girmediği okunmaz.</translation></message>
+        <message><source>%1 GB</source><translation>%1 GB</translation></message>
+        <message><source>Run %1 cannot show the effect of a setting.</source><translation>%1. koşu bir ayarın etkisini gösteremez.</translation></message>
+        <message><source>The drive, its firmware, the boot, HCTM or APST changed during the run or could not be read at both ends.</source><translation>Koşu sırasında disk, firmware, açılış, HCTM veya APST değişti ya da iki uçta birden okunamadı.</translation></message>
+        <message><source>Runs %1 and %2</source><translation>%1. ve %2. koşu</translation></message>
+        <message><source>%1 are not compared.</source><translation>%1 karşılaştırılmadı.</translation></message>
+        <message><source>They need the same drive, firmware and boot, and settings that stayed the same during each run.</source><translation>Aynı disk, firmware ve açılış gerekir. Ayarların da her koşu boyunca aynı kalması gerekir.</translation></message>
+        <message><source>Composite peak %1 °C → %2 °C.</source><translation>En yüksek Composite %1 °C → %2 °C.</translation></message>
+        <message><source>The amount of data could not be compared.</source><translation>Veri miktarı karşılaştırılamadı.</translation></message>
+        <message><source>The runs moved different amounts of data, %1 GB and %2 GB, so temperature and throttling cannot be put down to the setting.</source><translation>Koşularda aktarılan veri farklı: %1 GB ve %2 GB. Bu yüzden sıcaklık ve yavaşlama farkı ayara bağlanamaz.</translation></message>
+        <message><source>%1: HCTM and APST both changed. This is an observation only.</source><translation>%1: HCTM de APST de değişti. Bu yalnızca bir gözlemdir.</translation></message>
+        <message><source>Change one of them at a time.</source><translation>Her seferinde yalnızca birini değiştirin.</translation></message>
+        <message><source>%1: only HCTM changed.</source><translation>%1: yalnızca HCTM değişti.</translation></message>
+        <message><source>%1: only the APST latency tolerance changed.</source><translation>%1: yalnızca APST gecikme toleransı değişti.</translation></message>
+        <message><source>%1: no setting changed, so the difference between them is chance or workload.</source><translation>%1: hiçbir ayar değişmedi. Aradaki fark rastlantı veya iş yükü farkıdır.</translation></message>
+        <message><source>Repeat with the old value to confirm.</source><translation>Doğrulamak için eski değerle yineleyin.</translation></message>
+        <message><source>Selected mode</source><translation>Seçili kip</translation></message>
+        <message><source>Entered mode</source><translation>Girilen kip</translation></message>
+        <message><source>The selected mode is the setting when the sleep began, the entered mode is what the kernel logged. Hardware sleep is the measured share of the time; it stays unknown when nothing reports it. Events are searched until 5 minutes after the wake and need Centurion&apos;s saved event log.</source><translation>Seçili kip, uyku başladığındaki ayardır. Girilen kip, çekirdeğin günlüğe yazdığıdır. Donanım uykusu, sürenin ölçülen payıdır. Hiçbir kaynak bildirmezse bilinmiyor kalır. Olaylar uyanıştan 5 dakika sonrasına kadar aranır ve Centurion&apos;ın kayıtlı olay günlüğünü gerektirir.</translation></message>
+        <message><source>Mode is the entered one, or the selected one when the kernel&apos;s log did not show it. Each result is counted out of the trials where it is known. Compare two rows only when one condition differs. A few trials do not prove a difference. VRAM in use was read when the sleep was marked.</source><translation>Kip, girilen kiptir. Çekirdek günlüğü göstermediyse seçili kiptir. Her sonuç, bilindiği denemeler içinde sayılır. İki satırı yalnızca tek koşul farklıysa karşılaştırın. Birkaç deneme bir farkı kanıtlamaz. Kullanılan VRAM, uyku işaretlenirken okundu.</translation></message>
+        <message><source>at least %1 s</source><translation>en az %1 sn</translation></message>
+        <message><source>readings interrupted</source><translation>okuma kesildi</translation></message>
+        <message><source>then back to %1</source><translation>sonra yine %1</translation></message>
+        <message><source>Time at the new value</source><translation>Yeni değerde kalma süresi</translation></message>
+        <message><source>%1: %2 then, %3 now</source><translation>%1: o zaman %2, şimdi %3</translation></message>
+        <message><source>Computer</source><translation>Bilgisayar</translation></message>
+        <message><source>Notification Sequence</source><translation>Bildirim Sırası</translation></message>
+        <message><source>Codes in order</source><translation>Sırayla kodlar</translation></message>
+        <message><source>Times</source><translation>Zamanlar</translation></message>
+        <message><source>From Notification to State Change</source><translation>Bildirimden Durum Değişimine</translation></message>
+        <message><source>First notification</source><translation>İlk bildirim</translation></message>
+        <message><source>Change</source><translation>Değişim</translation></message>
+        <message><source>Time after the notification</source><translation>Bildirimden sonra geçen süre</translation></message>
+        <message><source>The state is read about five times a second, so a change is known only between two readings. The time from opening the window to the first notification depends on when you pressed and is no key latency. A notification close to a change does not prove that it caused it.</source><translation>Durum saniyede yaklaşık beş kez okunur. Bu yüzden değişimin yalnızca hangi iki okuma arasında olduğu bilinir. Kaydın başlangıcından ilk bildirime geçen süre, tuşa ne zaman bastığınıza bağlıdır ve tuş gecikmesi değildir. Bildirimin değişime yakın olması, ona yol açtığını kanıtlamaz.</translation></message>
+        <message><source>%1 at %2</source><translation>%1, %2</translation></message>
+        <message><source>Keyboard backlight</source><translation>Klavye aydınlatması</translation></message>
+        <message><source>Not certain, notifications were lost</source><translation>Kesin değil, kayıp bildirim var</translation></message>
+        <message><source>Change without a notification</source><translation>Bildirimsiz değişim</translation></message>
+        <message><source>Before the notification</source><translation>Bildirimden önce</translation></message>
+        <message><source>Up to %1 s after it, or just before</source><translation>En çok %1 sn sonra ya da hemen önce</translation></message>
+        <message><source>%1 to %2 s</source><translation>%1 – %2 sn</translation></message>
+        <message><source>Notification, no change seen</source><translation>Bildirim var, değişim görülmedi</translation></message>
+        <message><source>Shared with %1</source><translation>%1 ile ortak</translation></message>
+        <message><source>A notification came, but no observed state changed, in %1 of %2 action windows.</source><translation>%2 işlem kaydının %1 tanesinde bildirim geldi ama izlenen hiçbir durum değişmedi.</translation></message>
+        <message><source>The action may do nothing here, or change something that is not read.</source><translation>İşlem burada bir şey yapmıyor ya da okunmayan bir şeyi değiştiriyor olabilir.</translation></message>
+        <message><source>A state changed without a notification in %1 of %2 action windows.</source><translation>%2 işlem kaydının %1 tanesinde durum, bildirim gelmeden değişti.</translation></message>
+        <message><source>Something else can have changed it, or the firmware does not report it.</source><translation>Başka bir şey değiştirmiş olabilir ya da firmware bunu bildirmiyordur.</translation></message>
+        <message><source>Keyboard backlight: not observed. The kernel reports no level for it.</source><translation>Klavye aydınlatması: gözlenmedi. Çekirdek bunun için bir düzey bildirmiyor.</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

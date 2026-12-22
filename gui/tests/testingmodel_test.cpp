@@ -56,6 +56,14 @@ int main(int argc, char **argv) {
     CHECK((changeLog(root).crashed == QStringList{"Link · l1_1_aspm 1 → 0", "Port · 4 → 1"}));
     CHECK(changeLog(root).crashedBoot == "old-boot");
 
+    // A restore lists every setting, also when one failed, and an NVIDIA option only as saved.
+    const auto back = restoreReport({QJsonObject{{"kind", "pcie"}, {"label", "Port"}, {"original", QJsonArray{4}}, {"applied", QJsonArray{1}}, {"live", QJsonArray{2}}, {"error", "Changed outside"}},
+        QJsonObject{{"kind", "pcie-l1"}, {"label", "Link"}, {"original", QJsonObject{{"l1_1_aspm", "1"}, {"l1_aspm", "1"}}}, {"applied", QJsonObject{{"l1_1_aspm", "0"}, {"l1_aspm", "1"}}}, {"live", QJsonValue()}},
+        QJsonObject{{"kind", "nvidia"}, {"label", "NVreg"}, {"original", QJsonArray{""}}, {"applied", QJsonArray{"1"}}, {"live", QJsonArray{""}}}}).tables.first().rows;
+    CHECK(back.size() == 4 && (back.at(0) == QStringList{"Port", "4", "1", "2", "Changed outside"}));
+    CHECK((back.at(1) == QStringList{"Link · l1_1_aspm", "1", "0", "Unknown", "Restored"}) && back.at(2).at(2) == "1");
+    CHECK(back.at(3).at(3) == QString::fromUtf8("— (saved)") && back.at(3).last().contains("until the driver is loaded again"));
+
     const auto link = [](const char *target, const char *aer, const char *identity) {
         return QJsonObject{{"links", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
             {"port", "0000:00:01.1"}, {"link", "8 GT/s ×16"}, {"target_speed", target}, {"aer", aer}}}}}};
@@ -70,7 +78,14 @@ int main(int argc, char **argv) {
     CHECK(contains(abReport(ab), "B used 2.05 W (20.3%) less than A"));
     // A steady fall over the run is no effect of B.
     ab.blocks = {block(12, 7), block(11, 7), block(10, 7), block(9, 7)};
-    CHECK(contains(abReport(ab), "No clear difference"));
+    CHECK(contains(abReport(ab), "The two pairs disagree: B − A was -1.00 W in the first and +1.00 W in the second."));
+    CHECK(contains(abReport(ab), "moved one way through all four steps") && !contains(abReport(ab), "less than A"));
+    CHECK(abRecord(ab, {}).value("inconsistent").toBool());
+    // Pairs that disagree by less than the noise in their blocks say nothing; pairs that agree keep their result.
+    ab.blocks = {block(10, 7), block(10.1, 7), block(10, 7), block(10.1, 7)};
+    CHECK(contains(abReport(ab), "No clear difference") && !contains(abReport(ab), "disagree") && !abRecord(ab, {}).value("inconsistent").toBool());
+    ab.blocks = {block(10, 7), block(8, 7), block(12, 7), block(10, 7)};
+    CHECK(contains(abReport(ab), "pairs disagree") && !contains(abReport(ab), "moved one way"));
     // Matching repeats do not hide the noise inside the blocks.
     ab.blocks = {block(10, 7), block(10.1, 7), block(10.1, 7), block(10, 7)};
     CHECK(contains(abReport(ab), "No clear difference"));
@@ -94,7 +109,12 @@ int main(int argc, char **argv) {
     CHECK(contains(abReport(ab), "could not be compared completely"));
     ab.latencyB = {};
     CHECK(contains(abReport(ab), "could not be compared completely"));
-    CHECK(contains(latencyReport(disk(fast, late)), "2.10 ms / 2.30 ms"));
+    CHECK(contains(latencyReport(disk(fast, late)), "2.10 ms / 2.30 ms (only 4 readings)"));
+    QJsonArray many;
+    while (many.size() < 19) many << 100;
+    CHECK(contains(latencyReport(disk(many, many)), "(only 19 readings)"));
+    many << 100;
+    CHECK(!contains(latencyReport(disk(many, many)), "(only"));
     CHECK(contains(latencyReport(disk(fast, {})), "in use too often"));
     CHECK(contains(latencyReport({}), "No NVMe drive was found"));
     CHECK(contains(latencyReport({QJsonObject{{"name", "nvme1n1"}, {"error", "gone"}}}), "nvme1n1 could not be read"));
@@ -139,12 +159,35 @@ int main(int argc, char **argv) {
     a.snapshot = withPower("0", "on", "13 / 1 / 0");
     b.start = withPower("1", "on", "17 / 1 / 0");
     b.snapshot = withPower("1", "on", "22 / 2 / 0");
-    a.latencyMs = .75;
-    b.latencyMs = .9;
+    using W = Workload;
+    const auto list = [](const QString &text, W::Kind kind = W::Kind::Disk, W::Unit unit = W::Unit::Ms) { return workload(text, kind, unit); };
+    CHECK((list("0,75\n 0.8 \r\n\nfast\n1.2.3\n-1\nnan\n5")->values == QList<double>{.75, .8, 5}) && list("0,75\nfast\n1.2.3\n-1\nnan\n")->invalid == 4);
+    CHECK(list(QString("1\n").repeated(9999)) && !list(QString("1\n").repeated(10000)));
+    a.workload = list("0.7\n0.75\n0.8\n0.75\nx");
+    b.workload = list("0.9\n0.95\n0.9\n1");
     const auto aspm = pcieComparison(a, b);
     CHECK(contains(aspm, "ASPM L1.1") && contains(aspm, "Disabled") && contains(aspm, "Enabled"));
     CHECK(contains(aspm, "2 / 0 / 0") && contains(aspm, "5 / 1 / 0"));
-    CHECK(contains(aspm, "Δ 0.150 ms") && contains(aspm, "D3cold allowed"));
+    CHECK(contains(aspm, "The workload took longer with B") && contains(aspm, "D3cold allowed"));
+    const auto &sum = aspm.tables.first();
+    CHECK(sum.title == "A/B Summary" && (sum.rows.first() == QStringList{"A", "12.00 W", "0.75 ms", "0.8 ms (only 4 readings)", "Disk read · 4 · not numbers: 1", "2", "Unknown"}));
+    CHECK((sum.rows.last() == QStringList{"B", "9.00 W", "0.9 ms", "1 ms (only 4 readings)", "Disk read · 4", "6", "Unknown"}));
+    CHECK(contains(aspm, "B used less power, but PCIe errors came with it: A 2 · B 6 new errors"));
+    b.workload->kind = W::Kind::Network;
+    CHECK(contains(pcieComparison(a, b), "different kinds or units") && !contains(pcieComparison(a, b), "took longer"));
+    b.workload = list("0.9\n1", W::Kind::Disk, W::Unit::Ms);
+    CHECK(contains(pcieComparison(a, b), "at least four numbers"));
+    b.workload.reset();
+    CHECK(contains(pcieComparison(a, b), "Enter workload latency for both"));
+    // The same cost in the automatic run.
+    auto costly = ab;
+    costly.blocks = {block(10, 7), block(8, 7), block(8, 7), block(10, 7)};
+    costly.a = a;
+    costly.b = b;
+    CHECK(contains(abReport(costly), "A 2 · B 6 new errors"));
+    costly.a = b;
+    costly.b = a;
+    CHECK(!contains(abReport(costly), "came with it"));
     CHECK(!contains(aspm, "Attribution requires one") && !contains(aspm, "No PCIe setting change"));
 
     b.start = b.snapshot = withPower("0", "auto", "22 / 2 / 0");
@@ -174,6 +217,12 @@ int main(int argc, char **argv) {
     addCounters(b.snapshot, "611", "420", "2"); // Counter reset in B.
     const auto evidence = pcieComparison(a, b);
     CHECK(contains(evidence, "Runtime PM Time per Capture") && contains(evidence, "300 / 0") && contains(evidence, "11 / 220"));
+    CHECK(contains(evidence, "Time suspended"));
+    auto sleepy = b;
+    sleepy.start = sleepy.snapshot = withPower("1", "on", "22 / 2 / 0");
+    addCounters(sleepy.start, "600", "200", "5");
+    addCounters(sleepy.snapshot, "650", "350", "5");
+    CHECK(pcieComparison(a, sleepy).tables.first().rows.last().last() == "75%" && pcieComparison(a, sleepy).tables.first().rows.first().last() == "0%");
     CHECK(contains(evidence, "AER Error Types per Capture") && contains(evidence, "correctable/RxErr"));
 
     const auto drive = [](const char *boot, int count) {
@@ -187,6 +236,113 @@ int main(int argc, char **argv) {
     CHECK(nvme.tables.first().rows.first().value(6) == QStringLiteral("5 °C"));
     CHECK(nvme.tables.first().rows.first().value(7) == "2 / 0");
     CHECK(nvmeThermal(drive("other", 10), drive("boot", 12)).tables.first().rows.first().value(7) == "Unknown / Unknown");
+    const auto minutes = [&](const char *boot, const char *firmware, int count) {
+        auto out = drive(boot, 10);
+        auto controller = out.value("controllers").toArray().first().toObject();
+        auto smart = controller.value("smart").toObject();
+        smart.insert("warning_temp_minutes", count);
+        smart.insert("critical_temp_minutes", 1);
+        controller.insert("smart", smart);
+        controller.insert("firmware", firmware);
+        out.insert("controllers", QJsonArray{controller});
+        return out;
+    };
+    const auto hot = [&](const QJsonObject &before, const QJsonObject &now) { return nvmeThermal(before, now).tables.first().rows.first().value(8); };
+    CHECK(hot(minutes("boot", "1", 4), minutes("boot", "1", 7)) == "3 / 0" && hot(minutes("boot", "1", 7), minutes("boot", "1", 4)) == "Unknown / 0");
+    CHECK(hot(minutes("boot", "1", 4), minutes("boot", "2", 7)) == "Unknown / Unknown" && hot(minutes("old", "1", 4), minutes("boot", "1", 7)) == "Unknown / Unknown");
+
+    // The sensors by their own label: another drive, a limit of 65261.8 °C and other disks stay out.
+    const auto link2 = [&](const QString &target, const QString &path) { QDir().mkpath(QFileInfo(root + path).path()); return QFile::link(root + target, root + path); };
+    for (const QString n : {"0", "1"}) {
+        const QString hw = "/sys/devices/nvme" + n + "/hwmon" + n;
+        put(root, hw + "/name", "nvme");
+        put(root, hw + "/temp1_label", "Composite");
+        put(root, hw + "/temp1_input", n == "0" ? "46850" : "30850");
+        put(root, hw + "/temp1_max", "81850");
+        put(root, hw + "/temp2_label", "Sensor 1");
+        put(root, hw + "/temp2_input", "67850");
+        put(root, hw + "/temp2_max", "65261850");
+        put(root, "/sys/devices/nvme" + n + "/power/pm_qos_latency_tolerance_us", "100000");
+        CHECK(link2("/sys/devices/nvme" + n, "/sys/class/nvme/nvme" + n) && link2(hw, "/sys/class/hwmon/hwmon" + n) && link2("/sys/devices/nvme" + n, hw + "/device"));
+    }
+    put(root, "/sys/block/nvme0n1/stat", "  1 0 2000000 5 1 0 1000000 9 0 0 0");
+    put(root, "/sys/block/nvme0n1p1/stat", "  1 0 2000000 5 1 0 1000000 9 0 0 0");
+    put(root, "/sys/block/nvme1n1/stat", "  1 0 7 5 1 0 7 9 0 0 0");
+    const auto sensed = nvmeSample("nvme0", root);
+    CHECK((sensed.temps == QMap<QString, double>{{"Composite", 46.85}, {"Sensor 1", 67.85}}) && sensed.readMb == 1024. && sensed.writtenMb == 512.);
+    CHECK((nvmeLimits("nvme0", root) == QMap<QString, double>{{"Composite", 81.85}}) && nvmeTolerance("nvme0", root) == "100000");
+    CHECK(nvmeSample("nvme9", root).temps.isEmpty() && !nvmeSample("nvme9", root).readMb);
+
+    // Warm-up and cooling: the way back is known within two readings.
+    const auto watched = [](const QList<double> &composite, double stepS = 10) {
+        NvmeRun run;
+        run.name = "nvme0";
+        run.limits = {{"Composite", 82}};
+        const auto begin = QDateTime::fromSecsSinceEpoch(1800000000);
+        for (qsizetype i = 0; i < composite.size(); ++i)
+            run.samples << NvmeSample{begin.addMSecs(qint64(i * stepS * 1000)), {{"Composite", composite.at(i)}, {"Sensor 1", 85}}, 1000. * double(i), 0., 0};
+        return run;
+    };
+    const auto curve = [](const NvmeRun &run) { diag::Report out; nvmeCurve(run, out); return out; };
+    const auto back2 = [&](const NvmeRun &run) { return curve(run).tables.first().rows.first().last(); };
+    const auto cooling = watched({40, 50, 70, 60, 42, 41, 40});
+    CHECK((curve(cooling).tables.first().rows.first() == QStringList{"Composite", "40 °C", "70 °C", "20 s", "82 °C", "12 °C", "40 °C", "After 10 s to 20 s"}));
+    CHECK((curve(cooling).tables.first().rows.last() == QStringList{"Sensor 1", "85 °C", "85 °C", "0 s", "Not reported", "Unknown", "85 °C", "It rose by less than 3 °C"}));
+    CHECK(curve(cooling).findings.size() == 1 && nvmeCooled(cooling)); // Sensor 1 is not judged by the limit of Composite
+    CHECK(back2(watched({40, 50, 70, 60, 42, 50, 60})) == "Not yet back" && !nvmeCooled(watched({40, 50, 70, 60, 42})));
+    CHECK(contains(curve(watched({40, 83, 70})), "nvme0, Composite: 83 °C reached the sensor's limit of 82 °C"));
+    auto lost = watched({40, 50, 70, 60, 55, 41, 40, 40});
+    lost.samples[4].temps.clear();
+    CHECK(back2(lost) == "After 10 s to 30 s");                    // 41 follows the missing reading: known only within the gap
+    lost = watched({40, 50, 70, 60, 55, 54});
+    for (int i = 4; i < 6; ++i) lost.samples[i].suspendNs = 60000000000;
+    CHECK(back2(lost) == "Unknown, readings are missing" && nvmeGap(lost, 4) && !nvmeGap(lost, 5));
+
+    // HCTM and APST over the watched runs.
+    const auto settled = [&](int t1, const QString &apst, double gb, int events = 0) {
+        auto run = watched({40, 70});
+        run.samples.last().readMb = gb * 1000;
+        const auto reply = [&](int count) {
+            auto out = drive("boot", count);
+            auto controller = out.value("controllers").toArray().first().toObject();
+            auto thermal = controller.value("thermal").toObject();
+            thermal.insert("tmt1_k", t1);
+            controller.insert("thermal", thermal);
+            out.insert("controllers", QJsonArray{controller});
+            return out;
+        };
+        run.before = reply(10);
+        run.after = reply(10 + events);
+        run.apstBefore = run.apstAfter = apst;
+        return run;
+    };
+    const auto settings = [](const QList<NvmeRun> &runs) { diag::Report out; nvmeSettings(runs, out); return out; };
+    CHECK(settings({cooling}).tables.isEmpty() && settings({cooling}).findings.isEmpty());
+    const auto both = settings({settled(343, "100000", 100, 2), settled(338, "100000", 105)});
+    CHECK(contains(both, "Runs 1 and 2: only HCTM changed") && !contains(both, "different amounts"));
+    CHECK((both.tables.first().rows.first().mid(2, 5) == QStringList{"70 °C / Off", "100000 µs", "100.0 GB", "70 °C", "2 / 0"}) && both.tables.first().rows.first().last() == "Not measured");
+    CHECK(contains(settings({settled(343, "100000", 100), settled(338, "0", 100)}), "HCTM and APST both changed. This is an observation only"));
+    CHECK(contains(settings({settled(343, "100000", 100), settled(343, "0", 50)}), "only the APST latency tolerance changed") && contains(settings({settled(343, "100000", 100), settled(343, "0", 50)}), "different amounts of data"));
+    CHECK(contains(settings({settled(343, "0", 100), settled(343, "0", 100)}), "no setting changed"));
+    QList<NvmeRun> timed{settled(343, "100000", 100), settled(338, "100000", 100)};
+    for (auto &run : timed) run.after.insert("boot", "test-boot");
+    const QJsonArray disks{QJsonObject{{"name", "nvme1n1"}, {"long", late}}, QJsonObject{{"name", "nvme0n1"}, {"long", fast}}};
+    attachLatency(timed, disks, root);
+    CHECK(timed.first().latency.isEmpty() && timed.last().latency.value("name") == "nvme0n1");
+    CHECK(settings(timed).tables.first().rows.last().last() == "82 µs / 90 µs (only 4 readings)");
+    timed.last().latency = {};
+    timed.last().apstAfter = "0"; // APST has changed since
+    attachLatency(timed, disks, root);
+    CHECK(timed.last().latency.isEmpty());
+    auto moved = settled(343, "0", 100);
+    moved.apstAfter = "100000";
+    CHECK(contains(settings({moved}), "Run 1 cannot show the effect") && contains(settings({moved, settled(343, "0", 100)}), "are not compared"));
+    auto reset = settled(343, "0", 100, -3);                       // the counter went back
+    CHECK(settings({reset}).tables.first().rows.first().at(6) == "Unknown / 0");
+    auto otherBoot = settled(338, "0", 100);
+    otherBoot.before.insert("boot", "two");
+    otherBoot.after.insert("boot", "two");
+    CHECK(contains(settings({settled(343, "0", 100), otherBoot}), "are not compared"));
 
     put(root, "/sys/module/nvidia/version", "620.73.04");
     put(root, "/sys/module/nvidia/parameters/NVreg_EnableGpuFirmwareLogs", "0x2");
@@ -277,13 +433,20 @@ int main(int argc, char **argv) {
     auto trialReport = sleepReport(trials);
     CHECK(trialReport.tables.at(1).title == "Sleep Trials" && trialReport.tables.at(2).title == "Sleep Trials by Condition");
     CHECK(trialReport.tables.at(2).rows.size() == 2); // S3 and s2idle are never one row
-    CHECK(trialReport.tables.at(1).rows.at(1).value(3) == "50 %" && trialReport.tables.at(1).rows.at(0).value(3) == "—");
+    CHECK(trialReport.tables.at(1).rows.at(1).value(4) == "50 %" && trialReport.tables.at(1).rows.at(0).value(4) == "—");
+    CHECK(trialReport.tables.at(1).rows.at(1).value(1) == "s2idle" && trialReport.tables.at(1).rows.at(1).value(2) == "Unknown"); // an old log line
     CHECK(contains(trialReport, "Not answered") && contains(trialReport, "S0ixThreshold=256") && contains(trialReport, "S0ixThreshold=not applicable"));
     // No hardware counter and no saved event log are unknown, not zero and not "no events".
     SleepEvidence bare{{slept(t0 + 60, "s2idle")}, {}, {}, bootA, {}, false, {}};
     trialReport = sleepReport(sleepResolve({mark(t0)}, bare));
-    CHECK(trialReport.tables.at(1).rows.first().value(3) == "Unknown" && trialReport.tables.at(1).rows.first().value(6) == "Unknown");
+    CHECK(trialReport.tables.at(1).rows.first().value(4) == "Unknown" && trialReport.tables.at(1).rows.first().value(7) == "Unknown");
     CHECK(trialReport.tables.at(2).rows.first().value(8) == "Unknown" && trialReport.tables.at(2).rows.first().value(9) == "Unknown");
+    // Selected and entered are two columns, and the entered one decides the group.
+    auto other = slept(t0 + 60, "s2idle", "300000000");
+    other.insert("entered", "deep");
+    trialReport = sleepReport(sleepResolve({mark(t0)}, SleepEvidence{{other}, {}, {}, bootA, {}, true, {}}));
+    CHECK((trialReport.tables.at(1).rows.first().mid(1, 2) == QStringList{"s2idle", "S3 (deep)"}) && trialReport.tables.at(1).rows.first().value(4) == "—");
+    CHECK(trialReport.tables.at(2).rows.first().first() == "S3 (deep)" && contains(trialReport, "S0ixThreshold=not applicable"));
     // S0ix off: different thresholds are the same condition.
     bare.sleeps << slept(t0 + 2000, "s2idle");
     CHECK(sleepReport(sleepResolve({mark(t0, "0", "256"), mark(t0 + 1000, "0", "1024")}, bare)).tables.at(2).rows.size() == 1);
@@ -347,7 +510,14 @@ int main(int argc, char **argv) {
     const QList<double> step{60, 60, 60, 60, 75, 75, 75, 75};
     auto drift = watch(step).report();
     CHECK(contains(drift, "1 of 1 limit changes had no visible trigger") && drift.tables.first().rows.size() == 1);
-    CHECK((drift.tables.first().rows.first() == QStringList{"12:00:20", "PL1 (W)", "60", "75", "balanced", "battery", "Nothing seen"}));
+    CHECK((drift.tables.first().rows.first() == QStringList{"12:00:20", "PL1 (W)", "60", "75", "balanced", "battery", "at least 15 s", "Nothing seen"}));
+    // How long a value stayed is known within the readings around it; a sleep, a gap or an unread value ends the count.
+    const auto held = [](const LimitLog &log, int i = 0) { return log.report().tables.first().rows.at(i).at(6); };
+    CHECK(held(watch({60, 60, 75, 75, 75, 60, 60, 60})) == QString::fromUtf8("10 – 20 s · then back to 60") && held(watch({60, 60, 75, 75, 75, 60, 60, 60}), 1) == "at least 10 s");
+    CHECK(held(watch({60, 60, 75, 75, 90, 90})) == QString::fromUtf8("5 – 15 s"));
+    CHECK(held(watch({60, 60, 75, 75, 60, 75, 75})) == "at least 20 s"); // one other reading ended nothing
+    CHECK(held(watch({60, 60, 75, 75, 75, 75, 60, 60}, [](LimitLog &, int i, LimitSample &s) { if (i == 4) s.limits.clear(); })) == QString::fromUtf8("at least 5 s · readings interrupted"));
+    CHECK(held(watch({60, 60, 75, 75, 75, 75}, [](LimitLog &, int i, LimitSample &s) { s.suspendNs = i < 5 ? 0 : 60000000000; })) == QString::fromUtf8("at least 10 s · readings interrupted"));
     CHECK(contains(drift, "60 / 75") && contains(drift, "8 / 8"));
     // One reading that does not last, and noise under 1 W, are no changes.
     CHECK(contains(watch({60, 60, 75, 60, 60, 60.6, 60, 60}).report(), "No persistent limit change observed"));
@@ -383,6 +553,15 @@ int main(int argc, char **argv) {
     // A profile that could not be read once did not change.
     CHECK(!contains(watch(step, [](LimitLog &, int i, LimitSample &sample) { if (i == 4) sample.power.profile.clear(); }).report(), "Profile balanced"));
 
+    // The power chart: one point per sample, nothing where a value was not read, a break after a sleep.
+    const auto points = watch(step, [&](LimitLog &log, int i, LimitSample &s) {
+        if (i == 2) log.setLoad(begin.addSecs(9), Load::Cpu);
+        s.measured.insert(MeasuredCpuPower, 20 + i);
+        s.suspendNs = i < 6 ? 0 : 60000000000;
+    }).power();
+    CHECK(points.size() == 8 && points.at(3).cpu == 23. && !points.at(3).gpu && points.at(1).load == Load::None && points.at(2).load == Load::Cpu);
+    CHECK(!points.first().gap && !points.at(5).gap && points.at(6).gap && !points.at(7).gap);
+
     // The firmware limit stays; brief readings, the driver's limit, scenes and measurements are told apart.
     drift = watch({60, 60, 75, 60, 60, 60}).report();
     CHECK(contains(drift, "1 brief changes") && contains(drift, "Brief Changes"));
@@ -403,8 +582,17 @@ int main(int argc, char **argv) {
         sample.conditions = {{"scene", i < 4 ? "" : "Game"}, {"epp", i == 2 ? "" : "power"}};
         sample.measured.insert(MeasuredCpuPower, i < 4 ? 20 : 50);
     }).report();
-    CHECK(drift.tables.first().rows.first().last() == "Scene None → Game");
-    CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().at(3) == "Game" && drift.tables.at(2).rows.last().at(5) == "50");
+    CHECK(drift.tables.first().rows.first().last() == "Scene None → “Game”");
+    CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().at(3) == "“Game”" && drift.tables.at(2).rows.last().at(5) == "50");
+
+    // A shared copy numbers the scenes; a scene named like a profile takes nothing else with it.
+    drift = watch({60, 60, 75, 75, 75, 60, 60, 60}, [](LimitLog &, int i, LimitSample &sample) {
+        sample.conditions = {{"scene", i < 2 ? "" : i < 5 ? "balanced" : "Scene 1"}};
+    }).report();
+    CHECK(contains(drift, "“balanced” → “Scene 1”"));
+    diag::redactPrivateFields(drift);
+    CHECK(!contains(drift, "“") && contains(drift, "Scene None → #1") && contains(drift, "Scene #1 → #2"));
+    CHECK(drift.tables.at(2).rows.last().at(1) == "balanced" && drift.tables.at(2).rows.last().at(3) == "#2");
 
     // Loads the user marked: less CPU power next to the GPU is no changed setting, and lower demand is named.
     const auto loads = [&](double load, double cross = 70) {
@@ -555,6 +743,22 @@ int main(int argc, char **argv) {
     put(root, "/sys/bus/platform/drivers/amd_x3d_vcache/AMDI0101:00/amd_x3d_mode", "frequency");
     CHECK(cpuConditions(root).value("governor") == "performance, powersave" && cpuConditions(root).value("x3d") == "frequency");
 
+    // A saved observation: another computer, profile or power source is named, and so is one that cannot be read.
+    put(root, "/sys/class/dmi/id/product_version", "Legion Pro 7 16AFR10H");
+    put(root, "/sys/class/dmi/id/product_serial", "SECRET");
+    put(root, "/sys/bus/pci/devices/0000:01:00.0/class", "0x030000");
+    put(root, "/sys/bus/pci/devices/0000:01:00.0/vendor", "0x10de");
+    put(root, "/sys/bus/pci/devices/0000:01:00.0/device", "0x2c59");
+    const auto computer = testingDevice(root);
+    CHECK(computer.contains("Legion Pro 7 16AFR10H · 0x10de:0x2c59") && !computer.contains("SECRET"));
+    const QJsonObject recipe{{"minutes", 15}, {"gpu", true}, {"profile", "balanced"}, {"supply", "battery"}, {"device", computer}};
+    CHECK(recipeMismatches(recipe, power, computer).isEmpty());
+    auto otherPower = power;
+    otherPower.profile = "performance";
+    otherPower.supply.clear();
+    CHECK((recipeMismatches(recipe, otherPower, "other") == QStringList{"Computer: " + computer + " then, other now", "Profile: balanced then, performance now", "Power source: battery then, Unknown now"}));
+    CHECK(recipeMismatches({}, power, computer).size() == 3);
+
     // Sleep cycles.
     const auto sleeps = [&](QJsonArray runs, const QJsonObject &more = {}) {
         QJsonObject run{{"cycles", 3}, {"mode", "s2idle"}, {"ok", true}, {"stopped", "done"}};
@@ -591,13 +795,72 @@ int main(int argc, char **argv) {
     quiet.complete = trial.complete = true;
     trial.counts.insert(event, 2);
     trial.firstMs.insert(event, 750);
-    trial.before = power;
-    trial.after = power;
-    trial.after.profile = "performance";
+    trial.action = "Fn+Q";
+    trial.states = {{0, 5, power, {}}, {4900, 4905, power, {}}};
+    trial.states.last().power.profile = "performance";
     const auto timeline = wmiReport(inventory, quiet, {trial, trial}, "Fn+Q");
     CHECK(contains(timeline, "Notifications by Window") && contains(timeline, "0.75 s"));
     CHECK(contains(timeline, "balanced → performance"));
     CHECK(contains(wmiReport(inventory, trial, {trial, trial}, "Fn+Q"), "Also seen while idle"));
+    // Fn+Q sends E3 and E7, the charger E5, E7 and E9: E7 tells neither apart. Another action does not clear the windows.
+    const auto sent = [&](const QString &name, const QList<uint> &codes) {
+        WmiWindow w;
+        w.action = name;
+        w.complete = true;
+        qint64 ms = 500;
+        for (uint code : codes) w.add(ms += 100, {"wmi", "PNP0C14:00", code});
+        return w;
+    };
+    const QMap<uint, QStringList> codes{{0xe3, {guid}}, {0xe5, {guid}}, {0xe7, {guid}}, {0xe9, {guid}}};
+    WmiWindow still;
+    still.complete = true;
+    QList<WmiWindow> every{sent("Fn+Q", {0xe3, 0xe7, 0xe3}), sent("Fn+Q", {0xe3, 0xe7}), sent("Charger", {0xe5, 0xe7, 0xe9}), sent("Charger", {0xe5, 0xe7, 0xe9})};
+    const auto verdicts = [&](const QString &action) {
+        QMap<QString, QString> out;
+        for (const auto &table : wmiReport(codes, still, every, action).tables)
+            if (table.title == "Action Notifications") for (const auto &row : table.rows) out.insert(row.at(1), row.last());
+        return out;
+    };
+    CHECK((verdicts("Fn+Q") == QMap<QString, QString>{{"0xE3", "Repeatable candidate"}, {"0xE7", "Shared with Charger"}}));
+    CHECK((verdicts("Charger") == QMap<QString, QString>{{"0xE5", "Repeatable candidate"}, {"0xE7", "Shared with Fn+Q"}, {"0xE9", "Repeatable candidate"}}));
+    CHECK(contains(wmiReport(codes, still, every, "Fn+Q"), "0xE3 → 0xE7 → 0xE3") && !contains(wmiReport(codes, still, every, "Fn+Q"), "0xE5 →"));
+    every[2].gaps = every[3].gaps = 1; // windows with lost notifications decide nothing
+    CHECK(verdicts("Fn+Q").value("0xE7") == "Repeatable candidate" && verdicts("Charger").value("0xE5").contains("Capture criteria unmet"));
+    WmiWindow flood;
+    for (int i = 0; i < 501; ++i) flood.add(i, {"wmi", "PNP0C14:00", 0xe3});
+    CHECK(flood.sequence.size() == 500 && flood.gaps == 1);
+
+    // From the first notification at 0.6 s to the change of a state, known between two readings.
+    const auto timed2 = [&](QList<uint> events, qint64 changeAt, qint64 step = 200) {
+        auto w = sent("Fn+Q", events);
+        for (qint64 ms = 0; ms < 2000; ms += step) {
+            w.states << WmiState{ms, ms + 10, power, {}};
+            if (ms >= changeAt) w.states.last().power.profile = "performance";
+        }
+        return w;
+    };
+    const auto delay = [&](const WmiWindow &w) {
+        for (const auto &table : wmiReport(codes, still, {w}, "Fn+Q").tables) if (table.title == "From Notification to State Change") return table.rows.first();
+        return QStringList{};
+    };
+    CHECK((delay(timed2({0xe3}, 1000)) == QStringList{"Fn+Q · 1", "0xE3 at 0.60 s", "Profile", "balanced → performance", "0.20 to 0.41 s"}));
+    CHECK(delay(timed2({0xe3}, 400)).last() == "Before the notification" && delay(timed2({0xe3}, 650, 50)).last() == "0.00 to 0.06 s");
+    CHECK(delay(timed2({0xe3}, 700, 350)).last() == "Up to 0.11 s after it, or just before");
+    CHECK(delay(timed2({0xe3}, 9000)).last() == "Notification, no change seen" && delay(timed2({}, 1000)).last() == "Change without a notification");
+    CHECK(contains(wmiReport(codes, still, {timed2({0xe3}, 9000)}, "Fn+Q"), "no observed state changed, in 1 of 1") && contains(wmiReport(codes, still, {timed2({}, 1000)}, "Fn+Q"), "changed without a notification in 1 of 1"));
+    CHECK(delay(timed2({}, 9000)).isEmpty() && contains(wmiReport(codes, still, {timed2({}, 9000)}, "Fn+Q"), "Keyboard backlight: not observed"));
+    auto uncertain = timed2({0xe3}, 1000);
+    uncertain.gaps = 1;
+    CHECK(delay(uncertain).last().contains("Not certain"));
+    uncertain = timed2({}, 9000);                    // unreadable for a moment is no change
+    uncertain.states[4].power.profile.clear();
+    CHECK(delay(uncertain).isEmpty() && keyboardBacklight(root).isEmpty());
+    put(root, "/sys/class/leds/platform::kbd_backlight/brightness", "2");
+    CHECK(keyboardBacklight(root) == "2");
+    uncertain.states.last().backlight = "2";
+    uncertain.states.first().backlight = "1";
+    CHECK(delay(uncertain).at(2) == "Keyboard backlight" && !contains(wmiReport(codes, still, {uncertain}, "Fn+Q"), "not observed"));
+
     // Codes are named by their GUIDs everywhere, by the observed actions only on the model they were observed on.
     const QStringList power611{"D320289E-8FEA-41E0-86F9-611d83151b5f"};
     CHECK(wmiMeaning(0xE3, power611, root) == "Power mode changed" && wmiMeaning(0xE3, {guid}, root).isEmpty());

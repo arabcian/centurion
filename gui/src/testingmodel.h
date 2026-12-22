@@ -32,6 +32,20 @@ struct ChangeLog {
     QList<QJsonObject> nvidia; // the saved driver overrides among them
 };
 ChangeLog changeLog(const QString &root = {});
+/// The "results" of tune-helper testing_restore: the original value, the one set in Testing and the one read afterwards.
+diag::Report restoreReport(const QJsonArray &results);
+
+/// Latencies the user measured with another program, one number per line.
+struct Workload {
+    enum class Kind { Disk, Network, Frame, Other } kind = Kind::Disk;
+    enum class Unit { Us, Ms, S } unit = Unit::Ms;
+    QList<double> values;
+    int invalid = 0; // lines that are no number
+};
+constexpr int MaxWorkloadLines = 10000;
+QString workloadName(Workload::Kind kind);
+/// Nothing = more than 1 MiB or MaxWorkloadLines lines.
+std::optional<Workload> workload(const QString &text, Workload::Kind kind, Workload::Unit unit);
 
 struct LinkRun {
     quint64 captureOrder = 0;
@@ -41,7 +55,7 @@ struct LinkRun {
     QJsonObject start;
     QJsonObject snapshot;
     QString targetsError;
-    std::optional<double> latencyMs;
+    std::optional<Workload> workload;
     qint64 windowMs = 0;
 };
 
@@ -73,6 +87,37 @@ diag::Report latencyReport(const QJsonArray &disks);
 /// NvmeLoad runs of this visit, oldest first; the findings are about the last one.
 diag::Report nvmeLoad(const QJsonArray &runs);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
+
+/// One reading of a controller's own sensors. The kernel asks the drive for its SMART log at each of them.
+struct NvmeSample {
+    QDateTime at;
+    QMap<QString, double> temps; // °C by the drive's own label: "Composite", "Sensor 1", …
+    std::optional<double> readMb, writtenMb; // since boot
+    qint64 suspendNs = -1;
+};
+/// A watch over one controller that starts no load.
+struct NvmeRun {
+    QString name;
+    QMap<QString, double> limits;  // °C by label: each sensor's own limit, only a plausible one
+    QList<NvmeSample> samples;
+    QJsonObject before, after;     // health-reader "nvme_thermal" at both ends; empty = not read
+    QString apstBefore, apstAfter; // latency tolerance, µs
+    QJsonObject latency;           // the drive in health-reader "disk_latency", measured later with the same APST value
+};
+constexpr int NvmeWatchIntervalMs = 10000, MaxNvmeRuns = 10;
+NvmeSample nvmeSample(const QString &controller, const QString &root = {});
+QMap<QString, double> nvmeLimits(const QString &controller, const QString &root = {});
+QString nvmeTolerance(const QString &controller, const QString &root = {});
+/// Every sensor read last is within 3 °C of where it started.
+bool nvmeCooled(const NvmeRun &run);
+/// The break before sample `i`: a sleep or missed readings.
+bool nvmeGap(const NvmeRun &run, qsizetype i);
+/// Gives the last watched run of each drive its latency: measured in the same boot with the same APST value.
+void attachLatency(QList<NvmeRun> &runs, const QJsonArray &disks, const QString &root = {});
+/// Adds the temperatures of one watch to the report.
+void nvmeCurve(const NvmeRun &run, diag::Report &out);
+/// Adds what the watched runs of this visit, oldest first, say about HCTM and APST.
+void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out);
 QJsonObject nvidiaSnapshot(const QString &root = {});
 /// Driver option changes saved in the Testing editor, by "NVreg_…" name, kept across restarts:
 /// {before: the running value then, old / saved: Centurion's override ("" = none), boot, version}.
@@ -147,6 +192,11 @@ public:
     void event(const QDateTime &at, const QString &text);
     void setLoad(const QDateTime &at, Load load);
     void add(const LimitSample &sample, const QDateTime &at);
+    /// CPU package and GPU power of one sample, W. `gap`: a sleep or missed samples before it.
+    struct PowerPoint { QDateTime at; Load load = Load::None; std::optional<double> cpu, gpu; bool gap = false; };
+    const QList<PowerPoint> &power() const { return power_; }
+    /// Profile and power source of the first sample; empty = not readable.
+    QPair<QString, QString> startConditions() const { return contexts_.isEmpty() ? QPair<QString, QString>{} : QPair{contexts_.first().profile, contexts_.first().supply}; }
     int samples() const { return samples_; }
     int changes() const { return int(changes_.size()); }
     diag::Report report() const;
@@ -157,7 +207,10 @@ public:
 private:
     struct Event { QDateTime at; QString text; };
     struct Pending { QDateTime since, at; double value = 0; };
-    struct Change { QDateTime since, at; QString limit; double from = 0, to = 0; QString profile, supply; };
+    /// `held` is the last reading of the new value; `seen` the last of the limit, whatever its value.
+    enum class End { Open, Changed, Interrupted };
+    struct Change { QDateTime since, at; QString limit; double from = 0, to = 0; QString profile, supply; QDateTime held, seen; End end = End::Open; };
+    static QString heldText(const Change &change, const Change *next);
     struct Range { double first = 0, last = 0, low = 0, high = 0; int count = 0; };
     struct Context {
         QDateTime at;
@@ -196,6 +249,8 @@ private:
     QList<Phase> phases_;
     QList<Event> events_;
     QList<Change> changes_, brief_; // brief_: a value seen in one reading only
+    QMap<QString, qsizetype> current_; // by limit: its latest entry in changes_
+    QList<PowerPoint> power_;
     QList<Context> contexts_;
     QMap<QString, Range> ranges_, measured_;
     QMap<QString, double> stable_;
@@ -212,6 +267,11 @@ private:
     int samples_ = 0;
 };
 
+/// The computer model and its GPUs, without a serial number: a saved setup belongs to it.
+QString testingDevice(const QString &root = {});
+/// What differs now from a saved observation {minutes, gpu, profile, supply, device}; a condition that cannot be read is named too.
+QStringList recipeMismatches(const QJsonObject &recipe, const PowerSample &now, const QString &device);
+
 /// A run of `sysadmin-helper sleep_cycles`: {"cycles", "mode", "runs": [one line per sleep], "stopped", "error"}.
 diag::Report sleepReport(const QJsonObject &run);
 
@@ -224,16 +284,27 @@ struct KeySeen {
     int count = 0;
     qint64 firstMs = -1;
 };
+/// Profile, power source and keyboard backlight; read between `from` and `to`, ms since the window opened. Empty = not readable.
+struct WmiState {
+    qint64 from = 0, to = 0;
+    PowerSample power;
+    QString backlight;
+};
 struct WmiWindow {
+    QString action; // empty = quiet window
     QMap<WmiEvent, int> counts;
+    QList<QPair<qint64, WmiEvent>> sequence; // every notification in order, ms
+    QList<WmiState> states;
+    void add(qint64 ms, const WmiEvent &event); // past the limits it counts as a gap
     QMap<QPair<QString, QString>, KeySeen> keys; // {input device, keyName()}
     QString keyError; // why keys were not read
     bool complete = false;
     int gaps = 0;
     QMap<WmiEvent, qint64> firstMs;
     qint64 elapsedMs = -1;
-    PowerSample before, after;
 };
+/// The kernel's keyboard backlight level, where a driver reports one.
+QString keyboardBacklight(const QString &root = {});
 QMap<uint, QStringList> wmiInventory(const QString &root = {});
 bool wmiNotification(const QString &deviceClass, const QString &busId);
 /// What a notification code stands for: the names of its GUIDs and, on the model it was observed on, the actions that
@@ -241,6 +312,7 @@ bool wmiNotification(const QString &deviceClass, const QString &busId);
 QString wmiMeaning(uint code, const QStringList &guids, const QString &root = {});
 /// The key or switch in one line of `health-reader hotkeys`, empty for any other line.
 QString keyName(const QJsonObject &line);
+/// `windows` holds those of every action; the report is about `action`.
 diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,
-                       const QList<WmiWindow> &actions, const QString &action, const QString &root = {});
+                       const QList<WmiWindow> &windows, const QString &action, const QString &root = {});
 }

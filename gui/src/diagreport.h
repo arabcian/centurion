@@ -5,6 +5,7 @@
 // DiagReportView (diagreportview.h) draws it, toText() is the copy / save format.
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -55,6 +56,7 @@ struct Report {
     QStringList limits;   // what these sources cannot tell
     QString raw;          // the readings the findings came from (technical details)
     QStringList privatePaths;  // source paths that can also appear in findings or raw text
+    QMap<QString, QString> privateNames; // a name the user chose, exactly as the report shows it → its stand-in when shared
 
     Finding &add(Level l, const QString &title, const QString &detail = {}, const QString &action = {});
     int count(Level l) const;

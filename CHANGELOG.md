@@ -185,6 +185,8 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   runs as root on its own, so it also works when the display or the app is gone.
 - Each change is on disk before the hardware is written. After an unexpected end of the session, Testing names the changes
   that were in effect, the last one first. The stability history no longer charges such a crash to tuning settings.
+- A restore lists every setting with its original value, the one set in Testing and the one read afterwards, also when one of them
+  failed. For NVIDIA options it says that only the saved value is back until the driver is loaded again.
 
 ### Testing: automatic A/B experiment
 - **Run A/B…** in the PCIe settings editor measures battery draw with the running value (A) and a chosen value (B) in
@@ -196,6 +198,9 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   the setting. **Measure drive latency** does the same for every NVMe drive. The test only reads.
 - **Experiment journal** keeps every finished run with its profile, kernel, BIOS and NVIDIA driver, and says in how many
   runs of the same comparison the result agreed. The report after a run says the same.
+- The report shows B − A for each of the two pairs. When they point in opposite directions by more than the noise, it says that
+  they disagree instead of "no clear difference". A saving that comes with new PCIe errors says so in the same sentence.
+- A 95th percentile from fewer than 20 readings is marked, because it is only the largest of them.
 
 ### Testing: NVMe load test
 - **Start load test** on the NVMe Thermal tab reads from one drive for up to three minutes and draws its temperature and speed
@@ -203,11 +208,25 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - It writes nothing. It stops at the warning temperature the drive reports, when the temperature cannot be read, on **Stop**, and
   when the tab, the page or the app closes. Earlier tests of the visit stay in the table, to compare HCTM thresholds.
 
+### Testing: NVMe temperatures under your own workload
+- **Watch temperatures** reads the drive's own sensors every 10 seconds for up to an hour and starts no load. The report shows each
+  sensor's peak, least headroom and how long it took to come back within 3 °C of the start. A load test starts one by itself, so
+  the cooling is measured too. It goes on while other pages are open.
+- Watched runs of one visit are listed with HCTM, the APST latency tolerance, the amount of data, throttling and warning minutes.
+  Two runs are compared only when they share drive, firmware and boot. When HCTM and APST both changed, it is an observation only.
+- Readings are compared with the first one of the visit until **Pin reference** makes the last one the reference. Before, every
+  reading replaced it. New minutes above the warning and critical temperature are listed as well.
+- **Not tested on Legion hardware yet.**
+
 ### Testing: power limits for up to an hour
-- **Start observation** on the Limits tab watches for 1, 30 or 60 minutes. It goes on while other pages are open and after the
-  PIN lock closes; it ends on **Stop** or when the app closes.
+- **Start observation** on the Limits tab watches for 1, 5, 15, 30 or 60 minutes. It goes on while other pages are open and after
+  the PIN lock closes; it ends on **Stop** or when the app closes.
 - Every lasting change is listed with its time, profile and power source, and with what else happened then: a profile or adapter
   change, an ACPI event, a suspend or a run of one of Centurion's own helpers.
+- Each change also shows how long the new value stayed and whether the old one came back. A sleep or missing readings end the count.
+- CPU and GPU power are drawn over time, side by side.
+- **Save setup** keeps the length, GPU choice, profile, power source and computer model of an observation. **Repeat…** names what is
+  different now and starts only when you say so.
 - With `ryzen_smu` loaded, it also reads the limits the CPU applies (PPT, TDC, EDC, temperature), not only the firmware's settings.
 - The report also lists values seen in one reading only, scene and CPU policy changes, measured CPU package power, and battery
   lost while the adapter is connected. It compares the kernel's limits with the firmware method's at the start and end.
@@ -215,6 +234,7 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   wakes the GPU, but keeps an awake one from sleeping.
 - Say when a CPU load or a CPU and GPU load is running, and the report compares power, load, temperatures and what holds the
   GPU back under each. Less CPU power next to a busy GPU is not reported as a changed setting.
+- Exported and saved reports number your scenes (#1, #2) instead of showing the names you gave them.
 - A sleep or missing readings between two samples no longer confirm a limit change.
 - For each fan, the report shows how long it took to speed up after a load began and to slow down after it ended.
 - Memory module temperatures are compared under each load with the modules' own limits. An alarm that was already set at the
@@ -235,6 +255,8 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   of taking six readings two seconds apart. A battery that updates slowly repeated the same value, and the comparison counted every
   repeat; the first readings could still be from before the capture. With too few new values, the report says so and gives no
   difference.
+- Workload latency is now a list of numbers, pasted or from a file, with its kind and unit, instead of one value in ms. Lists of
+  different kinds or units are not compared. One table shows power, latency, new PCIe errors and suspended time for A and B.
 
 ### Testing: driver options and sleep across restarts
 - NVIDIA Options tracks a driver option changed in its editor across restarts: the value before the change, Centurion's
@@ -242,7 +264,7 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   value matches. Restoring the original value is followed the same way. **Not tested on NVIDIA hardware yet**.
 - **Mark next sleep** on the same tab follows the next sleep you start yourself: resume, saved Xid / GSP events, hardware
   sleep and your answer about the display stay separate. Trials are counted by sleep mode, driver, kernel, GPU mode, VRAM in
-  use and options; S3 and s2idle are never mixed. The automatic cycles of the Sleep tab do not count as the marked sleep.
+  use and options; S3 and s2idle are never mixed. The state the kernel says it entered is shown beside the selected mode. The automatic cycles of the Sleep tab do not count as the marked sleep.
   Centurion starts no sleep here and changes no setting. **Not tested on NVIDIA hardware yet**.
 - NVIDIA Options also counts AER errors on the GPU's link and saved Xid / GSP events per hour of GPU active time, for each
   setting of PCIe error recovery and firmware logs. Lines of one failure count once, and there is no rate when the active
@@ -254,6 +276,10 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   power limit observation uses the same names.
 - Each capture window also lists the keys and switches that hotkey devices report, with their scan codes, and says when an action
   reaches the desktop as a key that a shortcut can use. Keyboards that can type are never read.
+- Choosing another action keeps the windows captured before. A code that another action sends too is named as shared and is no
+  candidate. Notifications are listed in the order they came.
+- Profile, power source and, where the kernel has it, the keyboard backlight are read about five times a second. The report shows
+  how long after the first notification each one changed, and names a notification without a change and the reverse.
 
 ### Calibration
 - Sequential calibration batches keep two fifths of their runs for the knobs and values measured least, at the same total
