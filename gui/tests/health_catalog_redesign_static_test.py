@@ -21,13 +21,13 @@ catalog = health.split('void HealthTab::rebuildToolCatalog() {', 1)[1].split('\n
 card = health.split('QWidget *HealthTab::toolButton(', 1)[1].split('\nvoid HealthTab::rebuildToolCatalog()', 1)[0]
 
 checks = {
-    'search and page title still available': has_all('healthDirectoryTitle', 'healthToolSearch', 'Search tools, error codes or symptoms'),
+    'search and page title still available': has_all('healthDirectoryTitle', 'healthToolSearch', 'Search by symptom, device or code'),
     'status counters, tiles and note removed from System Tools': all(x not in catalog for x in ('healthStatusTile', 'overview_->cards()', 'statusNote', 'Needs attention', 'Not checked')),
-    'symptoms are routed only from System Overview': 'Having a problem? Pick what is going wrong:' in overview and 'healthSymptomTile' not in health and 'diagnostics_->startTriage(category)' in health,
+    'symptoms are routed only from System Overview': 'Diagnose a symptom…' in overview and 'Q_EMIT triage(key)' in overview and 'healthSymptomTile' not in health and 'diagnostics_->startTriage(category)' in health,
     'all six H18 category keys still valid': all(f'QStringLiteral("{x}")' in triage for x in ('gpu', 'storage', 'radio', 'sleep', 'cpu', 'crash')),
     'directory cards remain interactive and readable': has_all('class DiagnosticEntryCard final : public QFrame', 'new DiagnosticEntryCard', 'mouseReleaseEvent(QMouseEvent *event)', 'keyPressEvent(QKeyEvent *event)', 'Qt::Key_Return', 'Qt::Key_Space'),
-    'favorites are the exclusive source of the Favorites cards': 'const QList<const Tool *> favorites = byKeys(toolList(QStringLiteral("health/pinned_tools")))' in catalog,
-    'Favorites has a small empty state, not random default cards': all(x in catalog for x in ('No favorites yet.', 'if (!favorites.isEmpty())', 'v->addWidget(heading(tr("Favorites")')) and 'recommendedKeys' not in catalog,
+    'favorites are the exclusive source of the Favorites cards': all(x in catalog for x in ('const auto pins = toolList(QStringLiteral("health/pinned_tools"));', 'const auto favorites = byKeys(pins);')),
+    'Favorites is left out when empty, not filled with random default cards': all(x in catalog for x in ('if (!favorites.isEmpty())', 'v->addWidget(heading(tr("Favorites")')) and 'recommendedKeys' not in catalog,
     'quick access no hardcoded EDID/firmware/power defaults': all(k not in catalog for k in ('QStringLiteral("EDID / VRR")', 'QStringLiteral("Power Limit Source Map")', 'QStringLiteral("Hardware snapshot")')),
     'favorite cards honor available width': 'std::min(toolFeaturedColumns_, int(favorites.size()))' in catalog and 'width / 390, 1, 3' in catalog,
     'cards let text grow instead of clipping': 'setMaximumHeight' not in card and 'QFrame' in card and 'auto *description = new QLabel(about)' in card,

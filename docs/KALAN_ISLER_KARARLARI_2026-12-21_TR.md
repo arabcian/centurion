@@ -131,3 +131,27 @@ Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60,
 - Testler: ctest 156 geçti. Python statik testlerinde önceki 8 hataya ek olarak `tests/test_lpm_collect.py` kalıyor; neden bu
   değişiklik değil, bc79c6a / 3bf747c (25fedd2'de geçiyor, 008f17a'da kalıyor).
 - Kalan: gerçek ekran, Qt 6.12 ve LTO ile ölçüm yapılmadı (`tools/perf-measure.sh`).
+
+## PERF-03 — Tarihsel statik ve CSV başarısızlıklarını gerçek regresyondan ayırma
+
+- Karar: **Yaz + CI'a ekle**.
+- Durum: **yazılım PASS**. Uygulama kodu değişmedi.
+
+| Test | Sınıf | Neden |
+| --- | --- | --- |
+| `gentoo_manifest` | **gerçek hata** | `centurion-9999.ebuild` 10974 bayt, Manifest 10918 diyordu; `--update` ile yenilendi |
+| `advanced_17`, `test_session_audit` | eskimiş test | `saveJson(path, all)` → `saveJson(notesPath(), all)` |
+| `gui_completion` | eskimiş test | imza sürümü denetimi `calibrationcoverage::supportedSignature` içinde |
+| `health_ui` | eskimiş test (2) | gün okuması arka planda; iki sütun eşiği 760 |
+| `review_2026_12` | eskimiş test | `decide` girdisine `gpuAsleep` eklenmiş |
+| `six_features` | eskimiş test | çizelge `insights::showIncident` ile açılıyor |
+| `health_catalog_redesign` | eskimiş test (4) | arama metni, belirti menüsü, favori listesi; favori yokken bölüm gösterilmiyor |
+| `test_lpm_collect` | eskimiş test (2) | bc79c6a: `privacy.txt` eklendi, gizleme Python `scrub()` işlevine taşındı |
+| CSV diyaloğu (`appearance-layout`) | sorun yok | 48/48 geçti: 24'ü 4, 24'ü 12 eşzamanlı süreçle (4 çekirdek) |
+
+- `scrub()` şu biçimleri gizlemiyor: `sn : …` (nvme-cli) ve `Device Serial Number …` (ayrıntılı lspci; yalnız bir kısmı
+  gizleniyor). Betik bu çıktıları artık toplamıyor; test, toplanmaya başlarsa kalacak biçimde yazıldı.
+- Testler: 82 Python testinin tümü geçti. Düzeltilen kontroller, kod geçici olarak bozularak denendi: 15 bozmanın 14'ü yakalandı.
+  Yakalanmayan (`interface_status` içinden `wwid`/`subsysnqn` satırının çıkarılması) etkisiz: izin listesi yine reddediyor.
+- Dokuz test CI'daki `gui` işine eklendi.
+- Kalan: gerçek Gentoo'da `emerge` denenmedi.

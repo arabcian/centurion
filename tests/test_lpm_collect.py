@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+import types
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'lpm-collect.sh'
@@ -19,7 +20,7 @@ class CollectorTest(unittest.TestCase):
             with tarfile.open(path) as archive:
                 files = {m.name: archive.extractfile(m).read() for m in archive if m.isfile()}
             self.assertEqual(set(files), {'lpm-tuning/' + name for name in (
-                'README.txt', 'collection.txt', 'tuning.tsv', 'tuning-system.txt', 'tuning-network.txt')})
+                'README.txt', 'privacy.txt', 'collection.txt', 'tuning.tsv', 'tuning-system.txt', 'tuning-network.txt')})
             lines = files['lpm-tuning/tuning.tsv'].splitlines()
             self.assertEqual(lines[0], b'path\tstatus\tvalue')
             self.assertLessEqual(len(lines) - 1, 2048)
@@ -45,23 +46,24 @@ class CollectorTest(unittest.TestCase):
         def function(name):
             start = source.index('\n' + name + '() {')
             return source[start:source.index('\n}', start)+2] + '\n'
-        with tempfile.TemporaryDirectory() as tmp:
-            data = Path(tmp) / 'test.txt'
-            data.write_text('Device Serial Number sensitive\nsn        : sensitive\n'
-                            'subnqn    : sensitive\nUUID: sensitive\n'
-                            '00:11:22:33:44:55\nmodel: keep\n')
-            body = function('interface_status') + function('mask_identifiers') + '''
-D=$1
-for path in /proc/sys/net/{core/netdev_rss_key,ipv4/tcp_fastopen_key} /proc/sys/vm/stat_refresh; do
+        body = function('interface_status') + '''
+for path in /proc/sys/net/{core/netdev_rss_key,ipv4/tcp_fastopen_key} /proc/sys/vm/stat_refresh \\
+    /sys/class/nvme/nvme0/{serial,subsysnqn} /sys/block/sda/device/wwid; do
     if interface_status "$path"; then exit 1; fi
 done
 interface_status /proc/sys/net/ipv4/tcp_fastopen || exit 1
-mask_identifiers
 '''
-            subprocess.run(['bash', '-c', body, 'test', tmp], check=True)
-            self.assertNotIn('sensitive', data.read_text())
-            self.assertNotIn('00:11:22:33:44:55', data.read_text())
-            self.assertIn('model: keep', data.read_text())
+        subprocess.run(['bash', '-c', body], check=True)
+        # scrub() does not know the serial lines of verbose lspci and of nvme-cli: neither may be collected.
+        self.assertNotRegex(source, r'(?m)^\s*run (nvme|lspci\b.* -\w*v)')
+        privacy = types.ModuleType('lpm_privacy')
+        exec(source.split("<<'PY_PRIVACY' || exit 1\n", 1)[1].split('\nPY_PRIVACY\n', 1)[0], privacy.__dict__)
+        text = privacy.scrub('Serial Number: sensitive\nsubnqn    : sensitive\n'
+                             'UUID: 7f16d5e1-a8b2-4c71-a8c5-b8823f871001\n'
+                             '00:11:22:33:44:55\nmodel: keep\n', [])
+        for secret in ('sensitive', '7f16d5e1', '00:11:22:33:44:55'):
+            self.assertNotIn(secret, text)
+        self.assertIn('model: keep', text)
 
 
 if __name__ == '__main__':

@@ -20,6 +20,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   differently, the previous values are restored (CAL-A06). "Apply preset" and the tray menu ask the same high-risk question
   as "Apply checked"; with other tuning active, where the proof does not hold, the dialog appears instead of an error.
 
+### Packaging
+- Gentoo: the Manifest matches the live ebuild again; emerge would have refused the package. CI now checks it (PERF-03).
+
 ### Distribution detection
 - The GUI and the helper read a carriage return at the very end of `os-release` (no line feed after it) the same way, so
   both always pick the same distribution family.
