@@ -10,6 +10,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
   an installed 2.0.0.
 
+### NVIDIA Curve Optimizer
+- A trial revert that fails (cancelled password prompt, failed reset) counts down and tries again until the curve is reset
+  or kept. Before, the tested curve stayed active without protection.
+- Compensation without a core cap is no longer sent or saved: Apply always failed with it, and saved profiles were refused
+  by Apply, scenes and the boot autoload. Loading a profile without a cap keeps the compensation you measured.
+- Read Curve shows the core cap last set by a scene, the boot autoload or the CLI, and Apply / Save As show such a cap
+  first instead of silently releasing or omitting it. Caps set by other tools remain unknown: NVML can't report them.
+- A failed or cancelled Apply, Read or Reset keeps the edited curve, so it can be sent again.
+- `nvcurve write` puts the previous offsets back after a driver error too (Linux NvAPI errors are negative codes).
+
 ### Calibration
 - Sequential calibration batches keep two fifths of their runs for the knobs and values measured least, at the same total
   number of runs. Strong effects are missed less often (AT-A3); the independent acceptance simulation still fails on one

@@ -19,6 +19,8 @@ public:
     bool running() const;
     /// Starts the countdown if trial apply is ticked; `revert` runs on time-out or "Revert now".
     void offer(std::function<void()> revert);
+    /// Starts the countdown whether or not the tick is set (a revert that failed is tried again).
+    void arm(std::function<void()> revert);
     /// Displays a helper-owned deadline. Expiry requests its result.
     void offerManaged(qint64 deadlineMs, std::function<void(Decision)> decide);
     void showManagedResult(const QString &text, bool ok);

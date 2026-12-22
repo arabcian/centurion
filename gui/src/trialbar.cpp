@@ -66,7 +66,10 @@ bool TrialBar::wanted() const { return on_->isChecked(); }
 bool TrialBar::running() const { return timer_->isActive(); }
 
 void TrialBar::offer(std::function<void()> revert) {
-    if (!wanted()) return;
+    if (wanted()) arm(std::move(revert));
+}
+
+void TrialBar::arm(std::function<void()> revert) {
     revertFn_ = std::move(revert);
     const qint64 now = nowMs();
     // Without a clock the old per-tick countdown is the only option; it still ends the trial.

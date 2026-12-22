@@ -6,6 +6,7 @@
 // Arguments: none (full run), "--minimal" (NVML without utilisation/P-state symbols).
 #include "../src/nvidiatab.h"
 #include "../src/theme.h"
+#include "../src/trialbar.h"
 #include "../src/privileged.h"
 #include "../src/unlock.h"
 #include "../src/vfclockprobe.h"
@@ -124,6 +125,12 @@ struct NvidiaTabTestAccess {
     void undo() { t.restoreCurveDraft(false); }
     void redo() { t.restoreCurveDraft(true); }
     void setBusy(bool busy) { t.busy_ = busy; }
+    void capFile(const QString &path) { t.coreCapFile_ = path; }
+    void syncCap() { t.syncCoreCap(); }
+    void apply() { t.applyOffsets(); }
+    void loadProfile(const QJsonObject &data) { t.applyProfileToUi(data, QStringLiteral("test")); }
+    TrialBar *trial() { return t.trial_; }
+    void startTrial() { t.startTrial(); }
 };
 
 struct VfCurveWidgetTestAccess {
@@ -433,6 +440,57 @@ static int probe(NvidiaTab &tab, NvidiaTabTestAccess &a) {
     QElapsedTimer timer;
     timer.start();
     CHECK(run("hang") && timer.elapsed() >= 9500 && a.probeText() == QStringLiteral("CUDA measurement unavailable"));
+    return EXIT_SUCCESS;
+}
+
+// ── Apply / trial revert outcomes and the core cap the tab did not set ─────
+static int applying(NvidiaTabTestAccess &a) {
+    a.load(readback(), QString::fromLatin1(UUID));
+    write("core-cap", R"({"max_mhz":null})");
+    a.capFile(dir + "/core-cap");
+    a.syncCap();
+    // Compensation without a cap is not sent (the helper refuses it) and survives such a profile.
+    a.comp()->setValue(90);
+    CHECK(a.cap()->value() < 210 && a.draft().value("gpu_clock_comp_mhz").isNull());
+    a.loadProfile({{"curve_deltas", QJsonObject{{"95", 15000}}}, {"gpu_clock_cap_mhz", QJsonValue()}, {"gpu_clock_comp_mhz", QJsonValue()}});
+    CHECK(a.comp()->value() == 90);
+    // A refused Apply keeps the draft and can be sent again.
+    const auto draft = a.draft();
+    for (int i = 0; i < 2; ++i) {
+        helperCalls.clear();
+        a.apply();
+        CHECK(helperCalls.size() == 1 && pendingOp == QStringLiteral("apply_gpu_offsets"));
+        reply({{"ok", false}});
+        CHECK(a.draft() == draft);
+    }
+    // A cap set elsewhere (scene, autoload, CLI) is shown first, not released.
+    write("core-cap", R"({"max_mhz":2490})");
+    helperCalls.clear();
+    a.apply();
+    CHECK(helperCalls.isEmpty() && a.cap()->value() == 2400);
+    a.apply();
+    CHECK(helperCalls.size() == 1);
+    CHECK(helperCalls.first().value("profile_data").toObject().value("gpu_clock_cap_mhz").toInt() == 2400);
+    reply({{"ok", false}});
+    // Turned off on purpose afterwards: released.
+    a.cap()->setValue(0);
+    helperCalls.clear();
+    a.apply();
+    CHECK(helperCalls.size() == 1);
+    CHECK(helperCalls.first().value("profile_data").toObject().value("gpu_clock_cap_mhz").isNull());
+    reply({{"ok", false}});
+    // A failed trial revert stays armed; a successful one ends the trial.
+    a.trial()->findChild<QCheckBox *>()->setChecked(true);
+    a.startTrial();
+    a.trial()->findChildren<QPushButton *>().last()->click();
+    CHECK(pendingOp == QStringLiteral("reset_gpu_curve") && !a.trial()->running());
+    reply({{"ok", false}});
+    CHECK(a.trial()->running());
+    a.trial()->findChildren<QPushButton *>().last()->click();
+    CHECK(pendingReply);
+    reply({{"ok", true}});
+    CHECK(!a.trial()->running());
+    a.trial()->findChild<QCheckBox *>()->setChecked(false);
     return EXIT_SUCCESS;
 }
 
@@ -773,6 +831,7 @@ int main(int argc, char **argv) {
     };
     CHECK(reads() == 0);  // both reopens above had a suspended card
     if (int rc = shaping(window, a)) return rc;
+    if (int rc = applying(a)) return rc;
     a.load(readback(), QString::fromLatin1(UUID));
     write("pci/card0/power/runtime_status", "active\n");
     tab->hide();

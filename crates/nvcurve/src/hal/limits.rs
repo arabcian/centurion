@@ -5,10 +5,12 @@
 //! this crate. NVML's CLOCK_MEM offset is in raw half-rate MHz, so values are
 //! doubled on write and halved (round-to-nearest) on read, here and only here.
 
+use crate::atomicio::{ensure_dir, write_json};
 use crate::nvml::{self, CLOCK_GRAPHICS, CLOCK_MEM};
 use crate::proc;
 use log::{debug, warn};
 use serde::Serialize;
+use std::path::Path;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -389,12 +391,27 @@ pub fn reset_mem_locked_clocks(gpu_index: u32) -> Result<(), String> {
 
 pub fn set_gpu_locked_clocks(min_mhz: u32, max_mhz: u32, gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.set_gpu_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)
+    n.set_gpu_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)?;
+    record_core_cap(gpu_index, Some(max_mhz));
+    Ok(())
 }
 
 pub fn reset_gpu_locked_clocks(gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.reset_gpu_locked_clocks(n.handle(gpu_index)?)
+    n.reset_gpu_locked_clocks(n.handle(gpu_index)?)?;
+    record_core_cap(gpu_index, None);
+    Ok(())
+}
+
+/// NVML can't report an active core cap. Leave the last one written here for the GUI, so it doesn't
+/// release a cap set by a scene, the boot autoload or the CLI. tmpfs: a reboot clears both.
+fn record_core_cap(gpu_index: u32, max_mhz: Option<u32>) {
+    let dir = Path::new("/run/nvcurve-gui");
+    let file = dir.join(format!("core_cap_{gpu_index}.json"));
+    if let Err(e) = ensure_dir(dir, 0o755).and_then(|()| write_json(&file, &serde_json::json!({"max_mhz": max_mhz}), 0o644)) {
+        warn!("core cap record not written: {e}");
+        let _ = std::fs::remove_file(&file); // no record beats a wrong one
+    }
 }
 
 #[cfg(test)]

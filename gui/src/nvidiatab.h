@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <climits>
 #include <functional>
+#include <optional>
 
 class QComboBox;
 class QProcess;
@@ -101,6 +102,7 @@ private:
     void readCurve();
     void applyOffsets();
     QJsonObject draftProfileData() const;
+    QJsonValue sentComp() const;
     void validateDraft();
     void vramLock();
     void vramUnlock();
@@ -171,6 +173,11 @@ private:
     QJsonObject lastReadDraft_;
     QString pciDevicesDir_ = QStringLiteral("/sys/bus/pci/devices");
     bool curveReadbackValid_ = false;
+    QString coreCapFile_ = QStringLiteral("/run/nvcurve-gui/core_cap_0.json");  // hal/limits.rs: last cap written
+    int knownCap_ = 0;               // cap in effect (MHz, incl. compensation; 0 = none) the Core cap box last accounted for
+    std::optional<int> recordedCap() const;
+    void syncCoreCap();
+    bool adoptUnseenCap();
     QVector<int> readFreq_;          // MHz each GPU point actually ran at in the last read
     int coreOffset_ = 0;
     bool curveModified_ = false;

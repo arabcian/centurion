@@ -86,6 +86,18 @@ int main(int argc, char **argv) {
         CHECK(reverts == 0);
         CHECK(bar.running());
     }
+    // A revert that failed is armed again, even when "Trial apply" was unticked meanwhile.
+    {
+        TrialBar bar(QStringLiteral("test/rearm"));
+        bar.findChild<QCheckBox *>()->setChecked(false);
+        int reverts = 0;
+        bar.offer([&] { ++reverts; });
+        CHECK(!bar.running());
+        bar.arm([&] { ++reverts; });
+        CHECK(bar.running());
+        fakeNow += 31'000; tick(bar);
+        CHECK(reverts == 1 && !bar.running());
+    }
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("trialbar: ok");
     return 0;

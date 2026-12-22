@@ -328,11 +328,10 @@ fn cmd_write(a: &Args, cfg: &Config) {
     }
     let (rc, d) = vfcurve::write_offsets(g, &deltas, false, false, Some(raw.bytes()));
     if rc != 0 {
-        // -997 / "read-back failed": the driver took the table and the check after it did not hold.
+        // The driver may have taken the table (its own error, or the check after it did not hold).
         // Put the previous offsets of the points written back (same rollback profile apply makes).
         // Rejections before the driver call (-998, -999 setup) changed nothing: no second write.
-        let landed = rc > 0 || rc == -997 || (rc == -999 && d.contains("write returned success"));
-        let rollback = if landed {
+        let rollback = if vfcurve::write_may_have_landed(rc, &d) {
             let before = vfcurve::parse_ct_entries(raw.bytes());
             let previous: vfcurve::PointDeltas = deltas.keys()
                 .filter_map(|&i| usize::try_from(i).ok().and_then(|i| before.get(i)).map(|&(d, _)| (i, i64::from(d))))

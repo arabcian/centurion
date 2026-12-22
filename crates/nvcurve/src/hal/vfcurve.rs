@@ -386,6 +386,16 @@ pub fn restore_offsets_verified(gpu: Gpu, expected: &PointDeltas) -> Result<(), 
     else { Err(format!("CT restore verification failed: {}", errors.join("; "))) }
 }
 
+/// Whether a failed write may have changed the GPU. Only our own rejections (-998) and setup failures
+/// before the driver took the table (-999) surely did not: Linux NvAPI errors are small negative codes.
+pub fn write_may_have_landed(rc: i32, detail: &str) -> bool {
+    match rc {
+        0 | -998 => false,
+        -999 => detail.contains("write returned success"),
+        _ => true,
+    }
+}
+
 /// Returns (driver return code, description). -997 = read-back mismatch,
 /// -998 = rejected, -999 = setup/verification failure.
 /// Deltas below a point's floor are clamped first (reported in the description).
@@ -544,6 +554,14 @@ mod tests {
         t
     }
 
+    #[test]
+    fn driver_errors_may_have_landed() {
+        for rc in [-1, -5, 1, -997] { assert!(super::write_may_have_landed(rc, ""), "{rc}"); }
+        assert!(super::write_may_have_landed(-999, "write returned success but read-back failed: x"));
+        for (rc, d) in [(0, ""), (-998, "Rejected"), (-999, "Cannot verify ClockBoostTable baseline")] {
+            assert!(!super::write_may_have_landed(rc, d), "{rc}");
+        }
+    }
     #[test]
     fn sparse_write_touches_only_target() {
         let raw = table();

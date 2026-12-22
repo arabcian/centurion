@@ -13343,6 +13343,14 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <translation>GPU UUID kimliği kullanılamıyor; düzenlenen eğriyi uygulama ve doğrulama devre dışı.</translation>
     </message>
     <message>
+        <source>A core clock cap of %1 MHz was set outside this tab and is now shown in the Core cap box. Press again to keep it, or set the box to off first to release it.</source>
+        <translation>Bu sekmenin dışında %1 MHz çekirdek saat sınırı ayarlanmış; şimdi Çekirdek sınırı kutusunda gösteriliyor. Korumak için yeniden basın, kaldırmak için önce kutuyu kapalı (off) yapın.</translation>
+    </message>
+    <message>
+        <source>Trial revert failed: the tested curve may still be active. Trying again unless you keep it.</source>
+        <translation>Deneme geri alınamadı: denenen eğri hâlâ etkin olabilir. Korumayı seçmezseniz yeniden denenecek.</translation>
+    </message>
+    <message>
         <source>Trial over: requesting GPU curve reset.</source>
         <translation>Deneme bitti: GPU eğrisinin sıfırlanması isteniyor.</translation>
     </message>
