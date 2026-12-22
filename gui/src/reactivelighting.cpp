@@ -56,29 +56,30 @@ bool usesScreen(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass
         || mode == lighting::LiveMode::PanCompass || mode == lighting::LiveMode::SceneCurtain
         || mode == lighting::LiveMode::InkContour || mode == lighting::LiveMode::ShadowTheatre
-        || mode == lighting::LiveMode::DepthOfField;
+        || mode == lighting::LiveMode::DepthOfField || mode == lighting::LiveMode::RainGlass;
 }
 
 // What an effect does, in one sentence (its tile's tooltip).
 QString description(lighting::LiveMode mode) {
     using Mode = lighting::LiveMode;
     switch (mode) {
-    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music.");
-    case Mode::BassBloom: return ReactiveLighting::tr("Bass opens light from the center; treble adds sparks.");
+    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music under falling caps; kicks run along the front strip.");
+    case Mode::BassBloom: return ReactiveLighting::tr("Every kick sends a ring of light from the center to the edges; treble adds sparks.");
     case Mode::SpiralRainbow: return ReactiveLighting::tr("A rainbow spiral turns with the sound.");
-    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads.");
-    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two wings.");
-    case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves meet in the middle.");
-    case Mode::VinylGroove: return ReactiveLighting::tr("A needle circles the keyboard on each beat.");
-    case Mode::Pendulum: return ReactiveLighting::tr("Light swings to the beat.");
-    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own column.");
-    case Mode::RhythmWeave: return ReactiveLighting::tr("One measure of beats repeats across the keys.");
+    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads woven over and under each other.");
+    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two feathered wings that sway with the sound.");
+    case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves cross the keys with echoes and spark where they meet.");
+    case Mode::VinylGroove: return ReactiveLighting::tr("A record turns with the beat; its needle circles the keyboard once a measure.");
+    case Mode::Pendulum: return ReactiveLighting::tr("A pendulum of light turns on every beat.");
+    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows a stem with a blossom; the strips show the root of the chord.");
+    case Mode::RhythmWeave: return ReactiveLighting::tr("A step sequencer: bass, snare and treble light their rows; repeated steps turn gold.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
-    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
-    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
-    case Mode::PanCompass: return ReactiveLighting::tr("Camera pans send colored bands across the keys.");
-    case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");
-    case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
+    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows, rises like fire and cools to breathing coals.");
+    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass between lead lines; a sunbeam crosses them.");
+    case Mode::PanCompass: return ReactiveLighting::tr("The keys rest in the picture's colors; camera pans send colored bands across them.");
+    case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks that dry slowly; the strips show their balance.");
+    case Mode::DepthOfField: return ReactiveLighting::tr("The focus glides to the sharpest part of the picture; bright spots around it blur into discs.");
+    case Mode::RainGlass: return ReactiveLighting::tr("Drops in the picture's colors run down the keys; movement makes it rain harder.");
     case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
     case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");
     case Mode::ShadowTheatre: return ReactiveLighting::tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.");
@@ -87,7 +88,8 @@ QString description(lighting::LiveMode mode) {
 }
 
 // The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
-constexpr auto RotateColorsKey = "lighting/rotate_colors";
+constexpr auto RotateColorsKey = "lighting/rotate_colors";  // sound effects; screen effects too until they had their own
+constexpr auto RotateScreenKey = "lighting/rotate_screen_colors";
 /// The lamp layout of the last live stream, so the previews show the keyboard before the next one starts.
 constexpr auto LayoutKey = "lighting/lamp_layout";
 constexpr auto LiveAreaKey = "lighting/live_area", LettersKey = "lighting/live_letters", WasdKey = "lighting/live_wasd";
@@ -105,7 +107,8 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::ChordGarden, "chord-garden"}, {lighting::LiveMode::RhythmWeave, "rhythm-weave"},
     {lighting::LiveMode::PanCompass, "panoramic-compass"}, {lighting::LiveMode::SceneCurtain, "scene-curtain"},
     {lighting::LiveMode::InkContour, "ink-contour"}, {lighting::LiveMode::ShadowTheatre, "shadow-theatre"},
-    {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::ResourceReactive, "resource-reactive"}};
+    {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::RainGlass, "rain-glass"},
+    {lighting::LiveMode::ResourceReactive, "resource-reactive"}};
 
 QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
@@ -167,7 +170,10 @@ struct ReactiveLighting::ScreenCapture {
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     : QObject(parent), access_(access), sources_(new LightingSources(this)),
       resource_(new ResourceReactive(access, *sources_, this)),
-      rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+      rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()),
+      // Screen effects show the picture's own colours, unless the user had chosen rotation for every effect.
+      rotateScreen_(guiSettings().value(QLatin1String(RotateScreenKey),
+                                        guiSettings().value(QLatin1String(RotateColorsKey), false)).toBool()) {
     rearOnly_ = guiSettings().value(QLatin1String(LiveAreaKey)).toString() == QStringLiteral("rear");
     lettersColor_ = savedColor(LettersKey, lettersColor_);
     wasdColor_ = savedColor(WasdKey, wasdColor_);
@@ -359,7 +365,8 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::SceneCurtain, tr("Scene curtain")},
             {Mode::InkContour, tr("Ink contour")},
             {Mode::ShadowTheatre, tr("Shadow theatre")},
-            {Mode::DepthOfField, tr("Depth of field")}, {Mode::ResourceReactive, tr("Resource Reactive")}};
+            {Mode::DepthOfField, tr("Depth of field")}, {Mode::RainGlass, tr("Rain glass")},
+            {Mode::ResourceReactive, tr("Resource Reactive")}};
 }
 
 // Whether this computer can run the effect at all. Switching between effects that need another input
@@ -432,7 +439,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     headRow->addWidget(statusLine(head), 1);
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
-    rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors."));
+    rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors. Sound and screen effects each keep their own choice."));
     auto *off = new QPushButton(tr("Live effects off"), head);
     off->setObjectName(QStringLiteral("liveOff"));
     off->setToolTip(tr("Stop the live effect: the keyboard shows its stored effect again."));
@@ -445,8 +452,11 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             Q_EMIT changed();
             return;
         }
-        rotateColors_ = enabled;
-        guiSettings().setValue(QLatin1String(RotateColorsKey), enabled);
+        const bool screen = usesScreen(shownMode());
+        // Until it is saved the screen effects' choice follows this one: fix it before they part.
+        if (!screen) guiSettings().setValue(QLatin1String(RotateScreenKey), rotateScreen_);
+        (screen ? rotateScreen_ : rotateColors_) = enabled;
+        guiSettings().setValue(QLatin1String(screen ? RotateScreenKey : RotateColorsKey), enabled);
         screenDirty_ = true;
         Q_EMIT changed();
     });
@@ -582,7 +592,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
                           : known && lighting::rearStripLamps(layout_).isEmpty()
                               ? tr("This keyboard reports no rear strip: the whole keyboard shows the effect.")
                               : tr("Applies to screen effects."));
-        rotate->setChecked(rotateColors_);
+        rotate->setChecked(rotates(shownMode()));
         rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
         off->setEnabled(canSelect(Mode::Off) && (mode_ != Mode::Off || restoreAttempts_ > 0 || pending_ != Mode::Off || probeFor_ != Mode::Off));
         for (const auto &[tile, mode] : tiles) {
@@ -694,7 +704,7 @@ QString ReactiveLighting::streamingMode() const {
 }
 
 QString ReactiveLighting::requestedMode() const {
-    const Mode mode = pending_ != Mode::Off ? pending_ : probeFor_ != Mode::Off ? probeFor_ : mode_;
+    const Mode mode = shownMode();
     if (mode == Mode::Off) return {};
     for (const auto &[value, key] : ModeNames)
         if (value == mode) return QString::fromLatin1(key);
@@ -816,6 +826,7 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
             mode_ = mode;
             levels_ = {};
             motion_ = {};
+            lighting::beginFade(history_);
         }
         Q_EMIT changed();
         return;
@@ -1002,8 +1013,10 @@ double ReactiveLighting::frameSeconds() {
     return lighting::EffectTick;
 }
 
+bool ReactiveLighting::rotates(Mode mode) const { return usesScreen(mode) ? rotateScreen_ : rotateColors_; }
+
 std::optional<double> ReactiveLighting::paletteTurns() const {
-    if (!rotateColors_) return {};
+    if (!rotates(mode_)) return {};
     constexpr int cycleMs = 16000;
     return double(paletteClock_.elapsed() % cycleMs) / cycleMs;
 }
@@ -1016,7 +1029,9 @@ void ReactiveLighting::renderAudio() {
     levels_.seconds = frameSeconds();
     levels_.fresh = int(std::min<qsizetype>(std::exchange(freshBytes_, 0), lighting::AudioHistoryBytes) / lighting::AudioSampleBytes);
     bool hasSignal;
-    submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns()));
+    auto frame = lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns());
+    lighting::easeFrame(frame, history_, levels_.seconds);
+    submitFrame(frame);
     if (hasSignal) lastSignal_.start();
     const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
         ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
@@ -1088,11 +1103,10 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain
-        || (mode_ == Mode::ScreenEdge && motion_.edgeMoving) || mode_ == Mode::DepthOfField;
-    if (!screenDirty_ && !animated) return;
+    if (!screenDirty_ && !motion_.moving && !history_.moving && !rotates(mode_)) return;
     motion_.seconds = frameSeconds();
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
+    lighting::easeFrame(frame, history_, motion_.seconds);
     if (rearOnly_) lighting::overlay(frame, lighting::rearOnlyOverlay(layout_, lettersColor_, wasdColor_));
     if (submitFrame(frame)) screenDirty_ = false;
 }
@@ -1146,6 +1160,7 @@ void ReactiveLighting::stop(const QString &status) {
     lastSignal_.invalidate();
     levels_ = {};
     motion_ = {};
+    history_ = {};
     if (portal_) portal_->stop();
 #ifdef CENTURION_SCREEN_CAPTURE
     if (screen_) {

@@ -1,0 +1,111 @@
+== frames
+mode           keyLum stripLum dark<.3 flicker maxStep sat
+Audio          0.52  0.54  0.23  0.059  0.289  0.83
+BassBloom      0.70  0.49  0.47  0.149  0.500  0.71
+SpiralRainbow  0.57  0.57  0.13  0.061  0.220  0.77
+SoundLoom      0.42  0.61  0.28  0.104  0.165  0.77
+StereoWings    0.65  0.77  0.15  0.044  0.142  0.80
+CrossEcho      0.51  0.49  0.23  0.181  0.305  0.69
+VinylGroove    0.43  0.42  0.03  0.026  0.076  0.65
+Pendulum       0.29  0.28  0.75  0.031  0.070  0.45
+ChordGarden    0.55  0.86  0.02  0.007  0.083  0.87
+RhythmWeave    0.42  0.43  0.43  0.023  0.112  0.54
+Screen         0.75  0.78  0.00  0.002  0.068  0.92
+ScreenEdge     0.62  0.63  0.07  0.005  0.129  0.91
+MotionEmbers   0.32  0.53  0.40  0.013  0.163  0.99
+StainedGlass   0.77  0.79  0.00  0.003  0.141  0.93
+PanCompass     0.50  0.50  0.00  0.000  0.000  0.93
+SceneCurtain   0.70  0.80  0.00  0.007  0.157  0.97
+InkContour     0.56  0.85  0.00  0.002  0.022  0.80
+ShadowTheatre  0.80  0.65  0.00  0.005  0.070  0.93
+DepthOfField   0.43  0.45  0.17  0.005  0.030  0.86
+RainGlass      0.42  0.42  0.00  0.007  0.031  0.92
+curtain after 20s: d01c04 target d01c04
+curtain after 20s: c41202 target c41202
+edge: 10s near-static picture, zone 3: big colour flips 0, waves launched 0
+chord 262/330/392 Hz: C=0.94 E=1.00 G=0.88
+chord 220/262/330 Hz: C=0.94 E=1.00 A=0.98
+chord 131/165/196 Hz: C=0.97 E=1.00 G=0.94
+chord 110/131/165 Hz: C=0.67 E=1.00
+chord 65/82/98 Hz:
+chord 55/65/82 Hz:
+4ms click seen at 32 of 32 phases
+white screen + rotate: sat key0 0.00
+white screen + rotate: sat key0 0.32
+white screen + rotate: sat key0 0.83
+preview type 2 dir 1: .5 hue at 0.50 -> 0.45
+preview type 2 dir 2: .5 hue at 0.50 -> 0.55
+preview type 2 dir 3: .5 hue at 0.50 -> 0.45
+preview type 2 dir 4: .5 hue at 0.50 -> 0.55
+preview type 5 dir 1: .5 hue at 0.50 -> 0.45
+preview type 5 dir 2: .5 hue at 0.50 -> 0.55
+preview type 5 dir 3: .5 hue at 0.50 -> 0.45
+preview type 5 dir 4: .5 hue at 0.50 -> 0.55
+== notes
+
+single notes right: 49/49
+major C4 want C E G got: C E G
+major F4 want F A C got: C F A
+major G4 want G B D got: D G B
+major C5 want C E G got: C E G
+major F5 want F A C got: C F A
+major G5 want G B D got: D G B
+major C6 want C E G got: C E G
+== sheet
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+bpm 90: true period 13.33 ticks, estimated 13.32, hits 30 of 30
+bpm 120: true period 10.00 ticks, estimated 9.99, hits 40 of 40
+bpm 150: true period 8.00 ticks, estimated 7.99, hits 50 of 50
+bpm 174: true period 6.90 ticks, estimated 6.90, hits 58 of 58
+== beat
+kind 0 bpm  90: 178/180 (99%) extra 0, worst period error 0.2%
+kind 0 bpm 100: 198/198 (100%) extra 0, worst period error 0.2%
+kind 0 bpm 110: 216/222 (97%) extra 2, worst period error 0.0%
+kind 0 bpm 120: 238/240 (99%) extra 0, worst period error 0.3%
+kind 0 bpm 128: 256/256 (100%) extra 2, worst period error 0.1%
+kind 0 bpm 140: 272/276 (99%) extra 6, worst period error 0.0%
+kind 0 bpm 150: 294/300 (98%) extra 0, worst period error 0.3%
+kind 0 bpm 160: 318/318 (100%) extra 0, worst period error 0.2%
+kind 0 bpm 174: 344/348 (99%) extra 0, worst period error 0.0%
+kind 1 bpm  90: 180/180 (100%) extra 0, worst period error 0.1%
+kind 1 bpm 100: 198/198 (100%) extra 0, worst period error 0.1%
+kind 1 bpm 110: 218/222 (98%) extra 2, worst period error 0.1%
+kind 1 bpm 120: 238/240 (99%) extra 0, worst period error 0.1%
+kind 1 bpm 128: 256/256 (100%) extra 2, worst period error 0.5%
+kind 1 bpm 140: 276/276 (100%) extra 6, worst period error 0.1%
+kind 1 bpm 150: 294/300 (98%) extra 0, worst period error 0.1%
+kind 1 bpm 160: 316/318 (99%) extra 0, worst period error 0.1%
+kind 1 bpm 174: 345/348 (99%) extra 0, worst period error 0.1%
+kind 2 bpm  90: 178/180 (99%) extra 0, worst period error 0.1%
+kind 2 bpm 100: 198/198 (100%) extra 0, worst period error 0.1%
+kind 2 bpm 110: 218/222 (98%) extra 2, worst period error 0.0%
+kind 2 bpm 120: 228/240 (95%) extra 0, worst period error 0.3%
+kind 2 bpm 128: 256/256 (100%) extra 2, worst period error 0.2%
+kind 2 bpm 140: 266/276 (96%) extra 6, worst period error 0.0%
+kind 2 bpm 150: 296/300 (99%) extra 0, worst period error 0.3%
+kind 2 bpm 160: 312/318 (98%) extra 0, worst period error 0.2%
+kind 2 bpm 174: 344/348 (99%) extra 0, worst period error 0.2%
+== cost
+Audio          mean 0.28 ms, worst 0.52 ms
+BassBloom      mean 0.29 ms, worst 0.52 ms
+SpiralRainbow  mean 0.31 ms, worst 0.53 ms
+SoundLoom      mean 0.31 ms, worst 0.54 ms
+StereoWings    mean 0.28 ms, worst 0.50 ms
+CrossEcho      mean 0.49 ms, worst 0.72 ms
+VinylGroove    mean 0.39 ms, worst 0.62 ms
+Pendulum       mean 0.43 ms, worst 0.66 ms
+ChordGarden    mean 0.56 ms, worst 0.82 ms
+RhythmWeave    mean 0.33 ms, worst 0.60 ms
+Screen         mean 1.53 ms, worst 9.02 ms
+ScreenEdge     mean 1.47 ms, worst 6.50 ms
+MotionEmbers   mean 1.22 ms, worst 5.88 ms
+StainedGlass   mean 1.51 ms, worst 14.78 ms
+PanCompass     mean 1.86 ms, worst 21.91 ms
+SceneCurtain   mean 1.49 ms, worst 6.91 ms
+InkContour     mean 1.18 ms, worst 6.83 ms
+ShadowTheatre  mean 1.24 ms, worst 6.43 ms
+DepthOfField   mean 1.68 ms, worst 7.08 ms
+RainGlass      mean 1.53 ms, worst 6.19 ms
+CrossEcho-VinylGroove mean colour difference 55.2
+CrossEcho-Pendulum mean colour difference 50.3
+VinylGroove-Pendulum mean colour difference 37.2

@@ -79,6 +79,7 @@ private:
     bool panning_=false;
     bool dragging_ = false, dragAdd_ = true;
     int lastCode_ = 0;
+    int cursor_ = 0;  // the key the arrow keys chose, 0 = none
 };
 
 class LightingTab : public QWidget {
@@ -159,8 +160,6 @@ private:
     LightingAccess &access_;
     lighting::KeyMap map_;
     int mapProduct_ = 0;
-    QList<kblayout::Key> phys_;      // empty → draw the controller matrix
-    QHash<int, QString> legends_;
     QList<lighting::Effect> loaded_, work_;
     QList<QList<lighting::Effect>> editHistory_;
     int editHistoryPos_ = -1;

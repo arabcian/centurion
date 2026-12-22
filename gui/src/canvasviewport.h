@@ -31,4 +31,18 @@ template <class P, class F> void along(P from, P to, F visit) {
     const int steps=std::max(1,int(std::ceil(std::hypot(to.x()-from.x(),to.y()-from.y())/4)));
     for(int i=1;i<=steps;++i) visit(from+(to-from)*(double(i)/steps));
 }
+/// The entry of `rects` an arrow key moves to from entry `from`: the nearest one that way (`dx`, `dy`: -1, 0 or 1), or `from` at the edge.
+template <class Rects> int neighbour(const Rects &rects, int from, int dx, int dy) {
+    int found=from;
+    double best=INFINITY;
+    const auto start=rects[from].center();
+    for(int i=0;i<int(rects.size());++i) {
+        const auto way=rects[i].center()-start;
+        const double ahead=way.x()*dx+way.y()*dy, aside=std::abs(way.x()*dy)+std::abs(way.y()*dx);
+        // In a row a key is at most half a key off the line; between rows the nearest key above or below counts.
+        if(ahead<=1e-6||(dx&&aside>rects[from].height()/2)) continue;
+        if(const double distance=dx?ahead+aside:3*ahead+aside; distance<best) best=distance,found=i;
+    }
+    return found;
+}
 }

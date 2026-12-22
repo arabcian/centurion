@@ -57,6 +57,9 @@ private:
     void readAudio();
     bool frameDue() const;
     double frameSeconds();
+    /// The effect the page is about: the one starting, or else the running one.
+    Mode shownMode() const { return pending_ != Mode::Off ? pending_ : probeFor_ != Mode::Off ? probeFor_ : mode_; }
+    bool rotates(Mode mode) const;
     std::optional<double> paletteTurns() const;
     void renderAudio();
     bool submitFrame(const QByteArray &frame);
@@ -98,13 +101,14 @@ private:
     QElapsedTimer lastRender_;
     QElapsedTimer screenRate_;
     QElapsedTimer paletteClock_;
-    bool rotateColors_;
+    bool rotateColors_, rotateScreen_;
     /// Screen effects on the rear strip only; letter keys and W A S D get these fixed colours.
     bool rearOnly_ = false;
     QRgb lettersColor_ = qRgb(0xff, 0xff, 0xff), wasdColor_ = qRgb(0xff, 0x30, 0x30);
     bool screenDirty_ = false;
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;
+    lighting::FrameHistory history_;
     std::unique_ptr<ScreenCapture> screen_;
     ScreenPortal *portal_ = nullptr;
     lighting::LampLayout layout_;

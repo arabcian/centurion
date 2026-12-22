@@ -2,6 +2,7 @@
 #include "kblayout.h"
 #include "theme.h"
 
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
@@ -163,6 +164,8 @@ QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys) {
     for (const Key &k : keys) heights.append(k.rect.height());
     std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
     const double unit = heights[heights.size() / 2];
+    double above = INFINITY, below = -INFINITY;
+    for (const Key &k : keys) above = std::min(above, k.rect.top()), below = std::max(below, k.rect.bottom());
     const auto ids = keyIds(layout);
     QList<QPointF> at;
     for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
@@ -179,6 +182,12 @@ QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys) {
         }
         const double length = std::hypot(nearest.x(), nearest.y()) * 1.1, thickness = unit * 0.2;
         const QSizeF size = std::abs(nearest.x()) >= std::abs(nearest.y()) ? QSizeF(length, thickness) : QSizeF(thickness, length);
+        // The real strips lie far from the keys (the front one a hand's width): drawn to scale they would shrink the keys.
+        // They hug the keys here, and lights that lie between them (a logo) go above the rear strip.
+        if (!layout.roles.isEmpty()) {
+            const lighting::LampRole role = layout.role(out[i].lamps.first());
+            at[i].setY(role == lighting::LampRole::Rear ? above - 0.4 * unit : role == lighting::LampRole::Front ? below + 0.4 * unit : above - 0.9 * unit);
+        }
         out[i].rect = QRectF(at[i] - QPointF(size.width() / 2, size.height() / 2), size);
     }
     return out;
@@ -442,6 +451,23 @@ void LampCanvas::wheelEvent(QWheelEvent *e) {
     }
     const double factor = std::pow(1.0015, e->angleDelta().y());
     view_.zoomAt(factor, {e->position().x() / std::max(1, width()), e->position().y() / std::max(1, height())});
+    update();
+    e->accept();
+}
+
+void LampCanvas::keyPressEvent(QKeyEvent *e) {
+    const int dx = (e->key() == Qt::Key_Right) - (e->key() == Qt::Key_Left), dy = (e->key() == Qt::Key_Down) - (e->key() == Qt::Key_Up);
+    if (!interactive_ || keys_.isEmpty() || (!dx && !dy && e->key() != Qt::Key_Space)) return QWidget::keyPressEvent(e);
+    const auto at = std::find_if(keys_.cbegin(), keys_.cend(), [this](const Key &k) { return k.id == hover_; });
+    if (!dx && !dy) {
+        if (at != keys_.cend()) Q_EMIT keyPressed(hover_);
+    } else if (at == keys_.cend()) {
+        hover_ = keys_.first().id;
+    } else {
+        QList<QRectF> rects;
+        for (const Key &k : keys_) rects.append(k.rect);
+        hover_ = keys_[canvasviewport::neighbour(rects, int(at - keys_.cbegin()), dx, dy)].id;
+    }
     update();
     e->accept();
 }

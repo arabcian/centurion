@@ -20830,9 +20830,9 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
       <message>
       <source>
-Ctrl+wheel: zoom; middle drag or arrow keys: pan; Home: fit.</source>
+Arrow keys: move between keys; Space: select. Ctrl+wheel: zoom; middle drag or Ctrl+arrow keys: pan; Home: fit.</source>
       <translation>
-Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya ok tuşlarıyla kaydır; Home: sığdır.</translation>
+Ok tuşları: tuşlar arasında gez; Boşluk: seç. Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya Ctrl+ok tuşlarıyla kaydır; Home: sığdır.</translation>
     </message>
         <message>
             <source>Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove</source>
@@ -33827,7 +33827,7 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         </message>
         <message>
             <source>Revert</source>
-            <translation>Geri al</translation>
+            <translation>Değişiklikleri bırak</translation>
         </message>
         <message>
             <source>Apply to profile</source>
@@ -38420,8 +38420,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Renkleri döndür</translation>
     </message>
     <message>
-        <source>Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors.</source>
-        <translation>Renk çemberini 16 saniyede bir dolaşır. Efektin özgün renklerini kullanmak için bu seçeneği kapatın.</translation>
+        <source>Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors. Sound and screen effects each keep their own choice.</source>
+        <translation>Renk çemberini 16 saniyede bir dolaşır. Efektin özgün renklerini kullanmak için bu seçeneği kapatın. Ses ve ekran efektleri kendi seçimini ayrı saklar.</translation>
     </message>
     <message>
         <source>Breathe</source>
@@ -38490,6 +38490,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     <message>
         <source>Shadow theatre</source>
         <translation>Gölge tiyatrosu</translation>
+    </message>
+    <message>
+        <source>Rain glass</source>
+        <translation>Yağmur camı</translation>
+    </message>
+    <message>
+        <source>Drops in the picture's colors run down the keys; movement makes it rain harder.</source>
+        <translation>Görüntünün renklerindeki damlalar tuşlardan aşağı süzülür; hareket arttıkça yağmur hızlanır.</translation>
     </message>
     <message>
         <source>Resource Reactive</source>
@@ -38764,68 +38772,68 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <translation>Bilinmeyen canlı efekt: %1</translation>
         </message>
     <message>
-        <source>Sixteen bars rise with the music.</source>
-        <translation>On altı çubuk müzikle yükselir.</translation>
+        <source>Sixteen bars rise with the music under falling caps; kicks run along the front strip.</source>
+        <translation>On altı çubuk müzikle yükselir, tepeleri düşer; davul vuruşları ön şeritte koşar.</translation>
     </message>
     <message>
-        <source>Bass opens light from the center; treble adds sparks.</source>
-        <translation>Bas, ışığı ortadan açar; tizler kıvılcım ekler.</translation>
+        <source>Every kick sends a ring of light from the center to the edges; treble adds sparks.</source>
+        <translation>Her davul vuruşu ortadan kenarlara bir ışık halkası yollar; tizler kıvılcım ekler.</translation>
     </message>
     <message>
         <source>A rainbow spiral turns with the sound.</source>
         <translation>Gökkuşağı spirali sesle döner.</translation>
     </message>
     <message>
-        <source>Bass, mids and treble travel as three threads.</source>
-        <translation>Bas, orta ve tiz üç iplik gibi ilerler.</translation>
+        <source>Bass, mids and treble travel as three threads woven over and under each other.</source>
+        <translation>Baslar, orta sesler ve tizler birbirinin üstünden altından geçen üç iplik olarak akar.</translation>
     </message>
     <message>
-        <source>The left and right channels open two wings.</source>
-        <translation>Sol ve sağ kanal iki kanat açar.</translation>
+        <source>The left and right channels open two feathered wings that sway with the sound.</source>
+        <translation>Sol ve sağ kanal, sesle salınan iki tüylü kanat açar.</translation>
     </message>
     <message>
-        <source>Kick and snare waves meet in the middle.</source>
-        <translation>Davul ve trampet dalgaları ortada buluşur.</translation>
+        <source>Kick and snare waves cross the keys with echoes and spark where they meet.</source>
+        <translation>Davul ve trampet dalgaları yankılarıyla tuşlardan geçer, karşılaştıkları yerde kıvılcım çıkar.</translation>
     </message>
     <message>
-        <source>A needle circles the keyboard on each beat.</source>
-        <translation>İğne her vuruşta klavyenin çevresinde ilerler.</translation>
+        <source>A record turns with the beat; its needle circles the keyboard once a measure.</source>
+        <translation>Plak ritimle döner; iğne her ölçüde klavyenin çevresini bir kez dolaşır.</translation>
     </message>
     <message>
-        <source>Light swings to the beat.</source>
-        <translation>Işık ritimle sallanır.</translation>
+        <source>A pendulum of light turns on every beat.</source>
+        <translation>Işıktan bir sarkaç her vuruşta yön değiştirir.</translation>
     </message>
     <message>
-        <source>Each note grows its own column.</source>
-        <translation>Her nota kendi sütununu büyütür.</translation>
+        <source>Each note grows a stem with a blossom; the strips show the root of the chord.</source>
+        <translation>Her nota çiçekli bir sap büyütür; şeritler akorun kök notasını gösterir.</translation>
     </message>
     <message>
-        <source>One measure of beats repeats across the keys.</source>
-        <translation>Bir ölçülük ritim tuşlarda tekrar eder.</translation>
+        <source>A step sequencer: bass, snare and treble light their rows; repeated steps turn gold.</source>
+        <translation>Adım sıralayıcı: bas, trampet ve tiz kendi sıralarını yakar; tekrar eden adımlar altın rengine döner.</translation>
     </message>
     <message>
         <source>The keys take the colors of the picture.</source>
         <translation>Tuşlar görüntünün renklerini alır.</translation>
     </message>
     <message>
-        <source>Movement on the screen glows and cools.</source>
-        <translation>Ekrandaki hareket köz gibi yanar ve soğur.</translation>
+        <source>Movement on the screen glows, rises like fire and cools to breathing coals.</source>
+        <translation>Ekrandaki hareket köz gibi yanar, alev gibi yükselir ve nefes alan közlere soğur.</translation>
     </message>
     <message>
-        <source>Screen colors become panes of glass.</source>
-        <translation>Ekran renkleri vitray camlarına dönüşür.</translation>
+        <source>Screen colors become panes of glass between lead lines; a sunbeam crosses them.</source>
+        <translation>Ekran renkleri kurşun çizgili cam parçalarına dönüşür; üzerlerinden güneş huzmesi geçer.</translation>
     </message>
     <message>
-        <source>Camera pans send colored bands across the keys.</source>
-        <translation>Kamera dönüşleri tuşlardan renkli bantlar geçirir.</translation>
+        <source>The keys rest in the picture's colors; camera pans send colored bands across them.</source>
+        <translation>Tuşlar görüntünün renklerinde durur; kamera dönüşleri üstlerinden renkli bantlar geçirir.</translation>
     </message>
     <message>
-        <source>Edges in the picture are drawn in two inks.</source>
-        <translation>Görüntüdeki kenarlar iki renk mürekkeple çizilir.</translation>
+        <source>Edges in the picture are drawn in two inks that dry slowly; the strips show their balance.</source>
+        <translation>Görüntüdeki kenarlar yavaş kuruyan iki mürekkeple çizilir; şeritler aralarındaki dengeyi gösterir.</translation>
     </message>
     <message>
-        <source>The sharpest part of the picture stays in focus.</source>
-        <translation>Görüntünün en keskin yeri odakta kalır.</translation>
+        <source>The focus glides to the sharpest part of the picture; bright spots around it blur into discs.</source>
+        <translation>Odak görüntünün en keskin yerine süzülür; çevresindeki parlak noktalar yumuşak dairelere dönüşür.</translation>
     </message>
     <message>
         <source>Restarting the live effect after sleep…</source>
@@ -41074,8 +41082,8 @@ Etkin CPU eğrisi: </translation>
         <translation>Göstergeler her yeni ölçüme doğrudan atlar.</translation>
     </message>
     <message>
-        <source>The gauges glide to each new reading (one-second time constant).</source>
-        <translation>Göstergeler her yeni ölçüme yumuşakça kayar (bir saniyelik zaman sabiti).</translation>
+        <source>The gauges glide to each new reading (up in 0.4 s, down in 1.2 s).</source>
+        <translation>Göstergeler her yeni ölçüme yumuşakça kayar (yükseliş 0,4 sn, düşüş 1,2 sn).</translation>
     </message>
     <message>
         <source>Background</source>

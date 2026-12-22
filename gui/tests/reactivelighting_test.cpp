@@ -9,6 +9,7 @@
 #include "../src/privileged.h"
 #include "../src/theme.h"
 #include "../src/zone4tab.h"
+#include "lamplayout319.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -18,6 +19,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QListWidget>
 #include <QMenu>
@@ -250,6 +252,22 @@ static void editorTests() {
         check(keyboard->selection() == QSet<int>({66}), "Use selection narrows the effect to the selection");
     }
     {
+        // The keyboard drawing without a mouse: arrows choose a key, Space adds it or takes it away.
+        KeyboardView view;
+        view.resize(400, 200);
+        view.setKeyMap({2, 3, {0x42, 0x43, 0x44, 0x56, 0x57, 0x58}, {}});
+        const auto type = [&](int key) {
+            QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+            QApplication::sendEvent(&view, &down);
+        };
+        type(Qt::Key_Space);
+        check(view.selection().isEmpty(), "Space selects nothing before a key is chosen");
+        for (int key : {Qt::Key_Right, Qt::Key_Space, Qt::Key_Down, Qt::Key_Right, Qt::Key_Space}) type(key);
+        check(view.selection() == QSet<int>({0x42, 0x57}), "arrows and Space select key by key");
+        type(Qt::Key_Space);
+        check(view.selection() == QSet<int>({0x42}), "Space takes a key away again");
+    }
+    {
         // On, then off at once: the slower first request must not win.
         LightingTab tab(access);
         open(tab);
@@ -302,6 +320,21 @@ static void lampCanvasTests() {
     click(QPointF(image.width() / 2, image.height() / 2));
     check(picked == 1, "a key is still picked");
 
+    // The keyboard picks keys too: arrows move, Space presses.
+    int pressed = 0;
+    const auto pressing = QObject::connect(&canvas, &LampCanvas::keyPressed, &canvas, [&](int id) { pressed = id; });
+    const auto type = [&](QWidget &on, int key) {
+        QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(&on, &down);
+    };
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&canvas, &leave);
+    for (int key : {Qt::Key_Right, Qt::Key_Right, Qt::Key_Down, Qt::Key_Space}) type(canvas, key);
+    check(pressed == caps[18].id, "arrow keys and Space press a key");
+    for (int key : {Qt::Key_Left, Qt::Key_Left, Qt::Key_Up, Qt::Key_Up, Qt::Key_Space}) type(canvas, key);
+    check(pressed == caps[0].id, "the arrows stop at the edge");
+    QObject::disconnect(pressing);
+
     // One mouse event from the first to the last key of a row: the keys between are taken too.
     QSet<int> dragged;
     QObject::connect(&canvas, &LampCanvas::keyDragged, &canvas, [&](int id) { dragged.insert(id); });
@@ -310,6 +343,19 @@ static void lampCanvasTests() {
     QMouseEvent move(QEvent::MouseMove, to, to, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(&canvas, &move);
     check(dragged.size() >= 15, "a fast drag skips no key");
+
+    // The real keyboard: its strips lie far from the keys, and 19 lamps between them.
+    const auto real = lighting::streamLayout(lamps319());
+    const auto realCaps = lampcanvas::keys(real), realBars = lampcanvas::strips(real, realCaps);
+    check(realCaps.size() == 102 && realBars.size() == 217, "every lamp of the real keyboard is drawn");
+    QRectF keysArea, allArea;
+    for (const auto &cap : realCaps) keysArea |= cap.rect;
+    allArea = keysArea;
+    for (const auto &bar : realBars) {
+        allArea |= bar.rect;
+        check(!bar.rect.intersects(keysArea), "no lamp of the real keyboard covers a key");
+    }
+    check(keysArea.height() > 0.7 * allArea.height(), "the strips hug the keys");
 
     board.keys.fill(0);
     const auto lamps = lampcanvas::keys(board);
@@ -576,7 +622,7 @@ print('{"ok":true,"frames":1}', flush=True)
     QPushButton *startResource = nullptr;
     for (auto *button : resourcePage->findChildren<QPushButton *>())
         if (button->property("rrRun").toString() == "start") startResource = button;
-    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 19 && startResource,
+    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 20 && startResource,
           "every sound and screen effect has a tile and Resource Reactive its own start button");
     // The start button hides while Resource Reactive runs (or is about to); the page is never shown here.
     const auto resourceOn = [&] { return startResource->isHidden(); };
@@ -669,7 +715,14 @@ print('{"ok":true,"frames":1}', flush=True)
         auto *choice = restored.liveEffectsPage(&page)->findChild<QCheckBox *>(QStringLiteral("rotateColors"));
         check(choice && !choice->isChecked(), "original colours preference survives a relaunch");
     }
+    // Screen effects start with the picture's own colours, unless the choice was saved for all effects before they had one.
+    settings.sync();
+    check(settings.value("lighting/rotate_colors").toBool() == false && settings.value("lighting/rotate_screen_colors", true).toBool() == false,
+          "sound and screen effects keep their own rotation");
     rotation->click();
+    settings.sync();
+    check(settings.value("lighting/rotate_colors").toBool() && !settings.value("lighting/rotate_screen_colors").toBool(),
+          "turning the sound effects does not turn the screen effects");
     check(select && select->current() == "Off", "live lighting is off at startup");
     check(!QFile::exists(testDirectory + "/frame"), "no capture before opt-in");
     audioAction->trigger();

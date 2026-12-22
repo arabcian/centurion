@@ -7,9 +7,9 @@ int main(){
  song(13);const double dt=.0333;
  puts("mode           keyLum stripLum dark<.3 flicker maxStep sat");
  for(int m=0;m<10;++m){AudioLevels s;s.seconds=dt;s.fresh=1600;auto r=run(l,380,[&](int i){return audioFrame(l,pcmAt(int(i*dt*AudioRate)),nullptr,&s,am[m]);});printf("%-14s %.2f  %.2f  %.2f  %.3f  %.3f  %.2f\n",an[m],r.key,r.strip,r.dark,r.flick,r.maxf,r.sat);}
- const char*sn[]={"Screen","ScreenEdge","MotionEmbers","StainedGlass","PanCompass","SceneCurtain","InkContour","ShadowTheatre","DepthOfField"};
- LiveMode sm[]={LiveMode::Screen,LiveMode::ScreenEdge,LiveMode::MotionEmbers,LiveMode::StainedGlass,LiveMode::PanCompass,LiveMode::SceneCurtain,LiveMode::InkContour,LiveMode::ShadowTheatre,LiveMode::DepthOfField};
- for(int m=0;m<9;++m){MotionHistory s;s.seconds=dt;auto r=run(l,360,[&](int i){return screenFrame(l,scene(i*dt),sm[m],&s);});printf("%-14s %.2f  %.2f  %.2f  %.3f  %.3f  %.2f\n",sn[m],r.key,r.strip,r.dark,r.flick,r.maxf,r.sat);}
+ const char*sn[]={"Screen","ScreenEdge","MotionEmbers","StainedGlass","PanCompass","SceneCurtain","InkContour","ShadowTheatre","DepthOfField","RainGlass"};
+ LiveMode sm[]={LiveMode::Screen,LiveMode::ScreenEdge,LiveMode::MotionEmbers,LiveMode::StainedGlass,LiveMode::PanCompass,LiveMode::SceneCurtain,LiveMode::InkContour,LiveMode::ShadowTheatre,LiveMode::DepthOfField,LiveMode::RainGlass};
+ for(int m=0;m<10;++m){MotionHistory s;s.seconds=dt;auto r=run(l,360,[&](int i){return screenFrame(l,scene(i*dt),sm[m],&s);});printf("%-14s %.2f  %.2f  %.2f  %.3f  %.3f  %.2f\n",sn[m],r.key,r.strip,r.dark,r.flick,r.maxf,r.sat);}
  // curtain convergence
  {MotionHistory s;s.seconds=dt;QImage a(64,36,QImage::Format_RGB32),b=a;a.fill(QColor(60,60,60));b.fill(QColor(84,84,84));QColor lo(150,40,30),hi(170,60,45);
   for(auto pr:{std::pair{lo,hi},std::pair{hi,lo}}){s=MotionHistory{};s.seconds=dt;a.fill(pr.first);b.fill(pr.second);screenFrame(l,a,LiveMode::SceneCurtain,&s);for(int i=0;i<600;++i)screenFrame(l,b,LiveMode::SceneCurtain,&s);MotionHistory f;f.seconds=dt;screenFrame(l,b,LiveMode::SceneCurtain,&f);printf("curtain after 20s: %06x target %06x\n",hex(s.drapes[0]),hex(f.drapes[0]));}}

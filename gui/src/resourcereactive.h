@@ -73,6 +73,10 @@ QRgb scaleColor(double p, bool battery, const Style &style);
 QRgb idleColor(QRgb identity);
 /// Linear blend from `a` (t = 0) to `b` (t = 1).
 QRgb blend(QRgb a, QRgb b, double t);
+/// What a smooth gauge shows `seconds` later: it follows a rise with a time constant of 0.4 s and a fall with 1.2 s.
+double glide(double shown, double target, double seconds);
+/// The brightness (0.6..1) of a gauge whose reading went over the end of its range that many seconds ago: a calm 0.5 Hz.
+double breath(double seconds);
 /// Lamp colours of one frame: the background everywhere, the gauges over it. `fills` is the fill level
 /// in keys (p × key count) of each indicator, or nullopt where it has no reading.
 QHash<int, QRgb> paint(const lighting::LampLayout &layout, const QList<QList<QVector<int>>> &orders,
@@ -131,6 +135,7 @@ private:
     QList<lampcanvas::Key> caps_;
     QList<QList<QVector<int>>> orders_;  // per indicator: lamps of each key in fill order
     QHash<QString, double> shown_;       // smoothed values
+    QHash<QString, qint64> over_;        // since when a reading is over the end of its range
     QByteArray shownFrame_;
     qint64 composedAt_ = -1;
     int selected_ = 0;

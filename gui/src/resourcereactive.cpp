@@ -32,6 +32,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <memory>
 
 namespace resourcereactive {
@@ -263,6 +264,12 @@ QHash<int, QRgb> paint(const lighting::LampLayout &layout, const QList<QList<QVe
     return colors;
 }
 
+double glide(double shown, double target, double seconds) {
+    return target + (shown - target) * std::exp(-std::max(0.0, seconds) / (target > shown ? 0.4 : 1.2));
+}
+
+double breath(double seconds) { return 0.8 + 0.2 * std::cos(std::numbers::pi * seconds); }
+
 } // namespace resourcereactive
 
 using namespace resourcereactive;
@@ -434,20 +441,33 @@ QByteArray ResourceReactive::compose() {
         // No reading (yet, or for StaleMs): the indicator's keys only show where it is.
         if (!reading || now - reading->at > lightingsources::StaleMs) {
             shown_.remove(indicator.id);
+            over_.remove(indicator.id);
             fills.append(std::nullopt);
             continue;
         }
         const auto previous = shown_.constFind(indicator.id);
-        // Smooth: exponential approach with a one-second time constant.
         const double value = config_.smooth && previous != shown_.cend()
-            ? *previous + (reading->value - *previous) * (1.0 - std::exp(-std::max(0.0, seconds)))
+            ? glide(*previous, reading->value, seconds)
             : reading->value;
         shown_[indicator.id] = value;
+        // Over the end of its range the gauge breathes until it is 5 % of the range below it. A battery has no such end.
+        if (reading->value > indicator.high && !battery.last()) {
+            if (!over_.contains(indicator.id)) over_[indicator.id] = now;
+        } else if (reading->value < indicator.high - 0.05 * (indicator.high - indicator.low)) {
+            over_.remove(indicator.id);
+        }
         fills.append(level(value, indicator.low, indicator.high) * double(orders_.value(i).size()));
     }
     QByteArray frame(layout_.lamps.size() * 6, '0');
     frame += '\n';
-    lighting::overlay(frame, paint(layout_, orders_, fills, battery, config_.background, config_.indicators));
+    auto colors = paint(layout_, orders_, fills, battery, config_.background, config_.indicators);
+    for (qsizetype i = 0; i < orders_.size(); ++i) {
+        const auto since = over_.constFind(config_.indicators[i].id);
+        if (since == over_.cend()) continue;
+        for (const auto &lamps : orders_[i])
+            for (int lamp : lamps) colors[lamp] = blend(0, colors[lamp], breath((now - *since) / 1000.0));
+    }
+    lighting::overlay(frame, colors);
     return frame;
 }
 
@@ -732,7 +752,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     instant->setObjectName(QStringLiteral("rrInstant"));
     smooth->setObjectName(QStringLiteral("rrSmooth"));
     instant->setToolTip(tr("The gauges jump to each new reading."));
-    smooth->setToolTip(tr("The gauges glide to each new reading (one-second time constant)."));
+    smooth->setToolTip(tr("The gauges glide to each new reading (up in 0.4 s, down in 1.2 s)."));
     auto *response = new QButtonGroup(top);
     for (auto *b : {instant, smooth}) {
         b->setCheckable(true);

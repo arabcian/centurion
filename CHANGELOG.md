@@ -45,6 +45,17 @@ Findings: `docs/SCENES_HATA_DENETIMI_2026-12-22_TR.md`. Tested with a simulated 
 - A refresh rate that is not offered now keeps its decimals (59.94 Hz). The preview calls read-only firmware values
   read-only; it counted them as missing.
 
+### Live effects
+Details: `docs/LIGHTING_KALAN_ISLER_DEVIR_2026-12-22_TR.md`. Checked with simulated input on the real 319-lamp layout, not on
+a keyboard.
+- Effects span the keys and continue on the rear and front light strips. Every sound and screen effect was reworked; the
+  handbook describes them. New screen effect: **Rain glass**.
+- The beat is tracked on a grid from 86 to 176 beats per minute, so a loud bass line or a missing kick no longer stops the
+  effects that follow it.
+- Switching effects fades for 0.3 s. A flash of the whole keyboard rises over several frames, at most three times a second.
+- **Rotate colors** is kept separately for sound effects (on) and screen effects (off). A choice saved earlier stays for both.
+- Resource Reactive: *Smooth* rises in 0.4 s and falls in 1.2 s. A gauge over the end of its range breathes slowly.
+- The keyboard drawing shows distant light strips beside the keys. Arrow keys and Space choose keys; Ctrl+arrow keys pan.
 
 ### Lighting page (LT-01 … LT-19)
 Findings and checks: `docs/LIGHTING_DENETIM_DEVIR_2026-12-22_TR.md`. Tested with stand-in helpers, not on a keyboard.
