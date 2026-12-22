@@ -20,14 +20,14 @@ Kullanıcı bütün kod maddelerinin yazılmasını onayladı. Aşağıdaki böl
 | AT-01, 02, 05, 06, 07, 08, 09, 10, 14, 16, A-5 | Kodlandı, birim testli |
 | AT-03, 04, 11, 12, 13, 15, A-4 | Kodlandı, birim testli. Rapor penceresindeki akışlar gerçek pencerede elle denenmedi |
 | A-2 | Ölçüldü, **alınmadı** (aşağıda). Arama 0,03 / 0,10 ile kaldı (`SEARCH_AT`) |
-| AT-A3 | **Açık, karar bekliyor** (aşağıda "AT-A3 incelemesi"). Yöntem kuramsal tavanında; üç test yine kalıyor. Eşik, tohum, tolerans ve baseline değiştirilmedi |
+| AT-A3 | **Açık.** Ölçüt kullanıcı onayıyla yeniden yazıldı: geliştirme makineleri geçti, bağımsız makineler tespitte **kaldı** (0,877; hedef 0,90). Aşağıda "AT-A3 incelemesi" |
 | A-3 | Bekliyor: gerçek cihaz sonucu gerekli |
 | CAL-A04, M04, M05, M06, M07, M09 | Profil çıkarıldı, kazanç yok, kod yazılmadı (aşağıda) |
 | CAL-M10, K11 | Kod yazılmadı. M10: bellek bütçesi balast için zaten uygulanıyor, faz sırasını değiştirmek için ölçülmüş bir gerekçe yok. K11: örnekleme pilin güncelleme süresine zaten uyuyor; gerçek pil kabulü açık |
 | C5 | Kodlandı (MangoHud otomatik kayıt, oyun başına A/B özeti). Gerçek oyunda denenmedi |
 | A8 | Donanım ölçümü gerekli |
 | Bölüm 5 | Simülasyonla sınanabilenler koşuldu (aşağıda). Bütün bayraklar kapalı kaldı |
-| K-1, K-2, K-3 | Kullanıcı kararı. K-3: baseline yenilenmedi |
+| K-1, K-2, K-3 | K-1, K-2: kullanıcı kararı. K-3: baseline kullanıcı onayıyla 12 tohumla yenilendi |
 
 **AT-08 nedeni.** TLP'nin udev kuralı (`85-tlp.rules`), güç kaynağı sürücüleri açılışta kaydolurken `tlp auto` çalıştırıyor. Bu,
 bütün servislerden önce olduğu için servis sırası kaydı temizlemez. TLP 1.6.1 paketinden okundu, kullanıcının makinesinde
@@ -98,7 +98,20 @@ Neden kodla kapanmıyor:
 - `sim_regression` 3 tohumla kaybı ±0,03'e bağlar; doğru bir model değişikliği de onu iki yönde oynatır.
 - Denenip yarar vermeyenler: bağlı değerler için tam eşik, birleşik (omnibus) test, etkileşimleri bilen kâhin.
 
-Kalan iş ölçüt kararıdır, kullanıcıya soruldu. Ayrı bir bulgu: büyük etkileri daha az bastıran ayar başına önsel, etki hatasını
+**Yeni ölçüt** (kullanıcı onayladı; `bb670c2`, makineler ve tohumlar ilk koşudan önce gönderildi). Sınırlar aynı (%5 yanlış alarm,
+%90 tespit), oranlar bütün makineler üzerinden toplu:
+
+| Test | Yanlış alarm | Tespit | Sonuç |
+|---|---|---|---|
+| `seen_test_rates` (7/19/43 × 8 tohum) | 5/320 = 0,016; gürültüde 0,005 | 0,932 (517 güçlü) | Geçti |
+| `seen_independent_holdout` (71/113/181 ve 40 yeni makine) | 20/872 = 0,023; gürültüde 0,008 | **0,877** (1069 güçlü) | **Kaldı** |
+
+- Yeni 40 makinede kusursuz testin tavanı 0,881, kodunki 0,864 (makine başına tavan 0,74–0,97). 0,90 hedefi bu "güçlü" tanımıyla
+  oradaki verilerde tutmaz. Ölçüt sonuca bakılarak yeniden değiştirilmedi. 1001–1040 artık görüldü; ayar seçmek için kullanma.
+- `sim_regression` 12 tohumla koşuyor. Aynı tohumlarda eski → yeni model: gerçekçi kayıp ortalaması 0,077 → 0,073, `false_seen`
+  0,042 → 0,024; `classic` yanlış karar (Gaming) 0,188 → 0,208, `false_seen` 0,017 → 0,050. Baseline yeni modelin değerleridir.
+
+Ayrı bir bulgu: büyük etkileri daha az bastıran ayar başına önsel, etki hatasını
 0,0156 → 0,0138 indirdi (aynı kayıtlı koşular). AT-A3'ü etkilemiyor, yazılmadı.
 
 ## 1. Kısa durum
