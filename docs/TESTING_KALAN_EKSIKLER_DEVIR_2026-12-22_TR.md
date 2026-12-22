@@ -36,7 +36,6 @@ Değişmez davranışlar:
 | T13, T14 | Yük başlatmayan sıcaklık izleme, soğuma süresi, sabit referans; HCTM ve APST koşu karşılaştırması, uyarı ve kritik dakikaları | `94e6d27` |
 | T09, T10 | Eylem başına pencereler, bildirim sırası, ortak kod; bildirimden durum değişimine geçen aralık | `7e32652` |
 | T15, T17 | "Düzeni kaydet" ve "Tekrarla…"; CPU ve GPU gücü çizelgesi | `a43683c` |
-
 | T02–T05 | Denetimde bulunan boşluklar: zaman çizelgesi ve koşullar tablosu, bitiş nedeni, 15 dakikaya kadar 2 saniyelik okuma, GPU tüketimi bulgusunun düzeltmesi | `317fcba` |
 
 Kullanıcı kararları: T07 NVIDIA sekmesinde, T20 Güç Limiti Değişimi sekmesinde kalır. T11'de otomatik akış yeterli. T15 yalnızca Güç Limiti gözlemini kapsar. T17 için çizelge istendi.
