@@ -30,6 +30,7 @@ private:
     healthtesting::LimitLog log_;
     HelperStream stream_;
     QMap<QString, double> effective_;
+    const QMap<uint, QStringList> wmi_ = healthtesting::wmiInventory();
     QTimer timer_;
     QElapsedTimer clock_;
     int lengthMs_;

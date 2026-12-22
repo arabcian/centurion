@@ -231,6 +231,28 @@ int main(int argc, char **argv) {
     CHECK(contains(timeline, "Notifications by Window") && contains(timeline, "0.75 s"));
     CHECK(contains(timeline, "balanced → performance"));
     CHECK(contains(wmiReport(inventory, trial, {trial, trial}, "Fn+Q"), "Also seen while idle"));
+    // Codes are named by their GUIDs everywhere, by the observed actions only on the model they were observed on.
+    const QStringList power611{"D320289E-8FEA-41E0-86F9-611d83151b5f"};
+    CHECK(wmiMeaning(0xE3, power611, root) == "Power mode changed" && wmiMeaning(0xE3, {guid}, root).isEmpty());
+    put(root, "/sys/class/dmi/id/product_name", "83RU");
+    CHECK(wmiMeaning(0xE3, power611, root) == "Power mode changed · seen with Fn+Q on this model");
+    CHECK(wmiMeaning(0xE8, {}, root).contains("Fn+Space") && wmiMeaning(0xE7, {}, root).contains("Fn+Q / Charger change"));
+    CHECK(wmiMeaning(0xD1, {}, root).isEmpty());
+    CHECK(contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q", root), "seen with Fn+Q on this model"));
+    // Keys: only those of every action window, and none that also came alone, belong to the action.
+    CHECK(keyName({{"key", 203}, {"scan", 0x13d}}) == "KEY_PROG4 · scan 0x13d" && keyName({{"key", 700}, {"scan", QJsonValue()}}) == "KEY 700");
+    CHECK(keyName({{"switch", 9}, {"value", 1}}) == "SW_CAMERA_LENS_COVER" && keyName({{"devices", QJsonArray{}}}).isEmpty());
+    auto keyed = trial, other = trial;
+    keyed.keys = {{{"Ideapad extra buttons", "KEY_PROG4"}, {2, 300}}, {{"Video Bus", "KEY_HELP"}, {1, 400}}};
+    other.keys = {{{"Ideapad extra buttons", "KEY_PROG4"}, {1, 200}}};
+    const QString reaches = "Fn+Q reaches the desktop as KEY_PROG4 (Ideapad extra buttons).";
+    const auto keyReport = wmiReport(inventory, quiet, {keyed, other}, "Fn+Q");
+    CHECK(contains(keyReport, reaches) && contains(keyReport, "Key and Switch Events") && contains(keyReport, "0.30 s"));
+    CHECK(!contains(wmiReport(inventory, quiet, {keyed, trial}, "Fn+Q"), "reaches the desktop"));
+    CHECK(!contains(wmiReport(inventory, other, {keyed, other}, "Fn+Q"), "reaches the desktop"));
+    CHECK(!contains(timeline, "Key events were not read"));
+    other.keyError = "The reading was not authorized.";
+    CHECK(contains(wmiReport(inventory, quiet, {keyed, other}, "Fn+Q"), "Key events were not read. The reading was not authorized."));
     CHECK(contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
     quiet.counts[event] = 1;
     CHECK(!contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));

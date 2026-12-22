@@ -42,6 +42,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   change, an ACPI event, a suspend or a run of one of Centurion's own helpers.
 - With `ryzen_smu` loaded, it also reads the limits the CPU applies (PPT, TDC, EDC, temperature), not only the firmware's settings.
 
+### Testing: what a WMI code means
+- The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo
+  hotkey and more. On the Legion Pro 7 16AFR10H it also says which action was seen to send a code (Fn+Q, Fn+Space, charger). The
+  power limit observation uses the same names.
+- Each capture window also lists the keys and switches that hotkey devices report, with their scan codes, and says when an action
+  reaches the desktop as a key that a shortcut can use. Keyboards that can type are never read.
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

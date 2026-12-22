@@ -13,6 +13,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
+#include <linux/input-event-codes.h>
 #include <tuple>
 
 namespace healthtesting {
@@ -1165,15 +1166,76 @@ QMap<uint, QStringList> wmiInventory(const QString &root) {
     return out;
 }
 
+bool wmiNotification(const QString &deviceClass, const QString &busId) {
+    return deviceClass.contains(QLatin1String("wmi"), Qt::CaseInsensitive) || busId.startsWith(QLatin1String("PNP0C14"));
+}
+
+QString wmiMeaning(uint code, const QStringList &guids, const QString &root) {
+    // Names from the kernel's lenovo-wmi-gamezone documentation, ideapad-laptop and LenovoLegionLinux.
+    static const QMap<QString, const char *> names{
+        {"8FC0DE0C-B4E4-43FD-B0F3-8871711C1294", QT_TRANSLATE_NOOP("HealthTesting", "Lenovo hotkey")},
+        {"D320289E-8FEA-41E0-86F9-611D83151B5F", QT_TRANSLATE_NOOP("HealthTesting", "Power mode changed")},
+        {"D320289E-8FEA-41E1-86F9-611D83151B5F", QT_TRANSLATE_NOOP("HealthTesting", "Power mode settings changed")},
+        {"D320289E-8FEA-41E0-86F9-711D83151B5F", QT_TRANSLATE_NOOP("HealthTesting", "Charging mode changed")},
+        {"D320289E-8FEA-41E0-86F9-911D83151B5F", QT_TRANSLATE_NOOP("HealthTesting", "Effective thermal mode changed")},
+        {"BC72A435-E8C1-4275-B3E2-D8B8074ABA59", QT_TRANSLATE_NOOP("HealthTesting", "Fan cooling run finished")},
+        {"10AFC6D9-EA8B-4590-A2E7-1CD3C84BB4B1", QT_TRANSLATE_NOOP("HealthTesting", "Key lock changed")},
+        {"BFD42481-AEE3-4502-A107-AFB68425C5F8", QT_TRANSLATE_NOOP("HealthTesting", "GPU state changed")},
+        {"D062906B-12D4-4510-999D-4831EE80E985", QT_TRANSLATE_NOOP("HealthTesting", "Overclocking changed")},
+        {"BFD42481-AEE3-4501-A107-AFB68425C5F8", QT_TRANSLATE_NOOP("HealthTesting", "Temperature event")},
+    };
+    QStringList out;
+    for (const auto &guid : guids)
+        if (const auto *name = names.value(guid.toUpper())) out << Text::tr(name);
+    // Observed on the Legion Pro 7 16AFR10H; other firmware can use the same codes for something else.
+    if (rd(root, QStringLiteral("/sys/class/dmi/id/product_name")) == QLatin1String("83RU")) {
+        QString action;
+        switch (code) {
+        case 0xd0: case 0xe8: action = QStringLiteral("Fn+Space"); break;
+        case 0xe3: action = QStringLiteral("Fn+Q"); break;
+        case 0xe5: case 0xe9: action = Text::tr("Charger change"); break;
+        case 0xe7: action = QStringLiteral("Fn+Q / %1").arg(Text::tr("Charger change")); break;
+        }
+        if (!action.isEmpty()) out << Text::tr("seen with %1 on this model").arg(action);
+    }
+    out.removeDuplicates();
+    return out.join(QStringLiteral(" · "));
+}
+
+QString keyName(const QJsonObject &line) {
+#define NAMED(code) {code, #code}
+    static const QMap<int, const char *> keys{
+        NAMED(KEY_ESC), NAMED(KEY_MUTE), NAMED(KEY_VOLUMEDOWN), NAMED(KEY_VOLUMEUP), NAMED(KEY_POWER), NAMED(KEY_SLEEP),
+        NAMED(KEY_WAKEUP), NAMED(KEY_PROG1), NAMED(KEY_PROG2), NAMED(KEY_PROG3), NAMED(KEY_PROG4), NAMED(KEY_F16),
+        NAMED(KEY_CAMERA), NAMED(KEY_HELP), NAMED(KEY_SWITCHVIDEOMODE), NAMED(KEY_KBDILLUMTOGGLE), NAMED(KEY_KBDILLUMDOWN),
+        NAMED(KEY_KBDILLUMUP), NAMED(KEY_BRIGHTNESSDOWN), NAMED(KEY_BRIGHTNESSUP), NAMED(KEY_DISPLAY_OFF), NAMED(KEY_WLAN),
+        NAMED(KEY_RFKILL), NAMED(KEY_MICMUTE), NAMED(KEY_FAVORITES), NAMED(KEY_UNKNOWN), NAMED(KEY_TOUCHPAD_TOGGLE),
+        NAMED(KEY_TOUCHPAD_ON), NAMED(KEY_TOUCHPAD_OFF), NAMED(KEY_PICKUP_PHONE), NAMED(KEY_HANGUP_PHONE), NAMED(KEY_ROOT_MENU),
+        NAMED(KEY_SELECTIVE_SCREENSHOT), {0x232, "KEY_REFRESH_RATE_TOGGLE"}, {0x1bf, "KEY_LINK_PHONE"}};
+    static const QMap<int, const char *> switches{NAMED(SW_LID), NAMED(SW_TABLET_MODE), NAMED(SW_CAMERA_LENS_COVER)};
+#undef NAMED
+    const bool key = line.contains(QStringLiteral("key"));
+    if (!key && !line.contains(QStringLiteral("switch"))) return {};
+    const int code = line.value(key ? QStringLiteral("key") : QStringLiteral("switch")).toInt();
+    const auto *name = (key ? keys : switches).value(code);
+    const QString out = name ? QString::fromLatin1(name) : QStringLiteral("%1 %2").arg(key ? QStringLiteral("KEY") : QStringLiteral("SW")).arg(code);
+    const auto scan = line.value(QStringLiteral("scan"));
+    return scan.isDouble() ? out + QStringLiteral(" · scan 0x%1").arg(uint(scan.toInt()), 2, 16, QLatin1Char('0')) : out;
+}
+
 diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,
-                       const QList<WmiWindow> &actions, const QString &action) {
+                       const QList<WmiWindow> &actions, const QString &action, const QString &root) {
     auto out = report(QStringLiteral("wmi"), Text::tr("WMI Event Correlation"));
-    diag::Table summary, events, advertised, occurrences;
+    const auto meaning = [&](uint code) { return shown(wmiMeaning(code, inventory.value(code), root)); };
+    diag::Table summary, events, advertised, occurrences, keys;
+    keys.title = Text::tr("Key and Switch Events");
+    keys.headers = {Text::tr("Window"), Text::tr("Input device"), Text::tr("Key"), Text::tr("Count"), Text::tr("First seen")};
+    keys.note = Text::tr("This is what the desktop receives. Keyboards that can type are never read, so keys they report, such as the brightness keys, can be missing here.");
     summary.title = Text::tr("Capture Windows");
     summary.headers = {Text::tr("Window"), Text::tr("Distinct notifications"), Text::tr("Observed capture gaps"), Text::tr("Complete"),
                        Text::tr("Elapsed"), Text::tr("Profile"), Text::tr("Power source")};
     occurrences.title = Text::tr("Notifications by Window");
-    occurrences.headers = {Text::tr("Window"), Text::tr("Class / bus ID"), Text::tr("Type"), Text::tr("Count"), Text::tr("First seen")};
+    occurrences.headers = {Text::tr("Window"), Text::tr("Class / bus ID"), Text::tr("Type"), Text::tr("Meaning"), Text::tr("Count"), Text::tr("First seen")};
     const auto seconds = [](qint64 ms) {
         return ms < 0 ? Text::tr("Unknown") : Text::tr("%1 s").arg(ms / 1000., 0, 'f', 2);
     };
@@ -1185,8 +1247,10 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
                      seconds(window.elapsedMs), transition(window.before.profile, window.after.profile),
                      transition(window.before.supply, window.after.supply)});
         for (auto it = window.counts.cbegin(); it != window.counts.cend(); ++it)
-            occurrences.add({label, it.key().deviceClass + QStringLiteral(" / ") + it.key().busId, hex(it.key().type),
+            occurrences.add({label, it.key().deviceClass + QStringLiteral(" / ") + it.key().busId, hex(it.key().type), meaning(it.key().type),
                              QString::number(it.value()), seconds(window.firstMs.value(it.key(), -1))});
+        for (auto it = window.keys.cbegin(); it != window.keys.cend(); ++it)
+            keys.add({label, it.key().first, it.key().second, QString::number(it->count), seconds(it->firstMs)});
     };
     append(Text::tr("Idle"), idle);
     QMap<WmiEvent, int> observed;
@@ -1197,8 +1261,14 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
         valid &= window.complete && window.gaps == 0;
         for (auto it = window.counts.cbegin(); it != window.counts.cend(); ++it) ++observed[it.key()];
     }
+    // Keys that came with every action and never on their own.
+    QStringList steadyKeys;
+    if (valid)
+        for (auto it = actions.first().keys.cbegin(); it != actions.first().keys.cend(); ++it)
+            if (!idle.keys.contains(it.key()) && std::all_of(actions.cbegin(), actions.cend(), [&](const WmiWindow &w) { return w.keys.contains(it.key()); }))
+                steadyKeys << QStringLiteral("%1 (%2)").arg(it.key().second, it.key().first);
     events.title = Text::tr("Action Notifications");
-    events.headers = {Text::tr("Class / bus ID"), Text::tr("Type"), Text::tr("Action windows"), Text::tr("Idle count"), Text::tr("Matching GUIDs"), Text::tr("Assessment")};
+    events.headers = {Text::tr("Class / bus ID"), Text::tr("Type"), Text::tr("Meaning"), Text::tr("Action windows"), Text::tr("Idle count"), Text::tr("Matching GUIDs"), Text::tr("Assessment")};
     int candidates = 0;
     for (auto it = observed.cbegin(); it != observed.cend(); ++it) {
         const auto &key = it.key();
@@ -1211,15 +1281,16 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
         if (it.value() != actions.size()) evidence << Text::tr("Absent from some action windows");
         if (guids.isEmpty()) evidence << Text::tr("No firmware GUID for this code");
         if (!valid) evidence << Text::tr("Capture criteria unmet");
-        events.add({key.deviceClass + QStringLiteral(" / ") + key.busId, hex(key.type), QString::number(it.value()),
+        events.add({key.deviceClass + QStringLiteral(" / ") + key.busId, hex(key.type), meaning(key.type), QString::number(it.value()),
                     QString::number(background), guids.isEmpty() ? Text::tr("Unknown") : guids.join(QStringLiteral(", ")),
                     candidate ? Text::tr("Repeatable candidate") : evidence.join(QStringLiteral(" · "))});
     }
     advertised.title = Text::tr("Firmware Notification Inventory");
-    advertised.headers = {Text::tr("Notify ID"), Text::tr("Advertised GUIDs")};
-    for (auto it = inventory.cbegin(); it != inventory.cend(); ++it) advertised.add({hex(it.key()), it.value().join(QStringLiteral(", "))});
+    advertised.headers = {Text::tr("Notify ID"), Text::tr("Meaning"), Text::tr("Advertised GUIDs")};
+    for (auto it = inventory.cbegin(); it != inventory.cend(); ++it) advertised.add({hex(it.key()), meaning(it.key()), it.value().join(QStringLiteral(", "))});
     out.tables << summary;
     if (!events.rows.isEmpty()) out.tables << events;
+    if (!keys.rows.isEmpty()) out.tables << keys;
     if (!occurrences.rows.isEmpty()) out.tables << occurrences;
     if (!advertised.rows.isEmpty()) out.tables << advertised;
     if (!valid) out.add(diag::Level::Unknown, Text::tr("A complete idle window and two complete action windows without capture gaps are required."),
@@ -1228,6 +1299,11 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
                                          Text::tr("Check the reported profile change and whether the action works. A driver can handle a hotkey without a visible ACPI notification."));
     else out.add(diag::Level::Info, candidates ? Text::tr("Repeatable candidates: %1").arg(candidates) : Text::tr("No repeatable GUID candidate was isolated."),
                  Text::tr("Use the assessment and per-window counts to see which notifications also occur in the background."));
+    if (!steadyKeys.isEmpty())
+        out.add(diag::Level::Info, Text::tr("%1 reaches the desktop as %2.").arg(action, steadyKeys.join(QStringLiteral(", "))),
+                Text::tr("A desktop shortcut can use a key that arrives this way."));
+    const auto &keyError = actions.isEmpty() ? idle.keyError : actions.last().keyError;
+    if (!keyError.isEmpty()) out.limits << Text::tr("Key events were not read. %1").arg(keyError);
     out.limits << Text::tr("A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.");
     return out;
 }

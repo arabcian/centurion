@@ -55,6 +55,11 @@
 //!                               Health → Advanced → Testing: three minutes of reads from one drive; one JSON line per second
 //!                               with its temperature, speed and throttling. Closing stdin ends it. Needs the unlocked session.
 //!                               See centurion_helpers::testing_nvme_load.
+//!
+//! stdin:  {"op": "hotkeys"}\n, then kept open
+//!                               Health → Advanced → Testing: keys and switches of hotkey devices, one JSON line each, never of
+//!                               a device that can type or point. Closing stdin ends it. Needs the unlocked session.
+//!                               See centurion_helpers::testing_hotkeys.
 
 fn main() {
     centurion_helpers::init();
@@ -90,6 +95,10 @@ fn main() {
     if req["op"].as_str() == Some("nvme_load") {
         centurion_helpers::watchdog(225);
         std::process::exit(centurion_helpers::finish(centurion_helpers::testing_nvme_load::run(&req)));
+    }
+    if req["op"].as_str() == Some("hotkeys") {
+        centurion_helpers::watchdog(30);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_hotkeys::run()));
     }
     if req["op"].as_str() == Some("nvme_thermal") {
         centurion_helpers::watchdog(105);

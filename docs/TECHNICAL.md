@@ -126,7 +126,9 @@ start over). Repeats are matched by setting, PCI address and vendor:device, both
 test is `health-reader {"op":"nvme_load"}` (`testing_nvme_load.rs`): eight readers of random 1 MiB `O_DIRECT` blocks, SMART once a
 second, at most 180 s, ended by stdin EOF or the drive's warning temperature (80 °C if it reports none). The power limit
 observation (`gui/src/limitwatch.cpp`) reads the firmware's limits every 5 s (2 s in the one-minute run) and, when `ryzen_smu` is loaded, the PM table's
-through `ryzen-co-helper {"op":"monitor_stream"}`. A change counts once a second reading confirms it. `testing_revert` and `testing_restore` (one setting or all) also take
+through `ryzen-co-helper {"op":"monitor_stream"}`. A change counts once a second reading confirms it. The WMI Events
+capture adds `health-reader {"op":"hotkeys"}` (`testing_hotkeys.rs`): key presses and switch changes of input devices without letters,
+digits, keypad or pointer axes, until stdin EOF, at most 30 s. `testing_revert` and `testing_restore` (one setting or all) also take
 their values from that file only. None of the three asks for a password; all need the unlock PIN. A value changed
 by something else is never overwritten. A restart resets everything except the saved NVIDIA overrides.
 

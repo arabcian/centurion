@@ -22,8 +22,10 @@ void LimitWatch::start(const QString &launcher) {
     clock_.start();
     auto *acpi = new AcpiEvents(this);
     connect(acpi, &AcpiEvents::notification, this, [this](const QString &cls, const QString &id, uint type) {
-        if (!cls.startsWith(QLatin1String("battery"))) // capacity updates, every few seconds
-            log_.event(QDateTime::currentDateTime(), QStringLiteral("ACPI %1 %2 0x%3").arg(cls, id).arg(type, 2, 16, QLatin1Char('0')));
+        if (cls.startsWith(QLatin1String("battery"))) return; // capacity updates, every few seconds
+        const auto meaning = wmiNotification(cls, id) ? wmiMeaning(type, wmi_.value(type)) : QString();
+        log_.event(QDateTime::currentDateTime(), QStringLiteral("ACPI %1 %2 0x%3").arg(cls, id).arg(type, 2, 16, QLatin1Char('0'))
+                                                     + (meaning.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(meaning)));
     });
     // A write by Centurion itself, such as a scene or another page, explains a change too.
     connect(&operations::events(), &operations::Events::helperChanged, this, [this] {

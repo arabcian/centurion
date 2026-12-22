@@ -7,6 +7,7 @@
 #include <chrono>
 
 class AcpiEvents;
+class HelperStream;
 class LimitWatch;
 class LineChart;
 class NvmeLoad;
@@ -49,6 +50,7 @@ private:
     void readNvme();
     void readNvidia(bool baseline);
     void startWmi(bool idle);
+    void beginWmiWindow();
     void stopWmi(bool complete);
     void showWmi();
     void setUnlocked(bool unlocked);
@@ -83,6 +85,7 @@ private:
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;
     AcpiEvents *receiver_ = nullptr;
+    HelperStream *hotkeys_ = nullptr;
     Capture mode_ = Capture::Idle;
     TestingExperiment *experiment_ = nullptr;
     quint64 samplingGeneration_ = 0;

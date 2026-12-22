@@ -6,6 +6,7 @@
 #include "charts.h"
 #include "diagreportview.h"
 #include "diagsources.h"
+#include "helperstream.h"
 #include "limitwatch.h"
 #include "nvmeload.h"
 #include "privileged.h"
@@ -202,7 +203,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     connect(journal_, &QPushButton::clicked, this, &TestingPage::showJournal);
 
     auto &wmi = addTab(Wmi, tr("WMI Events"),
-        tr("Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change."));
+        tr("Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events, the keys the desktop receives and any resulting profile change."));
     wmiAction_ = new QComboBox(wmi.widget);
     wmiAction_->setAccessibleName(tr("Action to correlate"));
     wmiAction_->addItems({QStringLiteral("Fn+Q"), QStringLiteral("Fn+Space"), tr("Camera switch"), tr("Charger change"), tr("Other single action")});
@@ -679,11 +680,9 @@ void TestingPage::startWmi(bool idle) {
     }
     capturingIdle_ = idle;
     currentWindow_ = {};
-    currentWindow_.before = healthtesting::powerSample();
-    wmiClock_.start();
-    connect(receiver_, &AcpiEvents::captureGap, this, [this] { ++currentWindow_.gaps; });
+    connect(receiver_, &AcpiEvents::captureGap, this, [this] { if (wmiTimer_->isActive()) ++currentWindow_.gaps; });
     connect(receiver_, &AcpiEvents::notification, this, [this](const QString &cls, const QString &id, uint type, uint, uint) {
-        if (!cls.contains(QLatin1String("wmi"), Qt::CaseInsensitive) && !id.startsWith(QLatin1String("PNP0C14"))) return;
+        if (!wmiTimer_->isActive() || !healthtesting::wmiNotification(cls, id)) return;
         const healthtesting::WmiEvent key{cls, id, type};
         if (currentWindow_.counts.size() >= 128 && !currentWindow_.counts.contains(key)) {
             ++currentWindow_.gaps;
@@ -692,16 +691,41 @@ void TestingPage::startWmi(bool idle) {
         if (++currentWindow_.counts[key] == 1)
             currentWindow_.firstMs.insert(key, wmiClock_.elapsed());
     });
-    panes_[Wmi].status->setText(idle ? tr("Keep the machine quiet for five seconds.")
-                                   : tr("Trigger %1 once in the next five seconds.").arg(wmiAction_->currentText()));
-    wmiTimer_->start(WmiWindowMs);
+    // The window opens when the key reader has answered, with its device list or with why there are no keys.
+    hotkeys_ = new HelperStream(this);
+    connect(hotkeys_, &HelperStream::line, this, [this](const QJsonObject &line) {
+        const auto error = line.value(QStringLiteral("error")).toString();
+        if (!error.isEmpty()) currentWindow_.keyError = error;
+        else if (line.contains(QStringLiteral("devices"))) beginWmiWindow();
+        else if (!wmiTimer_->isActive()) return;
+        else if (line.contains(QStringLiteral("gap"))) ++currentWindow_.gaps;
+        else if (const auto name = healthtesting::keyName(line); !name.isEmpty()) {
+            auto &seen = currentWindow_.keys[{line.value(QStringLiteral("device")).toString(), name}];
+            if (++seen.count == 1) seen.firstMs = wmiClock_.elapsed();
+        }
+    });
+    connect(hotkeys_, &HelperStream::ended, this, [this](const QString &error) {
+        if (currentWindow_.keyError.isEmpty()) currentWindow_.keyError = error;
+        if (!wmiTimer_->isActive()) beginWmiWindow();
+    });
+    panes_[Wmi].status->setText(tr("Preparing the capture…"));
     updateControls();
+    hotkeys_->start(privileged::pkexecPath(), QStringLiteral("health-reader"), {{"op", "hotkeys"}});
+}
+
+void TestingPage::beginWmiWindow() {
+    currentWindow_.before = healthtesting::powerSample();
+    wmiClock_.start();
+    wmiTimer_->start(WmiWindowMs);
+    panes_[Wmi].status->setText(capturingIdle_ ? tr("Keep the machine quiet for five seconds.")
+                                             : tr("Trigger %1 once in the next five seconds.").arg(wmiAction_->currentText()));
 }
 
 void TestingPage::stopWmi(bool complete) {
     if (!receiver_) return;
     wmiTimer_->stop();
     delete std::exchange(receiver_, nullptr);
+    delete std::exchange(hotkeys_, nullptr);
     if (complete) {
         currentWindow_.complete = true;
         currentWindow_.elapsedMs = wmiClock_.elapsed();

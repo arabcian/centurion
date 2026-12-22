@@ -37087,6 +37087,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Preparing the capture…</source><translation>Kayıt hazırlanıyor…</translation></message>
         <message><source>%1 min</source><translation>%1 dk</translation></message>
         <message><source>Length of the observation</source><translation>Gözlem süresi</translation></message>
         <message><source>Observing power limits…</source><translation>Güç limitleri izleniyor…</translation></message>
@@ -37124,7 +37125,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>All original values are back.</source><translation>Tüm ilk değerler geri yüklendi.</translation></message>
         <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin. PCIe ve NVMe değişiklikleri, korumayı seçmezseniz 15 saniye sonra önceki değerine döner. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
         <message><source>Unlock Centurion with your PIN to use Testing.</source><translation>Test sayfasını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
-        <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları ve varsa profil değişimini karşılaştırın.</translation></message>
+        <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events, the keys the desktop receives and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları, masaüstüne ulaşan tuşları ve varsa profil değişimini karşılaştırın.</translation></message>
         <message><source>Experimental</source><translation>Deneysel</translation></message>
         <message><source>Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Deneyler salt okunur modda başlar. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
         <message><source>Unlock experimental settings</source><translation>Deneysel ayarların kilidini aç</translation></message>
@@ -37288,6 +37289,26 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>Meaning</source><translation>Anlamı</translation></message>
+        <message><source>Key and Switch Events</source><translation>Tuş ve Anahtar Olayları</translation></message>
+        <message><source>Input device</source><translation>Giriş aygıtı</translation></message>
+        <message><source>Key</source><translation>Tuş</translation></message>
+        <message><source>This is what the desktop receives. Keyboards that can type are never read, so keys they report, such as the brightness keys, can be missing here.</source><translation>Masaüstüne ulaşan olaylar bunlardır. Yazı yazılabilen klavyeler hiç okunmaz. Bu yüzden onların bildirdiği tuşlar, örneğin parlaklık tuşları, burada görünmeyebilir.</translation></message>
+        <message><source>%1 reaches the desktop as %2.</source><translation>%1 masaüstüne %2 olarak ulaşıyor.</translation></message>
+        <message><source>A desktop shortcut can use a key that arrives this way.</source><translation>Bu yolla ulaşan bir tuşa masaüstünde kısayol atanabilir.</translation></message>
+        <message><source>Key events were not read. %1</source><translation>Tuş olayları okunmadı. %1</translation></message>
+        <message><source>Charger change</source><translation>Şarj bağlantısı değişimi</translation></message>
+        <message><source>seen with %1 on this model</source><translation>bu modelde %1 ile görüldü</translation></message>
+        <message><source>Lenovo hotkey</source><translation>Lenovo kısayol tuşu</translation></message>
+        <message><source>Power mode changed</source><translation>Güç modu değişti</translation></message>
+        <message><source>Power mode settings changed</source><translation>Güç modu ayarları değişti</translation></message>
+        <message><source>Charging mode changed</source><translation>Şarj modu değişti</translation></message>
+        <message><source>Effective thermal mode changed</source><translation>Etkin ısı modu değişti</translation></message>
+        <message><source>Fan cooling run finished</source><translation>Fanla soğutma turu bitti</translation></message>
+        <message><source>Key lock changed</source><translation>Tuş kilidi değişti</translation></message>
+        <message><source>GPU state changed</source><translation>GPU durumu değişti</translation></message>
+        <message><source>Overclocking changed</source><translation>Hız aşırtma değişti</translation></message>
+        <message><source>Temperature event</source><translation>Sıcaklık olayı</translation></message>
         <message><source>Power Limit Changes</source><translation>Güç Limiti Değişimleri</translation></message>
         <message><source>Limit Changes</source><translation>Limit Değişimleri</translation></message>
         <message><source>Time</source><translation>Saat</translation></message>
