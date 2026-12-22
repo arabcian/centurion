@@ -1,12 +1,12 @@
 # Centurion · Health Center → Advanced → Testing · Devir
 
-22 Aralık 2026 · Depo: `arabcian/centurion` · Plan: T01–T20 (`Centurion-Advanced-Testing-Plan-1e00bd7.md`, depoda yok, kullanıcıda)
+22 Aralık 2026 · Depo: `arabcian/centurion` · Plan: T01–T20 (`Centurion-Advanced-Testing-Plan-1e00bd7.md`, depoda yok; T01–T05 ölçütleri 22 Aralık'ta bu dosyayla karşılaştırıldı)
 
 Bu rapor işi devralan modele yazıldı ve önceki konuşmayı görmediğini varsayar. Eksiklerin kodlanmadan önceki ayrıntılı hali bu dosyanın `4012bd0` sürümünde.
 
 ## 1. Kısa durum
 
-- Eksik tablosundaki 18 satırdan 17'si kodlandı. Kalan satır T01, T02, T04 ve T05 denetimi; plan dosyasını bekliyor.
+- Eksik tablosundaki 18 satırın hepsi kodlandı. T01–T05 plan ölçütleriyle karşılaştırıldı, sonuç Bölüm 3.1'de.
 - **Hiçbir madde gerçek Legion / NVIDIA donanımında denenmedi.** Hiçbirine "tamamlandı" deme.
 - Arayüze Türkçe, 1765×765 sayfada örnek verilerle ekransız bakıldı: PCIe, NVMe, Güç Limiti, WMI ve gecikme penceresi. Canlı akışlar (düğmeye basıp gerçek okuma) denenmedi.
 
@@ -37,13 +37,33 @@ Değişmez davranışlar:
 | T09, T10 | Eylem başına pencereler, bildirim sırası, ortak kod; bildirimden durum değişimine geçen aralık | `7e32652` |
 | T15, T17 | "Düzeni kaydet" ve "Tekrarla…"; CPU ve GPU gücü çizelgesi | `a43683c` |
 
+| T02–T05 | Denetimde bulunan boşluklar: zaman çizelgesi ve koşullar tablosu, bitiş nedeni, 15 dakikaya kadar 2 saniyelik okuma, GPU tüketimi bulgusunun düzeltmesi | `317fcba` |
+
 Kullanıcı kararları: T07 NVIDIA sekmesinde, T20 Güç Limiti Değişimi sekmesinde kalır. T11'de otomatik akış yeterli. T15 yalnızca Güç Limiti gözlemini kapsar. T17 için çizelge istendi.
+
+### 3.1 T01–T05 denetimi
+
+Koda ve model testlerine göre; donanım sonucu değildir.
+
+| Madde | Ölçüt | Sonuç |
+|---|---|---|
+| T01 | 0/0 aralık değer sayılmaz; farklı iki kaynak birlikte görünür; kaynak değişimi sıçrama sayılmaz | Vardı. WMAE yalnızca başta ve sonda okunur, aradaki zamana yayılmaz |
+| T02 | Hedef sabitken yalnızca tüketim artışı doğru tanımlanır | Düzeltildi: ilgisiz bir CPU limiti değişince bulgu kayboluyordu |
+| T02 | Kullanım, sıcaklık ve kısıtlama nedeni ilgili noktada | Eklendi: zaman çizelgesinde ve çizelge ipucunda |
+| T02 | Desteksiz alan boş; varsayılan gözlem dGPU'yu uyandırmaz | Vardı |
+| T03 | Kısa sıçrama ve doğrulanmış değişim ayrımı, boşlukta zincirin kesilmesi | Vardı |
+| T03 | 15 dakikaya kadar 2 saniye aralık; kullanıcı durdurması ile normal bitiş ayrı | Düzeltildi |
+| T04 | Sahne, kısmi uygulama, oyun, Fn+Q, güç kaynağı, X3D ve EPP olayları, zaman belirsizliğiyle | Eklendi: önceden yalnızca bir limit değişiminin yanında görünüyordu |
+| T04 | Aynı profilde sahne değişince ayrı bölüm; çakışma neden sayılmaz | Vardı |
+| T05 | %80→%78 = 2 puan; 75,93→75,83 Wh = 0,10 Wh; kesinti, şarj ve eksik okuma ayrılır; önceki kayıp eklenmez; HC18'e geçiş | Vardı |
+| T05 | Düşüş, limit ve güç kaynağı olaylarının yanında | Eklendi: zaman çizelgesinde |
 
 ## 4. Kalanlar ve açık düşünceler
 
 | Konu | Durum | Öneri |
 |---|---|---|
-| T01, T02, T04, T05 | Kabul ölçütleri yalnızca plan dosyasında; denetlenemedi | Kullanıcı dosyayı verince ölçüt başına var / eksik listesi çıkar |
+| T02 çizim | CPU ve GPU gücü çizilir. cTGP ve sürücü limiti ayrı çizgi değildir; tabloda ve çizelgede noktanın üstüne gelince yazar | Ayrı çizgi istenirse `LineChart` birden çok seri desteklemeli |
+| T03 sürücü limiti | Sürücü limitinin tek okumalık sıçramaları "Kısa Değişimler"e yazılmaz (Dynamic Boost sürekli oynatır), yalnızca en düşük / en yüksek sütununda görünür | Donanımda gürültü azsa eklenebilir |
 | T11 eşiği | "Tutarsız", iki çift ters yönde ve her biri iki bloğunun gürültüsünün 2 katından büyükse yazılır; eşik planda yok | Gerçek koşularda sık çıkarsa eşiği gözden geçir |
 | T11 kayma | A-B-B-A boyunca hep aynı yönde değişen tüketim de "tutarsız" çıkar; rapor bunu açıklar | Pil tüketimi uzun süre kayıyorsa ilk bloktan önceki bekleme uzatılabilir |
 | T11, T12 günlük | Bloklar ortalamayla özetlenir, gerekçesi tablo notunda | Medyana geçilirse kayda yöntem alanı ekle; yoksa eski kayıtlar karışır |
@@ -76,7 +96,7 @@ Bunları kod yazmadan yapabilecek tek yer kullanıcının Legion'ı. Adımlar B�
 | T07 | Girilen kip çekirdek günlüğünden gelir; satır yoksa bilinmiyor. Xid / GSP araması uyanmadan sonra 300 saniyedir. Uyku kancası kurulu değilse kayıt oluşmaz. Otomatik uyku testi bekleyen işareti ileri iter. |
 | T08 | En çok 40 dönem. Aralarında 300 saniyeden az olan satırlar tek olaydır. Ses işlevinin AER sayaçları dahil değildir. Olaylar kayıtlı günlükten gelir, Centurion çalışmıyorken eksik olabilir. |
 | T17 | Yükü kullanıcı işaretler. Yanlış işaret yanlış evre demektir. |
-| T18 | "Yükselme", boşta aralığının 100 dev/dk üstünde iki okumadır; 100 benim seçimim. Yükten önce en az 3 okuma gerekir. Çözünürlük 1 dakikalık gözlemde 2, uzun gözlemde 5 saniyedir. |
+| T18 | "Yükselme", boşta aralığının 100 dev/dk üstünde iki okumadır; 100 benim seçimim. Yükten önce en az 3 okuma gerekir. Çözünürlük 1, 5 ve 15 dakikalık gözlemde 2, daha uzununda 5 saniyedir. |
 | T19 | `spd5118` sürücüsü alarm bitini okununca siliyor (güncel çekirdek kaynağında `spd5118_read_alarm()` ile doğrulandı). Gözlem ayar yazmaz, ama alarmı başka araçlardan önce tüketebilir. Bellek testinin okumaları (`dimmTemperatures()`) alarmlara dokunmaz. |
 | T20 | Plan PCIe sekmesi diyor; yük evrelerini paylaştığı için Güç Limiti Değişimi sekmesinde. "Canlı GPU ölçümü" açık ve GPU uyanık olmalı. Karar için GPU yükü %50 ve üstünde 3 okuma gerekir. Hedef hız yalnızca gözlemin iki ucunda okunur. |
 
@@ -93,6 +113,7 @@ T18 ile birlikte `sysinfo.cpp` içindeki `read_fans()` da değişti: fan 0 dev/d
 | T07 | İşaret beklerken otomatik uyku testini çalıştır | Otomatik uykular işareti tüketmez |
 | T08 | Normal kullanımda iki farklı günde oku | Oran etkin saate göre; süre yoksa oran yok |
 | T17 | 60 sn boşta, CPU yükü, sonra oyun; her geçişte evreyi seç | CPU gücü düşerse "limit değişti" denmez. 120 W ve 70 W doğru okunur |
+| T04 | Limit değişmeyen bir gözlemde Fn+Q'ya bas, sonra sahne değiştir | İkisi de zaman çizelgesinde, sırayla |
 | T18 | Aynı koşu, sonunda "Yük yok" ve birkaç dakika bekleme | Fan 1, 2 ve 4 birer kez; süreler kulakla uyumlu |
 | T19 | Aynı koşu; ayrıca alarm 1 iken başlat | "Başlangıçta alarm var, okumalar sınırın altında" |
 | T20 | Canlı GPU ölçümüyle boşta ve oyunda | Boşta 2,5 GT/s uyarı vermez. Yükte 32 GT/s ×16 beklenir. GPU ve ses tek bağlantı |
