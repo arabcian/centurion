@@ -292,17 +292,33 @@ pub fn scoped_io_enabled() -> bool {
     matches!(std::env::var("CENTURION_IO_SCOPED_CACHE").as_deref(), Ok("1" | "true" | "yes"))
 }
 pub fn bench_version(phase: Phase) -> u8 {
-    if phase == Phase::Io { if scoped_io_enabled() { IO_BENCH_VERSION + 1 } else { IO_BENCH_VERSION } }
-    else if matches!(phase, Phase::Idle | Phase::Load) && crate::bench::adaptive_probes_enabled() { BENCH_VERSION + 1 }
-    else { BENCH_VERSION }
+    protocol_version(phase, crate::bench::adaptive_probes_enabled(), scoped_io_enabled(),
+        std::env::var_os("CENTURION_COLD_CACHE").as_deref() == Some(std::ffi::OsStr::new("1")))
 }
 
-/// An explicitly different IO cache protocol cannot be treated as the same
-/// objective. Legacy pre-7 rows retain their existing low-weight migration
-/// handling; versions 7 (global) and 8 (scoped) never share a GP fit.
-/// `active`: the benchmark set the model is built for (`Calibration::active_bv`).
-fn io_semantics_compatible(phase: Phase, bv: u8, field: bool, active: u8) -> bool {
-    phase != Phase::Io || field || bv < IO_BENCH_VERSION || bv == active
+// Separate the idle cold-cache request from both adaptive and fixed wake
+// window protocols. A request is not proof that the kernel honored it.
+const COLD_IDLE_OFFSET: u8 = 16;
+
+fn standard_bv(phase: Phase) -> u8 { if phase == Phase::Io { IO_BENCH_VERSION } else { BENCH_VERSION } }
+
+fn protocol_version(phase: Phase, adaptive: bool, scoped: bool, cold: bool) -> u8 {
+    standard_bv(phase) + u8::from(match phase {
+        Phase::Idle | Phase::Load => adaptive, Phase::Io => scoped, Phase::Dev => false,
+    }) + if phase == Phase::Idle && cold { COLD_IDLE_OFFSET } else { 0 }
+}
+
+fn known_protocol(phase: Phase, bv: u8) -> bool {
+    let base = standard_bv(phase);
+    bv == base || (phase != Phase::Dev && bv == base + 1)
+        || (phase == Phase::Idle && (bv == base + COLD_IDLE_OFFSET || bv == base + COLD_IDLE_OFFSET + 1))
+}
+
+/// Different benchmark protocols never share designed evidence. Older
+/// migrated rows retain their existing downweight only in the standard set.
+/// Field evidence keeps its existing, separate source rules.
+pub fn protocol_compatible(phase: Phase, bv: u8, field: bool, active: u8) -> bool {
+    field || (known_protocol(phase, active) && (bv == active || (active == standard_bv(phase) && bv < active)))
 }
 
 /// Scale of an objective that averages `k` metric families (`Metric::family`). A knob moves the
@@ -645,7 +661,7 @@ impl Fingerprint {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Rec { pub m: Measured, pub t: u64, pub kernel: String }
+pub struct Rec { pub m: Measured, pub t: u64, pub kernel: String, pub bv: Option<u8> }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Slot { pub idle: Vec<Rec>, pub load: Vec<Rec>, pub unsafe_: bool }
@@ -1012,7 +1028,13 @@ impl Calibration {
             .or_else(|| gs.iter().max_by_key(|g| g.values.values().map(|s| s.idle.len() + s.load.len()).sum::<usize>()))
     }
     fn agg(&self, s: &Slot, phase: Phase) -> Option<Measured> {
-        match phase { Phase::Idle => aggregate(&s.idle, self.age_ref(phase), &self.kernel), Phase::Load => aggregate(&s.load, self.age_ref(phase), &self.kernel), Phase::Io | Phase::Dev => None }
+        let recs = match phase { Phase::Idle => &s.idle, Phase::Load => &s.load, Phase::Io | Phase::Dev => return None };
+        let active = self.active_bv(phase);
+        // Legacy OAT has no protocol tag. Retain its existing standard-only
+        // fallback; never use it as evidence for an experimental protocol.
+        let compatible: Vec<_> = recs.iter().filter(|r| r.bv.map_or(active == standard_bv(phase),
+            |bv| protocol_compatible(phase, bv, false, active))).cloned().collect();
+        aggregate(&compatible, self.age_ref(phase), &self.kernel)
     }
     /// Effects of `value` relative to `reference` in one phase (re-based through the stored reference).
     pub fn get_phase(&self, key: &str, reference: &str, value: &str, phase: Phase) -> Option<Measured> {
@@ -1124,7 +1146,8 @@ impl Calibration {
     /// move it, and with it the coding of every row of the phase.
     fn ctx_refs(&self, phase: Phase) -> BTreeMap<String, String> {
         let mut cnt: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-        for r in self.rows.iter().filter(|r| r.phase == phase) {
+        let active = self.active_bv(phase);
+        for r in self.rows.iter().filter(|r| r.phase == phase && protocol_compatible(phase, r.bv, r.field, active)) {
             let Some(d) = self.contexts.get(&r.cx) else { continue };
             for (k, v) in Self::ctx_dims(d) { *cnt.entry(k).or_default().entry(v).or_default() += 1; }
         }
@@ -1152,7 +1175,9 @@ impl Calibration {
     /// source-dependent phase.
     pub fn pwr_source(&self, phase: Phase) -> Option<PowerSrc> {
         if !matches!(phase, Phase::Idle | Phase::Load) { return None; }
-        let n = |s: PowerSrc| self.rows.iter().filter(|r| r.phase == phase && r.src == s && !r.y[2].is_nan()).count();
+        let active = self.active_bv(phase);
+        let n = |s: PowerSrc| self.rows.iter().filter(|r| r.phase == phase && r.src == s && !r.y[2].is_nan()
+            && protocol_compatible(phase, r.bv, r.field, active)).count();
         let pref = self.pwr_pref.get().unwrap_or(PowerSrc::Rapl);
         let other = if pref == PowerSrc::Rapl { PowerSrc::Battery } else { PowerSrc::Rapl };
         let (np, no) = (n(pref), n(other));
@@ -1169,7 +1194,8 @@ impl Calibration {
     /// values some phase's rows were measured in are kept (an unmeasured value says nothing).
     pub fn ctx_cfg_for(&self, phase: Phase, desc: &Value) -> Cfg {
         let refs = self.ctx_refs(phase);
-        let seen = |k: &str, v: &str| self.rows.iter().filter(|r| r.phase == phase)
+        let active = self.active_bv(phase);
+        let seen = |k: &str, v: &str| self.rows.iter().filter(|r| r.phase == phase && protocol_compatible(phase, r.bv, r.field, active))
             .any(|r| self.contexts.get(&r.cx).is_some_and(|d| Self::ctx_dims(d).iter().any(|(a, b)| a == k && b == v)));
         Self::ctx_dims(desc).into_iter().filter(|(k, v)| refs.get(k).is_some_and(|rv| rv != v) && seen(k, v)).collect()
     }
@@ -1201,13 +1227,32 @@ impl Calibration {
     /// them must not drop or down-weight every row of the other. Anything other than the
     /// experimental variant keeps the established set.
     fn active_bv(&self, phase: Phase) -> u8 {
-        let (cur, alt) = match phase {
-            Phase::Io => (IO_BENCH_VERSION, IO_BENCH_VERSION + 1),
-            Phase::Idle | Phase::Load => (BENCH_VERSION, BENCH_VERSION + 1),
-            Phase::Dev => (BENCH_VERSION, BENCH_VERSION),
-        };
-        let newest = self.rows.iter().filter(|r| r.phase == phase && !r.field).max_by_key(|r| (r.sess, r.t)).map(|r| r.bv);
-        if newest == Some(alt) { alt } else { cur }
+        let cur = standard_bv(phase);
+        let newest = self.rows.iter().filter(|r| r.phase == phase && !r.field
+            && (known_protocol(phase, r.bv) || r.bv < cur)).max_by_key(|r| (r.sess, r.t)).map(|r| r.bv);
+        if let Some(bv) = newest { return if known_protocol(phase, bv) { bv } else { cur }; }
+        // A signature that only has versioned OAT records still has a
+        // recorded protocol, independent of the reader's environment.
+        if matches!(phase, Phase::Idle | Phase::Load) {
+            return self.keys.values().flatten().flat_map(|g| g.values.values())
+                .flat_map(|s| if phase == Phase::Idle { &s.idle } else { &s.load })
+                .filter_map(|r| r.bv.filter(|bv| known_protocol(phase, *bv)).map(|bv| (r.t, bv)))
+                .max_by_key(|(t, _)| *t).map_or(cur, |(_, bv)| bv);
+        }
+        cur
+    }
+
+    /// The model consumer uses recorded evidence, not the GUI's environment.
+    pub fn model_bench_version(&self, phase: Phase) -> u8 { self.active_bv(phase) }
+
+    fn protocol_key(&self, phase: Phase, key: String) -> String {
+        let bv = self.active_bv(phase);
+        // Preserve existing standard-only signatures. Mixed histories get
+        // protocol-local scales rather than sharing an older mixed fit prior.
+        if bv != standard_bv(phase) || self.rows.iter().any(|r| r.phase == phase && !r.field && r.bv > standard_bv(phase))
+            || self.hyp.keys().any(|k| k.starts_with(phase.name()) && k.contains("@bv")) {
+            format!("{key}@bv{bv}")
+        } else { key }
     }
     fn pre_rows(&self, phase: Phase) -> Vec<model::Row> {
         let mm = major_minor(&self.kernel);
@@ -1215,7 +1260,7 @@ impl Calibration {
         let ctx = self.ctx_refs(phase);
         let src = self.pwr_source(phase);
         let age_ref = self.age_ref(phase);
-        let designed: BTreeSet<&str> = self.rows.iter().filter(|r| r.phase == phase && !r.field && io_semantics_compatible(r.phase, r.bv, r.field, active))
+        let designed: BTreeSet<&str> = self.rows.iter().filter(|r| r.phase == phase && !r.field && protocol_compatible(r.phase, r.bv, r.field, active))
             .flat_map(|r| r.cfg.iter().map(|(k, _)| k.as_str())).collect();
         // Per-context references: a row of a context whose reference of a knob is not the model's had
         // that knob at its own reference, a level of its own here; a row that set it to the model's
@@ -1223,7 +1268,7 @@ impl Calibration {
         let mrefs: Vec<(&str, String)> = designed.iter().filter(|k| !crate::model::is_ctx(k) && same_family(phase, k))
             .filter_map(|k| Some((*k, self.model_ref(k)?))).collect();
         let mut out: Vec<model::Row> = Vec::new();
-        for r in self.rows.iter().filter(|r| r.phase == phase && io_semantics_compatible(r.phase, r.bv, r.field, active)) {
+        for r in self.rows.iter().filter(|r| r.phase == phase && protocol_compatible(r.phase, r.bv, r.field, active)) {
             if r.cfg.iter().any(|(k, _)| !same_family(phase, k)) { continue; }
             let age = age_ref.saturating_sub(r.t) as f64 / 86_400.0;
             let k = if self.kernel.is_empty() || major_minor(&r.kernel) == mm { 1.0 } else { 0.5 };
@@ -1270,12 +1315,12 @@ impl Calibration {
     /// objective's own on battery, like `hyp_key`).
     fn screen_key(&self, phase: Phase, o: usize) -> String {
         let b = o == 2 && self.pwr_source(phase) == Some(PowerSrc::Battery) && matches!(phase, Phase::Idle | Phase::Load);
-        format!("{}h{o}{}", phase.name(), if b { "b" } else { "" })
+        self.protocol_key(phase, format!("{}h{o}{}", phase.name(), if b { "b" } else { "" }))
     }
     /// The single screening key of signatures written before the screening went per objective (it
     /// fitted the sum of the objectives): only a starting point for each objective's own search.
     fn legacy_screen_key(&self, phase: Phase) -> String {
-        format!("{}h{}", phase.name(), if self.pwr_source(phase) == Some(PowerSrc::Battery) && matches!(phase, Phase::Idle | Phase::Load) { "b" } else { "" })
+        self.protocol_key(phase, format!("{}h{}", phase.name(), if self.pwr_source(phase) == Some(PowerSrc::Battery) && matches!(phase, Phase::Idle | Phase::Load) { "b" } else { "" }))
     }
     /// Starting screening hyperparameters per objective and their search passes: an objective's own
     /// kept ones are used as they are (`passes` None) or searched `passes` times; the legacy summed
@@ -1317,7 +1362,7 @@ impl Calibration {
     /// Kept prior scales of one phase/objective.
     /// Kept prior scales of one phase/objective, for the power source the phase's power model uses now
     /// (they were shared by both sources: a battery-fitted power model ran on RAPL's noise level).
-    pub fn hyper(&self, phase: Phase, o: usize) -> Option<Hyper> { self.hyp.get(&hyp_key(phase, o, self.pwr_source(phase))).and_then(|v| Hyper::from_slice(v)) }
+    pub fn hyper(&self, phase: Phase, o: usize) -> Option<Hyper> { self.hyp.get(&self.protocol_key(phase, hyp_key(phase, o, self.pwr_source(phase)))).and_then(|v| Hyper::from_slice(v)) }
     /// `passes`: None = kept hyperparameters as they are (a search only where none are kept).
     fn build_phase(&self, phase: Phase, passes: Option<usize>) -> Option<PhaseFit> {
         let set = self.build_set_with(phase, passes)?;
@@ -1387,7 +1432,7 @@ impl Calibration {
         let inits: Vec<Option<Hyper>> = screen.into_iter().chain((0..4).map(|o| self.hyper(phase, o))).collect();
         let mut keyed = inits.clone();
         if legacy.iter().any(|x| *x) { keyed.extend(legacy.iter().map(|l| l.then_some(Hyper::START))); }
-        let key = format!("{:016x}", model::input_hash(&factors, &rows, &keyed));
+        let key = format!("bv{}-{:016x}", self.active_bv(phase), model::input_hash(&factors, &rows, &keyed));
         Some((factors, rows, inits, key))
     }
     /// Kept builds: the user's own (`fit_store_path`), then those the calibration left (`SYS_FIT_STORE`).
@@ -1455,7 +1500,8 @@ impl Calibration {
     /// (no rows: now in whole steps). Other phases' new rows leave it alone, so a phase's kept fit
     /// stays valid while the calibration measures the others.
     fn age_ref(&self, phase: Phase) -> u64 {
-        let newest = self.rows.iter().filter(|r| r.phase == phase).map(|r| r.t).max().unwrap_or(0);
+        let active = self.active_bv(phase);
+        let newest = self.rows.iter().filter(|r| r.phase == phase && protocol_compatible(phase, r.bv, r.field, active)).map(|r| r.t).max().unwrap_or(0);
         if newest == 0 { return self.now - self.now % AGE_STEP; }
         newest + self.now.saturating_sub(newest) / AGE_STEP * AGE_STEP
     }
@@ -1464,7 +1510,7 @@ impl Calibration {
         let v = self.build_phase(phase, Some(passes)).map(Arc::new);
         if let Some(pf) = &v {
             let src = self.pwr_source(phase);
-            for (o, f) in pf.fits.iter().enumerate() { if let Some(f) = f { self.hyp.insert(hyp_key(phase, o, src), f.hyper.to_vec()); } }
+            for (o, f) in pf.fits.iter().enumerate() { if let Some(f) = f { self.hyp.insert(self.protocol_key(phase, hyp_key(phase, o, src)), f.hyper.to_vec()); } }
             for (o, h) in pf.set.screen.iter().enumerate() { if let Some(h) = h { self.hyp.insert(self.screen_key(phase, o), h.to_vec()); } }
         }
         // The power model of the other source keeps its own scales (`hyp_key`): without them every
@@ -1477,12 +1523,12 @@ impl Calibration {
                 // An alternate source with kept scales and no newly measured rows
                 // cannot benefit from another hyperparameter search this batch.
                 let alt_has_new_evidence = self.rows.iter().any(|r| r.phase == phase && Some(r.sess) == newest_sess && r.src == alt);
-                if !alt_has_new_evidence && self.hyp.contains_key(&hyp_key(phase, 2, Some(alt))) { continue; }
+                if !alt_has_new_evidence && self.hyp.contains_key(&self.protocol_key(phase, hyp_key(phase, 2, Some(alt)))) { continue; }
                 self.pwr_pref.set(Some(alt));
                 if self.pwr_source(phase) != Some(alt) { continue; }
                 let init = self.hyper(phase, 2);
                 if let Some(f) = self.build_set(phase).and_then(|s| s.fit_obj(2, init, passes)) {
-                    self.hyp.insert(hyp_key(phase, 2, Some(alt)), f.hyper.to_vec());
+                    self.hyp.insert(self.protocol_key(phase, hyp_key(phase, 2, Some(alt))), f.hyper.to_vec());
                 }
             }
             self.pwr_pref.set(pref);
@@ -1613,7 +1659,7 @@ impl Calibration {
             let Some(Some(pf)) = self.cache.0[pidx(ph)].borrow().clone() else { continue };
             let src = self.pwr_source(ph);
             for (o, h) in pf.set.screen.iter().enumerate() { if let Some(h) = h { add.insert(self.screen_key(ph, o), h.to_vec()); } }
-            for (o, f) in pf.fits.iter().enumerate() { if let Some(f) = f { add.insert(hyp_key(ph, o, src), f.hyper.to_vec()); } }
+            for (o, f) in pf.fits.iter().enumerate() { if let Some(f) = f { add.insert(self.protocol_key(ph, hyp_key(ph, o, src)), f.hyper.to_vec()); } }
         }
         add.retain(|k, _| !self.hyp.contains_key(k));
         if add.is_empty() { return; }
@@ -1765,20 +1811,27 @@ impl Calibration {
         if unsafe_ { s.unsafe_ = true; }
         if let (Some(m), true) = (m, matches!(phase, Phase::Idle | Phase::Load)) {
             let v = if phase == Phase::Idle { &mut s.idle } else { &mut s.load };
-            v.push(Rec { m, t, kernel: kernel.to_owned() });
+            v.push(Rec { m, t, kernel: kernel.to_owned(), bv: Some(bench_version(phase)) });
             let drop = v.len().saturating_sub(KEEP);
             v.drain(..drop);
         }
     }
     /// Records for `key` in `phase` (all values): drives "least covered first".
     pub fn coverage(&self, key: &str, phase: Phase) -> usize {
-        self.rows.iter().filter(|r| r.phase == phase && r.cfg.iter().any(|(k, _)| k == key)).count() +
+        self.coverage_for(key, phase, self.active_bv(phase))
+    }
+    pub fn coverage_for(&self, key: &str, phase: Phase, bv: u8) -> usize {
+        self.rows.iter().filter(|r| r.phase == phase && protocol_compatible(phase, r.bv, r.field, bv) && r.cfg.iter().any(|(k, _)| k == key)).count() +
         self.keys.get(key).map_or(0, |gs| gs.iter().flat_map(|g| g.values.values())
-            .map(|s| match phase { Phase::Idle => s.idle.len(), Phase::Load => s.load.len(), Phase::Io | Phase::Dev => 0 }).sum())
+            .map(|s| match phase {
+                Phase::Idle | Phase::Load => (if phase == Phase::Idle { &s.idle } else { &s.load }).iter()
+                    .filter(|r| r.bv.map_or(bv == standard_bv(phase), |v| protocol_compatible(phase, v, false, bv))).count(),
+                Phase::Io | Phase::Dev => 0,
+            }).sum())
     }
 
     pub fn to_json(&self) -> Value {
-        let rec = |r: &Rec| json!({"lat": r.m.lat, "thr": r.m.thr, "pwr": r.m.pwr, "mem": r.m.mem, "t": r.t, "k": r.kernel});
+        let rec = |r: &Rec| json!({"lat": r.m.lat, "thr": r.m.thr, "pwr": r.m.pwr, "mem": r.m.mem, "t": r.t, "k": r.kernel, "bv": r.bv});
         let keys = self.keys.iter().map(|(key, groups)| {
             let groups = groups.iter().map(|g| {
                 let values = g.values.iter().map(|(value, slot)| {
@@ -1843,7 +1896,7 @@ impl Calibration {
         if version >= 11 {
             c.masked_battery_power_rows = v["masked_battery_power_rows"].as_u64().unwrap_or(0);
         }
-        let rec = |x: &Value| Rec { m: Measured::from_json(x), t: x["t"].as_u64().unwrap_or(0), kernel: x["k"].as_str().unwrap_or("").into() };
+        let rec = |x: &Value| Rec { m: Measured::from_json(x), t: x["t"].as_u64().unwrap_or(0), kernel: x["k"].as_str().unwrap_or("").into(), bv: x.get("bv").filter(|v| !v.is_null()).map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()).unwrap_or(u8::MAX)) };
         for (k, x) in v["keys"].as_object().into_iter().flatten() {
             let groups: Vec<&Value> = if version >= 3 { x.as_array().map(|a| a.iter().collect()).unwrap_or_default() } else { vec![x] };
             for g in groups {
@@ -1851,7 +1904,7 @@ impl Calibration {
                 let mut grp = Group { reference: r.into(), values: BTreeMap::new() };
                 for (val, e) in g["values"].as_object().into_iter().flatten() {
                     let slot = match version {
-                        1 => Slot { idle: vec![Rec { m: Measured::from_json(e), t: 0, kernel: String::new() }], ..Default::default() },
+                        1 => Slot { idle: vec![Rec { m: Measured::from_json(e), t: 0, kernel: String::new(), bv: None }], ..Default::default() },
                         2 => Slot { idle: e.get("idle").filter(|x| x.is_object()).map(|x| vec![rec(x)]).unwrap_or_default(),
                                     load: e.get("load").filter(|x| x.is_object()).map(|x| vec![rec(x)]).unwrap_or_default(),
                                     unsafe_: e["unsafe"].as_bool().unwrap_or(false) },
@@ -1876,7 +1929,7 @@ impl Calibration {
             c.rows.push(Row { phase: Phase::from_idx(r["ph"].as_u64().unwrap_or(1)), sess: r["s"].as_u64().unwrap_or(0),
                               pos: r["p"].as_f64().unwrap_or(0.5), t: r["t"].as_u64().unwrap_or(0), kernel: r["k"].as_str().unwrap_or("").into(),
                               cfg: r["c"].as_array().into_iter().flatten().filter_map(pair).collect(), y, w: r["w"].as_f64().unwrap_or(1.0),
-                              bv: r["bv"].as_u64().unwrap_or(1) as u8,
+                              bv: r.get("bv").map_or(1, |v| v.as_u64().and_then(|n| u8::try_from(n).ok()).unwrap_or(u8::MAX)),
                               src: r["ps"].as_str().and_then(PowerSrc::parse).unwrap_or(legacy_src),
                               cx: r["cx"].as_str().unwrap_or("").into(), tc: r["tc"].as_f64().unwrap_or(f64::NAN),
                               budget: r["budget"].as_f64().filter(|v|v.is_finite()), field: r["fd"].as_bool().unwrap_or(false) });
@@ -1892,6 +1945,16 @@ impl Calibration {
         c.field_sessions = v["fs"].as_array().cloned().unwrap_or_default();
         c.quality = v["quality"].as_array().cloned().unwrap_or_default();
         c.baselines = v["baselines"].as_array().cloned().unwrap_or_default();
+        // Materialize inferred protocol metadata before normal retention can
+        // remove the rows needed to establish it. Do not guess orphan tags.
+        let baseline_versions: Vec<_> = c.baselines.iter().map(|b| c.record_bench_version(b)).collect();
+        for (b, bv) in c.baselines.iter_mut().zip(baseline_versions) {
+            if b.get("bv").is_none() { if let Some(bv) = bv { b["bv"] = json!(bv); } }
+        }
+        let quality_versions: Vec<_> = c.quality.iter().map(|q| c.record_bench_version(q)).collect();
+        for (q, bv) in c.quality.iter_mut().zip(quality_versions) {
+            if q.get("bv").is_none() { if let Some(bv) = bv { q["bv"] = json!(bv); } }
+        }
         for (h, e) in v["envs"].as_object().into_iter().flatten() { c.envs.insert(h.clone(), e.clone()); }
         for (d, b) in v["io_days"].as_object().into_iter().flatten() {
             if let (Ok(d), Some(b)) = (d.parse::<u64>(), b.as_u64()) { c.io_days.insert(d, b); }
@@ -1999,12 +2062,18 @@ impl Calibration {
     }
     /// Notes a finished design session's strategy for a phase (the last 64 are kept).
     pub fn note_strategy(&mut self, phase: Phase, name: &str) {
-        let v = self.strategies.entry(phase.name().into()).or_default();
+        let v = self.strategies.entry(Self::strategy_key(phase, bench_version(phase))).or_default();
         v.push(name.to_owned());
         if v.len() > 64 { v.remove(0); }
     }
+    fn strategy_key(phase: Phase, bv: u8) -> String {
+        if bv == standard_bv(phase) { phase.name().into() } else { format!("{}@bv{bv}", phase.name()) }
+    }
     pub fn strategies_of(&self, phase: Phase) -> &[String] {
-        self.strategies.get(phase.name()).map_or(&[], |v| v.as_slice())
+        self.strategies_for(phase, self.active_bv(phase))
+    }
+    pub fn strategies_for(&self, phase: Phase, bv: u8) -> &[String] {
+        self.strategies.get(&Self::strategy_key(phase, bv)).map_or(&[], |v| v.as_slice())
     }
     /// The signature of this machine (older single-run results are migrated;
     /// a signature of other hardware is ignored). A damaged file falls back to the backup.
@@ -2209,12 +2278,32 @@ impl Calibration {
         }
         m.into_iter().map(|(w, n)| (w as f64 / 100.0, n)).collect()
     }
+    /// Protocol provenance for historical baseline/quality records: prefer
+    /// their explicit tag; otherwise infer only from a unanimous surviving
+    /// session/phase. An orphan or mixed legacy record is not comparable.
+    pub fn record_bench_version(&self, record: &Value) -> Option<u8> {
+        let phase = Phase::ALL.into_iter().find(|p| record["phase"] == p.name())?;
+        if let Some(v) = record.get("bv") {
+            let bv = u8::try_from(v.as_u64()?).ok()?;
+            return known_protocol(phase, bv).then_some(bv);
+        }
+        let sess = record["sess"].as_u64()?;
+        let mut rows = self.rows.iter().filter(|r| r.phase == phase && r.sess == sess && !r.field);
+        let bv = rows.next()?.bv;
+        (known_protocol(phase, bv) && rows.all(|r| r.bv == bv)).then_some(bv)
+    }
+
     /// Reference-run scatter per metric on this machine (relative robust sd, i.e. the sd of the log
     /// value): the median over the recorded sessions of `phase` read from `src`. What a session with
     /// few reference runs of its own weighs its metrics by.
     pub fn ref_log_sd(&self, phase: Phase, src: PowerSrc) -> BTreeMap<Metric, f64> {
+        self.ref_log_sd_for(phase, src, bench_version(phase))
+    }
+
+    fn ref_log_sd_for(&self, phase: Phase, src: PowerSrc, bv: u8) -> BTreeMap<Metric, f64> {
         let past: Vec<&Map<String, Value>> = self.baselines.iter()
-            .filter(|b| b["phase"] == phase.name() && b["src"] == src.name()).filter_map(|b| b["m"].as_object()).collect();
+            .filter(|b| b["phase"] == phase.name() && b["src"] == src.name() && self.record_bench_version(b) == Some(bv))
+            .filter_map(|b| b["m"].as_object()).collect();
         Metric::ALL.into_iter().filter_map(|m| {
             let mut v: Vec<f64> = past.iter().filter_map(|x| {
                 let a = x.get(m.name())?.as_array()?;
@@ -2236,8 +2325,9 @@ impl Calibration {
     /// context and power source: |level - median| > BASELINE_Z x MAD (at least 1 % of the level),
     /// with >= 3 earlier sessions. Returns (metric, relative deviation).
     pub fn baseline_shift(&self, b: &Value) -> Vec<(String, f64)> {
+        let Some(bv) = self.record_bench_version(b) else { return Vec::new() };
         let past: Vec<&Value> = self.baselines.iter().filter(|x| x["sess"] != b["sess"] && x["phase"] == b["phase"]
-            && x["cx"] == b["cx"] && x["src"] == b["src"]).collect();
+            && x["cx"] == b["cx"] && x["src"] == b["src"] && self.record_bench_version(x) == Some(bv)).collect();
         let mut out = Vec::new();
         for (m, cur) in b["m"].as_object().into_iter().flatten() {
             let Some(cur) = cur[0].as_f64() else { continue };
@@ -2266,8 +2356,11 @@ impl Calibration {
         let mut out = Vec::new();
         let mm = major_minor(&self.kernel);
         for ph in Phase::ALL {
-            let rows: Vec<&Row> = self.rows.iter().filter(|r| r.phase == ph && !r.field).collect();
-            if rows.is_empty() { continue; }
+            let active = self.active_bv(ph);
+            let total = self.rows.iter().filter(|r| r.phase == ph && !r.field).count();
+            let rows: Vec<&Row> = self.rows.iter().filter(|r| r.phase == ph && !r.field && protocol_compatible(ph, r.bv, false, active)).collect();
+            if total == 0 { continue; }
+            if rows.is_empty() { out.push(format!("{}: no compatible design rows (benchmark {active}; {total} excluded)", ph.name())); continue; }
             let sess: BTreeSet<u64> = rows.iter().map(|r| r.sess).collect();
             let newest = rows.iter().map(|r| r.t).max().unwrap_or(0);
             let age_d = self.now.saturating_sub(newest) as f64 / 86_400.0;
@@ -2290,6 +2383,7 @@ impl Calibration {
                     if infl > 1.05 { s.push_str(&format!(", uncertainty widened x{:.2} (the model is less sure than its fit claims)", infl.sqrt())); }
                 }
             }
+            s.push_str(&format!("; benchmark {active}, {} incompatible rows excluded", total - rows.len()));
             if other_k > 0 { s.push_str(&format!("; {other_k} run(s) on another kernel count half")); }
             if age_d > 120.0 { s.push_str("; old - a fresh calibration session is due"); }
             out.push(s);
@@ -3057,7 +3151,7 @@ mod tests {
     #[test]
     fn baseline_shift_is_flagged_against_history() {
         let mut c = Calibration::default();
-        let b = |sess: u64, single: f64| json!({"sess": sess, "phase": "idle", "cx": "", "src": "rapl", "m": {"cpu_single": [single, 1.0], "idle_w": [5.0, null]}});
+        let b = |sess: u64, single: f64| json!({"sess": sess, "phase": "idle", "cx": "", "src": "rapl", "bv": BENCH_VERSION, "m": {"cpu_single": [single, 1.0], "idle_w": [5.0, null]}});
         assert!(c.baseline_shift(&b(1, 100.0)).is_empty(), "no history: nothing to compare");
         for (i, v) in [100.0, 101.0, 99.5, 100.5].into_iter().enumerate() { c.note_baseline(b(i as u64, v)); }
         assert!(c.baseline_shift(&b(9, 100.8)).is_empty(), "an ordinary session");
@@ -3070,7 +3164,7 @@ mod tests {
         c.note_baseline(b(9, 93.0));
         assert_eq!(c.baselines.len(), 5, "rewritten per session and phase");
         assert!(c.baseline_note().unwrap().contains("cpu_single -7.2 %"));
-        let other = json!({"sess": 9, "phase": "load", "cx": "", "src": "rapl", "m": {"cpu_single": [50.0, null]}});
+        let other = json!({"sess": 9, "phase": "load", "cx": "", "src": "rapl", "bv": BENCH_VERSION, "m": {"cpu_single": [50.0, null]}});
         assert!(c.baseline_shift(&other).is_empty(), "another phase has its own history");
         let back = Calibration::from_json(&c.to_json());
         assert_eq!(back.baselines, c.baselines);
@@ -3394,11 +3488,58 @@ mod tests {
     #[test]
     fn incompatible_io_cache_protocols_do_not_share_a_fit() {
         let (active, alternate) = (IO_BENCH_VERSION, IO_BENCH_VERSION + 1);
-        assert!(io_semantics_compatible(Phase::Io, active, false, active));
-        assert!(!io_semantics_compatible(Phase::Io, alternate, false, active));
-        assert!(io_semantics_compatible(Phase::Idle, alternate, false, active));
-        assert!(io_semantics_compatible(Phase::Io, alternate, true, active), "field rows use their own source metadata");
-        assert!(io_semantics_compatible(Phase::Io, 5, false, alternate), "pre-7 rows keep their low-weight migration");
+        assert!(protocol_compatible(Phase::Io, active, false, active));
+        assert!(!protocol_compatible(Phase::Io, alternate, false, active));
+        assert!(!protocol_compatible(Phase::Idle, BENCH_VERSION + 1, false, BENCH_VERSION));
+        assert!(protocol_compatible(Phase::Io, alternate, true, active), "field rows use their own source metadata");
+        assert!(!protocol_compatible(Phase::Io, 5, false, alternate), "legacy global rows cannot enter scoped fits");
+        assert!(protocol_compatible(Phase::Io, 5, false, active), "pre-7 rows keep their standard-set migration");
+    }
+
+    #[test]
+    fn feature_protocol_rows_and_power_sources_are_isolated_on_rollback() {
+        let mut c = Calibration::default();
+        let row = |sess, bv, src| Row { phase: Phase::Idle, sess, t: sess, bv, src, y: [0.1, 0.2, 0.3, 0.4], w: 1.0, ..Default::default() };
+        c.rows = vec![row(1, BENCH_VERSION, PowerSrc::Rapl), row(2, BENCH_VERSION + 1, PowerSrc::Battery)];
+        assert_eq!(c.active_bv(Phase::Idle), BENCH_VERSION + 1);
+        assert_eq!(c.pre_rows(Phase::Idle).len(), 1);
+        assert_eq!(c.pwr_source(Phase::Idle), Some(PowerSrc::Battery));
+        let alt_key = c.protocol_key(Phase::Idle, "idle0".into());
+        c.put_session(Phase::Idle, 3, vec![row(3, BENCH_VERSION, PowerSrc::Rapl)]);
+        assert_eq!(c.active_bv(Phase::Idle), BENCH_VERSION);
+        assert_eq!(c.pre_rows(Phase::Idle).len(), 2);
+        assert_eq!(c.pwr_source(Phase::Idle), Some(PowerSrc::Rapl));
+        assert_ne!(alt_key, c.protocol_key(Phase::Idle, "idle0".into()));
+        c.rows.push(row(4, 255, PowerSrc::Battery));
+        assert_eq!(c.active_bv(Phase::Idle), BENCH_VERSION);
+        assert_eq!(c.pre_rows(Phase::Idle).len(), 2);
+        assert_eq!(Calibration::from_json(&c.to_json()).rows.len(), 4);
+    }
+
+    #[test]
+    fn feature_protocol_versions_and_baseline_provenance() {
+        let base = BENCH_VERSION;
+        assert_eq!(protocol_version(Phase::Idle, false, false, false), base);
+        assert_eq!(protocol_version(Phase::Idle, true, false, false), base + 1);
+        assert_eq!(protocol_version(Phase::Idle, false, false, true), base + COLD_IDLE_OFFSET);
+        assert_eq!(protocol_version(Phase::Idle, true, false, true), base + COLD_IDLE_OFFSET + 1);
+        assert_eq!(protocol_version(Phase::Load, false, true, true), base);
+        assert_eq!(protocol_version(Phase::Io, true, true, true), IO_BENCH_VERSION + 1);
+        assert_eq!(protocol_version(Phase::Dev, true, true, true), base);
+        let mut c = Calibration::default();
+        let b = |sess, bv, v| json!({"sess": sess, "phase": "idle", "cx": "", "src": "rapl", "bv": bv, "m": {"wake p99": [v, 2.0]}});
+        for sess in 1..=3 { c.note_baseline(b(sess, base + 1, 200.0)); }
+        assert!(c.baseline_shift(&b(4, base, 100.0)).is_empty());
+        assert!(c.ref_log_sd_for(Phase::Idle, PowerSrc::Rapl, base).is_empty());
+        for sess in 5..=7 { c.note_baseline(b(sess, base, 100.0)); }
+        assert_eq!(c.baseline_shift(&b(8, base, 200.0)).len(), 1);
+        assert_eq!(c.ref_log_sd_for(Phase::Idle, PowerSrc::Rapl, base)[&Metric::WakeP99Us], 0.02);
+        let old = json!({"sess": 9, "phase": "idle", "src": "rapl"});
+        assert_eq!(c.record_bench_version(&old), None);
+        c.rows.push(Row { phase: Phase::Idle, sess: 9, bv: base + 1, ..Default::default() });
+        assert_eq!(c.record_bench_version(&old), Some(base + 1));
+        c.rows.push(Row { phase: Phase::Idle, sess: 9, bv: base, ..Default::default() });
+        assert_eq!(c.record_bench_version(&old), None);
     }
 
     #[test]
@@ -3420,13 +3561,13 @@ mod tests {
     fn reference_scatter_pools_earlier_sessions_of_the_same_phase_and_source() {
         let mut c = Calibration::default();
         for (s, sd) in [(1, 2.0), (2, 4.0), (3, 6.0)] {
-            c.note_baseline(json!({"sess": s, "phase": "idle", "src": "rapl", "m": {"wake p99": [100.0, sd], "alloc stalls": [0.0, 0.5]}}));
+            c.note_baseline(json!({"sess": s, "phase": "idle", "src": "rapl", "bv": BENCH_VERSION, "m": {"wake p99": [100.0, sd], "alloc stalls": [0.0, 0.5]}}));
         }
-        c.note_baseline(json!({"sess": 4, "phase": "idle", "src": "battery", "m": {"wake p99": [100.0, 50.0]}}));
-        c.note_baseline(json!({"sess": 5, "phase": "load", "src": "rapl", "m": {"wake p99": [100.0, 50.0]}}));
-        let sd = c.ref_log_sd(Phase::Idle, PowerSrc::Rapl);
+        c.note_baseline(json!({"sess": 4, "phase": "idle", "src": "battery", "bv": BENCH_VERSION, "m": {"wake p99": [100.0, 50.0]}}));
+        c.note_baseline(json!({"sess": 5, "phase": "load", "src": "rapl", "bv": BENCH_VERSION, "m": {"wake p99": [100.0, 50.0]}}));
+        let sd = c.ref_log_sd_for(Phase::Idle, PowerSrc::Rapl, BENCH_VERSION);
         assert!((sd[&Metric::WakeP99Us] - 0.04).abs() < 1e-12, "median of the three rapl idle sessions: {sd:?}");
         assert!((sd[&Metric::StallsPerSec] - 0.5).abs() < 1e-12, "a counter at 0 is read against its offset");
-        assert!(c.ref_log_sd(Phase::Io, PowerSrc::Rapl).is_empty());
+        assert!(c.ref_log_sd_for(Phase::Io, PowerSrc::Rapl, IO_BENCH_VERSION).is_empty());
     }
 }

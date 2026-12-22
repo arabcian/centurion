@@ -62,11 +62,14 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
         .iter()
         .filter(|r| r.phase == ph && !r.field)
         .collect();
+    let active = c.model_bench_version(ph);
+    let compatible = rows.iter().filter(|r| calib::protocol_compatible(ph, r.bv, false, active)).count();
     let sessions: BTreeSet<_> = rows.iter().map(|r| r.sess).collect();
     let counts: [usize; 4] =
         std::array::from_fn(|o| rows.iter().filter(|r| r.y[o].is_finite()).count());
     let mut result = json!({"phase":ph.name(),"rows":rows.len(),"sessions":sessions.len(),"objective_rows":counts,
                           "latest":rows.iter().map(|r|r.t).max(), "power_source":c.pwr_source(ph).map(|s|s.name()),
+                          "benchmark_version":active,"compatible_design_rows":compatible,"incompatible_design_rows":rows.len()-compatible,
                           "progress":null,"model":null,"effects":[],"effect_total":0,"interactions":[]});
     let Some(pf) = c.phase_fit(ph) else {
         return result;
@@ -82,7 +85,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
         .cloned()
         .collect();
     if !factors.is_empty() {
-        result["progress"] = progress_data(&progress(c, ph, &factors));
+        result["progress"] = progress_data(&progress_for(c, ph, &factors, active));
     }
     let fits: Vec<_>=pf.fits.iter().zip(OBJECTIVES).map(|(f,name)| f.as_ref().map_or(json!({"objective":name,"available":false}),|f|
         json!({"objective":name,"available":true,"nobs":f.nobs,"loo_r2":finite(f.loo_r2),"loo_rmse":finite(f.loo_rmse),
@@ -144,7 +147,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
 }
 
 fn verify_history(c: &Calibration) -> Value {
-    recent(&c.verify,&["t","preset","goal","phase","rounds","planned_rounds","gain","ci95","objectives","objective_intervals","prediction_check","run_id","decision_ci","paired","skipped","weight_overrides","complete","passed","restore_confirmed","context_confirmed","coverage_confirmed","ended_early","oom_kills"])
+    recent(&c.verify,&["t","preset","goal","phase","rounds","planned_rounds","gain","ci95","objectives","objective_intervals","prediction_check","prediction_benchmark_match","bv","run_id","decision_ci","paired","skipped","weight_overrides","complete","passed","restore_confirmed","context_confirmed","coverage_confirmed","ended_early","oom_kills"])
 }
 pub(super) fn verify_data(c: &Calibration, status: &str, reason: Option<&str>) -> Value {
     json!({"schema":1,"kind":"verification_history","signature_status":status,"reason":reason,
@@ -164,8 +167,8 @@ pub(super) fn show_data(c: &Calibration, status: &str, reason: Option<&str>) -> 
            "migrated":c.migrated,"masked_battery_power_rows":c.masked_battery_power_rows,
            "phases":Phase::ALL.map(|ph|phase_report(c,ph)), "unsafe_sets":c.unsafe_sets,"soft_unsafe":c.soft_unsafe,
            "environment":{"sessions":c.sess_env.len(),"environments":c.envs.len(),"spread":c.env_spread().iter().map(|(w,n)|json!({"weight":w,"rows":n})).collect::<Vec<_>>()},
-           "quality":recent(&c.quality,&["t","sess","phase","strategy","runs","refs","noise","weak","dropped","refused","ended_early","parasites","baseline_shift","preflight_retries","preflight_skips","restore_s","overrun_s"]),
-           "baselines":recent(&c.baselines,&["t","sess","phase","cx","src","m"]),
+           "quality":recent(&c.quality,&["t","sess","phase","bv","feature_flags","fast_runs","strategy","runs","refs","noise","weak","dropped","refused","ended_early","parasites","baseline_shift","preflight_retries","preflight_skips","restore_s","overrun_s"]),
+           "baselines":recent(&c.baselines,&["t","sess","phase","cx","src","bv","m"]),
            "verify":verify_history(c),
            "predcheck":recent(&c.predcheck,&["t","sess","src","phase","goal","mu","sd","obs"]),
            "predcheck_summary":c.predcheck_summary(50).map(|(n,cov,pit)|json!({"n":n,"within_two_sd":cov,"pit":pit})),
@@ -191,12 +194,12 @@ pub(super) fn plan_data(
         let d=progressive.then(||Depth::progressive(p.stage(),its.len(),p.polish,surprise_rate(c,ph).is_some_and(|r|r>SURPRISE_HIGH)));
         json!({"phase":ph.name(),"knobs":its.len(),"seconds_per_run":cost,"budget_seconds":finite(secs),
                "max_runs":((secs/cost) as usize).clamp(12,dp.cap),"logged":c.rows.iter().filter(|r|r.phase==ph).count(),
-               "progress":progress_data(&p),"strategy":d.as_ref().map_or(dp.name,|d|d.name)})
+               "benchmark_version":calib::bench_version(ph),"progress":progress_data(&p),"strategy":d.as_ref().map_or(dp.name,|d|d.name)})
     }).collect();
     json!({"schema":1,"kind":"calibration_plan","signature_status":status,"oat":oat,"progressive":progressive,"depth":dp.name,
            "budget_seconds":finite(budget),"estimated_oat_seconds":items.iter().map(|i|i.secs).sum::<f64>(),
            "items":items.iter().map(|i|json!({"phase":i.phase.name(),"key":i.key,"reference":i.reference,"values":i.values,
-             "estimated_seconds":i.secs,"coverage":c.coverage(&i.key,i.phase)})).collect::<Vec<_>>(),
+             "estimated_seconds":i.secs,"coverage":c.coverage_for(&i.key,i.phase,calib::bench_version(i.phase))})).collect::<Vec<_>>(),
            "phases":phases,"skipped":skipped.iter().map(|(key,reason)|json!({"key":key,"reason":reason})).collect::<Vec<_>>(),
            "storage":{"directory":dir,"device":disk.as_ref().ok(),"error":disk.as_ref().err()}})
 }

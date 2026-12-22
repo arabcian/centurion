@@ -1164,6 +1164,23 @@ helper until its Rust/Qt tests and a paired hardware baseline comparison pass.
   based on partial rows. The default remains the full suite for
   every candidate; quality, duration and energy gains of the new policy are not
   yet validated.
+* `CENTURION_DEPENDENCY_CHECK=1`: opt-in idle-design diagnostic. Every second
+  sequential batch can replace one of its coverage picks with a previously
+  measured, still-allowed cool singleton, at most three distinct keys per phase.
+  The strongest multi-metric contrasts take priority. Full, undisturbed samples
+  and the existing reference brackets are used; significant reference drift
+  (within a bracket or between the old and current bracket) marks the check
+  stale and stops further dependency controls for that phase. No extra slots,
+  reference runs, writes outside the ordinary Runner, or change to the
+  confirmation reserve. The full-suite cost estimate must fit alongside that
+  reserve. Quality JSON `dependency_control` records the config, sample indices,
+  old/new raw log ratios, thresholds and reproduced/changed/missing outcomes
+  (or incomplete/reference_shift). The threshold is three times the greater of
+  the metric noise floor and prior reference log scatter, not a confidence
+  interval. These are descriptive single-setting/metric observations, not
+  causal multi-knob interactions; the ordinary measured rows still go through
+  existing processing. Historical baseline checks, strict mode, model fitting
+  and safety rules are unchanged. Default off; hardware acceptance is pending.
 * `CENTURION_ADAPTIVE_PROBES=1`: try confidence-based stopping of the timer
   wake-up probe only after at least 4 independent windows (the full established
   duration) and 600 observed wake-ups; cap at 6 windows, so the probe is never
@@ -1177,10 +1194,50 @@ helper until its Rust/Qt tests and a paired hardware baseline comparison pass.
 * `CENTURION_PAR_MIN_ITEMS=N`: serial threshold for inexpensive parallel map
   calls (default 1 = unchanged behaviour). No persistent worker pool is claimed.
 
+### Feature rollback and measurement provenance (CAL-S05)
+
+The measurement protocol is versioned separately from the signature format.
+The standard and adaptive idle/load protocols (6/7) and global/scoped IO
+protocols (7/8) do not share designed rows. A newly requested idle
+`CENTURION_COLD_CACHE=1` protocol has its own version (22/23 depending on
+adaptive wake probes); the label records the request, not successful cache
+eviction. This existing opt-in is disruptive and must not be used for ordinary
+comparison runs. Legacy pre-current rows retain the established downweight on
+the standard protocol only. Unknown newer versions are excluded. Field evidence
+retains its separate source rules. Tagged one-at-a-time records follow their
+protocol; previously untagged legacy OAT records retain their standard-only
+fallback, not experimental evidence. Historical cold-cache/OAT provenance
+that was never recorded cannot be reconstructed.
+
+The latest known designed protocol selects the consumer's model; the root
+producer uses its requested protocol for new measurements, coverage and
+progress. To roll back a measurement flag, turn it off on the measurement
+process and complete a new standard-protocol measurement session. Merely setting
+a variable on the GUI does not change which recorded evidence its model uses.
+Incompatible records remain in the signature within the existing retention
+caps; unsafe settings and recovery records are not scoped to flags. Baseline
+scatter and shift comparisons use matching recorded benchmark versions. Old
+untagged baseline/quality records are tagged only if surviving session rows
+unambiguously establish the protocol; orphan or mixed history isn't compared.
+Model prediction comparison during Verify is skipped if the measured benchmark
+differs; the actual paired verification and authorization checks remain intact.
+Fit cache keys include the protocol and GP shared-kernel flag; mixed histories
+use protocol-local kept scales. Previous fit caches are rebuilt as needed.
+
+The read-only JSON report includes protocol, compatible/excluded design counts,
+reference version, requested calibration/model flags and actual fast-run count.
+The original schema, raw history, benchmark math and default flag states remain
+intact. Flags that only change selection, scheduling or implementation keep
+the declared measurement protocol; their quality must be compared separately.
+A flag off/on/off comparison on equal seeds, budgets, context and isolated
+signature copies is required before changing defaults. No hardware acceptance
+or automatic flag promotion is implied. This is rollback on the current
+binary, not a guarantee that older binaries understand newly tagged protocols.
+
 The flags are read by the process that *measures* (the calibration, as root:
 set them in the service or the root environment). The model side never reads
 them to decide which rows count: the benchmark set of a phase is taken from its
-newest designed session (`Calibration::active_bv`), so autotune in the GUI's
+newest known designed session (`Calibration::active_bv`), so autotune in the GUI's
 environment sees the same rows whatever that environment holds.
 `CENTURION_FIT_ROW_CAP` below 1100 selects rows with the coreset rule even
 without `CENTURION_FIT_CORESET`.

@@ -1344,6 +1344,8 @@ fn model_stamp() -> Vec<u8> {
     for x in [DRIFT_SD, OU_TAU, TEMP_SD, BUDGET_SD, RISK_Z] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
     v.extend_from_slice(&(fit_row_cap() as u32).to_le_bytes());
     v.push(feature_flag("CENTURION_GP_COARSE") as u8);
+    // A rollback must not silently reuse a fit built in the alternate path.
+    v.push(feature_flag("CENTURION_GP_SHARED_KERNEL") as u8);
     v.push(feature_flag("CENTURION_FIT_CORESET") as u8);
     v
 }
