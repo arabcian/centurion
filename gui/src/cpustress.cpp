@@ -36,16 +36,30 @@ Info parseInfo(const QByteArray &infoJson) {
         if (!cpus.isEmpty()) info.cores.append(cpus);
     }
     const QJsonObject loads = o.value(QStringLiteral("loads")).toObject();
-    for (const char *l : {"sse", "avx2", "avx512", "fftram"})
-        if (loads.value(QLatin1String(l)).toBool()) info.loads.append(QLatin1String(l));
+    for (const QString &l : allLoads())
+        if (loads.value(l).toBool()) info.loads.append(l);
     return info;
+}
+
+const QStringList &allLoads() {
+    static const QStringList l{QStringLiteral("sse"), QStringLiteral("avx2"), QStringLiteral("avx512"), QStringLiteral("power"),
+                               QStringLiteral("co"), QStringLiteral("hop"), QStringLiteral("fftram"),
+                               QStringLiteral("transient"), QStringLiteral("mixed"), QStringLiteral("int"),
+                               QStringLiteral("fp"), QStringLiteral("cache"), QStringLiteral("mem")};
+    return l;
 }
 
 Plan plan(Mode m, const QString &load, int seconds, bool transitions, int cycles) {
     Plan p;
-    if (!QStringList{QStringLiteral("sse"), QStringLiteral("avx2"), QStringLiteral("avx512"), QStringLiteral("fftram")}.contains(load)) { p.error = QStringLiteral("load"); return p; }
+    if (!allLoads().contains(load) || (hops(load) && m != Mode::PerCore)) { p.error = QStringLiteral("load"); return p; }
     if (seconds < 1 || (m == Mode::PerCore && (cycles < 1 || cycles > MAX_CYCLES))) { p.error = QStringLiteral("seconds"); return p; }
+    if (load == QLatin1String("co")) {
+        if (seconds % 60 || seconds > 100 * 60) { p.error = QStringLiteral("seconds"); return p; }  // the tool takes 1..100 cycles
+        p.args = {modeName(m), QStringLiteral("--load"), load, QStringLiteral("--cycles"), QString::number(seconds / 60)};
+        return p;
+    }
     p.args = {modeName(m), QStringLiteral("--load"), load, QStringLiteral("--seconds"), QString::number(seconds)};
+    if (hops(load)) return p;
     if (m == Mode::PerCore && cycles > 1) p.args << QStringLiteral("--cycles") << QString::number(cycles);
     if (transitions) p.args << QStringLiteral("--transitions");
     return p;
