@@ -87,6 +87,37 @@ diag::Report latencyReport(const QJsonArray &disks);
 /// NvmeLoad runs of this visit, oldest first; the findings are about the last one.
 diag::Report nvmeLoad(const QJsonArray &runs);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
+
+/// One reading of a controller's own sensors. The kernel asks the drive for its SMART log at each of them.
+struct NvmeSample {
+    QDateTime at;
+    QMap<QString, double> temps; // °C by the drive's own label: "Composite", "Sensor 1", …
+    std::optional<double> readMb, writtenMb; // since boot
+    qint64 suspendNs = -1;
+};
+/// A watch over one controller that starts no load.
+struct NvmeRun {
+    QString name;
+    QMap<QString, double> limits;  // °C by label: each sensor's own limit, only a plausible one
+    QList<NvmeSample> samples;
+    QJsonObject before, after;     // health-reader "nvme_thermal" at both ends; empty = not read
+    QString apstBefore, apstAfter; // latency tolerance, µs
+    QJsonObject latency;           // the drive in health-reader "disk_latency", measured later with the same APST value
+};
+constexpr int NvmeWatchIntervalMs = 10000, MaxNvmeRuns = 10;
+NvmeSample nvmeSample(const QString &controller, const QString &root = {});
+QMap<QString, double> nvmeLimits(const QString &controller, const QString &root = {});
+QString nvmeTolerance(const QString &controller, const QString &root = {});
+/// Every sensor read last is within 3 °C of where it started.
+bool nvmeCooled(const NvmeRun &run);
+/// The break before sample `i`: a sleep or missed readings.
+bool nvmeGap(const NvmeRun &run, qsizetype i);
+/// Gives the last watched run of each drive its latency: measured in the same boot with the same APST value.
+void attachLatency(QList<NvmeRun> &runs, const QJsonArray &disks, const QString &root = {});
+/// Adds the temperatures of one watch to the report.
+void nvmeCurve(const NvmeRun &run, diag::Report &out);
+/// Adds what the watched runs of this visit, oldest first, say about HCTM and APST.
+void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out);
 QJsonObject nvidiaSnapshot(const QString &root = {});
 /// Driver option changes saved in the Testing editor, by "NVreg_…" name, kept across restarts:
 /// {before: the running value then, old / saved: Centurion's override ("" = none), boot, version}.

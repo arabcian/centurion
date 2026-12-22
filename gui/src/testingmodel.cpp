@@ -1078,7 +1078,7 @@ diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now) {
     diag::Table table;
     table.title = Text::tr("Controller Thermal Settings");
     table.headers = {Text::tr("Controller"), Text::tr("HCTM"), Text::tr("Allowed range"), Text::tr("Warning / critical"), Text::tr("Active T1 / T2"),
-                     Text::tr("Temperature"), Text::tr("Headroom"), Text::tr("New T1 / T2 events")};
+                     Text::tr("Temperature"), Text::tr("Headroom"), Text::tr("New T1 / T2 events"), Text::tr("New warning / critical minutes")};
     const auto temperature = [](const QJsonValue &v, bool threshold) {
         const auto n = number(v);
         if (!n) return Text::tr("Unknown");
@@ -1118,7 +1118,9 @@ diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now) {
                    pair("min_k","max_k"), pair("warning_k","critical_k"), pair("tmt1_k","tmt2_k"),
                    temperature(temp, false), headroom,
                    QStringLiteral("%1 / %2").arg(countDelta(old.value(QStringLiteral("throttle_light")), smart.value(QStringLiteral("throttle_light"))),
-                        countDelta(old.value(QStringLiteral("throttle_heavy")), smart.value(QStringLiteral("throttle_heavy"))))});
+                        countDelta(old.value(QStringLiteral("throttle_heavy")), smart.value(QStringLiteral("throttle_heavy")))),
+                   QStringLiteral("%1 / %2").arg(countDelta(old.value("warning_temp_minutes"), smart.value("warning_temp_minutes")),
+                        countDelta(old.value("critical_temp_minutes"), smart.value("critical_temp_minutes")))});
         const auto status = thermal.value(QStringLiteral("status")).toString();
         const auto min = number(thermal.value(QStringLiteral("min_k")));
         const auto max = number(thermal.value(QStringLiteral("max_k")));
@@ -1135,6 +1137,236 @@ diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now) {
     if (table.rows.isEmpty()) out.add(diag::Level::Unknown, Text::tr("No NVMe controller was found."));
     else out.tables << table;
     return out;
+}
+
+namespace {
+constexpr double NearStart = 3; // °C
+const QString CompositeSensor = QStringLiteral("Composite");
+
+/// {label, value} of every "temp*_<suffix>" of the controller, °C.
+QMap<QString, double> nvmeTemperatures(const QString &controller, const QString &suffix, const QString &root) {
+    const auto device = QFileInfo(root + QStringLiteral("/sys/class/nvme/") + controller).canonicalFilePath();
+    QMap<QString, double> out;
+    if (device.isEmpty()) return out;
+    const auto hwmon = root + QStringLiteral("/sys/class/hwmon/");
+    for (const auto &entry : diagsrc::dir(hwmon)) {
+        const auto base = hwmon + entry + QLatin1Char('/');
+        const auto parent = QFileInfo(base + QLatin1String("device")).canonicalFilePath();
+        if (diagsrc::read(base + QLatin1String("name"), 32) != QLatin1String("nvme")
+            || (parent != device && parent != QFileInfo(device + QLatin1String("/device")).canonicalFilePath())) continue;
+        for (const auto &file : diagsrc::dir(base, {QStringLiteral("temp*_label")})) {
+            bool ok = false;
+            const double value = diagsrc::read(base + file.section(QLatin1Char('_'), 0, 0) + suffix, 32).toDouble(&ok) / 1000;
+            if (ok && value > -40 && value < 150) out.insert(diagsrc::read(base + file, 32), value); // no drive means 65261.8 °C
+        }
+        break;
+    }
+    return out;
+}
+
+QJsonObject nvmeController(const QJsonObject &reply, const QString &name) {
+    for (const auto &item : reply.value("controllers").toArray()) if (item.toObject().value("name") == name) return item.toObject();
+    return {};
+}
+
+QString span(qint64 ms) {
+    const auto s = ms / 1000;
+    return s < 60 ? Text::tr("%1 s").arg(s) : Text::tr("%1 min %2 s").arg(s / 60).arg(s % 60);
+}
+}
+
+NvmeSample nvmeSample(const QString &controller, const QString &root) {
+    NvmeSample out;
+    out.temps = nvmeTemperatures(controller, QStringLiteral("_input"), root);
+    static const QRegularExpression disk(QStringLiteral("^nvme[0-9]+n[0-9]+$"));
+    for (const auto &name : diagsrc::dir(root + QStringLiteral("/sys/block/"), {controller + QLatin1String("n*")})) {
+        if (!disk.match(name).hasMatch()) continue;
+        const auto fields = diagsrc::read(root + QStringLiteral("/sys/block/%1/stat").arg(name)).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (fields.size() < 7) continue;
+        out.readMb = out.readMb.value_or(0) + fields.at(2).toDouble() * 512 / 1e6;
+        out.writtenMb = out.writtenMb.value_or(0) + fields.at(6).toDouble() * 512 / 1e6;
+    }
+    return out;
+}
+QMap<QString, double> nvmeLimits(const QString &controller, const QString &root) {
+    auto out = nvmeTemperatures(controller, QStringLiteral("_max"), root);
+    for (const auto &label : out.keys()) if (out.value(label) <= 0) out.remove(label);
+    return out;
+}
+QString nvmeTolerance(const QString &controller, const QString &root) {
+    return rd(root, QStringLiteral("/sys/class/nvme/%1/power/pm_qos_latency_tolerance_us").arg(controller));
+}
+
+void attachLatency(QList<NvmeRun> &runs, const QJsonArray &disks, const QString &root) {
+    QSet<QString> seen;
+    for (auto run = runs.rbegin(); run != runs.rend(); ++run) {
+        if (seen.contains(run->name)) continue;
+        seen << run->name;
+        if (run->apstAfter.isEmpty() || run->apstAfter != nvmeTolerance(run->name, root)
+            || run->after.value("boot").toString() != rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"))) continue;
+        for (const auto &disk : disks) // nvme0n1 belongs to nvme0
+            if (disk.toObject().value("name").toString().startsWith(run->name + QLatin1Char('n'))) { run->latency = disk.toObject(); break; }
+    }
+}
+
+bool nvmeGap(const NvmeRun &run, qsizetype i) {
+    if (i <= 0) return false;
+    const auto &a = run.samples.at(i - 1), &b = run.samples.at(i);
+    return a.at.msecsTo(b.at) > 2.5 * NvmeWatchIntervalMs || a.suspendNs != b.suspendNs || a.temps.keys() != b.temps.keys();
+}
+
+bool nvmeCooled(const NvmeRun &run) {
+    if (run.samples.size() < 2) return false;
+    const auto &first = run.samples.first().temps;
+    for (const auto *sample : {&run.samples.at(run.samples.size() - 2), &run.samples.last()})
+        for (auto it = first.begin(); it != first.end(); ++it)
+            if (!sample->temps.contains(it.key()) || sample->temps.value(it.key()) > it.value() + NearStart) return false;
+    return true;
+}
+
+void nvmeCurve(const NvmeRun &run, diag::Report &out) {
+    if (run.samples.isEmpty()) return;
+    const auto celsius = [](double value) { return Text::tr("%1 °C").arg(value, 0, 'f', 0); };
+    diag::Table table;
+    table.title = Text::tr("Temperature Watch, %1").arg(run.name);
+    table.headers = {Text::tr("Sensor"), Text::tr("At the start"), Text::tr("Peak"), Text::tr("Time to the peak"), Text::tr("Limit"),
+                     Text::tr("Least headroom"), Text::tr("At the end"), Text::tr("Back within 3 °C of the start, after the peak")};
+    table.note = Text::tr("Watched for %1, one reading every 10 s. Each reading asks the drive for its temperature, which can keep it from its deepest sleep state. Every sensor is compared with its own limit only.")
+        .arg(span(run.samples.first().at.msecsTo(run.samples.last().at)));
+    QSet<QString> sensors;
+    for (const auto &sample : run.samples) for (const auto &label : sample.temps.keys()) sensors << label;
+    auto labels = sensors.values();
+    labels.sort();
+    for (const auto &label : labels) {
+        std::optional<double> start, last;
+        double peak = 0;
+        qsizetype top = -1;
+        for (qsizetype i = 0; i < run.samples.size(); ++i) {
+            const auto it = run.samples.at(i).temps.constFind(label);
+            if (it == run.samples.at(i).temps.cend()) { last.reset(); continue; }
+            last = *it;
+            if (!start) start = *it;
+            if (top < 0 || *it > peak) { peak = *it; top = i; }
+        }
+        const auto &hot = run.samples.at(top).at;
+        QString back;
+        const bool rose = peak - *start >= NearStart;
+        if (!rose) back = Text::tr("It rose by less than 3 °C");
+        bool gap = false, found = false;
+        qsizetype previous = top; // the last reading before a possible return
+        const auto near = [&](qsizetype i) { return run.samples.at(i).temps.contains(label) && run.samples.at(i).temps.value(label) <= *start + NearStart; };
+        for (qsizetype i = top + 1; rose && i < run.samples.size() && !found; ++i) {
+            gap |= nvmeGap(run, i);
+            if (!run.samples.at(i).temps.contains(label)) continue;
+            if (near(i) && i + 1 < run.samples.size() && near(i + 1) && !nvmeGap(run, i + 1)) {
+                back = Text::tr("After %1 to %2").arg(span(hot.msecsTo(run.samples.at(previous).at)), span(hot.msecsTo(run.samples.at(i).at)));
+                found = true;
+            }
+            previous = i;
+        }
+        if (rose && !found) back = gap ? Text::tr("Unknown, readings are missing") : Text::tr("Not yet back");
+        const auto limit = run.limits.constFind(label);
+        const bool limited = limit != run.limits.cend();
+        table.add({label, celsius(*start), celsius(peak), span(run.samples.first().at.msecsTo(hot)), limited ? celsius(*limit) : Text::tr("Not reported"),
+                   limited ? celsius(*limit - peak) : Text::tr("Unknown"), last ? celsius(*last) : Text::tr("Unknown"), back},
+                  limited && peak >= *limit ? diag::Level::Review : diag::Level::Info);
+        if (limited && peak >= *limit)
+            out.add(diag::Level::Review, Text::tr("%1, %2: %3 reached the sensor's limit of %4.").arg(run.name, label, celsius(peak), celsius(*limit)), {},
+                    Text::tr("Check the airflow and the contact between the drive and its heatsink."));
+        else if (label == CompositeSensor)
+            out.add(diag::Level::Info, Text::tr("%1 went from %2 to %3.").arg(run.name, celsius(*start), celsius(peak)),
+                    rose ? Text::tr("Back within 3 °C of the start, after the peak: %1.").arg(back) : QString());
+    }
+    if (labels.isEmpty()) out.add(diag::Level::Unknown, Text::tr("%1 reports no temperature.").arg(run.name));
+    else out.tables << table;
+}
+
+void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out) {
+    struct Side { QJsonObject drive, thermal, smart; };
+    const auto side = [](const NvmeRun &run, const QJsonObject &reply) {
+        const auto drive = nvmeController(reply, run.name);
+        return Side{drive, drive.value("thermal").toObject(), drive.value("smart").toObject()};
+    };
+    // The same drive, firmware and boot, known on both sides.
+    const auto same = [](const QJsonObject &bootA, const Side &a, const QJsonObject &bootB, const Side &b) {
+        if (bootA.value("boot").toString().isEmpty() || bootA.value("boot") != bootB.value("boot") || a.drive.value("identity").toString().isEmpty()) return false;
+        for (const char *key : {"identity", "model", "firmware"}) if (a.drive.value(QLatin1String(key)) != b.drive.value(QLatin1String(key))) return false;
+        return true;
+    };
+    const auto hctm = [](const Side &s) -> std::optional<QPair<double, double>> {
+        const auto t1 = number(s.thermal.value("tmt1_k")), t2 = number(s.thermal.value("tmt2_k"));
+        if (!t1 || !t2) return {};
+        return QPair{*t1, *t2};
+    };
+    const auto shownHctm = [](const std::optional<QPair<double, double>> &value) {
+        if (!value) return Text::tr("Unknown");
+        const auto one = [](double k) { return k == 0 ? Text::tr("Off") : Text::tr("%1 °C").arg(k - 273, 0, 'f', 0); };
+        return QStringLiteral("%1 / %2").arg(one(value->first), one(value->second));
+    };
+    const auto tolerance = [](const QString &us) { return us.isEmpty() ? Text::tr("Unknown") : Text::tr("%1 µs").arg(us); };
+    struct Result { qsizetype number; Side start, end; bool steady; std::optional<double> moved; double peak; };
+    QList<Result> results;
+    diag::Table table;
+    table.title = Text::tr("HCTM and APST, Watched Runs");
+    table.headers = {Text::tr("Run"), Text::tr("Drive"), Text::tr("T1 / T2"), Text::tr("APST latency tolerance"), Text::tr("Read and written"), Text::tr("Composite, peak"),
+                     Text::tr("New T1 / T2 events"), Text::tr("T1 / T2 time"), Text::tr("New warning / critical minutes"), Text::tr("Read latency, 3 s pause, median / p95")};
+    table.note = Text::tr("The drive's counters are read at the start and end of a run, and only the same drive, firmware and boot are compared. The latency comes from Measure drive latency on the PCIe tab, when it runs after the watch with the same APST value. The tolerance is a permission: whether the drive entered its deepest sleep state is not read.");
+    for (qsizetype i = 0; i < runs.size(); ++i) {
+        const auto &run = runs.at(i);
+        if (run.before.isEmpty() && run.after.isEmpty()) continue; // the watch beside a load test
+        Result r{i, side(run, run.before), side(run, run.after), false, {}, 0};
+        const bool matching = same(run.before, r.start, run.after, r.end);
+        const auto t = hctm(r.start), t2 = hctm(r.end);
+        r.steady = matching && t == t2 && (t || r.start.thermal.value("supported") == QJsonValue(false)) && !run.apstBefore.isEmpty() && run.apstBefore == run.apstAfter;
+        if (!run.samples.isEmpty()) {
+            const auto &a = run.samples.first(), &b = run.samples.last();
+            if (a.readMb && b.readMb && a.writtenMb && b.writtenMb && *b.readMb >= *a.readMb && *b.writtenMb >= *a.writtenMb)
+                r.moved = *b.readMb - *a.readMb + *b.writtenMb - *a.writtenMb;
+        }
+        for (const auto &sample : run.samples) r.peak = std::max(r.peak, sample.temps.value(CompositeSensor));
+        const auto delta = [&](const char *x, const char *y, const QString &unit = {}) {
+            const auto one = [&](const char *key) {
+                const auto text = matching ? countDelta(r.start.smart.value(QLatin1String(key)), r.end.smart.value(QLatin1String(key))) : Text::tr("Unknown");
+                return text == Text::tr("Unknown") || unit.isEmpty() ? text : unit.arg(text);
+            };
+            return QStringLiteral("%1 / %2").arg(one(x), one(y));
+        };
+        const auto between = [](const QString &a, const QString &b) { return a == b ? a : QStringLiteral("%1 → %2").arg(a, b); };
+        table.add({QString::number(i + 1), run.name, between(shownHctm(t), shownHctm(t2)), between(tolerance(run.apstBefore), tolerance(run.apstAfter)),
+                   r.moved ? Text::tr("%1 GB").arg(*r.moved / 1000, 0, 'f', 1) : Text::tr("Unknown"), r.peak > 0 ? Text::tr("%1 °C").arg(r.peak, 0, 'f', 0) : Text::tr("Unknown"),
+                   delta("throttle_light", "throttle_heavy"), delta("throttle_light_s", "throttle_heavy_s", Text::tr("%1 s")),
+                   delta("warning_temp_minutes", "critical_temp_minutes"),
+                   run.latency.isEmpty() ? Text::tr("Not measured") : shownLatency(latency(run.latency, latencyGaps[0]))},
+                  r.steady ? diag::Level::Info : diag::Level::Unknown);
+        results << r;
+    }
+    if (results.isEmpty()) return;
+    out.tables << table;
+    const auto &last = results.last();
+    const auto &run = runs.at(last.number);
+    if (!last.steady)
+        out.add(diag::Level::Unknown, Text::tr("Run %1 cannot show the effect of a setting.").arg(last.number + 1),
+                Text::tr("The drive, its firmware, the boot, HCTM or APST changed during the run or could not be read at both ends."));
+    const auto earlier = std::find_if(results.crbegin() + 1, results.crend(), [&](const Result &r) { return runs.at(r.number).name == run.name; });
+    if (!last.steady || earlier == results.crend()) return;
+    const auto &old = runs.at(earlier->number);
+    const auto pair = Text::tr("Runs %1 and %2").arg(earlier->number + 1).arg(last.number + 1);
+    if (!earlier->steady || !same(old.after, earlier->end, run.before, last.start)) {
+        out.add(diag::Level::Unknown, Text::tr("%1 are not compared.").arg(pair), Text::tr("They need the same drive, firmware and boot, and settings that stayed the same during each run."));
+        return;
+    }
+    const bool thermal = hctm(earlier->end) != hctm(last.start), apst = old.apstAfter != run.apstBefore;
+    QStringList detail{Text::tr("Composite peak %1 °C → %2 °C.").arg(earlier->peak, 0, 'f', 0).arg(last.peak, 0, 'f', 0)};
+    if (!earlier->moved || !last.moved) detail << Text::tr("The amount of data could not be compared.");
+    else if (std::abs(*last.moved - *earlier->moved) > 0.2 * std::max(*last.moved, *earlier->moved))
+        detail << Text::tr("The runs moved different amounts of data, %1 GB and %2 GB, so temperature and throttling cannot be put down to the setting.")
+                      .arg(*earlier->moved / 1000, 0, 'f', 1).arg(*last.moved / 1000, 0, 'f', 1);
+    if (thermal && apst)
+        out.add(diag::Level::Review, Text::tr("%1: HCTM and APST both changed. This is an observation only.").arg(pair), detail.join(QLatin1Char(' ')), Text::tr("Change one of them at a time."));
+    else
+        out.add(diag::Level::Info, thermal ? Text::tr("%1: only HCTM changed.").arg(pair) : apst ? Text::tr("%1: only the APST latency tolerance changed.").arg(pair)
+                                                                                                    : Text::tr("%1: no setting changed, so the difference between them is chance or workload.").arg(pair),
+                detail.join(QLatin1Char(' ')), thermal || apst ? Text::tr("Repeat with the old value to confirm.") : QString());
 }
 
 QJsonObject nvidiaSnapshot(const QString &root) {

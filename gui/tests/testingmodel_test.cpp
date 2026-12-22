@@ -236,6 +236,113 @@ int main(int argc, char **argv) {
     CHECK(nvme.tables.first().rows.first().value(6) == QStringLiteral("5 °C"));
     CHECK(nvme.tables.first().rows.first().value(7) == "2 / 0");
     CHECK(nvmeThermal(drive("other", 10), drive("boot", 12)).tables.first().rows.first().value(7) == "Unknown / Unknown");
+    const auto minutes = [&](const char *boot, const char *firmware, int count) {
+        auto out = drive(boot, 10);
+        auto controller = out.value("controllers").toArray().first().toObject();
+        auto smart = controller.value("smart").toObject();
+        smart.insert("warning_temp_minutes", count);
+        smart.insert("critical_temp_minutes", 1);
+        controller.insert("smart", smart);
+        controller.insert("firmware", firmware);
+        out.insert("controllers", QJsonArray{controller});
+        return out;
+    };
+    const auto hot = [&](const QJsonObject &before, const QJsonObject &now) { return nvmeThermal(before, now).tables.first().rows.first().value(8); };
+    CHECK(hot(minutes("boot", "1", 4), minutes("boot", "1", 7)) == "3 / 0" && hot(minutes("boot", "1", 7), minutes("boot", "1", 4)) == "Unknown / 0");
+    CHECK(hot(minutes("boot", "1", 4), minutes("boot", "2", 7)) == "Unknown / Unknown" && hot(minutes("old", "1", 4), minutes("boot", "1", 7)) == "Unknown / Unknown");
+
+    // The sensors by their own label: another drive, a limit of 65261.8 °C and other disks stay out.
+    const auto link2 = [&](const QString &target, const QString &path) { QDir().mkpath(QFileInfo(root + path).path()); return QFile::link(root + target, root + path); };
+    for (const QString n : {"0", "1"}) {
+        const QString hw = "/sys/devices/nvme" + n + "/hwmon" + n;
+        put(root, hw + "/name", "nvme");
+        put(root, hw + "/temp1_label", "Composite");
+        put(root, hw + "/temp1_input", n == "0" ? "46850" : "30850");
+        put(root, hw + "/temp1_max", "81850");
+        put(root, hw + "/temp2_label", "Sensor 1");
+        put(root, hw + "/temp2_input", "67850");
+        put(root, hw + "/temp2_max", "65261850");
+        put(root, "/sys/devices/nvme" + n + "/power/pm_qos_latency_tolerance_us", "100000");
+        CHECK(link2("/sys/devices/nvme" + n, "/sys/class/nvme/nvme" + n) && link2(hw, "/sys/class/hwmon/hwmon" + n) && link2("/sys/devices/nvme" + n, hw + "/device"));
+    }
+    put(root, "/sys/block/nvme0n1/stat", "  1 0 2000000 5 1 0 1000000 9 0 0 0");
+    put(root, "/sys/block/nvme0n1p1/stat", "  1 0 2000000 5 1 0 1000000 9 0 0 0");
+    put(root, "/sys/block/nvme1n1/stat", "  1 0 7 5 1 0 7 9 0 0 0");
+    const auto sensed = nvmeSample("nvme0", root);
+    CHECK((sensed.temps == QMap<QString, double>{{"Composite", 46.85}, {"Sensor 1", 67.85}}) && sensed.readMb == 1024. && sensed.writtenMb == 512.);
+    CHECK((nvmeLimits("nvme0", root) == QMap<QString, double>{{"Composite", 81.85}}) && nvmeTolerance("nvme0", root) == "100000");
+    CHECK(nvmeSample("nvme9", root).temps.isEmpty() && !nvmeSample("nvme9", root).readMb);
+
+    // Warm-up and cooling: the way back is known within two readings.
+    const auto watched = [](const QList<double> &composite, double stepS = 10) {
+        NvmeRun run;
+        run.name = "nvme0";
+        run.limits = {{"Composite", 82}};
+        const auto begin = QDateTime::fromSecsSinceEpoch(1800000000);
+        for (qsizetype i = 0; i < composite.size(); ++i)
+            run.samples << NvmeSample{begin.addMSecs(qint64(i * stepS * 1000)), {{"Composite", composite.at(i)}, {"Sensor 1", 85}}, 1000. * double(i), 0., 0};
+        return run;
+    };
+    const auto curve = [](const NvmeRun &run) { diag::Report out; nvmeCurve(run, out); return out; };
+    const auto back2 = [&](const NvmeRun &run) { return curve(run).tables.first().rows.first().last(); };
+    const auto cooling = watched({40, 50, 70, 60, 42, 41, 40});
+    CHECK((curve(cooling).tables.first().rows.first() == QStringList{"Composite", "40 °C", "70 °C", "20 s", "82 °C", "12 °C", "40 °C", "After 10 s to 20 s"}));
+    CHECK((curve(cooling).tables.first().rows.last() == QStringList{"Sensor 1", "85 °C", "85 °C", "0 s", "Not reported", "Unknown", "85 °C", "It rose by less than 3 °C"}));
+    CHECK(curve(cooling).findings.size() == 1 && nvmeCooled(cooling)); // Sensor 1 is not judged by the limit of Composite
+    CHECK(back2(watched({40, 50, 70, 60, 42, 50, 60})) == "Not yet back" && !nvmeCooled(watched({40, 50, 70, 60, 42})));
+    CHECK(contains(curve(watched({40, 83, 70})), "nvme0, Composite: 83 °C reached the sensor's limit of 82 °C"));
+    auto lost = watched({40, 50, 70, 60, 55, 41, 40, 40});
+    lost.samples[4].temps.clear();
+    CHECK(back2(lost) == "After 10 s to 30 s");                    // 41 follows the missing reading: known only within the gap
+    lost = watched({40, 50, 70, 60, 55, 54});
+    for (int i = 4; i < 6; ++i) lost.samples[i].suspendNs = 60000000000;
+    CHECK(back2(lost) == "Unknown, readings are missing" && nvmeGap(lost, 4) && !nvmeGap(lost, 5));
+
+    // HCTM and APST over the watched runs.
+    const auto settled = [&](int t1, const QString &apst, double gb, int events = 0) {
+        auto run = watched({40, 70});
+        run.samples.last().readMb = gb * 1000;
+        const auto reply = [&](int count) {
+            auto out = drive("boot", count);
+            auto controller = out.value("controllers").toArray().first().toObject();
+            auto thermal = controller.value("thermal").toObject();
+            thermal.insert("tmt1_k", t1);
+            controller.insert("thermal", thermal);
+            out.insert("controllers", QJsonArray{controller});
+            return out;
+        };
+        run.before = reply(10);
+        run.after = reply(10 + events);
+        run.apstBefore = run.apstAfter = apst;
+        return run;
+    };
+    const auto settings = [](const QList<NvmeRun> &runs) { diag::Report out; nvmeSettings(runs, out); return out; };
+    CHECK(settings({cooling}).tables.isEmpty() && settings({cooling}).findings.isEmpty());
+    const auto both = settings({settled(343, "100000", 100, 2), settled(338, "100000", 105)});
+    CHECK(contains(both, "Runs 1 and 2: only HCTM changed") && !contains(both, "different amounts"));
+    CHECK((both.tables.first().rows.first().mid(2, 5) == QStringList{"70 °C / Off", "100000 µs", "100.0 GB", "70 °C", "2 / 0"}) && both.tables.first().rows.first().last() == "Not measured");
+    CHECK(contains(settings({settled(343, "100000", 100), settled(338, "0", 100)}), "HCTM and APST both changed. This is an observation only"));
+    CHECK(contains(settings({settled(343, "100000", 100), settled(343, "0", 50)}), "only the APST latency tolerance changed") && contains(settings({settled(343, "100000", 100), settled(343, "0", 50)}), "different amounts of data"));
+    CHECK(contains(settings({settled(343, "0", 100), settled(343, "0", 100)}), "no setting changed"));
+    QList<NvmeRun> timed{settled(343, "100000", 100), settled(338, "100000", 100)};
+    for (auto &run : timed) run.after.insert("boot", "test-boot");
+    const QJsonArray disks{QJsonObject{{"name", "nvme1n1"}, {"long", late}}, QJsonObject{{"name", "nvme0n1"}, {"long", fast}}};
+    attachLatency(timed, disks, root);
+    CHECK(timed.first().latency.isEmpty() && timed.last().latency.value("name") == "nvme0n1");
+    CHECK(settings(timed).tables.first().rows.last().last() == "82 µs / 90 µs (only 4 readings)");
+    timed.last().latency = {};
+    timed.last().apstAfter = "0"; // APST has changed since
+    attachLatency(timed, disks, root);
+    CHECK(timed.last().latency.isEmpty());
+    auto moved = settled(343, "0", 100);
+    moved.apstAfter = "100000";
+    CHECK(contains(settings({moved}), "Run 1 cannot show the effect") && contains(settings({moved, settled(343, "0", 100)}), "are not compared"));
+    auto reset = settled(343, "0", 100, -3);                       // the counter went back
+    CHECK(settings({reset}).tables.first().rows.first().at(6) == "Unknown / 0");
+    auto otherBoot = settled(338, "0", 100);
+    otherBoot.before.insert("boot", "two");
+    otherBoot.after.insert("boot", "two");
+    CHECK(contains(settings({settled(343, "0", 100), otherBoot}), "are not compared"));
 
     put(root, "/sys/module/nvidia/version", "620.73.04");
     put(root, "/sys/module/nvidia/parameters/NVreg_EnableGpuFirmwareLogs", "0x2");

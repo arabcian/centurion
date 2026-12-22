@@ -53,7 +53,12 @@ private:
     void snapshotLink(bool power, std::function<void(healthtesting::LinkRun, std::chrono::steady_clock::time_point)> done);
     void startExperiment(const QJsonObject &write, const QString &setting, const QString &valueA, const QString &valueB);
     void cancelSampling();
+    QWidget *addCharts(Pane &pane, const QList<QPair<LineChart **, QLabel *>> &charts);
     void readNvme();
+    void showNvme();
+    void startNvmeWatch(bool besideLoad);
+    void sampleNvme();
+    void endNvmeWatch();
     void readNvidia(bool baseline);
     void showNvidia();
     bool saveSleepTrials();
@@ -90,11 +95,19 @@ private:
     QLabel *notice_;
     healthtesting::ChangeLog changes_;
     bool restoring_ = false;
-    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *journal_, *nvmeRead_, *nvmeLoadStart_, *nvmeLoadStop_, *nvidiaRead_, *nvidiaBaselineButton_, *sleepMark_, *sleepOk_, *sleepProblem_;
+    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *journal_, *nvmeRead_, *nvmePin_, *nvmeWatchButton_, *nvmeLoadStart_, *nvmeLoadStop_, *nvidiaRead_, *nvidiaBaselineButton_, *sleepMark_, *sleepOk_, *sleepProblem_;
     QPushButton *linkLatency_[2];
     QComboBox *nvmeDrive_;
     QWidget *nvmeCharts_;
     LineChart *nvmeTemperature_, *nvmeSpeed_;
+    QLabel *nvmeSpeedName_;
+    diag::Report nvmeReport_; // the last SMART reading or load test; the watched temperatures are added to it
+    std::optional<healthtesting::NvmeRun> nvmeWatch_; // the running one
+    QTimer *nvmeWatchTimer_;
+    quint64 nvmeWatchGeneration_ = 0;
+    bool nvmeWatchBesideLoad_ = false, nvmeSampling_ = false;
+    QList<healthtesting::NvmeRun> nvmeRuns_;
+    healthtesting::NvmeRun nvmeLastWatch_;
     NvmeLoad *load_ = nullptr;
     QJsonArray loads_;
     QComboBox *limitsLength_, *limitsLoad_;
@@ -122,7 +135,8 @@ private:
     HelperStream *sleep_ = nullptr;
     QJsonObject sleepRun_;
     healthtesting::LinkRun linkRuns_[2];
-    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_, nvidiaConfig_;
+    QDateTime nvmeReferenceAt_, nvmeReadAt_;
+    QJsonObject nvmeReference_, nvmeNow_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_, nvidiaConfig_;
     QJsonArray sleepTrials_, nvidiaErrors_;
     QMap<uint, QStringList> wmiInventory_;
     healthtesting::WmiWindow idleWindow_, currentWindow_;
