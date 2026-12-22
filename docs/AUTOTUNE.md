@@ -693,7 +693,17 @@ fault p99 — defrag/compaction stalls) and over shared memory (memfd,
 **Measuring tails.** Every latency figure is the expected shortfall at p99 —
 the mean of the worst 1 % of the window's samples, at least 5. A single order
 statistic of a short window jitters more than the effects being measured (p99
-of 40 fsyncs is simply the maximum).
+of 40 fsyncs is simply the maximum). A tail is reported only with at least 20
+raw samples and an estimated effective count of 10. Separate bursts must each
+contain at least five raw samples and two effective samples; overlapping job
+launchers use the largest individual effective count, not their sum. The
+estimate discounts positive short-lag autocorrelation (up to 64 lags) in time
+order; it is a screening heuristic, not a p99 confidence guarantee. Constant,
+invalid or insufficient windows cannot justify a tail. Medians and other
+available metrics remain usable, and missing tails stay missing rather than
+zero. Adaptive wake-up stopping also requires adequate evidence in each window
+within its existing duration cap. No extra probes are added. Previously stored
+rows do not contain the raw time series and cannot be retrospectively screened.
 
 **Frame loop.** A thread wakes every 4 ms (240 Hz) on an absolute deadline,
 runs a fixed piece of work over a 256 KiB working set and records deadline →

@@ -463,12 +463,19 @@ fn ms(c: &Ctx, base: u64) -> Duration { Duration::from_millis((base as f64 * c.s
 /// draw most of it, and the whole run's package power is recorded instead).
 fn cpu_suite(c: &Ctx, s: &mut Sample, quiet: bool) {
     if let Some(p) = bench::pingpong_p99_us(2000) { s.insert(Metric::PingPongP99Us, p); }
-    if let Some((t, m)) = bench::frame_us(ms(c, 600)) { s.insert(Metric::FrameP99Us, t); s.insert(Metric::FrameMedUs, m); }
+    if let Some((t, m)) = bench::frame_us(ms(c, 600)) {
+        if let Some(t) = t { s.insert(Metric::FrameP99Us, t); }
+        s.insert(Metric::FrameMedUs, m);
+    }
     if let Some(g) = bench::game_loop(ms(c, 720)) {
-        s.insert(Metric::GameFrameMs, g.med_ms); s.insert(Metric::GameTailMs, g.tail_ms); s.insert(Metric::GameJitterUs, g.jitter_us);
+        s.insert(Metric::GameFrameMs, g.med_ms); s.insert(Metric::GameJitterUs, g.jitter_us);
+        if let Some(t) = g.tail_ms { s.insert(Metric::GameTailMs, t); }
         if let (true, Some(w)) = (quiet, g.watts) { s.insert(Metric::GameW, w); }
     }
-    if let Some((m, t)) = bench::cache_loop(ms(c, 600)) { s.insert(Metric::CacheFrameMs, m); s.insert(Metric::CacheTailMs, t); }
+    if let Some((m, t)) = bench::cache_loop(ms(c, 600)) {
+        s.insert(Metric::CacheFrameMs, m);
+        if let Some(t) = t { s.insert(Metric::CacheTailMs, t); }
+    }
 }
 
 fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {

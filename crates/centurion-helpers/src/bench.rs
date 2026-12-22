@@ -23,20 +23,78 @@ pub fn p99(v: &mut [f64]) -> Option<f64> {
     Some(v[((v.len() as f64 * 0.99).ceil() as usize).saturating_sub(1).min(v.len() - 1)])
 }
 
-/// Latency tail of one window: the mean of the worst 1 % of the samples, at least 5 (all of
-/// a smaller sample) - the expected shortfall at p99. A single order statistic of a short
-/// window jitters far more than the effects being measured (p99 of 40 fsyncs is simply the
-/// maximum); the mean of the worst few keeps the tail's meaning at a fraction of the noise.
+// A validity floor, not a confidence interval for p99: five worst observations
+// must not stand for a whole tiny or strongly serially dependent window.
+const MIN_TAIL_RAW: usize = 20;
+const MIN_TAIL_EFFECTIVE: f64 = 10.0;
+const MIN_WINDOW_RAW: usize = 5;
+const MIN_WINDOW_EFFECTIVE: f64 = 2.0;
+
+/// Conservative short-lag effective count estimate, on the original time order.
+/// Positive autocorrelation reduces evidence; negative correlation never adds it.
+/// The bounded lag horizon is a screening heuristic, not proof of independence.
+fn effective_samples(v: &[f64]) -> f64 {
+    if v.len() < MIN_WINDOW_RAW || v.iter().any(|x| !x.is_finite() || *x < 0.0) { return 0.0; }
+    let n = v.len() as f64;
+    let mean = v.iter().sum::<f64>() / n;
+    let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f64>();
+    if !var.is_finite() { return 0.0; }
+    if var == 0.0 { return 1.0; } // no information about independence in a constant series
+    let mut inflation = 1.0;
+    for lag in 1..=(v.len() / 4).min(64) {
+        let cov = v[..v.len() - lag].iter().zip(&v[lag..])
+            .map(|(a, b)| (a - mean) * (b - mean)).sum::<f64>();
+        inflation += 2.0 * (cov / var).max(0.0);
+    }
+    n / inflation
+}
+
+/// Preserve window boundaries when assessing evidence. Counts are estimates
+/// within each separate burst, not independent replicates for a confidence test.
+#[derive(Default)]
+struct TailPool { samples: Vec<f64>, effective: f64, weak: bool }
+impl TailPool {
+    fn push(&mut self, part: Vec<f64>) -> f64 {
+        let effective = effective_samples(&part);
+        self.weak |= effective < MIN_WINDOW_EFFECTIVE;
+        self.effective += effective;
+        self.samples.extend(part);
+        effective
+    }
+    fn supported(&self) -> bool {
+        !self.weak && self.samples.len() >= MIN_TAIL_RAW && self.effective >= MIN_TAIL_EFFECTIVE
+    }
+    fn tail(mut self) -> Option<f64> {
+        if !self.supported() { return None; }
+        tail_mean(&mut self.samples)
+    }
+    fn stats(mut self) -> Option<(f64, Option<f64>)> {
+        let supported = self.supported();
+        // Preserve the median even when its tail is not supported.
+        let (median, tail) = median_and_tail(&mut self.samples)?;
+        Some((median, supported.then_some(tail)))
+    }
+}
+
+/// Latency tail: the mean of the worst 1 % of a supported window, at least 5.
+/// Keep the established statistic for accepted samples; missing evidence is not zero.
 pub fn tail(v: &mut [f64]) -> Option<f64> {
+    if v.len() < MIN_TAIL_RAW || effective_samples(v) < MIN_TAIL_EFFECTIVE { return None; }
+    tail_mean(v)
+}
+
+/// The existing expected-shortfall estimator, after evidence has been checked.
+fn tail_mean(v: &mut [f64]) -> Option<f64> {
     if v.is_empty() { return None; }
     v.sort_by(|a, b| b.total_cmp(a));
     let k = ((v.len() as f64 * 0.01).ceil() as usize).max(5).min(v.len());
     Some(v[..k].iter().sum::<f64>() / k as f64)
 }
 
-/// tail leaves the samples in descending order, so the midpoint needs no second sort.
+/// tail_mean leaves the samples in descending order, so the midpoint needs no second sort.
 fn median_and_tail(samples: &mut [f64]) -> Option<(f64, f64)> {
-    let worst = tail(samples)?;
+    if samples.iter().any(|x| !x.is_finite() || *x < 0.0) { return None; }
+    let worst = tail_mean(samples)?;
     let mid = samples.len() / 2;
     let median = if samples.len() % 2 == 0 {
         (samples[mid] + samples[mid - 1]) / 2.0
@@ -83,32 +141,34 @@ pub fn wake_p99_us(dur: Duration) -> Option<f64> {
     }).join().unwrap_or_default());
     stop.store(true, Ordering::Relaxed);
     let _ = churn.join();
-    let mut lat = lat;
-    tail(&mut lat)
+    lat.tail()
 }
 
 /// The wake-up probe's windows: 3 fixed ones, or with adaptive probes up to 6 that stop once the
-/// tails agree. Returns the pooled samples and how many windows' own tails were computed. Only the
-/// adaptive stop reads a window's tail: computed in place on the window (`tail` sorts it, the pooled
-/// tail sorts again anyway) and only then; it used to copy and sort every window also when nothing
-/// read the result.
-fn windowed_samples(adaptive: bool, mut window: impl FnMut(usize) -> Vec<f64>) -> (Vec<f64>, usize) {
-    let mut lat = Vec::with_capacity(4096);
+/// tails agree. Assess each window in time order before any sorting. Only the adaptive
+/// stop reads a window's own tail, sorting its pooled slice in place without copying.
+fn windowed_samples(adaptive: bool, mut window: impl FnMut(usize) -> Vec<f64>) -> (TailPool, usize) {
+    let mut lat = TailPool { samples: Vec::with_capacity(4096), ..Default::default() };
     let mut windows = Vec::new();
     let max_windows = if adaptive { 6 } else { 3 };
     for i in 0..max_windows {
-        let mut part = window(i);
+        let part = window(i);
         let count = part.len();
-        if adaptive { windows.push(tail(&mut part).unwrap_or(f64::NAN)); }
-        lat.extend(part);
+        let start = lat.samples.len();
+        let effective = lat.push(part);
+        if adaptive {
+            windows.push(if count >= 100 && effective >= MIN_TAIL_EFFECTIVE {
+                tail_mean(&mut lat.samples[start..]).unwrap_or(f64::NAN)
+            } else { f64::NAN });
+        }
         // At least four windows (the full established duration: windows are dur/4)
         // and 600 timer events are required before making any decision about a
         // p99 tail. The 95% t-interval on independent sub-window tails must be
         // within 12% of their mean; unstable tails extend the measurement, never shorten it.
-        if adaptive && i >= 3 && count >= 100 && lat.len() >= 600 &&
+        if adaptive && i >= 3 && count >= 100 && lat.samples.len() >= 600 && lat.supported() &&
             tail_ci_stable(&windows, 0.12) { break; }
     }
-    let sorted = windows.len();
+    let sorted = windows.iter().filter(|x| x.is_finite()).count();
     (lat, sorted)
 }
 
@@ -573,7 +633,7 @@ pub fn io(dir: &str, size: usize, s: &mut Sample) -> Result<(), String> {
         let mut mixed = rand_reads(fd, pages, 4000, Instant::now() + Duration::from_secs(3), 0x5EED_0300, Some(&wstop));
         wstop.store(true, Ordering::Relaxed);
         let _ = writer.join();
-        if mixed.len() >= 20 { if let Some(v) = tail(&mut mixed) { s.insert(Metric::MixedReadP99Us, v); } }
+        if let Some(v) = tail(&mut mixed) { s.insert(Metric::MixedReadP99Us, v); }
     }
     // Cold mmap, sparse touches: each fault reads around it as far as read-ahead allows.
     unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED); }
@@ -1121,12 +1181,12 @@ pub fn cpu_multi(dur: Duration) -> (f64, Option<f64>) {
 /// latency several-fold, and one placement must not decide the whole run. The
 /// first rounds of a burst (threads starting up) are not counted.
 pub fn pingpong_p99_us(rounds: usize) -> Option<f64> {
-    let mut lat = Vec::with_capacity(rounds);
+    let mut lat = TailPool { samples: Vec::with_capacity(rounds), ..Default::default() };
     for _ in 0..4 {
         let burst = std::thread::spawn(move || pingpong_burst(rounds / 4 + 8)).join().ok().flatten()?;
-        lat.extend(burst.into_iter().skip(8));
+        lat.push(burst.into_iter().skip(8).collect());
     }
-    tail(&mut lat)
+    lat.tail()
 }
 
 fn pingpong_burst(rounds: usize) -> Option<Vec<f64>> {
@@ -1204,17 +1264,17 @@ fn frame_part(dur: Duration, seed: u64) -> Vec<f64> {
 /// the clock comes up for a short burst after idling (EPP, boost, idle governor, wake-up
 /// latency QoS). Returns (tail, median): the tail is the stutter, the median the typical
 /// response - it moves with the clock a mostly idle core is given, at a fraction of the
-/// tail's noise. Three fresh threads one after another, so one placement does not decide
-/// the run.
-pub fn frame_us(dur: Duration) -> Option<(f64, f64)> {
-    let mut all = Vec::with_capacity(512);
+/// tail's noise. The tail is optional when evidence is insufficient. Three fresh threads
+/// one after another, so one placement does not decide the run.
+pub fn frame_us(dur: Duration) -> Option<(Option<f64>, f64)> {
+    let mut all = TailPool { samples: Vec::with_capacity(512), ..Default::default() };
     for i in 0..3u64 {
-        all.extend(std::thread::spawn(move || frame_part(dur / 3, i)).join().unwrap_or_default());
+        all.push(std::thread::spawn(move || frame_part(dur / 3, i)).join().unwrap_or_default());
     }
-    median_and_tail(&mut all).map(|(median, tail)| (tail, median))
+    all.stats().map(|(median, tail)| (tail, median))
 }
 
-pub fn frame_tail_us(dur: Duration) -> Option<f64> { frame_us(dur).map(|x| x.0) }
+pub fn frame_tail_us(dur: Duration) -> Option<f64> { frame_us(dur).and_then(|x| x.0) }
 
 static UNIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
@@ -1315,7 +1375,7 @@ fn game_part(dur: Duration, seed: u64, unit: u64) -> Vec<f64> {
 
 /// What `game_loop` measured: typical frame time and its tail (ms), frame pacing (µs) and the
 /// CPU package power the loop drew (RAPL; None without it).
-pub struct Game { pub med_ms: f64, pub tail_ms: f64, pub jitter_us: f64, pub watts: Option<f64> }
+pub struct Game { pub med_ms: f64, pub tail_ms: Option<f64>, pub jitter_us: f64, pub watts: Option<f64> }
 
 /// Frame pacing (µs): the mean change of the frame time from one frame to the next, inside each
 /// thread set. The tail is the mean of the five worst frames of a window; this figure uses every
@@ -1342,8 +1402,9 @@ pub fn game_loop(dur: Duration) -> Option<Game> {
         std::thread::spawn(move || game_part(dur / 3, 0x6A3E + i, unit)).join().unwrap_or_default()
     }).collect::<Vec<Vec<f64>>>());
     let jitter_us = pacing_us(&parts)?;
-    let mut all = parts.concat();
-    let (med_ms, tail_ms) = median_and_tail(&mut all)?;
+    let mut all = TailPool::default();
+    for part in parts { all.push(part); }
+    let (med_ms, tail_ms) = all.stats()?;
     Some(Game { med_ms, tail_ms, jitter_us, watts: watts.filter(|w| *w > 0.0) })
 }
 
@@ -1457,17 +1518,17 @@ fn cache_part(dur: Duration, seed: u64, unit: u64, chain: Arc<Chain>) -> Vec<f64
 /// migrated. That is the ground the cache-aware scheduler knobs (LLC balancing and its
 /// tolerances), the V-Cache preference, preferred-core ranking, wake-up placement, buddy and
 /// migration-cost settings, workqueue scope and THP (the set is a plain heap) act on.
-/// Returns (median frame time, tail). Three fresh thread sets over one freshly built set.
-pub fn cache_loop(dur: Duration) -> Option<(f64, f64)> {
+/// Returns (median frame time, optional tail). Three fresh thread sets over one freshly built set.
+pub fn cache_loop(dur: Duration) -> Option<(f64, Option<f64>)> {
     let unit = cache_unit();
     if unit == 0 { return None; }
     let chain = Arc::new(Chain::new(cache_set_bytes(), 0x5EED_CAFE)?);
-    let mut all = Vec::with_capacity(96);
+    let mut all = TailPool::default();
     for i in 0..3u64 {
         let c = chain.clone();
-        all.extend(std::thread::spawn(move || cache_part(dur / 3, i, unit, c)).join().unwrap_or_default());
+        all.push(std::thread::spawn(move || cache_part(dur / 3, i, unit, c)).join().unwrap_or_default());
     }
-    median_and_tail(&mut all)
+    all.stats()
 }
 
 /// What `contended` measured: all-thread work per second, work per joule (RAPL) and the
@@ -1483,7 +1544,7 @@ pub struct Contended { pub rate: f64, pub eff: Option<f64>, pub frame_tail: Opti
 pub fn contended(dur: Duration) -> Contended {
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     let threads = cpus + cpus / 2;
-    let ((rate, lat), w) = with_pkg_power(|| {
+    let ((rate, parts), w) = with_pkg_power(|| {
         let hogs: Vec<_> = (0..threads).map(|i| std::thread::spawn(move || {
             let buf = vec![1u8; 128 * 1024];
             let (t0, mut n, mut acc) = (Instant::now(), 0u64, i as u64);
@@ -1492,14 +1553,14 @@ pub fn contended(dur: Duration) -> Contended {
             let secs = t0.elapsed().as_secs_f64();
             if secs > 0.0 { n as f64 / secs } else { 0.0 }
         })).collect();
-        let mut lat = Vec::with_capacity(256);
-        for i in 0..2u64 {
-            lat.extend(std::thread::spawn(move || frame_part(dur / 2, 0xB5 + i)).join().unwrap_or_default());
-        }
-        (hogs.into_iter().map(|h| h.join().unwrap_or(0.0)).sum::<f64>(), lat)
+        let parts: Vec<_> = (0..2u64).map(|i| {
+            std::thread::spawn(move || frame_part(dur / 2, 0xB5 + i)).join().unwrap_or_default()
+        }).collect();
+        (hogs.into_iter().map(|h| h.join().unwrap_or(0.0)).sum::<f64>(), parts)
     });
-    let mut lat = lat;
-    Contended { rate, eff: w.filter(|w| *w > 0.0).map(|w| rate / w), frame_tail: tail(&mut lat) }
+    let mut all = TailPool::default();
+    for part in parts { all.push(part); }
+    Contended { rate, eff: w.filter(|w| *w > 0.0).map(|w| rate / w), frame_tail: all.tail() }
 }
 
 /// Short processes while every CPU is taken, the ground BORE acts on: 1.5 spinning threads per CPU
@@ -1529,9 +1590,15 @@ pub fn burst_job_tail_ms(exe: &std::path::Path, dur: Duration) -> Option<f64> {
         let (exe, iters) = (exe.to_path_buf(), iters.clone());
         std::thread::spawn(move || { let mut v = Vec::new(); while t0.elapsed() < dur { if let Some(x) = run(&exe, &iters) { v.push(x); } } v })
     }).collect();
-    let mut all: Vec<f64> = launchers.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect();
+    let parts: Vec<_> = launchers.into_iter().map(|h| h.join().unwrap_or_default()).collect();
     for h in hogs { let _ = h.join(); }
-    tail(&mut all)
+    let mut all = TailPool::default();
+    // The launchers overlap under the same CPU pressure; do not count their
+    // effective observations as four independent time windows.
+    let mut effective = 0.0_f64;
+    for part in parts { effective = effective.max(all.push(part)); }
+    all.effective = effective;
+    all.tail()
 }
 
 /// The short job (`centurion-calibrate __job <iters>`): a fresh 8 MiB heap touched page by page,
@@ -1577,18 +1644,18 @@ mod tests {
         let old = |adaptive: bool| {
             let (mut lat, mut windows, mut used) = (Vec::new(), Vec::new(), 0);
             for (i, part) in rec.iter().enumerate().take(if adaptive { 6 } else { 3 }) {
-                windows.push({ let mut c = part.clone(); tail(&mut c).unwrap_or(f64::NAN) });
+                windows.push({ let mut c = part.clone(); tail_mean(&mut c).unwrap_or(f64::NAN) });
                 lat.extend(part.iter().copied());
                 used = i + 1;
                 if adaptive && i >= 3 && part.len() >= 100 && lat.len() >= 600 && tail_ci_stable(&windows, 0.12) { break; }
             }
-            (tail(&mut lat), used)
+            (tail_mean(&mut lat), used)
         };
         for adaptive in [false, true] {
             let mut used = 0;
-            let (mut lat, sorted) = windowed_samples(adaptive, |i| { used = i + 1; rec[i].clone() });
+            let (lat, sorted) = windowed_samples(adaptive, |i| { used = i + 1; rec[i].clone() });
             let (t_old, used_old) = old(adaptive);
-            assert_eq!(tail(&mut lat), t_old, "adaptive {adaptive}");
+            assert_eq!(lat.tail(), t_old, "adaptive {adaptive}");
             assert_eq!(used, used_old, "same stopping window (adaptive {adaptive})");
             assert_eq!(sorted, if adaptive { used } else { 0 }, "no window tail when nothing reads it");
         }
@@ -1607,9 +1674,44 @@ mod tests {
     fn one_sort_preserves_both_frame_statistics() {
         for n in [0, 1, 2, 5, 6, 511, 512, 1001] {
             let mut v: Vec<_> = (0..n).map(|i| ((i * 43) % 79) as f64).collect();
-            let expected = crate::calib::median(&mut v.clone()).zip(tail(&mut v.clone()));
+            let expected = crate::calib::median(&mut v.clone()).zip(tail_mean(&mut v.clone()));
             assert_eq!(median_and_tail(&mut v), expected);
         }
+    }
+
+    #[test]
+    fn tail_support_rejects_small_and_correlated_samples() {
+        assert_eq!(tail(&mut [1.0, 2.0, 3.0, 4.0]), None);
+        assert_eq!(tail(&mut [1.0; 1000]), None);
+        let mut correlated = vec![10.0; 500];
+        correlated.extend(vec![20.0; 500]);
+        assert!(effective_samples(&correlated) < MIN_TAIL_EFFECTIVE);
+        assert_eq!(tail(&mut correlated), None);
+        let mut invalid = vec![10.0; 30];
+        invalid[3] = f64::NAN;
+        assert_eq!(tail(&mut invalid), None);
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut independent: Vec<f64> = (0..1000).map(|_| {
+            seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+            (seed % 10000) as f64
+        }).collect();
+        assert!(effective_samples(&independent) >= MIN_TAIL_EFFECTIVE);
+        assert_eq!(tail(&mut independent.clone()), tail_mean(&mut independent));
+    }
+
+    #[test]
+    fn pooled_tail_requires_adequate_windows_but_keeps_median() {
+        let mut pool = TailPool::default();
+        pool.push(vec![1.0, 4.0, 2.0, 3.0]);
+        pool.push(vec![10.0; 1000]);
+        assert!(!pool.supported());
+        let (median, tail) = pool.stats().unwrap();
+        assert_eq!(median, 10.0);
+        assert_eq!(tail, None);
+        let mut used = 0;
+        let (pool, _) = windowed_samples(true, |_| { used += 1; vec![5.0; 200] });
+        assert_eq!(used, 6, "raw count and agreeing constant windows do not justify early stopping");
+        assert_eq!(pool.tail(), None);
     }
 
     #[test]
@@ -1660,7 +1762,8 @@ mod tests {
     fn cpu_benches() {
         assert!(cpu_single(Duration::from_millis(100)) > 0.0);
         assert!(cpu_multi(Duration::from_millis(100)).0 > 0.0);
-        assert!(pingpong_p99_us(200).unwrap() > 0.0);
+        assert!(pingpong_burst(58).is_some_and(|v| v.len() == 58));
+        if let Some(p) = pingpong_p99_us(200) { assert!(p > 0.0); }
     }
 
     #[test]
@@ -1668,18 +1771,21 @@ mod tests {
         let mut s = Sample::new();
         io("/tmp", 16 << 20, &mut s).unwrap();
         assert!(s[&Metric::WriteMbs] > 0.0 && s[&Metric::ReadMbs] > 0.0);
-        assert!(s.get(&Metric::RaFootprintMib).is_some_and(|m| *m > 0.0) && s.contains_key(&Metric::MmapFaultP99Us));
-        assert!(wake_p99_us(Duration::from_millis(200)).is_some());
-        assert!(frame_tail_us(Duration::from_millis(120)).is_some_and(|v| v > 0.0));
+        assert!(s.get(&Metric::RaFootprintMib).is_some_and(|m| *m > 0.0));
+        if let Some(p) = s.get(&Metric::MmapFaultP99Us) { assert!(*p >= 0.0); }
+        if let Some(p) = wake_p99_us(Duration::from_millis(200)) { assert!(p >= 0.0); }
+        if let Some(p) = frame_tail_us(Duration::from_millis(120)) { assert!(p > 0.0); }
         let (t, m) = frame_us(Duration::from_millis(120)).unwrap();
-        assert!(m > 0.0 && t >= m, "the tail is never below the median");
+        assert!(m > 0.0);
+        if let Some(t) = t { assert!(t >= m, "the tail is never below the median"); }
         assert_eq!(p99(&mut []), None);
         assert_eq!(tail(&mut []), None);
         // Worst 1 %, at least 5: 1000 samples -> the 10 largest; 8 samples -> the 5 largest.
         let mut v: Vec<f64> = (1..=1000).map(|x| x as f64).collect();
-        assert!((tail(&mut v).unwrap() - 995.5).abs() < 1e-9);
+        assert!((tail_mean(&mut v).unwrap() - 995.5).abs() < 1e-9);
         let mut w: Vec<f64> = (1..=8).map(|x| x as f64).collect();
-        assert!((tail(&mut w).unwrap() - 6.0).abs() < 1e-9);
+        assert!((tail_mean(&mut w).unwrap() - 6.0).abs() < 1e-9);
+        assert_eq!(tail(&mut w), None);
     }
 
     #[test]
@@ -1759,9 +1865,11 @@ mod tests {
         let g = game_loop(Duration::from_millis(240)).expect("frames");
         let (med, tl) = (g.med_ms, g.tail_ms);
         assert!(g.jitter_us >= 1.0 && g.jitter_us.is_finite());
-        assert!(med > 0.0 && tl >= med);
+        assert!(med > 0.0);
+        if let Some(tl) = tl { assert!(tl >= med); }
         let c = contended(Duration::from_millis(120));
-        assert!(c.rate > 0.0 && c.frame_tail.is_some_and(|v| v > 0.0));
+        assert!(c.rate > 0.0);
+        if let Some(p) = c.frame_tail { assert!(p > 0.0); }
         // The test binary is not centurion-calibrate: a child that fails to run the job yields None, never a figure.
         assert_eq!(jobs_per_sec(std::path::Path::new("/nonexistent/centurion-calibrate"), Duration::from_millis(50)), None);
         job_main(10_000);
@@ -1776,7 +1884,8 @@ mod tests {
         assert!((8 * MIB..=64 * MIB).contains(&cache_set_bytes()) && cache_set_bytes() % MIB == 0);
         assert!(cache_unit() >= 1000 && cache_unit() == cache_unit(), "measured once");
         let (med, tl) = cache_loop(Duration::from_millis(300)).expect("frames");
-        assert!(med > 0.0 && tl >= med);
+        assert!(med > 0.0);
+        if let Some(tl) = tl { assert!(tl >= med); }
         assert_eq!(pacing_us(&[vec![1.0, 1.5, 1.0], vec![2.0]]), Some(500.0));
     }
 
@@ -1803,6 +1912,8 @@ mod tests {
         assert!(cpu_single(Duration::from_millis(40)) > 0.0);
         let (rate, _) = cpu_multi(Duration::from_millis(40));
         assert!(rate > 0.0);
-        assert!(pingpong_p99_us(200).is_some(), "4 bursts of 58 rounds, warm-up dropped");
+        // A real short probe may lack effective samples; a completed burst still has all rounds.
+        assert!(pingpong_burst(58).is_some_and(|v| v.len() == 58));
+        if let Some(p) = pingpong_p99_us(200) { assert!(p > 0.0); }
     }
 }
