@@ -137,7 +137,7 @@ void KeyboardView::updateToolTip() {
                + (phys_.isEmpty() ? tr("\nLayout: controller matrix (unknown board)")
                                   : tr("\nLayout: %1 · legends: %2")
                                         .arg(kblayout::formName(kblayout::formOf(map_)), kblayout::activeLayoutName()))
-               + tr("\nCtrl+wheel: zoom; middle drag or arrow keys: pan; Home: fit."));
+               + tr("\nArrow keys: move between keys; Space: select. Ctrl+wheel: zoom; middle drag or Ctrl+arrow keys: pan; Home: fit."));
 }
 
 void KeyboardView::changeEvent(QEvent *e) {
@@ -304,6 +304,11 @@ void KeyboardView::paintEvent(QPaintEvent *) {
                 }
             }
         }
+        if (interactive && c.code == cursor_ && hasFocus()) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor(QString::fromLatin1(theme::FG)), 1.6, Qt::DashLine));
+            p.drawRoundedRect(c.rect.adjusted(1.5, 1.5, -1.5, -1.5), rad, rad);
+        }
         if (!c.label.isEmpty()) {
             p.setPen(lit ? readable(fill) : QColor(QString::fromLatin1(theme::MUTED)));
             p.drawText(c.rect, Qt::AlignCenter, c.label);
@@ -351,6 +356,7 @@ void KeyboardView::mousePressEvent(QMouseEvent *e) {
     const int code = codeAt(e->position());
     const bool additive = e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier);
     if (!additive) sel_.clear();
+    cursor_ = 0;
     dragAdd_ = !(additive && sel_.contains(code));
     dragging_ = true;
     dragFrom_ = e->position();
@@ -375,7 +381,20 @@ void KeyboardView::wheelEvent(QWheelEvent *e) {
     viewport_.zoomAt(std::pow(1.2,e->angleDelta().y()/120.0),{e->position().x()/width(),e->position().y()/height()}); update(); e->accept();
 }
 void KeyboardView::keyPressEvent(QKeyEvent *e) {
+    const int dx=(e->key()==Qt::Key_Right)-(e->key()==Qt::Key_Left), dy=(e->key()==Qt::Key_Down)-(e->key()==Qt::Key_Up);
+    if((dx||dy) && !(e->modifiers()&Qt::ControlModifier) && !cells_.isEmpty()) {
+        const auto at=std::find_if(cells_.cbegin(),cells_.cend(),[this](const Cell &c){ return c.code==cursor_; });
+        QList<QRectF> rects;
+        for(const Cell &c : cells_) rects.append(c.rect);
+        cursor_=cells_[at==cells_.cend() ? 0 : canvasviewport::neighbour(rects,int(at-cells_.cbegin()),dx,dy)].code;
+        update(); e->accept(); return;
+    }
     switch(e->key()) {
+    case Qt::Key_Space:
+        if(!cursor_) break;
+        if(!sel_.remove(cursor_)) sel_.insert(cursor_);
+        Q_EMIT selectionChanged();
+        break;
     case Qt::Key_Plus: case Qt::Key_Equal: zoomView(1.2); break;
     case Qt::Key_Minus: zoomView(1/1.2); break;
     case Qt::Key_Home: resetView(); break;

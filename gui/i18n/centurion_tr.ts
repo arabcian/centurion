@@ -20781,9 +20781,9 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
       <message>
       <source>
-Ctrl+wheel: zoom; middle drag or arrow keys: pan; Home: fit.</source>
+Arrow keys: move between keys; Space: select. Ctrl+wheel: zoom; middle drag or Ctrl+arrow keys: pan; Home: fit.</source>
       <translation>
-Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya ok tuşlarıyla kaydır; Home: sığdır.</translation>
+Ok tuşları: tuşlar arasında gez; Boşluk: seç. Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya Ctrl+ok tuşlarıyla kaydır; Home: sığdır.</translation>
     </message>
         <message>
             <source>Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove</source>
@@ -33775,7 +33775,7 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         </message>
         <message>
             <source>Revert</source>
-            <translation>Geri al</translation>
+            <translation>Değişiklikleri bırak</translation>
         </message>
         <message>
             <source>Apply to profile</source>
@@ -38196,8 +38196,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Renkleri döndür</translation>
     </message>
     <message>
-        <source>Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors.</source>
-        <translation>Renk çemberini 16 saniyede bir dolaşır. Efektin özgün renklerini kullanmak için bu seçeneği kapatın.</translation>
+        <source>Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors. Sound and screen effects each keep their own choice.</source>
+        <translation>Renk çemberini 16 saniyede bir dolaşır. Efektin özgün renklerini kullanmak için bu seçeneği kapatın. Ses ve ekran efektleri kendi seçimini ayrı saklar.</translation>
     </message>
     <message>
         <source>Breathe</source>
@@ -40564,8 +40564,8 @@ Etkin CPU eğrisi: </translation>
         <translation>Göstergeler her yeni ölçüme doğrudan atlar.</translation>
     </message>
     <message>
-        <source>The gauges glide to each new reading (one-second time constant).</source>
-        <translation>Göstergeler her yeni ölçüme yumuşakça kayar (bir saniyelik zaman sabiti).</translation>
+        <source>The gauges glide to each new reading (up in 0.4 s, down in 1.2 s).</source>
+        <translation>Göstergeler her yeni ölçüme yumuşakça kayar (yükseliş 0,4 sn, düşüş 1,2 sn).</translation>
     </message>
     <message>
         <source>Background</source>

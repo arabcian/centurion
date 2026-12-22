@@ -68,7 +68,7 @@ public:
     QSize minimumSizeHint() const override { return {360, 150}; }
 
 Q_SIGNALS:
-    /// The mouse went down on a key (left button).
+    /// The mouse went down on a key (left button), or Space was pressed on the key the arrow keys chose.
     void keyPressed(int id);
     /// A drag that began on a key moved onto another one.
     void keyDragged(int id);
@@ -81,6 +81,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
     void leaveEvent(QEvent *e) override;
+    void keyPressEvent(QKeyEvent *e) override;
 
 private:
     QRectF deck() const;  // the keyboard's area in widget pixels before zooming
