@@ -405,10 +405,12 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-hometab-test PRIVATE
         $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
     set_source_files_properties(tests/sceneengine_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock hooks game amd policy rule inherit tab import)
+    foreach(scenario lock hooks game amd policy rule inherit tab import rules log limits light ryzen options translate)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
+    # Read once at start-up by fwattrtab.cpp, so the test cannot set it itself.
+    set_property(TEST scenes-limits APPEND PROPERTY ENVIRONMENT "CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/scenes-fwattr")
     add_test(NAME hometab COMMAND centurion-hometab-test)
     add_test(NAME drivedialog COMMAND centurion-hometab-test --drive-dialog)
     add_test(NAME overviewrefresh COMMAND centurion-hometab-test --overview)
@@ -668,11 +670,16 @@ if(CENTURION_BUILD_TESTS)
     if(TARGET Qt6::Multimedia)
         target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)
     endif()
+    if(CENTURION_XKB AND XKBCOMMON_FOUND)
+        target_link_libraries(centurion-reactivelighting-test PRIVATE PkgConfig::XKBCOMMON)
+        target_compile_definitions(centurion-reactivelighting-test PRIVATE CENTURION_HAVE_XKB)
+    endif()
     add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
-    set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-resourcereactive-test tests/resourcereactive_test.cpp
         src/resourcereactive.cpp src/resourcereactive.h src/lightingsources.cpp src/lightingsources.h
         src/lampcanvas.cpp src/lampcanvas.h src/lightingframes.cpp src/lightingaccess.cpp src/lightingaccess.h
+        src/kblayout.cpp src/kblayout.h src/lighting.cpp src/lighting.h src/consolelog.cpp src/consolelog.h
         src/theme.cpp src/theme.h)
     target_link_libraries(centurion-resourcereactive-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-resourcereactive-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")

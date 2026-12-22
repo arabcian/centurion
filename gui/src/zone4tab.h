@@ -24,7 +24,7 @@ protected:
 private:
     void reflowZones();
     void load();
-    void save() const;
+    bool save() const;  // false: the settings file could not be written
     void syncEnabled();
     void paintZone(int i);
     void editZone(int i);

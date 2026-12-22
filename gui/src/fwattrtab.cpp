@@ -154,10 +154,16 @@ static void writeRangeCache(const QJsonObject &o) {
     QSaveFile f(rangeCacheFile());
     if (f.open(QIODevice::WriteOnly)) { f.write(QJsonDocument(o).toJson()); f.commit(); }
 }
+#ifdef CENTURION_HOME_TEST
+QString fwattrTestWmiDevices = QStringLiteral("/sys/bus/wmi/devices");
+static const QString &WMI_DEVICES = fwattrTestWmiDevices;
+#else
+static const QString WMI_DEVICES = QStringLiteral("/sys/bus/wmi/devices");
+#endif
 /// The GameZone "other method" WMI interface (WMAE) is present.
 static bool wmaeAvailable() {
-    return !QDir(QStringLiteral("/sys/bus/wmi/devices")).entryList({"DC2A8805-3A8C-41BA-A6F7-092E0089CD3B*"},
-                                                                  QDir::Dirs | QDir::System | QDir::NoDotAndDotDot).isEmpty();
+    return !QDir(WMI_DEVICES).entryList({"DC2A8805-3A8C-41BA-A6F7-092E0089CD3B*"},
+                                        QDir::Dirs | QDir::System | QDir::NoDotAndDotDot).isEmpty();
 }
 
 bool FwattrTab::present() {

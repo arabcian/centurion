@@ -496,7 +496,8 @@ static std::optional<PresentationReading> read_fans() {
         if (c.fan.isEmpty() || !presentationHwmonAllowed(c)) continue;
         for (const Input &f : c.fan)
             if (!rpmByIndex.contains(f.index) || rpmByIndex.value(f.index) == 0)
-                if (auto rpm = chipRead(c, f.path, &sources); rpm && *rpm >= 0) {
+                // Another driver's zero does not take the reading over: the source would change with every fan start.
+                if (auto rpm = chipRead(c, f.path, &sources); rpm && (*rpm > 0 || (*rpm == 0 && !rpmByIndex.contains(f.index)))) {
                     rpmByIndex.insert(f.index, *rpm);
                     provenance.insert(f.index, {QStringLiteral("fan%1_rpm").arg(f.index), f.path, QFileInfo(c.path + "/device").canonicalFilePath(), MetricUnit::Rpm, double(*rpm)});
                 }

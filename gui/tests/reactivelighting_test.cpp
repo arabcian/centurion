@@ -4,17 +4,22 @@
 #include "../src/keygroups.h"
 #include "../src/lampcanvas.h"
 #include "../src/lightingaccess.h"
+#include "../src/lightingpreview.h"
 #include "../src/lightingtab.h"
 #include "../src/privileged.h"
+#include "../src/theme.h"
 #include "../src/zone4tab.h"
 
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QMouseEvent>
+#include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
@@ -25,6 +30,7 @@
 #include <QThread>
 #include <QToolButton>
 #include <QWidget>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -156,10 +162,174 @@ static void keyGroupTests() {
           "a group applies only the keys this keyboard has, in its order");
 }
 
+// The draft animation: every wave runs the way its direction says, and list colours blend.
+static void previewTests() {
+    using lightingpreview::frame;
+    // Follows hue 0.5 over a tenth of a second, across (x) or down (y) the keyboard.
+    const auto moved = [](int type, int direction, bool across) {
+        const auto place = [&](double time) {
+            double best = 9, at = 0;
+            for (int i = 150; i <= 850; ++i) {
+                const double p = i / 1000.0;
+                const double off = std::abs(frame(type, 1, direction, 0, time, across ? p : 0.5, across ? 0.5 : p, 0).hue - 0.5);
+                if (off < best) best = off, at = p;
+            }
+            return at;
+        };
+        return place(4.1) - place(4.0);
+    };
+    for (int type : {int(lighting::RainbowWave), int(lighting::ColorWave)}) {
+        check(moved(type, 4, true) > 0.02 && moved(type, 3, true) < -0.02, "a horizontal wave runs the chosen way");
+        check(moved(type, 2, false) > 0.02 && moved(type, 1, false) < -0.02, "a vertical wave runs the chosen way");
+        check(frame(type, 1, 1, 0, 1, 0.1, 0.3, 0).hue == frame(type, 1, 1, 0, 1, 0.9, 0.3, 0).hue, "a vertical wave lights a row alike");
+    }
+    // What the top shows now, the right side (clockwise) or the left side shows a quarter of a turn later.
+    const auto spiral = [](int rotation, double time, double x, double y) { return frame(lighting::ScrewRainbow, 1, 0, rotation, time, x, y, 0).hue; };
+    check(std::abs(spiral(1, 1, 1, 0.5) - spiral(1, 0, 0.5, 0)) < 1e-9 && std::abs(spiral(2, 1, 0, 0.5) - spiral(2, 0, 0.5, 0)) < 1e-9,
+          "the spiral turns the chosen way");
+    // Two colours: half way through the first half of the cycle the key is half way to the second colour.
+    const auto smooth = frame(lighting::Smooth, 1, 0, 0, 1, 0.5, 0.5, 2);
+    check(smooth.color == 0 && smooth.next == 1 && std::abs(smooth.blend - 0.5) < 1e-9, "list colours blend into each other");
+}
+
+// The profile editor on a small keyboard: colour dialog, painting and the logo switch.
+static void editorTests() {
+    const auto put = [](const QByteArray &effects) {
+        QFile f(testDirectory + "/effects");
+        check(f.open(QIODevice::WriteOnly) && f.write(effects) == effects.size(), "write the stored profile");
+    };
+    LightingAccess access;
+    access.grant();
+    check(waitFor([&] { return access.granted(); }), "unlock the editor");
+    const auto open = [&](LightingTab &tab) { check(waitFor([&] { return tab.ready() && !tab.busy(); }), "the profile is loaded"); };
+    const auto button = [](LightingTab &tab, const char *name) {
+        for (auto *b : tab.findChildren<QAbstractButton *>())
+            if (b->text() == QLatin1String(name)) return b;
+        check(false, name);
+        return static_cast<QAbstractButton *>(nullptr);
+    };
+    {
+        // The profile is read again while the colour dialog is open and has fewer colours now.
+        put(R"([{"type":6,"speed":2,"direction":0,"clockwise":0,"color_mode":2,"colors":["ff0000","00ff00","0000ff"],"keys":[66,67,68,69,70]}])");
+        LightingTab tab(access);
+        open(tab);
+        tab.findChild<QListWidget *>()->setCurrentRow(0);
+        QList<QToolButton *> chips;
+        for (auto *b : tab.findChildren<QToolButton *>())
+            if (b->toolTip().contains("click to change")) chips << b;
+        check(chips.size() == 3, "one chip per colour");
+        QTimer::singleShot(50, &tab, [&] {
+            put(R"([{"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["090909"],"keys":[66]}])");
+            tab.refreshIfClean();
+            check(waitFor([&] { return !tab.busy(); }), "the profile is read again");
+            auto *dialog = qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+            check(dialog, "the colour dialog is open");
+            dialog->setCurrentColor(Qt::white);
+            dialog->accept();
+        });
+        Q_EMIT chips.last()->clicked();
+        check(!tab.hasUnappliedChanges(), "a colour picked for an effect that is gone changes nothing");
+    }
+    {
+        // Painting in the colour of an effect that covers all lights keeps them all.
+        put(R"([{"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["e0a458"],"keys":[101]}])");
+        LightingTab tab(access);
+        open(tab);
+        auto *keyboard = tab.findChild<KeyboardView *>();
+        auto *list = tab.findChild<QListWidget *>();
+        list->setCurrentRow(0);
+        keyboard->setSelection({66});
+        Q_EMIT button(tab, "Paint selection")->clicked();
+        Q_EMIT button(tab, "Select them")->clicked();
+        check(list->count() == 1 && keyboard->selection() == QSet<int>({66, 67, 68, 69, 70}), "painting leaves the other lights in the effect");
+        Q_EMIT button(tab, "Revert")->clicked();
+        list->setCurrentRow(0);
+        keyboard->setSelection({66});
+        Q_EMIT button(tab, "Use selection")->clicked();
+        Q_EMIT button(tab, "Select them")->clicked();
+        check(keyboard->selection() == QSet<int>({66}), "Use selection narrows the effect to the selection");
+    }
+    {
+        // On, then off at once: the slower first request must not win.
+        LightingTab tab(access);
+        open(tab);
+        auto *logo = qobject_cast<QCheckBox *>(button(tab, "Lid logo"));
+        logo->setChecked(true);
+        logo->setChecked(false);
+        check(waitFor([&] { return !tab.operationActive(); }), "the logo requests finish");
+        QFile writes(testDirectory + "/logo-writes");
+        check(writes.open(QIODevice::ReadOnly) && writes.readAll() == "10" && !logo->isChecked() && !tab.logo(), "the last logo choice wins");
+    }
+    check(QFile::remove(testDirectory + "/effects"), "reset the stored profile");
+}
+
+// The live keyboard drawing: the strips are drawn at their places but cannot be picked, and legends follow the layout.
+static void lampCanvasTests() {
+    lighting::LampLayout board;
+    board.aspect = 2.6;
+    for (int i = 0; i < 102; ++i) board.lamps << QPointF(0.03 + 0.94 * (i % 17) / 16, 0.2 + 0.12 * (i / 17)), board.keys << 0x04 + i;
+    for (int i = 0; i < 108; ++i) board.lamps << QPointF(i / 107.0, 0), board.keys << 0;
+    for (int i = 0; i < 109; ++i) board.lamps << QPointF(i / 108.0, 1), board.keys << 0;
+    const auto caps = lampcanvas::keys(board);
+    const auto bars = lampcanvas::strips(board, caps);
+    check(caps.size() == 102 && bars.size() == 217, "102 keys and the 217 lamps of the strips are drawn");
+    for (const auto &bar : bars)
+        for (const auto &cap : caps) check(!bar.rect.intersects(cap.rect), "the strips stay clear of the keys");
+
+    LampCanvas canvas;
+    canvas.resize(900, 420);
+    canvas.setLampLayout(board);
+    canvas.setInteractive(true);
+    QVector<QRgb> colors(319, qRgb(0, 0, 0));
+    for (int lamp = 102; lamp < 319; ++lamp) colors[lamp] = lamp < 210 ? qRgb(255, 0, 0) : qRgb(0, 255, 0);
+    canvas.setColors(colors);
+    const QImage image = canvas.grab().toImage();
+    int rear = 0, front = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        rear += image.pixel(image.width() / 2, y) == qRgb(255, 0, 0);
+        front += image.pixel(image.width() / 2, y) == qRgb(0, 255, 0);
+    }
+    check(rear >= 3 && front >= 3 && rear < 30 && front < 30, "each strip shows its own colour as a thin bar");
+    int picked = 0;
+    QObject::connect(&canvas, &LampCanvas::keyPressed, &canvas, [&](int) { ++picked; });
+    const auto click = [&](QPointF at) {
+        QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&canvas, &press);
+    };
+    for (int y = 0; y < image.height(); ++y)
+        if (image.pixel(image.width() / 2, y) == qRgb(255, 0, 0)) click(QPointF(image.width() / 2, y));
+    check(picked == 0, "a strip is not a key to pick");
+    click(QPointF(image.width() / 2, image.height() / 2));
+    check(picked == 1, "a key is still picked");
+
+    // One mouse event from the first to the last key of a row: the keys between are taken too.
+    QSet<int> dragged;
+    QObject::connect(&canvas, &LampCanvas::keyDragged, &canvas, [&](int id) { dragged.insert(id); });
+    const QPointF from(50, image.height() / 2), to(image.width() - 50, image.height() / 2);
+    click(from);
+    QMouseEvent move(QEvent::MouseMove, to, to, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&canvas, &move);
+    check(dragged.size() >= 15, "a fast drag skips no key");
+
+    board.keys.fill(0);
+    const auto lamps = lampcanvas::keys(board);
+    check(lamps.size() == 319 && lampcanvas::strips(board, lamps).isEmpty(), "a keyboard that reports no key usages is drawn lamp by lamp");
+
+#ifdef CENTURION_HAVE_XKB
+    const auto turkish = lampcanvas::localLegends();
+    check(turkish.value(0x2f) == QStringLiteral("Ğ") && turkish.value(0x30) == QStringLiteral("Ü") && turkish.value(0x33) == QStringLiteral("Ş")
+              && turkish.value(0x34) == QStringLiteral("İ") && turkish.value(0x36) == QStringLiteral("Ö") && turkish.value(0x37) == QStringLiteral("Ç"),
+          "the live keyboard shows the letters of the active layout");
+#endif
+}
+
 int main(int argc, char **argv) {
+    qputenv("CENTURION_XKB_LAYOUT", "tr");
     QApplication app(argc, argv);
     fitTests();
     keyGroupTests();
+    previewTests();
+    lampCanvasTests();
     QTemporaryDir temp;
     check(temp.isValid(), "create fixture directory");
     testDirectory = temp.path();
@@ -207,7 +377,11 @@ if failures:
     counter.write_text("1" * (runs + 1))
     if runs < failures:
         sys.exit(1)  # no sound server yet
+crash = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"]) / "parec-crash"
 while True:
+    if crash.exists():
+        crash.unlink()
+        sys.exit(1)  # the sound server restarted
     sys.stdout.buffer.write(bytes(2048))
     sys.stdout.buffer.flush()
     time.sleep(0.02)
@@ -258,11 +432,20 @@ if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
     if request["op"] == "state":
         state.update(active_profile=state["profile"], keymap_product=1, effects=[],
                      keymap={"rows": 1, "cols": 1, "grid": [66]})
+        # Editor tests: a stored profile on a small keyboard.
+        if (directory / "effects").exists():
+            state.update(effects=json.loads((directory / "effects").read_text()),
+                         keymap={"rows": 1, "cols": 5, "grid": [66, 67, 68, 69, 70]})
     else:
         (directory / "write").write_text(payload)
         if "brightness" in request:
             time.sleep(float(os.environ.get("CENTURION_TEST_SET_DELAY", "0")))
             state["brightness"] = request["brightness"]
+        if "logo" in request:
+            time.sleep(0.4 if request["logo"] else 0)  # switching on answers last
+            state["logo"] = request["logo"]
+            with (directory / "logo-writes").open("a") as writes:
+                writes.write("1" if request["logo"] else "0")
         if "profile" in request:
             state["profile"] = request["profile"]
             profile.write_text(str(request["profile"]))
@@ -325,6 +508,9 @@ print('{"ok":true,"frames":1}', flush=True)
                   && !lighting::isSpectrumCandidate(0x048D, -1) && !lighting::isZone4(0x048D, 0xC2A1, 33),
               "candidate rules match centurion-spectrum");
     }
+    editorTests();
+    check(!QFile::exists(testDirectory + "/write") || QFile::remove(testDirectory + "/write"), "reset the write marker");
+    check(QFile::remove(testDirectory + "/grant"), "reset the grant marker");
     const auto framePath = testDirectory + "/frame";
     const auto eofPath = testDirectory + "/eof";
     const auto streamStart = testDirectory + "/stream-start";
@@ -716,4 +902,58 @@ print('{"ok":true,"frames":1}', flush=True)
         check(waitFor([&] { return QFile::exists(eofPath) && choice->enabled(); }), "the retried stream stops on Off");
     }
     qunsetenv("CENTURION_TEST_PAREC_FAILURES");
+
+    // Lost sources, a wake from sleep, and Off while a switch or the capture check is under way.
+    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before the recovery cases");
+    {
+        ReactiveLighting controller(access);
+        QWidget page;
+        const Effects effects{controller.liveEffectsPage(&page)};
+        auto *resource = controller.resourcePage(&page);
+        auto *off = effects.page->findChild<QPushButton *>(QStringLiteral("liveOff"));
+        const auto status = [&] { return effects.page->findChild<QLabel *>(QStringLiteral("liveStatus"))->text(); };
+        const auto quiet = [&] { return status().contains(QLatin1String(theme::MUTED)) && !status().contains(QStringLiteral("·")); };
+        QString notice;
+        QObject::connect(&controller, &ReactiveLighting::failed, &page, [&](const QString &message) { notice = message; });
+        effects.choose("Audio reactive");
+        check(waitFor([&] { return QFile::exists(framePath); }), "the effect runs");
+
+        QFile crash(testDirectory + "/parec-crash");
+        check(crash.open(QIODevice::WriteOnly), "end the audio monitor");
+        crash.close();
+        check(waitFor([&] { return QFile::exists(eofPath) && effects.current() == "Off"; }), "the effect stops without its sound source");
+        check(status().contains("Trying again") && off->isEnabled(), "the lost source is tried again, and can be turned off");
+        check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before the retry");
+        check(waitFor([&] { return QFile::exists(framePath); }) && effects.current() == "Audio reactive" && notice.isEmpty(),
+              "the effect comes back after the sound server restarted");
+
+        check(QFile::remove(framePath), "reset the frame marker before the wake");
+        QMetaObject::invokeMethod(&controller, "prepareForSleep", Q_ARG(bool, true));
+        check(effects.current() == "Audio reactive", "going to sleep changes nothing");
+        QMetaObject::invokeMethod(&controller, "prepareForSleep", Q_ARG(bool, false));
+        check(waitFor([&] { return QFile::exists(eofPath); }), "the stream from before the sleep ends");
+        check(waitFor([&] { return QFile::exists(framePath) && effects.current() == "Audio reactive"; }, 10000) && notice.isEmpty(),
+              "the effect starts anew after a wake");
+
+        // Off while the old helper is still ending a switch.
+        for (auto *b : resource->findChildren<QPushButton *>())
+            if (b->property("rrRun").toString() == "start") Q_EMIT b->clicked();
+        check(status().contains("Switching to"), "the switch waits for the old stream");
+        effects.choose("Off");
+        check(!status().contains("Switching to"), "Off drops the switch's message");
+        check(waitFor([&] { return quiet(); }), "an effect turned off during a switch leaves a quiet status");
+
+        // Off while the capture support is checked.
+        qputenv("XDG_SESSION_TYPE", "wayland");
+        script("gst-launch-1.0", "#!/bin/sh\nexit 0\n");
+        script("gst-inspect-1.0", "#!/bin/sh\nsleep 0.5\nexit 0\n");
+        effects.choose("Screen color sync");
+        check(status().contains("Checking screen capture") && status().contains(QLatin1String(theme::WARN)) && off->isEnabled()
+                  && effects.current() == "Screen color sync", "the capture check is shown as a start that can be turned off");
+        effects.choose("Off");
+        check(quiet() && effects.current() == "Off", "Off ends the capture check quietly");
+        waitFor([] { return false; }, 800);
+        check(quiet() && effects.current() == "Off" && !off->isEnabled(), "the late answer starts nothing");
+        qputenv("XDG_SESSION_TYPE", "x11");
+    }
 }

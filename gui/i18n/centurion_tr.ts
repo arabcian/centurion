@@ -5709,8 +5709,8 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
         <translation>Canlı efektler</translation>
     </message>
     <message>
-        <source>Sound and screen effects, sensor columns</source>
-        <translation>Ses ve ekran efektleri, sensör sütunları</translation>
+        <source>Sound and screen effects</source>
+        <translation>Ses ve ekran efektleri</translation>
     </message>
     <message>
         <source>Resource Reactive</source>
@@ -8025,6 +8025,47 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>scene(s)</source><translation>sahne</translation></message>
+        <message><source>Optimizations preset(s)</source><translation>Optimizasyonlar ön ayarı</translation></message>
+        <message><source>Ryzen CO profile(s)</source><translation>Ryzen CO profili</translation></message>
+        <message><source>Intel undervolt profile(s)</source><translation>Intel düşük voltaj profili</translation></message>
+        <message><source>NVIDIA curve profile(s)</source><translation>NVIDIA eğri profili</translation></message>
+        <message><source>nothing to export yet</source><translation>henüz dışa aktarılacak bir şey yok</translation></message>
+        <message><source>Exported %1.</source><translation>Dışa aktarıldı: %1.</translation></message>
+        <message><source>settings</source><translation>ayarlar</translation></message>
+        <message><source>Import failed: unlock Centurion first.</source><translation>İçe aktarılamadı: önce Centurion kilidini açın.</translation></message>
+        <message><source>Import failed: cannot read %1</source><translation>İçe aktarılamadı: %1 okunamıyor</translation></message>
+        <message><source>Import failed: not a Centurion bundle (or a newer version).</source><translation>İçe aktarılamadı: Centurion paketi değil (veya daha yeni bir sürüm).</translation></message>
+        <message><source>automatic switching</source><translation>otomatik geçiş</translation></message>
+        <message><source>game launch settings</source><translation>oyun başlatma ayarları</translation></message>
+        <message><source>Import: the bundle is empty.</source><translation>İçe aktarma: paket boş.</translation></message>
+        <message><source>Bundle from %1 (%2):
+
+• %3</source><translation>%1 paketi (%2):
+
+• %3</translation></message>
+        <message><source>unknown machine</source><translation>bilinmeyen makine</translation></message>
+        <message><source>%1 item(s) with invalid names were left out.</source><translation>Adı geçersiz %1 öğe dışarıda bırakıldı.</translation></message>
+        <message><source>⚠ Made on %1 / BIOS %2 — this machine is %3 / BIOS %4. Curve Optimizer offsets, undervolts and GPU curves are specific to one chip: check them before applying.</source><translation>⚠ %1 / BIOS %2 üzerinde yapılmış; bu makine %3 / BIOS %4. Curve Optimizer ofsetleri, düşük voltaj ayarları ve GPU eğrileri tek bir yongaya özgüdür: uygulamadan önce kontrol edin.</translation></message>
+        <message><source>%1 item(s) already exist here.</source><translation>%1 öğe burada zaten var.</translation></message>
+        <message><source>Overwrite existing</source><translation>Var olanların üzerine yaz</translation></message>
+        <message><source>Keep existing</source><translation>Var olanları koru</translation></message>
+        <message><source>Import</source><translation>İçe aktar</translation></message>
+        <message><source>%1 scene(s) in this bundle run a command when the scene is applied — automatically at login, on AC/battery changes or at game start:</source><translation>Bu paketteki %1 sahne uygulandığında bir komut çalıştırır; bu, oturum açılışında, priz/pil değişiminde veya oyun başlangıcında kendiliğinden olabilir:</translation></message>
+        <message><source>Only keep them if you know exactly what they do.</source><translation>Yalnızca tam olarak ne yaptıklarını biliyorsanız tutun.</translation></message>
+        <message><source>Import without commands</source><translation>Komutlar olmadan içe aktar</translation></message>
+        <message><source>Import with commands</source><translation>Komutlarla içe aktar</translation></message>
+        <message><source>captures the screen</source><translation>ekranı yakalar</translation></message>
+        <message><source>listens to system audio</source><translation>sistem sesini dinler</translation></message>
+        <message><source>%1 scene(s) in this bundle start a live lighting effect that captures the screen or listens to system audio when the scene is applied:</source><translation>Bu paketteki %1 sahne uygulandığında ekranı yakalayan veya sistem sesini dinleyen bir canlı aydınlatma efekti başlatır:</translation></message>
+        <message><source>Without them, these scenes leave live lighting as it is.</source><translation>Bunlar olmadan bu sahneler canlı ışığı olduğu gibi bırakır.</translation></message>
+        <message><source>Import without capture effects</source><translation>Yakalama efektleri olmadan içe aktar</translation></message>
+        <message><source>Import with capture effects</source><translation>Yakalama efektleriyle içe aktar</translation></message>
+        <message><source>Import failed: the window was locked.</source><translation>İçe aktarılamadı: pencere kilitlendi.</translation></message>
+        <message><source>Imported %1 item(s)</source><translation>%1 öğe içe aktarıldı</translation></message>
+        <message><source>, kept %1 existing</source><translation>, var olan %1 öğe korundu</translation></message>
+        <message><source>, %1 could not be written</source><translation>, %1 öğe yazılamadı</translation></message>
+        <message><source>import stopped because the window was locked</source><translation>pencere kilitlendiği için içe aktarma durdu</translation></message>
         <message><source>Applying '%1'…</source><translation>'%1' uygulanıyor…</translation></message>
         <message><source>Save scenes, Optimizations presets, game-launch settings and every CPU / GPU curve profile to one file</source><translation>Sahneleri, Optimizasyon ön ayarlarını, oyun başlatma ayarlarını ve tüm CPU / GPU eğri profillerini tek dosyaya kaydeder</translation></message>
         <message><source>Load a file made with Export… (backup, reinstall, another machine of the same model)</source><translation>Dışa aktar… ile oluşturulmuş bir dosyayı yükler (yedek, yeniden kurulum veya aynı modelden başka bir makine)</translation></message>
@@ -9343,6 +9384,9 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>Scene applied; GPU curve pending.</source><translation>Sahne uygulandı; GPU eğrisi bekliyor.</translation></message>
+        <message><source>Scene apply finished.</source><translation>Sahne uygulaması bitti.</translation></message>
+        <message><source>Scene incomplete.</source><translation>Sahne eksik kaldı.</translation></message>
         <message><source>Operation: %1</source><translation>İşlem: %1</translation></message>
         <message><source>Profile &apos;%1&apos; (%2)</source><translation>Profil &apos;%1&apos; (%2)</translation></message>
         <message><source>The live offsets did not match the requested curve.</source><translation>Canlı ofsetler istenen eğriyle eşleşmedi.</translation></message>
@@ -13911,6 +13955,11 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>AMD GPU trial</source><translation>AMD GPU denemesi</translation></message>
+        <message><source>live lighting effect</source><translation>canlı aydınlatma efekti</translation></message>
+        <message><source>command before apply</source><translation>uygulamadan önceki komut</translation></message>
+        <message><source>command after success</source><translation>başarıdan sonraki komut</translation></message>
+        <message><source>Not applied at game start, only from the Centurion window: %1. The scene is then shown as partly applied.</source><translation>Oyun başlarken uygulanmaz, yalnızca Centurion penceresinden uygulanır: %1. Sahne bu durumda kısmen uygulanmış görünür.</translation></message>
         <message><source>constraint: %1</source><translation>kısıt: %1</translation></message>
         <message><source>live %1: %2</source><translation>canlı %1: %2</translation></message>
         <message><source>Notes / Evidence (%1)</source><translation>Notlar / Kanıt (%1)</translation></message>
@@ -20788,6 +20837,22 @@ Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya ok tuşlarıyla kaydı
         <message>
             <source>Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove</source>
             <translation>Bir tuşu seçmek için tıklayın, birden çok tuş için sürükleyin. Seçime eklemek veya seçimden çıkarmak için Ctrl ya da Shift tuşuna basarak tıklayın.</translation>
+        </message>
+        <message>
+            <source>
+Layout: controller matrix (unknown board)</source>
+            <translation>
+Düzen: denetleyici matrisi (tanınmayan klavye)</translation>
+        </message>
+        <message>
+            <source>
+Layout: %1 · legends: %2</source>
+            <translation>
+Düzen: %1 · harfler: %2</translation>
+        </message>
+        <message>
+            <source>No key map yet</source>
+            <translation>Henüz tuş haritası yok</translation>
         </message>
   </context>
     <context>
@@ -33179,6 +33244,9 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
     </context>
     <context>
         <name>FwattrTab</name>
+        <message><source>This parameter has no recoverable original value. Apply a single sysfs parameter separately; automatic or WMI batch writes are refused.</source><translation>Bu parametrenin geri yüklenebilir özgün değeri yok. Tek bir sysfs parametresini ayrı uygulayın; otomatik veya toplu WMI yazmaları reddedilir.</translation></message>
+        <message><source>Warning: %1 has no recoverable original value. If this write fails, rollback is not guaranteed.</source><translation>Uyarı: %1 için geri yüklenebilir özgün değer yok. Bu yazma başarısız olursa geri alma garanti edilmez.</translation></message>
+        <message><source>%1 has no recoverable original value. Use its individual Apply button and review the rollback warning. No batch was sent.</source><translation>%1 için geri yüklenebilir özgün değer yok. Kendi Uygula düğmesini kullanın ve geri alma uyarısını okuyun. Toplu yazma gönderilmedi.</translation></message>
         <message>
             <source>CPU overclocking switch</source>
             <translation>CPU hız aşırtma anahtarı</translation>
@@ -33520,6 +33588,38 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message><source>Enable administrator rights</source><translation>Yönetici haklarını etkinleştir</translation></message>
         <message><source>Keyboard lighting authorization was cancelled or denied.</source><translation>Klavye aydınlatması yetkilendirmesi iptal edildi veya reddedildi.</translation></message>
         <message><source>Could not unlock keyboard lighting. %1</source><translation>Klavye aydınlatması kilidi açılamadı. %1</translation></message>
+        <message>
+            <source>lighting helper disabled during simulation or training</source>
+            <translation>aydınlatma yardımcısı simülasyon veya eğitim sırasında kapalı</translation>
+        </message>
+        <message>
+            <source>helper not found: %1</source>
+            <translation>yardımcı program bulunamadı: %1</translation>
+        </message>
+        <message>
+            <source>pkexec was not found</source>
+            <translation>pkexec bulunamadı</translation>
+        </message>
+        <message>
+            <source>lighting-helper exceeded the reply size limit</source>
+            <translation>lighting-helper yanıt boyutu sınırını aştı</translation>
+        </message>
+        <message>
+            <source>lighting-helper timed out; result unknown</source>
+            <translation>lighting-helper zaman aşımına uğradı; sonuç bilinmiyor</translation>
+        </message>
+        <message>
+            <source>could not start lighting-helper: %1</source>
+            <translation>lighting-helper başlatılamadı: %1</translation>
+        </message>
+        <message>
+            <source>lighting-helper crashed; result unknown</source>
+            <translation>lighting-helper çöktü; sonuç bilinmiyor</translation>
+        </message>
+        <message>
+            <source>lighting-helper invalid reply or unsuccessful exit (%1)</source>
+            <translation>lighting-helper geçersiz yanıt verdi veya hatayla kapandı (%1)</translation>
+        </message>
     </context>
     <context>
         <name>LightingTab</name>
@@ -33869,6 +33969,322 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Merged colours: %1 bytes saved, %2 key(s) changed colour.</source>
             <translation>Renkler birleştirildi: %1 bayt kazanıldı, %2 tuşun rengi değişti.</translation>
         </message>
+        <message>
+            <source>Profile %1</source>
+            <translation>Profil %1</translation>
+        </message>
+        <message>
+            <source>The controller keeps six lighting profiles (shared with Windows / Legion Space). Choosing one activates it and loads it into the editor.</source>
+            <translation>Denetleyici altı aydınlatma profili saklar (Windows / Legion Space ile ortaktır). Seçilen profil etkinleşir ve düzenleyiciye yüklenir.</translation>
+        </message>
+        <message>
+            <source>Backlight brightness (0 = off). Applies immediately.</source>
+            <translation>Arka ışık parlaklığı (0 = kapalı). Hemen uygulanır.</translation>
+        </message>
+        <message>
+            <source>Turns the LEGION logo on the lid on or off (its colour is set like a key below).</source>
+            <translation>Kapaktaki LEGION logosunu açar veya kapatır (rengi aşağıda bir tuş gibi ayarlanır).</translation>
+        </message>
+        <message>
+            <source>Reload</source>
+            <translation>Yeniden oku</translation>
+        </message>
+        <message>
+            <source>Profile</source>
+            <translation>Profil</translation>
+        </message>
+        <message>
+            <source>Brightness</source>
+            <translation>Parlaklık</translation>
+        </message>
+        <message>
+            <source>Keys</source>
+            <translation>Tuşlar</translation>
+        </message>
+        <message>
+            <source>Edge</source>
+            <translation>Kenar</translation>
+        </message>
+        <message>
+            <source>Rear and front/side accent lights</source>
+            <translation>Arka ve ön/yan vurgu ışıkları</translation>
+        </message>
+        <message>
+            <source>Logo</source>
+            <translation>Logo</translation>
+        </message>
+        <message>
+            <source>All</source>
+            <translation>Tümü</translation>
+        </message>
+        <message>
+            <source>None</source>
+            <translation>Hiçbiri</translation>
+        </message>
+        <message>
+            <source>Paint colour</source>
+            <translation>Boya rengi</translation>
+        </message>
+        <message>
+            <source>Paint selection</source>
+            <translation>Seçimi boya</translation>
+        </message>
+        <message>
+            <source>Selected keys become a static colour (taken out of any other effect)</source>
+            <translation>Seçili tuşlar sabit renk alır (diğer efektlerden çıkarılır)</translation>
+        </message>
+        <message>
+            <source>Turn off selection</source>
+            <translation>Seçimi söndür</translation>
+        </message>
+        <message>
+            <source>Selected keys are removed from every effect and stay dark</source>
+            <translation>Seçili tuşlar bütün efektlerden çıkarılır ve sönük kalır</translation>
+        </message>
+        <message>
+            <source>Add</source>
+            <translation>Ekle</translation>
+        </message>
+        <message>
+            <source>New effect on the selected keys (they leave their current effect)</source>
+            <translation>Seçili tuşlarda yeni efekt (tuşlar şimdiki efektlerinden çıkar)</translation>
+        </message>
+        <message>
+            <source>Remove</source>
+            <translation>Kaldır</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>Tür</translation>
+        </message>
+        <message>
+            <source>Slow</source>
+            <translation>Yavaş</translation>
+        </message>
+        <message>
+            <source>Medium</source>
+            <translation>Orta</translation>
+        </message>
+        <message>
+            <source>Fast</source>
+            <translation>Hızlı</translation>
+        </message>
+        <message>
+            <source>Speed</source>
+            <translation>Hız</translation>
+        </message>
+        <message>
+            <source>Left → right</source>
+            <translation>Sol → sağ</translation>
+        </message>
+        <message>
+            <source>Right → left</source>
+            <translation>Sağ → sol</translation>
+        </message>
+        <message>
+            <source>Bottom → top</source>
+            <translation>Alt → üst</translation>
+        </message>
+        <message>
+            <source>Top → bottom</source>
+            <translation>Üst → alt</translation>
+        </message>
+        <message>
+            <source>Direction</source>
+            <translation>Yön</translation>
+        </message>
+        <message>
+            <source>Clockwise</source>
+            <translation>Saat yönünde</translation>
+        </message>
+        <message>
+            <source>Counter-clockwise</source>
+            <translation>Saat yönünün tersine</translation>
+        </message>
+        <message>
+            <source>Rotation</source>
+            <translation>Dönüş</translation>
+        </message>
+        <message>
+            <source>Use selection</source>
+            <translation>Seçimi kullan</translation>
+        </message>
+        <message>
+            <source>This effect takes the selected keys (they leave any other effect)</source>
+            <translation>Bu efekt seçili tuşları alır (tuşlar diğer efektlerden çıkar)</translation>
+        </message>
+        <message>
+            <source>Select them</source>
+            <translation>Tuşlarını seç</translation>
+        </message>
+        <message>
+            <source>Select the lights this effect uses</source>
+            <translation>Bu efektin kullandığı ışıkları seç</translation>
+        </message>
+        <message>
+            <source>The whole profile has to fit one 960-byte report to the controller. Each colour group costs ~19 bytes, each key 2 — roughly 36 distinct colours when every light is used.</source>
+            <translation>Profilin tamamı denetleyiciye giden 960 baytlık tek rapora sığmalıdır. Her renk grubu yaklaşık 19 bayt, her tuş 2 bayt tutar; bütün ışıklar kullanılıyorsa yaklaşık 36 farklı renk sığar.</translation>
+        </message>
+        <message>
+            <source>Writes the effect list into the keyboard controller. It is stored there (survives reboots and Windows), so apply when done rather than after every click.</source>
+            <translation>Efekt listesini klavye denetleyicisine yazar. Liste orada saklanır (yeniden başlatmada ve Windows’ta korunur); bu yüzden her tıklamada değil, işiniz bitince uygulayın.</translation>
+        </message>
+        <message>
+            <source>%1 selected</source>
+            <translation>%1 seçili</translation>
+        </message>
+        <message>
+            <source>Select some keys first.</source>
+            <translation>Önce tuş seçin.</translation>
+        </message>
+        <message>
+            <source>Lighting</source>
+            <translation>Aydınlatma</translation>
+        </message>
+        <message>
+            <source>Discard the changes not applied to the keyboard yet?</source>
+            <translation>Klavyeye henüz uygulanmamış değişiklikler silinsin mi?</translation>
+        </message>
+        <message>
+            <source>%1 failed: %2</source>
+            <translation>%1 — başarısız: %2</translation>
+        </message>
+        <message>
+            <source>Switching profile failed: %1</source>
+            <translation>Profil değiştirilemedi: %1</translation>
+        </message>
+        <message>
+            <source>Profile %1 active.</source>
+            <translation>Profil %1 etkin.</translation>
+        </message>
+        <message>
+            <source>Brightness %1</source>
+            <translation>Parlaklık %1</translation>
+        </message>
+        <message>
+            <source>Lights off</source>
+            <translation>Işıklar kapalı</translation>
+        </message>
+        <message>
+            <source>Logo on</source>
+            <translation>Logo açık</translation>
+        </message>
+        <message>
+            <source>Logo off</source>
+            <translation>Logo kapalı</translation>
+        </message>
+        <message>
+            <source>Writing the profile failed: %1</source>
+            <translation>Profil yazılamadı: %1</translation>
+        </message>
+        <message>
+            <source>Reset failed: %1</source>
+            <translation>Sıfırlanamadı: %1</translation>
+        </message>
+        <message>
+            <source>Profile %1 reset to factory defaults.</source>
+            <translation>Profil %1 fabrika ayarlarına döndürüldü.</translation>
+        </message>
+        <message>
+            <source>Too many effects in one profile.</source>
+            <translation>Bir profilde çok fazla efekt var.</translation>
+        </message>
+        <message>
+            <source>Effect colour</source>
+            <translation>Efekt rengi</translation>
+        </message>
+        <message>
+            <source>The effect changed while the colour was being chosen; the colour was not used.</source>
+            <translation>Renk seçilirken efekt değişti; renk kullanılmadı.</translation>
+        </message>
+        <message>
+            <source>all lights</source>
+            <translation>tüm ışıklar</translation>
+        </message>
+        <message>
+            <source>%1 lights</source>
+            <translation>%1 ışık</translation>
+        </message>
+        <message>
+            <source>  — click to change, right-click to remove</source>
+            <translation>  — değiştirmek için tıklayın, kaldırmak için sağ tıklayın</translation>
+        </message>
+        <message>
+            <source>  — click to change</source>
+            <translation>  — değiştirmek için tıklayın</translation>
+        </message>
+        <message>
+            <source>Add a colour</source>
+            <translation>Renk ekle</translation>
+        </message>
+        <message>
+            <source>All lights</source>
+            <translation>Tüm ışıklar</translation>
+        </message>
+        <message>
+            <source>%1 / %2 bytes · %3 effect(s)%4</source>
+            <translation>%1 / %2 bayt · %3 efekt%4</translation>
+        </message>
+        <message>
+            <source> · not applied</source>
+            <translation> · uygulanmadı</translation>
+        </message>
+        <message>
+            <source>&lt;td style='background:%1;padding:12px'&gt;&amp;nbsp;&lt;/td&gt;&lt;td&gt;Zone %2&lt;br&gt;%1&lt;/td&gt;</source>
+            <translation>&lt;td style='background:%1;padding:12px'&gt;&amp;nbsp;&lt;/td&gt;&lt;td&gt;Bölge %2&lt;br&gt;%1&lt;/td&gt;</translation>
+        </message>
+        <message>
+            <source>Rainbow wave</source>
+            <translation>Gökkuşağı dalgası</translation>
+        </message>
+        <message>
+            <source>Colour change</source>
+            <translation>Renk değişimi</translation>
+        </message>
+        <message>
+            <source>Colour pulse</source>
+            <translation>Renk nabzı</translation>
+        </message>
+        <message>
+            <source>Colour wave</source>
+            <translation>Renk dalgası</translation>
+        </message>
+        <message>
+            <source>Smooth</source>
+            <translation>Yumuşak geçiş</translation>
+        </message>
+        <message>
+            <source>Rain</source>
+            <translation>Yağmur</translation>
+        </message>
+        <message>
+            <source>Ripple</source>
+            <translation>Halka dalga</translation>
+        </message>
+        <message>
+            <source>Audio bounce</source>
+            <translation>Ses zıplaması</translation>
+        </message>
+        <message>
+            <source>Audio ripple</source>
+            <translation>Ses dalgası</translation>
+        </message>
+        <message>
+            <source>Static</source>
+            <translation>Statik</translation>
+        </message>
+        <message>
+            <source>Type lighting</source>
+            <translation>Yazarken ışık</translation>
+        </message>
+        <message>
+            <source>Aurora sync</source>
+            <translation>Aurora eşitleme</translation>
+        </message>
+        <message>
+            <source>Unknown (%1)</source>
+            <translation>Bilinmeyen (%1)</translation>
+        </message>
 </context>
     <context>
         <name>theme</name>
@@ -33989,6 +34405,178 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>SceneEngine</name>
+        <message><source>cannot create %1</source><translation>%1 oluşturulamıyor</translation></message>
+        <message><source>invalid scene name</source><translation>geçersiz sahne adı</translation></message>
+        <message><source>Unlock this scene before saving.</source><translation>Kaydetmeden önce bu sahnenin kilidini açın.</translation></message>
+        <message><source>Missing scene: %1</source><translation>Eksik sahne: %1</translation></message>
+        <message><source>before</source><translation>uygulamadan önce</translation></message>
+        <message><source>after success</source><translation>başarıdan sonra</translation></message>
+        <message><source>on failure</source><translation>hatada</translation></message>
+        <message><source>on exit</source><translation>çıkışta</translation></message>
+        <message><source>on restore</source><translation>geri yüklemede</translation></message>
+        <message><source>Reactive</source><translation>Canlı aydınlatma</translation></message>
+        <message><source>Display mode</source><translation>Ekran modu</translation></message>
+        <message><source>Capture brightness</source><translation>Parlaklığı kaydetme</translation></message>
+        <message><source>Live verification</source><translation>Canlı doğrulama</translation></message>
+        <message><source>Fan readback</source><translation>Fan geri okuması</translation></message>
+        <message><source>Display readback</source><translation>Ekran geri okuması</translation></message>
+        <message><source>Brightness readback</source><translation>Parlaklık geri okuması</translation></message>
+        <message><source>power profile</source><translation>güç profili</translation></message>
+        <message><source>firmware limits</source><translation>firmware sınırları</translation></message>
+        <message><source>lighting</source><translation>aydınlatma</translation></message>
+        <message><source>keyboard light</source><translation>klavye ışığı</translation></message>
+        <message><source>panel Over Drive</source><translation>panel tepki süresi hızlandırma</translation></message>
+        <message><source>display mode</source><translation>ekran modu</translation></message>
+        <message><source>display</source><translation>ekran</translation></message>
+        <message><source>display scale</source><translation>ekran ölçeği</translation></message>
+        <message><source>color profile</source><translation>renk profili</translation></message>
+        <message><source>command</source><translation>komut</translation></message>
+        <message><source>brightness</source><translation>parlaklık</translation></message>
+        <message><source>Scene</source><translation>Sahne</translation></message>
+        <message><source>Scene options</source><translation>Sahne seçenekleri</translation></message>
+        <message><source>Scene options (window)</source><translation>Sahne seçenekleri (pencere)</translation></message>
+        <message><source>Command %1</source><translation>Komut (%1)</translation></message>
+        <message><source>Approve command %1</source><translation>Komut onayı (%1)</translation></message>
+        <message><source>Circular or oversized scene graph at %1</source><translation>%1 sahnesinde döngüsel veya fazla büyük sahne zinciri</translation></message>
+        <message><source>boot presets are paused</source><translation>açılış ön ayarları duraklatıldı</translation></message>
+        <message><source>Advanced Ryzen trial pending verified rollback</source><translation>Gelişmiş Ryzen denemesi doğrulanmış geri almayı bekliyor</translation></message>
+        <message><source>the previous boot did not stay up after the presets were applied</source><translation>önceki açılış, ön ayarlar uygulandıktan sonra ayakta kalmadı</translation></message>
+        <message><source>login scenes are paused</source><translation>oturum açma sahneleri duraklatıldı</translation></message>
+        <message><source>power source is stable again — applying the scene for it</source><translation>güç kaynağı yeniden kararlı; ona ait sahne uygulanıyor</translation></message>
+        <message><source>a calibration holds the machine at its boot state — the login scene is applied when it ends</source><translation>bir kalibrasyon makineyi açılış durumunda tutuyor; oturum açma sahnesi bittiğinde uygulanacak</translation></message>
+        <message><source>automatic scene at login skipped — could not arm the login guard</source><translation>oturum açılışındaki otomatik sahne atlandı; oturum koruması kurulamadı</translation></message>
+        <message><source>automatic scene at login skipped — %1</source><translation>oturum açılışındaki otomatik sahne atlandı: %1</translation></message>
+        <message><source>scenes paused — no automatic scene changes until resumed</source><translation>sahneler duraklatıldı; sürdürülene kadar otomatik sahne değişikliği yapılmaz</translation></message>
+        <message><source>scenes resumed</source><translation>sahneler sürdürüldü</translation></message>
+        <message><source>automatic rule: AC baseline not restored on battery</source><translation>otomatik kural: pilde iken prizdeki temel sahne geri yüklenmedi</translation></message>
+        <message><source>automatic rule: baseline or active scene unavailable; manual recovery may be required</source><translation>otomatik kural: temel veya etkin sahne yok; elle geri yükleme gerekebilir</translation></message>
+        <message><source>automatic rule: baseline edited; manual recovery may be required</source><translation>otomatik kural: temel sahne düzenlendi; elle geri yükleme gerekebilir</translation></message>
+        <message><source>calibration finished — applying the scene for the power source</source><translation>kalibrasyon bitti; güç kaynağına ait sahne uygulanıyor</translation></message>
+        <message><source>power source switched %1 times in 2 minutes — staying on the battery scene until it is stable (check the charger and cable; a charger weaker than the AC scene&apos;s power limits can do this)</source><translation>güç kaynağı 2 dakikada %1 kez değişti; kararlı olana kadar pil sahnesinde kalınıyor (şarj aletini ve kabloyu kontrol edin; priz sahnesinin güç sınırlarından zayıf bir şarj aleti buna yol açabilir)</translation></message>
+        <message><source>Deferred scene recovery could not run</source><translation>Ertelenen sahne geri yüklemesi çalıştırılamadı</translation></message>
+        <message><source>a calibration is measuring — scene switch deferred until it ends</source><translation>bir kalibrasyon ölçüm yapıyor; sahne geçişi bitene kadar ertelendi</translation></message>
+        <message><source>power source changed — scene switch deferred until the game exits</source><translation>güç kaynağı değişti; sahne geçişi oyun kapanana kadar ertelendi</translation></message>
+        <message><source>✗ scene &apos;%1&apos; not found</source><translation>✗ &apos;%1&apos; sahnesi bulunamadı</translation></message>
+        <message><source>failed</source><translation>başarısız</translation></message>
+        <message><source>profile &apos;%1&apos; not found</source><translation>&apos;%1&apos; profili bulunamadı</translation></message>
+        <message><source>profile &apos;%1&apos; has no offsets</source><translation>&apos;%1&apos; profilinde ofset yok</translation></message>
+        <message><source>no CPU curve backend for this CPU</source><translation>bu işlemci için eğri desteği yok</translation></message>
+        <message><source>reset to stock</source><translation>fabrika değerine sıfırla</translation></message>
+        <message><source>profile &apos;%1&apos;</source><translation>&apos;%1&apos; profili</translation></message>
+        <message><source>Fan boost: turbo (EC full speed)</source><translation>Fan hızlandırma: turbo (EC tam hız)</translation></message>
+        <message><source>Fan boost: auto</source><translation>Fan hızlandırma: otomatik</translation></message>
+        <message><source>Power profile: already %1</source><translation>Güç profili: zaten %1</translation></message>
+        <message><source>Power profile: %1 → %2</source><translation>Güç profili: %1 → %2</translation></message>
+        <message><source>✗ Firmware limits: need the Custom power profile</source><translation>✗ Firmware sınırları: Özel güç profili gerekir</translation></message>
+        <message><source>Firmware limits: %1</source><translation>Firmware sınırları: %1</translation></message>
+        <message><source>no sysfs value changes</source><translation>sysfs değerlerinde değişiklik yok</translation></message>
+        <message><source>Firmware limits: %1 GPU value(s) via WMI</source><translation>Firmware sınırları: WMI ile %1 GPU değeri</translation></message>
+        <message><source>✗ Firmware limits: %1 GPU value(s) skipped (NVIDIA dGPU is off)</source><translation>✗ Firmware sınırları: %1 GPU değeri atlandı (NVIDIA GPU kapalı)</translation></message>
+        <message><source>✗ Firmware limits: %1 value(s) not present on this machine</source><translation>✗ Firmware sınırları: %1 değer bu makinede yok</translation></message>
+        <message><source>CPU curve: %1</source><translation>CPU eğrisi: %1</translation></message>
+        <message><source>CPU undervolt: %1</source><translation>CPU düşük voltaj ayarı: %1</translation></message>
+        <message><source>✗ CPU curve: no supported CPU tuning interface</source><translation>✗ CPU eğrisi: desteklenen işlemci ayar arayüzü yok</translation></message>
+        <message><source>GPU curve: %1</source><translation>GPU eğrisi: %1</translation></message>
+        <message><source>Optimizations: restore originals</source><translation>Optimizasyonlar: özgün değerleri geri yükle</translation></message>
+        <message><source>Optimizations: preset &apos;%1&apos;</source><translation>Optimizasyonlar: &apos;%1&apos; ön ayarı</translation></message>
+        <message><source>Fan curve: custom EC table</source><translation>Fan eğrisi: özel EC tablosu</translation></message>
+        <message><source>✗ Fan curve: needs the Custom power profile</source><translation>✗ Fan eğrisi: Özel güç profili gerekir</translation></message>
+        <message><source>Live effect brightness: %1/9 (stream only)</source><translation>Canlı efekt parlaklığı: %1/9 (yalnızca akış)</translation></message>
+        <message><source>Lighting: keyboard profile / brightness</source><translation>Aydınlatma: klavye profili / parlaklık</translation></message>
+        <message><source>✗ Lighting: no Spectrum keyboard here</source><translation>✗ Aydınlatma: burada Spectrum klavye yok</translation></message>
+        <message><source>✗ 4-zone lighting: no 4-zone keyboard here</source><translation>✗ 4 bölgeli aydınlatma: burada 4 bölgeli klavye yok</translation></message>
+        <message><source>Keyboard light: level %1</source><translation>Klavye ışığı: düzey %1</translation></message>
+        <message><source>Panel Over Drive: on</source><translation>Panel tepki süresi hızlandırma: açık</translation></message>
+        <message><source>Panel Over Drive: off</source><translation>Panel tepki süresi hızlandırma: kapalı</translation></message>
+        <message><source>Display: %1</source><translation>Ekran: %1</translation></message>
+        <message><source>✗ Invalid display mode</source><translation>✗ Geçersiz ekran modu</translation></message>
+        <message><source>AMD GPU trial: %1</source><translation>AMD GPU denemesi: %1</translation></message>
+        <message><source>✗ Missing AMD GPU profile: %1</source><translation>✗ AMD GPU profili yok: %1</translation></message>
+        <message><source>Reactive: %1</source><translation>Canlı aydınlatma: %1</translation></message>
+        <message><source>✗ Missing reactive effect: %1</source><translation>✗ Canlı aydınlatma efekti yok: %1</translation></message>
+        <message><source>⚠ Command: %1 (runs as you; cannot be undone or checked)</source><translation>⚠ Komut: %1 (sizin hesabınızla çalışır; geri alınamaz veya denetlenemez)</translation></message>
+        <message><source>Screen brightness: %1 %</source><translation>Ekran parlaklığı: %%1</translation></message>
+        <message><source>Nothing to change (every component is &apos;unchanged&apos;)</source><translation>Değişecek bir şey yok (her bileşen &apos;değiştirme&apos; durumunda)</translation></message>
+        <message><source>nothing to change (every component is &apos;unchanged&apos;)</source><translation>değişecek bir şey yok (her bileşen &apos;değiştirme&apos; durumunda)</translation></message>
+        <message><source>⚠ Other tools that may change the same settings afterwards: %1</source><translation>⚠ Aynı ayarları sonradan değiştirebilecek diğer araçlar: %1</translation></message>
+        <message><source>captured</source><translation>kaydedildi</translation></message>
+        <message><source>no restore point</source><translation>geri yükleme noktası yok</translation></message>
+        <message><source>approved without launching</source><translation>çalıştırılmadan onaylandı</translation></message>
+        <message><source>not approved</source><translation>onaylanmadı</translation></message>
+        <message><source>turbo</source><translation>turbo</translation></message>
+        <message><source>auto</source><translation>otomatik</translation></message>
+        <message><source>effective power profile could not be read</source><translation>geçerli güç profili okunamadı</translation></message>
+        <message><source>asked for %1 but the firmware is on %2 (that mode may not be available in this power state)</source><translation>%1 istendi ama firmware %2 modunda (o mod bu güç durumunda kullanılamıyor olabilir)</translation></message>
+        <message><source>could not verify fan boost after power profile: %1</source><translation>güç profilinden sonra fan hızlandırma doğrulanamadı: %1</translation></message>
+        <message><source>unchanged</source><translation>değişmedi</translation></message>
+        <message><source>re-applied after the profile change</source><translation>profil değişikliğinden sonra yeniden uygulandı</translation></message>
+        <message><source>needs the Custom power profile (set it in this scene)</source><translation>Özel güç profili gerekir (bu sahnede seçin)</translation></message>
+        <message><source> (%1 not present here)</source><translation> (%1 değer burada yok)</translation></message>
+        <message><source>%1 sysfs value(s)</source><translation>%1 sysfs değeri</translation></message>
+        <message><source>sysfs: %1</source><translation>sysfs: %1</translation></message>
+        <message><source> + %1 GPU (WMI)</source><translation> + %1 GPU (WMI)</translation></message>
+        <message><source>; GPU (WMI): %1</source><translation>; GPU (WMI): %1</translation></message>
+        <message><source>; CPU (WMI): %1</source><translation>; CPU (WMI): %1</translation></message>
+        <message><source> + %1 CPU (WMI)</source><translation> + %1 CPU (WMI)</translation></message>
+        <message><source>reset (0)</source><translation>sıfırlandı (0)</translation></message>
+        <message><source>reset (0 mV)</source><translation>sıfırlandı (0 mV)</translation></message>
+        <message><source>reset</source><translation>sıfırlandı</translation></message>
+        <message><source>&apos;%1&apos; in %2 s, in the background</source><translation>&apos;%1&apos;, %2 sn sonra arka planda</translation></message>
+        <message><source>skipped (scene ownership changed before GPU reset)</source><translation>atlandı (GPU sıfırlanmadan önce sahne sahipliği değişti)</translation></message>
+        <message><source>could not save deferred optimizations for this scene</source><translation>bu sahnenin ertelenen optimizasyonları kaydedilemedi</translation></message>
+        <message><source>skipped: a game is running and its game preset owns the optimizations; this scene&apos;s preset is applied when the last game closes</source><translation>atlandı: bir oyun çalışıyor ve optimizasyonlar onun oyun ön ayarında; bu sahnenin ön ayarı son oyun kapandığında uygulanır</translation></message>
+        <message><source>restore originals</source><translation>özgün değerler geri yüklendi</translation></message>
+        <message><source>IRQ steering not applied (not counted as a failure):</source><translation>IRQ yönlendirme uygulanmadı (hata sayılmaz):</translation></message>
+        <message><source>preset &apos;%1&apos; not found</source><translation>&apos;%1&apos; ön ayarı bulunamadı</translation></message>
+        <message><source>skipped (the EC uses its own curve outside the Custom power profile)</source><translation>atlandı (EC, Özel güç profili dışında kendi eğrisini kullanır)</translation></message>
+        <message><source>table written and verified</source><translation>tablo yazıldı ve doğrulandı</translation></message>
+        <message><source>no Spectrum keyboard here; skipped</source><translation>burada Spectrum klavye yok; atlandı</translation></message>
+        <message><source>profile %1 · brightness %2</source><translation>profil %1 · parlaklık %2</translation></message>
+        <message><source>no 4-zone keyboard here; skipped</source><translation>burada 4 bölgeli klavye yok; atlandı</translation></message>
+        <message><source>level %1</source><translation>düzey %1</translation></message>
+        <message><source>on</source><translation>açık</translation></message>
+        <message><source>off</source><translation>kapalı</translation></message>
+        <message><source>centurion-display failed</source><translation>centurion-display başarısız oldu</translation></message>
+        <message><source>skipped · AMD trial requires manual Apply in unlocked window</source><translation>atlandı · AMD denemesi, kilidi açık pencerede elle Uygula gerektirir</translation></message>
+        <message><source>invalid display mode</source><translation>geçersiz ekran modu</translation></message>
+        <message><source>Could not publish this scene as active</source><translation>Bu sahne etkin olarak kaydedilemedi</translation></message>
+        <message><source>automatic rule: profile not verified; manual recovery may be required</source><translation>otomatik kural: profil doğrulanmadı; elle geri yükleme gerekebilir</translation></message>
+        <message><source>applied</source><translation>uygulandı</translation></message>
+        <message><source>skipped (automatic scenes paused)</source><translation>atlandı (otomatik sahneler duraklatıldı)</translation></message>
+        <message><source>skipped (automatic switching disabled)</source><translation>atlandı (otomatik geçiş kapalı)</translation></message>
+        <message><source>dropped, a game started</source><translation>bırakıldı, bir oyun başladı</translation></message>
+        <message><source>power profile is Custom, not &apos;%1&apos;: treated as a manual choice, not overridden</source><translation>güç profili &apos;%1&apos; değil, Özel: elle yapılmış seçim sayıldı, değiştirilmedi</translation></message>
+        <message><source>TLP manages the platform profile and set %1 after the switch: not overridden</source><translation>platform profilini TLP yönetiyor ve geçişten sonra %1 seçti: değiştirilmedi</translation></message>
+        <message><source>the firmware changed the power profile to %1 after the switch — setting &apos;%2&apos; again</source><translation>firmware geçişten sonra güç profilini %1 yaptı; &apos;%2&apos; yeniden ayarlanıyor</translation></message>
+        <message><source>power profile re-apply not confirmed: %1</source><translation>güç profilinin yeniden uygulanması doğrulanamadı: %1</translation></message>
+        <message><source>readback differs or unavailable</source><translation>geri okuma farklı veya yok</translation></message>
+        <message><source>empty command</source><translation>boş komut</translation></message>
+        <message><source>command not approved: %1</source><translation>komut onaylanmadı: %1</translation></message>
+        <message><source>scene ownership changed before launch; command not started</source><translation>çalıştırmadan önce sahne sahipliği değişti; komut başlatılmadı</translation></message>
+        <message><source>user command launch</source><translation>kullanıcı komutu başlatma</translation></message>
+        <message><source>condition not met</source><translation>koşul sağlanmadı</translation></message>
+        <message><source>profile unreadable</source><translation>profil okunamıyor</translation></message>
+        <message><source>profile now %1</source><translation>profil şu anda %1</translation></message>
+        <message><source>%1 differs</source><translation>%1 farklı</translation></message>
+        <message><source>confirmed: %1</source><translation>doğrulandı: %1</translation></message>
+        <message><source>unverified: %1</source><translation>doğrulanmadı: %1</translation></message>
+        <message><source>confirmed</source><translation>doğrulandı</translation></message>
+        <message><source>different or unavailable</source><translation>farklı veya yok</translation></message>
+        <message><source>display unavailable</source><translation>ekran kullanılamıyor</translation></message>
+        <message><source>refresh</source><translation>yenileme hızı</translation></message>
+        <message><source>resolution</source><translation>çözünürlük</translation></message>
+        <message><source>scale</source><translation>ölçek</translation></message>
+        <message><source>HDR</source><translation>HDR</translation></message>
+        <message><source>color source</source><translation>renk kaynağı</translation></message>
+        <message><source>readable fields match</source><translation>okunabilen alanlar eşleşiyor</translation></message>
+        <message><source>different or unavailable: %1</source><translation>farklı veya yok: %1</translation></message>
+        <message><source> · color source unverified</source><translation> · renk kaynağı doğrulanmadı</translation></message>
+        <message><source>unavailable</source><translation>kullanılamıyor</translation></message>
+        <message><source>previous power profile restored</source><translation>önceki güç profili geri yüklendi</translation></message>
+        <message><source>restore unconfirmed</source><translation>geri yükleme doğrulanamadı</translation></message>
+        <message><source>restore request</source><translation>geri yükleme isteği</translation></message>
+        <message><source>Temporary scene needs an idle, different active scene (maximum depth 16)</source><translation>Geçici sahne için boşta ve farklı bir etkin sahne gerekir (en fazla 16 kat)</translation></message>
+        <message><source>No owned temporary scene to restore</source><translation>Geri yüklenecek geçici sahne yok</translation></message>
         <message><source>; WMI phase not sent because sysfs did not verify</source><translation>; sysfs doğrulanmadığı için WMI aşaması gönderilmedi</translation></message>
         <message><source>Another scene operation started meanwhile. Apply the scene again.</source><translation>Bu sırada başka bir sahne işlemi başladı. Sahneyi yeniden uygulayın.</translation></message>
         <message><source>Brightness recovery</source><translation>Parlaklığı geri yükleme</translation></message>
@@ -35193,6 +35781,88 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Apply</source>
             <translation>Uygula</translation>
         </message>
+    <message>
+        <source>Static</source>
+        <translation>Statik</translation>
+    </message>
+    <message>
+        <source>Breath</source>
+        <translation>Nefes</translation>
+    </message>
+    <message>
+        <source>Wave</source>
+        <translation>Dalga</translation>
+    </message>
+    <message>
+        <source>Smooth</source>
+        <translation>Yumuşak geçiş</translation>
+    </message>
+    <message>
+        <source>Static and Breath use the four zone colours below.
+Wave and Smooth cycle through the keyboard's own colours.</source>
+        <translation>Statik ve Nefes aşağıdaki dört bölge rengini kullanır.
+Dalga ve Yumuşak geçiş klavyenin kendi renklerini dolaşır.</translation>
+    </message>
+    <message>
+        <source>Effect</source>
+        <translation>Efekt</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Düşük</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Yüksek</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>Parlaklık</translation>
+    </message>
+    <message>
+        <source>Slowest</source>
+        <translation>En yavaş</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>Yavaş</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Hızlı</translation>
+    </message>
+    <message>
+        <source>Fastest</source>
+        <translation>En hızlı</translation>
+    </message>
+    <message>
+        <source>Speed</source>
+        <translation>Hız</translation>
+    </message>
+    <message>
+        <source>Left to right</source>
+        <translation>Soldan sağa</translation>
+    </message>
+    <message>
+        <source>Right to left</source>
+        <translation>Sağdan sola</translation>
+    </message>
+    <message>
+        <source>Direction</source>
+        <translation>Yön</translation>
+    </message>
+    <message>
+        <source>This keyboard cannot be read back: the values shown are the ones last applied from here. Fn+Space on the keyboard still cycles the firmware's own presets.</source>
+        <translation>Bu klavyenin ayarları geri okunamaz: gösterilen değerler buradan en son uygulananlardır. Klavyedeki Fn+Boşluk, donanım yazılımının kendi ayarları arasında geçiş yapmayı sürdürür.</translation>
+    </message>
+    <message>
+        <source>Applying…</source>
+        <translation>Uygulanıyor…</translation>
+    </message>
+    <message>
+        <source>Sent to controller, but the settings could not be saved; the next start shows the old ones.</source>
+        <translation>Denetleyiciye gönderildi ama ayarlar kaydedilemedi; sonraki açılışta eski ayarlar görünür.</translation>
+    </message>
 </context>
   <context>
     <name>NavigationTargets</name>
@@ -38093,6 +38763,74 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <source>Unknown live effect: %1</source>
             <translation>Bilinmeyen canlı efekt: %1</translation>
         </message>
+    <message>
+        <source>Sixteen bars rise with the music.</source>
+        <translation>On altı çubuk müzikle yükselir.</translation>
+    </message>
+    <message>
+        <source>Bass opens light from the center; treble adds sparks.</source>
+        <translation>Bas, ışığı ortadan açar; tizler kıvılcım ekler.</translation>
+    </message>
+    <message>
+        <source>A rainbow spiral turns with the sound.</source>
+        <translation>Gökkuşağı spirali sesle döner.</translation>
+    </message>
+    <message>
+        <source>Bass, mids and treble travel as three threads.</source>
+        <translation>Bas, orta ve tiz üç iplik gibi ilerler.</translation>
+    </message>
+    <message>
+        <source>The left and right channels open two wings.</source>
+        <translation>Sol ve sağ kanal iki kanat açar.</translation>
+    </message>
+    <message>
+        <source>Kick and snare waves meet in the middle.</source>
+        <translation>Davul ve trampet dalgaları ortada buluşur.</translation>
+    </message>
+    <message>
+        <source>A needle circles the keyboard on each beat.</source>
+        <translation>İğne her vuruşta klavyenin çevresinde ilerler.</translation>
+    </message>
+    <message>
+        <source>Light swings to the beat.</source>
+        <translation>Işık ritimle sallanır.</translation>
+    </message>
+    <message>
+        <source>Each note grows its own column.</source>
+        <translation>Her nota kendi sütununu büyütür.</translation>
+    </message>
+    <message>
+        <source>One measure of beats repeats across the keys.</source>
+        <translation>Bir ölçülük ritim tuşlarda tekrar eder.</translation>
+    </message>
+    <message>
+        <source>The keys take the colors of the picture.</source>
+        <translation>Tuşlar görüntünün renklerini alır.</translation>
+    </message>
+    <message>
+        <source>Movement on the screen glows and cools.</source>
+        <translation>Ekrandaki hareket köz gibi yanar ve soğur.</translation>
+    </message>
+    <message>
+        <source>Screen colors become panes of glass.</source>
+        <translation>Ekran renkleri vitray camlarına dönüşür.</translation>
+    </message>
+    <message>
+        <source>Camera pans send colored bands across the keys.</source>
+        <translation>Kamera dönüşleri tuşlardan renkli bantlar geçirir.</translation>
+    </message>
+    <message>
+        <source>Edges in the picture are drawn in two inks.</source>
+        <translation>Görüntüdeki kenarlar iki renk mürekkeple çizilir.</translation>
+    </message>
+    <message>
+        <source>The sharpest part of the picture stays in focus.</source>
+        <translation>Görüntünün en keskin yeri odakta kalır.</translation>
+    </message>
+    <message>
+        <source>Restarting the live effect after sleep…</source>
+        <translation>Uykudan sonra canlı efekt yeniden başlatılıyor…</translation>
+    </message>
 </context>
 <context>
     <name>ScreenPortal</name>
@@ -38419,29 +39157,23 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
             <translation>Canlı GPU ölçümü</translation>
         </message>
         <message>
-            <source>Reads GPU power, the driver's limit, load and temperature through NVML with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone.</source>
-            <translation>Her örnekte GPU gücünü, sürücü limitini, yükü ve sıcaklığı NVML ile okur; yalnızca GPU zaten uyanıkken. Bu açıkken GPU uykuya geçemez. Kapalı: GPU'ya dokunulmaz.</translation>
-        </message>
-        <message>
-            <source>Mark load start</source>
-            <translation>Yük başladı</translation>
-        </message>
-        <message>
             <source>Adapter history (HC18)</source>
             <translation>Adaptör geçmişi (HC18)</translation>
         </message>
-        <message>
-            <source>Mark load end</source>
-            <translation>Yük bitti</translation>
-        </message>
-        <message>
-            <source>Load start marked</source>
-            <translation>Yük başlangıcı işaretlendi</translation>
-        </message>
-        <message>
-            <source>Load end marked</source>
-            <translation>Yük bitişi işaretlendi</translation>
-        </message>
+        <message><source>Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücü güncellemesinden önce bir referans kaydedin. Buradaki düzenleyicide kaydedilen değişiklik, bir sonraki referansa kadar izlenir. Yeniden açılıştan sonra tekrar okuyun, her deneyde tek bir değişkeni değiştirin ve ilgili uyanma davranışını, profil aracı erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
+        <message><source>Tracked driver option changes: %1. Read the running values to see whether they were loaded.</source><translation>İzlenen sürücü seçeneği değişiklikleri: %1. Yüklenip yüklenmediklerini görmek için etkin değerleri okuyun.</translation></message>
+        <message><source>The change was saved, but it cannot be tracked after a restart.</source><translation>Değişiklik kaydedildi, ancak yeniden açılıştan sonra izlenemeyecek.</translation></message>
+        <message><source>Mark next sleep</source><translation>Sonraki uykuyu işaretle</translation></message>
+        <message><source>Notes the driver, kernel, GPU mode, options and video memory in use now, and matches them with the next time you put the computer to sleep. Starts no sleep and changes no setting.</source><translation>Şu anki sürücüyü, çekirdeği, GPU kipini, seçenekleri ve kullanılan görüntü belleğini kaydeder; bunları bilgisayarı bir sonraki uyutmanızla eşleştirir. Uyku başlatmaz ve ayar değiştirmez.</translation></message>
+        <message><source>Display returned</source><translation>Ekran geri geldi</translation></message>
+        <message><source>Display problem</source><translation>Ekran sorunu</translation></message>
+        <message><source>A sleep is marked. Read the running values after the computer wakes.</source><translation>Bir uyku işaretlendi. Bilgisayar uyandıktan sonra etkin değerleri okuyun.</translation></message>
+        <message><source>Cancel sleep mark</source><translation>Uyku işaretini kaldır</translation></message>
+        <message><source>The sleep trials could not be saved.</source><translation>Uyku denemeleri kaydedilemedi.</translation></message>
+        <message><source>Sleep mark removed.</source><translation>Uyku işareti kaldırıldı.</translation></message>
+        <message><source>What is running now</source><translation>Şu anda çalışan yük</translation></message>
+        <message><source>Choose this when you start or stop a load yourself. The report compares the readings under each load.</source><translation>Yükü kendiniz başlattığınızda veya durdurduğunuzda bunu seçin. Rapor her yükteki ölçümleri karşılaştırır.</translation></message>
+        <message><source>Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone.</source><translation>Her örnekte NVML ile GPU gücünü, sürücünün sınırını, yükü ve sıcaklığı, ayrıca PCIe bağlantısının hızını ve hatalarını okur. Bunu yalnızca GPU zaten uyanıkken yapar. Bu çalışırken GPU uykuya geçemez. Kapalıyken GPU'ya dokunulmaz.</translation></message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -39156,6 +39888,150 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
             <source>%1%</source>
             <translation>%%1</translation>
         </message>
+        <message><source>No override saved</source><translation>Kayıtlı değer yok</translation></message>
+        <message><source>Set by another source</source><translation>Başka bir kaynakta ayarlı</translation></message>
+        <message><source>Override removed before this boot</source><translation>Kayıt bu açılıştan önce kaldırıldı</translation></message>
+        <message><source>Override removed. Waiting for the next module load</source><translation>Kayıt kaldırıldı. Modülün yeniden yüklenmesi bekleniyor</translation></message>
+        <message><source>The tracked override is no longer in Centurion's file</source><translation>İzlenen değer artık Centurion dosyasında yok</translation></message>
+        <message><source>Saved. The running value cannot be read, so loading is not confirmed</source><translation>Kaydedildi. Etkin değer okunamadığı için yüklendiği doğrulanamıyor</translation></message>
+        <message><source>The same value was already running before the change</source><translation>Aynı değer değişiklikten önce de çalışıyordu</translation></message>
+        <message><source>Loaded. The running value matches</source><translation>Yüklendi. Etkin değer eşleşiyor</translation></message>
+        <message><source>Another source overrides the saved value</source><translation>Başka bir kaynak kayıtlı değeri geçersiz kılıyor</translation></message>
+        <message><source>Not loaded after a restart. Check whether the initramfs was rebuilt</source><translation>Yeniden açılıştan sonra yüklenmedi. initramfs'in yeniden oluşturulduğunu kontrol edin</translation></message>
+        <message><source>Saved. Waiting for the next module load</source><translation>Kaydedildi. Modülün yeniden yüklenmesi bekleniyor</translation></message>
+        <message><source>Saved, but not the running value</source><translation>Kaydedildi, ancak etkin değer farklı</translation></message>
+        <message><source>Option Changes</source><translation>Seçenek Değişiklikleri</translation></message>
+        <message><source>Saved by Centurion</source><translation>Centurion kaydı</translation></message>
+        <message><source>Also set in</source><translation>Diğer kaynaklar</translation></message>
+        <message><source>State</source><translation>Durum</translation></message>
+        <message><source>Before is the value that was running when a change was saved in the editor here. Without a tracked change it comes from the saved baseline.</source><translation>Önceki değer, buradaki düzenleyicide değişiklik kaydedildiği anda etkin değerdir. İzlenen bir değişiklik yoksa kaydedilmiş referanstan alınır.</translation></message>
+        <message><source>Not set</source><translation>Ayarlı değil</translation></message>
+        <message><source>The saved configuration could not be read</source><translation>Kayıtlı yapılandırma okunamadı</translation></message>
+        <message><source>Related Driver Settings</source><translation>İlgili Sürücü Ayarları</translation></message>
+        <message><source>Shown for context only. Keep them unchanged during an experiment.</source><translation>Yalnızca bilgi içindir. Deney sırasında bunları değiştirmeyin.</translation></message>
+        <message><source>Came back</source><translation>Geri geldi</translation></message>
+        <message><source>not applicable</source><translation>uygulanmaz</translation></message>
+        <message><source>Sleep Trials</source><translation>Uyku Denemeleri</translation></message>
+        <message><source>Sleep started</source><translation>Uyku başlangıcı</translation></message>
+        <message><source>Mode</source><translation>Kip</translation></message>
+        <message><source>Duration</source><translation>Süre</translation></message>
+        <message><source>Hardware sleep</source><translation>Donanım uykusu</translation></message>
+        <message><source>Resume</source><translation>Uyanma</translation></message>
+        <message><source>Xid / GSP events</source><translation>Xid / GSP olayları</translation></message>
+        <message><source>Display</source><translation>Ekran</translation></message>
+        <message><source>Differences after the wake</source><translation>Uyanma sonrası farklar</translation></message>
+        <message><source>Mode is the setting selected when the sleep began. Hardware sleep is the measured share of the time; it stays unknown when nothing reports it. Events are searched until 5 minutes after the wake and need Centurion&apos;s saved event log.</source><translation>Kip, uyku başladığında seçili olan ayardır. Donanım uykusu, sürenin ölçülen payıdır; hiçbir kaynak bildirmezse bilinmiyor olarak kalır. Olaylar uyanmadan 5 dakika sonrasına kadar aranır ve Centurion&apos;ın kayıtlı olay günlüğü gerekir.</translation></message>
+        <message><source>Sleep Trials by Condition</source><translation>Koşula Göre Uyku Denemeleri</translation></message>
+        <message><source>Driver</source><translation>Sürücü</translation></message>
+        <message><source>GPU mode</source><translation>GPU kipi</translation></message>
+        <message><source>VRAM in use</source><translation>Kullanılan VRAM</translation></message>
+        <message><source>Options</source><translation>Seçenekler</translation></message>
+        <message><source>Trials</source><translation>Deneme</translation></message>
+        <message><source>Resumed</source><translation>Uyandı</translation></message>
+        <message><source>With GPU events</source><translation>GPU olaylı</translation></message>
+        <message><source>Display returned</source><translation>Ekran geri geldi</translation></message>
+        <message><source>Each result is counted out of the trials where it is known. Compare two rows only when one condition differs. A few trials do not prove a difference. VRAM in use was read when the sleep was marked.</source><translation>Her sonuç, bilindiği denemeler içinden sayılır. İki satırı yalnızca tek bir koşul farklıysa karşılaştırın. Birkaç deneme farkı kanıtlamaz. Kullanılan VRAM, uyku işaretlendiğinde okunmuştur.</translation></message>
+        <message><source>Never resumed</source><translation>Hiç uyanmadı</translation></message>
+        <message><source>Sleep attempt failed</source><translation>Uyku girişimi başarısız</translation></message>
+        <message><source>No sleep recorded</source><translation>Kayıtlı uyku yok</translation></message>
+        <message><source>None saved</source><translation>Kayıtlı olay yok</translation></message>
+        <message><source>Problem</source><translation>Sorun</translation></message>
+        <message><source>Not answered</source><translation>Yanıtlanmadı</translation></message>
+        <message><source>Hybrid</source><translation>Hibrit</translation></message>
+        <message><source>dGPU only</source><translation>Yalnızca dGPU</translation></message>
+        <message><source>Below 1 GiB</source><translation>1 GiB altı</translation></message>
+        <message><source>1 to 4 GiB</source><translation>1 - 4 GiB</translation></message>
+        <message><source>4 GiB or more</source><translation>4 GiB veya üzeri</translation></message>
+        <message><source>Waiting for your next sleep.</source><translation>Bir sonraki uykunuz bekleniyor.</translation></message>
+        <message><source>Put the computer to sleep as usual, then read the running values again after it wakes. Centurion does not start the sleep.</source><translation>Bilgisayarı her zamanki gibi uyutun, uyandıktan sonra etkin değerleri yeniden okuyun. Uykuyu Centurion başlatmaz.</translation></message>
+        <message><source>The marked sleep never resumed.</source><translation>İşaretlenen uykudan hiç uyanılmadı.</translation></message>
+        <message><source>The machine hung or lost power while asleep or while waking. This does not show that the GPU was the cause.</source><translation>Makine uykuda ya da uyanırken kilitlendi veya gücü kesildi. Bu, nedenin GPU olduğunu göstermez.</translation></message>
+        <message><source>The kernel counted a failed sleep attempt.</source><translation>Çekirdek başarısız bir uyku girişimi saydı.</translation></message>
+        <message><source>The computer may not have slept, so this trial says nothing about the resume.</source><translation>Bilgisayar uyumamış olabilir; bu deneme uyanma hakkında bir şey söylemez.</translation></message>
+        <message><source>No sleep was recorded for the last mark before the restart.</source><translation>Son işaret için yeniden başlatmadan önce kayıtlı uyku yok.</translation></message>
+        <message><source>A missing record is not counted as a failure. The sleep hook (centurion-sleep-log) must be installed.</source><translation>Eksik kayıt başarısızlık sayılmaz. Uyku kancası (centurion-sleep-log) kurulu olmalıdır.</translation></message>
+        <message><source>GPU events were saved around the last marked sleep.</source><translation>Son işaretlenen uyku çevresinde GPU olayları kaydedildi.</translation></message>
+        <message><source>The last marked sleep resumed.</source><translation>Son işaretlenen uykudan uyanıldı.</translation></message>
+        <message><source>Say whether the display returned. A resume record alone does not show that.</source><translation>Ekranın geri gelip gelmediğini belirtin. Uyanma kaydı tek başına bunu göstermez.</translation></message>
+        <message><source>GPU Errors by Driver Option</source><translation>Sürücü Seçeneğine Göre GPU Hataları</translation></message>
+        <message><source>Periods</source><translation>Dönem</translation></message>
+        <message><source>GPU active</source><translation>GPU etkin süresi</translation></message>
+        <message><source>AER correctable</source><translation>AER düzeltilebilir</translation></message>
+        <message><source>AER uncorrectable</source><translation>AER düzeltilemez</translation></message>
+        <message><source>Log lines</source><translation>Günlük satırı</translation></message>
+        <message><source>%1 (%2 per hour)</source><translation>%1 (saatte %2)</translation></message>
+        <message><source>Each reading here extends the period of the running boot. Compare the rates per hour of GPU active time, not the counts, and only under a similar load. Lines less than five minutes apart are one event. Saved events can be missing for the time Centurion was not running.</source><translation>Buradaki her okuma, çalışan açılışın dönemini uzatır. Sayıları değil, GPU'nun etkin olduğu saat başına oranları ve yalnızca benzer yükte karşılaştırın. Aralarında beş dakikadan az olan satırlar tek olaydır. Centurion çalışmazken oluşan olaylar kayıtta olmayabilir.</translation></message>
+        <message><source>CPU load (%)</source><translation>CPU yükü (%)</translation></message>
+        <message><source>CPU load</source><translation>CPU yükü</translation></message>
+        <message><source>CPU and GPU load</source><translation>CPU ve GPU yükü</translation></message>
+        <message><source>No load</source><translation>Yük yok</translation></message>
+        <message><source>Load marked: %1</source><translation>Yük işaretlendi: %1</translation></message>
+        <message><source>Marked Loads</source><translation>İşaretlenen Yükler</translation></message>
+        <message><source>Load</source><translation>Yük</translation></message>
+        <message><source>CPU load, median (%)</source><translation>CPU yükü, medyan (%)</translation></message>
+        <message><source>GPU load, median (%)</source><translation>GPU yükü, medyan (%)</translation></message>
+        <message><source>CPU / GPU peak (°C)</source><translation>CPU / GPU en yüksek (°C)</translation></message>
+        <message><source>GPU clocks held back by</source><translation>GPU hızını sınırlayan</translation></message>
+        <message><source>The number after a reason is how many readings showed it.</source><translation>Nedenin yanındaki sayı, kaç okumada görüldüğünü belirtir.</translation></message>
+        <message><source>A limit changed after the CPU load began; see Limit Changes.</source><translation>CPU yükü başladıktan sonra bir limit değişti; Limit Değişiklikleri tablosuna bakın.</translation></message>
+        <message><source>No limit setting was seen to change.</source><translation>Hiçbir limit ayarının değiştiği görülmedi.</translation></message>
+        <message><source>The firmware sets %1 W for the CPU alone and %2 W for CPU and GPU together.</source><translation>Firmware tek başına CPU için %1 W, CPU ve GPU birlikteyken %2 W belirliyor.</translation></message>
+        <message><source>CPU load also fell from %1% to %2%, so lower demand can explain it.</source><translation>CPU yükü de %%1 değerinden %%2 değerine düştü; daha düşük talep bunu açıklayabilir.</translation></message>
+        <message><source>The CPU used %1 W less with the GPU under load (%2 W → %3 W).</source><translation>GPU yük altındayken CPU %1 W daha az kullandı (%2 W → %3 W).</translation></message>
+        <message><source>GPU state</source><translation>GPU durumu</translation></message>
+        <message><source>Reading source changed</source><translation>Okuma kaynağı değişti</translation></message>
+        <message><source>Readings missing</source><translation>Okumalar eksik</translation></message>
+        <message><source>Fan Response</source><translation>Fan Tepkisi</translation></message>
+        <message><source>Load since</source><translation>Yük başlangıcı</translation></message>
+        <message><source>Fan</source><translation>Fan</translation></message>
+        <message><source>Fan %1</source><translation>Fan %1</translation></message>
+        <message><source>Idle range (RPM)</source><translation>Boşta aralığı (dev/dk)</translation></message>
+        <message><source>Highest under load (RPM)</source><translation>Yük altında en yüksek (dev/dk)</translation></message>
+        <message><source>Rose after</source><translation>Yükselme süresi</translation></message>
+        <message><source>Back to idle after</source><translation>Boşa dönüş süresi</translation></message>
+        <message><source>Counted from when you marked the load, as the time between two readings. A rise is two readings in a row more than %1 RPM above the idle range just before the load; the way back is two within it.</source><translation>Yükü işaretlediğiniz andan sayılır ve iki okuma arasındaki süre olarak verilir. Yükselme, yükten hemen önceki boşta aralığının %1 dev/dk üstünü aşan art arda iki okumadır. Geri dönüş, bu sınırın altındaki art arda iki okumadır.</translation></message>
+        <message><source>Too few readings</source><translation>Okuma çok az</translation></message>
+        <message><source>%1 – %2 s</source><translation>%1 – %2 sn</translation></message>
+        <message><source>No lasting rise</source><translation>Kalıcı yükselme yok</translation></message>
+        <message><source>Not seen in this observation</source><translation>Bu gözlemde görülmedi</translation></message>
+        <message><source>Memory Module Temperatures</source><translation>Bellek Modülü Sıcaklıkları</translation></message>
+        <message><source>Module</source><translation>Modül</translation></message>
+        <message><source>First (°C)</source><translation>İlk (°C)</translation></message>
+        <message><source>Highest by load (°C)</source><translation>Yüke göre en yüksek (°C)</translation></message>
+        <message><source>High / critical limit (°C)</source><translation>Üst / kritik sınır (°C)</translation></message>
+        <message><source>High alarm</source><translation>Üst sınır alarmı</translation></message>
+        <message><source>Critical alarm</source><translation>Kritik alarm</translation></message>
+        <message><source>An alarm bit can stay set from an earlier time, and reading it can clear it. An alarm at the start does not show when the limit was passed, and no alarm shows whether the memory is stable.</source><translation>Bir alarm biti daha önceki bir zamandan kalmış olabilir ve okunduğunda silinebilir. Başlangıçtaki alarm, sınırın ne zaman aşıldığını göstermez. Hiçbir alarm belleğin kararlı olup olmadığını göstermez.</translation></message>
+        <message><source>At the start</source><translation>Başlangıçta</translation></message>
+        <message><source>Appeared at %1</source><translation>%1 anında göründü</translation></message>
+        <message><source>Reached its limit</source><translation>Sınırına ulaştı</translation></message>
+        <message><source>Alarm appeared, readings below the limit</source><translation>Alarm göründü, okumalar sınırın altında</translation></message>
+        <message><source>Alarm at the start, readings below the limit</source><translation>Başlangıçta alarm var, okumalar sınırın altında</translation></message>
+        <message><source>Alarm at the start</source><translation>Başlangıçta alarm var</translation></message>
+        <message><source>Below its limit</source><translation>Sınırının altında</translation></message>
+        <message><source>No limit reported</source><translation>Sınır bildirilmiyor</translation></message>
+        <message><source>A memory module reached its temperature limit or raised an alarm: %1.</source><translation>Bir bellek modülü sıcaklık sınırına ulaştı veya alarm verdi: %1.</translation></message>
+        <message><source>The limit is the one stored in the module's sensor. This does not show a memory error.</source><translation>Sınır, modülün sensöründe kayıtlı olandır. Bu, bellek hatası olduğunu göstermez.</translation></message>
+        <message><source>The GPU's PCIe link was not read.</source><translation>GPU'nun PCIe bağlantısı okunmadı.</translation></message>
+        <message><source>It is read only with live GPU readings on and while the GPU is awake.</source><translation>Yalnızca canlı GPU okumaları açıkken ve GPU uyanıkken okunur.</translation></message>
+        <message><source>GPU Link</source><translation>GPU Bağlantısı</translation></message>
+        <message><source>Speed (GT/s)</source><translation>Hız (GT/s)</translation></message>
+        <message><source>Width</source><translation>Genişlik</translation></message>
+        <message><source>With a busy GPU</source><translation>GPU yük altındayken</translation></message>
+        <message><source>New corrected errors</source><translation>Yeni düzeltilmiş hata</translation></message>
+        <message><source>New uncorrected errors</source><translation>Yeni düzeltilemeyen hata</translation></message>
+        <message><source>One link, shared by %1. Both ends can do %2 GT/s ×%3; the port's target is %4. A slower link while the GPU is idle is normal. The errors are those of the GPU and its port, counted while the GPU was awake.</source><translation>Tek bağlantı, ortak kullananlar: %1. İki uç da %2 GT/s ×%3 destekler. Bağlantı noktasının hedefi: %4. GPU boştayken bağlantının yavaşlaması normaldir. Hatalar GPU'ya ve bağlantı noktasına aittir ve GPU uyanıkken sayılır.</translation></message>
+        <message><source>%1 GT/s</source><translation>%1 GT/s</translation></message>
+        <message><source>not known</source><translation>bilinmiyor</translation></message>
+        <message><source>The GPU's link under load could not be judged.</source><translation>GPU bağlantısının yük altındaki durumu değerlendirilemedi.</translation></message>
+        <message><source>This needs at least three readings of the link with 50% GPU load or more while a load is marked.</source><translation>Bunun için bir yük işaretliyken, GPU yükü en az yüzde 50 iken yapılmış en az üç bağlantı okuması gerekir.</translation></message>
+        <message><source>The GPU's link stayed at %1 GT/s ×%2 under load; %3 GT/s ×%4 was expected.</source><translation>GPU bağlantısı yük altında %1 GT/s ×%2 düzeyinde kaldı. Beklenen %3 GT/s ×%4 idi.</translation></message>
+        <message><source>The port's target speed and both ends allow more.</source><translation>Bağlantı noktasının hedef hızı ve iki uç daha fazlasına izin veriyor.</translation></message>
+        <message><source>The port's target speed was not read, so a lower setting there can explain it.</source><translation>Bağlantı noktasının hedef hızı okunmadı. Oradaki daha düşük bir ayar bunu açıklayabilir.</translation></message>
+        <message><source>The GPU's link reached %1 GT/s ×%2 under load.</source><translation>GPU bağlantısı yük altında %1 GT/s ×%2 düzeyine çıktı.</translation></message>
+        <message><source>The port's target speed keeps it below the %1 GT/s both ends can do.</source><translation>Bağlantı noktasının hedef hızı, bağlantıyı iki ucun desteklediği %1 GT/s değerinin altında tutuyor.</translation></message>
+        <message><source>The GPU's link reported new errors: %1 corrected, %2 uncorrected.</source><translation>GPU bağlantısı yeni hatalar bildirdi: %1 düzeltilmiş, %2 düzeltilemeyen.</translation></message>
+        <message><source>Errors counted before the observation are left out. The table shows under which load they came; this does not name the cause.</source><translation>Gözlemden önce sayılan hatalar dahil değildir. Tablo, hataların hangi yükte geldiğini gösterir. Bu, nedeni belirtmez.</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

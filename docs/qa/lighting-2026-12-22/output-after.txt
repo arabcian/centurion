@@ -1,0 +1,84 @@
+== frames
+mode           keyLum stripLum dark<.3 flicker maxStep sat
+Audio          0.53  0.50  0.45  0.035  0.228  0.89
+BassBloom      0.82  0.81  0.00  0.061  0.281  0.70
+SpiralRainbow  0.57  0.57  0.12  0.084  0.326  0.77
+SoundLoom      0.62  0.66  0.10  0.077  0.135  0.77
+StereoWings    0.66  0.62  0.23  0.065  0.470  0.80
+CrossEcho      0.64  0.58  0.01  0.103  0.322  0.71
+VinylGroove    0.52  0.50  0.01  0.047  0.215  0.59
+Pendulum       0.59  0.52  0.03  0.072  0.249  0.74
+ChordGarden    0.49  0.57  0.05  0.019  0.171  0.70
+RhythmWeave    0.62  0.61  0.03  0.015  0.355  0.82
+Screen         0.73  0.74  0.00  0.002  0.086  0.94
+ScreenEdge     0.58  0.54  0.12  0.006  0.096  0.90
+MotionEmbers   0.36  0.20  0.76  0.014  0.814  0.99
+StainedGlass   0.85  0.85  0.00  0.000  0.018  0.97
+PanCompass     0.23  0.23  1.00  0.000  0.000  0.95
+SceneCurtain   0.70  0.70  0.00  0.006  0.175  0.97
+InkContour     0.43  0.10  0.86  0.004  0.014  0.73
+ShadowTheatre  0.77  0.83  0.00  0.005  0.158  0.92
+DepthOfField   0.46  0.35  0.33  0.007  0.033  0.83
+curtain after 20s: d01c04 target d01c04
+curtain after 20s: c41202 target c41202
+edge: 10s near-static picture, zone 3: big colour flips 0, waves launched 0
+chord 262/330/392 Hz: C=0.94 E=1.00 G=0.88
+chord 220/262/330 Hz: C=0.95 E=1.00 A=0.98
+chord 131/165/196 Hz: C=0.97 E=1.00 G=0.94
+chord 110/131/165 Hz: C=0.64 E=1.00
+chord 65/82/98 Hz:
+chord 55/65/82 Hz:
+4ms click seen at 32 of 32 phases
+white screen + rotate: sat key0 0.00
+white screen + rotate: sat key0 0.32
+white screen + rotate: sat key0 0.83
+preview type 2 dir 1: .5 hue at 0.50 -> 0.45
+preview type 2 dir 2: .5 hue at 0.50 -> 0.55
+preview type 2 dir 3: .5 hue at 0.50 -> 0.45
+preview type 2 dir 4: .5 hue at 0.50 -> 0.55
+preview type 5 dir 1: .5 hue at 0.50 -> 0.45
+preview type 5 dir 2: .5 hue at 0.50 -> 0.55
+preview type 5 dir 3: .5 hue at 0.50 -> 0.45
+preview type 5 dir 4: .5 hue at 0.50 -> 0.55
+== notes
+
+single notes right: 49/49
+major C4 want C E G got: C E G
+major F4 want F A C got: C F A
+major G4 want G B D got: D G B
+major C5 want C E G got: C E G
+major F5 want F A C got: C F A
+major G5 want G B D got: D G B
+major C6 want C E G got: C E G
+== sheet
+bpm 90: true period 13.33 ticks, estimated 13.32, hits 30 of 30
+bpm 120: true period 10.00 ticks, estimated 9.99, hits 40 of 40
+bpm 150: true period 8.00 ticks, estimated 7.99, hits 50 of 50
+bpm 174: true period 6.90 ticks, estimated 6.87, hits 58 of 58
+== status
+switching: <span style='color:#e3c072;font-size:14px'>●</span>&nbsp; <b>Switching…</b> &nbsp;·&nbsp; Switching to Resource Reactive…
+after Off: <span style='color:#a7aeb9;font-size:14px'>●</span>&nbsp; <b>Off: the keyboard shows its stored effect</b>
+== probe
+probing: off enabled=1 tile checked=Screen color sync <span style='color:#e3c072;font-size:14px'>●</span>&nbsp; <b>Starting: Screen color sync</b> &nbsp;·&nbsp; Checking screen capture support…
+after Off: <span style='color:#a7aeb9;font-size:14px'>●</span>&nbsp; <b>Off: the keyboard shows its stored effect</b>
+== layout
+lamps 30, drawn keys 10
+all usages 0: drawn 30
+== minimized
+isVisible=1 onscreen=0
+== logo
+logo=True
+logo=False
+checkbox now 0 (user's last choice: 0)
+== chip
+effects 1: 1. Smooth  ·  5 lights
+chips 3
+dialog 1 effects now: 1. Static  ·  1 lights
+survived: Colors: 1
+== paint: Paint selection
+effects 1: 1. Static  ·  all lights
+ after: 1. Static  ·  5 lights
+== paint: Use selection
+effects 1: 1. Static  ·  all lights
+ after: 1. Static  ·  1 lights
+contact sheet: <work>/sheet.png

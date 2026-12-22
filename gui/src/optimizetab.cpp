@@ -1363,6 +1363,8 @@ QWidget *OptimizeTab::buildLaunchPage() {
                            "back to the scene active before (or to the AC / battery scene if automatic switching is on).\n"
                            "The scene's Optimizations preset is not used while playing — the ★ game preset handles tuning."));
     ug->addWidget(gameScene_, 0, 1, 1, 2);
+    gameSceneNote_ = muted({});
+    ug->addWidget(gameSceneNote_, 1, 1, 1, 2);
     uvCpu_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Undervolt CPU"));
     uvCpu_->setChecked(cfg.value("undervolt_cpu").toBool());
     uvGpu_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Undervolt GPU"));
@@ -1372,16 +1374,16 @@ QWidget *OptimizeTab::buildLaunchPage() {
         uvCpu_->setEnabled(false);
         uvCpu_->setToolTip(QCoreApplication::translate("OptimizeTab", "No CPU undervolt backend for this CPU."));
     }
-    ug->addWidget(uvCpu_, 1, 0);
-    ug->addWidget(uvGpu_, 1, 1);
+    ug->addWidget(uvCpu_, 2, 0);
+    ug->addWidget(uvGpu_, 2, 1);
     uvInfo_ = new QLabel;
     uvInfo_->setTextFormat(Qt::RichText);
     uvInfo_->setWordWrap(true);
-    ug->addWidget(uvInfo_, 1, 2);
+    ug->addWidget(uvInfo_, 2, 2);
     ug->addWidget(muted(QStringLiteral("With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, "
                                        "the scene loads without touching the curves. Without a scene: the \"%1\" curve profiles "
                                        "are applied (CPU first, GPU 2 s later). Run by centurion-gamemode PRE / WRAP.").arg(UNDERVOLT_PROFILE)),
-                   2, 0, 1, 3);
+                   3, 0, 1, 3);
     fieldAb_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "A/B field comparison: alternate applying and skipping the game preset"));
     fieldAb_->setChecked(cfg.value("field_ab").toBool());
     fieldAb_->setToolTip(tr("Launches alternate between the game preset and skipping the preset. "
@@ -1395,7 +1397,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         showStatus(on ? tr("A/B comparison on: the next launch of each game uses the preset, the one after the boot defaults.")
                       : tr("A/B comparison off."), theme::OK, 6000);
     });
-    ug->addWidget(fieldAb_, 3, 0, 1, 3);
+    ug->addWidget(fieldAb_, 4, 0, 1, 3);
     detectLaunchers_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Detect games started from Heroic and Bottles (no launch options needed)"));
     detectLaunchers_->setChecked(cfg.value("detect_launchers").toBool());
     detectLaunchers_->setToolTip(QCoreApplication::translate("OptimizeTab", "Heroic and Bottles have no pre/post hook like Lutris. With this on, Centurion notices their games itself\n"
@@ -1412,7 +1414,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         showStatus(on ? tr("Heroic / Bottles games now start game mode on their own.")
                       : tr("Heroic / Bottles detection off."), theme::OK, 6000);
     });
-    ug->addWidget(detectLaunchers_, 4, 0, 1, 3);
+    ug->addWidget(detectLaunchers_, 5, 0, 1, 3);
     auto *ntsync = new QCheckBox(QCoreApplication::translate("OptimizeTab", "NTSYNC for Wine / Proton (PROTON_USE_NTSYNC=1)"));
     ntsync->setChecked(cfg.value("ntsync").toBool());
     ntsync->setToolTip(QCoreApplication::translate("OptimizeTab", "NTSYNC is the kernel's driver for Windows synchronisation objects (/dev/ntsync): Wine and Proton use it\n"
@@ -1427,7 +1429,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
         if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
         showStatus(on ? tr("NTSYNC on for games started through centurion-gamemode WRAP / RUN.") : tr("NTSYNC variable off."), theme::OK, 6000);
     });
-    ug->addWidget(ntsync, 5, 0, 1, 2);
+    ug->addWidget(ntsync, 6, 0, 1, 2);
     // Readiness: the device exists (module ntsync or CONFIG_NTSYNC=y) and this user may read and write it
     // (mode 0666 since Linux 6.14; older kernels need a udev rule).
     const bool dev = QFileInfo::exists(QStringLiteral("/dev/ntsync"));
@@ -1438,7 +1440,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
                  : QStringLiteral("/dev/ntsync missing: modprobe ntsync (or a kernel with CONFIG_NTSYNC)")));
     ntsyncState->setTextFormat(Qt::RichText);
     ntsyncState->setWordWrap(true);
-    ug->addWidget(ntsyncState, 5, 2);
+    ug->addWidget(ntsyncState, 6, 2);
     ug->setColumnStretch(2, 1);
     v->addWidget(uvBox);
     fillGameScenes();
@@ -1592,6 +1594,20 @@ void OptimizeTab::saveUndervolt() {
                                : tr("Game start: scene \"%1\", %2").arg(scene, uv), theme::OK, 5000);
 }
 
+// The game launcher runs without the window: say what it leaves out of the chosen scene, inherited options included.
+void OptimizeTab::updateGameSceneNote() {
+    if (!gameSceneNote_) return;
+    const auto draft = scenes::load(gameScene_->currentData().toString());
+    const auto scene = draft ? scenes::resolve(*draft) : std::nullopt;
+    QStringList options;
+    for (const QString &key : scene ? scenes::windowOnly(*scene) : QStringList{})
+        options << (key == QLatin1String("amd") ? tr("AMD GPU trial") : key == QLatin1String("effect") ? tr("live lighting effect")
+                    : key == QLatin1String("before") ? tr("command before apply") : tr("command after success"));
+    gameSceneNote_->setText(options.isEmpty() ? QString()
+        : tr("Not applied at game start, only from the Centurion window: %1. The scene is then shown as partly applied.").arg(options.join(QStringLiteral(", "))));
+    gameSceneNote_->setVisible(!options.isEmpty());
+}
+
 void OptimizeTab::updateLaunchPreview() {
     if (!lutrisPre_) return;
     const QString gp = gamePreset();
@@ -1604,6 +1620,7 @@ void OptimizeTab::updateLaunchPreview() {
     for (QLineEdit *e : {lutrisPre_, lutrisPrefix_, steam_}) e->setToolTip(who);
     autogroup_->setEnabled(nice_->value() < 0);
 
+    updateGameSceneNote();
     if (uvInfo_ && gameScene_ && !gameScene_->currentData().toString().isEmpty()) {
         // Scene mode: say which curve the scene would load, or that it leaves it alone.
         const auto sc = scenes::load(gameScene_->currentData().toString());

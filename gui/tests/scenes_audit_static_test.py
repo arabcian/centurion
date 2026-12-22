@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Source wiring for the 2026-12-22 Scenes audit (docs/SCENES_HATA_DENETIMI_2026-12-22_TR.md).
 
-Only the findings that sceneengine_test.cpp, scenepolicy_test.cpp and the centurion-gamemode unit tests
-cannot run without hardware or a desktop. Static checks: no Qt, no hardware.
+sceneengine_test.cpp, scenepolicy_test.cpp and the centurion-gamemode unit tests run the behaviour; these checks
+also hold the order and wiring they rely on. Static checks: no Qt, no hardware.
 """
 import re
 from pathlib import Path
@@ -61,7 +61,15 @@ def sc33_page_texts_can_be_translated():
     assert not plain, plain
 
 
-CHECKS = [v for k, v in sorted(globals().items()) if k.startswith('sc') and callable(v)]
+def k01_window_only_options_are_the_same_list_in_both_languages():
+    names = lambda text: re.findall(r'"([a-zA-Z]+)"', text)
+    gamemode = Path(__file__).resolve().parents[2] / 'crates/centurion-helpers/src/bin/centurion-gamemode.rs'
+    rust = re.search(r'\[[^\]]*"amd"[^\]]*\]', body(gamemode.read_text(), 'fn window_only('))
+    gui = re.search(r'\{("amd"[^}]*)\}', body(scenes, 'QStringList windowOnly('))
+    assert names(rust[0]) == names(gui[1]) == ['amd', 'effect', 'before', 'after']
+
+
+CHECKS = [v for k, v in sorted(globals().items()) if k.startswith(('sc', 'k0')) and callable(v)]
 for check in CHECKS:
     check()
 print(f'{len(CHECKS)} scenes audit checks passed')

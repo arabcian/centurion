@@ -21,6 +21,8 @@ public:
 Q_SIGNALS:
     /// Compare the running value (A) with the edited one (B). `write` is the testing_write request for B.
     void compareRequested(const QJsonObject &write, const QString &setting, const QString &valueA, const QString &valueB);
+    /// A driver option was written to Centurion's modprobe file ("" = no override).
+    void nvidiaSaved(const QString &name, const QString &old, const QString &saved);
 
 protected:
     void reject() override;

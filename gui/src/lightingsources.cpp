@@ -1,4 +1,5 @@
 #include "lightingsources.h"
+#include "onscreen.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -305,7 +306,7 @@ void LightingSources::watch(QWidget *widget) {
 
 bool LightingSources::wanted() const {
     if (demandedAt_ >= 0 && now() - demandedAt_ <= 1000) return true;
-    return std::any_of(watched_.cbegin(), watched_.cend(), [](const QPointer<QWidget> &w) { return w && w->isVisible(); });
+    return std::any_of(watched_.cbegin(), watched_.cend(), [](const QPointer<QWidget> &w) { return w && onscreen::visible(w); });
 }
 
 std::optional<Reading> LightingSources::reading(const QString &id) const {

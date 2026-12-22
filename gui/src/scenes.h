@@ -100,6 +100,8 @@ bool gpuLoadReadable();
 /// centurion-display (internal-panel refresh rate and brightness; runs as the user).
 QString displayTool();
 QString outcomeLabel(const QString &state);
+/// How a step name reads on screen. The name itself stays English: the Execution Log and the policy compare it.
+QString stepLabel(const QString &step);
 Auto loadAuto();
 bool saveAuto(const Auto &a, QString *err = nullptr);
 bool ruleScene(const Scene &s);
@@ -120,6 +122,8 @@ std::optional<bool> onAc(bool lenient = false, bool *confirmedOnline = nullptr);
 QString activeScene();
 /// The active scene's last apply had a failed step: it is only partly in effect.
 bool activeScenePartial();
+/// Studio options centurion-gamemode cannot apply, so a game scene leaves them out (its window_only(): keep them equal).
+QStringList windowOnly(const Scene &resolved);
 /// Game sessions currently holding game mode (tune-helper's state).
 int gameSessions();
 
@@ -288,6 +292,7 @@ private:
     QString transactionId_, gpuDeferTransactionId_, lastOutcome_;
     QString stepDisposition_;
     bool incomplete_ = false;
+    bool windowPartial_ = false;  // a thermal step on a scene whose window-only options were left out: it stays partial
     bool recoveryNeeded_ = false;
     int deferredInFlight_ = 0;
     bool startupPending_ = false;  // login scene waiting for the first readable power source

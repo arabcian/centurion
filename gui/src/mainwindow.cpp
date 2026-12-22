@@ -222,7 +222,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         layout->insertWidget(0, lightingAccess_->controls(lighting_));
         if (reactiveLighting_) {
             lighting_->addPage(reactiveLighting_->liveEffectsPage(lighting_), QStringLiteral("live"), tr("Live effects"),
-                               tr("Sound and screen effects, sensor columns"));
+                               tr("Sound and screen effects"));
             lighting_->addPage(reactiveLighting_->resourcePage(lighting_), QStringLiteral("resource"),
                                tr("Resource Reactive"), tr("System load and sensors as key gauges"));
         }
@@ -248,7 +248,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             auto *pages = new LightingPages(page);
             pages->addPage(zone, QStringLiteral("zones"), tr("Zones"), tr("Effect, brightness and four zone colours"));
             pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
-                           tr("Sound and screen effects, sensor columns"));
+                           tr("Sound and screen effects"));
             pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
                            tr("System load and sensors as key gauges"));
             pages->restore();
@@ -264,7 +264,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         layout->addWidget(lightingAccess_->controls(page));
         auto *pages = new LightingPages(page);
         pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
-                       tr("Sound and screen effects, sensor columns"));
+                       tr("Sound and screen effects"));
         pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
                        tr("System load and sensors as key gauges"));
         pages->restore();
@@ -323,7 +323,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     auto *sceneState = new SceneTabState(scenes_);
     tabs_->insertTab(scenesAt, new LazyWidget([this, sceneState] { return new ScenesTab(this, sceneState); }), tr("Scenes"));
     connect(scenes_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state) {
-        operationHistory_ << QStringLiteral("%1 · %2 · %3 · %4 · %5").arg(QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, scenes::outcomeLabel(state));
+        operationHistory_ << QStringLiteral("%1 · %2 · %3 · %4 · %5").arg(QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, scenes::stepLabel(step), scenes::outcomeLabel(state));
         while (operationHistory_.size() > 200) operationHistory_.removeFirst();
         Q_EMIT operationHistoryChanged();
     });

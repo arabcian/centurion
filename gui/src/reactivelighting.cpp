@@ -16,6 +16,7 @@
 #include <QScrollArea>
 #include <QToolButton>
 #include <QCheckBox>
+#include <QDBusConnection>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QGuiApplication>
@@ -58,6 +59,33 @@ bool usesScreen(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::DepthOfField;
 }
 
+// What an effect does, in one sentence (its tile's tooltip).
+QString description(lighting::LiveMode mode) {
+    using Mode = lighting::LiveMode;
+    switch (mode) {
+    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music.");
+    case Mode::BassBloom: return ReactiveLighting::tr("Bass opens light from the center; treble adds sparks.");
+    case Mode::SpiralRainbow: return ReactiveLighting::tr("A rainbow spiral turns with the sound.");
+    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads.");
+    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two wings.");
+    case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves meet in the middle.");
+    case Mode::VinylGroove: return ReactiveLighting::tr("A needle circles the keyboard on each beat.");
+    case Mode::Pendulum: return ReactiveLighting::tr("Light swings to the beat.");
+    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own column.");
+    case Mode::RhythmWeave: return ReactiveLighting::tr("One measure of beats repeats across the keys.");
+    case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
+    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
+    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
+    case Mode::PanCompass: return ReactiveLighting::tr("Camera pans send colored bands across the keys.");
+    case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");
+    case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
+    case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
+    case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");
+    case Mode::ShadowTheatre: return ReactiveLighting::tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.");
+    default: return {};
+    }
+}
+
 // The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
 constexpr auto RotateColorsKey = "lighting/rotate_colors";
 /// The lamp layout of the last live stream, so the previews show the keyboard before the next one starts.
@@ -92,6 +120,11 @@ QRgb savedColor(const char *key, QRgb fallback) {
 // It gets this many more tries, this far apart, before the failure is reported.
 constexpr int RestoreRetries = 5;
 constexpr int RestoreDelayMs = 1000, RestoreRetryMs = 3000;
+// A running effect that lost its keyboard or sound source is tried again after these delays, then given up.
+constexpr int RecoverDelaysMs[] = {2000, 5000, 10000};
+constexpr int RecoverTries = int(std::size(RecoverDelaysMs));
+// A stream that ran this long was a working one: losing it later gets all tries again.
+constexpr int RecoverResetMs = 30000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
 // until the controller is ready, while waiting for the next timer tick would cost a whole interval.
 constexpr int FrameSlackMs = 4;
@@ -174,6 +207,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
             return;
         }
         --restoreAttempts_;
+        if (recovering_) ++recoverTries_;
         restoreStart_ = true;
         start(saved_);
         restoreStart_ = false;
@@ -206,7 +240,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         if (usesAudio(mode_) && error == QProcess::FailedToStart) stop(tr("Could not start the audio monitor."));
     });
     connect(&audio_, &QProcess::finished, this, [this] {
-        if (usesAudio(mode_)) stop(tr("The audio monitor disconnected."));
+        if (usesAudio(mode_)) recover(tr("The audio monitor disconnected."));
         else Q_EMIT changed();
         startPending();
     });
@@ -226,7 +260,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
                 restoreAttempts_ = 0;
                 stop(tr("Live lighting authorization was cancelled or denied."));
             } else {
-                stop(tr("The lighting helper disconnected."));
+                recover(tr("The lighting helper disconnected."));
             }
         }
         else if (streamSession_ && (code != 0 || exitStatus != QProcess::NormalExit)) {
@@ -239,6 +273,9 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         startPending();
     });
     connect(qApp, &QCoreApplication::aboutToQuit, this, &ReactiveLighting::finishShutdown);
+    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
+                                         QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("PrepareForSleep"), this,
+                                         SLOT(prepareForSleep(bool)));
 }
 
 ReactiveLighting::~ReactiveLighting() {
@@ -295,8 +332,14 @@ bool ReactiveLighting::awaitPortalCheck(Mode mode, bool choice, bool fromScene) 
         }
         status_.clear();
         const bool fromSceneRequest = std::exchange(probeScene_, false);
-        if (probeChoice_) select(wanted, fromSceneRequest);
-        else start(wanted, fromSceneRequest);
+        if (probeChoice_) {
+            select(wanted, fromSceneRequest);
+        } else {
+            restoreStart_ = !fromSceneRequest;
+            start(wanted, fromSceneRequest);
+            restoreStart_ = false;
+        }
+        Q_EMIT changed();
     });
     return true;
 }
@@ -329,8 +372,8 @@ bool ReactiveLighting::modeAvailable(Mode mode) const {
 }
 
 bool ReactiveLighting::canSelect(Mode mode) const {
-    if (stopping()) return mode == Mode::Off && pending_ != Mode::Off;
-    if (mode == Mode::Off && (mode_ != Mode::Off || restoreAttempts_ > 0)) return true;
+    if (stopping()) return mode == Mode::Off && (pending_ != Mode::Off || probeFor_ != Mode::Off || restoreAttempts_ > 0);
+    if (mode == Mode::Off && (mode_ != Mode::Off || restoreAttempts_ > 0 || probeFor_ != Mode::Off)) return true;
     return access_.granted() && modeAvailable(mode);
 }
 
@@ -342,22 +385,26 @@ QWidget *ReactiveLighting::statusLine(QWidget *parent) {
     line->setWordWrap(true);
     const auto refresh = [this, line] {
         const auto all = modes();
-        const auto named = std::find_if(all.cbegin(), all.cend(), [this](const auto &m) { return m.first == mode_; });
+        // While the capture check runs nothing has started yet: the effect waiting for it is named.
+        const Mode shown = mode_ != Mode::Off ? mode_ : probeFor_;
+        const auto named = std::find_if(all.cbegin(), all.cend(), [shown](const auto &m) { return m.first == shown; });
         const QString name = named != all.cend() ? named->second : QString();
         const bool lockedStream = !access_.granted() && userStream_;
         QString state, color;
         if (mode_ != Mode::Off && !layout_.lamps.isEmpty()) {
             state = tr("Running: %1").arg(name);
             color = QString::fromLatin1(theme::OK);
-        } else if (mode_ != Mode::Off || pending_ != Mode::Off || stopping()) {
-            state = mode_ != Mode::Off ? tr("Starting: %1").arg(name) : tr("Switching…");
+        } else if (shown != Mode::Off || pending_ != Mode::Off || stopping()) {
+            state = shown != Mode::Off ? tr("Starting: %1").arg(name) : tr("Switching…");
             color = QString::fromLatin1(theme::WARN);
         } else {
             state = tr("Off: the keyboard shows its stored effect");
             color = QString::fromLatin1(theme::MUTED);
         }
         QString detail = lockedStream ? tr("Live lighting is running with keyboard-only access.") : status_;
-        if (mode_ == Mode::Off && !status_.isEmpty() && pending_ == Mode::Off && !stopping()) color = QString::fromLatin1(theme::DANGER);
+        // Red is for what went wrong for good; an effect still waiting for another try is not.
+        if (shown == Mode::Off && !status_.isEmpty() && pending_ == Mode::Off && !stopping())
+            color = QString::fromLatin1(restoreAttempts_ > 0 ? theme::WARN : theme::DANGER);
         line->setText(QStringLiteral("<span style='color:%1;font-size:14px'>●</span>&nbsp; <b>%2</b>%3")
                           .arg(color, state.toHtmlEscaped(),
                                detail.isEmpty() ? QString() : QStringLiteral(" &nbsp;·&nbsp; ") + detail.toHtmlEscaped()));
@@ -537,17 +584,14 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
                               : tr("Applies to screen effects."));
         rotate->setChecked(rotateColors_);
         rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
-        off->setEnabled(canSelect(Mode::Off) && (mode_ != Mode::Off || restoreAttempts_ > 0 || pending_ != Mode::Off));
+        off->setEnabled(canSelect(Mode::Off) && (mode_ != Mode::Off || restoreAttempts_ > 0 || pending_ != Mode::Off || probeFor_ != Mode::Off));
         for (const auto &[tile, mode] : tiles) {
-            tile->setChecked(mode == mode_ || mode == pending_);
+            tile->setChecked(probeFor_ != Mode::Off ? mode == probeFor_ : mode == mode_ || mode == pending_);
             tile->setEnabled(canSelect(mode));
             tile->setToolTip(!modeAvailable(mode) && usesAudio(mode) ? tr("Needs parec and a playback monitor.")
                              : !modeAvailable(mode) && usesScreen(mode) ? tr("Needs X11 or Wayland screen capture support.")
                              : !access_.granted() ? tr("Unlock keyboard lighting to choose an effect.")
-                             : mode == Mode::ScreenEdge ? tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.")
-                             : mode == Mode::SceneCurtain ? tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.")
-                             : mode == Mode::ShadowTheatre ? tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.")
-                             : QString());
+                             : description(mode));
         }
         // Why a whole group is unavailable, where it shows.
         soundBox->setTitle(audioTool().isEmpty() ? tr("Sound effects · needs parec and a playback monitor") : tr("Sound effects"));
@@ -690,9 +734,10 @@ bool ReactiveLighting::selectSceneMode(const QString &id, QString *error, int br
 // device access. This never grants a LightingAccess session for stored settings.
 void ReactiveLighting::select(Mode mode, bool fromScene) {
     if (!fromScene && !canSelect(mode)) return;
-    const bool restoring = restoreAttempts_ > 0;
     restore_.stop();
     restoreAttempts_ = 0;
+    recovering_ = false;
+    recoverTries_ = 0;
     pending_ = Mode::Off;
     pendingScene_ = false;
     probeFor_ = Mode::Off;  // a later choice wins over one still waiting for the capture check
@@ -718,8 +763,8 @@ void ReactiveLighting::select(Mode mode, bool fromScene) {
         return;
     }
     start(mode, fromScene);
-    if (restoring && mode == Mode::Off) {
-        status_.clear();  // the pending restore's message
+    if (mode == Mode::Off) {
+        status_.clear();  // of a pending restore, switch or capture check, or an earlier failure
         Q_EMIT changed();
     }
     if (mode == mode_ && (mode == Mode::Off || !layout_.lamps.isEmpty())) remember(mode);
@@ -757,7 +802,7 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
         return;
     }
     // Launch restore and scene selection can use stream-only authorization.
-    if ((!access_.granted() && restoreAttempts_ <= 0 && !fromScene) || simulationguard::active.load()
+    if ((!access_.granted() && !restoreStart_ && !fromScene) || simulationguard::active.load()
         || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     const int brightness = fromScene ? requestedBrightness_ : restoreStart_ ? savedBrightness_ : -1;
     if (mode_ != Mode::Off || stopping()) {
@@ -896,9 +941,9 @@ void ReactiveLighting::readHelper() {
         }
         if (!reply.value("ok").toBool()) {
             const auto error = reply.value("error").toString();
-            stop(reply.value("denied").toBool() ? tr("Live lighting requires local access to the LampArray device.")
-                 : error.isEmpty() ? tr("The lighting helper returned an invalid lamp layout.")
-                                   : tr("Lighting helper: %1").arg(error));
+            if (reply.value("denied").toBool()) stop(tr("Live lighting requires local access to the LampArray device."));
+            else if (error.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
+            else recover(tr("Lighting helper: %1").arg(error));
             continue;
         }
         if (streamSession_ && reply.value("streaming").toBool()) {
@@ -918,6 +963,7 @@ void ReactiveLighting::readHelper() {
                 tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();
                 restoreAttempts_ = 0;
+                streamedSince_.start();
                 remember(mode_);
                 status_.clear();
                 if (usesScreen(mode_)) captureScreen();
@@ -936,7 +982,8 @@ void ReactiveLighting::readAudio() {
     const auto bytes = audio_.readAllStandardOutput();
     if (!usesAudio(mode_) || bytes.isEmpty()) return;
     pcm_.append(bytes);
-    const auto overflow = pcm_.size() - lighting::AudioBlockBytes;
+    freshBytes_ += bytes.size();
+    const auto overflow = pcm_.size() - lighting::AudioHistoryBytes;
     if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
     lastAudio_.start();
     if (pcm_.size() >= lighting::AudioBlockBytes) startHelper();
@@ -963,11 +1010,11 @@ std::optional<double> ReactiveLighting::paletteTurns() const {
 
 void ReactiveLighting::renderAudio() {
     if (!usesAudio(mode_) || !frameDue()) return;
-    // The newest 1024 samples (21 ms) while playback is flowing.
+    // Whole samples only, while playback is flowing.
     const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 75
-        ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
-              .right(lighting::AudioBlockBytes) : QByteArray();
+        ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes) : QByteArray();
     levels_.seconds = frameSeconds();
+    levels_.fresh = int(std::min<qsizetype>(std::exchange(freshBytes_, 0), lighting::AudioHistoryBytes) / lighting::AudioSampleBytes);
     bool hasSignal;
     submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns()));
     if (hasSignal) lastSignal_.start();
@@ -992,7 +1039,9 @@ void ReactiveLighting::startPortal() {
         connect(portal_, &ScreenPortal::failed, this, [this](const QString &error, bool retryable) {
             if (!usesScreen(mode_)) return;
             if (!retryable) restoreAttempts_ = 0;
-            stop(error);
+            // An ended capture is not tried again on its own: the user may have stopped the screen sharing.
+            if (retryable) recover(error);
+            else stop(error);
         });
     }
     portal_->start();
@@ -1085,6 +1134,7 @@ void ReactiveLighting::stop(const QString &status) {
     tick_.stop();
     layout_ = {};
     pcm_.clear();
+    freshBytes_ = 0;
     captured_ = {};
     previousFrame_.clear();
     Q_EMIT frameShown();
@@ -1108,8 +1158,37 @@ void ReactiveLighting::stop(const QString &status) {
         helper_->closeWriteChannel();
         stopTimer_.start(1500);
     }
-    if (retry) restore_.start(RestoreRetryMs);
+    if (retry) restore_.start(recovering_ ? RecoverDelaysMs[std::min(recoverTries_, RecoverTries - 1)] : RestoreRetryMs);
     else if (!status_.isEmpty()) Q_EMIT failed(status_);
+    Q_EMIT changed();
+}
+
+void ReactiveLighting::recover(const QString &reason) {
+    // One that never reached the keyboard has the attempts it was started with.
+    if (mode_ != Mode::Off && !layout_.lamps.isEmpty()) {
+        if (streamedSince_.hasExpired(RecoverResetMs)) recoverTries_ = 0;
+        saved_ = mode_;
+        savedBrightness_ = streamBrightness_;
+        recovering_ = true;
+        restoreAttempts_ = RecoverTries - recoverTries_;
+    }
+    stop(reason);
+}
+
+void ReactiveLighting::prepareForSleep(bool sleeping) {
+    if (sleeping) return;
+    if (mode_ != Mode::Off && !layout_.lamps.isEmpty()) {
+        saved_ = mode_;
+        savedBrightness_ = streamBrightness_;
+        stop({});
+    } else if (!recovering_ || restoreAttempts_ <= 0) {
+        return;  // nothing ran, or it is only starting
+    }
+    recovering_ = true;
+    recoverTries_ = 0;
+    restoreAttempts_ = RecoverTries;
+    status_ = tr("Restarting the live effect after sleep…");
+    restore_.start(RestoreDelayMs);
     Q_EMIT changed();
 }
 

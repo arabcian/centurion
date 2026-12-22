@@ -12,6 +12,7 @@
 #include <QString>
 #include <QVector>
 #include <QWidget>
+#include <optional>
 
 namespace lampcanvas {
 
@@ -21,8 +22,10 @@ namespace lampcanvas {
 QVector<int> keyIds(const lighting::LampLayout &layout);
 /// The colour that tells indicator `index` apart from its neighbours (outlines, badges, swatches).
 QColor identity(int index);
-/// A short legend for a HID keyboard usage ("Esc", "F5", "Q", "Num").
+/// A short legend for a HID keyboard usage on a US keyboard ("Esc", "F5", "Q", "Num").
 QString legend(int usage);
+/// The same for the user's keyboard layout, where a legend depends on it (letters, digits, punctuation).
+QHash<int, QString> localLegends();
 
 struct Key {
     int id = 0, usage = 0;
@@ -33,6 +36,8 @@ struct Key {
 /// keyboard at the ends of a row), and half way to the keys above and below it, so wide keys (space,
 /// shifts) and tall keys (numpad Enter, +) come out about the size they are.
 QList<Key> keys(const lighting::LampLayout &layout);
+/// The lamps off the keys (the light strips) as thin bars at their places, id 0; empty when no lamp is on a key.
+QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys);
 
 } // namespace lampcanvas
 
@@ -81,15 +86,19 @@ private:
     QRectF deck() const;  // the keyboard's area in widget pixels before zooming
     QRectF place(const QRectF &units) const;
     int keyAt(const QPointF &p) const;
+    QString label(int usage) const;
+    /// The colour of a cap or bar: the average of its lamps, none while they have no colour.
+    std::optional<QColor> color(const lampcanvas::Key &k) const;
 
     lighting::LampLayout layout_;
-    QList<lampcanvas::Key> keys_;
+    QList<lampcanvas::Key> keys_, strips_;
+    QHash<int, QString> legends_;
     QRectF bounds_;
     QVector<QRgb> colors_;
     QHash<int, Mark> marks_;
     QString placeholder_;
     canvasviewport::View view_;
-    QPointF panFrom_;
+    QPointF panFrom_, dragFrom_;
     int hover_ = 0, dragLast_ = 0;
     bool interactive_ = false, dragging_ = false, panning_ = false;
 };

@@ -24,6 +24,9 @@
 
 namespace bundle {
 
+/// Shown on the Scenes page: same translation context.
+struct Text { Q_DECLARE_TR_FUNCTIONS(ScenesTab) };
+
 static constexpr const char *FORMAT = "centurion-bundle";
 static constexpr qint64 MAX_ITEM = 256 * 1024, MAX_BUNDLE = 16 * 1024 * 1024;
 
@@ -31,11 +34,11 @@ struct Cat { const char *key; QString dir; const char *label; bool root; };
 
 static QList<Cat> cats() {
     return {
-        {"scenes", scenes::dir(), "scene(s)", false},
-        {"tune_presets", OptimizeTab::presetsDir(), "Optimizations preset(s)", false},
-        {"ryzen_profiles", ryzen::profilesDir(), "Ryzen CO profile(s)", false},
-        {"intel_profiles", inteluv::profilesDir(), "Intel undervolt profile(s)", false},
-        {"nvidia_profiles", QStringLiteral("/etc/nvcurve/profiles"), "NVIDIA curve profile(s)", true},
+        {"scenes", scenes::dir(), QT_TRANSLATE_NOOP("ScenesTab", "scene(s)"), false},
+        {"tune_presets", OptimizeTab::presetsDir(), QT_TRANSLATE_NOOP("ScenesTab", "Optimizations preset(s)"), false},
+        {"ryzen_profiles", ryzen::profilesDir(), QT_TRANSLATE_NOOP("ScenesTab", "Ryzen CO profile(s)"), false},
+        {"intel_profiles", inteluv::profilesDir(), QT_TRANSLATE_NOOP("ScenesTab", "Intel undervolt profile(s)"), false},
+        {"nvidia_profiles", QStringLiteral("/etc/nvcurve/profiles"), QT_TRANSLATE_NOOP("ScenesTab", "NVIDIA curve profile(s)"), true},
     };
 }
 
@@ -86,29 +89,29 @@ QString exportTo(const QString &path, QString *err) {
             f.chop(5);
             if (!o.isEmpty() && validItem(c, f)) items[f] = o;
         }
-        if (!items.isEmpty()) { b[QLatin1String(c.key)] = items; parts << QStringLiteral("%1 %2").arg(items.size()).arg(c.label); }
+        if (!items.isEmpty()) { b[QLatin1String(c.key)] = items; parts << QStringLiteral("%1 %2").arg(items.size()).arg(Text::tr(c.label)); }
     }
     for (const auto &[key, file] : singles()) {
         const QJsonObject o = readObj(file);
         if (!o.isEmpty()) b[QLatin1String(key)] = o;
     }
-    if (parts.isEmpty() && !b.contains("game_launch")) { if (err) *err = "nothing to export yet"; return {}; }
+    if (parts.isEmpty() && !b.contains("game_launch")) { if (err) *err = Text::tr("nothing to export yet"); return {}; }
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(b).toJson()) < 0 || !f.commit()) {
         if (err) *err = f.errorString();
         return {};
     }
-    return "Exported " + (parts.isEmpty() ? QStringLiteral("settings") : parts.join(", ")) + '.';
+    return Text::tr("Exported %1.").arg(parts.isEmpty() ? Text::tr("settings") : parts.join(", "));
 }
 
-void importFrom(const QString &path, QWidget *parent, std::function<void(const QString &)> done) {
+void importFrom(const QString &path, QWidget *parent, std::function<void(const QString &, bool)> done) {
     const auto session = unlock::Manager::instance().writeSession();
-    if (!session) { done("Import failed: unlock Centurion first."); return; }
+    if (!session) { done(Text::tr("Import failed: unlock Centurion first."), false); return; }
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly) || f.size() > MAX_BUNDLE) { done("Import failed: cannot read " + path); return; }
+    if (!f.open(QIODevice::ReadOnly) || f.size() > MAX_BUNDLE) { done(Text::tr("Import failed: cannot read %1").arg(path), false); return; }
     const QJsonObject b = QJsonDocument::fromJson(f.readAll()).object();
     if (b.value("format").toString() != QLatin1String(FORMAT) || b.value("version").toInt() != 1) {
-        done("Import failed: not a Centurion bundle (or a newer version).");
+        done(Text::tr("Import failed: not a Centurion bundle (or a newer version)."), false);
         return;
     }
 
@@ -128,7 +131,7 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
             entries.append({c, it.key(), it.value().toObject(), ex});
             ++n;
         }
-        if (n) summary << QStringLiteral("%1 %2").arg(n).arg(c.label);
+        if (n) summary << QStringLiteral("%1 %2").arg(n).arg(Text::tr(c.label));
     }
     QList<std::pair<QString, QJsonObject>> singleWrites;
     for (const auto &[key, file] : singles()) {
@@ -137,36 +140,36 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         const bool ex = QFile::exists(file);
         conflicts += ex;
         singleWrites.append({file, o});
-        summary << (QLatin1String(key) == QLatin1String("scenes_auto") ? QStringLiteral("automatic switching") : QStringLiteral("game launch settings"));
+        summary << (QLatin1String(key) == QLatin1String("scenes_auto") ? Text::tr("automatic switching") : Text::tr("game launch settings"));
         if (ex) singleWrites.back().second["__exists"] = true;
     }
-    if (entries.isEmpty() && singleWrites.isEmpty()) { done("Import: the bundle is empty."); return; }
+    if (entries.isEmpty() && singleWrites.isEmpty()) { done(Text::tr("Import: the bundle is empty."), true); return; }
 
     const QJsonObject from = b.value("machine").toObject(), here = machine();
     auto fromStr = [&](const char *k, const QString &def) { return from.value(QLatin1String(k)).toString(def).left(64); };
-    QString text = QStringLiteral("Bundle from %1 (%2):\n\n• %3")
-        .arg(fromStr("product", QStringLiteral("unknown machine")), b.value("created").toString().left(10), summary.join("\n• "));
-    if (rejected) text += QStringLiteral("\n\n%1 item(s) with invalid names were left out.").arg(rejected);
+    QString text = Text::tr("Bundle from %1 (%2):\n\n• %3")
+        .arg(fromStr("product", Text::tr("unknown machine")), b.value("created").toString().left(10), summary.join("\n• "));
+    if (rejected) text += QStringLiteral("\n\n") + Text::tr("%1 item(s) with invalid names were left out.").arg(rejected);
     if (from.value("product") != here.value("product") || from.value("bios") != here.value("bios"))
-        text += QStringLiteral("\n\n⚠ Made on %1 / BIOS %2 — this machine is %3 / BIOS %4. Curve Optimizer offsets, undervolts and "
+        text += QStringLiteral("\n\n") + Text::tr("⚠ Made on %1 / BIOS %2 — this machine is %3 / BIOS %4. Curve Optimizer offsets, undervolts and "
                                "GPU curves are specific to one chip: check them before applying.")
                     .arg(fromStr("product", QStringLiteral("?")), fromStr("bios", QStringLiteral("?")),
                          here.value("product").toString("?"), here.value("bios").toString("?"));
 
-    QMessageBox box(QMessageBox::Question, "Import settings", text, QMessageBox::NoButton, parent);
+    QMessageBox box(QMessageBox::Question, Text::tr("Import settings"), text, QMessageBox::NoButton, parent);
     box.setTextFormat(Qt::PlainText);
     QPushButton *overwrite = nullptr, *keep = nullptr, *go = nullptr;
     if (conflicts) {
-        box.setInformativeText(QStringLiteral("%1 item(s) already exist here.").arg(conflicts));
-        overwrite = box.addButton("Overwrite existing", QMessageBox::AcceptRole);
-        keep = box.addButton("Keep existing", QMessageBox::AcceptRole);
+        box.setInformativeText(Text::tr("%1 item(s) already exist here.").arg(conflicts));
+        overwrite = box.addButton(Text::tr("Overwrite existing"), QMessageBox::AcceptRole);
+        keep = box.addButton(Text::tr("Keep existing"), QMessageBox::AcceptRole);
     } else {
-        go = box.addButton("Import", QMessageBox::AcceptRole);
+        go = box.addButton(Text::tr("Import"), QMessageBox::AcceptRole);
     }
     box.addButton(QMessageBox::Cancel);
     box.exec();
     const auto *selected = box.clickedButton();
-    if (!selected || (selected != overwrite && selected != keep && selected != go)) { done({}); return; }
+    if (!selected || (selected != overwrite && selected != keep && selected != go)) { done({}, true); return; }
     const bool replace = selected == overwrite;
 
     // Scene "command" fields are programs this app starts on its own (at
@@ -185,18 +188,18 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         }
     bool keepCommands = true;
     if (!commands.isEmpty()) {
-        QMessageBox cb(QMessageBox::Warning, "Import settings",
-                       QStringLiteral("%1 scene(s) in this bundle run a command when the scene is applied — "
+        QMessageBox cb(QMessageBox::Warning, Text::tr("Import settings"),
+                       Text::tr("%1 scene(s) in this bundle run a command when the scene is applied — "
                                       "automatically at login, on AC/battery changes or at game start:").arg(commands.size()),
                        QMessageBox::NoButton, parent);
-        cb.setInformativeText("Only keep them if you know exactly what they do.");
+        cb.setInformativeText(Text::tr("Only keep them if you know exactly what they do."));
         cb.setDetailedText(commands.join('\n'));
-        QPushButton *strip = cb.addButton("Import without commands", QMessageBox::AcceptRole);
-        QPushButton *withCmd = cb.addButton("Import with commands", QMessageBox::DestructiveRole);
+        QPushButton *strip = cb.addButton(Text::tr("Import without commands"), QMessageBox::AcceptRole);
+        QPushButton *withCmd = cb.addButton(Text::tr("Import with commands"), QMessageBox::DestructiveRole);
         cb.addButton(QMessageBox::Cancel);
         cb.setDefaultButton(strip);
         cb.exec();
-        if (cb.clickedButton() != strip && cb.clickedButton() != withCmd) { done({}); return; }
+        if (cb.clickedButton() != strip && cb.clickedButton() != withCmd) { done({}, true); return; }
         keepCommands = cb.clickedButton() == withCmd;
     }
 
@@ -210,22 +213,22 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
             const QString input = ReactiveLighting::captureInput(id);
             if (!input.isEmpty())
                 captures << QStringLiteral("%1:  %2 (%3)").arg(e.name, id,
-                                input == QLatin1String("screen") ? QStringLiteral("captures the screen") : QStringLiteral("listens to system audio"));
+                                input == QLatin1String("screen") ? Text::tr("captures the screen") : Text::tr("listens to system audio"));
         }
     bool keepCaptures = true;
     if (!captures.isEmpty()) {
-        QMessageBox cb(QMessageBox::Warning, "Import settings",
-                       QStringLiteral("%1 scene(s) in this bundle start a live lighting effect that captures the screen "
+        QMessageBox cb(QMessageBox::Warning, Text::tr("Import settings"),
+                       Text::tr("%1 scene(s) in this bundle start a live lighting effect that captures the screen "
                                       "or listens to system audio when the scene is applied:").arg(captures.size()),
                        QMessageBox::NoButton, parent);
-        cb.setInformativeText("Without them, these scenes leave live lighting as it is.");
+        cb.setInformativeText(Text::tr("Without them, these scenes leave live lighting as it is."));
         cb.setDetailedText(captures.join('\n'));
-        QPushButton *strip = cb.addButton("Import without capture effects", QMessageBox::AcceptRole);
-        QPushButton *withCapture = cb.addButton("Import with capture effects", QMessageBox::DestructiveRole);
+        QPushButton *strip = cb.addButton(Text::tr("Import without capture effects"), QMessageBox::AcceptRole);
+        QPushButton *withCapture = cb.addButton(Text::tr("Import with capture effects"), QMessageBox::DestructiveRole);
         cb.addButton(QMessageBox::Cancel);
         cb.setDefaultButton(strip);
         cb.exec();
-        if (cb.clickedButton() != strip && cb.clickedButton() != withCapture) { done({}); return; }
+        if (cb.clickedButton() != strip && cb.clickedButton() != withCapture) { done({}, true); return; }
         keepCaptures = cb.clickedButton() == withCapture;
     }
 
@@ -233,22 +236,22 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
     // is imported switched off unless the user turns it on here.
     for (auto &[file, o] : singleWrites) {
         if (file != configDir() + "/scenes.json" || !o.value("auto").toBool() || (!replace && QFile::exists(file))) continue;
-        QMessageBox cb(QMessageBox::Question, QCoreApplication::translate("ScenesTab", "Import settings"),
-                       QCoreApplication::translate("ScenesTab", "This bundle switches scenes automatically (AC: %1, battery: %2, app rules: %3). Turn automatic switching on here?")
+        QMessageBox cb(QMessageBox::Question, Text::tr("Import settings"),
+                       Text::tr("This bundle switches scenes automatically (AC: %1, battery: %2, app rules: %3). Turn automatic switching on here?")
                            .arg(o.value("on_ac").toString(QStringLiteral("—")).left(64), o.value("on_battery").toString(QStringLiteral("—")).left(64))
                            .arg(o.value("rules").toArray().size()),
                        QMessageBox::NoButton, parent);
         cb.setTextFormat(Qt::PlainText);
-        QPushButton *off = cb.addButton(QCoreApplication::translate("ScenesTab", "Import switched off"), QMessageBox::AcceptRole);
-        QPushButton *on = cb.addButton(QCoreApplication::translate("ScenesTab", "Import and turn on"), QMessageBox::DestructiveRole);
+        QPushButton *off = cb.addButton(Text::tr("Import switched off"), QMessageBox::AcceptRole);
+        QPushButton *on = cb.addButton(Text::tr("Import and turn on"), QMessageBox::DestructiveRole);
         cb.addButton(QMessageBox::Cancel);
         cb.setDefaultButton(off);
         cb.exec();
-        if (cb.clickedButton() != off && cb.clickedButton() != on) { done({}); return; }
+        if (cb.clickedButton() != off && cb.clickedButton() != on) { done({}, true); return; }
         if (cb.clickedButton() == off) o["auto"] = false;
     }
 
-    if (!unlock::Manager::instance().canWrite(session)) { done("Import failed: the window was locked."); return; }
+    if (!unlock::Manager::instance().canWrite(session)) { done(Text::tr("Import failed: the window was locked."), false); return; }
 
     int written = 0, skipped = 0, failed = 0;
     QList<Entry> nvidia;
@@ -282,13 +285,13 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
     }
 
     auto result = [=](int nvOk, const QStringList &nvErr) {
-        QString r = QStringLiteral("Imported %1 item(s)").arg(written + nvOk);
-        if (skipped) r += QStringLiteral(", kept %1 existing").arg(skipped);
-        if (failed) r += QStringLiteral(", %1 could not be written").arg(failed);
+        QString r = Text::tr("Imported %1 item(s)").arg(written + nvOk);
+        if (skipped) r += Text::tr(", kept %1 existing").arg(skipped);
+        if (failed) r += Text::tr(", %1 could not be written").arg(failed);
         if (!nvErr.isEmpty()) r += QStringLiteral(". NVIDIA: ") + nvErr.join("; ");
         return r.endsWith('.') ? r : r + '.';
     };
-    if (nvidia.isEmpty()) { done(result(0, {})); return; }
+    if (nvidia.isEmpty()) { done(result(0, {}), true); return; }
 
     // NVIDIA profiles live in /etc/nvcurve/profiles: one pkexec each, in
     // sequence; the helper validates every profile before writing it.
@@ -302,10 +305,10 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
     QPointer<QObject> ctx(parent ? static_cast<QObject *>(parent) : QCoreApplication::instance());
     *step = [=](int i) {
         if (!ctx) return;
-        if (i >= nvidia.size()) { done(result(state->first, state->second)); return; }
+        if (i >= nvidia.size()) { done(result(state->first, state->second), true); return; }
         if (!unlock::Manager::instance().canWrite(session)) {
-            state->second << QStringLiteral("import stopped because the window was locked");
-            done(result(state->first, state->second));
+            state->second << Text::tr("import stopped because the window was locked");
+            done(result(state->first, state->second), true);
             return;
         }
         const Entry &e = nvidia[i];
