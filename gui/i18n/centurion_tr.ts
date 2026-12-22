@@ -14796,8 +14796,44 @@ sudo centurion-calibrate --restore
             <translation>Ayar, kaynak ve gerekçe ara…</translation>
         </message>
         <message>
-            <source> (live unverified)</source>
-            <translation> (canlı değer doğrulanmadı)</translation>
+            <source>Stability penalty in this report: %1</source>
+            <translation>Bu rapordaki kararlılık cezası: %1</translation>
+        </message>
+        <message>
+            <source>Nothing is written.</source>
+            <translation>Hiçbir şey yazılmaz.</translation>
+        </message>
+        <message>
+            <source>Restore originals returns the value saved before Centurion first changed it.</source>
+            <translation>“Orijinalleri geri yükle”, Centurion'ın ilk değişikliğinden önce kaydedilen değere döndürür.</translation>
+        </message>
+        <message>
+            <source>The helper reads and saves the value first; a value it cannot read is not overwritten.</source>
+            <translation>Yardımcı program önce değeri okuyup kaydeder; okuyamadığı değerin üzerine yazmaz.</translation>
+        </message>
+        <message>
+            <source>Restore originals returns the value held just before Apply (now %1).</source>
+            <translation>“Orijinalleri geri yükle”, uygulamadan hemen önceki değere döndürür (şu an %1).</translation>
+        </message>
+        <message>
+            <source>Risk: %1</source>
+            <translation>Risk: %1</translation>
+        </message>
+        <message>
+            <source>not flagged</source>
+            <translation>işaretlenmedi</translation>
+        </message>
+        <message>
+            <source>Support: %1</source>
+            <translation>Destek: %1</translation>
+        </message>
+        <message>
+            <source>Live value: %1 (%2)</source>
+            <translation>Canlı değer: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>Undo: %1</source>
+            <translation>Geri dönüş: %1</translation>
         </message>
         <message>
             <source>Changes or unverified</source>

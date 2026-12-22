@@ -157,3 +157,18 @@ Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60,
 - Kalan: gerçek Gentoo'da `emerge` denenmedi.
 - Ek (kullanıcı onayıyla): `doc_consistency::constants_match_doc` de eskimiş testti; aradığı cümle `AUTOTUNE.md`'deki
   "up to 0.3 below the entry threshold" ile eşitlendi. Değer ve belge değişmedi. CI'daki `rust` işini durduran test buydu.
+
+## CAL-A08 — Eylem başına risk, destek, geri okuma ve geri dönüş
+
+- Karar: **Yaz**.
+- Durum: **yazılım PASS**.
+- Önceden kapalı olan: desteklenmeyen ayar uygulanamıyordu (`collectValues`, yardımcı program `not available`), uygulama
+  onayı riskli ayarları sayıyordu, İşlem Günlüğü geri okuma sonucunu ayar başına ayırıyordu.
+- Değişiklik (`showAutotuneReport`, yardımcı program değişmedi):
+  - `caution`, çakışma veya kararlılık cezası (< -0,05; `application_advice` ile aynı eşik) olan satırda ⚠.
+  - "live unverified" yerine ayrı durum: kullanılamıyor, eski, önbellekten, okunamıyor.
+  - Seçilen satırın ayrıntısında Risk, Destek, Canlı değer, Geri dönüş.
+  - Önerilmeyen ayarın nedeni, ör. `safety audit: …`.
+- Doğrulama: gerçek rapor penceresi ekransız açıldı; sekiz satırda riskli, cezalı, kullanılamayan, okunamayan, önbellekli, zaten
+  etkin, sahipli ve normal ayar denendi; eski geri okuma ayrıca, İngilizce ve Türkçe. Kalıcı test eklenmedi.
+- Kalan: gerçek kalibrasyon verisi olan makinede raporun gözle kontrolü.
