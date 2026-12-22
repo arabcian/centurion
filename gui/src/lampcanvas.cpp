@@ -171,13 +171,13 @@ QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys) {
         at.append(QPointF(layout.lamps[lamp].x() * layout.aspect, layout.lamps[lamp].y()));
     }
     for (qsizetype i = 0; i < out.size(); ++i) {
-        // A bar runs towards the nearest lamp of the strip and meets it half way.
+        // A bar runs towards the nearest lamp of the strip and meets it half way (a little over, against rounding seams).
         QPointF nearest(unit, 0);
         for (qsizetype o = 0; o < out.size(); ++o) {
             const QPointF d = at[o] - at[i];
             if (!d.isNull() && std::hypot(d.x(), d.y()) < std::hypot(nearest.x(), nearest.y())) nearest = d;
         }
-        const double length = std::hypot(nearest.x(), nearest.y()), thickness = unit * 0.2;
+        const double length = std::hypot(nearest.x(), nearest.y()) * 1.1, thickness = unit * 0.2;
         const QSizeF size = std::abs(nearest.x()) >= std::abs(nearest.y()) ? QSizeF(length, thickness) : QSizeF(thickness, length);
         out[i].rect = QRectF(at[i] - QPointF(size.width() / 2, size.height() / 2), size);
     }
