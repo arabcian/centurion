@@ -122,6 +122,44 @@ static QLabel *muted(const QString &t) {
     return l;
 }
 
+namespace {
+// The scene editor: two columns of fields while they fit, one under the other in a narrow page. The fields stay
+// direct children of the box, which is how updateDirty() finds them.
+class EditorBox final : public QGroupBox {
+public:
+    explicit EditorBox(const QString &title) : QGroupBox(title) {}
+    QBoxLayout *columns = nullptr;
+    QGridLayout *addColumn(const QString &heading) {
+        auto *side = new QVBoxLayout;
+        side->setSpacing(theme::GAP_S);
+        auto *head = new QLabel(heading);
+        head->setProperty("role", "groupTitle");
+        side->addWidget(head);
+        auto *grid = new QGridLayout;
+        side->addLayout(grid);
+        side->addStretch(1);
+        columns->addLayout(side, 1);
+        return grid;
+    }
+    QSize minimumSizeHint() const override {
+        // The columns' own minimum, as if stacked: the page may get narrower than both together.
+        if (!columns) return QGroupBox::minimumSizeHint();
+        const QMargins m = layout()->contentsMargins();
+        return {std::max(columns->itemAt(0)->minimumSize().width(), columns->itemAt(1)->minimumSize().width()) + m.left() + m.right(),
+                QGroupBox::minimumSizeHint().height()};
+    }
+protected:
+    bool event(QEvent *e) override {
+        if (columns && isVisible() && (e->type() == QEvent::Show || e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest)) {
+            const int both = columns->itemAt(0)->minimumSize().width() + columns->itemAt(1)->minimumSize().width() + columns->spacing();
+            const auto want = layout()->contentsRect().width() >= both ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+            if (columns->direction() != want) columns->setDirection(want);
+        }
+        return QGroupBox::event(e);
+    }
+};
+}
+
 SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(engine) {
     connect(engine_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state, const QString &detail) {
         history_.append(StepEvent{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
@@ -226,7 +264,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     });
     ll->addWidget(list_, 1);
     auto *diagnose = new QPushButton(tr("Health && conflicts…"));
-    ll->addWidget(diagnose);
+    if (!work) ll->addWidget(diagnose);
     connect(diagnose,&QPushButton::clicked,this,&ScenesTab::healthReport);
     auto *stackRow = new QHBoxLayout;
     auto *push = new QPushButton(tr("Push"));
@@ -240,14 +278,23 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     });
     connect(pop,&QPushButton::clicked,eng_,&SceneEngine::popScene);
     auto *add = new QPushButton(tr("New scene…"));
-    ll->addWidget(add);
+    if (work) {  // three equal pairs instead of rows of different widths
+        auto *first = new QHBoxLayout;
+        first->addWidget(add, 1);
+        first->addWidget(diagnose, 1);
+        ll->insertLayout(ll->indexOf(stackRow), first);
+        stackRow->setStretch(0, 1);
+        stackRow->setStretch(1, 1);
+    } else {
+        ll->addWidget(add);
+    }
     auto *io = new QHBoxLayout;
     io->setSpacing(4);
     auto *exp = new QPushButton(tr("Export…"));
     auto *imp = new QPushButton(tr("Import…"));
     exp->setToolTip(tr("Save scenes, Optimizations presets, game-launch settings and every CPU / GPU curve profile to one file"));
     imp->setToolTip(tr("Load a file made with Export… (backup, reinstall, another machine of the same model)"));
-    for (QPushButton *b : {exp, imp}) { b->setObjectName("btnMini"); io->addWidget(b); }
+    for (QPushButton *b : {exp, imp}) { if (!work) b->setObjectName("btnMini"); io->addWidget(b, work ? 1 : 0); }
     ll->addLayout(io);
     connect(exp, &QPushButton::clicked, this, [this] {
         const QString def = QDir::homePath() + "/centurion-" + QDate::currentDate().toString(Qt::ISODate) + ".centurion.json";
@@ -285,8 +332,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     // A little wider in Experimental so long scene names do not truncate.
     // The right editor keeps its original content and operational callbacks.
     if (theme::experimentalEnabled()) {
-        leftHost->setMinimumWidth(176);
-        leftHost->setMaximumWidth(340);
+        leftHost->setMaximumWidth(340);  // the splitter keeps the minimum its paired buttons need
     } else {
         leftHost->setFixedWidth(190);
     }
@@ -306,12 +352,31 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     }
     right->setSpacing(6);
 
-    editor_ = new QGroupBox(tr("Scene"));
+    QGridLayout *g = nullptr, *surroundings = nullptr;
+    QVBoxLayout *editorLayout = nullptr;
+    if (work) {
+        // Full-width combo boxes for one word each left the page half empty: two columns by subject.
+        auto *box = new EditorBox(tr("Scene"));
+        editor_ = box;
+        editorLayout = new QVBoxLayout(box);
+        editorLayout->setSpacing(theme::GAP_M);
+        editorLayout->setSizeConstraint(QLayout::SetNoConstraint);
+        box->columns = new QBoxLayout(QBoxLayout::LeftToRight);
+        box->columns->setSpacing(theme::GAP_XL);
+        editorLayout->addLayout(box->columns);
+        g = box->addColumn(tr("Performance"));
+        surroundings = box->addColumn(tr("Light, display and shortcut"));
+    } else {
+        editor_ = new QGroupBox(tr("Scene"));
+        g = new QGridLayout(editor_);
+    }
     right->addWidget(editor_);
-    auto *g = new QGridLayout(editor_);
-    g->setHorizontalSpacing(10);
-    g->setVerticalSpacing(6);
-    g->setColumnStretch(1, 1);
+    for (QGridLayout *grid : {g, surroundings}) {
+        if (!grid) continue;
+        grid->setHorizontalSpacing(10);
+        grid->setVerticalSpacing(6);
+        grid->setColumnStretch(1, 1);
+    }
     int row = 0;
     auto addRow = [&](const QString &label, QWidget *w, const QString &tip) {
         auto *l = muted(label);
@@ -395,6 +460,8 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     addRow(tr("Optimizations"), tuning_,
            tr("An Optimizations preset. Switching presets restores every knob the new one does not set, "
            "so nothing from the previous scene lingers. A running game's tuning is never touched."));
+    auto *performance = g;
+    if (surroundings) { g = surroundings; row = 0; }
     if (win_->lighting()) {
         lightProfile_ = new QComboBox;
         lightProfile_->addItem(tr("Unchanged"), -1);
@@ -533,10 +600,11 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     addRow(tr("Shortcut"), scRow, tr("A key combination that applies this scene from anywhere. Click the field and press the keys, then Save. "
                               "It is registered with the desktop (global-shortcuts portal), which may ask you to confirm it and "
                               "can change it later in its own shortcut settings."));
-    for (int i=0; i<g->count(); ++i) {
-        auto *field = g->itemAt(i)->widget();
-        if (field && !qobject_cast<QLabel *>(field)) field->setProperty("sceneField",true);
-    }
+    for (QGridLayout *grid : {performance, g})
+        for (int i=0; i<grid->count(); ++i) {
+            auto *field = grid->itemAt(i)->widget();
+            if (field && !qobject_cast<QLabel *>(field)) field->setProperty("sceneField",true);
+        }
     auto *tools = new QWidget;
     auto *toolsLayout = new QHBoxLayout(tools);
     toolsLayout->setContentsMargins(0,0,0,0);
@@ -904,7 +972,8 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     });
     eb->addWidget(diff);
     eb->addWidget(apply_);
-    g->addLayout(eb, row++, 0, 1, 4);
+    if (editorLayout) editorLayout->addLayout(eb);
+    else g->addLayout(eb, row++, 0, 1, 4);
 
     empty_ = muted(tr("No scenes yet. A scene bundles a power profile, firmware limits, CPU and GPU curves and an "
                    "Optimizations preset (and keyboard lighting) under one name — create one with New…"));
@@ -956,6 +1025,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         QString err;
         if (!eng_->setPaused(on, &err)) { syncPause(!on); setStatus(tr("Could not save the pause setting: %1").arg(err), theme::DANGER); }
     });
+    experimentalui::ColumnBox *below = nullptr;
     if (theme::experimentalEnabled()) {
         // Pause is an immediate action and must never be buried behind the
         // secondary automation disclosure. Reparent the original button into
@@ -963,10 +1033,13 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         ag->removeWidget(pause_);
         left->insertWidget(0, pause_);
         QWidget::setTabOrder(imp, pause_);
-        auto *advanced = experimentalui::disclosure(tr("AUTOMATION  ·  Triggers and active-scene rules"), autoBox);
-        right->addWidget(advanced);
+        // Side by side under the editor: what switches scenes, and what the last switch did.
+        below = new experimentalui::ColumnBox(theme::GAP_S);
+        below->addPart(autoBox);
+        right->addWidget(below, 1);
+    } else {
+        right->addWidget(autoBox);
     }
-    right->addWidget(autoBox);
 
     if (mangohud::available()) {
         mangohud_ = new QCheckBox(tr("Show the active scene and power profile in games (MangoHud)"));
@@ -989,16 +1062,30 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         right->addWidget(mangohud_);
     }
 
+    auto *result = right;
+    if (below) {
+        auto *resultBox = new QGroupBox(tr("Last Apply"));
+        result = new QVBoxLayout(resultBox);
+        result->setSpacing(theme::GAP_S);
+        below->addPart(resultBox);
+    }
     status_ = new QLabel;
     status_->setWordWrap(true);
-    right->addWidget(status_);
+    result->addWidget(status_);
     // Last apply, per component: a refused GPU step does not hide the fan and CPU steps that went through.
     lastApply_ = new QLabel;
     lastApply_->setWordWrap(true);
     lastApply_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     lastApply_->setVisible(false);
-    right->addWidget(lastApply_);
-    right->addStretch(1);
+    result->addWidget(lastApply_);
+    if (below) {
+        noApply_ = muted(tr("Nothing has been applied since Centurion started. The result of each step appears here."));
+        noApply_->setWordWrap(true);
+        result->insertWidget(0, noApply_);
+        result->addStretch(1);
+        static_cast<QGridLayout *>(autoBox->layout())->setRowStretch(5, 1);
+    }
+    if (!below) right->addStretch(1);
     if (theme::experimentalEnabled()) {
         work->setStretchFactor(0, 2);
         work->setStretchFactor(1, 8);
@@ -1515,7 +1602,9 @@ void ScenesTab::updateFirmwareLabel() {
         return QStringLiteral("<td style='white-space:nowrap; padding-left:%1px'>%2</td>"
                               "<td align='right' style='white-space:nowrap; padding-left:10px'><b>%3</b></td>"
                               "<td style='white-space:nowrap; padding-left:8px; color:%4; font-size:small'>%5</td>")
-            .arg(gap ? 28 : 0).arg(l.f.name.toHtmlEscaped(), val.toHtmlEscaped(), QString::fromLatin1(theme::MUTED), l.key.toHtmlEscaped());
+            // The half-width column has no room for the attribute's own name: it stays in the tooltip.
+            .arg(gap ? 28 : 0).arg(l.f.name.toHtmlEscaped(), val.toHtmlEscaped(), QString::fromLatin1(theme::MUTED),
+                 theme::experimentalEnabled() ? QString() : l.key.toHtmlEscaped());
     };
     QString html = QStringLiteral("<table cellspacing='0' cellpadding='0'>");
     for (int r = 0; r < rows; ++r) {
@@ -2013,6 +2102,7 @@ void ScenesTab::syncActivity() {
 void ScenesTab::syncLastApply() {
     lastApply_->setText(state_->lastApply_);
     lastApply_->setVisible(!state_->lastApply_.isEmpty());
+    if (noApply_) noApply_->setVisible(state_->lastApply_.isEmpty());
 }
 
 void SceneTabState::updateLastApply(const QString &scene) {
@@ -2027,7 +2117,9 @@ void SceneTabState::updateLastApply(const QString &scene) {
                            : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
         QString detail = QString::fromStdString(c.detail);
         if (detail.size() > 160) detail = detail.left(160) + QStringLiteral("…");
-        rows << QStringLiteral("<span style='color:%1'>%2</span> %3 — %4%5")
+        rows << (theme::experimentalEnabled()
+                     ? QStringLiteral("<tr><td style='color:%1; padding-right:8px'>%2</td><td style='white-space:nowrap; padding-right:14px'><b>%3</b></td><td>%4%5</td></tr>")
+                     : QStringLiteral("<span style='color:%1'>%2</span> %3 — %4%5"))
                     .arg(QLatin1String(color), mark, scenes::stepLabel(QString::fromStdString(c.step)).toHtmlEscaped(),
                          scenes::outcomeLabel(QString::fromStdString(c.state)).toHtmlEscaped(),
                          detail.isEmpty() ? QString() : QStringLiteral(": ") + detail.toHtmlEscaped());
@@ -2036,7 +2128,9 @@ void SceneTabState::updateLastApply(const QString &scene) {
     if (sum.mixed())
         head += QStringLiteral("<br>") + ScenesTab::tr("%1 successful steps, %2 failed. See Execution Log for recovery results.")
                                              .arg(sum.count(Bucket::Applied)).arg(sum.count(Bucket::Failed));
-    lastApply_ = head + (rows.isEmpty() ? QString() : QStringLiteral("<br>") + rows.join(QStringLiteral("<br>")));
+    if (rows.isEmpty()) lastApply_ = head;
+    else if (theme::experimentalEnabled()) lastApply_ = head + QStringLiteral("<table cellspacing='2' cellpadding='0'>") + rows.join(QString()) + QStringLiteral("</table>");
+    else lastApply_ = head + QStringLiteral("<br>") + rows.join(QStringLiteral("<br>"));
 }
 
 #include "scenestudioeditor.inc"

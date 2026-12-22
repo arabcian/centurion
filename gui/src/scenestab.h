@@ -114,7 +114,7 @@ private:
     QComboBox *onAc_, *onBattery_;
     QLabel *power_, *status_, *empty_;
     QLabel *rulesNote_ = nullptr;
-    QLabel *lastApply_ = nullptr;
+    QLabel *lastApply_ = nullptr, *noApply_ = nullptr;
 
     QJsonObject studio_;
     void editStudio();
