@@ -765,6 +765,20 @@ static QRgb sceneAmbient(const QImage &pixels) {
     return hsv(std::max(0.0f, hue), (1.0 - std::pow(1.0 - saturation, 3.0)) * coverage, AmbientLevel);
 }
 
+// The blurred hue of the picture around a spot, at a given level.
+static QRgb softColor(const QImage &pixels, const QPointF &point, double level) {
+    const int cx = qRound(point.x() * 63), cy = qRound(point.y() * 35);
+    int red = 0, green = 0, blue = 0, count = 0;
+    for (int y = std::max(0, cy - 6); y <= std::min(35, cy + 6); y += 2) {
+        const auto *line = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
+        for (int x = std::max(0, cx - 8); x <= std::min(63, cx + 8); x += 2, ++count)
+            red += qRed(line[x]), green += qGreen(line[x]), blue += qBlue(line[x]);
+    }
+    float hue, saturation, value;
+    QColor(vivid(qRgb(red / count, green / count, blue / count))).getHsvF(&hue, &saturation, &value);
+    return hsv(std::max(0.0f, hue), saturation, level);
+}
+
 // Each screen mode reads a different signal from the same capture grid. Four-zone
 // keyboards integrate full-height columns so a small detail still reaches a lamp.
 struct ScreenTile {
@@ -1072,8 +1086,8 @@ static void trackScreen(LiveMode mode, const QImage &pixels, int columns, Motion
     const QImage previous = std::exchange(state.previous, pixels);
     if (mode == LiveMode::PanCompass) {
         state.unchanged += seconds;
-        state.strength *= decay(0.83, ticks);
-        if (state.strength < 1.0 / 255) state.strength = 0;
+        // The bands glide on and fade out over 1.2 s when the picture stops.
+        state.strength = std::max(0.0, state.strength - seconds / 1.2);
         if (fresh && !previous.isNull()) {
             const double elapsed = std::max(state.unchanged, EffectTick / 4);
             state.unchanged = 0;
@@ -1114,6 +1128,7 @@ static void trackScreen(LiveMode mode, const QImage &pixels, int columns, Motion
 
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode, MotionHistory *motion, std::optional<double> paletteTurns) {
     if (image.isNull()) return {};
+    if (mode == LiveMode::PanCompass) paletteTurns.reset();  // here a colour means a direction
     const auto pixels = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
     const bool fourZones = layout.lamps.size() == 4;
     // Embers and focus follow details a key wide; glass panes span a few keys.
@@ -1187,7 +1202,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         const QPointF last = state.focus.value_or(focusTarget);
         state.focus = last + (focusTarget - last) * approach(0.38, ticks);
     }
-    const QRgb ambient = mode == LiveMode::Screen || mode == LiveMode::PanCompass ? sceneAmbient(pixels) : qRgb(2, 1, 4);
+    const QRgb ambient = mode == LiveMode::Screen ? sceneAmbient(pixels) : qRgb(2, 1, 4);
     int key = 0;
     const int keys = layout.roles.isEmpty() ? int(layout.lamps.size()) : int(std::count(layout.roles.cbegin(), layout.roles.cend(), LampRole::Key));
     QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
@@ -1245,7 +1260,12 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             const double phase = PanBands * (along + 0.5) - state.drift;
             const double ridge = std::max(0.0, 1.0 - 3.4 * std::abs(phase - std::round(phase)));
             const double hue = 0.49 + std::atan2(heading.y(), heading.x()) / (2 * std::numbers::pi);
-            color = mix(ambient, hsv(hue, 0.94, 1.0), state.strength * ridge);
+            // Without a pan the keys rest in the soft colours of the picture; the ground steps back behind the bands.
+            const QRgb ground = softColor(pixels, p, std::lerp(0.30, AmbientLevel, std::min(1.0, 1.5 * state.strength)));
+            double band = ridge;
+            // The rear strip is the compass needle: a light on the side the picture moves to.
+            if (layout.role(lamp) == LampRole::Rear) band = std::exp(-std::pow((across - 0.45 * heading.x()) / 0.09, 2));
+            color = mix(ground, hsv(hue, 0.94, 1.0), state.strength * band);
             break;
         }
         case LiveMode::InkContour: {

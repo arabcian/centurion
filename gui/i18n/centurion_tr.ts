@@ -38592,8 +38592,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Ekran renkleri vitray camlarına dönüşür.</translation>
     </message>
     <message>
-        <source>Camera pans send colored bands across the keys.</source>
-        <translation>Kamera dönüşleri tuşlardan renkli bantlar geçirir.</translation>
+        <source>The keys rest in the picture's colors; camera pans send colored bands across them.</source>
+        <translation>Tuşlar görüntünün renklerinde durur; kamera dönüşleri üstlerinden renkli bantlar geçirir.</translation>
     </message>
     <message>
         <source>Edges in the picture are drawn in two inks.</source>

@@ -339,6 +339,48 @@ static void emberTests(const LampLayout &board) {
     check(upper > 0.1 && upper > 5 * lower, "heat rises from where something moved");
 }
 
+// E-15: the compass rests in the picture's colours, points where the picture goes and glides to a stop.
+static void compassTests(const LampLayout &board) {
+    QImage image(64, 36, QImage::Format_RGB32);
+    const auto view = [&](double dx, double dy) {
+        for (int y = 0; y < 36; ++y)
+            for (int x = 0; x < 64; ++x) {
+                const double u = x - dx, v = y - dy;
+                const int level = int(128 + 45 * std::sin(0.5 * u + 0.2 * v) + 45 * std::cos(0.6 * v - 0.25 * u));
+                image.setPixel(x, y, qRgb(level, level * 3 / 4, level / 2));
+            }
+        return image;
+    };
+    MotionHistory still;
+    const auto resting = screenFrame(board, view(0, 0), LiveMode::PanCompass, &still);
+    int dark = 0;
+    for (int lamp = 0; lamp < 319; ++lamp) dark += QColor(lampColor(resting, lamp)).valueF() < 0.3;
+    check(dark < 0.3 * 319, "without a pan the keys rest in the colours of the picture");
+    check(screenFrame(board, view(0, 0), LiveMode::PanCompass, nullptr, 0.4) == resting, "the compass colours are never rotated");
+    for (int degrees = 0; degrees < 360; degrees += 45) {
+        const double angle = degrees * std::numbers::pi / 180;
+        MotionHistory state;
+        state.seconds = 1.0 / 30;
+        QByteArray frame;
+        for (int i = 0; i < 12; ++i) frame = screenFrame(board, view(0.7 * i * std::cos(angle), 0.7 * i * std::sin(angle)), LiveMode::PanCompass, &state);
+        const double off = std::remainder(std::atan2(state.direction.y(), state.direction.x()) - angle, 2 * std::numbers::pi);
+        check(state.strength > 0.5 && std::abs(off) < 15 * std::numbers::pi / 180, "the compass finds the direction of a pan");
+        double needle = 0, weight = 0;
+        for (int lamp : rearStripLamps(board)) {
+            const double light = std::pow(QColor(lampColor(frame, lamp)).valueF(), 8);
+            needle += light * (board.place(lamp).x() - 0.5);
+            weight += light;
+        }
+        check(std::abs(needle / weight - 0.45 * std::cos(angle)) < 0.12, "the needle on the rear strip points along the pan");
+        view(0, 0);
+        const auto stop = image.copy();
+        screenFrame(board, stop, LiveMode::PanCompass, &state);
+        int frames = 0;
+        while (state.strength > 0 && frames < 60) screenFrame(board, stop, LiveMode::PanCompass, &state), ++frames;
+        check(frames >= 20 && frames <= 37, "the bands glide to a stop in about a second");
+    }
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -707,6 +749,7 @@ int main() {
     echoTests();
     wingTests(board);
     emberTests(board);
+    compassTests(board);
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);
