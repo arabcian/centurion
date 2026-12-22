@@ -1209,6 +1209,10 @@ static void trackScreen(LiveMode mode, const QImage &pixels, int columns, Motion
         return;
     }
 
+    int change = 0;
+    for (int y = 0; y < 36 && !previous.isNull(); y += 2)
+        for (int x = 0; x < 64; x += 2) change += colorDistance(pixels.pixel(x, y), previous.pixel(x, y));
+    state.draught = std::lerp(state.draught, std::min(1.0, change / (18 * 32 * 12.0)), 1 - std::exp(-seconds / 1.5));
     std::array<Shade, 12> drapes{};
     for (int x = 0; x < columns; ++x)
         drapes[x] = shade(stageColor(pixels, x * 64 / columns, (x + 1) * 64 / columns, 0, 36));
@@ -1388,15 +1392,21 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             const double front = 1.72 * progress - 0.36 - position - bend;
             float clothHue, saturation, value;
             QColor(rounded(front < 0 ? state.drapesFrom[x] : state.drapes[x])).getHsvF(&clothHue, &saturation, &value);
-            const double pleat = fourZones ? 0 : 0.5 - 0.5 * std::cos(2 * std::numbers::pi * (5 * p.x() + 0.10 * p.y() * p.y()));
+            // The pleats sway in a light draught, twice as far when the picture moves. The strips are the hem: no pleats.
+            const double sway = 0.04 * (1 + state.draught) * std::sin(2 * std::numbers::pi * 0.08 * state.clock);
+            const bool hem = layout.role(lamp) != LampRole::Key;
+            const double pleat = fourZones ? 0 : hem ? 0.35 : 0.5 - 0.5 * std::cos(2 * std::numbers::pi * (5 * (p.x() + sway) + 0.10 * p.y() * p.y()));
             const double hue = clothHue < 0 ? 0.63 : clothHue;
             color = hsv(hue - 0.09 * pleat, saturation,
                         std::min(1.0, 1.45 * value) * (1 - 0.85 * pleat));
             const double fold = std::clamp(1 - std::abs(front + 0.14) / 0.10, 0.0, 1.0);
             const double fringe = std::clamp(1 - std::abs(front + 0.23) / 0.08, 0.0, 1.0);
-            const double hem = std::clamp(1 - std::abs(front) / 0.14, 0.0, 1.0);
+            const double seam = std::clamp(1 - std::abs(front) / 0.14, 0.0, 1.0);
             color = mix(mix(color, ambient, fold), qRgb(132, 28, 255), fringe);
-            color = overAmbient(mix(color, qRgb(255, 226, 118), hem), ambient);
+            // Gold dust glitters where the seam passed in the last 0.3 s.
+            if (!fourZones && front > 0 && state.curtain < 1 && sparkle(lamp, unsigned(state.clock * 15)) < 0.25)
+                color = mix(color, qRgb(255, 214, 110), 0.8 * std::clamp(1 - front / 0.9, 0.0, 1.0) * std::min(1.0, 4 * (1 - state.curtain)));
+            color = overAmbient(mix(color, qRgb(255, 226, 118), seam), ambient);
             break;
         }
         case LiveMode::PanCompass: {

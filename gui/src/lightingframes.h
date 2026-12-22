@@ -135,6 +135,8 @@ struct MotionHistory {
     /// The curtain's drapes, one colour per screen column, and the drapes a wipe uncovers them from.
     std::array<Shade, 12> drapes{}, drapesFrom{};
     double curtain = 1;
+    /// How much the picture moves (0..1): the draught that sways the drapes.
+    double draught = 0;
     // Bottom-edge colour changes launch a wave from the hinge towards the space bar.
     // The colours are smoothed; a wave starts where they leave their recent average, and a hue family holds
     // until another clearly outweighs it, so two balanced colours do not flicker.

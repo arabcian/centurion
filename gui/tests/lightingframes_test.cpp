@@ -674,6 +674,24 @@ static void glassTests(const LampLayout &board) {
     check(qBlue(last[50]) > 3 * qRed(last[50]), "a pane has its new colour after 0.3 s");
 }
 
+// E-16: on a still picture the drapes sway, softly.
+static void curtainTests(const LampLayout &board) {
+    QImage image(64, 36, QImage::Format_RGB32);
+    image.fill(qRgb(40, 110, 200));
+    MotionHistory curtain;
+    curtain.seconds = 1.0 / 30;
+    auto last = screenFrame(board, image, LiveMode::SceneCurtain, &curtain);
+    const auto first = last;
+    double most = 0;
+    for (int frame = 0; frame < 13 * 30; ++frame) {
+        const auto now = screenFrame(board, image, LiveMode::SceneCurtain, &curtain);
+        check(meanStep(last, now) <= 0.02, "the drapes sway softly");
+        most = std::max(most, meanStep(first, now));
+        last = now;
+    }
+    check(most > 0.05, "the drapes sway on a still picture");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -1051,6 +1069,7 @@ int main() {
     weaveTests(board);
     edgeWaveTests(board);
     glassTests(board);
+    curtainTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);
