@@ -40173,7 +40173,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>First notification</source><translation>İlk bildirim</translation></message>
         <message><source>Change</source><translation>Değişim</translation></message>
         <message><source>Time after the notification</source><translation>Bildirimden sonra geçen süre</translation></message>
-        <message><source>The state is read about five times a second, so a change is known only between two readings. The time from opening the window to the first notification depends on when you pressed and is no key latency. A notification close to a change does not prove that it caused it.</source><translation>Durum saniyede yaklaşık beş kez okunur. Bu yüzden değişimin yalnızca hangi iki okuma arasında olduğu bilinir. Pencerenin açılışından ilk bildirime geçen süre, tuşa ne zaman bastığınıza bağlıdır ve tuş gecikmesi değildir. Bildirimin değişime yakın olması, ona yol açtığını kanıtlamaz.</translation></message>
+        <message><source>The state is read about five times a second, so a change is known only between two readings. The time from opening the window to the first notification depends on when you pressed and is no key latency. A notification close to a change does not prove that it caused it.</source><translation>Durum saniyede yaklaşık beş kez okunur. Bu yüzden değişimin yalnızca hangi iki okuma arasında olduğu bilinir. Kaydın başlangıcından ilk bildirime geçen süre, tuşa ne zaman bastığınıza bağlıdır ve tuş gecikmesi değildir. Bildirimin değişime yakın olması, ona yol açtığını kanıtlamaz.</translation></message>
         <message><source>%1 at %2</source><translation>%1, %2</translation></message>
         <message><source>Keyboard backlight</source><translation>Klavye aydınlatması</translation></message>
         <message><source>Not certain, notifications were lost</source><translation>Kesin değil, kayıp bildirim var</translation></message>
@@ -40183,9 +40183,9 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>%1 to %2 s</source><translation>%1 – %2 sn</translation></message>
         <message><source>Notification, no change seen</source><translation>Bildirim var, değişim görülmedi</translation></message>
         <message><source>Shared with %1</source><translation>%1 ile ortak</translation></message>
-        <message><source>A notification came, but no observed state changed, in %1 of %2 action windows.</source><translation>%2 eylem penceresinin %1 tanesinde bildirim geldi ama izlenen hiçbir durum değişmedi.</translation></message>
-        <message><source>The action may do nothing here, or change something that is not read.</source><translation>Eylem burada bir şey yapmıyor ya da okunmayan bir şeyi değiştiriyor olabilir.</translation></message>
-        <message><source>A state changed without a notification in %1 of %2 action windows.</source><translation>%2 eylem penceresinin %1 tanesinde durum, bildirim gelmeden değişti.</translation></message>
+        <message><source>A notification came, but no observed state changed, in %1 of %2 action windows.</source><translation>%2 işlem kaydının %1 tanesinde bildirim geldi ama izlenen hiçbir durum değişmedi.</translation></message>
+        <message><source>The action may do nothing here, or change something that is not read.</source><translation>İşlem burada bir şey yapmıyor ya da okunmayan bir şeyi değiştiriyor olabilir.</translation></message>
+        <message><source>A state changed without a notification in %1 of %2 action windows.</source><translation>%2 işlem kaydının %1 tanesinde durum, bildirim gelmeden değişti.</translation></message>
         <message><source>Something else can have changed it, or the firmware does not report it.</source><translation>Başka bir şey değiştirmiş olabilir ya da firmware bunu bildirmiyordur.</translation></message>
         <message><source>Keyboard backlight: not observed. The kernel reports no level for it.</source><translation>Klavye aydınlatması: gözlenmedi. Çekirdek bunun için bir düzey bildirmiyor.</translation></message>
     </context>
