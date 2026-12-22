@@ -8,7 +8,7 @@ Bu rapor işi devralan modele yazıldı ve önceki konuşmayı görmediğini var
 
 - T06, T07, T08 ve T17–T20 kodlandı. T09–T16 `main`'de kısmen var; eksikleri Bölüm 4'te.
 - **Hiçbir madde gerçek Legion / NVIDIA donanımında denenmedi.** Hiçbirine "tamamlandı" deme.
-- İncelemede bir hata doğrulandı (E1) ve bir gizlilik eksiği bulundu (E2). İkisi de `main`'de önceden vardı, düzeltilmedi.
+- İncelemede bir hata doğrulandı (E1, düzeltildi) ve bir gizlilik eksiği bulundu (E2, açık). İkisi de `main`'de önceden vardı.
 - T01–T05 plana karşı sistemli denetlenmedi. Görülen farklar Bölüm 5'te.
 
 | Commit | İçerik |
@@ -49,7 +49,7 @@ Efor: K küçük, O orta, B büyük.
 
 | Sıra | İş | Efor | Neden bu sırada |
 |---|---|---|---|
-| 1 | E1 uyku ve kayıp doğrulama zinciri | K | Doğrulanmış hata, yanlış sonuç üretiyor |
+| – | E1 uyku ve kayıp doğrulama zinciri | K | Düzeltildi |
 | 2 | E2 sahne adı | K | Gizlilik kuralı; karar 5'i sor |
 | 3 | T11 tutarsızlık ve çift farkları | K | Veri zaten var, yalnızca rapor değişir |
 | 4 | T16 geri alma sonucu | O | NVIDIA mesajı bugün yanıltabiliyor |
@@ -63,7 +63,9 @@ Donanım kabulü (Bölüm 7) bunlardan bağımsızdır ve hemen yapılabilir. T1
 
 ## 4. Eksikler
 
-### E1 · Uyku veya ölçüm kaybı doğrulama zincirini kesmiyor (T03) · hata
+### E1 · Uyku veya ölçüm kaybı doğrulama zincirini kesmiyor (T03) · düzeltildi
+
+**Bu raporu güncelleyen commit'te düzeltildi.** Uyku, 12 saniyeyi aşan boşluk veya okunamayan değer artık bekleyen değeri düşürür; model testi var. Donanımda denenmedi. Aşağısı düzeltmeden önceki durumu anlatır.
 
 - **Beklenen:** Yeni limit değerini iki ardışık okuma doğrular. Aradaki kayıp veya uyku zinciri keser.
 - **Bugün:** `LimitLog::add()` (`gui/src/testingmodel.cpp:1506`) `pending_` kaydını zamana veya uykuya bakmadan ikinci örnekle eşleştiriyor.
@@ -209,7 +211,6 @@ Sistemli denetim değil, yalnızca çalışırken görülenler:
 
 - T03: Süreler 1 / 30 / 60 dakika, planda 1 / 5 / 15.
 - T03: Yeni değerde geçen süre ve eski değere dönüş ayrı alan olarak gösterilmiyor. Dönüş yalnızca ikinci bir değişim satırı olarak görünür.
-- T03: E1.
 - T02 ve T17: Seriler çizelge değil, tablo ve özet.
 - Kural: E2.
 

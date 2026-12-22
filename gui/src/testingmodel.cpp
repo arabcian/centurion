@@ -1537,7 +1537,8 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
         }
         link_ = link;
     }
-    trackFans(sample, at, last_.isValid() && last_.msecsTo(at) <= MaxGapMs && std::abs(sample.suspendNs - lastSuspendNs_) <= 10000000);
+    const bool steady = last_.isValid() && last_.msecsTo(at) <= MaxGapMs && std::abs(sample.suspendNs - lastSuspendNs_) <= 10000000;
+    trackFans(sample, at, steady);
     // A value that could not be read once did not change. No active scene is a value of its own.
     const auto changes = [&](QMap<QString, QString> &known, const QMap<QString, QString> &now) {
         for (auto it = now.cbegin(); it != now.cend(); ++it) {
@@ -1583,7 +1584,8 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
         const bool driver = it.key().startsWith(DriverLimit);
         const auto same = [value, tolerance = driver ? 2 : 1](double other) { return std::abs(value - other) < tolerance; };
         auto &stable = stable_[it.key()];
-        const auto pending = pending_.take(it.key());
+        auto pending = pending_.take(it.key());
+        if (!steady || pending.at != last_) pending = {}; // what happened in between is unknown
         if (pending.at.isValid() && !same(pending.value) && !driver && brief_.size() < 500)
             brief_.append({pending.since, pending.at, it.key(), stable, pending.value, contexts_.last().profile, contexts_.last().supply});
         if (same(stable)) continue;

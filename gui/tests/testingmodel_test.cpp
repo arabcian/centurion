@@ -353,6 +353,24 @@ int main(int argc, char **argv) {
     CHECK(contains(watch({60, 60, 75, 60, 60, 60.6, 60, 60}).report(), "No persistent limit change observed"));
     CHECK(contains(watch({60, 60}).report(), "Not enough readable samples"));
     CHECK(watch({60, 60, 75, 75, 60, 60, 90, 90}).changes() == 3);
+    // Two readings confirm a change only when nothing was missed between them: no sleep, gap or unread value.
+    const auto interrupted = [&](const QList<double> &values, int lateS, qint64 sleptNs, int unread = -1) {
+        LimitLog log;
+        for (int i = 0; i < values.size(); ++i) {
+            LimitSample sample{power, {{"PL1 (W)", values.at(i)}}, {}};
+            if (i == unread) sample.limits.clear();
+            sample.suspendNs = i < 3 ? 0 : sleptNs;
+            log.add(sample, begin.addSecs(5 * i + (i < 3 ? 0 : lateS)));
+        }
+        return log;
+    };
+    CHECK(interrupted({60, 60, 75, 75}, 0, 0).changes() == 1);
+    for (const auto &[lateS, sleptNs] : {std::pair{3600, 3600000000000LL}, {3, 3000000000LL}, {20, 0LL}}) {
+        CHECK(interrupted({60, 60, 75, 75}, lateS, sleptNs).changes() == 0);
+        CHECK(interrupted({60, 60, 75, 75, 75}, lateS, sleptNs).changes() == 1);
+        CHECK(!contains(interrupted({60, 60, 75, 60, 60}, lateS, sleptNs).report(), "1 brief changes")); // nobody saw how long it lasted
+    }
+    CHECK(interrupted({60, 60, 75, 75, 75}, 0, 0, 3).changes() == 0);
     // The adapter was plugged in; the other event is too far away.
     drift = watch(step, [&](LimitLog &log, int i, LimitSample &sample) {
         if (i == 1) log.event(begin.addSecs(5), "far");
