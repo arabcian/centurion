@@ -551,6 +551,18 @@ static void spiralTests(const LampLayout &board) {
     check(slowest > 0 && fastest > 1.5 * slowest, "beats push the spiral on");
 }
 
+// E-04: the threads are woven: a row between two of them changes colour at least four times.
+static void loomTests() {
+    LampLayout row;
+    for (int x = 0; x < 64; ++x) row.lamps.append({(x + 0.5) / 64, 0.39});
+    AudioLevels levels;
+    levels.history.fill({0.8, 0.8, 0.8, 0.0});
+    const auto shown = audioFrame(row, QByteArray(AudioBlockBytes, '\0'), nullptr, &levels, LiveMode::SoundLoom);
+    int crossings = 0;
+    for (int lamp = 8; lamp < 64; ++lamp) crossings += hueDistance(lampColor(shown, lamp), lampColor(shown, lamp - 1)) > 60;
+    check(crossings >= 4, "the threads cross");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -923,6 +935,7 @@ int main() {
     capTests(board);
     bloomTests(board);
     spiralTests(board);
+    loomTests();
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

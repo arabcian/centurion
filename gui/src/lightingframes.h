@@ -70,7 +70,7 @@ struct AudioLevels {
     std::array<double, AudioBands> bands{};
     std::array<double, AudioBands> peaks{}, peakSpeed{};
     /// Sound loom rows: bass, mids, treble and the hue they were woven with. A row is one tick.
-    std::array<std::array<double, 4>, 16> history{};
+    std::array<std::array<double, 4>, 32> history{};
     double loomTicks = 0;
     /// Bass bloom: seconds since the latest three kicks and how strong they were.
     std::array<double, 3> ringAge{10, 10, 10}, ringPower{};

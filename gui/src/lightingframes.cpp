@@ -651,20 +651,35 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             hue = phase + state.hue + brightness[2] * 0.22;
             color = hsv(hue, 0.98 - brightness[3] * ridge * 0.45, power * (0.13 + 0.87 * ridge));
         } else if (mode == LiveMode::SoundLoom) {
-            // Recent bass, mids and treble scroll from left to right as three threads in triadic
-            // colours; a key takes the colour of the strongest thread over it, so the colours never
-            // mix to grey. A sample keeps its colour as it travels.
+            // The last 1.6 s of bass, mids and treble scroll from left to right as three threads in triadic
+            // colours, woven over and under each other; a key takes the colour of the strongest thread over it,
+            // so the colours never mix to grey. A sample keeps its colour as it travels. Four zones show half
+            // the time, and each strip continues the thread next to it.
             const auto &history = state.history;
-            const double age = point.x() * (history.size() - 1);
+            const double age = point.x() * (zoned ? 15 : history.size() - 1);
             const size_t i = size_t(age);
             const auto &next = history[std::min(i + 1, history.size() - 1)];
             color = qRgb(0, 0, 0);
             hue = history[i][3] + std::lround(2 * (1 - point.y())) / 3.0;
             double strongest = 0;
+            const double wave = 2 * std::numbers::pi * (age - state.clock) / 16;
+            std::array<double, 3> threads{};
             for (size_t band = 0; band < 3; ++band) {
-                const double distance = point.y() - (1.0 - 0.5 * band);
-                const double strength = std::lerp(history[i][band], next[band], age - i)
-                    * (zoned ? 1.0 : std::exp(-9 * distance * distance));
+                const double distance = point.y() - (0.72 - 0.22 * band) - (band == 1 ? -0.16 : 0.16) * std::sin(wave);
+                const double cover = zoned ? 1.0
+                    : layout.role(lamp) == LampRole::Key ? std::exp(-std::pow(distance / 0.13, 2))
+                    : double(band == (layout.role(lamp) == LampRole::Rear ? 2 : 0));
+                threads[band] = cover * std::lerp(history[i][band], next[band], age - i);
+            }
+            // Where the middle thread crosses another, they take turns at lying on top; the lower one is dimmed.
+            if (!zoned) {
+                const double outer = std::max(threads[0], threads[2]);
+                const double shade = 0.65 * std::min(1.0, 3 * std::min(threads[1], outer));
+                if (std::cos(wave) > 0) threads[0] *= 1 - shade, threads[2] *= 1 - shade;
+                else threads[1] *= 1 - shade;
+            }
+            for (size_t band = 0; band < 3; ++band) {
+                const double strength = threads[band];
                 if (strength <= strongest) continue;
                 strongest = strength;
                 hue = history[i][3] + band / 3.0;

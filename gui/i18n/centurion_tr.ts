@@ -38552,8 +38552,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Gökkuşağı spirali sesle döner.</translation>
     </message>
     <message>
-        <source>Bass, mids and treble travel as three threads.</source>
-        <translation>Bas, orta ve tiz üç iplik gibi ilerler.</translation>
+        <source>Bass, mids and treble travel as three threads woven over and under each other.</source>
+        <translation>Baslar, orta sesler ve tizler birbirinin üstünden altından geçen üç iplik olarak akar.</translation>
     </message>
     <message>
         <source>The left and right channels open two feathered wings that sway with the sound.</source>

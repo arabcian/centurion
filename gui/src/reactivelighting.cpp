@@ -66,7 +66,7 @@ QString description(lighting::LiveMode mode) {
     case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music under falling caps; kicks run along the front strip.");
     case Mode::BassBloom: return ReactiveLighting::tr("Every kick sends a ring of light from the center to the edges; treble adds sparks.");
     case Mode::SpiralRainbow: return ReactiveLighting::tr("A rainbow spiral turns with the sound.");
-    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads.");
+    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads woven over and under each other.");
     case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two feathered wings that sway with the sound.");
     case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves cross the keys with echoes and spark where they meet.");
     case Mode::VinylGroove: return ReactiveLighting::tr("A record turns with the beat; its needle circles the keyboard once a measure.");
