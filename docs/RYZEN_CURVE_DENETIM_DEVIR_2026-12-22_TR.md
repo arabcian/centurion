@@ -157,7 +157,7 @@ kendiliğinden yapıyor. Kayıt diske yazmaya devam ediyor. Durdurmak için kili
 
 - **RC-08** (`:1107`): `reportRollback`, `conflict` sonucunu tanımıyor. "CCD0/S3 … changed by another writer" açıklaması
   kayboluyor. *Öneri:* `conflict` dalı ekle, `rollback_detail` metnini yaz.
-- **RC-09** (`:961`, `trialbar.cpp:154`): Keep, kilit veya süren başka bir işlem yüzünden reddedilirse çubuk kapanıyor.
+- **RC-09** (`:961`, `trialbar.cpp:143`): Keep, kilit veya süren başka bir işlem yüzünden reddedilirse çubuk kapanıyor.
   Helper'daki deneme sürüyor ve süre dolunca eğri geri alınıyor; kullanıcı yeniden Keep veya Revert yapamıyor.
   *Öneri:* istek başarısızsa ve süre dolmadıysa aynı kimlik ve süreyle `offerManaged()` çağır.
 - **RC-10** (`:1162`, `:1175`): alan "25" yazmaya izin veriyor. Per-core değer uyarısız `null` kaydediliyor; all-core ise 25 olarak
