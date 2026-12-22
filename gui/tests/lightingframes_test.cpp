@@ -205,9 +205,29 @@ static void roleTests(const LampLayout &board) {
     check(plain.lamps == board.lamps && plain.roles.isEmpty() && plain.place(0) == plain.lamps[0], "without key usages nothing has a role");
 }
 
+// A bar of the equalizer starts at the lowest key row and a loud one reaches the highest, whatever lies beyond the keys.
+static void keyFieldTests(const LampLayout &board) {
+    QByteArray pcm(AudioBlockBytes, '\0');
+    const auto column = [&](int amplitude) {
+        tone(pcm, 128, amplitude);  // 6 kHz: column 13, x = 0.81 .. 0.875
+        const auto frame = audioFrame(board, pcm);
+        std::array<int, 2> keys{};  // lit, all
+        for (int lamp = 0; lamp < 102; ++lamp) {
+            if (int(board.place(lamp).x() * AudioBands) != 13) continue;
+            ++keys[1];
+            keys[0] += lit(lampColor(frame, lamp));
+        }
+        return keys;
+    };
+    const auto quiet = column(60), loud = column(28000);
+    check(quiet[0] >= 1 && quiet[0] < quiet[1], "a quiet band lights the lowest keys of its column");
+    check(loud[0] == loud[1], "a loud band lights every key of its column");
+}
+
 int main() {
     const auto board = streamLayout(lamps319());
     roleTests(board);
+    keyFieldTests(board);
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
     const auto lamps = streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", 61800}});

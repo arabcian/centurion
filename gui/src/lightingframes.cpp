@@ -449,7 +449,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
     char *to = out.data();
     for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
-        const QPointF &point = layout.lamps[lamp];
+        const QPointF point = layout.place(lamp);
         QRgb color;
         // The hue the effect paints at this key. A key it leaves dark glows in the complement.
         double hue;
@@ -473,7 +473,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             hue = state.hue + 0.65 * point.x();
             color = over(color, hsv(hue, 0.86, bed));
         } else if (mode == LiveMode::SpiralRainbow) {
-            const double x = point.x() - 0.5, y = (point.y() - 0.5) / layout.aspect;
+            const double x = point.x() - 0.5, y = (point.y() - 0.5) / layout.placeAspect();
             const double phase = std::atan2(y, x) / (2 * std::numbers::pi)
                 + std::hypot(x, y) * (1.4 + brightness[0]) - state.hue * 2;
             const double ridge = 0.5 + 0.5 * std::cos(4 * std::numbers::pi * phase);
@@ -513,7 +513,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             // At first a hot pink core cooling through violet to an electric blue rim. The mids shift
             // the colours, and treble scatters sparks in the complementary colour.
             const double bass = std::max(brightness[0], 0.36 * std::max(brightness[1], brightness[2]));
-            const double radius = std::hypot(2.0 * point.x() - 1.0, (2.0 * point.y() - 1.0) / layout.aspect);
+            const double radius = std::hypot(2.0 * point.x() - 1.0, (2.0 * point.y() - 1.0) / layout.placeAspect());
             const double glow = bass * std::clamp(1.0 + bass - radius, 0.0, 1.0);
             hue = state.hue + 0.92 - 0.35 * radius + 0.15 * (brightness[1] + brightness[2]);
             color = hsv(hue, 1.0 - 0.4 * glow * glow, glow > 0 ? std::pow(glow, 0.75) : 0.0);  // unlit: black, without the pow
@@ -989,7 +989,8 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     const QRgb ambient = mode == LiveMode::Screen || mode == LiveMode::PanCompass ? sceneAmbient(pixels) : qRgb(2, 1, 4);
     QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
     char *to = out.data();
-    for (const QPointF &p : layout.lamps) {
+    for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
+        const QPointF p = layout.place(lamp);
         const int x = std::min(int(p.x() * columns), columns - 1);
         const int y = std::min(int(p.y() * rows), rows - 1);
         const auto &tile = tiles[y * columns + x];
