@@ -7,6 +7,7 @@
 #include "../src/lightingpreview.h"
 #include "../src/lightingtab.h"
 #include "../src/privileged.h"
+#include "../src/theme.h"
 #include "../src/zone4tab.h"
 
 #include <QApplication>
@@ -313,7 +314,11 @@ if failures:
     counter.write_text("1" * (runs + 1))
     if runs < failures:
         sys.exit(1)  # no sound server yet
+crash = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"]) / "parec-crash"
 while True:
+    if crash.exists():
+        crash.unlink()
+        sys.exit(1)  # the sound server restarted
     sys.stdout.buffer.write(bytes(2048))
     sys.stdout.buffer.flush()
     time.sleep(0.02)
@@ -834,4 +839,58 @@ print('{"ok":true,"frames":1}', flush=True)
         check(waitFor([&] { return QFile::exists(eofPath) && choice->enabled(); }), "the retried stream stops on Off");
     }
     qunsetenv("CENTURION_TEST_PAREC_FAILURES");
+
+    // Lost sources, a wake from sleep, and Off while a switch or the capture check is under way.
+    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before the recovery cases");
+    {
+        ReactiveLighting controller(access);
+        QWidget page;
+        const Effects effects{controller.liveEffectsPage(&page)};
+        auto *resource = controller.resourcePage(&page);
+        auto *off = effects.page->findChild<QPushButton *>(QStringLiteral("liveOff"));
+        const auto status = [&] { return effects.page->findChild<QLabel *>(QStringLiteral("liveStatus"))->text(); };
+        const auto quiet = [&] { return status().contains(QLatin1String(theme::MUTED)) && !status().contains(QStringLiteral("·")); };
+        QString notice;
+        QObject::connect(&controller, &ReactiveLighting::failed, &page, [&](const QString &message) { notice = message; });
+        effects.choose("Audio reactive");
+        check(waitFor([&] { return QFile::exists(framePath); }), "the effect runs");
+
+        QFile crash(testDirectory + "/parec-crash");
+        check(crash.open(QIODevice::WriteOnly), "end the audio monitor");
+        crash.close();
+        check(waitFor([&] { return QFile::exists(eofPath) && effects.current() == "Off"; }), "the effect stops without its sound source");
+        check(status().contains("Trying again") && off->isEnabled(), "the lost source is tried again, and can be turned off");
+        check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before the retry");
+        check(waitFor([&] { return QFile::exists(framePath); }) && effects.current() == "Audio reactive" && notice.isEmpty(),
+              "the effect comes back after the sound server restarted");
+
+        check(QFile::remove(framePath), "reset the frame marker before the wake");
+        QMetaObject::invokeMethod(&controller, "prepareForSleep", Q_ARG(bool, true));
+        check(effects.current() == "Audio reactive", "going to sleep changes nothing");
+        QMetaObject::invokeMethod(&controller, "prepareForSleep", Q_ARG(bool, false));
+        check(waitFor([&] { return QFile::exists(eofPath); }), "the stream from before the sleep ends");
+        check(waitFor([&] { return QFile::exists(framePath) && effects.current() == "Audio reactive"; }, 10000) && notice.isEmpty(),
+              "the effect starts anew after a wake");
+
+        // Off while the old helper is still ending a switch.
+        for (auto *b : resource->findChildren<QPushButton *>())
+            if (b->property("rrRun").toString() == "start") Q_EMIT b->clicked();
+        check(status().contains("Switching to"), "the switch waits for the old stream");
+        effects.choose("Off");
+        check(!status().contains("Switching to"), "Off drops the switch's message");
+        check(waitFor([&] { return quiet(); }), "an effect turned off during a switch leaves a quiet status");
+
+        // Off while the capture support is checked.
+        qputenv("XDG_SESSION_TYPE", "wayland");
+        script("gst-launch-1.0", "#!/bin/sh\nexit 0\n");
+        script("gst-inspect-1.0", "#!/bin/sh\nsleep 0.5\nexit 0\n");
+        effects.choose("Screen color sync");
+        check(status().contains("Checking screen capture") && status().contains(QLatin1String(theme::WARN)) && off->isEnabled()
+                  && effects.current() == "Screen color sync", "the capture check is shown as a start that can be turned off");
+        effects.choose("Off");
+        check(quiet() && effects.current() == "Off", "Off ends the capture check quietly");
+        waitFor([] { return false; }, 800);
+        check(quiet() && effects.current() == "Off" && !off->isEnabled(), "the late answer starts nothing");
+        qputenv("XDG_SESSION_TYPE", "x11");
+    }
 }

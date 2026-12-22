@@ -657,7 +657,7 @@ if(CENTURION_BUILD_TESTS)
         target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)
     endif()
     add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
-    set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-resourcereactive-test tests/resourcereactive_test.cpp
         src/resourcereactive.cpp src/resourcereactive.h src/lightingsources.cpp src/lightingsources.h
         src/lampcanvas.cpp src/lampcanvas.h src/lightingframes.cpp src/lightingaccess.cpp src/lightingaccess.h

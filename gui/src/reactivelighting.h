@@ -50,6 +50,8 @@ private:
     void remember(Mode mode);
     void start(Mode mode, bool fromScene = false);
     void stop(const QString &status);
+    /// The running stream lost its keyboard or its sound source: stop(), then try the same effect again a few times.
+    void recover(const QString &reason);
     void startHelper();
     void readHelper();
     void readAudio();
@@ -63,6 +65,8 @@ private:
     void screenImage(const QImage &image);
     void renderScreen();
     void finishShutdown();
+    /// logind's signal: after a wake the running effect starts anew, the keyboard may have gone back to its own mode.
+    Q_SLOT void prepareForSleep(bool sleeping);
     QString audioTool() const;
     bool screenAvailable() const;
     bool awaitPortalCheck(Mode mode, bool choice, bool fromScene = false);
@@ -122,6 +126,9 @@ private:
     int savedBrightness_ = -1;
     bool restoreStart_ = false;  // start() runs for the launch restore
     int restoreAttempts_ = 0;
+    bool recovering_ = false;  // the attempts are recover()'s, not the launch restore's
+    int recoverTries_ = 0;     // made so far; a stream that lasts starts the count again
+    QElapsedTimer streamedSince_;
     /// GStreamer's pipewiresrc, which the Wayland portal client needs: checked once, without blocking, before
     /// the first screen effect replaces anything. `probeFor_` is the effect waiting for it (Off once another
     /// choice came in: the answer then starts nothing), `probeChoice_` whether it was chosen or restored.
