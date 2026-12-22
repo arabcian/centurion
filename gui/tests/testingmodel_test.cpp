@@ -235,6 +235,69 @@ int main(int argc, char **argv) {
     CHECK(stateOf(loaded("0", "boot-3"), conf({}), removed).value(6) == "Override removed before this boot");
     CHECK(stateOf(loaded("1", "boot-1"), own, nvidiaTrack({}, option, {}, "1", loaded("1", "boot-1"))).value(6).contains("already running"));
 
+    // ── Sleep trials: the mark, its own sleep, and what may not be concluded ──
+    {
+    const QDateTime noon(QDate(2026, 12, 22), QTime(12, 0));
+    const qint64 t0 = noon.toSecsSinceEpoch();
+    const QString bootA = QStringLiteral("aaaaaaaa-0000-4000-8000-000000000000"), bootB = QStringLiteral("bbbbbbbb-0000-4000-8000-000000000000");
+    const auto mark = [&](qint64 at, const QString &s0ix = "1", const QString &threshold = "256") {
+        return QJsonObject{{"t", at}, {"boot", bootA}, {"driver", "620"}, {"kernel", "7.4"}, {"gpu_mode", "Hybrid (iGPU + dGPU)"}, {"fail", "0"}, {"vram_mib", 512},
+            {"options", QJsonObject{{"EnableS0ixPowerManagement", s0ix}, {"S0ixPowerManagementVideoMemoryThreshold", threshold}}}};
+    };
+    const auto slept = [&](qint64 start, const QString &mode, const QString &hw = "0", const QString &fails = "0", const QString &boot = {}) {
+        return QJsonObject{{"start", start}, {"end", start + 600}, {"kind", "suspend"}, {"mode", mode}, {"boot", boot.isEmpty() ? bootA : boot},
+            {"dgpu_before", "suspended"}, {"dgpu_after", "active"}, {"hw_sleep_us", hw}, {"fail_total", fails}};
+    };
+    const auto event = [&](qint64 at, const QString &title, const QString &boot) {
+        diagsrc::LogLine l;
+        l.time = QDateTime::fromSecsSinceEpoch(at).toString("yyyy-MM-dd HH:mm:ss");
+        l.boot = boot; l.kind = "xid"; l.title = title;
+        return l;
+    };
+    const auto stateAt = [](const QJsonArray &trials, int i) { return trials.at(i).toObject().value("state").toString(); };
+    SleepEvidence seen;
+    seen.boot = bootA;
+    seen.eventsRead = true;
+    // Only a sleep after the mark, of the same boot, belongs to the trial.
+    seen.sleeps = {slept(t0 - 900, "s2idle"), slept(t0 + 10, "s2idle", "0", "0", bootB)};
+    CHECK(stateAt(sleepResolve({mark(t0)}, seen), 0).isEmpty());
+    seen.sleeps << slept(t0 + 60, "s2idle", "300000000") << slept(t0 + 700, "deep");
+    seen.events = {event(t0 + 30, "before the sleep", bootA), event(t0 + 665, "Xid 79", "aaaaaaaa"), event(t0 + 665, "Xid 79", bootA),
+                   event(t0 + 666, "other boot", bootB), event(t0 + 1350, "of the next sleep", bootA)};
+    seen.differences = {{t0 + 55, t0 + 680, {"0000:01:00.0: PCIe link 16 → 8"}}};
+    auto trials = sleepResolve({mark(t0), mark(t0 + 690)}, seen);
+    CHECK(stateAt(trials, 0) == "resumed" && trials.at(0).toObject().value("events").toArray() == QJsonArray{"Xid 79"});
+    CHECK(trials.at(0).toObject().value("differences").toArray().size() == 1 && trials.at(1).toObject().value("mode") == "deep");
+    CHECK(sleepResolve(trials, SleepEvidence{{}, {}, {}, bootB, {}, false, {}}) == trials); // the logs rotated: the result stays
+    const auto sleepReport = [](const QJsonArray &list) {
+        auto r = nvidiaOptions({}, {});
+        sleepTrials(list, r);
+        return r;
+    };
+    auto trialReport = sleepReport(trials);
+    CHECK(trialReport.tables.at(1).title == "Sleep Trials" && trialReport.tables.at(2).title == "Sleep Trials by Condition");
+    CHECK(trialReport.tables.at(2).rows.size() == 2); // S3 and s2idle are never one row
+    CHECK(trialReport.tables.at(1).rows.at(1).value(3) == "50 %" && trialReport.tables.at(1).rows.at(0).value(3) == "—");
+    CHECK(contains(trialReport, "Not answered") && contains(trialReport, "S0ixThreshold=256") && contains(trialReport, "S0ixThreshold=not applicable"));
+    // No hardware counter and no saved event log are unknown, not zero and not "no events".
+    SleepEvidence bare{{slept(t0 + 60, "s2idle")}, {}, {}, bootA, {}, false, {}};
+    trialReport = sleepReport(sleepResolve({mark(t0)}, bare));
+    CHECK(trialReport.tables.at(1).rows.first().value(3) == "Unknown" && trialReport.tables.at(1).rows.first().value(6) == "Unknown");
+    CHECK(trialReport.tables.at(2).rows.first().value(8) == "Unknown" && trialReport.tables.at(2).rows.first().value(9) == "Unknown");
+    // S0ix off: different thresholds are the same condition.
+    bare.sleeps << slept(t0 + 2000, "s2idle");
+    CHECK(sleepReport(sleepResolve({mark(t0, "0", "256"), mark(t0 + 1000, "0", "1024")}, bare)).tables.at(2).rows.size() == 1);
+    CHECK(sleepReport(sleepResolve({mark(t0, "1", "256"), mark(t0 + 1000, "1", "1024")}, bare)).tables.at(2).rows.size() == 2);
+    // A missing record is not a failure; a sleep that never came back is.
+    trialReport = sleepReport(sleepResolve({mark(t0)}, SleepEvidence{{}, {}, {}, bootB, {}, true, {}}));
+    CHECK(contains(trialReport, "No sleep recorded") && contains(trialReport, "not counted as a failure") && !contains(trialReport, "Sleep Trials by Condition"));
+    const auto hung = sleepResolve({mark(t0)}, SleepEvidence{{}, {}, QStringLiteral("%1 %2 suspend").arg(bootA).arg(t0 + 5), bootB, {}, true, {}});
+    CHECK(stateAt(hung, 0) == "lost" && contains(sleepReport(hung), "0 / 1"));
+    CHECK(stateAt(sleepResolve({mark(t0)}, SleepEvidence{{}, {QJsonObject{{"boot", bootA}, {"start", t0 + 5}, {"kind", "suspend"}}}, {}, bootB, {}, true, {}}), 0) == "lost");
+    CHECK(stateAt(sleepResolve({mark(t0)}, SleepEvidence{{}, {}, QStringLiteral("%1 %2 suspend").arg(bootA).arg(t0 + 5), bootA, {}, true, {}}), 0).isEmpty());
+    CHECK(stateAt(sleepResolve({mark(t0)}, SleepEvidence{{slept(t0 + 5, "deep", "", "1")}, {}, {}, bootA, {}, true, {}}), 0) == "refused");
+    }
+
     // Limits every 5 s; PL1 changes at 20 s.
     const QDateTime begin(QDate(2026, 12, 21), QTime(12, 0));
     const auto watch = [&](const QList<double> &values, const std::function<void(LimitLog &, int, LimitSample &)> &during = {}) {

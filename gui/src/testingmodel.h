@@ -1,6 +1,7 @@
 #pragma once
 #include "acdrain.h"
 #include "diagreport.h"
+#include "diagsources.h"
 #include <QDateTime>
 #include <QJsonArray>
 #include <QMap>
@@ -78,6 +79,21 @@ QJsonObject nvidiaSnapshot(const QString &root = {});
 QJsonObject nvidiaTrack(QJsonObject records, const QString &name, const QString &old, const QString &saved, const QJsonObject &snapshot);
 /// `config`: tune-helper "nvreg_describe" (every modprobe.d and kernel command line source); empty = not read.
 diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now, const QJsonObject &config = {}, const QJsonObject &records = {});
+
+/// What is known about past sleeps, for the trials the user marked.
+struct SleepEvidence {
+    QList<QJsonObject> sleeps, died;   // sleep.log and sleep-failed.log, oldest first
+    QString inflight, boot;            // "<boot> <time> <kind>" of a sleep without a resume; the current boot
+    QList<diagsrc::LogLine> events;    // saved Xid and GSP events
+    bool eventsRead = false;           // false: no saved event log, so "none" would be a guess
+    struct Difference { qint64 before, after; QStringList text; };
+    QList<Difference> differences;     // HC13
+};
+/// Sleep trials, oldest first: {t, boot, driver, kernel, gpu_mode, options, vram_mib, fail} when marked; then `state`
+/// ("" waiting, "resumed", "refused", "lost", "unrecorded") with the matched sleep, its events and the user's `display`
+/// answer ("ok" / "problem"). A trial takes the first sleep of its own boot after the mark; a result once found is kept.
+QJsonArray sleepResolve(const QJsonArray &trials, const SleepEvidence &evidence);
+void sleepTrials(const QJsonArray &trials, diag::Report &out);
 
 struct LimitSample {
     PowerSample power;

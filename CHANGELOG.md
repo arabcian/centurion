@@ -153,6 +153,10 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - NVIDIA Options tracks a driver option changed in its editor across restarts: the value before the change, Centurion's
   saved value, the running value and every other source on one row. A saved value counts as loaded only when the running
   value matches. Restoring the original value is followed the same way. **Not tested on NVIDIA hardware yet**.
+- **Mark next sleep** on the same tab follows the next sleep you start yourself: resume, saved Xid / GSP events, hardware
+  sleep and your answer about the display stay separate. Trials are counted by sleep mode, driver, kernel, GPU mode, VRAM in
+  use and options; S3 and s2idle are never mixed. The automatic cycles of the Sleep tab do not count as the marked sleep.
+  Centurion starts no sleep here and changes no setting. **Not tested on NVIDIA hardware yet**.
 
 ### Testing: what a WMI code means
 - The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo
