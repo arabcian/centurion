@@ -38596,8 +38596,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Tuşlar görüntünün renklerinde durur; kamera dönüşleri üstlerinden renkli bantlar geçirir.</translation>
     </message>
     <message>
-        <source>Edges in the picture are drawn in two inks.</source>
-        <translation>Görüntüdeki kenarlar iki renk mürekkeple çizilir.</translation>
+        <source>Edges in the picture are drawn in two inks that dry slowly; the strips show their balance.</source>
+        <translation>Görüntüdeki kenarlar yavaş kuruyan iki mürekkeple çizilir; şeritler aralarındaki dengeyi gösterir.</translation>
     </message>
     <message>
         <source>The sharpest part of the picture stays in focus.</source>

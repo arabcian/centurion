@@ -147,6 +147,11 @@ struct MotionHistory {
     bool edgeReady = false, edgeMoving = false;
     /// The effect still changes without a new picture: the caller keeps drawing.
     bool moving = false;
+    /// Ink contour: how strong each key's stroke is (0..1), the ink that is still wet there, and its colour; and which
+    /// share of all strokes is horizontal.
+    struct Ink { double now = 0, wet = 0; QRgb stroke = 0; };
+    QVector<Ink> ink;
+    double balance = 0.5;
     /// Stained glass: what each pane shows, and the pigment it is locked to (-1 = none).
     std::array<Shade, 96> panes{};
     std::array<int, 96> pigment{};

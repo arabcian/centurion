@@ -692,6 +692,33 @@ static void curtainTests(const LampLayout &board) {
     check(most > 0.05, "the drapes sway on a still picture");
 }
 
+// E-17: an edge that moves on leaves drying ink behind, and a still picture stands still.
+static void inkTests(const LampLayout &board) {
+    const auto picture = [](int edge) {
+        QImage image(64, 36, QImage::Format_RGB32);
+        image.fill(qRgb(60, 70, 90));
+        for (int y = 0; y < 36; ++y)
+            for (int x = edge; x < 64; ++x) image.setPixel(x, y, qRgb(230, 220, 200));
+        return image;
+    };
+    MotionHistory ink;
+    ink.seconds = 1.0 / 30;
+    screenFrame(board, picture(20), LiveMode::InkContour, &ink);
+    const auto still = screenFrame(board, picture(20), LiveMode::InkContour, &ink);
+    check(!ink.moving && still == screenFrame(board, picture(20), LiveMode::InkContour, &ink), "a still edge does not flicker");
+    int dark = 0;
+    for (QRgb color : frameColors(still)) dark += QColor(color).value() < 77;
+    check(dark < 0.6 * board.lamps.size(), "most lamps are lit");
+    const auto wet = screenFrame(board, picture(44), LiveMode::InkContour, &ink);
+    int traces = 0;
+    for (int lamp = 0; lamp < 102; ++lamp) traces += std::abs(board.place(lamp).x() * 63 - 20) < 2 && qGreen(lampColor(wet, lamp)) > 150;
+    check(traces >= 3 && ink.moving, "the old edge is still wet");
+    QByteArray dry;
+    for (int frame = 0; frame < 75; ++frame) dry = screenFrame(board, picture(44), LiveMode::InkContour, &ink);
+    MotionHistory fresh;
+    check(!ink.moving && meanStep(dry, screenFrame(board, picture(44), LiveMode::InkContour, &fresh)) < 0.004, "the ink dries");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -1070,6 +1097,7 @@ int main() {
     edgeWaveTests(board);
     glassTests(board);
     curtainTests(board);
+    inkTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

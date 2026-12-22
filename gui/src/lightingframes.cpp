@@ -1315,6 +1315,21 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         }
     }
     state.glazed = glass;
+    double inkLevel = 0;
+    QRgb ground = 0;
+    if (mode == LiveMode::InkContour && !fourZones) {
+        const auto strokes = screenGradient(pixels, 0, 64, 0, 36);
+        const double total = strokes.manhattanLength();
+        const double share = total > 0.2 ? strokes.y() / total : 0.5;
+        const bool first = state.ink.size() != layout.lamps.size();
+        state.balance = std::lerp(state.balance, share, first ? 1 : 1 - std::exp(-ticks * EffectTick / 0.3));
+        state.moving = std::abs(state.balance - share) > 0.004;
+        state.ink.resize(layout.lamps.size());
+        inkLevel = 0.35 + 0.45 * std::min(1.0, total / 6);
+        // The paper takes the picture's colour, pulled to its cool side.
+        const float hue = QColor(sceneAmbient(pixels)).hsvHueF();
+        ground = hsv(0.52 + 0.18 * std::max(0.0f, hue), 0.75, 0.18 * std::min(1.0, 3 * boxLevel(pixels, 0, 0, 64, 36)));
+    }
     if (mode == LiveMode::MotionEmbers) {
         state.previous = pixels;
         state.kindle = std::max(0.0, state.kindle - ticks * EffectTick);
@@ -1427,14 +1442,39 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             break;
         }
         case LiveMode::InkContour: {
-            // Cool vertical strokes and pink horizontal strokes on near-black ink.
-            auto gradient = tile.gradient;
-            if (!fourZones)
-                gradient = screenGradient(pixels, std::max(0, cx - 2), std::min(64, cx + 3),
-                                          std::max(0, cy - 2), std::min(36, cy + 3));
-            const double total = gradient.manhattanLength();
-            const QRgb stroke = mix(qRgb(14, 234, 255), qRgb(255, 37, 139), gradient.y() / std::max(1.0, total));
-            color = mix(ambient, stroke, std::min(1.0, total / 16.0));
+            // Cool vertical strokes and pink horizontal strokes, on near-black ink or dim cool paper. The strips are
+            // split between the two inks as the picture's strokes are.
+            constexpr QRgb upright = qRgb(14, 234, 255), level = qRgb(255, 37, 139);
+            if (layout.role(lamp) != LampRole::Key) {
+                color = mix(qRgb(0, 0, 0), mix(upright, level, std::clamp((p.x() - 1 + state.balance) / 0.12 + 0.5, 0.0, 1.0)), inkLevel);
+                break;
+            }
+            const auto gradient = fourZones ? tile.gradient
+                : screenGradient(pixels, std::max(0, cx - 2), std::min(64, cx + 3), std::max(0, cy - 2), std::min(36, cy + 3));
+            const double total = gradient.manhattanLength(), now = std::min(1.0, total / 16.0);
+            QRgb stroke = mix(upright, level, gradient.y() / std::max(1.0, total));
+            if (fourZones) {
+                color = mix(ambient, stroke, now);
+                break;
+            }
+            // A strong edge has two tones: lighter on its bright side, deeper on its dark one.
+            const double strong = std::clamp((total - 16) / 24, 0.0, 1.0);
+            if (boxLevel(pixels, cx - 1, cy - 1, cx + 2, cy + 2) > boxLevel(pixels, cx - 4, cy - 4, cx + 5, cy + 5)) stroke = mix(stroke, qRgb(255, 255, 255), 0.3 * strong);
+            else stroke = mix(stroke, qRgb(70, 40, 255), 0.2 * strong);
+            // Ink that an edge leaves behind dries within 0.5 s and runs into the neighbouring keys.
+            auto &ink = state.ink[lamp];
+            ink.wet = std::max(now, ink.wet - ticks * EffectTick / 0.5);
+            ink.now = now;
+            if (now >= ink.wet) ink.stroke = stroke;
+            double light = ink.wet;
+            stroke = ink.stroke;
+            for (int next : {lamp - 1, lamp + 1}) {
+                if (next < 0 || next >= state.ink.size() || std::hypot(layout.place(next).x() - p.x(), layout.place(next).y() - p.y()) > 0.12) continue;
+                const double run = 0.5 * (state.ink[next].wet - state.ink[next].now);
+                if (run > light) light = run, stroke = state.ink[next].stroke;
+            }
+            if (ink.wet > now) state.moving = true;
+            color = mix(ground, stroke, light);
             break;
         }
         case LiveMode::ShadowTheatre: {
