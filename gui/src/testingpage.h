@@ -56,6 +56,12 @@ private:
     void cancelSampling();
     void readNvme();
     void readNvidia(bool baseline);
+    void showNvidia();
+    bool saveSleepTrials();
+    void moveSleepMark(qint64 from);
+    void markSleep();
+    void answerDisplay(const QString &answer);
+    void trackNvidia(const QString &name, const QString &old, const QString &saved);
     void startWmi(bool idle);
     void beginWmiWindow();
     void stopWmi(bool complete);
@@ -72,7 +78,6 @@ private:
     void showLoad();
     void startWatch();
     void readLimitSources(std::function<void(healthtesting::LimitLog::Sources)> done);
-    void markLoad();
     void startSleep();
     void endSleep(const QString &error);
 
@@ -84,16 +89,16 @@ private:
     QLabel *notice_;
     healthtesting::ChangeLog changes_;
     bool restoring_ = false;
-    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *journal_, *nvmeRead_, *nvmeLoadStart_, *nvmeLoadStop_, *nvidiaRead_, *nvidiaBaselineButton_;
+    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *journal_, *nvmeRead_, *nvmeLoadStart_, *nvmeLoadStop_, *nvidiaRead_, *nvidiaBaselineButton_, *sleepMark_, *sleepOk_, *sleepProblem_;
     QDoubleSpinBox *linkLatency_[2];
     QComboBox *nvmeDrive_;
     QWidget *nvmeCharts_;
     LineChart *nvmeTemperature_, *nvmeSpeed_;
     NvmeLoad *load_ = nullptr;
     QJsonArray loads_;
-    QComboBox *limitsLength_;
+    QComboBox *limitsLength_, *limitsLoad_;
     QCheckBox *limitsGpu_;
-    QPushButton *limitsStart_, *limitsStop_, *limitsMark_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
+    QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;
     AcpiEvents *receiver_ = nullptr;
@@ -110,14 +115,14 @@ private:
     std::chrono::steady_clock::time_point linkStartedAt_;
     LimitWatch *watch_ = nullptr;
     std::shared_ptr<LimitSampler> limitSampler_; // exists while an observation runs
-    bool loadMarked_ = false;
     int watchChanges_ = 0;
     QComboBox *sleepCount_;
     QPushButton *sleepStart_, *sleepStop_;
     HelperStream *sleep_ = nullptr;
     QJsonObject sleepRun_;
     healthtesting::LinkRun linkRuns_[2];
-    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_;
+    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_, nvidiaConfig_;
+    QJsonArray sleepTrials_, nvidiaErrors_;
     QMap<uint, QStringList> wmiInventory_;
     healthtesting::WmiWindow idleWindow_, currentWindow_;
     QList<healthtesting::WmiWindow> actionWindows_;

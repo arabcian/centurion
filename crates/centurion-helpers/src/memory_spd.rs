@@ -274,10 +274,11 @@ const UMC_FIELDS: &[(&str, u32, u32, u32)] = &[
     ("tCWL", 0x214, 0, 6), ("tWTRS", 0x214, 8, 5), ("tWTRL", 0x214, 16, 7),
     ("tWR", 0x218, 0, 8),
     ("tRdRdScl", 0x220, 24, 6), ("tRdRdSc", 0x220, 16, 4), ("tRdRdSd", 0x220, 8, 4), ("tRdRdDd", 0x220, 0, 4),
-    ("tWrWrScl", 0x224, 24, 6), ("tWrWrSc", 0x224, 16, 4), ("tWrWrSd", 0x224, 8, 4), ("tWrWrDd", 0x224, 0, 4),
+    ("tWrWrScl", 0x224, 24, 6), ("tWrWrSc", 0x224, 16, 4), ("tWrWrSd", 0x224, 8, 6), ("tWrWrDd", 0x224, 0, 4),
     ("tWrRd", 0x228, 0, 4), ("tRdWr", 0x228, 8, 6),
     ("tREFI", 0x230, 0, 16),
-    // Order from ZenSMU ops/memory/umc.rs. Our capture runs equal pairs (40/40, 32/32), so it cannot confirm which is which.
+    // Order from ZenSMU ops/memory/umc.rs and ZenStates-Core DDR5Dictionary.cs, which agree. Our capture runs equal
+    // pairs (40/40, 32/32), so it cannot confirm it by itself.
     ("tMRD", 0x234, 0, 6), ("tMOD", 0x234, 8, 6), ("tMRDPDA", 0x234, 16, 6), ("tMODPDA", 0x234, 24, 6),
     ("tSTAG", 0x250, 16, 8),
     ("tPHYWRL", 0x258, 8, 8), ("tPHYRDL", 0x258, 16, 8), ("tPHYWRD", 0x258, 24, 8),
@@ -488,6 +489,16 @@ mod umc_tests {
         let m = controller_modes(&regs);
         assert_eq!(m, json!({"command_rate": "1T", "gear_down": true, "tREFI_ns": 3890.0}));
         assert!(t.get("tRFCsb").is_none());
+    }
+    /// tWrWrSd is 6 bits wide: a value above 15 must not be cut, or safe_floor() drops with it.
+    #[test]
+    fn twrwrsd_above_15_is_not_cut() {
+        let regs = |off: u32| -> Result<u32, String> {
+            Ok(match off { 0x200 => 0x0af0, 0x204 => 0x26263c26, 0x208 => 0x00260062, 0x214 => 0x24, 0x224 => 0x0c01120c, _ => 0 })
+        };
+        let v = decode_umc(&regs).unwrap();
+        assert_eq!(v["timings"]["tWrWrSd"], 18);
+        assert_eq!(safe_floor("tWrWrSd", &[], &v), Some(18));
     }
     #[test]
     fn controller_modes_from_the_populated_chip_select() {

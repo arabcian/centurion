@@ -416,7 +416,7 @@ fn limit_sources(root: &Path, wmae: impl Fn(&str) -> Result<i64, &'static str>) 
 
 pub fn describe_limit_sources() -> Value {
     json!({"ok": true, "limits": limit_sources(Path::new("/"), crate::legion_wmi::testing_gpu_read),
-           "charger_weak": crate::legion_wmi::charger_weak()})
+           "charger_weak": crate::legion_wmi::charger_weak(), "pcie_targets": crate::tools::pcie_targets()["targets"]})
 }
 
 fn integers<const N: usize>(val: &Value) -> Result<[i64; N], String> {

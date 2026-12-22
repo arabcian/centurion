@@ -265,9 +265,9 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         const QString path = QFileDialog::getOpenFileName(this, tr("Import settings"), QDir::homePath(), tr("Centurion bundle (*.centurion.json *.json)"));
         if (path.isEmpty()) return;
         if (!unlock::Manager::instance().canWrite(session)) return;
-        bundle::importFrom(path, this, [this](const QString &r) {
+        bundle::importFrom(path, this, [this](const QString &r, bool ok) {
             if (r.isEmpty()) return;  // cancelled
-            setStatus(r, r.startsWith("Import failed") ? theme::DANGER : theme::OK);
+            setStatus(r, ok ? theme::OK : theme::DANGER);
             // The bundle may have replaced scenes.json: the engine switches by what it holds in memory.
             if (QString err; !eng_->setAuto(scenes::loadAuto(), &err))
                 setStatus(tr("%1 Automatic switching was not reloaded: %2").arg(r, err), theme::WARN);
@@ -739,7 +739,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             const auto rows = pending.take(group);
             for (const auto &row : rows) {
                 const auto &e = row.first;
-                auto *item = new QTreeWidgetItem(group, {e.time.section('T', 1), e.step, row.second, e.detail.left(256).section('\n', 0, 0)});
+                auto *item = new QTreeWidgetItem(group, {e.time.section('T', 1), scenes::stepLabel(e.step), row.second, e.detail.left(256).section('\n', 0, 0)});
                 item->setToolTip(3, e.detail);
                 item->setData(0, Qt::UserRole, e.detail);
                 if (e.state == "failed" || e.state == "approval_required" || e.state == "restore_failed" || e.state == "deferred_failed")
@@ -1250,14 +1250,15 @@ void ScenesTab::fillRefresh(double keep) {
     filling_ = true;
     refresh_->clear();
     refresh_->addItem(tr("Unchanged"), 0.0);
-    for (double r : rates_) refresh_->addItem(QStringLiteral("%1 Hz").arg(r, 0, 'f', r == std::floor(r) ? 0 : 2), r);
+    const auto digits = [](double r) { return r == std::floor(r) ? 0 : 2; };
+    for (double r : rates_) refresh_->addItem(QStringLiteral("%1 Hz").arg(r, 0, 'f', digits(r)), r);
     int i = 0;
     if (keep > 0) {
         double best = 0.5;
         for (int k = 1; k < refresh_->count(); ++k)
             if (const double d = std::abs(refresh_->itemData(k).toDouble() - keep); d < best) { best = d; i = k; }
         if (i > 0) refresh_->setItemData(i, keep);  // the stored value: opening a scene does not change it
-        if (i == 0) { refresh_->addItem(tr("%1 Hz  (not offered now)").arg(keep, 0, 'f', 0), keep); i = refresh_->count() - 1; }
+        if (i == 0) { refresh_->addItem(tr("%1 Hz  (not offered now)").arg(keep, 0, 'f', digits(keep)), keep); i = refresh_->count() - 1; }
     }
     refresh_->setCurrentIndex(i);
     filling_ = was;
@@ -2026,7 +2027,7 @@ void SceneTabState::updateLastApply(const QString &scene) {
         QString detail = QString::fromStdString(c.detail);
         if (detail.size() > 160) detail = detail.left(160) + QStringLiteral("…");
         rows << QStringLiteral("<span style='color:%1'>%2</span> %3 — %4%5")
-                    .arg(QLatin1String(color), mark, QString::fromStdString(c.step).toHtmlEscaped(),
+                    .arg(QLatin1String(color), mark, scenes::stepLabel(QString::fromStdString(c.step)).toHtmlEscaped(),
                          scenes::outcomeLabel(QString::fromStdString(c.state)).toHtmlEscaped(),
                          detail.isEmpty() ? QString() : QStringLiteral(": ") + detail.toHtmlEscaped());
     }

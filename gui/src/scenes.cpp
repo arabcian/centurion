@@ -110,6 +110,39 @@ QString outcomeLabel(const QString &state) {
     return QCoreApplication::translate("SceneEngine", "Unknown");
 }
 
+/// The commands around a scene: "before", "after", "failure", "exit" or "restore".
+static QString hookLabel(const QString &phase) {
+    if (phase == "before") return QCoreApplication::translate("SceneEngine", "before");
+    if (phase == "after") return QCoreApplication::translate("SceneEngine", "after success");
+    if (phase == "failure") return QCoreApplication::translate("SceneEngine", "on failure");
+    if (phase == "exit") return QCoreApplication::translate("SceneEngine", "on exit");
+    if (phase == "restore") return QCoreApplication::translate("SceneEngine", "on restore");
+    return phase;
+}
+
+QString stepLabel(const QString &step) {
+    // Names without a translation elsewhere in this context: the engine's own, then centurion-gamemode's.
+    [[maybe_unused]] static const char *const names[] = {
+        QT_TRANSLATE_NOOP("SceneEngine", "Reactive"), QT_TRANSLATE_NOOP("SceneEngine", "Display mode"),
+        QT_TRANSLATE_NOOP("SceneEngine", "Capture brightness"), QT_TRANSLATE_NOOP("SceneEngine", "Live verification"),
+        QT_TRANSLATE_NOOP("SceneEngine", "Fan readback"), QT_TRANSLATE_NOOP("SceneEngine", "Display readback"),
+        QT_TRANSLATE_NOOP("SceneEngine", "Brightness readback"),
+        QT_TRANSLATE_NOOP("SceneEngine", "power profile"), QT_TRANSLATE_NOOP("SceneEngine", "firmware limits"),
+        QT_TRANSLATE_NOOP("SceneEngine", "lighting"), QT_TRANSLATE_NOOP("SceneEngine", "keyboard light"),
+        QT_TRANSLATE_NOOP("SceneEngine", "panel Over Drive"), QT_TRANSLATE_NOOP("SceneEngine", "display mode"),
+        QT_TRANSLATE_NOOP("SceneEngine", "display"), QT_TRANSLATE_NOOP("SceneEngine", "display scale"),
+        QT_TRANSLATE_NOOP("SceneEngine", "color profile"), QT_TRANSLATE_NOOP("SceneEngine", "command"),
+        QT_TRANSLATE_NOOP("SceneEngine", "brightness"), QT_TRANSLATE_NOOP("SceneEngine", "Scene"),
+        QT_TRANSLATE_NOOP("SceneEngine", "Scene options"), QT_TRANSLATE_NOOP("SceneEngine", "Scene options (window)"),
+    };
+    const auto split = step.indexOf(QStringLiteral(" · "));
+    if (split < 0) return QCoreApplication::translate("SceneEngine", step.toUtf8().constData());
+    const auto kind = step.left(split), rest = step.mid(split + 3);
+    if (kind == "Hook") return QCoreApplication::translate("SceneEngine", "Command %1").arg(hookLabel(rest));
+    if (kind == "Approve") return QCoreApplication::translate("SceneEngine", "Approve command %1").arg(hookLabel(rest));
+    return stepLabel(kind) + QStringLiteral(" · ") + rest;
+}
+
 static constexpr qint64 MAX_FILE = 64 * 1024;
 
 static QString configDir() {
@@ -139,7 +172,7 @@ static bool writeObject(const QString &path, const QJsonObject &o, QString *err)
         if (err) *err = QCoreApplication::translate("SceneEngine", "Scene data exceeds the file size limit.");
         return false;
     }
-    if (!QDir().mkpath(QFileInfo(path).absolutePath())) { if (err) *err = "cannot create " + QFileInfo(path).absolutePath(); return false; }
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) { if (err) *err = QCoreApplication::translate("SceneEngine", "cannot create %1").arg(QFileInfo(path).absolutePath()); return false; }
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
         if (err) *err = f.errorString();
@@ -265,7 +298,7 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
     QString problem;
     std::function<QJsonObject(const Scene &)> visit = [&](const Scene &s) -> QJsonObject {
         if (path.contains(s.name) || path.size() >= 16 || cache.size() >= 128) {
-            problem = QStringLiteral("Circular or oversized scene graph at %1").arg(s.name);
+            problem = QCoreApplication::translate("SceneEngine", "Circular or oversized scene graph at %1").arg(s.name);
             return {};
         }
         if (cache.contains(s.name)) return cache.value(s.name);
@@ -304,7 +337,7 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
         for (const auto &v : s.studio.value("layers").toArray()) refs << v.toString();
         for (const auto &ref : refs) {
             const auto child = load(ref);
-            if (!child) { problem = "Missing scene: " + ref; return {}; }
+            if (!child) { problem = QCoreApplication::translate("SceneEngine", "Missing scene: %1").arg(ref); return {}; }
             overlay(visit(*child));
             if (!problem.isEmpty()) return {};
         }
@@ -338,9 +371,9 @@ void dropStaleLock(const QString &name) {
 }
 
 bool save(const Scene &s, QString *err) {
-    if (!validName(s.name)) { if (err) *err = "invalid scene name"; return false; }
+    if (!validName(s.name)) { if (err) *err = QCoreApplication::translate("SceneEngine", "invalid scene name"); return false; }
     dropStaleLock(s.name);
-    if (locked(s.name)) { if (err) *err = "Unlock this scene before saving."; return false; }
+    if (locked(s.name)) { if (err) *err = QCoreApplication::translate("SceneEngine", "Unlock this scene before saving."); return false; }
     if (!resolve(s, err)) return false;
     const QString path = sceneFile(s.name);
     if (QFileInfo::exists(path) && !unlock::Manager::instance().unlocked()) {
@@ -459,6 +492,25 @@ QString activeScene() {
 
 bool activeScenePartial() { return readObject(stateFile()).value("partial").toBool(); }
 
+QStringList windowOnly(const Scene &s) {
+    QStringList out;
+    for (const auto key : {"amd", "effect", "before", "after"})
+        if (!s.studio.value(QLatin1String(key)).toString().isEmpty()) out << QString::fromLatin1(key);
+    return out;
+}
+
+/// The recorded apply is partial only because centurion-gamemode left out windowOnly() options. The mark holds the
+/// generation it belongs to, so a later apply never inherits it.
+static bool partialWindowOnly(const QJsonObject &state) {
+    const auto mark = state.value("partial_window_only").toString();
+    return !mark.isEmpty() && mark == state.value("scene_generation").toString();
+}
+
+/// Something of the scene failed or was skipped: its thermal control and workload rule must not run.
+static bool partialBlocksPolicy(const QJsonObject &state) {
+    return state.value("partial").toBool() && !partialWindowOnly(state);
+}
+
 static bool beginScene(const QString &id, QString &previous, const QString &expectedGeneration, QString &oldGeneration) {
     const StateLock lock;
     if (lock.fd < 0) return false;
@@ -477,13 +529,14 @@ static bool beginScene(const QString &id, QString &previous, const QString &expe
     return writeObject(stateFile(), o, nullptr);
 }
 
-static bool publishScene(const QString &id, const QString &name, bool partial, bool deferGpu) {
+static bool publishScene(const QString &id, const QString &name, bool partial, bool windowOnly, bool deferGpu) {
     const StateLock lock;
     if (lock.fd < 0) return false;
     QJsonObject o = readObject(stateFile());
     if (o.value("scene_generation").toString() != id) return false;
     o["active"] = name;
     o["partial"] = partial;
+    o["partial_window_only"] = windowOnly ? QJsonValue(id) : QJsonValue(QJsonValue::Null);
     o["published"] = id;  // the generation can also belong to an apply that never finished
     o["gpu_pending"] = deferGpu ? QJsonValue(id) : QJsonValue(QJsonValue::Null);
     return writeObject(stateFile(), o, nullptr);
@@ -506,7 +559,7 @@ static bool finishGpuPending(const QString &id, bool partial) {
     QJsonObject o = readObject(stateFile());
     if (o.value("scene_generation").toString() != id || o.value("gpu_running").toString() != id) return false;
     o["gpu_running"] = QJsonValue::Null;
-    if (partial) o["partial"] = true;
+    if (partial) { o["partial"] = true; o["partial_window_only"] = QJsonValue::Null; }
     return writeObject(stateFile(), o, nullptr);
 }
 
@@ -590,12 +643,12 @@ static QString bootId() {
 
 QString bootGuardReason() {
     const QJsonObject o = readObject(QStringLiteral("/var/lib/centurion/boot-guard.json"));
-    if (o.value("tripped").toBool()) return o.value("reason").toString(QStringLiteral("boot presets are paused"));
+    if (o.value("tripped").toBool()) return o.value("reason").toString(QCoreApplication::translate("SceneEngine", "boot presets are paused"));
     if (o.value("advanced_trial").isObject())
-        return QStringLiteral("Advanced Ryzen trial pending verified rollback");
+        return QCoreApplication::translate("SceneEngine", "Advanced Ryzen trial pending verified rollback");
     // Same rule as centurion-boot-guard check: the previous boot died armed.
     if (o.value("state").toString() == QLatin1String("armed") && o.value("boot_id").toString() != bootId())
-        return QStringLiteral("the previous boot did not stay up after the presets were applied");
+        return QCoreApplication::translate("SceneEngine", "the previous boot did not stay up after the presets were applied");
     return {};
 }
 
@@ -607,7 +660,7 @@ QString loginGuardReason() {
     const QJsonObject o = readObject(loginGuardFile());
     if (!o.value("tripped").toBool()) return {};
     const auto reason = o.value("reason").toString();
-    return reason.isEmpty() ? QStringLiteral("login scenes are paused") : reason;
+    return reason.isEmpty() ? QCoreApplication::translate("SceneEngine", "login scenes are paused") : reason;
 }
 
 void resumeLoginGuard() {
@@ -686,7 +739,7 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
         flapHold_ = false;
         flips_.clear();
         if (!auto_.enabled || auto_.paused) return;
-        Q_EMIT finished(QString(), true, {QStringLiteral("power source is stable again — applying the scene for it")});
+        Q_EMIT finished(QString(), true, {tr("power source is stable again — applying the scene for it")});
         if (const auto now = onAc()) ac_ = now;
         if (ac_) applyForSource(*ac_, QStringLiteral("power source stable again"));
     });
@@ -728,7 +781,7 @@ void SceneEngine::startupApply() {
     if (calibrationHold()) {
         calDeferred_ = true;
         loginAfterCalibration_ = true;
-        Q_EMIT finished(QString(), true, {QStringLiteral("a calibration holds the machine at its boot state — the login scene is applied when it ends")});
+        Q_EMIT finished(QString(), true, {tr("a calibration holds the machine at its boot state — the login scene is applied when it ends")});
         retunePoll();
         return;
     }
@@ -740,7 +793,7 @@ void SceneEngine::startupApply() {
     const QString cur = bootId();
     const QString attempt = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto guardFailed = [this] {
-        Q_EMIT finished(QString(), false, {QStringLiteral("automatic scene at login skipped — could not arm the login guard")});
+        Q_EMIT finished(QString(), false, {tr("automatic scene at login skipped — could not arm the login guard")});
     };
     if (cur.isEmpty() || !QDir().mkpath(QFileInfo(file).absolutePath())) { guardFailed(); return; }
     QLockFile lock(file + QStringLiteral(".lock"));
@@ -762,12 +815,12 @@ void SceneEngine::startupApply() {
     QString why;
     if (g.value("tripped").toBool()) {
         why = g.value("reason").toString();
-        if (why.isEmpty()) why = QStringLiteral("login scenes are paused");
+        if (why.isEmpty()) why = tr("login scenes are paused");
     }
     if (why.isEmpty()) why = bootGuardReason();
     if (!why.isEmpty()) {
         lock.unlock();
-        Q_EMIT finished(QString(), false, {QStringLiteral("automatic scene at login skipped — ") + why});
+        Q_EMIT finished(QString(), false, {tr("automatic scene at login skipped — %1").arg(why)});
         return;
     }
     const bool armed = writeObject(file, {{"state", "applying"}, {"boot_id", cur}, {"attempt", attempt}}, nullptr);
@@ -823,8 +876,8 @@ bool SceneEngine::setPaused(bool on, QString *err) {
     ruleReads_ = 0;
     retuneRules();
     Q_EMIT pausedChanged(on);
-    Q_EMIT finished(QString(), true, {on ? QStringLiteral("scenes paused — no automatic scene changes until resumed")
-                                         : QStringLiteral("scenes resumed")});
+    Q_EMIT finished(QString(), true, {on ? tr("scenes paused — no automatic scene changes until resumed")
+                                         : tr("scenes resumed")});
     // Resuming catches up with the current power source.
     if (!on && auto_.enabled && ac_ && (ruleOwner_.isEmpty() || !*ac_))
         applyForSource(*ac_, QStringLiteral("scenes resumed"));
@@ -992,7 +1045,7 @@ void SceneEngine::ruleTick() {
         if (!ruleOwner_.isEmpty()) {
             ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
             retuneRules();
-            Q_EMIT finished(QString(), false, {QStringLiteral("automatic rule: AC baseline not restored on battery")});
+            Q_EMIT finished(QString(), false, {tr("automatic rule: AC baseline not restored on battery")});
         }
         return;
     }
@@ -1035,7 +1088,7 @@ void SceneEngine::ruleTick() {
         if (!ruleOwner_.isEmpty()) {
             ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
             retuneRules();
-            Q_EMIT finished(QString(), false, {QStringLiteral("automatic rule: baseline or active scene unavailable; manual recovery may be required")});
+            Q_EMIT finished(QString(), false, {tr("automatic rule: baseline or active scene unavailable; manual recovery may be required")});
         }
         return;
     }
@@ -1043,7 +1096,7 @@ void SceneEngine::ruleTick() {
     if (!ruleOwner_.isEmpty() && baseline->platformProfile != ruleBaseProfile_) {
         ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
         retuneRules();
-        Q_EMIT finished(QString(), false, {QStringLiteral("automatic rule: baseline edited; manual recovery may be required")});
+        Q_EMIT finished(QString(), false, {tr("automatic rule: baseline edited; manual recovery may be required")});
         return;
     }
     const auto live = pp::currentProfile(pp::primaryHandler());
@@ -1219,14 +1272,14 @@ void SceneEngine::watchSceneState() {
     connect(stateWatch_, &QFileSystemWatcher::directoryChanged, this, [this] { stateTimer_->start(150); });
 }
 
-// The recorded scene was applied completely, but not by this engine (centurion-gamemode, or an earlier run of the
-// window): its thermal control, workload rule and exit hook continue here. Nothing is written and no hook runs.
+// The recorded scene was applied without a failed step, but not by this engine (centurion-gamemode, or an earlier run
+// of the window): its thermal control, workload rule and exit hook continue here. Nothing is written and no hook runs.
 void SceneEngine::adoptScene() {
     const auto state = readObject(stateFile());
     const auto generation = state.value("scene_generation").toString();
     const bool completed = state.value("published").toString() == generation
         || state.value("external_result").toObject().value("generation").toString() == generation;
-    if (generation.isEmpty() || !completed || state.value("partial").toBool() || !state.value("external_pending").toString().isEmpty()
+    if (generation.isEmpty() || !completed || partialBlocksPolicy(state) || !state.value("external_pending").toString().isEmpty()
         || !state.value("game_scene").toString().isEmpty()) return;
     const auto draft = load(state.value("active").toString());
     const auto scene = draft ? resolve(*draft) : std::nullopt;
@@ -1288,7 +1341,7 @@ void SceneEngine::pollPower(bool timerTick) {
         if (std::exchange(loginAfterCalibration_, false)) {
             startupApply();
         } else if (auto_.enabled && !auto_.paused && ac_) {
-            Q_EMIT finished(QString(), true, {QStringLiteral("calibration finished — applying the scene for the power source")});
+            Q_EMIT finished(QString(), true, {tr("calibration finished — applying the scene for the power source")});
             applyForSource(*ac_, QStringLiteral("calibration finished"));
         }
     }
@@ -1364,7 +1417,7 @@ void SceneEngine::commitPowerChange(bool onAc) {
         flapHold_ = true;
         flapRelease_->start(FLAP_QUIET_MS);  // restarts at every change: needs a quiet half minute
         if (first) {
-            Q_EMIT finished(QString(), false, {QStringLiteral("power source switched %1 times in 2 minutes — staying on the battery scene until it is stable "
+            Q_EMIT finished(QString(), false, {tr("power source switched %1 times in 2 minutes — staying on the battery scene until it is stable "
                                                                "(check the charger and cable; a charger weaker than the AC scene's power limits can do this)").arg(flips_.size())});
             // Hold on the conservative side: the battery scene's limits are the ones a marginal charger can sustain,
             // and the machine must not sit in the AC scene while the source is actually the battery.
@@ -1435,7 +1488,7 @@ void SceneEngine::recoverGameScene(const QString &generation, bool orphan) {
         operations::notifyChanged();
         QTimer::singleShot(0, this, [this] { pollPower(false); });
         if (!ok || !detail.isEmpty())
-            Q_EMIT finished(QString(), ok, {detail.isEmpty() ? QStringLiteral("Deferred scene recovery could not run") : detail});
+            Q_EMIT finished(QString(), ok, {detail.isEmpty() ? tr("Deferred scene recovery could not run") : detail});
         if (!pending_.isEmpty() && !pendingAuto_)
             apply(std::exchange(pending_, QString()), std::exchange(pendingTrigger_, QString()));
     };
@@ -1462,7 +1515,7 @@ void SceneEngine::applyForSource(bool onAc, const QString &why, const QString &e
     if (sceneplan::sourceAction(auto_.paused,false,false,true,false,false)==sceneplan::SourceAction::Paused) { deferred_ = false; return; }
     if (sceneplan::sourceAction(false,calibrationHold(),false,true,false,false)==sceneplan::SourceAction::CalibrationDeferred) {
         if (!expectedGeneration.isNull()) return;
-        if (!calDeferred_) Q_EMIT finished(QString(), true, {QStringLiteral("a calibration is measuring — scene switch deferred until it ends")});
+        if (!calDeferred_) Q_EMIT finished(QString(), true, {tr("a calibration is measuring — scene switch deferred until it ends")});
         calDeferred_ = true;
         retunePoll();
         return;
@@ -1477,7 +1530,7 @@ void SceneEngine::applyForSource(bool onAc, const QString &why, const QString &e
         if (expectedGeneration.isNull() && !deferred_)
             deferredGeneration_ = readObject(stateFile()).value("scene_generation").toString(QStringLiteral(""));
         if (!expectedGeneration.isNull()) return;
-        if (!deferred_) Q_EMIT finished(QString(), true, {QStringLiteral("power source changed — scene switch deferred until the game exits")});
+        if (!deferred_) Q_EMIT finished(QString(), true, {tr("power source changed — scene switch deferred until the game exits")});
         deferred_ = true;
         return;
     }
@@ -1529,7 +1582,7 @@ void SceneEngine::applyScene(const QString &name, const QString &trigger, const 
         nextAuto_ = false;
         lastOutcome_ = QStringLiteral("rejected");
         Q_EMIT transactionState(QUuid::createUuid().toString(QUuid::WithoutBraces), name, {}, lastOutcome_, {});
-        Q_EMIT finished(name, false, {problem.isEmpty() ? QStringLiteral("✗ scene '%1' not found").arg(name) : problem});
+        Q_EMIT finished(name, false, {problem.isEmpty() ? tr("✗ scene '%1' not found").arg(name) : problem});
         return;
     }
     const bool profileWrite = s->cpu.kind==scenes::Choice::Profile || s->gpu.kind==scenes::Choice::Profile;
@@ -1629,7 +1682,7 @@ void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
         if (r.json.value("scene_approval_required").toBool()) stepDisposition_ = QStringLiteral("approval_required");
         if (!r.ok()) {
             const auto msg = name == QLatin1String("legion-gpu-helper") ? r.firmwareMessage() : r.message();
-            done(false, msg.isEmpty() ? QStringLiteral("failed") : msg); return;
+            done(false, msg.isEmpty() ? tr("failed") : msg); return;
         }
         // The helper read its own write back (ryzen-co-helper's live CO check).
         if (stepDisposition_.isEmpty() && r.json.value("verification").toString() == QLatin1String("verified"))
@@ -1685,14 +1738,14 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
     const bool approve = fromScene ? approveSteps_ : true;
     if (win_->ryzen()) {
         QFile f(ryzen::profilesDir() + '/' + name + ".json");
-        if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) { done(false, "profile '" + name + "' not found"); return; }
+        if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) { done(false, tr("profile '%1' not found").arg(name)); return; }
         const QJsonObject d = QJsonDocument::fromJson(f.readAll()).object();
         const QJsonArray entries = ryzenProfileEntries(d);
         const QJsonValue coall = d.value("coall");
         const bool hasOffsets = coall.isDouble() || !entries.isEmpty();
         const auto advanced = d.value("advanced").toObject();
         if (d.contains("advanced") && (advanced.isEmpty() || !RyzenAdvanced::knownTargets(advanced))) { done(false,tr("Invalid advanced settings.")); return; }
-        if (!hasOffsets && advanced.isEmpty()) { done(false, "profile '" + name + "' has no offsets"); return; }
+        if (!hasOffsets && advanced.isEmpty()) { done(false, tr("profile '%1' has no offsets").arg(name)); return; }
         // Keep ordinary CO independent of advanced settings, including in Custom.
         const auto afterOffsets = [this,done,name,advanced,requestedMode,cpuLease,hasOffsets,fromScene](bool ok,const QString &error) {
             if (!ok) { done(false,error); return; }
@@ -1742,12 +1795,12 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
     }
     if (win_->intel()) {
         QFile f(inteluv::profilesDir() + '/' + name + ".json");
-        if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) { done(false, "profile '" + name + "' not found"); return; }
+        if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) { done(false, tr("profile '%1' not found").arg(name)); return; }
         helper("intel-uv-helper", {{"op", "apply"}, {"hold", fromScene}, {"approve", approve}, {"profile", QJsonDocument::fromJson(f.readAll()).object()}},
                [done, name](bool ok, const QString &m) { done(ok, ok ? "'" + name + "'" : m); }, {}, cpuLease);
         return;
     }
-    done(false, "no CPU curve backend for this CPU");
+    done(false, tr("no CPU curve backend for this CPU"));
 }
 
 static bool usesLiveLighting(const Scene &s) {
@@ -1843,12 +1896,12 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
         auto effect = s.studio.value("effect").toString();
         if (usesLiveLighting(s) && s.lightBrightness >= 0)
             effect += tr(" · live brightness %1/9").arg(s.lightBrightness);
-        rows.insert(pos++, QStringList{"Reactive",unknown,effect,usesLiveLighting(s)
+        rows.insert(pos++, QStringList{tr("Reactive"),unknown,effect,usesLiveLighting(s)
             ? tr("Stream authorization only. Stored brightness stays unchanged.") : tr("Stop the live stream")});
     }
-    for (const auto &args : panelActions(s)) rows.insert(pos++, QStringList{"Display",unknown,args.join(' '),tr("Desktop helper")});
+    for (const auto &args : panelActions(s)) rows.insert(pos++, QStringList{tr("Display"),unknown,args.join(' '),tr("Desktop helper")});
     for (const auto key : {"after","restore","failure","exit"})
-        if (s.studio.contains(key)) rows.append(QStringList{QString::fromLatin1(key),unknown,tr("Approved user action"),tr("Conditional")});
+        if (s.studio.contains(key)) rows.append(QStringList{hookLabel(QLatin1String(key)),unknown,tr("Approved user action"),tr("Conditional")});
     if (s.studio.value("recover").toBool()) {
         if (!s.platformProfile.isEmpty() && current != s.platformProfile)
             rows.append(QStringList{tr("Power recovery"),s.platformProfile,current.isEmpty()?unknown:current,tr("Only if a step fails")});
@@ -1876,15 +1929,15 @@ QString SceneEngine::sourceDryRun(bool onAc, bool calibrating, bool game, bool b
 
 QStringList SceneEngine::preview(const Scene &s) const {
     QStringList out;
-    auto choice = [](const Choice &c) { return c.kind == Choice::Reset ? QStringLiteral("reset to stock") : "profile '" + c.name + "'"; };
+    auto choice = [](const Choice &c) { return c.kind == Choice::Reset ? tr("reset to stock") : tr("profile '%1'").arg(c.name); };
     const auto cur = pp::currentProfile(pp::primaryHandler()).value_or(QString());
     const QString profileAfter = s.platformProfile.isEmpty() ? cur : s.platformProfile;
-    if (s.fanFullSpeed >= 0) out << QStringLiteral("Fan boost: ") + (s.fanFullSpeed ? "turbo (EC full speed)" : "auto");
+    if (s.fanFullSpeed >= 0) out << (s.fanFullSpeed ? tr("Fan boost: turbo (EC full speed)") : tr("Fan boost: auto"));
     if (!s.platformProfile.isEmpty())
-        out << (cur == s.platformProfile ? QStringLiteral("Power profile: already %1").arg(HomeTab::profileLabel(cur))
-                                         : QStringLiteral("Power profile: %1 → %2").arg(HomeTab::profileLabel(cur), HomeTab::profileLabel(s.platformProfile)));
+        out << (cur == s.platformProfile ? tr("Power profile: already %1").arg(HomeTab::profileLabel(cur))
+                                         : tr("Power profile: %1 → %2").arg(HomeTab::profileLabel(cur), HomeTab::profileLabel(s.platformProfile)));
     if (!s.firmware.isEmpty()) {
-        if (profileAfter != QStringLiteral("custom")) out << QStringLiteral("✗ Firmware limits: need the Custom power profile");
+        if (profileAfter != QStringLiteral("custom")) out << tr("✗ Firmware limits: need the Custom power profile");
         else {
             QMap<QString, FwAttr> byName;
             for (const FwAttr &a : FwattrTab::discover()) byName.insert(a.name, a);
@@ -1892,28 +1945,28 @@ QStringList SceneEngine::preview(const Scene &s) const {
             int missing = 0, gpu = 0, readOnly = 0;
             for (auto it = s.firmware.cbegin(); it != s.firmware.cend(); ++it) {
                 const auto a = byName.constFind(it.key());
+                if (a != byName.cend() && a->readOnly) { ++readOnly; continue; }
                 if (a == byName.cend() || (!a->viaWmi() && !a->ranged)) { ++missing; continue; }
-                if (a->readOnly) { ++readOnly; continue; }
                 if (a->viaWmi()) { ++gpu; continue; }
                 if (a->current != it.value()) changes << QStringLiteral("%1 %2 → %3").arg(a->displayName).arg(a->current).arg(it.value());
             }
-            out << "Firmware limits: " + (changes.isEmpty() ? QStringLiteral("no sysfs value changes") : changes.join(QStringLiteral(", ")));
-            if (gpu) out << (nvidiaUsable() ? QStringLiteral("Firmware limits: %1 GPU value(s) via WMI").arg(gpu)
-                                            : QStringLiteral("✗ Firmware limits: %1 GPU value(s) skipped (NVIDIA dGPU is off)").arg(gpu));
-            if (missing) out << QStringLiteral("✗ Firmware limits: %1 value(s) not present on this machine").arg(missing);
+            out << tr("Firmware limits: %1").arg(changes.isEmpty() ? tr("no sysfs value changes") : changes.join(QStringLiteral(", ")));
+            if (gpu) out << (nvidiaUsable() ? tr("Firmware limits: %1 GPU value(s) via WMI").arg(gpu)
+                                            : tr("✗ Firmware limits: %1 GPU value(s) skipped (NVIDIA dGPU is off)").arg(gpu));
+            if (missing) out << tr("✗ Firmware limits: %1 value(s) not present on this machine").arg(missing);
             if (readOnly) out << tr("✗ Firmware limits: %1 read-only value(s) will be skipped").arg(readOnly);
         }
     }
     if (s.cpu.kind != Choice::Unchanged)
-        out << (win_->ryzen() ? "CPU curve: " + choice(s.cpu) : win_->intel() ? "CPU undervolt: " + choice(s.cpu)
-                                                                               : QStringLiteral("✗ CPU curve: no supported CPU tuning interface"));
+        out << (win_->ryzen() ? tr("CPU curve: %1").arg(choice(s.cpu)) : win_->intel() ? tr("CPU undervolt: %1").arg(choice(s.cpu))
+                                                                               : tr("✗ CPU curve: no supported CPU tuning interface"));
     if (s.gpu.kind != Choice::Unchanged) {
         const auto reason = nvidiaUnavailableReason();
         if (s.gpu.kind == Choice::Profile)
             out << tr("GPU curve: %1 (%2 s after the scene; GPU availability checked before applying)").arg(choice(s.gpu)).arg(GPU_DEFER_MS / 1000)
                 + (reason.isEmpty() ? QString() : tr(" — currently unavailable: %1").arg(reason));
         else
-            out << (reason.isEmpty() ? "GPU curve: " + choice(s.gpu) : tr("✗ GPU curve: skipped (%1)").arg(reason));
+            out << (reason.isEmpty() ? tr("GPU curve: %1").arg(choice(s.gpu)) : tr("✗ GPU curve: skipped (%1)").arg(reason));
     }
     const auto missing = [&](const Choice &c, const QStringList &names, const QString &component) {
         if (c.kind == Choice::Profile && !names.contains(c.name))
@@ -1924,46 +1977,46 @@ QStringList SceneEngine::preview(const Scene &s) const {
     missing(s.gpu, win_->nvidia() ? win_->nvidia()->profileNames() : QStringList(), QCoreApplication::translate("SceneEngine", "GPU"));
     missing(s.tuning, win_->optimize() ? win_->optimize()->presetNames() : QStringList(), QCoreApplication::translate("SceneEngine", "Optimizations"));
     if (s.tuning.kind != Choice::Unchanged)
-        out << (s.tuning.kind == Choice::Reset ? QStringLiteral("Optimizations: restore originals") : "Optimizations: preset '" + s.tuning.name + "'");
+        out << (s.tuning.kind == Choice::Reset ? tr("Optimizations: restore originals") : tr("Optimizations: preset '%1'").arg(s.tuning.name));
     const auto powerd = powerdPreviewNote(s, win_->optimize());
     if (!powerd.isEmpty()) out << powerd;
     if (s.fanTable.size() == 10)
-        out << (profileAfter == QStringLiteral("custom") ? QStringLiteral("Fan curve: custom EC table") : QStringLiteral("✗ Fan curve: needs the Custom power profile"));
+        out << (profileAfter == QStringLiteral("custom") ? tr("Fan curve: custom EC table") : tr("✗ Fan curve: needs the Custom power profile"));
     if (usesLiveLighting(s) && s.lightBrightness >= 0)
-        out << QStringLiteral("Live effect brightness: %1/9 (stream only)").arg(s.lightBrightness);
+        out << tr("Live effect brightness: %1/9 (stream only)").arg(s.lightBrightness);
     if (s.lightProfile >= 0 || (!usesLiveLighting(s) && s.lightBrightness >= 0))
-        out << (lighting::present() ? QStringLiteral("Lighting: keyboard profile / brightness") : QStringLiteral("✗ Lighting: no Spectrum keyboard here"));
-    if (!s.zone4.isEmpty()) out << (lighting::zone4Present() ? QStringLiteral("4-zone lighting") : QStringLiteral("✗ 4-zone lighting: no 4-zone keyboard here"));
-    if (s.kbdLevel >= 0) out << QStringLiteral("Keyboard light: level %1").arg(s.kbdLevel);
-    if (s.panelOd >= 0) out << QStringLiteral("Panel Over Drive: ") + (s.panelOd ? "on" : "off");
-    for (const auto &args : panelActions(s)) out << "Display: " + args.join(' ');
-    if (s.studio.contains("mode") && studioMode(s).isEmpty()) out << "✗ Invalid display mode";
+        out << (lighting::present() ? tr("Lighting: keyboard profile / brightness") : tr("✗ Lighting: no Spectrum keyboard here"));
+    if (!s.zone4.isEmpty()) out << (lighting::zone4Present() ? tr("4-zone lighting") : tr("✗ 4-zone lighting: no 4-zone keyboard here"));
+    if (s.kbdLevel >= 0) out << tr("Keyboard light: level %1").arg(s.kbdLevel);
+    if (s.panelOd >= 0) out << (s.panelOd ? tr("Panel Over Drive: on") : tr("Panel Over Drive: off"));
+    for (const auto &args : panelActions(s)) out << tr("Display: %1").arg(args.join(' '));
+    if (s.studio.contains("mode") && studioMode(s).isEmpty()) out << tr("✗ Invalid display mode");
     if (s.studio.contains("amd")) {
         const auto n = s.studio.value("amd").toString();
         out << (win_->amdgpu() && win_->amdgpu()->savedProfileNames().contains(n)
-            ? "AMD GPU trial: " + n : "✗ Missing AMD GPU profile: " + n);
+            ? tr("AMD GPU trial: %1").arg(n) : tr("✗ Missing AMD GPU profile: %1").arg(n));
     }
     if (s.studio.contains("effect")) {
         bool known = false;
         const auto id = s.studio.value("effect").toString();
         if (win_->reactiveLighting())
             for (const auto &pair : win_->reactiveLighting()->sceneModes()) known |= pair.first == id;
-        out << (known ? "Reactive: " + id : "✗ Missing reactive effect: " + id);
+        out << (known ? tr("Reactive: %1").arg(id) : tr("✗ Missing reactive effect: %1").arg(id));
     }
     for (const auto key : {"before","after","failure","exit","restore"})
-        if (s.studio.contains(key)) out << "⚠ " + QString::fromLatin1(key) + " · " + s.studio.value(key).toString();
-    if (!s.command.isEmpty()) out << "⚠ Command: " + s.command + " (runs as you; cannot be undone or checked)";
-    if (s.screenBrightness > 0) out << QStringLiteral("Screen brightness: %1 %").arg(s.screenBrightness);
+        if (s.studio.contains(key)) out << "⚠ " + hookLabel(QLatin1String(key)) + " · " + s.studio.value(key).toString();
+    if (!s.command.isEmpty()) out << tr("⚠ Command: %1 (runs as you; cannot be undone or checked)").arg(s.command);
+    if (s.screenBrightness > 0) out << tr("Screen brightness: %1 %").arg(s.screenBrightness);
     if (s.studio.value("recover").toBool()) {
         if (!s.platformProfile.isEmpty() && cur != s.platformProfile)
             out << tr("If a step fails: restore the power profile (%1)").arg(HomeTab::profileLabel(cur));
         if (s.screenBrightness > 0) out << tr("If a step fails: restore the previous screen brightness");
     }
-    if (out.isEmpty()) out << QStringLiteral("Nothing to change (every component is 'unchanged')");
+    if (out.isEmpty()) out << tr("Nothing to change (every component is 'unchanged')");
     const bool touchesPower = !s.platformProfile.isEmpty() || !s.firmware.isEmpty() || s.tuning.kind != Choice::Unchanged;
     if (touchesPower) {
         const QString tools = DriftWatch::culprits();
-        if (!tools.isEmpty()) out << "⚠ Other tools that may change the same settings afterwards: " + tools;
+        if (!tools.isEmpty()) out << tr("⚠ Other tools that may change the same settings afterwards: %1").arg(tools);
     }
     return out;
 }
@@ -1992,6 +2045,8 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QString previous, oldGeneration;
     bool ownsScene = false;
+    // A thermal step changes only the power profile: what the game launcher left out of the scene is still left out.
+    bool windowPartial = false;
     {
         auto writeLock = std::make_shared<StateLock>(QStringLiteral("scene-write.lock"), true);
         if (writeLock->contended) {
@@ -2051,6 +2106,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             return;
         }
         lockWait_.invalidate();
+        windowPartial = nextTrigger_ == QLatin1String("thermal adjustment") && partialWindowOnly(readObject(stateFile()));
         if (writeLock->fd >= 0) ownsScene = beginScene(id, previous, expectedGeneration, oldGeneration);
         if (ownsScene) transactionLock_ = std::move(writeLock);
     }
@@ -2093,13 +2149,14 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     transactionId_ = id;
     lastOutcome_.clear();
     incomplete_ = false;
+    windowPartial_ = windowPartial;
     recoveryNeeded_ = false;
     deferGpu_.clear();
     gpuDeferBlocker_.clear();
     if (!ownsScene) {
         gpuDeferBlocker_ = tr("Could not record scene ownership");
         incomplete_ = true;
-        log_ << QStringLiteral("Could not record scene ownership");
+        log_ << tr("Could not record scene ownership");
     }
     Q_EMIT started(s.name);
     Q_EMIT transactionState(transactionId_, current_, {}, QStringLiteral("started"), {});
@@ -2119,7 +2176,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     previousBrightness_ = r.value("percent").toInt(-1);
                     brightnessDevice_ = r.value("device").toString();
                 }
-                done(true, previousBrightness_ > 0 ? "captured" : "no restore point");
+                done(true, previousBrightness_ > 0 ? tr("captured") : tr("no restore point"));
             }, 30000);
         });
     }
@@ -2129,7 +2186,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             if (cmd.isEmpty()) continue;
             addSoftStep("Approve · " + QString::fromLatin1(key), [this,cmd](Done done) {
                 helper("tune-helper", {{"op","scene_command"},{"command",cmd}}, [done](bool ok,const QString &) {
-                    done(ok, ok ? "approved without launching" : "not approved");
+                    done(ok, ok ? tr("approved without launching") : tr("not approved"));
                 });
             });
         }
@@ -2144,7 +2201,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (has(PlanStep::FanBoost)) {
         addStep("Fan boost", [this, on = s.fanFullSpeed == 1](Done done) {
             helper("legion-profile-helper", QJsonObject{{"device", "fan_fullspeed"}, {"value", on ? "1" : "0"}},
-                   [done, on](bool ok, const QString &msg) { done(ok, ok ? (on ? "turbo" : "auto") : msg); });
+                   [done, on](bool ok, const QString &msg) { done(ok, ok ? (on ? tr("turbo") : tr("auto")) : msg); });
         });
     }
 
@@ -2159,13 +2216,13 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             if (h) req["handler"] = h->node;
             if (!expect.isEmpty()) req["expect"] = expect;  // automatic rule: refuse if another manager moved it
             privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), req, this, [this, p, h, done](const privileged::Result &r) {
-                if (!r.ok()) { done(false, r.message().isEmpty() ? QStringLiteral("failed") : r.message()); return; }
+                if (!r.ok()) { done(false, r.message().isEmpty() ? tr("failed") : r.message()); return; }
                 const QString eff = r.json.value("effective").toString();
                 auto settle = [this, p, done](const QString &now) {
                     Q_EMIT win_->home()->profileChanged(now);  // Firmware tab relocks now, not at its next poll
                     if (now == p) { stepDisposition_ = QStringLiteral("verified"); done(true, HomeTab::profileLabel(p)); return; }
-                    if (now.isEmpty()) { done(false, QStringLiteral("effective power profile could not be read")); return; }
-                    done(false, QStringLiteral("asked for %1 but the firmware is on %2 (that mode may not be available in this power state)")
+                    if (now.isEmpty()) { done(false, tr("effective power profile could not be read")); return; }
+                    done(false, tr("asked for %1 but the firmware is on %2 (that mode may not be available in this power state)")
                                     .arg(HomeTab::profileLabel(p), HomeTab::profileLabel(now)));
                 };
                 if (eff == p) { settle(eff); return; }
@@ -2183,10 +2240,10 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         addStep("Fan boost check", [this, on = s.fanFullSpeed == 1](Done done) {
             const QString h = privileged::helperPath("legion-profile-helper");
             privileged::runUntilExit(h, QJsonObject{{"fan_fullspeed", "get"}}, this, [this, h, on, done](const privileged::Result &r) {
-                if (!r.ok() || !r.json.value("on").isBool()) { done(false, "could not verify fan boost after power profile: " + r.message()); return; }
-                if (r.json.value("on").toBool() == on) { stepDisposition_ = QStringLiteral("verified"); done(true, "unchanged"); return; }
+                if (!r.ok() || !r.json.value("on").isBool()) { done(false, tr("could not verify fan boost after power profile: %1").arg(r.message())); return; }
+                if (r.json.value("on").toBool() == on) { stepDisposition_ = QStringLiteral("verified"); done(true, tr("unchanged")); return; }
                 privileged::runUntilExit(h, QJsonObject{{"device", "fan_fullspeed"}, {"value", on ? "1" : "0"}}, this,
-                                [done](const privileged::Result &r2) { done(r2.ok(), r2.ok() ? QStringLiteral("re-applied after the profile change") : r2.message()); });
+                                [done](const privileged::Result &r2) { done(r2.ok(), r2.ok() ? tr("re-applied after the profile change") : r2.message()); });
             });
         });
     }
@@ -2195,7 +2252,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (has(PlanStep::Firmware)) {
         addStep("Firmware limits", [this, fw = s.firmware](Done done) {
             if (pp::currentProfile(pp::primaryHandler()) != QStringLiteral("custom")) {
-                done(false, "needs the Custom power profile (set it in this scene)");
+                done(false, tr("needs the Custom power profile (set it in this scene)"));
                 return;
             }
             QJsonArray batch;
@@ -2214,10 +2271,10 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 incomplete_ = true;
                 stepDisposition_ = QStringLiteral("partial");
             }
-            const QString note = unknown ? QStringLiteral(" (%1 not present here)").arg(unknown) : QString();
+            const QString note = unknown ? tr(" (%1 not present here)").arg(unknown) : QString();
             auto afterSysfs = [this, wmi, note, done, n = batch.size()](bool sysfsOk, const QString &error) {
-                const QString msg = sysfsOk ? QStringLiteral("%1 sysfs value(s)").arg(n)
-                                            : QStringLiteral("sysfs: ") + error;
+                const QString msg = sysfsOk ? tr("%1 sysfs value(s)").arg(n)
+                                            : tr("sysfs: %1").arg(error);
                 if (wmi.isEmpty()) { done(sysfsOk, msg + note); return; }
                 if (!sysfsOk) { done(false, msg + tr("; WMI phase not sent because sysfs did not verify") + note); return; }
                 // CPU limits can take the WMI route too, and only the GPU's own values need the GPU. Always two requests:
@@ -2234,13 +2291,13 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                         return;
                     }
                     helper("legion-gpu-helper", {{"op", "apply"}, {"values", gpu}}, [done, msg, note, n = gpu.size()](bool ok, const QString &m) {
-                        done(ok, msg + (ok ? QStringLiteral(" + %1 GPU (WMI)").arg(n) : QStringLiteral("; GPU (WMI): ") + m) + note);
+                        done(ok, msg + (ok ? tr(" + %1 GPU (WMI)").arg(n) : tr("; GPU (WMI): %1").arg(m)) + note);
                     });
                 };
                 if (cpu.isEmpty()) { sendGpu(msg); return; }
                 helper("legion-gpu-helper", {{"op", "apply"}, {"values", cpu}}, [sendGpu, done, msg, note, n = cpu.size()](bool ok, const QString &m) {
-                    if (!ok) { done(false, msg + QStringLiteral("; CPU (WMI): ") + m + note); return; }
-                    sendGpu(msg + QStringLiteral(" + %1 CPU (WMI)").arg(n));
+                    if (!ok) { done(false, msg + tr("; CPU (WMI): %1").arg(m) + note); return; }
+                    sendGpu(msg + tr(" + %1 CPU (WMI)").arg(n));
                 });
             };
             if (batch.isEmpty()) { afterSysfs(true, {}); return; }
@@ -2257,7 +2314,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (has(PlanStep::CpuRyzen) || has(PlanStep::CpuIntel) || has(PlanStep::CpuUnsupported)) {
         if (has(PlanStep::CpuRyzen)) {
             addStep("CPU curve", [this, c = s.cpu, mode = s.platformProfile](Done done) {
-                if (c.kind == Choice::Reset) { helper("ryzen-co-helper", {{"op", "reset"}}, [done](bool ok, const QString &m) { done(ok, ok ? "reset (0)" : m); }, {}, trackedCpuLease_); return; }
+                if (c.kind == Choice::Reset) { helper("ryzen-co-helper", {{"op", "reset"}}, [done](bool ok, const QString &m) { done(ok, ok ? tr("reset (0)") : m); }, {}, trackedCpuLease_); return; }
                 applyCpuProfile(c.name, true, done, trackedCpuLease_, mode);
             });
         } else if (has(PlanStep::CpuIntel)) {
@@ -2267,7 +2324,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     done(true, tr("skipped (an Intel trial apply is still running)"));
                     return;
                 }
-                if (c.kind == Choice::Reset) { helper("intel-uv-helper", {{"op", "reset"}, {"hold", true}}, [done](bool ok, const QString &m) { done(ok, ok ? "reset (0 mV)" : m); }, {}, trackedCpuLease_); return; }
+                if (c.kind == Choice::Reset) { helper("intel-uv-helper", {{"op", "reset"}, {"hold", true}}, [done](bool ok, const QString &m) { done(ok, ok ? tr("reset (0 mV)") : m); }, {}, trackedCpuLease_); return; }
                 applyCpuProfile(c.name, true, done, trackedCpuLease_);
             });
         } else {
@@ -2291,14 +2348,15 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             if (c.kind == Choice::Profile && !trackedCpuLease_) {
                 deferGpu_ = c.name;
                 stepDisposition_ = QStringLiteral("deferred_pending");
-                done(true, QStringLiteral("'%1' in %2 s, in the background").arg(c.name).arg(GPU_DEFER_MS / 1000));
+                done(true, tr("'%1' in %2 s, in the background").arg(c.name).arg(GPU_DEFER_MS / 1000));
                 return;
             }
             // Reset to stock stays immediate. Same 2 s gap after a CPU curve as centurion-gamemode (UNDERVOLT_GAP).
             QTimer::singleShot(cpuStep ? 2000 : 0, this, [this, done, c, generation = transactionId_] {
                 if (readObject(stateFile()).value("scene_generation").toString() != generation
                     || ((autoApply_ || trackedDone_) && (gameStarting() || gameSessions() > 0 || gameSceneActive()))) {
-                    done(true, QStringLiteral("skipped (scene ownership changed before GPU reset)"));
+                    stepDisposition_ = QStringLiteral("skipped");
+                    done(true, tr("skipped (scene ownership changed before GPU reset)"));
                     return;
                 }
                 const auto reason = nvidiaUnavailableReason();
@@ -2326,7 +2384,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     return;
                 }
                 helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}}, [done](bool ok, const QString &m) {
-                    done(ok, ok ? QStringLiteral("reset") : m);
+                    done(ok, ok ? tr("reset") : m);
                 });
             });
         });
@@ -2346,19 +2404,20 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     }
                     if (r.json.value("game_active").toBool()) {
                         if (!deferSceneTuning(transactionId_, c.kind == Choice::Profile ? c.name : QString())) {
-                            done(false, QStringLiteral("could not save deferred optimizations for this scene"));
+                            done(false, tr("could not save deferred optimizations for this scene"));
                             return;
                         }
-                        done(true, QStringLiteral("skipped: a game is running and its game preset owns the optimizations; "
-                                                  "this scene's preset is applied when the last game closes"));
+                        stepDisposition_ = QStringLiteral("skipped");
+                        done(true, tr("skipped: a game is running and its game preset owns the optimizations; "
+                                      "this scene's preset is applied when the last game closes"));
                         return;
                     }
                     const auto result = tuneoutcome::scene(r.json, tr("omitted from the approved preset"));
-                    QString msg = c.kind == Choice::Reset ? QStringLiteral("restore originals") : "'" + c.name + "'";
+                    QString msg = c.kind == Choice::Reset ? tr("restore originals") : "'" + c.name + "'";
                     if (!result.exceptions.isEmpty())
                         msg += QStringLiteral("\n") + result.exceptions.join(QLatin1Char('\n'));
                     if (!result.irqNotes.isEmpty())
-                        msg += QStringLiteral("\nIRQ steering not applied (not counted as a failure):\n") + result.irqNotes.join(QLatin1Char('\n'));
+                        msg += QLatin1Char('\n') + tr("IRQ steering not applied (not counted as a failure):") + QLatin1Char('\n') + result.irqNotes.join(QLatin1Char('\n'));
                     if (!result.accepted) {
                         done(false, r.message() + QStringLiteral("\n") + msg);
                         return;
@@ -2372,7 +2431,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             };
             if (c.kind != Choice::Profile) { run(req); return; }
             const QJsonObject p = win_->optimize()->presetObject(c.name);
-            if (p.isEmpty()) { done(false, "preset '" + c.name + "' not found"); return; }
+            if (p.isEmpty()) { done(false, tr("preset '%1' not found").arg(c.name)); return; }
             req["preset"] = c.name;
             const QJsonObject values = p.value("values").toObject();
             if (OptimizeTab::storeFresh(c.name, p)) { run(req); return; }
@@ -2405,14 +2464,15 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 return;
             }
             if (*profile != QStringLiteral("custom")) {
-                done(true, "skipped (the EC uses its own curve outside the Custom power profile)");
+                stepDisposition_ = QStringLiteral("skipped");
+                done(true, tr("skipped (the EC uses its own curve outside the Custom power profile)"));
                 return;
             }
             QJsonArray a;
             for (int x : lv) a << x;
             // fan_table.rs reads every write back and restores the old table on a mismatch.
             helper("legion-profile-helper", QJsonObject{{"fan_table", "set"}, {"levels", a}}, done,
-                   [this](const QJsonObject &) { stepDisposition_ = QStringLiteral("verified"); return QStringLiteral("table written and verified"); });
+                   [this](const QJsonObject &) { stepDisposition_ = QStringLiteral("verified"); return tr("table written and verified"); });
         });
     }
 
@@ -2425,14 +2485,14 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     // 6. Spectrum keyboard lighting.
     if (has(PlanStep::Spectrum)) {
         addSoftStep("Lighting", [this, sceneLightingAccess, p = s.lightProfile, b = usesLiveLighting(s) ? -1 : s.lightBrightness](Done done) {
-            if (!lighting::present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, "no Spectrum keyboard here; skipped"); return; }
+            if (!lighting::present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, tr("no Spectrum keyboard here; skipped")); return; }
             QJsonObject req{{"op", "set"}};
             if (p >= 0) req["profile"] = p;
             if (b >= 0) req["brightness"] = b;
             lighting::run(req, this, [this, done](const privileged::Result &r) {
-                if (!r.ok()) { done(false, r.message().isEmpty() ? QStringLiteral("failed") : r.message()); return; }
+                if (!r.ok()) { done(false, r.message().isEmpty() ? tr("failed") : r.message()); return; }
                 if (LightingTab *lt = win_->lighting()) lt->refreshIfClean();
-                done(true, QStringLiteral("profile %1 · brightness %2").arg(r.json.value("profile").toInt())
+                done(true, tr("profile %1 · brightness %2").arg(r.json.value("profile").toInt())
                                .arg(r.json.value("brightness").toInt()));
             }, sceneLightingAccess());
         });
@@ -2441,11 +2501,11 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     // 6a. 4-zone RGB keyboard — the same request as the Lighting tab's Apply.
     if (has(PlanStep::Zone4)) {
         addSoftStep("4-zone lighting", [this, sceneLightingAccess, z = s.zone4](Done done) {
-            if (!lighting::zone4Present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, "no 4-zone keyboard here; skipped"); return; }
+            if (!lighting::zone4Present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, tr("no 4-zone keyboard here; skipped")); return; }
             QJsonObject req = z;
             req["op"] = "z4_set";
             lighting::run(req, this, [done, eff = z.value("effect").toString()](const privileged::Result &r) {
-                done(r.ok(), r.ok() ? eff : (r.message().isEmpty() ? QStringLiteral("failed") : r.message()));
+                done(r.ok(), r.ok() ? eff : (r.message().isEmpty() ? tr("failed") : r.message()));
             }, sceneLightingAccess());
         });
     }
@@ -2454,13 +2514,13 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (has(PlanStep::Keyboard)) {
         addSoftStep("Keyboard light", [this, n = s.kbdLevel](Done done) {
             helper("legion-profile-helper", {{"device", "kbd_backlight"}, {"value", QString::number(n)}}, done,
-                   [n](const QJsonObject &) { return QStringLiteral("level %1").arg(n); });
+                   [n](const QJsonObject &) { return tr("level %1").arg(n); });
         });
     }
     if (has(PlanStep::PanelOd)) {
         addStep("Panel Over Drive", [this, on = s.panelOd == 1](Done done) {
             helper("legion-gpu-helper", {{"op", "set_panel_od"}, {"on", on}}, done,
-                   [on](const QJsonObject &) { return on ? QStringLiteral("on") : QStringLiteral("off"); });
+                   [on](const QJsonObject &) { return on ? tr("on") : tr("off"); });
         });
     }
 
@@ -2469,12 +2529,13 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         userhelper::runProgram(displayTool(), args, {}, this, [done](const QJsonObject &reply) {
             const bool ok = reply.value("ok").toBool();
             done(ok, ok ? reply.value("message").toString()
-                        : reply.value("error").toString(QStringLiteral("centurion-display failed")));
+                        : reply.value("error").toString(tr("centurion-display failed")));
         }, 30000);
     };
     if (s.studio.contains("amd")) addStep("AMD GPU", [this, name=s.studio.value("amd").toString()](Done done) {
         if (!win_->amdgpu() || trigger_ != "manual" || !win_->isVisible() || !unlock::Manager::instance().unlocked()) {
-            done(true,"skipped · AMD trial requires manual Apply in unlocked window"); return;
+            stepDisposition_ = QStringLiteral("skipped");
+            done(true,tr("skipped · AMD trial requires manual Apply in unlocked window")); return;
         }
         win_->showTab("AMD GPU");
         win_->amdgpu()->applySceneProfile(name, std::move(done));
@@ -2492,7 +2553,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         done(true, tr("Effect requested; waiting for the stream to start"));
     });
     if (s.studio.contains("mode") && studioMode(s).isEmpty())
-        addStep("Display mode", [](Done done){ done(false,"invalid display mode"); });
+        addStep("Display mode", [](Done done){ done(false,tr("invalid display mode")); });
     for (const auto &args : panelActions(s)) {
         addStep(args.first() == "set-refresh" ? QStringLiteral("Display") : "Display · " + args.first(),
             [runDisplay,args](Done done){ runDisplay(args, std::move(done)); });
@@ -2517,7 +2578,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     }
 
     if (!trackedDone_ && !rulePending_) enqueueChecks(s,before);
-    if (steps_.isEmpty()) log_ << QStringLiteral("nothing to change (every component is 'unchanged')");
+    if (steps_.isEmpty()) log_ << tr("nothing to change (every component is 'unchanged')");
     next();
 }
 
@@ -2560,14 +2621,14 @@ void SceneEngine::next() {
             && !msg.contains("unverified")) state = QStringLiteral("verified");
         if (step.canTriggerRecovery && gpuDeferBlocker_.isEmpty()
             && scenepolicy::blocksDeferredGpu(step.name, state, ok)) {
-            gpuDeferBlocker_ = tr("%1: %2").arg(step.name, scenes::outcomeLabel(state));
+            gpuDeferBlocker_ = tr("%1: %2").arg(scenes::stepLabel(step.name), scenes::outcomeLabel(state));
             // Keep the cause concise and do not duplicate command/hook details.
             if (!msg.isEmpty() && step.name != QLatin1String("Command")
                 && !step.name.startsWith(QLatin1String("Hook · ")))
                 gpuDeferBlocker_ += QStringLiteral(" — ") + msg.simplified().left(280);
         }
         emitStep(step.name, state, msg);
-        log_ << (ok ? QString() : QStringLiteral("✗ ")) + step.name + (msg.isEmpty() ? QString() : QStringLiteral(": ") + msg);
+        log_ << (ok ? QString() : QStringLiteral("✗ ")) + scenes::stepLabel(step.name) + (msg.isEmpty() ? QString() : QStringLiteral(": ") + msg);
         QTimer::singleShot(0, this, &SceneEngine::next);
     });
 }
@@ -2602,14 +2663,16 @@ void SceneEngine::finish() {
             cancelGpu(tr("Automatic process rule: requested power profile was not verified"));
         }
     }
-    const bool published = !gameOwns && publishScene(transactionId_, current_, !ok_ || incomplete_, !n.isEmpty());
+    const bool complete = ok_ && !incomplete_;
+    const bool published = !gameOwns && publishScene(transactionId_, current_, !complete || windowPartial_,
+                                                     complete && windowPartial_, !n.isEmpty());
     if (published) {
-        commitStudio(priorScene_, ok_ && !incomplete_);
+        commitStudio(priorScene_, complete);
         seenActive_ = current_;
-        seenPartial_ = !ok_ || incomplete_;
+        seenPartial_ = !complete || windowPartial_;
     } else if (!gameOwns) {
         incomplete_ = true;
-        log_ << QStringLiteral("Could not publish this scene as active");
+        log_ << tr("Could not publish this scene as active");
     }
     if (!published) cancelGpu(tr("Could not publish this scene and its pending GPU curve as active"));
     if (!n.isEmpty() && published) {
@@ -2639,7 +2702,7 @@ void SceneEngine::finish() {
                 ok_ = hardwareOk = false;
                 incomplete_ = true;
             }
-            log_ << QStringLiteral("automatic rule: profile not verified; manual recovery may be required");
+            log_ << tr("automatic rule: profile not verified; manual recovery may be required");
         }
         ruleReads_ = 0;
         retuneRules();
@@ -2796,15 +2859,15 @@ void SceneEngine::gpuDeferredFire() {
         recordDeferredGpu(id, scene, state, m);
         if (transactionId_ != id || !published) return;
         Q_EMIT finished(QString(), ok, {(ok ? QString() : QStringLiteral("✗ "))
-                                        + tr("Deferred GPU curve '%1' of scene '%2': %3").arg(name, scene, m)});
+                                        + tr("Deferred GPU curve '%1' of scene '%2': %3").arg(name, scene, m == QLatin1String("applied") ? tr("applied") : m)});
     };
     // Same rule as the remaining steps of an automatic switch: a game that started meanwhile wins.
     // Judged by what triggered the apply: a Studio policy (workload, thermal) is not part of automatic switching.
     if (gpuDeferAuto_ && !scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.paused)) {
-        report(true, auto_.paused ? QStringLiteral("skipped (automatic scenes paused)") : QStringLiteral("skipped (automatic switching disabled)"));
+        report(true, auto_.paused ? tr("skipped (automatic scenes paused)") : tr("skipped (automatic switching disabled)"));
         return;
     }
-    if (gpuDeferAuto_ && (gameSessions() > 0 || gameStarting() || gameSceneActive())) { report(true, QStringLiteral("dropped, a game started")); return; }
+    if (gpuDeferAuto_ && (gameSessions() > 0 || gameStarting() || gameSceneActive())) { report(true, tr("dropped, a game started")); return; }
     const auto reason = nvidiaUnavailableReason();
     if (!reason.isEmpty()) { report(true, tr("skipped (%1)").arg(reason)); return; }
     win_->ensureNvidiaTab();
@@ -2847,11 +2910,11 @@ void SceneEngine::verifyPass() {
     // A profile that is not ours to undo: CUSTOM chosen outside the scene, or a profile manager
     // (TLP with PLATFORM_PROFILE_* configured) acting on the same charger event. Leave it alone.
     if (action == profileverify::Action::KeepCustom) {
-        Q_EMIT finished(QString(), true, {QStringLiteral("power profile is Custom, not '%1': treated as a manual choice, not overridden").arg(HomeTab::profileLabel(expectedProfile_))});
+        Q_EMIT finished(QString(), true, {tr("power profile is Custom, not '%1': treated as a manual choice, not overridden").arg(HomeTab::profileLabel(expectedProfile_))});
         return;
     }
     if (action == profileverify::Action::KeepTlp) {
-        Q_EMIT finished(QString(), true, {QStringLiteral("TLP manages the platform profile and set %1 after the switch: not overridden").arg(HomeTab::profileLabel(*cur))});
+        Q_EMIT finished(QString(), true, {tr("TLP manages the platform profile and set %1 after the switch: not overridden").arg(HomeTab::profileLabel(*cur))});
         return;
     }
     // Only the platform profile is written again (not the whole scene), and only if it still reads as
@@ -2859,12 +2922,12 @@ void SceneEngine::verifyPass() {
     const QString want = expectedProfile_, generation = transactionId_;
     QJsonObject req{{"profile", want}, {"expect", *cur}};
     if (h) req["handler"] = h->node;
-    Q_EMIT finished(QString(), true, {QStringLiteral("the firmware changed the power profile to %1 after the switch — setting '%2' again")
+    Q_EMIT finished(QString(), true, {tr("the firmware changed the power profile to %1 after the switch — setting '%2' again")
                                           .arg(HomeTab::profileLabel(*cur), HomeTab::profileLabel(want))});
     privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), req, this, [this, want, generation](const privileged::Result &r) {
         if (transactionId_ != generation) return;
         const bool verified = r.ok() && r.json.value("verified").toBool(false) && r.json.value("effective").toString() == want;
         if (verified) Q_EMIT win_->home()->profileChanged(want);
-        else Q_EMIT finished(QString(), false, {QStringLiteral("power profile re-apply not confirmed: %1").arg(r.ok() ? QStringLiteral("readback differs or unavailable") : r.message())});
+        else Q_EMIT finished(QString(), false, {tr("power profile re-apply not confirmed: %1").arg(r.ok() ? tr("readback differs or unavailable") : r.message())});
     }, 120000);
 }

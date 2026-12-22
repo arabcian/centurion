@@ -956,6 +956,8 @@ fn platform_profile_node() -> Option<String> {
 /// NVIDIA or WMI-GPU call can hang in the kernel (the helper sits in D state until pkexec's timeout),
 /// so those steps are skipped instead. Directory listing only: no GPU wake-up.
 fn nvidia_usable() -> bool {
+    #[cfg(test)]
+    if let Some(usable) = tests::NVIDIA_USABLE.get() { return usable; }
     let rd = |p: &Path, f: &str| std::fs::read_to_string(p.join(f)).map(|s| s.trim().to_owned()).unwrap_or_default();
     let on_bus = std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().map(|e| e.path()).any(|p| {
         rd(&p, "vendor") == "0x10de" && rd(&p, "class").starts_with("0x03") && p.join("driver").exists()
@@ -1048,6 +1050,7 @@ fn resolve_scene(name: &str, path: &mut Vec<String>) -> Result<Value, String> {
 }
 
 /// Studio options only the Centurion window can carry out: (missing from this apply, continued by the window later).
+/// The first list is also scenes::windowOnly() in the GUI: keep them equal.
 fn window_only(studio: &Value) -> (Vec<&'static str>, Vec<&'static str>) {
     let set = |k: &&str| studio[*k] == true || studio[*k].as_str().is_some_and(|v| !v.is_empty());
     (["amd", "effect", "before", "after"].into_iter().filter(set).collect(),
@@ -1476,6 +1479,8 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     }
 
     let (missing, later) = window_only(studio);
+    // Nothing failed and nothing else was left out: the window may still continue this scene's thermal control.
+    let only_window = ok.get() && !partial.get() && !missing.is_empty();
     if !missing.is_empty() { record("Scene options", "skipped", format!("only the Centurion window applies: {}", missing.join(", "))); }
     if !later.is_empty() { line("Scene options (window)", Ok(format!("left to the Centurion window: {}", later.join(", ")))); }
 
@@ -1495,6 +1500,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
         if st["scene_generation"].as_str() != Some(id.as_str()) { return false; }
         st["active"] = json!(name);
         st["partial"] = json!(!complete);
+        st["partial_window_only"] = if only_window { json!(id) } else { Value::Null };
         st["external_pending"] = Value::Null;
         st["external_result"] = json!({"generation": id, "receipt": format!("{id}:apply"), "ok": complete,
                                       "detail": detail.chars().take(2048).collect::<String>()});
@@ -1527,6 +1533,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                     }
                     st["gpu_pending"] = Value::Null;
                     st["partial"] = json!(true);
+                    st["partial_window_only"] = Value::Null;
                     st["external_result"] = json!({"generation": id, "receipt": format!("{id}:gpu-schedule"),
                                                   "ok": false, "detail": "Deferred GPU curve could not be scheduled"});
                     true
@@ -1600,6 +1607,7 @@ fn gpu_deferred(name: &str, token: &str) -> i32 {
         st["gpu_running"] = Value::Null;
         if partial {
             st["partial"] = json!(true);
+            st["partial_window_only"] = Value::Null;
             st["external_result"] = json!({"generation": token, "receipt": format!("{token}:gpu"),
                                           "ok": false, "detail": "Deferred GPU curve was not applied; see GPU deferred log"});
         } else if st["partial"] != true {
@@ -2537,6 +2545,8 @@ mod tests {
     }
 
     use super::*;
+    thread_local! { /// Stands in for the GPU state read from /sys and /proc.
+        pub(super) static NVIDIA_USABLE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
     #[test]
     fn deferred_tuning_belongs_to_the_scene_that_asked() {
         let dir = std::env::temp_dir().join(format!("centurion-defer-{}", std::process::id()));
@@ -2755,17 +2765,33 @@ mod tests {
         assert!(step(&steps, "Scene options (window)").unwrap()["detail"].as_str().unwrap().contains("adaptive"));
         assert_eq!(read_scene_state()["partial"], true);
         assert_eq!(read_scene_state()["external_result"]["ok"], false);
+        // K-01: marked with this apply's generation, so the window continues the thermal control.
+        let st = read_scene_state();
+        assert!(st["scene_generation"].is_string() && st["partial_window_only"] == st["scene_generation"]);
+        // A failed step takes the mark away.
+        write_scene("Broken", json!({"tuning": {"profile": "Foo (1)"}, "studio": {"after": "/bin/true", "adaptive": true}}));
+        assert!(!run("Broken").0);
+        assert!(read_scene_state()["partial"] == true && read_scene_state()["partial_window_only"].is_null());
         // Options the window continues on its own leave the scene complete.
         write_scene("Policy", json!({"studio": {"adaptive": true, "exit": "/bin/true"}}));
         assert!(run("Policy").0);
         assert_eq!(read_scene_state()["partial"], false);
         // SC-18: a GPU curve that cannot run is named, and the scene is partial.
-        if !nvidia_usable() {
-            write_scene("Curve", json!({"gpu_curve": {"profile": "UV"}}));
-            let (complete, steps) = run("Curve");
-            assert!(!complete);
-            assert_eq!(step(&steps, "GPU curve").unwrap()["skipped"], true);
-        }
+        NVIDIA_USABLE.set(Some(false));
+        write_scene("Curve", json!({"gpu_curve": {"profile": "UV"}}));
+        let (complete, steps) = run("Curve");
+        assert!(!complete);
+        assert_eq!(step(&steps, "GPU curve").unwrap()["skipped"], true);
+        // So is one that a failed step before it cancels: the record names the profile and the step.
+        NVIDIA_USABLE.set(Some(true));
+        write_scene("Dropped", json!({"gpu_curve": {"profile": "UV"}, "tuning": {"profile": "Foo (1)"}}));
+        let (complete, steps) = run("Dropped");
+        NVIDIA_USABLE.set(None);
+        assert!(!complete && read_scene_state()["gpu_pending"].is_null());
+        let curve = step(&steps, "GPU curve").unwrap();
+        assert_eq!(curve["skipped"], true);
+        let detail = curve["detail"].as_str().unwrap();
+        assert!(detail.contains("'UV' not applied") && detail.contains("Optimizations"), "{detail}");
         // SC-15: a name this tool cannot use is a failed step, not an "applied" scene.
         write_scene("Named", json!({"tuning": {"profile": "Foo (1)"}}));
         let (complete, steps) = run("Named");

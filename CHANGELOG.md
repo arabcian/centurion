@@ -37,6 +37,13 @@ Findings: `docs/SCENES_HATA_DENETIMI_2026-12-22_TR.md`. Tested with a simulated 
   and recovery steps. The rules window can clear its AC scene and ignores empty rows.
 - Import skips names the page would not list, and asks before it turns automatic switching on (default: off).
 - Remaining page texts are translated.
+- Thermal control also continues after a game when the scene is partial only because it has steps the window alone can run.
+  It stays off when a step failed.
+- *Optimizations → Game Launch* says which options of the chosen game scene are not applied at game start.
+- Scene previews, step names, results and the import windows are translated, as are the remaining Tray and Firmware
+  Attributes texts. Step names in saved logs stay English.
+- A refresh rate that is not offered now keeps its decimals (59.94 Hz). The preview calls read-only firmware values
+  read-only; it counted them as missing.
 
 ### Lighting page (LT-01 … LT-19)
 Findings and checks: `docs/LIGHTING_DENETIM_DEVIR_2026-12-22_TR.md`. Tested with stand-in helpers, not on a keyboard.
@@ -106,6 +113,10 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   a reference from two other cores instead of a second run on the same core. The loads of CO Search can be chosen here
   too: CO cycle, core switching and power limit. Every load says what it does on hover.
 - Optimizations → Devices: NPU power mode, with firmware, clocks, power and load on hover. Only where `amdxdna` runs.
+- Memory dialog and BIOS timing editor: a running tWrWrSd above 15 is no longer cut to its low 4 bits, which also lowered
+  its safe minimum.
+- BIOS timing editor: a stored value outside the editable range is shown as it is and only written when you change it.
+  Before, it was pulled to the limit and written along with any other edit.
 
 ### Intel Undervolt
 - A trial revert that fails (cancelled password prompt, failed reset) counts down and tries again until the offsets are
@@ -179,7 +190,15 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - The report also lists values seen in one reading only, scene and CPU policy changes, measured CPU package power, and battery
   lost while the adapter is connected. It compares the kernel's limits with the firmware method's at the start and end.
 - **Live GPU readings** (off by default) adds the limit the NVIDIA driver enforces and GPU power, load and temperature. It never
-  wakes the GPU, but keeps an awake one from sleeping. **Mark load start** notes when you start and stop a load.
+  wakes the GPU, but keeps an awake one from sleeping.
+- Say when a CPU load or a CPU and GPU load is running, and the report compares power, load, temperatures and what holds the
+  GPU back under each. Less CPU power next to a busy GPU is not reported as a changed setting.
+- A sleep or missing readings between two samples no longer confirm a limit change.
+- For each fan, the report shows how long it took to speed up after a load began and to slow down after it ended.
+- Memory module temperatures are compared under each load with the modules' own limits. An alarm that was already set at the
+  start is told apart from one that appeared during the observation. The memory sensor's driver clears an alarm when it is read.
+- With live GPU readings, the speed, width and new errors of the GPU's PCIe link are listed under each load. A slow link is
+  reported only when it stays slow while the GPU is busy. The GPU and its HDMI audio count as one link.
 - **Not tested on Legion hardware yet.**
 
 ### Testing: sleep and wake cycles
@@ -194,6 +213,18 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   of taking six readings two seconds apart. A battery that updates slowly repeated the same value, and the comparison counted every
   repeat; the first readings could still be from before the capture. With too few new values, the report says so and gives no
   difference.
+
+### Testing: driver options and sleep across restarts
+- NVIDIA Options tracks a driver option changed in its editor across restarts: the value before the change, Centurion's
+  saved value, the running value and every other source on one row. A saved value counts as loaded only when the running
+  value matches. Restoring the original value is followed the same way. **Not tested on NVIDIA hardware yet**.
+- **Mark next sleep** on the same tab follows the next sleep you start yourself: resume, saved Xid / GSP events, hardware
+  sleep and your answer about the display stay separate. Trials are counted by sleep mode, driver, kernel, GPU mode, VRAM in
+  use and options; S3 and s2idle are never mixed. The automatic cycles of the Sleep tab do not count as the marked sleep.
+  Centurion starts no sleep here and changes no setting. **Not tested on NVIDIA hardware yet**.
+- NVIDIA Options also counts AER errors on the GPU's link and saved Xid / GSP events per hour of GPU active time, for each
+  setting of PCIe error recovery and firmware logs. Lines of one failure count once, and there is no rate when the active
+  time is unknown. **Not tested on NVIDIA hardware yet**.
 
 ### Testing: what a WMI code means
 - The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo

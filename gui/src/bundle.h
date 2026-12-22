@@ -17,7 +17,7 @@ QString exportTo(const QString &path, QString *err);
 /// Reads, shows a summary (and a machine-mismatch warning), asks how to treat
 /// names that already exist, writes the user files and — through
 /// nvcurve-root-helper, one pkexec per profile — the NVIDIA profiles.
-/// `done` gets the result line (empty when the user cancelled).
-void importFrom(const QString &path, QWidget *parent, std::function<void(const QString &)> done);
+/// `done` gets the result line (empty when the user cancelled); false: nothing was imported because of an error.
+void importFrom(const QString &path, QWidget *parent, std::function<void(const QString &, bool)> done);
 
 } // namespace bundle

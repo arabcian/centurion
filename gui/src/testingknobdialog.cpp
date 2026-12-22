@@ -344,6 +344,9 @@ void TestingKnobDialog::control(const QString &op) {
     privileged::runUntilExit(privileged::helperPath(QStringLiteral("tune-helper")), request, this,
         [this, op, restore](const privileged::Result &result) {
             writing_ = false;
+            if (restore && result.ok() && selected_.value("kind") == QLatin1String("nvidia"))
+                Q_EMIT nvidiaSaved(selected_.value("id").toString(), selected_.value("values").toArray().at(0).toString(),
+                                   selected_.value("original").toArray().at(0).toString());
             if (!allowed_) { reject(); return; }
             refresh(token(selected_), !result.ok() ? result.message()
                 : op == QLatin1String("testing_keep") ? tr("Kept. The original value can still be restored.")
@@ -402,9 +405,11 @@ void TestingKnobDialog::apply() {
     status_->setText(kind == QLatin1String("pcie") ? tr("Applying and observing the PCIe link…")
                                                     : tr("Applying and checking the value…"));
     syncButtons();
-    privileged::runUntilExit(privileged::helperPath(helper), request, this, [this, key, kind](const privileged::Result &result) {
+    privileged::runUntilExit(privileged::helperPath(helper), request, this, [this, key, kind, original, values](const privileged::Result &result) {
         writing_ = false;
         const auto operation = result.json.value("pcie_change").toObject();
+        if (result.ok() && kind == QLatin1String("nvidia"))
+            Q_EMIT nvidiaSaved(selected_.value("id").toString(), original.at(0).toString(), values.at(0).toString());
         if (!allowed_) {
             reject();
             return;

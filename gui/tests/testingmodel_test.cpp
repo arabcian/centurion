@@ -51,6 +51,7 @@ int main(int argc, char **argv) {
     journal("old-boot");
     put(root, "/var/lib/centurion/exposure.json", R"({"boots":[{"boot":"old-boot","clean":true}]})");
     CHECK((changeLog(root).active == QStringList{"NVreg · — → 1"}) && changeLog(root).crashed.isEmpty());
+    CHECK(changeLog(root).nvidia.size() == 1);
     put(root, "/var/lib/centurion/exposure.json", R"({"boots":[{"boot":"old-boot","clean":false},{"boot":"test-boot"}]})");
     CHECK((changeLog(root).crashed == QStringList{"Link · l1_1_aspm 1 → 0", "Port · 4 → 1"}));
     CHECK(changeLog(root).crashedBoot == "old-boot");
@@ -191,9 +192,146 @@ int main(int argc, char **argv) {
     put(root, "/sys/module/nvidia/parameters/NVreg_EnableGpuFirmwareLogs", "0x2");
     put(root, "/proc/driver/nvidia/params", "EnableGpuFirmwareLogs: 0\nRestrictProfilingToAdminUsers: Y\nEnablePCIeErrorRecovery: 1\n");
     const auto nvidia = nvidiaOptions({}, nvidiaSnapshot(root)).tables.first().rows;
-    CHECK(nvidia.at(1).value(2) == "1" && nvidia.at(1).value(3) == "procfs");
-    CHECK(nvidia.at(2).value(2) == "1");
-    CHECK(nvidia.at(3).value(2) == "2" && nvidia.at(3).value(3) == "sysfs");
+    CHECK(nvidia.at(1).value(3) == "1" && nvidia.at(1).value(4) == "procfs");
+    CHECK(nvidia.at(2).value(3) == "1");
+    CHECK(nvidia.at(3).value(3) == "2" && nvidia.at(3).value(4) == "sysfs");
+    CHECK(nvidia.at(1).value(2) == "Unknown"); // configuration not read is not "not set"
+
+    // ── One driver option from the saved change to the next boot ──
+    const QString option = QStringLiteral("NVreg_EnablePCIeErrorRecovery"), ownFile = QStringLiteral("/etc/modprobe.d/zz-centurion-nvidia.conf");
+    const auto loaded = [&](const QString &value, const QString &bootId) {
+        return QJsonObject{{"version", "620"}, {"boot", bootId}, {"options", QJsonObject{{"EnablePCIeErrorRecovery", QJsonObject{{"value", value}, {"source", "procfs"}}}}}};
+    };
+    const auto conf = [&](const QList<QPair<QString, QString>> &sources) {
+        QJsonArray list;
+        for (const auto &[source, value] : sources) list.append(QJsonObject{{"source", source}, {"value", value}});
+        return QJsonObject{{"file", ownFile}, {"params", QJsonArray{QJsonObject{{"module", "nvidia"}, {"name", option}, {"sources", list}}}}};
+    };
+    const auto tracked = nvidiaTrack({}, option, {}, "0x1", loaded("0", "boot-1"));
+    const auto stateOf = [&](const QJsonObject &now, const QJsonObject &config, const QJsonObject &records) {
+        return nvidiaOptions({}, now, config, records).tables.first().rows.at(1);
+    };
+    const auto own = conf({{ownFile, "0x1"}});
+    auto row = stateOf(loaded("0", "boot-1"), own, tracked);
+    CHECK(row.value(1) == "0" && row.value(2) == "Not set → 0x1" && row.value(3) == "0" && row.value(6).contains("Waiting for the next module load"));
+    CHECK(stateOf(loaded("1", "boot-2"), own, tracked).value(6).startsWith("Loaded"));
+    CHECK(stateOf(loaded("0", "boot-2"), own, tracked).value(6).contains("initramfs"));
+    CHECK(stateOf(loaded({}, "boot-2"), own, tracked).value(6).contains("not confirmed"));
+    CHECK(stateOf(loaded("0", {}), own, tracked).value(6) == "Saved, but not the running value"); // boot unknown
+    row = stateOf(loaded("0", "boot-2"), conf({{ownFile, "1"}, {"kernel command line", "0"}}), tracked);
+    CHECK(row.value(5) == "kernel command line = 0" && row.value(6).contains("Another source overrides"));
+    row = stateOf(loaded("1", "boot-2"), conf({{"/etc/modprobe.d/nvidia.conf", "0"}, {ownFile, "1"}}), tracked);
+    CHECK(row.value(5).contains("nvidia.conf = 0") && row.value(6).startsWith("Loaded"));
+    CHECK(stateOf(loaded("0", "boot-1"), conf({}), tracked).value(6).contains("no longer in"));
+    CHECK(stateOf(loaded("0", "boot-1"), QJsonObject{{"ok", false}}, tracked).value(6).contains("could not be read"));
+    CHECK(stateOf(loaded("0", "boot-1"), conf({}), {}).value(6) == "No override saved");
+    // Undone before it was loaded: nothing to track. A second value keeps the original starting point.
+    CHECK(nvidiaTrack(tracked, option, "1", {}, loaded("0", "boot-1")).isEmpty());
+    CHECK(nvidiaTrack(nvidiaTrack({}, option, "0", "1", loaded("0", "boot-1")), option, "1", "0x0", loaded("0", "boot-1")).isEmpty());
+    // Removed after it was loaded: a new experiment that waits for its own boot.
+    const auto removed = nvidiaTrack(tracked, option, "1", {}, loaded("1", "boot-2"));
+    row = stateOf(loaded("1", "boot-2"), conf({}), removed);
+    CHECK(row.value(1) == "1" && row.value(2) == "1 → Not set" && row.value(6).contains("Waiting"));
+    CHECK(stateOf(loaded("0", "boot-3"), conf({}), removed).value(6) == "Override removed before this boot");
+    CHECK(stateOf(loaded("1", "boot-1"), own, nvidiaTrack({}, option, {}, "1", loaded("1", "boot-1"))).value(6).contains("already running"));
+
+    // ── Sleep trials: the mark, its own sleep, and what may not be concluded ──
+    {
+    const QDateTime noon(QDate(2026, 12, 22), QTime(12, 0));
+    const qint64 t0 = noon.toSecsSinceEpoch();
+    const QString bootA = QStringLiteral("aaaaaaaa-0000-4000-8000-000000000000"), bootB = QStringLiteral("bbbbbbbb-0000-4000-8000-000000000000");
+    const auto mark = [&](qint64 at, const QString &s0ix = "1", const QString &threshold = "256") {
+        return QJsonObject{{"t", at}, {"boot", bootA}, {"driver", "620"}, {"kernel", "7.4"}, {"gpu_mode", "Hybrid (iGPU + dGPU)"}, {"fail", "0"}, {"vram_mib", 512},
+            {"options", QJsonObject{{"EnableS0ixPowerManagement", s0ix}, {"S0ixPowerManagementVideoMemoryThreshold", threshold}}}};
+    };
+    const auto slept = [&](qint64 start, const QString &mode, const QString &hw = "0", const QString &fails = "0", const QString &boot = {}) {
+        return QJsonObject{{"start", start}, {"end", start + 600}, {"kind", "suspend"}, {"mode", mode}, {"boot", boot.isEmpty() ? bootA : boot},
+            {"dgpu_before", "suspended"}, {"dgpu_after", "active"}, {"hw_sleep_us", hw}, {"fail_total", fails}};
+    };
+    const auto event = [&](qint64 at, const QString &title, const QString &boot) {
+        diagsrc::LogLine l;
+        l.time = QDateTime::fromSecsSinceEpoch(at).toString("yyyy-MM-dd HH:mm:ss");
+        l.boot = boot; l.kind = "xid"; l.title = title;
+        return l;
+    };
+    const auto stateAt = [](const QJsonArray &trials, int i) { return trials.at(i).toObject().value("state").toString(); };
+    SleepEvidence seen;
+    seen.boot = bootA;
+    seen.eventsRead = true;
+    // Only a sleep after the mark, of the same boot, belongs to the trial.
+    seen.sleeps = {slept(t0 - 900, "s2idle"), slept(t0 + 10, "s2idle", "0", "0", bootB)};
+    CHECK(stateAt(sleepResolve({mark(t0)}, seen), 0).isEmpty());
+    seen.sleeps << slept(t0 + 60, "s2idle", "300000000") << slept(t0 + 700, "deep");
+    seen.events = {event(t0 + 30, "before the sleep", bootA), event(t0 + 665, "Xid 79", "aaaaaaaa"), event(t0 + 665, "Xid 79", bootA),
+                   event(t0 + 666, "other boot", bootB), event(t0 + 1350, "of the next sleep", bootA)};
+    seen.differences = {{t0 + 55, t0 + 680, {"0000:01:00.0: PCIe link 16 → 8"}}};
+    auto trials = sleepResolve({mark(t0), mark(t0 + 690)}, seen);
+    CHECK(stateAt(trials, 0) == "resumed" && trials.at(0).toObject().value("events").toArray() == QJsonArray{"Xid 79"});
+    CHECK(trials.at(0).toObject().value("differences").toArray().size() == 1 && trials.at(1).toObject().value("mode") == "deep");
+    CHECK(sleepResolve(trials, SleepEvidence{{}, {}, {}, bootB, {}, false, {}}) == trials); // the logs rotated: the result stays
+    const auto sleepReport = [](const QJsonArray &list) {
+        auto r = nvidiaOptions({}, {});
+        sleepTrials(list, r);
+        return r;
+    };
+    auto trialReport = sleepReport(trials);
+    CHECK(trialReport.tables.at(1).title == "Sleep Trials" && trialReport.tables.at(2).title == "Sleep Trials by Condition");
+    CHECK(trialReport.tables.at(2).rows.size() == 2); // S3 and s2idle are never one row
+    CHECK(trialReport.tables.at(1).rows.at(1).value(3) == "50 %" && trialReport.tables.at(1).rows.at(0).value(3) == "—");
+    CHECK(contains(trialReport, "Not answered") && contains(trialReport, "S0ixThreshold=256") && contains(trialReport, "S0ixThreshold=not applicable"));
+    // No hardware counter and no saved event log are unknown, not zero and not "no events".
+    SleepEvidence bare{{slept(t0 + 60, "s2idle")}, {}, {}, bootA, {}, false, {}};
+    trialReport = sleepReport(sleepResolve({mark(t0)}, bare));
+    CHECK(trialReport.tables.at(1).rows.first().value(3) == "Unknown" && trialReport.tables.at(1).rows.first().value(6) == "Unknown");
+    CHECK(trialReport.tables.at(2).rows.first().value(8) == "Unknown" && trialReport.tables.at(2).rows.first().value(9) == "Unknown");
+    // S0ix off: different thresholds are the same condition.
+    bare.sleeps << slept(t0 + 2000, "s2idle");
+    CHECK(sleepReport(sleepResolve({mark(t0, "0", "256"), mark(t0 + 1000, "0", "1024")}, bare)).tables.at(2).rows.size() == 1);
+    CHECK(sleepReport(sleepResolve({mark(t0, "1", "256"), mark(t0 + 1000, "1", "1024")}, bare)).tables.at(2).rows.size() == 2);
+    // A missing record is not a failure; a sleep that never came back is.
+    trialReport = sleepReport(sleepResolve({mark(t0)}, SleepEvidence{{}, {}, {}, bootB, {}, true, {}}));
+    CHECK(contains(trialReport, "No sleep recorded") && contains(trialReport, "not counted as a failure") && !contains(trialReport, "Sleep Trials by Condition"));
+    const auto hung = sleepResolve({mark(t0)}, SleepEvidence{{}, {}, QStringLiteral("%1 %2 suspend").arg(bootA).arg(t0 + 5), bootB, {}, true, {}});
+    CHECK(stateAt(hung, 0) == "lost" && contains(sleepReport(hung), "0 / 1"));
+    CHECK(stateAt(sleepResolve({mark(t0)}, SleepEvidence{{}, {QJsonObject{{"boot", bootA}, {"start", t0 + 5}, {"kind", "suspend"}}}, {}, bootB, {}, true, {}}), 0) == "lost");
+    CHECK(stateAt(sleepResolve({mark(t0)}, SleepEvidence{{}, {}, QStringLiteral("%1 %2 suspend").arg(bootA).arg(t0 + 5), bootA, {}, true, {}}), 0).isEmpty());
+    CHECK(stateAt(sleepResolve({mark(t0)}, SleepEvidence{{slept(t0 + 5, "deep", "", "1")}, {}, {}, bootA, {}, true, {}}), 0) == "refused");
+    }
+
+    // ── GPU errors per hour of GPU active time, before and after a driver option ──
+    {
+    const auto reading = [](const QString &boot, qint64 t, const QString &recovery, QJsonValue hours, int cor, const QJsonValue &events = QJsonArray{}) {
+        QJsonObject o{{"t", t}, {"boot", boot}, {"boot_t", 1000}, {"driver", "620"}, {"kernel", "7.4"}, {"recovery", recovery}, {"logs", "2"}, {"cor", cor}, {"unc", 0}};
+        if (hours.isDouble()) o.insert("active_ms", hours.toDouble() * 3.6e6);
+        if (events.isArray()) o.insert("events", events);
+        return o;
+    };
+    const auto table = [](const QJsonArray &periods) {
+        diag::Report r;
+        errorRates(periods, r);
+        return r.tables.isEmpty() ? diag::Table{} : r.tables.first();
+    };
+    // Two readings of one boot are one period from its start; a burst of lines is one event.
+    auto periods = errorPeriods(errorPeriods({}, reading("a", 2000, "0", 0.5, 1)), reading("a", 9000, "0", 2, 4, QJsonArray{3000, 3001, 3200, 8000}));
+    CHECK(periods.size() == 1 && periods.first().toObject().value("from") == 1000);
+    auto line = table(periods).rows.first();
+    CHECK(line.at(4) == "1" && line.at(6) == "4 (2 per hour)" && line.at(8) == "2 (1 per hour)" && line.at(9) == "4");
+    // The log rotated: the count stays.
+    CHECK(table(errorPeriods(periods, reading("a", 9500, "0", 2, 4))).rows.first().at(8) == "2 (1 per hour)");
+    // Ten minutes with one error next to two hours with four: the rate shows it, and the option separates them.
+    periods = errorPeriods(periods, reading("b", 2000, "1", 1 / 6.0, 1));
+    CHECK(table(periods).rows.size() == 2 && table(periods).rows.last().at(6) == "1 (6 per hour)");
+    // The driver was loaded again with another value: what came before belongs to the old one.
+    periods = errorPeriods(periods, reading("b", 5000, "0", 1, 5));
+    periods = errorPeriods(periods, reading("b", 6000, "0", 2, 6, QJsonArray{4000, 5500}));
+    CHECK(periods.size() == 3 && periods.last().toObject().value("events") == 1);
+    CHECK(table(periods).rows.first().at(4) == "2" && table(periods).rows.first().at(6) == "5 (1.7 per hour)");
+    // Counters that start over do, and unknown time or an unread log gives no rate and no zero.
+    CHECK(errorPeriods(periods, reading("b", 7000, "0", 2.5, 0)).size() == 4);
+    line = table(errorPeriods({}, reading("c", 2000, "0", {}, 3, {}))).rows.first();
+    CHECK(line.at(5) == "Unknown" && line.at(6) == "3" && line.at(8) == "Unknown" && line.at(9) == "Unknown");
+    CHECK(errorPeriods({}, reading({}, 2000, "0", 1, 1)).isEmpty() && table({}).rows.isEmpty());
+    }
 
     // Limits every 5 s; PL1 changes at 20 s.
     const QDateTime begin(QDate(2026, 12, 21), QTime(12, 0));
@@ -215,6 +353,24 @@ int main(int argc, char **argv) {
     CHECK(contains(watch({60, 60, 75, 60, 60, 60.6, 60, 60}).report(), "No persistent limit change observed"));
     CHECK(contains(watch({60, 60}).report(), "Not enough readable samples"));
     CHECK(watch({60, 60, 75, 75, 60, 60, 90, 90}).changes() == 3);
+    // Two readings confirm a change only when nothing was missed between them: no sleep, gap or unread value.
+    const auto interrupted = [&](const QList<double> &values, int lateS, qint64 sleptNs, int unread = -1) {
+        LimitLog log;
+        for (int i = 0; i < values.size(); ++i) {
+            LimitSample sample{power, {{"PL1 (W)", values.at(i)}}, {}};
+            if (i == unread) sample.limits.clear();
+            sample.suspendNs = i < 3 ? 0 : sleptNs;
+            log.add(sample, begin.addSecs(5 * i + (i < 3 ? 0 : lateS)));
+        }
+        return log;
+    };
+    CHECK(interrupted({60, 60, 75, 75}, 0, 0).changes() == 1);
+    for (const auto &[lateS, sleptNs] : {std::pair{3600, 3600000000000LL}, {3, 3000000000LL}, {20, 0LL}}) {
+        CHECK(interrupted({60, 60, 75, 75}, lateS, sleptNs).changes() == 0);
+        CHECK(interrupted({60, 60, 75, 75, 75}, lateS, sleptNs).changes() == 1);
+        CHECK(!contains(interrupted({60, 60, 75, 60, 60}, lateS, sleptNs).report(), "1 brief changes")); // nobody saw how long it lasted
+    }
+    CHECK(interrupted({60, 60, 75, 75, 75}, 0, 0, 3).changes() == 0);
     // The adapter was plugged in; the other event is too far away.
     drift = watch(step, [&](LimitLog &log, int i, LimitSample &sample) {
         if (i == 1) log.event(begin.addSecs(5), "far");
@@ -249,6 +405,106 @@ int main(int argc, char **argv) {
     }).report();
     CHECK(drift.tables.first().rows.first().last() == "Scene None → Game");
     CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().at(3) == "Game" && drift.tables.at(2).rows.last().at(5) == "50");
+
+    // Loads the user marked: less CPU power next to the GPU is no changed setting, and lower demand is named.
+    const auto loads = [&](double load, double cross = 70) {
+        return watch(QList<double>(9, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+            if (i == 3) log.setLoad(begin.addSecs(5 * i - 1), Load::Cpu);
+            if (i == 6) log.setLoad(begin.addSecs(5 * i - 1), Load::Combined);
+            sample.limits = {{"x/ppt_pl1_spl (W)", 120}, {"x/ppt_cpu_cl (W)", i < 7 ? 70 : cross}};
+            sample.measured = {{MeasuredCpuPower, i < 3 ? 20 : i < 6 ? 118 : 69}, {MeasuredCpuLoad, i < 6 ? 95 : load}};
+            if (i > 6) sample.gpuHeld = "power";
+        }).report();
+    };
+    drift = loads(95);
+    CHECK(contains(drift, "used 49 W less with the GPU under load (118 W → 69 W)") && contains(drift, "120 W for the CPU alone and 70 W"));
+    CHECK(contains(drift, "No limit setting was seen to change") && !contains(drift, "lower demand") && drift.count(diag::Level::Review) == 0);
+    CHECK(drift.tables.at(1).title == "Marked Loads" && drift.tables.at(1).rows.size() == 3 && drift.tables.at(1).rows.last().last() == "power (2)");
+    CHECK(contains(loads(40), "fell from 95% to 40%") && contains(loads(95, 60), "A limit changed after the CPU load began"));
+    CHECK(!contains(watch(step).report(), "Marked Loads"));
+
+    // Fan response: idle until 20 s, loaded from 24 s to 59 s; fan 4 stays out of the merge of 1 and 2.
+    const auto fans = [&](const std::function<void(int, LimitSample &)> &edit = {}, int count = 20) {
+        return watch(QList<double>(count, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+            if (i == 5) log.setLoad(begin.addSecs(24), Load::Combined);
+            if (i == 12) log.setLoad(begin.addSecs(59), Load::None);
+            const bool loaded = i >= 7 && i < 15;
+            sample.fans = {{1, {loaded ? 4000. : i % 2 ? 2200. : 2100., "a"}}, {2, {i == 6 ? 4000. : 2100., "a"}}, {4, {loaded ? 3000. : 0., "b"}}};
+            if (edit) edit(i, sample);
+        }).report();
+    };
+    const auto response = [](const diag::Report &report) {
+        for (const auto &t : report.tables) if (t.title == "Fan Response") return t.rows;
+        return QList<QStringList>();
+    };
+    auto fanRows = response(fans());
+    CHECK(fanRows.size() == 3);
+    CHECK((fanRows.at(0) == QStringList{"12:00:24 · CPU and GPU load", "Fan 1", "2100 – 2200", "4000", "6 – 11 s", "11 – 16 s"}));
+    CHECK(fanRows.at(1).at(4) == "No lasting rise" && fanRows.at(1).at(5) == QString::fromUtf8("—")); // one reading is no rise
+    CHECK(fanRows.at(2).at(1) == "Fan 4" && fanRows.at(2).at(2) == "0" && fanRows.at(2).at(4) == "6 – 11 s");
+    CHECK(response(fans({}, 14)).first().last() == "Not seen in this observation");
+    CHECK(response(fans([](int i, LimitSample &s) { if (i >= 6) s.fans[1].source = "c"; })).first().at(4) == "Reading source changed");
+    CHECK(response(fans([](int i, LimitSample &s) { if (i == 9) s.fans.remove(1); })).first().last() == "Readings missing");
+    CHECK(response(fans([](int i, LimitSample &s) { if (i < 3) s.fans.clear(); })).first().at(2) == "Too few readings");
+    CHECK(response(watch(step, [](LimitLog &, int, LimitSample &s) { s.fans = {{1, {2000, "a"}}}; }).report()).isEmpty());
+
+    // Memory modules: an old alarm, a new one, and a jc42 without limits; other chips and absurd limits are left out.
+    {
+    const auto chip = [&](const QString &n, const QByteArray &name, const QMap<QString, QByteArray> &files) {
+        const QString path = "/dimm/sys/class/hwmon/hwmon" + n;
+        put(root, path + "/name", name + "\n");
+        put(root, "/dimm/i2c/0-005" + n + "/x", "");
+        QFile::link(root + "/dimm/i2c/0-005" + n, root + path + "/device");
+        for (auto it = files.cbegin(); it != files.cend(); ++it) put(root, path + "/temp1_" + it.key(), *it);
+    };
+    chip("0", "spd5118", {{"input", "48250"}, {"max", "55000"}, {"crit", "85000"}, {"max_alarm", "1"}, {"crit_alarm", "0"}});
+    chip("1", "jc42", {{"input", "45250"}, {"max", "655350"}});
+    chip("2", "nvme", {{"input", "45250"}});
+    const auto modules = dimmReadings(true, root + "/dimm");
+    CHECK(modules.keys() == QStringList({"0-0050", "0-0051"}) && modules["0-0050"].max == 55 && modules["0-0050"].maxAlarm == true);
+    CHECK(modules["0-0051"].celsius == 45.25 && !modules["0-0051"].max && !modules["0-0051"].maxAlarm);
+    CHECK(!dimmReadings(false, root + "/dimm")["0-0050"].maxAlarm);
+    const auto memory = [&](const std::function<void(int, DimmReading &)> &edit = {}) {
+        return watch(QList<double>(6, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+            if (i == 3) log.setLoad(begin.addSecs(14), Load::Cpu);
+            sample.dimms = modules;
+            if (i) sample.dimms["0-0050"].maxAlarm = false; // the driver cleared it with the first reading
+            if (edit) edit(i, sample.dimms["0-0050"]);
+        }).report();
+    };
+    const auto module = [](const diag::Report &report) { return report.tables.last().rows.first(); };
+    drift = memory();
+    CHECK(drift.tables.last().title == "Memory Module Temperatures" && drift.tables.last().rows.size() == 2 && drift.count(diag::Level::Review) == 0);
+    CHECK((module(drift) == QStringList{"0-0050", "48.25", "No load 48.25 · CPU load 48.25", "55.00 / 85.00", "At the start", "None",
+                                        "Alarm at the start, readings below the limit"}));
+    CHECK(drift.tables.last().rows.last().at(4) == "Not reported" && drift.tables.last().rows.last().last() == "No limit reported");
+    drift = memory([](int i, DimmReading &r) { if (i == 4) { r.celsius = 56; r.maxAlarm = true; } });
+    CHECK(module(drift).at(4) == "At the start · Appeared at 12:00:20" && module(drift).last() == "Reached its limit" && contains(drift, "raised an alarm: 0-0050"));
+    CHECK(module(memory([](int i, DimmReading &r) { r.critAlarm = i == 5; })).at(5) == "Appeared at 12:00:25");
+    }
+
+    // The GPU's link: slow when idle is normal, only a busy GPU is judged, and old errors are not new ones.
+    const auto pcie = [&](double busySpeed, double load = 95, int target = 0, const std::function<void(int, LimitSample::Link &)> &edit = {}) {
+        auto log = watch(QList<double>(8, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+            if (i == 3) log.setLoad(begin.addSecs(14), Load::Combined);
+            sample.link = LimitSample::Link{"0000:00:01.1", {"0000:01:00.0", "0000:01:00.1"}, i < 3 ? 2.5 : busySpeed, 32, 16, 16, 7, 0};
+            sample.measured.insert(MeasuredGpuLoad, i < 3 ? 0 : load);
+            if (edit) edit(i, *sample.link);
+        });
+        if (target) log.last.reply = {{"pcie_targets", QJsonObject{{"0000:00:01.1", QJsonObject{{"code", target}}}}}};
+        return log.report();
+    };
+    drift = pcie(32, 95, 5);
+    CHECK(contains(drift, "reached 32 GT/s ×16 under load") && contains(drift, "target is 32 GT/s") && drift.count(diag::Level::Review) == 0);
+    CHECK(drift.tables.last().title == "GPU Link" && drift.tables.last().rows.size() == 2 && contains(drift, "shared by 0000:01:00.0, 0000:01:00.1"));
+    CHECK(drift.tables.last().rows.last().mid(1) == QStringList({"CPU and GPU load", "32", "×16", "32 (5)", "0", "0"}));
+    CHECK(contains(pcie(8), "stayed at 8 GT/s ×16 under load; 32 GT/s ×16 was expected") && contains(pcie(8), "target speed was not read"));
+    CHECK(contains(pcie(8, 95, 3), "keeps it below the 32 GT/s") && pcie(8, 95, 3).count(diag::Level::Review) == 0);
+    CHECK(contains(pcie(2.5, 20), "could not be judged") && pcie(2.5, 20).count(diag::Level::Review) == 0);
+    CHECK(contains(pcie(32, 95, 0, [](int, LimitSample::Link &l) { l.speed = 0; }), "could not be judged"));
+    CHECK(contains(pcie(32, 95, 0, [](int i, LimitSample::Link &l) { l.cor = i < 5 ? 7 : 9; }), "new errors: 2 corrected, 0 uncorrected"));
+    CHECK(contains(pcie(32, 95, 0, [](int i, LimitSample::Link &l) { if (i >= 3) l.width = 8; }), "stayed at 32 GT/s ×8"));
+    CHECK(contains(fans(), "PCIe link was not read") && !contains(watch(step).report(), "PCIe link"));
 
     // Battery loss while the adapter stays connected, whatever the status text says.
     struct Charge { int pct; double wh = -1; bool online = true; qint64 suspendNs = 0; };
