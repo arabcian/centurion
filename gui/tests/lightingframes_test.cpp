@@ -56,6 +56,128 @@ static void tone(QByteArray &pcm, int bin, int amplitude, double phase = 0) {
     }
 }
 
+// The playback data the caller hands over: 100 ms that end at sample `end` of a generated signal.
+template <class Signal>
+static QByteArray history(int end, Signal signal) {
+    QByteArray pcm(AudioHistoryBytes, 0);
+    const int count = AudioHistoryBytes / AudioSampleBytes;
+    for (int i = 0; i < count; ++i) {
+        const auto value = qint16(32767 * std::clamp<double>(signal(end - count + i), -1, 1));
+        auto *sample = pcm.data() + AudioSampleBytes * i;
+        qToLittleEndian<qint16>(value, sample);
+        qToLittleEndian<qint16>(value, sample + sizeof(qint16));
+    }
+    return pcm;
+}
+
+static double sine(double frequency, int sample) {
+    return std::sin(2 * std::numbers::pi * frequency * sample / AudioRate);
+}
+
+// LT-07: a major chord lights its own three notes and no other.
+static void chordTests(const LampLayout &lamps) {
+    for (int root : {60, 65, 67, 72, 77, 79, 84}) {
+        AudioLevels levels;
+        for (int frame = 1; frame <= 20; ++frame) {
+            audioFrame(lamps, history(frame * 1600, [&](int i) {
+                double sum = 0;
+                for (int step : {0, 4, 7}) sum += 0.12 * sine(440 * std::pow(2, (root + step - 69) / 12.0), i);
+                return sum;
+            }), nullptr, &levels, LiveMode::ChordGarden);
+        }
+        for (int note = 0; note < 12; ++note) {
+            const int step = (note - root % 12 + 12) % 12;
+            const bool played = step == 0 || step == 4 || step == 7;
+            check((levels.notes[note] > 0.3 * levels.noteReference) == played, "chord garden lights the notes that sound");
+        }
+    }
+}
+
+// LT-08: a 4 ms click is seen wherever it falls between two frames.
+static void clickTests(const LampLayout &lamps) {
+    for (int phase = 0; phase < 1600; phase += 50) {
+        AudioLevels levels;
+        levels.fresh = 1600;
+        double loudest = 0;
+        for (int frame = 1; frame < 16; ++frame) {
+            audioFrame(lamps, history(frame * 1600, [&](int i) {
+                const int at = i - 8000 - phase;
+                return at >= 0 && at < 192 ? 0.8 * sine(3000, at) : 0;
+            }), nullptr, &levels);
+            loudest = std::max(loudest, *std::max_element(levels.bands.begin(), levels.bands.end()));
+        }
+        check(loudest > 0.3, "a click between two frames is not missed");
+    }
+}
+
+// LT-11: kicks over a steady bass line are found at every tempo, and the beat length is measured from them.
+static void beatTests(const LampLayout &lamps) {
+    for (int tempo : {90, 120, 150, 174}) {
+        const double beat = 60.0 * AudioRate / tempo;
+        AudioLevels levels;
+        levels.fresh = 1600;
+        levels.seconds = 1600.0 / AudioRate;
+        int hits = 0;
+        constexpr int seconds = 12;
+        for (int frame = 1; frame <= seconds * 30; ++frame) {
+            audioFrame(lamps, history(frame * 1600, [&](int i) {
+                if (i < 0) return 0.0;
+                const double since = std::fmod(i, beat) / AudioRate;
+                return 0.6 * std::exp(-since * 18) * std::sin(2 * std::numbers::pi * 50 * since) + 0.15 * sine(65.4, i);
+            }), nullptr, &levels, LiveMode::Pendulum);
+            hits += levels.hit;
+        }
+        const int beats = seconds * tempo / 60;
+        check(hits >= 0.95 * beats && hits <= beats + 1, "every kick over a bass line is found once");
+        check(std::abs(levels.period * EffectTick * tempo / 60 - 1) < 0.03, "the beat length follows the tempo");
+    }
+}
+
+// LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
+static void colourTrackingTests(const LampLayout &lamps) {
+    const double frameTime = 1.0 / 30;
+    QImage image(64, 36, QImage::Format_RGB32);
+    const QColor low(150, 40, 30), high(170, 60, 45);
+    for (const auto &[from, to] : {std::pair{low, high}, std::pair{high, low}}) {
+        MotionHistory moved, fresh;
+        moved.seconds = fresh.seconds = frameTime;
+        image.fill(from);
+        screenFrame(lamps, image, LiveMode::SceneCurtain, &moved);
+        image.fill(to);
+        for (int i = 0; i < 150; ++i) screenFrame(lamps, image, LiveMode::SceneCurtain, &moved);
+        screenFrame(lamps, image, LiveMode::SceneCurtain, &fresh);
+        for (int channel = 0; channel < 3; ++channel)
+            check(std::abs(moved.drapes[0][channel] - fresh.drapes[0][channel]) <= 1, "the curtain reaches the new colour from both sides");
+    }
+
+    MotionHistory edge;
+    edge.seconds = frameTime;
+    unsigned noise = 1;
+    int flips = 0;
+    QRgb last = 0;
+    for (int frame = 0; frame < 300; ++frame) {
+        for (int y = 0; y < 36; ++y) {
+            for (int x = 0; x < 64; ++x) {
+                noise = noise * 1664525 + 1013904223;
+                const int level = 198 + int((noise >> 16) % 5);
+                image.setPixel(x, y, x % 2 ? qRgb(level, 40, 40) : qRgb(40, 40, level));
+            }
+        }
+        screenFrame(lamps, image, LiveMode::ScreenEdge, &edge);
+        check(edge.wavePower[0] == 0, "noise on a still picture launches no wave");
+        flips += frame && std::abs(qRed(last) - qRed(edge.edgeColors[0])) > 48;
+        last = edge.edgeColors[0];
+    }
+    check(flips <= 1, "two balanced colours do not flicker");
+    image.fill(Qt::green);
+    int frames = 0;
+    while (edge.wavePower[0] == 0 && frames < 30) {
+        screenFrame(lamps, image, LiveMode::ScreenEdge, &edge);
+        ++frames;
+    }
+    check(frames * frameTime <= 0.15, "a cut starts a wave at once");
+}
+
 int main() {
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
@@ -317,14 +439,15 @@ int main() {
         for (int i = 0; i < 5; ++i) after = audioFrame(lamps, silence, nullptr, &rhythm, mode);
         check(after != hit, "rhythm evolves after kick");
     }
-    for (int i = 0; i < AudioSamples; ++i) {
-        auto *sample = pcm.data() + AudioSampleBytes * i;
-        qToLittleEndian(qint16(22000 * std::sin(2 * std::numbers::pi * 440 * i / AudioRate)), sample);
-        qToLittleEndian<qint16>(0, sample + sizeof(qint16));
-    }
+    // A sustained note needs the caller's whole history: Chord garden looks at 85 ms of it.
     AudioLevels garden;
-    for (int i = 0; i < 15; ++i) audioFrame(lamps, pcm, nullptr, &garden, LiveMode::ChordGarden);
+    for (int i = 1; i <= 15; ++i)
+        audioFrame(lamps, history(i * 1600, [](int at) { return 0.67 * sine(440, at); }), nullptr, &garden, LiveMode::ChordGarden);
     check(garden.notes[9] > 0.2 && garden.notes[0] == 0, "garden recognizes sustained A");
+    chordTests(lamps);
+    clickTests(lamps);
+    beatTests(lamps);
+    colourTrackingTests(lamps);
 
     image.fill(Qt::red);
     MotionHistory curtain;

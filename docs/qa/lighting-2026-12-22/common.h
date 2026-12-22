@@ -22,7 +22,8 @@ void song(double secs,double vol=1){int n=secs*AudioRate;songL.resize(n);songR.r
  for(int i=0;i<n;++i){double t=i/double(AudioRate),b=std::fmod(t,.5),s=std::fmod(t+.5,1.),h=std::fmod(t,.25);auto&c=ch[int(t/2)%4];
   double kick=.6*std::exp(-b*18)*std::sin(PI2*(50*b+ (1-std::exp(-b*30))*2)),sn=.3*std::exp(-s*22)*no(g),hh=.1*std::exp(-h*60)*no(g),ba=.15*std::sin(PI2*c[0]/4*t),cc=0;for(double f:{c[0],c[1],c[2]})cc+=.05*std::sin(PI2*f*t);
   songL[i]=vol*(kick+sn+hh*1.3+ba+cc*1.3);songR[i]=vol*(kick+sn+hh*.7+ba+cc*.7);}}
-QByteArray pcmAt(int end){QByteArray b(AudioBlockBytes,0);auto*p=reinterpret_cast<qint16*>(b.data());for(int i=0;i<AudioSamples;++i){int k=end-AudioSamples+i;if(k<0||k>=int(songL.size()))continue;p[2*i]=qBound(-32767,int(songL[k]*32767),32767);p[2*i+1]=qBound(-32767,int(songR[k]*32767),32767);}return b;}
+constexpr int History=AudioHistoryBytes/AudioSampleBytes;
+QByteArray pcmAt(int end){QByteArray b(AudioHistoryBytes,0);auto*p=reinterpret_cast<qint16*>(b.data());for(int i=0;i<History;++i){int k=end-History+i;if(k<0||k>=int(songL.size()))continue;p[2*i]=qBound(-32767,int(songL[k]*32767),32767);p[2*i+1]=qBound(-32767,int(songR[k]*32767),32767);}return b;}
 struct Stat{double key=0,strip=0,flick=0,maxf=0,dark=0,sat=0;int n=0;};
 template<class F> Stat run(const LampLayout&l,int frames,F f){Stat s;QVector<QRgb> prev;for(int i=0;i<frames;++i){auto c=frameColors(f(i));if(i<30){prev=c;continue;}double k=0,st=0,d=0,df=0,sa=0;for(int j=0;j<c.size();++j){double v=lum(c[j]);(j<102?k:st)+=v;d+=v<.3;df+=std::abs(v-lum(prev[j]));sa+=QColor(c[j]).saturationF();}
   s.key+=k/102;s.strip+=st/217;s.dark+=d/319;s.flick+=df/319;s.maxf=std::max(s.maxf,df/319);s.sat+=sa/319;++s.n;prev=c;}

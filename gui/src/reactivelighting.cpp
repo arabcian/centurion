@@ -958,7 +958,8 @@ void ReactiveLighting::readAudio() {
     const auto bytes = audio_.readAllStandardOutput();
     if (!usesAudio(mode_) || bytes.isEmpty()) return;
     pcm_.append(bytes);
-    const auto overflow = pcm_.size() - lighting::AudioBlockBytes;
+    freshBytes_ += bytes.size();
+    const auto overflow = pcm_.size() - lighting::AudioHistoryBytes;
     if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
     lastAudio_.start();
     if (pcm_.size() >= lighting::AudioBlockBytes) startHelper();
@@ -985,11 +986,11 @@ std::optional<double> ReactiveLighting::paletteTurns() const {
 
 void ReactiveLighting::renderAudio() {
     if (!usesAudio(mode_) || !frameDue()) return;
-    // The newest 1024 samples (21 ms) while playback is flowing.
+    // Whole samples only, while playback is flowing.
     const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 75
-        ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
-              .right(lighting::AudioBlockBytes) : QByteArray();
+        ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes) : QByteArray();
     levels_.seconds = frameSeconds();
+    levels_.fresh = int(std::min<qsizetype>(std::exchange(freshBytes_, 0), lighting::AudioHistoryBytes) / lighting::AudioSampleBytes);
     bool hasSignal;
     submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns()));
     if (hasSignal) lastSignal_.start();
@@ -1109,6 +1110,7 @@ void ReactiveLighting::stop(const QString &status) {
     tick_.stop();
     layout_ = {};
     pcm_.clear();
+    freshBytes_ = 0;
     captured_ = {};
     previousFrame_.clear();
     Q_EMIT frameShown();

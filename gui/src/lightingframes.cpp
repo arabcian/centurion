@@ -138,20 +138,23 @@ static QRgb vivid(QRgb color) {
     return hsv(std::max(0.0f, hue), 1.0 - std::pow(1.0 - saturation, 3.0), std::pow(value, 0.75));
 }
 
-using Spectrum = std::array<std::complex<double>, AudioSamples>;
+template <int Samples>
+using Spectrum = std::array<std::complex<double>, Samples>;
 
-static Spectrum transform(const QByteArray &pcm, int channel) {
+// The windowed spectrum of `Samples` samples of one channel, starting at `from` (samples before the data count as silence).
+template <int Samples>
+static Spectrum<Samples> transform(const QByteArray &pcm, int from, int channel) {
     static const auto window = [] {
-        std::array<double, AudioSamples> values{};
-        for (int i = 0; i < AudioSamples; ++i)
-            values[i] = 0.5 * (1.0 - std::cos(2.0 * std::numbers::pi * i / (AudioSamples - 1)));
+        std::array<double, Samples> values{};
+        for (int i = 0; i < Samples; ++i)
+            values[i] = 0.5 * (1.0 - std::cos(2.0 * std::numbers::pi * i / (Samples - 1)));
         return values;
     }();
     // The twiddle factors of each stage: those of the stage of length `len` start at len / 2 - 1. Built by the
     // same repeated rotation the butterflies applied before, so the spectrum stays the same to the last bit.
     static const auto twiddles = [] {
-        std::array<std::complex<double>, AudioSamples - 1> values;
-        for (int len = 2; len <= AudioSamples; len *= 2) {
+        std::array<std::complex<double>, Samples - 1> values;
+        for (int len = 2; len <= Samples; len *= 2) {
             const auto rotation = std::polar(1.0, -2.0 * std::numbers::pi / len);
             std::complex<double> phase = 1;
             for (int k = 0; k < len / 2; ++k) {
@@ -161,17 +164,18 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
         }
         return values;
     }();
-    Spectrum spectrum{};
-    for (int i = 0, j = 0; i < AudioSamples; ++i) {
-        spectrum[j] = qFromLittleEndian<qint16>(pcm.constData() + i * AudioSampleBytes + channel * sizeof(qint16)) / 32768.0 * window[i];
-        for (int bit = AudioSamples / 2; bit; bit >>= 1) {
+    Spectrum<Samples> spectrum{};
+    for (int i = 0, j = 0; i < Samples; ++i) {
+        if (from + i >= 0)
+            spectrum[j] = qFromLittleEndian<qint16>(pcm.constData() + (from + i) * AudioSampleBytes + channel * sizeof(qint16)) / 32768.0 * window[i];
+        for (int bit = Samples / 2; bit; bit >>= 1) {
             j ^= bit;
             if (j & bit) break;
         }
     }
-    for (int len = 2; len <= AudioSamples; len *= 2) {
+    for (int len = 2; len <= Samples; len *= 2) {
         const auto *phase = &twiddles[len / 2 - 1];
-        for (int start = 0; start < AudioSamples; start += len) {
+        for (int start = 0; start < Samples; start += len) {
             for (int k = 0; k < len / 2; ++k) {
                 const int j = start + k;
                 const auto odd = phase[k] * spectrum[j + len / 2];
@@ -183,18 +187,45 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
     return spectrum;
 }
 
+// How strongly each note of the scale sounds. Neighbouring notes of the middle octave are 15 Hz apart, so this
+// looks at 85 ms; the short window of the other effects would blend a chord into notes nobody played.
+static std::array<double, 12> notePowers(const QByteArray &pcm, int samples) {
+    constexpr int Window = 4096;
+    constexpr int first = 120 * Window / AudioRate, last = 4030 * Window / AudioRate;
+    std::array<double, 12> pitches{};
+    for (int channel = 0; channel < AudioChannels; ++channel) {
+        const auto spectrum = transform<Window>(pcm, samples - Window, channel);
+        for (int bin = first; bin <= last; ++bin) {
+            const double peak = std::abs(spectrum[bin]);
+            const double left = std::abs(spectrum[bin - 1]), right = std::abs(spectrum[bin + 1]);
+            if (peak < 0.36 * Window / AudioSamples || peak <= left || peak < right) continue;
+            const double frequency = (bin + 0.5 * (right - left) / (2 * peak - right - left)) * AudioRate / Window;
+            const long midi = std::lround(69 + 12 * std::log2(frequency / 440));
+            if (midi < 48) continue; // below C3 even this window runs neighbouring notes together
+            pitches[midi % 12] = std::max(pitches[midi % 12], std::min(1.0, peak * 6 / Window));
+        }
+    }
+    return pitches;
+}
+
 static bool rhythmMode(LiveMode mode) {
     return mode == LiveMode::CrossEcho || mode == LiveMode::VinylGroove || mode == LiveMode::Pendulum
         || mode == LiveMode::ChordGarden || mode == LiveMode::RhythmWeave;
 }
 
-static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels,
+// `bass`: the linear amplitude below 250 Hz. A kick is a rise of it that compares with the recent strong ones, so a loud
+// steady bass line under the drum does not hide it; the other groups are compared with their own average level.
+static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels, double bass,
                          const std::array<double, 12> &pitches, double ticks) {
     const double now = state.clock;
     state.hit = false;
+    const double rise = std::max(0.0, bass - state.bassFloor);
+    state.bassRise = std::max(rise, state.bassRise * std::pow(0.5, ticks * EffectTick / 2.0));
+    state.bassFloor = std::min(bass, std::lerp(state.bassFloor, bass, approach(0.35, ticks)));
     for (size_t i = 0; i < levels.size(); ++i) {
         state.onsets[i] *= decay(0.78, ticks);
-        if (levels[i] > 0.055 && levels[i] > state.baseline[i] * 1.5 + 0.035) {
+        const bool struck = i == 0 ? rise > 0.4 * state.bassRise : levels[i] > state.baseline[i] * 1.5 + 0.035;
+        if (levels[i] > 0.055 && struck) {
             const bool ready = now - state.lastOnset[i] >= 4 || !state.onsetSeen[i];
             if (ready) {
                 if (i == 0) {
@@ -287,30 +318,32 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     static_assert(edges.size() - 1 == AudioBands);
     std::array<double, AudioChannels> channelPower{};
     std::array<double, 12> pitches{};
-    if (pcm.size() == AudioBlockBytes) {
-        // Combine the channel powers after the FFT so out-of-phase stereo
-        // content stays visible and panning does not change the band.
-        for (int channel = 0; channel < AudioChannels; ++channel) {
-            const Spectrum spectrum = transform(pcm, channel);
-            if (mode == LiveMode::ChordGarden) {
-                for (int bin = 4; bin < 86; ++bin) {
-                    const double peak = std::abs(spectrum[bin]);
-                    const double left = std::abs(spectrum[bin - 1]), right = std::abs(spectrum[bin + 1]);
-                    if (peak < 0.36 || peak <= left || peak < right) continue;
-                    const double frequency = (bin + 0.5 * (right - left) / (2 * peak - right - left))
-                        * AudioRate / AudioSamples;
-                    const long midi = std::lround(69 + 12 * std::log2(frequency / 440));
-                    pitches[midi % 12] = std::max(pitches[midi % 12], std::min(1.0, peak * 6 / AudioSamples));
+    const int samples = int(pcm.size() / AudioSampleBytes);
+    if (samples >= AudioSamples) {
+        if (mode == LiveMode::ChordGarden) pitches = notePowers(pcm, samples);
+        // Windows half a window apart cover everything since the previous frame, so a short hit between two frames
+        // is not missed; each band shows its loudest window.
+        constexpr int hop = AudioSamples / 2;
+        const int fresh = levels ? levels->fresh : 0;
+        const int windows = 1 + std::clamp((fresh - 1) / hop, 0, (samples - AudioSamples) / hop);
+        for (int window = 0; window < windows; ++window) {
+            std::array<double, AudioBands> heard{};
+            // Combine the channel powers after the FFT so out-of-phase stereo
+            // content stays visible and panning does not change the band.
+            for (int channel = 0; channel < AudioChannels; ++channel) {
+                const auto spectrum = transform<AudioSamples>(pcm, samples - AudioSamples - window * hop, channel);
+                double total = 0;
+                for (size_t band = 0; band < bands.size(); ++band) {
+                    const int first = (edges[band] * AudioSamples + AudioRate - 1) / AudioRate;
+                    const int end = (edges[band + 1] * AudioSamples + AudioRate - 1) / AudioRate;
+                    double power = 0;
+                    for (int bin = first; bin < end; ++bin) power += std::norm(spectrum[bin]);
+                    total += power;
+                    heard[band] += power / AudioChannels;
                 }
+                channelPower[channel] = std::max(channelPower[channel], total);
             }
-            for (size_t band = 0; band < bands.size(); ++band) {
-                const int first = (edges[band] * AudioSamples + AudioRate - 1) / AudioRate;
-                const int end = (edges[band + 1] * AudioSamples + AudioRate - 1) / AudioRate;
-                double power = 0;
-                for (int bin = first; bin < end; ++bin) power += std::norm(spectrum[bin]);
-                channelPower[channel] += power;
-                bands[band] += power / AudioChannels;
-            }
+            for (size_t band = 0; band < bands.size(); ++band) bands[band] = std::max(bands[band], heard[band]);
         }
     }
     constexpr double noiseFloor = 0.0012;
@@ -360,7 +393,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
         for (size_t i = 0; i < raw.size(); ++i)
             raw[i] = lit(energy[i]);
         const auto oldSlot = state.measureSlot;
-        updateRhythm(state, raw, pitches, ticks);
+        updateRhythm(state, raw, std::sqrt(energy[0]) * 6.0 / AudioSamples, pitches, ticks);
         if (mode == LiveMode::RhythmWeave) {
             if (oldSlot == 3 && state.measureSlot == 0) {
                 state.previousMeasure = state.measure;
@@ -499,6 +532,15 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
 static QRgb mix(QRgb a, QRgb b, double weight) {
     return qRgb(int(std::lerp(qRed(a), qRed(b), weight)), int(std::lerp(qGreen(a), qGreen(b), weight)),
                 int(std::lerp(qBlue(a), qBlue(b), weight)));
+}
+
+static Shade shade(QRgb c) { return {double(qRed(c)), double(qGreen(c)), double(qBlue(c))}; }
+static QRgb rounded(const Shade &c) { return qRgb(int(std::lround(c[0])), int(std::lround(c[1])), int(std::lround(c[2]))); }
+static void moveTowards(Shade &c, const Shade &target, double weight) {
+    for (size_t i = 0; i < c.size(); ++i) c[i] = std::lerp(c[i], target[i], weight);
+}
+static double distance(const Shade &a, const Shade &b) {
+    return std::max({std::abs(a[0] - b[0]), std::abs(a[1] - b[1]), std::abs(a[2] - b[2])});
 }
 
 // Channel distance sees changes between hues with the same luminance as well as light/dark edges.
@@ -726,7 +768,8 @@ static std::optional<QPointF> pictureShift(const QImage &pixels, const QImage &p
 
 // Keep saturated accents when a column contains several competing light sources.
 // Average within the strongest hue family, with a neutral fallback for greyscale shots.
-static QRgb stageColor(const QImage &pixels, int left, int right, int top, int bottom) {
+// `held` is the family of the last picture (-1 = none): it stays unless another outweighs it by a quarter.
+static QRgb stageColor(const QImage &pixels, int left, int right, int top, int bottom, int *held = nullptr) {
     struct Pigment { int weight = 0, red = 0, green = 0, blue = 0; };
     std::array<Pigment, 12> bins{};
     int light = 0;
@@ -747,9 +790,14 @@ static QRgb stageColor(const QImage &pixels, int left, int right, int top, int b
         }
     }
     const int count = (right - left) * (bottom - top);
-    const auto &best = *std::max_element(bins.begin(), bins.end(),
+    auto strongest = std::max_element(bins.begin(), bins.end(),
         [](const Pigment &a, const Pigment &b) { return a.weight < b.weight; });
-    if (best.weight < count * 3)
+    const bool holds = held && *held >= 0;
+    if (holds && strongest->weight < 1.25 * bins[*held].weight) strongest = bins.begin() + *held;
+    const auto &best = *strongest;
+    const bool neutral = best.weight < count * (holds ? 2.4 : 3.0);
+    if (held) *held = neutral ? -1 : int(strongest - bins.begin());
+    if (neutral)
         return hsv(0.60, 0.32, std::sqrt(light / (255.0 * count)));
     float hue, saturation, value;
     QColor(best.red / best.weight, best.green / best.weight, best.blue / best.weight).getHsvF(&hue, &saturation, &value);
@@ -768,16 +816,22 @@ static void trackEdge(const QImage &pixels, int columns, MotionHistory &state) {
     const double seconds = std::clamp(state.seconds, 0.0, 0.5);
     state.edgeMoving = false;
     for (int x = 0; x < columns; ++x) {
-        const QRgb next = stageColor(pixels, x * 64 / columns, (x + 1) * 64 / columns, bottom - 6, bottom);
-        const int delta = colorDistance(next, state.edgeColors[x]);
+        if (!state.edgeReady) state.edgeFamily[x] = -1;
+        const Shade next = shade(stageColor(pixels, x * 64 / columns, (x + 1) * 64 / columns, bottom - 6, bottom, &state.edgeFamily[x]));
+        Shade &smooth = state.edgeSmooth[x], &average = state.edgeAverage[x];
+        if (!state.edgeReady) smooth = average = next;
+        moveTowards(smooth, next, 1 - std::exp(-seconds / 0.12));
+        moveTowards(average, next, 1 - std::exp(-seconds / 1.0));
         state.waveAge[x] += seconds;
-        if (state.edgeReady && delta > 48 && (state.wavePower[x] == 0 || state.waveAge[x] >= 0.35)) {
+        if (distance(smooth, average) > 48 && (state.wavePower[x] == 0 || state.waveAge[x] >= 0.35)) {
             state.waveAge[x] = 0;
-            state.wavePower[x] = std::min(1.0, delta / 145.0);
+            state.wavePower[x] = std::min(1.0, distance(next, average) / 145.0);
+            average = next;
         }
         if (state.waveAge[x] > 0.55) state.wavePower[x] = 0;
-        if (state.wavePower[x] > 0) state.edgeMoving = true;
-        state.edgeColors[x] = next;
+        // The picture may stand still by now: the caller keeps drawing until the colour has arrived.
+        if (state.wavePower[x] > 0 || distance(smooth, next) > 0.5) state.edgeMoving = true;
+        state.edgeColors[x] = rounded(smooth);
     }
     state.edgeReady = true;
 }
@@ -791,7 +845,9 @@ static QRgb edgeGlow(const MotionHistory &state, int x, double depth) {
                           std::min(1.0, value * 1.25) * reach);
     const double offset = (state.waveAge[x] - depth * 0.40) / 0.095;
     const double wave = state.wavePower[x] * std::exp(-offset * offset);
-    return overAmbient(mix(body, hsv(hue + 0.44, 0.68, 1), wave), qRgb(3, 1, 10));
+    // The wave stands out against the colour the edge is moving to, not against the blend on the way there.
+    const float target = QColor(rounded(state.edgeAverage[x])).hueF();
+    return overAmbient(mix(body, hsv((target < 0 ? 0.60 : target) + 0.44, 0.68, 1), wave), qRgb(3, 1, 10));
 }
 
 // Bands across the keyboard on the pan compass.
@@ -825,9 +881,9 @@ static void trackScreen(LiveMode mode, const QImage &pixels, int columns, Motion
         return;
     }
 
-    std::array<QRgb, 12> drapes{};
+    std::array<Shade, 12> drapes{};
     for (int x = 0; x < columns; ++x)
-        drapes[x] = stageColor(pixels, x * 64 / columns, (x + 1) * 64 / columns, 0, 36);
+        drapes[x] = shade(stageColor(pixels, x * 64 / columns, (x + 1) * 64 / columns, 0, 36));
     int change = 0, left = 0, right = 0;
     for (int y = 0; y < 36; y += 2) {
         for (int x = 0; x < 64; x += 2) {
@@ -845,7 +901,7 @@ static void trackScreen(LiveMode mode, const QImage &pixels, int columns, Motion
         state.curtainFromRight = right > left;
         state.curtain = 0;
     } else {
-        for (int x = 0; x < columns; ++x) state.drapes[x] = mix(state.drapes[x], drapes[x], approach(0.15, ticks));
+        for (int x = 0; x < columns; ++x) moveTowards(state.drapes[x], drapes[x], approach(0.15, ticks));
         state.curtain = std::min(1.0, state.curtain + 0.10 * ticks);
     }
 }
@@ -942,7 +998,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             const double progress = state.curtain * state.curtain * (3 - 2 * state.curtain);
             const double front = 1.72 * progress - 0.36 - position - bend;
             float clothHue, saturation, value;
-            QColor(front < 0 ? state.drapesFrom[x] : state.drapes[x]).getHsvF(&clothHue, &saturation, &value);
+            QColor(rounded(front < 0 ? state.drapesFrom[x] : state.drapes[x])).getHsvF(&clothHue, &saturation, &value);
             const double pleat = fourZones ? 0 : 0.5 - 0.5 * std::cos(2 * std::numbers::pi * (5 * p.x() + 0.10 * p.y() * p.y()));
             const double hue = clothHue < 0 ? 0.63 : clothHue;
             color = hsv(hue - 0.09 * pleat, saturation,

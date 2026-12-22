@@ -111,6 +111,7 @@ private:
     /// The layout the preview draws: the running stream's, else the last one seen.
     lighting::LampLayout previewLayout_;
     QByteArray reply_, pcm_, previousFrame_;
+    qsizetype freshBytes_ = 0;  // playback received since the last frame
     QByteArray scaled_;  // the brightness-scaled frame, reused (submitFrame)
     QImage captured_;
     QString status_;

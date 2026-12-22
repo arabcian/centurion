@@ -17,6 +17,9 @@ inline constexpr int AudioRate = 48000;
 inline constexpr int AudioChannels = 2;
 inline constexpr int AudioSampleBytes = AudioChannels * sizeof(qint16);
 inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
+/// What the caller keeps and passes on: 100 ms, so a frame can look at every sample since the previous one
+/// and Chord garden has the longer window that tells neighbouring notes apart.
+inline constexpr int AudioHistoryBytes = AudioRate / 10 * AudioSampleBytes;
 
 inline constexpr int AudioBands = 16;
 
@@ -46,6 +49,8 @@ struct LampLayout {
 struct AudioLevels {
     /// Time since the previous frame; the caller sets it before each frame.
     double seconds = EffectTick;
+    /// How many samples at the end of the playback data are new since the previous frame; the caller sets it too.
+    int fresh = 0;
     std::array<double, AudioBands> bands{};
     std::array<double, AudioBands> peaks{};
     /// Sound loom rows: bass, mids, treble and the hue they were woven with. A row is one tick.
@@ -63,10 +68,15 @@ struct AudioLevels {
     std::array<bool, 4> onsetSeen{};
     std::array<double, 12> notes{};
     std::array<double, 16> measure{}, previousMeasure{};
+    /// The kick detector: the bass amplitude a hit rises from, and the recent strongest rise.
+    double bassFloor = 0, bassRise = 0;
     double period = 10, vinyl = 0;
     unsigned measureSlot = 0;
     bool hit = false;
 };
+
+/// Red, green and blue with fractions: a colour that moves a little each frame arrives instead of sticking at a rounded step.
+using Shade = std::array<double, 3>;
 
 struct MotionHistory {
     /// Time since the previous frame; the caller sets it before each frame.
@@ -76,10 +86,14 @@ struct MotionHistory {
     double unchanged = 0;
     std::array<double, 96> heat{};
     /// The curtain's drapes, one colour per screen column, and the drapes a wipe uncovers them from.
-    std::array<QRgb, 12> drapes{}, drapesFrom{};
+    std::array<Shade, 12> drapes{}, drapesFrom{};
     double curtain = 1;
     // Bottom-edge colour changes launch a wave from the hinge towards the space bar.
+    // The colours are smoothed; a wave starts where they leave their recent average, and a hue family holds
+    // until another clearly outweighs it, so two balanced colours do not flicker.
     std::array<QRgb, 16> edgeColors{};
+    std::array<Shade, 16> edgeSmooth{}, edgeAverage{};
+    std::array<int, 16> edgeFamily{};
     std::array<double, 16> waveAge{}, wavePower{};
     bool edgeReady = false, edgeMoving = false;
     bool curtainFromRight = false;
@@ -93,6 +107,7 @@ struct MotionHistory {
 };
 
 LampLayout streamLayout(const QJsonObject &status);
+/// `pcm`: the newest playback samples, at least AudioSamples of them (else the frame is a silent one).
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
                       AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio,
                       std::optional<double> paletteTurns = {});
