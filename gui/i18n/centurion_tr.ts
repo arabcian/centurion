@@ -38584,8 +38584,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Tuşlar görüntünün renklerini alır.</translation>
     </message>
     <message>
-        <source>Movement on the screen glows and cools.</source>
-        <translation>Ekrandaki hareket köz gibi yanar ve soğur.</translation>
+        <source>Movement on the screen glows, rises like fire and cools to breathing coals.</source>
+        <translation>Ekrandaki hareket köz gibi yanar, alev gibi yükselir ve nefes alan közlere soğur.</translation>
     </message>
     <message>
         <source>Screen colors become panes of glass.</source>

@@ -74,7 +74,7 @@ QString description(lighting::LiveMode mode) {
     case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own column.");
     case Mode::RhythmWeave: return ReactiveLighting::tr("One measure of beats repeats across the keys.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
-    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
+    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows, rises like fire and cools to breathing coals.");
     case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
     case Mode::PanCompass: return ReactiveLighting::tr("Camera pans send colored bands across the keys.");
     case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");

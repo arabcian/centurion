@@ -116,7 +116,12 @@ struct MotionHistory {
     QImage previous;
     /// Seconds since the picture last changed: a shift over that time gives the pan's speed.
     double unchanged = 0;
+    /// Seconds since this effect started.
+    double clock = 0;
     std::array<double, 96> heat{};
+    /// Motion embers: seconds left in which a new scene kindles its scattered embers, and which scene it is.
+    double kindle = 0;
+    unsigned scene = 0;
     /// The curtain's drapes, one colour per screen column, and the drapes a wipe uncovers them from.
     std::array<Shade, 12> drapes{}, drapesFrom{};
     double curtain = 1;

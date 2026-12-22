@@ -835,6 +835,45 @@ static QRgb emberColor(double heat) {
     return mix(amber, qRgb(255, 242, 187), (heat - 0.78) / 0.22);
 }
 
+// Whether a new shot replaced the picture: more than 45 % of it changed clearly.
+static bool sceneCut(const QImage &pixels, const QImage &previous) {
+    if (previous.isNull()) return false;
+    int change = 0;
+    for (int y = 0; y < 36; y += 2) {
+        const auto *now = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
+        const auto *before = reinterpret_cast<const QRgb *>(previous.constScanLine(y));
+        for (int x = 0; x < 64; x += 2) change += colorDistance(now[x], before[x]) > 38;
+    }
+    return change > 32 * 18 * 0.45;
+}
+
+// Heat rises 1.2 rows a second and wavers sideways, spreading a little, as flames do.
+static void liftHeat(MotionHistory &state, int columns, int rows, double seconds) {
+    const auto before = state.heat;
+    const double up = 1.2 * seconds;
+    for (int y = 0; y < rows; ++y) {
+        for (int x = 0; x < columns; ++x) {
+            const double aside = std::clamp(x + 0.3 * seconds * std::sin(2.1 * state.clock + 1.7 * x), 0.0, columns - 1.0);
+            const int left = std::min(int(aside), columns - 2);
+            const auto row = [&](int at) {
+                return at < rows ? std::lerp(before[at * columns + left], before[at * columns + left + 1], aside - left) : 0.0;
+            };
+            state.heat[y * columns + x] = std::lerp(row(y), row(y + 1), up);
+        }
+    }
+}
+
+// On a still screen ten coals breathe, each on a key of its own and at its own time; a coal that has gone dark moves on.
+static double coalHeat(int key, int keys, double clock) {
+    constexpr int coals = 10;
+    constexpr double breath = 7;
+    const int coal = key % coals, own = std::max(1, keys / coals);
+    const double time = clock / breath + double(coal) / coals;
+    // Every tenth key belongs to the coal; it glows on one of them.
+    if (key / coals != int(own * sparkle(coal, unsigned(time) * 2 + 2))) return 0;
+    return 0.42 * std::sqrt(std::sin(std::numbers::pi * (time - std::floor(time))));
+}
+
 // The mean luminance (0..1) of a box of thumbnail pixels, clipped to the picture.
 static double boxLevel(const QImage &pixels, int left, int top, int right, int bottom) {
     left = std::max(left, 0);
@@ -1056,17 +1095,12 @@ static void trackScreen(LiveMode mode, const QImage &pixels, int columns, Motion
     std::array<Shade, 12> drapes{};
     for (int x = 0; x < columns; ++x)
         drapes[x] = shade(stageColor(pixels, x * 64 / columns, (x + 1) * 64 / columns, 0, 36));
-    int change = 0, left = 0, right = 0;
-    for (int y = 0; y < 36; y += 2) {
-        for (int x = 0; x < 64; x += 2) {
-            (x < 32 ? left : right) += qGray(pixels.pixel(x, y));
-            if (!previous.isNull()) change += colorDistance(pixels.pixel(x, y), previous.pixel(x, y)) > 38;
-        }
-    }
-    constexpr int samples = 32 * 18;
+    int left = 0, right = 0;
+    for (int y = 0; y < 36; y += 2)
+        for (int x = 0; x < 64; x += 2) (x < 32 ? left : right) += qGray(pixels.pixel(x, y));
     if (previous.isNull()) {
         state.drapes = drapes;
-    } else if (change > samples * 0.45 && state.curtain >= 0.85) {
+    } else if (state.curtain >= 0.85 && sceneCut(pixels, previous)) {
         // A cut: the new shot's drapes are drawn across the old ones from the side it brightens.
         state.drapesFrom = state.drapes;
         state.drapes = drapes;
@@ -1103,6 +1137,14 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     QPointF focusTarget;
     const double ticks = std::clamp(state.seconds, 0.0, 0.5) / EffectTick;
     const double cooling = decay(0.85, ticks);
+    state.clock += ticks * EffectTick;
+    if (mode == LiveMode::MotionEmbers) {
+        if (!fourZones) liftHeat(state, columns, rows, ticks * EffectTick);
+        if (sceneCut(pixels, state.previous)) {
+            state.kindle = 0.2;
+            ++state.scene;
+        }
+    }
     // Keys that read the picture around themselves need no tiles.
     const bool perKey = mode == LiveMode::PanCompass || mode == LiveMode::SceneCurtain
         || mode == LiveMode::ScreenEdge || (!fourZones && (mode == LiveMode::InkContour || mode == LiveMode::ShadowTheatre));
@@ -1119,13 +1161,22 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             }
             if (mode == LiveMode::MotionEmbers) {
                 auto &heat = state.heat[y * columns + x];
-                heat = std::max(heat * cooling, std::min(1.0, std::sqrt(tile.motion / 34.0)));
+                heat *= cooling;
+                // A new scene is no movement: it kindles a third of the cells over a few frames instead of all at once.
+                if (state.kindle > 0 && !fourZones) {
+                    if (sparkle(y * columns + x, 2 * state.scene) < 0.35) heat = std::lerp(heat, 0.8, approach(0.4, ticks));
+                } else {
+                    heat = std::max(heat, std::min(1.0, std::sqrt(tile.motion / 34.0)));
+                }
                 if (heat < 1.0 / 255) heat = 0;
                 tile.color = emberColor(heat);
             }
         }
     }
-    if (mode == LiveMode::MotionEmbers) state.previous = pixels;
+    if (mode == LiveMode::MotionEmbers) {
+        state.previous = pixels;
+        state.kindle = std::max(0.0, state.kindle - ticks * EffectTick);
+    }
     if (mode == LiveMode::DepthOfField && sharpest > 0) {
         // Hold the focus unless another patch is clearly sharper, so even texture does not make it wander.
         if (state.focus) {
@@ -1137,6 +1188,8 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         state.focus = last + (focusTarget - last) * approach(0.38, ticks);
     }
     const QRgb ambient = mode == LiveMode::Screen || mode == LiveMode::PanCompass ? sceneAmbient(pixels) : qRgb(2, 1, 4);
+    int key = 0;
+    const int keys = layout.roles.isEmpty() ? int(layout.lamps.size()) : int(std::count(layout.roles.cbegin(), layout.roles.cend(), LampRole::Key));
     QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
     char *to = out.data();
     for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
@@ -1233,7 +1286,22 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             color = mix(mix(qRgb(3, 3, 12), tile.color, 0.10), sharp, focus);
             break;
         }
-        default: break;  // Embers and glass paint whole tiles.
+        case LiveMode::MotionEmbers: {
+            if (fourZones) break;
+            double heat = state.heat[y * columns + x];
+            if (layout.role(lamp) == LampRole::Rear) {
+                // The wall behind the fire: a steady warm glow, brighter over the hot columns.
+                double column = 0;
+                for (int cell = std::max(0, x - 1); cell <= std::min(columns - 1, x + 1); ++cell)
+                    for (int row = 0; row < rows; ++row) column = std::max(column, state.heat[row * columns + cell]);
+                heat = 0.16 + 0.5 * column;
+            } else if (layout.role(lamp) == LampRole::Key) {
+                heat = std::max(heat, coalHeat(key++, keys, state.clock));
+            }
+            color = emberColor(heat);
+            break;
+        }
+        default: break;  // Glass paints whole tiles.
         }
         if (mode == LiveMode::Screen)
             color = paletteColor(color, p, paletteTurns);

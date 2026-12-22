@@ -306,6 +306,39 @@ static void wingTests(const LampLayout &board) {
     check(widest > 1.05 * levels.wing[0] && std::abs(levels.wing[0] - levels.stereo[0]) < 0.02, "the wing sways and comes to rest");
 }
 
+// E-13: a cut does not flash the keyboard, heat rises, and a still screen keeps breathing coals.
+static void emberTests(const LampLayout &board) {
+    MotionHistory state;
+    state.seconds = 1.0 / 30;
+    QImage image(64, 36, QImage::Format_RGB32);
+    image.fill(Qt::black);
+    auto last = screenFrame(board, image, LiveMode::MotionEmbers, &state);
+    image.fill(QColor(220, 200, 160));
+    for (int i = 0; i < 20; ++i) {
+        const auto frame = screenFrame(board, image, LiveMode::MotionEmbers, &state);
+        check(meanStep(last, frame) <= 0.25, "a scene cut does not flash the whole keyboard");
+        last = frame;
+    }
+    for (int i = 0; i < 90; ++i) screenFrame(board, image, LiveMode::MotionEmbers, &state);
+    for (int i = 0; i < 300; ++i) {
+        const auto frame = screenFrame(board, image, LiveMode::MotionEmbers, &state);
+        int coals = 0;
+        for (int lamp = 0; lamp < 102; ++lamp) coals += lit(lampColor(frame, lamp));
+        check(coals >= 6 && coals <= 10, "six to ten coals breathe on a still screen");
+        check(lit(lampColor(frame, 150)), "the rear strip keeps a warm glow");
+    }
+    // A spot flickers in the fourth of six rows for a moment; its heat is felt two rows up later.
+    double upper = 0, lower = 0;
+    for (int i = 0; i < 40; ++i) {
+        for (int y = 19; y < 23; ++y)
+            for (int x = 29; x < 35; ++x) image.setPixelColor(x, y, i % 2 && i < 30 ? Qt::black : Qt::white);
+        screenFrame(board, image, LiveMode::MotionEmbers, &state);
+        upper = std::max(upper, state.heat[2 * 16 + 8]);
+        lower = std::max(lower, state.heat[4 * 16 + 8]);
+    }
+    check(upper > 0.1 && upper > 5 * lower, "heat rises from where something moved");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -673,6 +706,7 @@ int main() {
     vinylTests(board);
     echoTests();
     wingTests(board);
+    emberTests(board);
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);
