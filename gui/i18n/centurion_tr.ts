@@ -38556,8 +38556,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Bas, orta ve tiz üç iplik gibi ilerler.</translation>
     </message>
     <message>
-        <source>The left and right channels open two wings.</source>
-        <translation>Sol ve sağ kanal iki kanat açar.</translation>
+        <source>The left and right channels open two feathered wings that sway with the sound.</source>
+        <translation>Sol ve sağ kanal, sesle salınan iki tüylü kanat açar.</translation>
     </message>
     <message>
         <source>Kick and snare waves cross the keys with echoes and spark where they meet.</source>

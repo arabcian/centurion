@@ -577,6 +577,15 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     } else if (mode == LiveMode::StereoWings) {
         for (int ch = 0; ch < AudioChannels; ++ch)
             state.stereo[ch] = std::max(lit(channelPower[ch]), state.stereo[ch] * decay(0.84, ticks));
+        // A wing is a light spring (3 Hz, a little under critical damping): it opens on a hit, sways and folds. Small
+        // steps keep it the same at every frame rate.
+        constexpr double pull = 2 * std::numbers::pi * 3, damping = 0.55, step = 0.0025;
+        for (state.wingTime += ticks * EffectTick; state.wingTime >= step; state.wingTime -= step) {
+            for (int ch = 0; ch < AudioChannels; ++ch) {
+                state.wingSpeed[ch] += (pull * pull * (state.stereo[ch] - state.wing[ch]) - 2 * damping * pull * state.wingSpeed[ch]) * step;
+                state.wing[ch] = std::max(0.0, state.wing[ch] + state.wingSpeed[ch] * step);
+            }
+        }
     }
     QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
     char *to = out.data();
@@ -640,13 +649,16 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             }
         } else if (mode == LiveMode::StereoWings) {
             // Complementary wings whose colour sweeps outwards along the feathers (at first cyan to
-            // violet on the left, amber to magenta on the right); the leading edge burns white.
+            // violet on the left, amber to magenta on the right); the leading edge burns white. The wings are
+            // swept back, end in five feathers and carry on along the rear strip.
             const double pan = 2 * point.x() - 1;
-            const double power = pan == 0 ? std::max(state.stereo[0], state.stereo[1]) : state.stereo[pan > 0];
-            const double tip = std::abs(pan) + 0.12 * std::abs(2 * point.y() - 1);
-            const double glow = power * std::clamp(1.0 + 4.0 * (power - tip), 0.0, 1.0);
+            const double open = pan == 0 ? std::max(state.wing[0], state.wing[1]) : state.wing[pan > 0];
+            const double swept = std::abs(2 * point.y() - 1), feather = 5 * point.y();
+            const double tip = zoned || layout.role(lamp) != LampRole::Key ? std::abs(pan) * 0.95
+                : std::abs(pan) + 0.22 * swept + 0.08 * std::abs(2 * (feather - std::floor(feather)) - 1);
+            const double glow = std::min(1.0, 0.35 + 0.65 * open) * std::clamp(1.0 + 4.0 * (open - tip), 0.0, 1.0) * std::clamp(12 * open, 0.0, 1.0);
             hue = state.hue + (pan < 0 ? 0.52 + 0.29 * tip + 0.12 * brightness[2] : 0.09 - 0.29 * tip - 0.10 * brightness[3]);
-            color = hsv(hue, 0.95 - 0.6 * std::exp(-9 * std::abs(tip - power)), glow);
+            color = hsv(hue, 0.95 - 0.6 * std::exp(-9 * std::abs(tip - open)), glow);
         } else if (mode == LiveMode::BassBloom) {
             // At first a hot pink core cooling through violet to an electric blue rim. The mids shift
             // the colours, and treble scatters sparks in the complementary colour.

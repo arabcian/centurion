@@ -277,6 +277,35 @@ static void echoTests() {
     check(white > 150 && std::abs(at - 0.5) < 0.12, "a kick and a snare flash white where they meet");
 }
 
+// The largest mean change of brightness (0..1) between two frames.
+static double meanStep(const QByteArray &from, const QByteArray &to) {
+    double sum = 0;
+    const int lamps = to.size() / 6;
+    for (int lamp = 0; lamp < lamps; ++lamp)
+        sum += std::abs(QColor(lampColor(to, lamp)).value() - QColor(lampColor(from, lamp)).value()) / 255.0;
+    return sum / lamps;
+}
+
+// E-05: a sudden loud sound on the left opens the left wing without a jump; it swings past its rest and the right stays dark.
+static void wingTests(const LampLayout &board) {
+    QByteArray pcm(AudioBlockBytes, '\0');
+    tone(pcm, 4, 28000);
+    for (int i = 0; i < AudioSamples; ++i) qToLittleEndian<qint16>(0, pcm.data() + i * AudioSampleBytes + sizeof(qint16));
+    AudioLevels levels;
+    levels.seconds = 1.0 / 30;
+    QByteArray last = audioFrame(board, QByteArray(AudioBlockBytes, '\0'), nullptr, &levels, LiveMode::StereoWings);
+    double widest = 0;
+    for (int i = 0; i < 45; ++i) {
+        const auto frame = audioFrame(board, pcm, nullptr, &levels, LiveMode::StereoWings);
+        check(meanStep(last, frame) <= 0.25, "a wing opens without a jump");
+        for (int lamp = 0; lamp < 300; ++lamp)
+            if (board.place(lamp).x() > 0.51) check(faint(lampColor(frame, lamp)), "the silent side stays dark");
+        widest = std::max(widest, levels.wing[0]);
+        last = frame;
+    }
+    check(widest > 1.05 * levels.wing[0] && std::abs(levels.wing[0] - levels.stereo[0]) < 0.02, "the wing sways and comes to rest");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -643,6 +672,7 @@ int main() {
     pendulumTests(board, lamps);
     vinylTests(board);
     echoTests();
+    wingTests(board);
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);

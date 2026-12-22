@@ -73,6 +73,9 @@ struct AudioLevels {
     std::array<std::array<double, 4>, 16> history{};
     double loomTicks = 0;
     std::array<double, 2> stereo{};
+    /// Stereo wings: how far each wing is open and how fast it moves; time not yet stepped through, in seconds.
+    std::array<double, 2> wing{}, wingSpeed{};
+    double wingTime = 0;
     double hue = 0;
     /// Effect time in ticks.
     double clock = 0;
