@@ -535,6 +535,22 @@ static void bloomTests(const LampLayout &board) {
     check(flashed, "the ring flashes the strips");
 }
 
+// E-03: a kick turns the spiral on instead of making it jump.
+static void spiralTests(const LampLayout &board) {
+    double spin = 0, sway = 0, fastest = 0, slowest = 1;
+    playBeat(board, LiveMode::SpiralRainbow, [&](const QByteArray &, const AudioLevels &levels, double time) {
+        if (time > 3.1) {
+            const double turn = levels.spin - spin + (levels.spin < spin);
+            check(turn + 0.55 * 0.4 * std::abs(levels.sway - sway) <= 0.05, "the spiral never jumps");
+            fastest = std::max(fastest, turn);
+            slowest = std::min(slowest, turn);
+        }
+        spin = levels.spin;
+        sway = levels.sway;
+    });
+    check(slowest > 0 && fastest > 1.5 * slowest, "beats push the spiral on");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -906,6 +922,7 @@ int main() {
     compassTests(board);
     capTests(board);
     bloomTests(board);
+    spiralTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

@@ -569,6 +569,12 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             if (state.beat || raw[2] > state.baseline[2] + 0.12)
                 state.measure[index] = std::min(1.0, 2 * std::max(raw[0], raw[2]));
         }
+    } else if (mode == LiveMode::SpiralRainbow) {
+        const double loud = std::accumulate(brightness.begin(), brightness.begin() + columns, 0.0) / columns;
+        state.sway = std::lerp(state.sway, brightness[0], 1 - std::exp(-seconds / 0.2));
+        // A kick pushes the turn for 0.4 s.
+        const double push = 0.6 * std::max(0.0, 1 - (state.clock - state.lastBeat) / 8);
+        state.spin = std::fmod(state.spin + (0.002 + 0.028 * loud) * (1 + push) * ticks, 1.0);
     } else if (mode == LiveMode::BassBloom) {
         for (double &age : state.ringAge) age += seconds;
         if (state.hit) {
@@ -639,7 +645,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
         } else if (mode == LiveMode::SpiralRainbow) {
             const double x = point.x() - 0.5, y = (point.y() - 0.5) / layout.placeAspect();
             const double phase = std::atan2(y, x) / (2 * std::numbers::pi)
-                + std::hypot(x, y) * (1.4 + brightness[0]) - state.hue * 2;
+                + std::hypot(x, y) * (1.4 + 0.4 * state.sway) - state.spin;
             const double ridge = 0.5 + 0.5 * std::cos(4 * std::numbers::pi * phase);
             const double power = *std::max_element(brightness.begin(), brightness.begin() + columns);
             hue = phase + state.hue + brightness[2] * 0.22;

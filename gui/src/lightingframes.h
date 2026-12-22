@@ -74,6 +74,8 @@ struct AudioLevels {
     double loomTicks = 0;
     /// Bass bloom: seconds since the latest three kicks and how strong they were.
     std::array<double, 3> ringAge{10, 10, 10}, ringPower{};
+    /// Spiral rainbow: how far it has turned, and the bass it follows softly.
+    double spin = 0, sway = 0;
     std::array<double, 2> stereo{};
     /// Stereo wings: how far each wing is open and how fast it moves; time not yet stepped through, in seconds.
     std::array<double, 2> wing{}, wingSpeed{};
