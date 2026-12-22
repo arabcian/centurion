@@ -1,7 +1,7 @@
 //! docs/AUTOTUNE.md states exact numbers (weights, margins, caps). This test keeps the document,
 //! the code and the GUI's fallback copy of the weights from drifting apart.
 
-use centurion_helpers::autotune::{Goal, Weights, MARGIN};
+use centurion_helpers::autotune::{Goal, Weights, JOINT_MARGIN, JOINT_MODESTY, MARGIN};
 
 const DOC: &str = include_str!("../../../docs/AUTOTUNE.md");
 const AUTOTUNE_RS: &str = include_str!("../src/autotune.rs");
@@ -59,7 +59,9 @@ fn gui_fallback_weights_match_code() {
 #[test]
 fn constants_match_doc() {
     let doc = flat(DOC);
-    assert!(doc.contains(&format!("margin ({MARGIN:.2})")), "MARGIN {MARGIN} not in AUTOTUNE.md");
+    assert!(doc.contains(&format!("beats the reference by {MARGIN:.2}")), "MARGIN {MARGIN} not in AUTOTUNE.md");
+    assert!(doc.contains(&format!("margin ({JOINT_MARGIN:.2})")), "JOINT_MARGIN {JOINT_MARGIN} not in AUTOTUNE.md");
+    assert!(doc.contains(&format!("({JOINT_MODESTY:.2} × deviation)")), "JOINT_MODESTY {JOINT_MODESTY} not in AUTOTUNE.md");
     let alpha = src_const(AUTOTUNE_RS, "SEEN_ALPHA");
     assert!(doc.contains(&format!("α = {alpha:.2}")), "SEEN_ALPHA {alpha} not in AUTOTUNE.md");
     let hyst = src_const(AUTOTUNE_RS, "SEEN_HYST");

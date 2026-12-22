@@ -1538,11 +1538,20 @@ impl Calibration {
         v
     }
     /// Stand-alone effect of one value from the joint model (posterior mean per objective;
-    /// `n` = how much the data narrowed the prior: prior variance / posterior variance - 1).
+    /// `n` = how much the data narrowed the prior: prior variance / posterior variance - 1). A
+    /// `reference` other than the model's own is answered as a difference when it was measured too
+    /// (the machine boots with another value than it was calibrated from).
     fn model_effect(&self, key: &str, reference: &str, value: &str, phase: Phase) -> Option<Measured> {
-        if self.rows.is_empty() || self.model_ref(key).as_deref() != Some(reference) { return None; }
+        if self.rows.is_empty() { return None; }
+        let own = self.model_ref(key)?;
         let pf = self.phase_fit(phase)?;
-        let f = model::ctx_func(&pf.set.space, &[(key.to_owned(), value.to_owned())], &self.target.borrow())?;
+        let space = &pf.set.space;
+        let mut f = model::ctx_func(space, &[(key.to_owned(), value.to_owned())], &self.target.borrow())?;
+        if own != reference {
+            let i = space.fidx(key)?;
+            if !space.factors[i].values.iter().any(|v| v == reference) { return None; }
+            f = model::sub(&f, &model::ctx_func(space, &[(key.to_owned(), reference.to_owned())], &self.target.borrow())?);
+        }
         let (mut m, mut n, mut any) = (Measured::default(), f64::MAX, false);
         for (o, fit) in pf.fits.iter().enumerate() {
             let Some(fit) = fit else { continue };
@@ -1781,6 +1790,9 @@ impl Calibration {
         self.soft_unsafe.push(s.clone());
         Some(s)
     }
+    /// Whether `key` is part of an unsafe combination. Its interpolated doses are then not offered:
+    /// they were never run, and nothing says that one next to the unsafe value is safe.
+    pub fn in_unsafe_set(&self, key: &str) -> bool { self.unsafe_sets.iter().flatten().any(|(k, _)| k == key) }
     pub fn soft_unsafe_cfg(&self, cfg: &[(String, String)]) -> bool { self.soft_unsafe.iter().any(|u| u.iter().all(|kv| cfg.contains(kv))) }
     /// What a calibration design leaves out: unsafe and soft-unsafe combinations.
     pub fn avoid_cfg(&self, cfg: &[(String, String)]) -> bool { self.unsafe_cfg(cfg) || self.soft_unsafe_cfg(cfg) }
@@ -3341,7 +3353,9 @@ mod tests {
         c.set_target_cx(Some(a.clone()));
         assert_eq!(c.model_ref("cpu.epp").as_deref(), Some("balance"));
         assert!((eff(&c, "balance", "performance").unwrap() - 0.10).abs() < 0.02, "{:?}", eff(&c, "balance", "performance"));
-        assert!(eff(&c, "performance", "balance").is_none(), "asked against a reference that is not the target's");
+        // Asked against another reference than the target's: the difference, when that value was measured.
+        assert!((eff(&c, "performance", "balance").unwrap() + 0.10).abs() < 0.02);
+        assert!(eff(&c, "balance_power", "balance").is_none(), "asked against a value that was never measured");
         let vals = c.values("cpu.epp", "balance").unwrap().1;
         assert!(vals.contains(&"performance".to_string()) && !vals.contains(&"balance".to_string()), "{vals:?}");
         // A move inside A (a new kernel default) re-codes A's rows only.

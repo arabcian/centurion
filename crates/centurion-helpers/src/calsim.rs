@@ -15,6 +15,7 @@
 #![allow(dead_code)]
 
 use super::*;
+use centurion_helpers::autotune::{INCUMBENT, JOINT_MARGIN, JOINT_MODESTY};
 use centurion_helpers::model::PhaseSet;
 
 /// Value-level effect: (key, value) -> effect per objective (relative, + = better).
@@ -180,6 +181,11 @@ impl Scenario {
             if u > best.0 { best = (u, c); }
         }
         best.1
+    }
+    /// The same machine with every effect `f` times as large (small effects make borderline choices).
+    fn scaled(mut self, f: f64) -> Scenario {
+        for e in self.main.values_mut().chain(self.blind.values_mut()).chain(self.pairs.iter_mut().map(|p| &mut p.2)) { for x in e { *x *= f; } }
+        self
     }
     /// Knobs with no effect at all (truth and interactions): what a "seen" verdict must not flag.
     pub fn null_keys(&self) -> Vec<String> {
@@ -519,18 +525,25 @@ fn decide_like_autotune(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::
 }
 
 fn decide_with_optimism(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::Fit>>; 4], g: Goal, incumbent: &Cfg, delta: f64, rng: &mut Rng, extra: f64) -> Cfg {
+    decide_at(sc, ps, fits, g, incumbent, delta, rng, extra, (JOINT_MARGIN, JOINT_MODESTY))
+}
+
+/// `at` = (margin, modesty).
+#[allow(clippy::too_many_arguments)]
+fn decide_at(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::Fit>>; 4], g: Goal, incumbent: &Cfg, delta: f64, rng: &mut Rng, extra: f64, at: (f64, f64)) -> Cfg {
+    let (margin, modesty) = at;
     let Some(m) = Model::new(ps.space.clone(), fits.clone(), goal_wts(g, Phase::Load)) else { return Vec::new() };
     let j = Joint::new(None, Some(m), None, 1.0);
     let keys: Vec<String> = sc.factors.iter().map(|f| f.key.clone()).collect();
     let cands: Vec<Vec<(String, f64)>> = sc.factors.iter().map(|f| {
-        let mut c: Vec<(String, f64)> = std::iter::once((f.reference.clone(), 0.0)).chain(f.values.iter().map(|v| (v.clone(), model::modest_cost(&f.reference, v)))).collect();
+        let mut c: Vec<(String, f64)> = std::iter::once((f.reference.clone(), 0.0)).chain(f.values.iter().map(|v| (v.clone(), modesty / 0.1 * model::modest_cost(&f.reference, v)))).collect();
         if let Some(inc) = value_of(incumbent, &f.key) { model::favour_incumbent(&mut c, &inc, delta); }
         c
     }).collect();
-    let p = Problem::new(&j, keys, cands, Vec::new(), model::RISK_Z, MARGIN, Vec::new());
+    let p = Problem::new(&j, keys, cands, Vec::new(), model::RISK_Z, margin, Vec::new());
     let mut sel = p.optimize(&vec![0; sc.factors.len()], rng, 8);
-    p.prune(&mut sel, model::RISK_Z, MARGIN);
-    p.prune_optimism(&mut sel, MARGIN, |_, _| extra);
+    p.prune(&mut sel, model::RISK_Z, margin);
+    p.prune_optimism(&mut sel, margin, |_, _| extra);
     p.cfg(&sel)
 }
 
@@ -544,7 +557,8 @@ fn optimism_sim_regression() {
     let extra = model::optimism_penalty(&[2.0; 20]).unwrap();
     assert_eq!(extra, 0.50);
     let mut removed_nonpositive = 0;
-    for (sc, seeds) in [(Scenario::classic(), [100,101,102]), (Scenario::realistic(7), [1,2,3]), (Scenario::realistic(19), [4,5,6])] {
+    for (sc, seeds) in [(Scenario::classic(), [100,101,102]), (Scenario::realistic(7), [1,2,3]), (Scenario::realistic(19), [4,5,6]),
+                        (Scenario::realistic(19).scaled(0.4), [191,192,193])] {
         let mut regret = [[0.0; 2]; 4];
         let mut removed = [[0usize; 2]; 4];
         for seed in seeds {
@@ -571,9 +585,42 @@ fn optimism_sim_regression() {
     assert!(removed_nonpositive > 0, "guard must eliminate at least one nonpositive choice");
 }
 
+/// The joint pass's thresholds against the former ones (margin 0.03, modesty 0.10) on the same fits:
+/// more true gain, (almost) no change on a machine where nothing has an effect, no goal made worse.
+/// Machines not used to choose the thresholds (those were 7, 19, 43, 101, 211 ... 229, 307 ... 349).
+/// One machine per process with `CENTURION_SIM_MACHINE`.
+#[test]
+#[ignore]
+fn joint_thresholds() {
+    let machines: Vec<u64> = match std::env::var("CENTURION_SIM_MACHINE") { Ok(m) => vec![m.parse().unwrap()], _ => vec![401, 409, 419, 421] };
+    for mach in machines {
+        for (kind, sc) in [("noise", Scenario::noise(mach)), ("small", Scenario::realistic(mach).scaled(0.4)), ("realistic", Scenario::realistic(mach))] {
+            let gain = |g: Goal, c: &Cfg| sc.net(g, c) - sc.modesty(c);
+            // [former, now]: changes, changes that make the truth worse, summed gain, worst goal.
+            let mut n = [0usize; 2]; let mut harm = [0usize; 2]; let mut sum = [0.0; 2]; let mut worst = [0.0f64; 2];
+            for seed in [mach * 10 + 1, mach * 10 + 2] {
+                let (_, ps, fits) = calibrate(&sc, seed).unwrap();
+                for g in Goal::ALL {
+                    for (i, at) in [(MARGIN, 0.10), (JOINT_MARGIN, JOINT_MODESTY)].into_iter().enumerate() {
+                        let c = decide_at(&sc, &ps, &fits, g, &Vec::new(), 0.0, &mut Rng::new(seed), 0.0, at);
+                        n[i] += c.len();
+                        harm[i] += c.iter().filter(|kv| { let mut o = c.clone(); o.retain(|x| x != *kv); gain(g, &c) < gain(g, &o) - 1e-12 }).count();
+                        sum[i] += gain(g, &c);
+                        worst[i] = worst[i].min(gain(g, &c));
+                    }
+                }
+            }
+            eprintln!("THRESHOLDS {mach} {kind}: changes {n:?}, harmful {harm:?}, gain [{:.4}, {:.4}], worst goal [{:.4}, {:.4}]", sum[0], sum[1], worst[0], worst[1]);
+            if kind == "noise" { assert!(n[1] <= n[0] + 2, "{mach}: changes out of pure noise {n:?}"); }
+            assert!(sum[1] >= sum[0] - TOL, "{mach} {kind}: less true gain {sum:?}");
+            assert!(worst[1] >= worst[0] - TOL, "{mach} {kind}: a goal made worse {worst:?}");
+        }
+    }
+}
+
 /// B4: ten consecutive sessions on the same machine, a decision after each from session 2 on:
 /// how many knobs flip between consecutive decisions, and the mean regret - without and with the
-/// head start of the changes in effect (autotune's INCUMBENT = MARGIN).
+/// head start of the changes in effect (autotune's INCUMBENT).
 fn flips_and_regret(sc: &Scenario, seed: u64, delta: f64) -> (f64, f64) {
     let g = Goal::Gaming;
     let opt = sc.optimum(g);
@@ -607,7 +654,7 @@ fn incumbent_head_start_steadies_decisions() {
     let (mut f0, mut r0, mut f1, mut r1) = (0.0, 0.0, 0.0, 0.0);
     for seed in [1u64, 2, 3] {
         let (f, r) = flips_and_regret(&sc, seed, 0.0); f0 += f; r0 += r / 3.0;
-        let (f, r) = flips_and_regret(&sc, seed, MARGIN); f1 += f; r1 += r / 3.0;
+        let (f, r) = flips_and_regret(&sc, seed, INCUMBENT); f1 += f; r1 += r / 3.0;
     }
     eprintln!("10 sessions x 3 seeds: flips {f0} -> {f1} with the head start; mean regret {r0:.4} -> {r1:.4}");
     assert!(f1 < f0, "fewer flips: {f0} -> {f1}");

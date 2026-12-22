@@ -43,6 +43,11 @@ const GIB: u64 = 1 << 30;
 const MODESTY: f64 = 0.10;
 /// A candidate must beat the reference by this much to be written.
 pub const MARGIN: f64 = 0.03;
+/// MARGIN and MODESTY of the joint pass, which weighs measured values instead of estimates. With the
+/// two above, a measured knob needed a gain of about 6 % and many small ones were lost one by one.
+/// Chosen on calsim (`joint_thresholds`); lower values start to pick changes out of pure noise.
+pub const JOINT_MARGIN: f64 = 0.02;
+pub const JOINT_MODESTY: f64 = 0.05;
 /// Stability cost (x the stability weight) of a configuration holding a soft-unsafe combination: the
 /// calibration's memory brake stopped its load twice under it (`calib::Calibration::note_brake`). Half the
 /// largest field-stability charge: a warning sign under artificial pressure, not a crash.
@@ -55,7 +60,7 @@ const SEEN_HYST: f64 = 0.3;
 const SEEN_METHOD: &str = "conditional_contrast_v1";
 /// Head start of a change in effect in the joint pass (`model::favour_incumbent`): it does not pay
 /// the margin again on every run.
-const INCUMBENT: f64 = MARGIN;
+pub const INCUMBENT: f64 = JOINT_MARGIN;
 /// A value a rule chose leaves the joint decision only when the model puts it this many
 /// standard deviations below the reference.
 const KEEP_Z: f64 = 1.0;
@@ -1152,7 +1157,7 @@ impl<'a> Rules<'a> {
                          else { cal.get(key, &reference, v, share)? }))
             }).collect();
             if !pts.iter().any(|(n, _)| *n == r) { pts.push((r, calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.0), mem: Some(0.0), n: 99.0 })); }
-            if pts.len() >= 3 {
+            if pts.len() >= 3 && !cal.in_unsafe_set(key) {
                 for (v, m) in calib::curve(&pts) {
                     if vals.iter().any(|x| x.parse::<i64>().ok() == Some(v)) { continue; }
                     let mut c = cand(v, Fx::default(), 0.2, format!("{key} = {v} (dose interpolated between measured values)."));
@@ -1455,7 +1460,7 @@ fn measurement_frame(goal: Goal, p: &Profile, mut w: Weights, notes: &mut Vec<St
 
 impl<'a> Rules<'a> {
     fn poll_names(&self) -> Vec<&str> { self.p.cstates.iter().map(|c| c.name.as_str()).collect() }
-    /// Candidate values of a calibrated knob with their cost, index 0 = reference. Same
+    /// Candidate values of a calibrated knob with their cost, index 0 = `reference`. Same
     /// constraints as `anchor`: boot-default trust region, unsafe values, retired keys, learned risk.
     fn level_costs(&self, key: &str, reference: &str, values: &[String]) -> Vec<(String, f64)> {
         let mut out = vec![(reference.to_owned(), 0.0)];
@@ -1478,7 +1483,7 @@ impl<'a> Rules<'a> {
                     None => dev += 0.1,
                 }
             }
-            out.push((v.clone(), -MODESTY * dev + self.w.stability * (learned + self.intrinsic_risk(key, v))));
+            out.push((v.clone(), -JOINT_MODESTY * dev + self.w.stability * (learned + self.intrinsic_risk(key, v))));
         }
         out
     }
@@ -1530,6 +1535,9 @@ fn joint_pass(r: &mut Rules) {
     for key in &r.jkeys { r.seen(key); }
     let Some(joint) = r.joint.take() else { return };
     let (mut keys, mut cands, mut fixed) = (Vec::new(), Vec::new(), Vec::new());
+    // Per searched knob, whether index 0 is a boot value other than the model's reference.
+    let mut anchored: Vec<bool> = Vec::new();
+    let mut unmeasured_boot: Vec<String> = Vec::new();
     for key in joint.keys() {
         // The target context's reference (references are kept per measurement context).
         let Some(reference) = cal.model_ref(&key) else { continue };
@@ -1537,24 +1545,37 @@ fn joint_pass(r: &mut Rules) {
             if let Some(v) = r.context_value(&key) { if v != reference { fixed.push((key.clone(), v)); } }
             continue;
         }
-        // Not searched (the boot default is not the model's reference, or a rule chose a value never
-        // measured): the key still holds a value in the final profile. A value the model measured is
+        // Not searched (the boot default was never measured, or a rule chose a value never measured):
+        // the key still holds a value in the final profile. A value the model measured is
         // a known constant of the search (its interactions and unsafe combinations count); an
         // unmeasured one cannot be modelled and no level is made up for it.
         let known_fixed = |v: Option<String>| v.filter(|v| *v != reference && joint.values(&key).contains(v));
-        if r.p.boot_default(&key).is_some_and(|d| d != reference) {
+        // The machine boots with another value than the calibration started from: decided against the
+        // boot value when that was measured too.
+        let boot = r.p.boot_default(&key).filter(|d| *d != reference).map(str::to_owned);
+        if let Some(d) = boot.as_ref().filter(|d| !joint.holds(&key, d)) {
+            unmeasured_boot.push(format!("{key} = {d}"));
             if let Some(v) = known_fixed(r.context_value(&key)) { fixed.push((key.clone(), v)); }
             continue;
         }
         let step = if key == tune::MGLRU_MIN_TTL { r.p.mglru_ttl_step_ms } else { 1 };
-        let c = r.level_costs(&key, &reference, &model::with_mids(&reference, &joint.values(&key), step));
+        let mut values = joint.values(&key);
+        if boot.is_some() { values.push(reference.clone()); }
+        let zero = boot.as_ref().unwrap_or(&reference);
+        let values = if cal.in_unsafe_set(&key) { values } else { model::with_mids(zero, &values, step) };
+        let c = r.level_costs(&key, zero, &values);
         // A rule chose a value that was never measured: nothing to weigh it against, it stays.
         let ruled = r.out.iter().find(|d| d.key == key.as_str()).map(|d| vstr(&d.value));
         if ruled.as_ref().is_some_and(|v| !c.iter().any(|(x, _)| x == v)) {
             if let Some(v) = known_fixed(ruled) { fixed.push((key.clone(), v)); }
             continue;
         }
-        if c.len() > 1 { keys.push(key); cands.push(c); }
+        if c.len() > 1 { keys.push(key); cands.push(c); anchored.push(boot.is_some()); }
+        else if let Some(b) = boot { fixed.push((key, b)); }
+    }
+    if !unmeasured_boot.is_empty() {
+        r.notes.push(format!("Joint model: {} knob(s) not weighed, their boot value was never measured ({}): a calibration from this boot state measures them.",
+                             unmeasured_boot.len(), unmeasured_boot.join(", ")));
     }
     if keys.is_empty() { return; }
     let start: Vec<usize> = keys.iter().zip(&cands).map(|(k, c)| {
@@ -1573,8 +1594,9 @@ fn joint_pass(r: &mut Rules) {
         // the value with that cost already paid by its expected benefit. `level_costs` charges it to
         // every other value, i.e. to changes only the measurements propose.)
         let learned = r.w.stability * r.p.learned_risk(&keys[i]).unwrap_or(0.0);
-        let sd = joint.eval_diff(&[(keys[i].clone(), c[start[i]].0.clone())], &[]).1.max(0.0).sqrt();
-        c[start[i]].1 = learned + MARGIN + (KEEP_Z + model::RISK_Z) * sd;
+        let zero = [(keys[i].clone(), c[0].0.clone())];
+        let sd = joint.eval_diff(&[(keys[i].clone(), c[start[i]].0.clone())], &zero).1.max(0.0).sqrt();
+        c[start[i]].1 = learned + JOINT_MARGIN + (KEEP_Z + model::RISK_Z) * sd;
     }
     // Stability between runs: a change in effect now (the applied preset's) keeps a head start
     // (INCUMBENT). Not for another scene's preset: the live value belongs to the current scene.
@@ -1584,7 +1606,8 @@ fn joint_pass(r: &mut Rules) {
             if let Some(live) = r.p.cur(&keys[i]) { model::favour_incumbent(c, live, INCUMBENT); }
         }
     }
-    let mut prob = model::Problem::new(&joint, keys.clone(), cands.clone(), fixed, model::RISK_Z, MARGIN, cal.unsafe_sets.clone());
+    let mut prob = model::Problem::new(&joint, keys.clone(), cands.clone(), fixed, model::RISK_Z, JOINT_MARGIN, cal.unsafe_sets.clone());
+    prob.anchor(anchored);
     // Soft-unsafe combinations (the calibration's memory brake fired twice under them): allowed, at a
     // stability cost.
     prob.soft = cal.soft_unsafe.clone();
@@ -1592,7 +1615,7 @@ fn joint_pass(r: &mut Rules) {
     let mut rng = model::Rng::new(0x5EED);
     let mut sel = prob.optimize(&start, &mut rng, 8);
     if prob.score(&sel, 0.0) < prob.score(&start, 0.0) - 1e-9 { sel = start.clone(); }
-    let mut dropped = prob.prune(&mut sel, model::RISK_Z, MARGIN);
+    let mut dropped = prob.prune(&mut sel, model::RISK_Z, JOINT_MARGIN);
     let reverted = revert_unsafe(&prob, &mut sel, &start);
     // Historical checks use phase utilities, not the joint preset's marginal
     // gains. Treat sustained optimism as bounded *extra risk*, not a literal
@@ -1605,7 +1628,7 @@ fn joint_pass(r: &mut Rules) {
     }).fold(0.0f64, f64::max)).collect();
     let mut optimism_dropped = BTreeSet::new();
     if extra.iter().any(|&z| z > 0.0) {
-        let corrected = prob.prune_optimism(&mut sel, MARGIN, |i, _| {
+        let corrected = prob.prune_optimism(&mut sel, JOINT_MARGIN, |i, _| {
             // Even an alternative selected on a rule-governed key must not
             // make this extra guard undo the independently justified choice.
             if ruled[i] { 0.0 } else { extra[i] }
@@ -1623,9 +1646,10 @@ fn joint_pass(r: &mut Rules) {
     for (i, key) in keys.iter().enumerate() {
         if sel[i] == start[i] { if ruled[i] { kept += 1; } continue; }
         let value = cands[i][sel[i]].0.clone();
+        let zero = [(key.clone(), cands[i][0].0.clone())];
         let mut stat = None;
         let why = if sel[i] == 0 && ruled[i] {
-            let (m, v) = joint.eval_diff(&[(key.clone(), cands[i][start[i]].0.clone())], &[]);
+            let (m, v) = joint.eval_diff(&[(key.clone(), cands[i][start[i]].0.clone())], &zero);
             format!("Joint model: {} = {} measured {:+.3} (±{:.3}) against the reference on this machine - worse with confidence, so the rule's choice goes back to the reference.",
                     key, cands[i][start[i]].0, m, v.max(0.0).sqrt())
         } else if sel[i] == 0 && optimism_dropped.contains(&i) {
@@ -1638,7 +1662,7 @@ fn joint_pass(r: &mut Rules) {
                     key, cands[i][start[i]].0, d.map_or(0.0, |d| d.1), d.map_or(0.0, |d| d.2))
         } else {
             let m = marg.iter().find(|m| m.0 == i);
-            let (alone, av) = joint.eval_diff(&[(key.clone(), value.clone())], &[]);
+            let (alone, av) = joint.eval_diff(&[(key.clone(), value.clone())], &zero);
             stat = m.map(|m| ([alone, av.max(0.0).sqrt()], [m.1, m.2]));
             format!("Joint model: {} = {}: {:+.3} alone, {:+.3} (±{:.3}) next to the other chosen settings.", key, value, alone, m.map_or(0.0, |m| m.1), m.map_or(0.0, |m| m.2))
         };
@@ -1648,8 +1672,9 @@ fn joint_pass(r: &mut Rules) {
         if let Some(st) = stat { r.jstat.insert(t.key, st); }
     }
     let cfg = prob.cfg(&sel);
-    let (mu, var) = joint.eval(&cfg);
-    let mu0 = joint.eval(&cfg0).0;
+    let base = prob.base();
+    let (mu, var) = joint.eval_diff(&cfg, &base);
+    let mu0 = joint.eval_diff(&cfg0, &base).0;
     r.notes.push(format!("Joint model: {} calibrated change(s) predicted {:+.3} ± {:.3} weighted gain for this goal (per-knob choices alone: {:+.3}).",
                          sel.iter().filter(|s| **s > 0).count(), mu, var.sqrt(), mu0));
     let blind = keys.iter().enumerate().filter(|(i, k)| ruled[*i] && sel[*i] == start[*i] && !seen_in(&joint, k)).count();
@@ -2930,17 +2955,23 @@ fn calibrated_cfg(d: &[Decision], cal: &calib::Calibration) -> model::Cfg {
 }
 
 /// Predicted gain per objective (latency, throughput, power, memory) of a decision set's calibrated
-/// part, in the goal's measurement frame: {name: [mean, sd]}.
+/// part, in the goal's measurement frame: {name: [mean, sd]}. Against the boot values where those were
+/// measured, else the model's reference.
 fn predict(goal: Goal, p: &Profile, w: Weights, d: &[Decision]) -> Value {
     let Some(cal) = p.calibration.as_ref() else { return Value::Null };
-    let cfg = calibrated_cfg(d, cal);
+    let mut cfg = calibrated_cfg(d, cal);
     let b = calib::Blend { load: w.load, io: w.storage };
     let mut o = Map::new();
+    let base: model::Cfg = cal.joint([1.0; 4], b).map_or_else(Vec::new, |j| j.keys().into_iter().filter_map(|k| {
+        let d = p.boot_default(&k)?.to_owned();
+        (cal.model_ref(&k)? != d && j.holds(&k, &d)).then_some((k, d))
+    }).collect());
+    for kv in &base { if !cfg.iter().any(|(k, _)| *k == kv.0) { cfg.push(kv.clone()); } }
     for (i, n) in ["latency", "throughput", "power", "memory"].iter().enumerate() {
         let mut u = [0.0; 4];
         u[i] = 1.0;
         let Some(j) = cal.joint(u, b) else { continue };
-        let (m, v) = j.eval(&cfg);
+        let (m, v) = j.eval_diff(&cfg, &base);
         if v > 0.0 || m != 0.0 { o.insert((*n).into(), json!([round3(m), round3(v.max(0.0).sqrt())])); }
     }
     let _ = goal;
@@ -4321,7 +4352,7 @@ mod tests {
 
     #[test]
     fn h16_a_fixed_knob_takes_part_in_the_unsafe_check() {
-        // A (vm.swappiness) stays at 100 (its boot default, not the model's reference 60: not searched);
+        // A (vm.swappiness) boots with 100, not the model's reference 60, and nothing pays for moving it;
         // B (vm.page_cluster 3 -> 1) pays alone; A=100 with B=1 was found unsafe.
         let kv = [("vm.swappiness", "100"), ("vm.page_cluster", "3")];
         let mut p = with_defaults(legion(), &kv);
@@ -4346,7 +4377,73 @@ mod tests {
         p.calibration.as_mut().unwrap().add_unsafe_set(vec![("vm.swappiness".into(), "100".into()), ("vm.page_cluster".into(), "1".into())]);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
         let swap = get(&d, "vm.swappiness").map(vstr).unwrap_or_else(|| "100".into());
+        assert!(["100", "60"].contains(&swap.as_str()), "a value that was never run, next to an unsafe one: {swap}");
         assert!(!(swap == "100" && get(&d, "vm.page_cluster").map(vstr).as_deref() == Some("1")), "the unsafe combination came back: {d:?}");
+    }
+
+    /// Knobs calibrated from `facs`' references, booted with `boot`; `truth` is the latency gain.
+    fn latency_signature(boot: &[(&str, &str)], facs: &[model::Factor], n: usize, noise: f64, truth: impl Fn(&str, &str) -> f64) -> Profile {
+        let mut p = with_defaults(legion(), boot);
+        for (k, v) in boot { p.current.insert(k.to_string(), v.to_string()); }
+        let mut rng = model::Rng::new(3);
+        let mut design = model::initial_design(facs, n, &mut rng);
+        for _ in 0..n / 6 { design.push(Vec::new()); }
+        let n = design.len();
+        let rows: Vec<calib::Row> = design.iter().enumerate().map(|(i, c)| calib::Row {
+            phase: calib::Phase::Load, sess: 1, pos: i as f64 / n as f64, t: 0, kernel: String::new(), cfg: c.clone(),
+            y: [c.iter().map(|(k, v)| truth(k, v)).sum::<f64>() + ((rng.unit() + rng.unit()) - 1.0) * noise, f64::NAN, f64::NAN, f64::NAN],
+            w: 1.0, bv: calib::BENCH_VERSION, ..Default::default() }).collect();
+        let mut cal = calib::Calibration::default();
+        cal.put_session(calib::Phase::Load, 1, rows);
+        for f in facs { cal.refs.insert(f.key.clone(), f.reference.clone()); }
+        p.calibration = Some(cal);
+        p
+    }
+    fn factor(k: &str, r: &str, v: &[&str]) -> model::Factor { model::Factor { key: k.into(), reference: r.into(), values: v.iter().map(|s| s.to_string()).collect() } }
+
+    /// AT-08: the machine boots with another value than the calibration started from.
+    #[test]
+    fn a_boot_value_other_than_the_calibrations_is_weighed() {
+        let facs = [factor("vm.page_lock_unfairness", "5", &["3", "8"]), factor("vm.extfrag_threshold", "500", &["250", "750"])];
+        // Truth: 3 is 12 % better than the calibration's 5 and 20 % better than the boot value 8.
+        let truth = |k: &str, v: &str| match (k, v) { ("vm.page_lock_unfairness", "3") => 0.12, ("vm.page_lock_unfairness", "8") => -0.08, _ => 0.0 };
+        let w = Weights::for_goal(Goal::Gaming);
+        let run = |boot: &str, truth: &dyn Fn(&str, &str) -> f64| {
+            let p = latency_signature(&[("vm.page_lock_unfairness", boot), ("vm.extfrag_threshold", "500")], &facs, 60, 0.02, truth);
+            let d = decide_full(Goal::Gaming, &p, w);
+            let gain = predict(Goal::Gaming, &p, w, &d.decisions)["latency"][0].as_f64().unwrap_or(0.0);
+            let effect = |r: &str, v: &str| p.calibration.as_ref().unwrap().get("vm.page_lock_unfairness", r, v, calib::Blend { load: w.load, io: 0.0 }).and_then(|m| m.lat);
+            (get(&d.decisions, "vm.page_lock_unfairness").map(vstr), gain, effect("8", "3"), effect("8", "5"), d.notes)
+        };
+        let (value, gain, best, back, _) = run("8", &truth);
+        assert_eq!(value.as_deref(), Some("3"));
+        assert!((gain - 0.20).abs() < 0.03, "counted from the boot value, not from the calibration's: {gain}");
+        assert!((best.unwrap() - 0.20).abs() < 0.03 && (back.unwrap() - 0.08).abs() < 0.03, "{best:?} {back:?}");
+        // The calibration's own reference is a candidate too, and the best value stays when it is the boot value.
+        let (value, gain, ..) = run("8", &|k, v| if (k, v) == ("vm.page_lock_unfairness", "8") { -0.15 } else { 0.0 });
+        assert!(matches!(value.as_deref(), Some("3" | "5")), "{value:?}");
+        assert!((gain - 0.15).abs() < 0.04, "{gain}");
+        let (value, gain, ..) = run("3", &truth);
+        assert!(value.map_or(true, |v| v == "3"));
+        assert_eq!(gain, 0.0, "nothing changes: nothing is gained");
+        // Never measured: no effect is made up, the knob is left alone and the notes say so.
+        let (value, _, best, _, notes) = run("16", &truth);
+        assert!(value.map_or(true, |v| v == "16"));
+        assert!(best.is_some());
+        assert!(notes.iter().any(|n| n.contains("never measured") && n.contains("vm.page_lock_unfairness = 16")), "{notes:?}");
+    }
+
+    /// Small measured gains count; knobs without an effect stay alone.
+    #[test]
+    fn small_measured_gains_are_taken_and_null_knobs_left_alone() {
+        let facs = [factor("vm.page_lock_unfairness", "5", &["3"]), factor("vm.extfrag_threshold", "500", &["250"]),
+                    factor("sched.nr_migrate", "32", &["16"]), factor("vm.stat_interval", "1", &["2"])];
+        let boot = [("vm.page_lock_unfairness", "5"), ("vm.extfrag_threshold", "500"), ("sched.nr_migrate", "32"), ("vm.stat_interval", "1")];
+        let truth = |k: &str, _: &str| if matches!(k, "vm.page_lock_unfairness" | "vm.extfrag_threshold") { 0.04 } else { 0.0 };
+        let p = latency_signature(&boot, &facs, 160, 0.02, truth);
+        let d = decide(Goal::Gaming, &p);
+        let changed: Vec<&str> = boot.iter().filter(|(k, v)| get(&d, k).is_some_and(|x| vstr(x) != *v)).map(|(k, _)| *k).collect();
+        assert_eq!(changed, ["vm.page_lock_unfairness", "vm.extfrag_threshold"]);
     }
 
     #[test]
