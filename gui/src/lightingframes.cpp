@@ -235,12 +235,95 @@ static bool rhythmMode(LiveMode mode) {
         || mode == LiveMode::ChordGarden || mode == LiveMode::RhythmWeave;
 }
 
+// The beat length (in ticks) that the distances between the latest strikes agree on best. Kicks on every second beat fit
+// one beat as well as two: the search covers a single octave (86 .. 176 beats per minute), so neither half nor double
+// the tempo competes. Nothing while there are too few strikes, or they fit no tempo.
+static std::optional<double> beatLength(const AudioLevels &state) {
+    constexpr double shortest = 6.8, longest = 14.0, longestDistance = 90, tolerance = 0.9;
+    if (state.strikeCount < 4) return {};
+    const auto fit = [&](double period) {
+        double score = 0, pairs = 0, beats = 0, length = 0;
+        for (int a = 0; a < state.strikeCount; ++a) {
+            for (int b = a + 1; b < state.strikeCount; ++b) {
+                const double distance = state.strikes[b].at - state.strikes[a].at;
+                if (distance > longestDistance) break;
+                const double count = std::round(distance / period);
+                const double off = (distance - count * period) / tolerance;
+                const double share = state.strikes[a].weight * state.strikes[b].weight;
+                const double weight = count > 0 ? share * std::exp(-off * off) : 0;
+                score += weight;
+                pairs += share;
+                // Least squares over the pairs that fit: long distances tell the length most exactly.
+                length += weight * count * distance;
+                beats += weight * count * count;
+            }
+        }
+        return std::pair{pairs > 0 ? score / pairs : 0, beats > 0 ? length / beats : period};
+    };
+    std::pair<double, double> best{0, 0};
+    for (double period = shortest; period <= longest; period *= 1.01)
+        // Eighth notes at a slow tempo pull the length out of the octave: they are no beat.
+        if (const auto found = fit(period); found.second >= shortest && found.second <= longest) best = std::max(best, found);
+    if (best.first < 0.5) return {};
+    return fit(best.second).second;
+}
+
+// Keeps the beat grid: kicks on it confirm and correct it, a missing one is filled in where the grid expects it,
+// and after three in a row without a kick the grid is given up.
+static void updateBeat(AudioLevels &state, double power) {
+    const double now = state.clock;
+    state.beat = false;
+    const auto strike = [&](double strength) {
+        if (now - state.lastBeat > 48) {
+            state.measureSlot = 0;
+            state.measure.fill(0);
+            state.previousMeasure.fill(0);
+        } else {
+            state.measureSlot = (state.measureSlot + 1) % 4;
+        }
+        state.vinyl = std::fmod(state.vinyl + 0.25, 1.0);
+        state.beat = state.counted = true;
+        state.beatPower = strength;
+        state.lastBeat = now;
+    };
+    if (state.hit) {
+        const double since = now - state.grid;
+        const double off = since > state.period / 2 ? since - state.period : since;
+        if (state.confidence > 0 && std::abs(off) <= std::max(1.4, 0.18 * state.period)) {
+            state.confidence = std::min(1.0, state.confidence + 0.2);
+            state.missed = 0;
+            if (off < 0) {
+                state.grid += state.period;  // just before its time: this is the beat
+                strike(power);
+            } else if (!state.counted) {
+                strike(power);
+            } else {
+                state.beatPower = std::max(state.beatPower, power);  // the grid was a moment ahead of the kick
+            }
+            state.grid += 0.4 * off;
+        } else if ((state.confidence -= 0.15) < 0.5) {
+            // Not sure enough to call this kick off the beat: the grid starts from it.
+            if (now - state.lastBeat >= 4) strike(power);
+            state.confidence = 0.2;
+            state.missed = 0;
+            state.grid = now;
+        }
+    }
+    if (state.confidence > 0 && now >= state.grid + state.period) {
+        state.grid += state.period;
+        state.counted = false;
+        if (++state.missed > 3) state.confidence = 0;
+        else if (state.confidence >= 0.5) strike(0.8 * state.beatPower);
+    }
+}
+
 // `bass`: the linear amplitude below 250 Hz. A kick is a rise of it that compares with the recent strong ones, so a loud
 // steady bass line under the drum does not hide it; the other groups are compared with their own average level.
 static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels, double bass,
                          const std::array<double, 12> &pitches, double ticks) {
     const double now = state.clock;
     state.hit = false;
+    double marked = 0;  // a kick marks a beat clearly, a snare (or a loud cymbal) less so
     const double rise = std::max(0.0, bass - state.bassFloor);
     state.bassRise = std::max(rise, state.bassRise * std::pow(0.5, ticks * EffectTick / 2.0));
     state.bassFloor = std::min(bass, std::lerp(state.bassFloor, bass, approach(0.35, ticks)));
@@ -250,19 +333,9 @@ static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels
         if (levels[i] > 0.055 && struck) {
             const bool ready = now - state.lastOnset[i] >= 4 || !state.onsetSeen[i];
             if (ready) {
-                if (i == 0) {
-                    const double gap = now - state.lastOnset[i];
-                    if (state.onsetSeen[i] && gap >= 6 && gap <= 48) {
-                        state.period = std::lerp(state.period, double(gap), 0.35);
-                        state.measureSlot = (state.measureSlot + 1) % 4;
-                    } else if (gap > 48) {
-                        state.measureSlot = 0;
-                        state.measure.fill(0);
-                        state.previousMeasure.fill(0);
-                    }
-                    state.hit = true;
-                    state.vinyl = std::fmod(state.vinyl + 0.25, 1.0);
-                }
+                state.hit |= i == 0;
+                if (i == 0) marked = 1;
+                else if (i == 2) marked = std::max(marked, 0.4);
                 state.onsetSeen[i] = true;
                 state.lastOnset[i] = now;
                 state.onsets[i] = levels[i];
@@ -270,6 +343,19 @@ static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels
         }
         state.baseline[i] = std::lerp(state.baseline[i], levels[i], approach(0.18, ticks));
     }
+    // A kick and a snare together are one strike.
+    const double since = state.strikeCount ? now - state.strikes[state.strikeCount - 1].at : 1000;
+    if (marked > 0 && since > 2) {
+        if (since > 48) state.strikeCount = 0;  // a new piece
+        if (state.strikeCount == int(state.strikes.size())) {
+            std::move(state.strikes.begin() + 1, state.strikes.end(), state.strikes.begin());
+            --state.strikeCount;
+        }
+        state.strikes[state.strikeCount++] = {now, marked};
+        if (const auto length = beatLength(state)) state.period = std::abs(*length / state.period - 1) < 0.08
+            ? std::lerp(state.period, *length, 0.35) : *length;
+    }
+    updateBeat(state, levels[0]);
     for (size_t i = 0; i < pitches.size(); ++i)
         state.notes[i] = std::lerp(state.notes[i], pitches[i], approach(pitches[i] > state.notes[i] ? 0.67 : 0.18, ticks));
     // Chord garden scales the notes to the loudest recent one, so a quiet chord grows full stems.
@@ -279,7 +365,7 @@ static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels
 
 static QRgb rhythmColor(LiveMode mode, const QPointF &point, const AudioLevels &state, bool zoned) {
     const double x = point.x(), y = point.y();
-    const double beatAge = state.clock - state.lastOnset[0];
+    const double beatAge = state.clock - state.lastBeat;
     const auto beam = [](double distance, double width) { return std::exp(-std::pow(distance / width, 2)); };
     constexpr double turn = 2 * std::numbers::pi;
     switch (mode) {
@@ -421,9 +507,9 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                 state.previousMeasure = state.measure;
                 state.measure.fill(0);
             }
-            const double phase = std::min(0.99, (state.clock - state.lastOnset[0]) / state.period);
+            const double phase = std::min(0.99, (state.clock - state.lastBeat) / state.period);
             const size_t index = state.measureSlot * 4 + size_t(phase * 4);
-            if (state.hit || raw[2] > state.baseline[2] + 0.12)
+            if (state.beat || raw[2] > state.baseline[2] + 0.12)
                 state.measure[index] = std::min(1.0, 2 * std::max(raw[0], raw[2]));
         }
     } else if (mode == LiveMode::SoundLoom) {

@@ -88,7 +88,17 @@ struct AudioLevels {
     double bassFloor = 0, bassRise = 0;
     double period = 10, vinyl = 0;
     unsigned measureSlot = 0;
+    /// A kick was heard in this frame.
     bool hit = false;
+    /// The beat grid: its latest point (the next one is a period later), how sure it is (0..1), and whether a beat
+    /// falls into this frame. A beat is a kick, or where one is missing the moment it was expected.
+    double grid = 0, lastBeat = -1000, confidence = 0, beatPower = 0;
+    int missed = 0;
+    bool beat = false, counted = false;
+    /// The latest kicks and snares, oldest first: the beat length is measured from the distances between them.
+    struct Strike { double at = 0, weight = 0; };
+    std::array<Strike, 16> strikes{};
+    int strikeCount = 0;
 };
 
 /// Red, green and blue with fractions: a colour that moves a little each frame arrives instead of sticking at a rounded step.

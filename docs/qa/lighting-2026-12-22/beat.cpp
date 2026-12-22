@@ -1,4 +1,4 @@
-// Kick detector: share of kicks found, extra hits and tempo error over tempi, start phases and loudness.
+// Beat grid: share of beats found, extra hits and tempo error over tempi, start phases and loudness.
 // kind 0: steady quiet bass; kind 1: moving bass line and hats; kind 2: loud wobbling bass at 55 Hz.
 #include "common.h"
 int main(){auto l=LampLayout{};l.lamps={{0,0},{1,1},{.5,.5},{.2,.2},{.7,.7}};const double dt=.0333;
@@ -10,7 +10,7 @@ int main(){auto l=LampLayout{};l.lamps={{0,0},{1,1},{.5,.5},{.2,.2},{.7,.7}};con
     if(kind==1)v+=.12*std::sin(PI2*(int(t/T/2)%2?65.4:49)*t)+.1*std::exp(-h*60)*no(g)+.05*std::sin(PI2*262*t);   // moving bass line, hats
     if(kind==2)v+=.25*std::sin(PI2*55*t)*(.8+.2*std::sin(PI2*3*t));                                              // loud wobbling bass
     songL[i]=vol*v;}
-   songR=songL;AudioLevels s;s.seconds=dt;s.fresh=1600;std::vector<double> hits;for(int i=0;i*dt<secs;++i){audioFrame(l,pcmAt(int(i*dt*AudioRate)),nullptr,&s,LiveMode::Pendulum);if(s.hit)hits.push_back(i*dt);}
-   std::vector<bool> used(hits.size());for(double k=.2+ph;k<secs-.1;k+=T){++want;for(size_t j=0;j<hits.size();++j)if(!used[j]&&hits[j]>=k-.01&&hits[j]<k+.1){used[j]=true;++hit;break;}}
+   songR=songL;AudioLevels s;s.seconds=dt;s.fresh=1600;std::vector<double> hits;for(int i=0;i*dt<secs;++i){audioFrame(l,pcmAt(int(i*dt*AudioRate)),nullptr,&s,LiveMode::Pendulum);if(s.beat)hits.push_back(i*dt);}
+   std::vector<bool> used(hits.size());for(double k=.2+ph;k<secs-.1;k+=T){++want;for(size_t j=0;j<hits.size();++j)if(!used[j]&&hits[j]>=k-.05&&hits[j]<k+.1){used[j]=true;++hit;break;}}
    for(bool u:used)extra+=!u;perr=std::max(perr,std::abs(s.period*.05/T-1));}
   printf("kind %d bpm %3.0f: %3d/%3d (%.0f%%) extra %d, worst period error %.1f%%\n",kind,bpm,hit,want,100.*hit/want,extra,100*perr);}}

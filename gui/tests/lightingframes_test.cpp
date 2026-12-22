@@ -134,6 +134,49 @@ static void beatTests(const LampLayout &lamps) {
     }
 }
 
+// T-02: where a loud 55 Hz bass line cancels kicks, or hats play eighths, the beat goes on at the right tempo; it ends
+// three beats after the music does.
+static void beatGridTests(const LampLayout &lamps) {
+    for (const bool hats : {false, true}) {
+        for (int tempo : {90, 120, 128, 140, 160, 174}) {
+            const double beat = 60.0 * AudioRate / tempo;
+            constexpr int seconds = 12;
+            unsigned noise = 1;
+            QVector<double> hiss(seconds * AudioRate);
+            for (double &value : hiss) {
+                noise = noise * 1664525 + 1013904223;
+                value = (noise >> 16) / 32768.0 - 1;
+            }
+            AudioLevels levels;
+            levels.fresh = 1600;
+            levels.seconds = 1600.0 / AudioRate;
+            int beats = 0, late = 0;
+            double latest = -1;
+            for (int frame = 1; frame <= (seconds + 4) * 30; ++frame) {
+                audioFrame(lamps, history(frame * 1600, [&](int i) {
+                    if (i < 0 || i >= seconds * AudioRate) return 0.0;
+                    const double since = std::fmod(i, beat) / AudioRate, t = i / double(AudioRate);
+                    const double kick = 0.6 * std::exp(-since * 18) * std::sin(2 * std::numbers::pi * 50 * since);
+                    if (hats) return kick + 0.15 * std::exp(-std::fmod(i, beat / 2) / AudioRate * 60) * hiss[i] + 0.12 * sine(49, i);
+                    return kick + 0.25 * sine(55, i) * (0.8 + 0.2 * std::sin(2 * std::numbers::pi * 3 * t));
+                }), nullptr, &levels, LiveMode::Pendulum);
+                if (!levels.beat) continue;
+                const double at = frame * 1600.0;
+                if (at > (seconds + 0.2) * AudioRate) {
+                    ++late;
+                } else if (at > 3 * AudioRate) {
+                    ++beats;
+                    check(latest < 0 || std::abs((at - latest) / beat - 1) < 0.35, "the beat neither stumbles nor doubles");
+                    latest = at;
+                }
+            }
+            check(std::abs(beats - (seconds - 3) * tempo / 60.0) <= 2, "missing kicks are filled in");
+            check(std::abs(levels.period * EffectTick * tempo / 60 - 1) < 0.03, "neither half nor double the tempo is measured");
+            check(late <= 3 && levels.confidence == 0, "the beat ends soon after the music");
+        }
+    }
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -496,6 +539,7 @@ int main() {
     chordTests(lamps);
     clickTests(lamps);
     beatTests(lamps);
+    beatGridTests(lamps);
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);
