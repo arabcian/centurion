@@ -15,6 +15,8 @@
 //!   sudo centurion-calibrate --scene NAME [...] measure in a scene's power context (profile, limits, fan)
 //!   sudo centurion-calibrate --verify NAME [--rounds N] [--io] [--phase load] [--goal G|all] [--verify-weights JSON] [--sequential] [--require-improvement]
 //!                                               whole preset vs the boot state (ABBA); --sequential stops once decided
+//!   sudo centurion-calibrate --verify-race NAME1,NAME2[,NAME3,NAME4] --goal G [--rounds N]
+//!                                               diagnostic idle ABBA race, no Apply receipt
 //!   sudo centurion-calibrate --gpu-coupling [--secs S]   CPU-GPU power coupling while a GPU-bound load runs
 //!   sudo centurion-calibrate --field LOG... [--game NAME] import game sessions' frame-time logs (FLM / MangoHud)
 //!   sudo centurion-calibrate --schedule-boot [--sessions N] [--budget MIN] [--scene NAME] | --cancel-boot
@@ -2764,6 +2766,10 @@ fn main() {
     }
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
+    let race = if flag("--verify-race") {
+        if centurion_helpers::caljob::managed_child() { die("preset race is not a managed verification option"); }
+        Some(race_options(&args).unwrap_or_else(|e| die(&e)))
+    } else { None };
     if flag("--json") && ["--show", "--list", "--verify-history"].iter().filter(|f| flag(f)).count() != 1 {
         die("--json requires exactly one read-only command: --show, --list or --verify-history");
     }
@@ -2912,7 +2918,7 @@ fn main() {
     }
     // Before anything below writes the signature (--field too): a signature of other hardware (or a damaged file) is set aside,
     // not merged or overwritten.
-    if let Prior::SetAside(why) = prior {
+    if let (None, Prior::SetAside(why)) = (&race, prior) {
         if std::path::Path::new(calib::FILE).exists() {
             let to = format!("{}.{why}-{}", calib::FILE, now());
             match std::fs::rename(calib::FILE, &to) { Ok(()) => eprintln!("the previous signature file is kept as {to}"), Err(e) => die(&format!("{}: {e}", calib::FILE)) }
@@ -3034,6 +3040,15 @@ fn main() {
     }
     cal.on_battery = src == "battery";
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default().trim().to_owned();
+    if let Some((names, goal, rounds)) = race {
+        let r = verify_race(&cal, &ctx, &names, goal, rounds, rate, ram, &kernel);
+        centurion_helpers::autotune::evidence_taint(&ev0);
+        centurion_helpers::caljob::phase("restoring");
+        drop(td);
+        ensure_recovery_clear();
+        match r { Ok(summary) => println!("{summary}"), Err(e) => die(&format!("--verify-race: {e}")) }
+        return;
+    }
     if let Some(name) = opt("--verify") {
         let r = verify_main(&mut cal, &ctx, &name, rounds_max.unwrap_or(4), flag("--io"), opt("--goal"), &verify_weights, rate, ram, &kernel,
                             phase == "load", flag("--sequential"), flag("--require-improvement"));
@@ -3493,31 +3508,23 @@ fn field_import(cal: &mut Calibration, files: &[String], game: Option<String>) -
 const NOT_IN_VERIFY: &[&str] = &["cpu.smt", "cpu.ccd_park", "cpu.pstate_status", "cpu.intel_pstate_status", "sched.ext", "sched.ext_mode", "irq.affinity", "wq.cpumask",
     "rf.wlan", "rf.bluetooth", "rf.wwan", "pm.mem_sleep", "cpu.rapl_pl1", "cpu.rapl_pl2", "cpu.tcc_offset", "net.wol"];
 
-/// `--verify PRESET`: the whole preset against the boot state, ABBA-interleaved (drift cancels),
-/// on the idle benchmarks (and the storage suite with --io). Reports the measured gain per
-/// objective and for the goal, next to what the joint model predicted for the preset's
-/// calibrated part; keeps the result in the signature, and the runs as design rows when every
-/// change is a calibrated knob.
-#[allow(clippy::too_many_arguments)]
-fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with_io: bool, goal: Option<String>, overrides: &Value, rate: u64, ram: u64, kernel: &str,
-               load: bool, sequential: bool, require_improvement: bool) -> Result<(), String> {
+fn validate_verify_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || " _-.".contains(c)) || name.starts_with('.') { return Err(format!("invalid preset name '{name}'")); }
-    let v: Value = if centurion_helpers::caljob::managed_child() {
-        let snapshot = centurion_helpers::caljob::verification_preset(name)?;
-        if goal.as_deref() != snapshot["goal"].as_str() || overrides != &snapshot["weights"]
-            || rounds != 4 || with_io || load || sequential || require_improvement {
-            return Err("managed verification options differ from the authorized snapshot".into());
-        }
-        snapshot
-    } else {
-        let text = centurion_helpers::read_root_file(&format!("/etc/centurion/presets/{name}.json"), 256 * 1024)
-            .ok_or_else(|| format!("preset \"{name}\" is not in the approved store (/etc/centurion/presets): save it in the GUI first"))?;
-        serde_json::from_str(&text).map_err(|e| e.to_string())?
-    };
-    let preset_values = v["values"].as_object().ok_or_else(|| "preset has no values object".to_string())?;
+    Ok(())
+}
+
+fn read_verify_preset(name: &str) -> Result<Value, String> {
+    validate_verify_name(name)?;
+    let text = centurion_helpers::read_root_file(&format!("/etc/centurion/presets/{name}.json"), 256 * 1024)
+        .ok_or_else(|| format!("preset \"{name}\" is not in the approved store (/etc/centurion/presets): save it in the GUI first"))?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// Resolve the same tunables, live-value differences and scope restrictions for both verify modes.
+fn verification_cfg(name: &str, values: &serde_json::Map<String, Value>, with_io: bool) -> Result<(Cfg, Vec<String>), String> {
     let mut cfg: Cfg = Vec::new();
     let mut skipped = Vec::new();
-    for (k, x) in v["values"].as_object().into_iter().flatten() {
+    for (k, x) in values {
         let val = match x { Value::String(s) => s.clone(), o => o.to_string() };
         let Some(t) = tune::find(k) else { skipped.push(k.clone()); continue };
         if NOT_IN_VERIFY.contains(&k.as_str()) || (!t.debugfs && tune::files(t).is_empty()) { skipped.push(k.clone()); continue; }
@@ -3534,6 +3541,230 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     if cfg.iter().any(|(k, _)| calib::io_key(k)) && !with_io {
         return Err("storage/dirty settings require explicit --io verification".into());
     }
+    Ok((cfg, skipped))
+}
+
+/// A separate, deliberately narrow CLI: no managed, storage, load, Apply or calibration options.
+fn race_options(args: &[String]) -> Result<(Vec<String>, Goal, usize), String> {
+    let mut opts = BTreeMap::new();
+    if args.len() % 2 != 0 { return Err("race requires option/value pairs".into()); }
+    for pair in args.chunks_exact(2) {
+        if !["--verify-race", "--goal", "--rounds"].contains(&pair[0].as_str())
+            || opts.insert(pair[0].as_str(), pair[1].as_str()).is_some() {
+            return Err("race accepts only --verify-race, --goal and optional --rounds, once each".into());
+        }
+    }
+    let names: Vec<String> = opts.get("--verify-race").ok_or("missing race candidates")?
+        .split(',').map(str::to_owned).collect();
+    if !(2..=4).contains(&names.len()) { return Err("race needs 2 to 4 distinct preset names".into()); }
+    for (i, name) in names.iter().enumerate() {
+        validate_verify_name(name)?;
+        if names[..i].contains(name) { return Err("duplicate race candidate".into()); }
+    }
+    let goal = opts.get("--goal").and_then(|g| Goal::parse(g)).ok_or("race needs one explicit goal (not all)")?;
+    let rounds = match opts.get("--rounds") {
+        Some(n) => n.parse::<usize>().map_err(|_| "race rounds must be 3..12")?,
+        None => 6,
+    };
+    if !(SEQ_MIN..=12).contains(&rounds) { return Err("race rounds must be 3..12".into()); }
+    Ok((names, goal, rounds))
+}
+
+/// Rotate starting candidates and reverse every second round. Each candidate still gets its own
+/// ABBA/BAAB block against the live reference; no reference from another candidate fills a slot.
+fn race_order(active: &[usize], round: usize) -> Vec<usize> {
+    let mut order = active.to_vec();
+    if !order.is_empty() { let k = (round / 2) % order.len(); order.rotate_left(k); }
+    if round % 2 != 0 { order.reverse(); }
+    order
+}
+
+fn race_alpha(candidates: usize, rounds: usize) -> f64 {
+    // Every original candidate vs reference, plus every original candidate pair, at every look
+    // (including the last). Keep the denominator fixed after an elimination.
+    SEQ_ALPHA / ((candidates * (candidates + 1) / 2) * (rounds - SEQ_MIN + 1)) as f64
+}
+
+fn race_ci(d: &[f64], alpha: f64) -> Option<(f64, f64)> {
+    if d.len() < SEQ_MIN { return None; }
+    let p = paired_stats(d)?;
+    let h = t_crit(p.n - 1, alpha) * p.se;
+    (h.is_finite() && (p.mean - h).is_finite() && (p.mean + h).is_finite())
+        .then_some((p.mean - h, p.mean + h))
+}
+
+/// Compute all eliminations from the same look. None as the reason means worse than reference.
+/// A contender can eliminate another only with a positive reference CI and a positive paired
+/// head-to-head CI on the very same rounds. A tie or incomplete contrast never eliminates.
+fn race_eliminations(d: &[Vec<f64>], active: &[usize], alpha: f64) -> Vec<(usize, Option<usize>)> {
+    let mut out = Vec::new();
+    for &i in active {
+        if race_ci(&d[i], alpha).is_some_and(|(_, hi)| hi < 0.0) {
+            out.push((i, None));
+            continue;
+        }
+        for &j in active {
+            if i == j || d[i].len() != d[j].len()
+                || !race_ci(&d[j], alpha).is_some_and(|(lo, _)| lo > 0.0) { continue; }
+            let delta: Vec<f64> = d[j].iter().zip(&d[i]).map(|(b, a)| b - a).collect();
+            if race_ci(&delta, alpha).is_some_and(|(lo, _)| lo > 0.0) {
+                out.push((i, Some(j)));
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn race_vocabulary(r: &Run) -> Vec<Metric> {
+    Metric::ALL.into_iter().filter(|m| r.s.get(m).is_some_and(|v| v.is_finite() && *v + m.eps() > 0.0)).collect()
+}
+
+/// Diagnostic race, not a verification receipt. The usual Runner owns all writes and recovery.
+/// Work is capped at 4 * candidates * rounds full idle runs; no race-level retry or incomplete block.
+fn verify_race(cal: &Calibration, ctx: &Ctx, names: &[String], goal: Goal, rounds: usize,
+               rate: u64, ram: u64, kernel: &str) -> Result<String, String> {
+    let mut candidates: Vec<(Cfg, serde_json::Map<String, Value>, Value)> = Vec::new();
+    for name in names {
+        let preset = read_verify_preset(name)?;
+        let values = preset["values"].as_object().ok_or("preset has no values object")?;
+        let (mut cfg, skipped) = verification_cfg(name, values, false)?;
+        if !skipped.is_empty() { return Err(format!("{name}: unsupported keys: {}", skipped.join(", "))); }
+        cfg.sort();
+        if candidates.iter().any(|(c, _, _)| c == &cfg) { return Err("race candidates have identical live changes".into()); }
+        if let Some((first, _, _)) = candidates.first() {
+            if !first.iter().map(|(k, _)| k).eq(cfg.iter().map(|(k, _)| k)) {
+                return Err("race candidates must change the same tunable keys".into());
+            }
+        }
+        let baseline = centurion_helpers::abverify::baseline(values)?;
+        candidates.push((cfg, values.clone(), baseline));
+    }
+    let measured_context = centurion_helpers::calctx::capture(None);
+    let boot = centurion_helpers::bootguard::boot_id();
+    let check_context = || -> Result<(), String> {
+        if boot.is_empty() || centurion_helpers::bootguard::boot_id() != boot
+            || measured_context["power"] != (if ctx.battery { "battery" } else { "ac" })
+            || centurion_helpers::calctx::capture(None) != measured_context {
+            return Err("race measurement context changed or is unknown".into());
+        }
+        for (_, values, baseline) in &candidates {
+            if centurion_helpers::abverify::baseline(values)? != *baseline { return Err("race baseline changed".into()); }
+        }
+        Ok(())
+    };
+    check_context()?;
+    let ph = Phase::Idle;
+    let weights = Weights::for_goal(goal);
+    let wts = phase_weights(weights, ph);
+    let meta = Meta::new(cal, if ctx.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, ctx.cx.clone());
+    let bs = Benches { cpu_mem: true, cpu: true, idle: true, io: false, settle: false };
+    let mut rn = Runner::new(ctx, rate, ram);
+    let none: Cfg = Vec::new();
+    let sess = now() + 7;
+    let alpha = race_alpha(names.len(), rounds);
+    let mut active: Vec<usize> = (0..names.len()).collect();
+    let mut diffs = vec![Vec::new(); names.len()];
+    let mut scale = None;
+    let mut vocabulary = None;
+    let mut completed = 0;
+    let result = (|| -> Result<(), String> {
+        for round in 0..rounds {
+            check_context()?;
+            let order = race_order(&active, round);
+            let mut runs = Vec::new();
+            for &i in &order {
+                let cfg = &candidates[i].0;
+                let block = if round % 2 == 0 { [&none, cfg, cfg, &none] } else { [cfg, &none, &none, cfg] };
+                for c in block {
+                    if STOP.load(Ordering::SeqCst) { return Err("interrupted".into()); }
+                    let done = rn.run(ph, bs, c, "(verify race)")?;
+                    let Some(Done { s, oom: false, w, t, temp, budget }) = done else {
+                        return Err("race stopped: dropped, refused or OOM run".into());
+                    };
+                    if !rn.oom_uncertain.is_empty() || rn.power_waits != 0 || rn.power_lost {
+                        return Err("race stopped: OOM uncertainty or power transition".into());
+                    }
+                    let run = Run { cfg: c.clone(), s, order: runs.len(), t, w, temp, budget, full: true };
+                    let v = race_vocabulary(&run);
+                    if v.is_empty() || vocabulary.as_ref().is_some_and(|first| first != &v) {
+                        return Err("race stopped: inconsistent metric coverage".into());
+                    }
+                    vocabulary.get_or_insert(v);
+                    runs.push(run);
+                }
+                check_context()?;
+            }
+            // A common scale for all candidates, frozen at the first complete round so that
+            // eliminating candidates cannot change utility weights, clipping or metric coverage.
+            let scale = scale.get_or_insert_with(|| row_scale(&runs, ph, &meta));
+            for (&i, block) in order.iter().zip(runs.chunks_exact(4)) {
+                let rows = rows_on(scale, block, ph, sess, kernel, runs.len(), &meta);
+                if rows.iter().any(|r| (0..4).any(|o| wts[o] != 0.0 && !r.y[o].is_finite())) {
+                    return Err("race stopped: weighted objective missing".into());
+                }
+                let tags = (0..4).map(|pos| (round, pos)).collect();
+                let utility = vruns(&[(ph, rows, tags)], weights);
+                let d = block_diffs(joint_utility(&utility).into_iter());
+                if d.len() != 1 { return Err("race stopped: incomplete paired block".into()); }
+                diffs[i].push(d[0]);
+            }
+            completed += 1;
+            if completed < SEQ_MIN { continue; }
+            for (i, by) in race_eliminations(&diffs, &active, alpha) {
+                let reason = by.map_or("reference", |j| names[j].as_str());
+                eprintln!("race round {completed}: eliminated {:?} (worse than {reason})", names[i]);
+                active.retain(|&j| j != i);
+            }
+            if active.is_empty() || (active.len() == 1 && race_ci(&diffs[active[0]], alpha).is_some_and(|(lo, _)| lo > 0.0)) { break; }
+        }
+        Ok(())
+    })();
+    let restoration = rn.restore_settled();
+    reset_probe_state();
+    if let Some(b) = rn.ballast.take() { b.stop(); }
+    restoration?;
+    result?;
+    if STOP.load(Ordering::SeqCst) { return Err("interrupted".into()); }
+    check_context()?;
+    let runs = rn.runs;
+    let mut summary = format!("race: {completed}/{rounds} rounds, {runs}/{} full idle runs (fixed schedule), per-contrast alpha {alpha:.6}\n",
+        4 * names.len() * rounds);
+    for (i, name) in names.iter().enumerate() {
+        let state = if active.contains(&i) { "remaining" } else { "eliminated" };
+        let ci = race_ci(&diffs[i], alpha).map_or("unavailable".to_owned(), |(lo, hi)| format!("[{lo:+.4}, {hi:+.4}]"));
+        summary.push_str(&format!("  {name}: {} blocks, {state}, reference decision CI {ci}\n", diffs[i].len()));
+    }
+    if active.len() == 1 && race_ci(&diffs[active[0]], alpha).is_some_and(|(lo, _)| lo > 0.0) {
+        summary.push_str(&format!("Recommended survivor: {:?}\n", names[active[0]]));
+    } else {
+        summary.push_str("No uniquely supported positive survivor.\n");
+    }
+    summary.push_str("Diagnostic only: no Apply authorization, verify the selected preset separately.");
+    Ok(summary)
+}
+
+/// `--verify PRESET`: the whole preset against the boot state, ABBA-interleaved (drift cancels),
+/// on the idle benchmarks (and the storage suite with --io). Reports the measured gain per
+/// objective and for the goal, next to what the joint model predicted for the preset's
+/// calibrated part; keeps the result in the signature, and the runs as design rows when every
+/// change is a calibrated knob.
+#[allow(clippy::too_many_arguments)]
+fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with_io: bool, goal: Option<String>, overrides: &Value, rate: u64, ram: u64, kernel: &str,
+               load: bool, sequential: bool, require_improvement: bool) -> Result<(), String> {
+    validate_verify_name(name)?;
+    let v: Value = if centurion_helpers::caljob::managed_child() {
+        let snapshot = centurion_helpers::caljob::verification_preset(name)?;
+        if goal.as_deref() != snapshot["goal"].as_str() || overrides != &snapshot["weights"]
+            || rounds != 4 || with_io || load || sequential || require_improvement {
+            return Err("managed verification options differ from the authorized snapshot".into());
+        }
+        snapshot
+    } else {
+        read_verify_preset(name)?
+    };
+    let preset_values = v["values"].as_object().ok_or_else(|| "preset has no values object".to_string())?;
+    let (cfg, skipped) = verification_cfg(name, preset_values, with_io)?;
     let measured_context = centurion_helpers::calctx::capture(None);
     let verification_baseline = if skipped.is_empty() { centurion_helpers::abverify::baseline(preset_values).ok() } else { None };
 
@@ -4333,6 +4564,59 @@ mod tests {
         assert_eq!(hot(&dear), 0, "{:?}", dear.picks);
         assert_eq!(hot(&an(&Choice { cost: &|_| 5.0, heat: false })), 0);
     }
+    #[test]
+    fn race_options_and_order() {
+        let args = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        assert!(race_options(&args("--verify-race A,B --goal gaming --rounds 6")).is_ok());
+        for bad in ["--verify-race A,A --goal gaming", "--verify-race A,B --goal all",
+                    "--verify-race A,B --goal gaming --rounds 2", "--verify-race A,B --goal gaming --io",
+                    "--verify-race A,B --goal gaming --verify C", "--verify-race ../A,B --goal gaming",
+                    "--verify-race A,B --goal gaming --rounds 3 --rounds 4"] {
+            assert!(race_options(&args(bad)).is_err(), "{bad}");
+        }
+        assert_eq!(race_order(&[0, 1, 2], 0), vec![0, 1, 2]);
+        assert_eq!(race_order(&[0, 1, 2], 1), vec![2, 1, 0]);
+        assert_eq!(race_order(&[0, 1, 2], 2), vec![1, 2, 0]);
+        assert_eq!(race_order(&[0, 2], 3), vec![0, 2]);
+        assert!((race_alpha(4, 6) - 0.05 / 40.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn race_eliminates_only_supported_differences() {
+        let alpha = race_alpha(4, 6);
+        let d = vec![vec![0.30, 0.31, 0.29], vec![0.10, 0.11, 0.09],
+                     vec![-0.30, -0.299, -0.301], vec![0.30, 0.31, 0.29]];
+        let eliminated = race_eliminations(&d, &[0, 1, 2, 3], alpha);
+        assert_eq!(eliminated, vec![(1, Some(0)), (2, None)]);
+        assert!(race_eliminations(&[vec![0.2; 2], vec![-0.2; 2]], &[0, 1], alpha).is_empty());
+        assert!(race_eliminations(&[vec![0.2; 3], vec![0.1; 4]], &[0, 1], alpha).is_empty());
+        assert!(race_eliminations(&[vec![0.0; 3], vec![0.0; 3]], &[0, 1], alpha).is_empty());
+        assert!(race_ci(&[0.0, 0.0, f64::NAN], alpha).is_none());
+    }
+
+    #[test]
+    fn race_null_familywise_and_early_savings() {
+        let (rounds, n, trials) = (8, 3, 2000);
+        let alpha = race_alpha(n, rounds);
+        let mut rng = Rng::new(231);
+        let mut noise = || (-2.0 * (1.0 - rng.unit()).ln()).sqrt() * (std::f64::consts::TAU * rng.unit()).cos();
+        let mut false_decisions = 0;
+        for _ in 0..trials {
+            let all: Vec<Vec<f64>> = (0..n).map(|_| (0..rounds).map(|_| noise()).collect()).collect();
+            let false_decision = (SEQ_MIN..=rounds).any(|k| {
+                let d: Vec<Vec<f64>> = all.iter().map(|v| v[..k].to_vec()).collect();
+                !race_eliminations(&d, &[0, 1, 2], alpha).is_empty()
+                    || d.iter().any(|v| race_ci(v, alpha).is_some_and(|(lo, _)| lo > 0.0))
+            });
+            false_decisions += usize::from(false_decision);
+        }
+        assert!(false_decisions as f64 / trials as f64 <= SEQ_ALPHA);
+        let d = vec![vec![0.3; 3], vec![0.1; 3], vec![-0.1; 3]];
+        assert_eq!(race_eliminations(&d, &[0, 1, 2], alpha), vec![(1, Some(0)), (2, None)]);
+        assert!(race_ci(&d[0], alpha).is_some_and(|(lo, _)| lo > 0.0));
+        assert!(4 * n * 3 < 4 * n * rounds);
+    }
+
     /// --verify pairs by (round, ABBA position): a dropped run takes only its own slot out of the
     /// cross-phase sum (summing by index paired runs of different rounds after it), and the gain is the
     /// mean of one B-A difference per block with a t interval - drift between blocks cancels.

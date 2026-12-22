@@ -344,6 +344,34 @@ The result is kept in the signature (`verify`, last 20: `gain` = [mean, se] of t
 differences, `ci95`, `rounds` = complete blocks, `paired: true`); when every change is a calibrated
 knob the runs also join the design log.
 
+### Diagnostic sequential preset race (opt-in)
+
+```bash
+sudo centurion-calibrate --verify-race "Gaming A,Gaming B,Gaming C" --goal gaming --rounds 8
+```
+
+Use 2–4 distinct approved presets with the same changed tunable keys and an explicit single goal.
+The optional limit is 3–12 rounds (default 6); only the full idle suite is supported. Each active
+candidate runs its own ABBA/BAAB block against the restored live state. The candidate order rotates
+and reverses between rounds. All candidates use a common objective scale frozen on the first
+complete round. Missing measurements/objectives, refused writes, OOM indications, context or baseline
+changes, or interruptions stop the race instead of filling missing slots.
+
+From the third complete round, a candidate may be eliminated if its reference contrast is
+credibly negative or if a positive contender has a credible advantage on their matched-round
+contrasts. Student-t decision intervals use a fixed Bonferroni denominator of
+`(candidate-reference comparisons + candidate-pair comparisons) × (maximum rounds − 2)`.
+Ties remain in the race; reaching the limit without a unique positive survivor yields no
+recommendation. The maximum full-run count is `4 × candidates × rounds`; early eliminations
+can reduce this, but savings and decision quality depend on the measurements.
+
+This is diagnostic only, using the idle suite's existing measurement and restoration paths.
+The t intervals rely on sufficiently independent block differences; the empirically frozen
+first-round scale, carryover, disturbances and correlated noise can affect nominal coverage.
+The race does not write verification receipts or learning rows, does not revoke older receipts,
+does not change the default calibration or the managed GUI, and cannot authorize Apply.
+Run the ordinary `--verify` separately for the selected preset. No IO/device changes are supported.
+
 ## Field evidence: real games (A/B)
 
 Centurion records game launches in `~/.local/state/centurion/game-sessions.jsonl`. Enable

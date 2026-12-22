@@ -1,10 +1,10 @@
-# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04
+# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04, CAL-K10
 
-22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391`
+22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · önceki kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` · CAL-K10: bu belgeyi kodla birlikte değiştiren commit
 
 ## 1. Devralacak ChatGPT modeline
 
-Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. Sonraki geliştirme CAL-K10'dur.
+Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. CAL-K10 kodu eklendi; sonraki geliştirme SC-PREVIEW'dur.
 
 Kullanıcının CLAUDE.md ilkeleri: varsayımları açıkla, önce sorunu doğrula, minimum kodla çöz, yalnız ilgili çağrı zincirine dokun, başarıyı testle doğrula. İlgisiz ölü kod varsa bildir; silme. Test işini artık Claude değil ChatGPT modeli yürütür. Önceki karar dosyasındaki Claude atıfları bu tur için geçersizdir.
 
@@ -19,6 +19,7 @@ Kaynaklar:
 | CAL-K01 | P2 | 1 — yalnız FAST_SCAN bayrağı | `9195f85a98e3185b2dfe0706ce5a040e25e257f8` | Kodlandı; kabul açık |
 | CAL-K02 | P2 | 1 — yaz | `d7342111265644be27ff42095f0a5438559498fb` | Kodlandı; kabul açık |
 | CAL-K07 + CAL-S04 | P2 | Yaz; ChatGPT test devri | `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` | Kodlandı; kabul açık |
+| CAL-K10 | P2 | 1 — yaz | bu belgeyi CAL-K10 koduyla değiştiren commit | Kodlandı; kabul açık |
 
 Kodlayan modelin yaptığı doğrulamalar: uzak dosyaların blob SHA eşliği, lokal statik diff ve çağrı zinciri kontrolü, commit parent/ilerleme kontrolü. **Cargo, CTest, simülasyon veya gerçek donanım testleri çalıştırılmadı.** Önceki raporların PASS sonuçları bu SHA'ya taşınamaz. Handoff belgesi kod ucunun üzerine yalnız doküman commit'i olarak eklenecektir; test edilen gerçek HEAD'i ve kod ucunu ayrı kaydet.
 
@@ -123,4 +124,21 @@ Bu testlerin FAIL olması önceki kanıtı gizleme nedeni değildir. Holdout 71/
 
 Her madde için: test edilen tam SHA, kullanıcı kararı, komut, ortam, gerçek sonuç, ölçüm/karşılaştırma sayısı, sapma ve CI, güvenlik/rollback gözlemi, fiziksel cihaz önkoşulu, kalan risk, PASS/FAIL/NOT RUN/BLOCKED. Kod ve test kabulü ayrı durum. Hem başarılı hem başarısız sonuçlar görünür olsun. Kullanıcı onayı olmadan sonraki geliştirmeyi başlatma.
 
-Kalan ilk madde: CAL-K10 (sıralı aday yarışı); ardından SC-PREVIEW ve PERF-02 ölçümü. Bu devir yeni kod veya push izni değildir.
+## 9. CAL-K10 — aday yarışı (NOT RUN)
+
+Kod SHA'sını `git log -1 --format=%H --grep='Add opt-in sequential preset race'` ve dal uçlarıyla doğrula. Aşağıdaki testler yazıldı ancak çalıştırılmadı:
+
+```bash
+cargo test --locked -p centurion-helpers --bin centurion-calibrate race_ -- --nocapture
+cargo test --locked -p centurion-helpers --bin centurion-calibrate sequential_verify -- --nocapture
+cargo test --locked -p centurion-helpers --bin centurion-calibrate
+cargo test --locked -p centurion-helpers --lib
+```
+
+- Statik/derleme: yeni seçenekleri ve mevcut managed Verify snapshot sınırlarını doğrula; yarış CLI'sı sadece 2–4 farklı root preset, aynı değişen anahtarlar, tek hedef, 3–12 tur kabul etmeli. Belirsiz, kopya, yasak ve IO/device değerleri, bilinmeyen hedef, eşzamanlı başka mod reddedilmeli.
+- Deterministik: ABBA/BAAB eşleşmesi, dönen/ters aday sırası, 3 turdan önce karar olmaması, sabit aile alpha, eş-tur rakip farkı, eşit/yetersiz/geçersiz farklar, negatif referans, tüm adayların elenmesi, tek adayın pozitiflik şartı. Çoklu karşılaştırmanın null simülasyonunu (2000 sabit seed denemesi; aile yanlış karar ≤0,05) oynatma; bağımlı örnekler, yumuşak fark, sıra etkisi ve gürültü için ayrı simülasyon.
+- Eşit risk ve aynı presetlerle sabit tam turlar vs yarış: aynı toplam tavan, ortak gerçek hedef, yanlış eleme, regret, sonuçsuzluk oranı, seçilen aday, tam run sayısı ve süre. İlk turdan türeyen ortak ölçek ve carryover nedeniyle nominal CI'ı kanıt sayma. Tüm adayların aynı anahtarlarını ve ölçüm sözlüğünü koru. Sonuçları ham sayılarla raporla, kazanım iddiasını test olmadan yapma.
+- Önce mock/sahte sysfs: reddedilen yazım, STOP, OOM/şüpheli örnek, drop, eksik metrik/hedef, değişen AC/pil/bağlam, değişen baseline, güç geçişi, geri yükleme hatası; hiçbirinde öneri yok. Kalibrasyon hold, journal ve fan restorasyonunu, önceki Verify kayıtlarının ve öğrenme satırlarının değişmediğini ve yarıştan Apply makbuzu çıkmadığını kontrol et. Normal tam/Sequential/managed Verify regresyonları ayrı. Canlı cihazda çalıştırmadan önce açık izin ve güvenli geri dönüş sağla; eski makbuzlar yarış tarafından iptal edilmez.
+- Gerçek donanımda sadece izin verilen idle presetleri ve olağan Verify güvenlik sınırlarıyla ölç. CAL-K10 kabulü için gerçek rollback, güç/termal istikrar, süre/örnek karşılaştırması ve karar kalitesi gerekli; henüz NOT RUN.
+
+Kalan ilk madde: SC-PREVIEW; ardından PERF-02 ölçümü. Bu devir yeni kod veya push izni değildir.
