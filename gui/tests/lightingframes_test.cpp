@@ -220,6 +220,25 @@ static void pendulumTests(const LampLayout &board, const LampLayout &zones) {
     }
 }
 
+// E-07: the needle goes round once in a measure (2 s at 120 BPM), and the record shows between the beats.
+static void vinylTests(const LampLayout &board) {
+    double first = -1, last = 0, turns = 0;
+    playBeat(board, LiveMode::VinylGroove, [&](const QByteArray &frame, const AudioLevels &state, double at) {
+        const double head = state.swing / 4;
+        if (first < 0) first = at;
+        else turns += head - last - std::floor(head - last);
+        last = head;
+        int visible = 0;
+        for (int lamp = 0; lamp < 102; ++lamp) visible += lit(lampColor(frame, lamp));
+        check(visible >= 95, "the record is visible in every frame");
+        // The rim: one bright spot on the strips, wherever it is.
+        int spot = 0;
+        for (int lamp = 102; lamp < 300; ++lamp) spot = std::max(spot, QColor(lampColor(frame, lamp)).value());
+        check(spot > 150, "the needle's light travels along the strips");
+    });
+    check(std::abs(turns / (6.0 - 1.0 / 30) * 2 - 1) < 0.05, "the needle takes two seconds for a turn at 120 BPM");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -584,6 +603,7 @@ int main() {
     beatTests(lamps);
     beatGridTests(lamps);
     pendulumTests(board, lamps);
+    vinylTests(board);
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);

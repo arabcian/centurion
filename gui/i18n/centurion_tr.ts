@@ -38564,8 +38564,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Davul ve trampet dalgaları ortada buluşur.</translation>
     </message>
     <message>
-        <source>A needle circles the keyboard on each beat.</source>
-        <translation>İğne her vuruşta klavyenin çevresinde ilerler.</translation>
+        <source>A record turns with the beat; its needle circles the keyboard once a measure.</source>
+        <translation>Plak ritimle döner; iğne her ölçüde klavyenin çevresini bir kez dolaşır.</translation>
     </message>
     <message>
         <source>A pendulum of light turns on every beat.</source>

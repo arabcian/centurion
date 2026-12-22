@@ -364,7 +364,7 @@ static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels
 
 // The beat's own light: full when it falls, gone after half a second.
 static double beatPulse(const AudioLevels &state) {
-    return std::min(1.0, 1.3 * state.beatPower) * std::exp(-(state.clock - state.lastBeat) / 5);
+    return std::min(1.0, 1.3 * state.beatPower) * std::exp(-(state.clock - state.lastBeat) / 6);
 }
 
 static QRgb rhythmColor(LiveMode mode, const QPointF &point, LampRole role, const AudioLevels &state, bool zoned) {
@@ -381,12 +381,21 @@ static QRgb rhythmColor(LiveMode mode, const QPointF &point, LampRole role, cons
                    hsv(0, 0, std::min({1.0, bass, snare})));
     }
     case LiveMode::VinylGroove: {
-        const double angle = std::atan2(y - 0.5, x - 0.5) / turn;
-        const double radius = std::max(std::abs(2 * x - 1), std::abs(2 * y - 1));
-        const double head = state.swing / 4;
-        const double trail = head - angle - std::floor(head - angle);
-        const double value = std::min(1.0, 3 * state.onsets[0]) * beam(1 - radius, 0.36) * std::exp(-4 * trail);
-        return hsv(0.085 - 0.35 * trail + state.onsets[2] * 0.13, 0.95 - 0.45 * std::min(1.0, state.onsets[3] * 3), value);
+        // A dark record with three grooves and a sheen that turns with it; the needle's light goes round once a
+        // measure, leaping ahead on the beat. The strips are the record's rim, four zones a row of it.
+        const double angle = zoned ? 0.75 * x : role == LampRole::Rear ? 0.5 + 0.5 * x : role == LampRole::Front ? 0.5 - 0.5 * x
+            : std::atan2(y - 0.5, x - 0.5) / turn;
+        const double radius = std::hypot(2 * x - 1, 2 * y - 1) / std::numbers::sqrt2;
+        const double beat = std::floor(state.swing), part = state.swing - beat;
+        const double head = (beat + 1 - std::pow(1 - part, 1.8)) / 4;
+        const double behind = head - angle - std::floor(head - angle);
+        const double pulse = beatPulse(state);
+        const double needle = std::max(0.6 * state.presence, pulse) * std::exp(-behind / 0.16) * std::clamp((0.35 - behind) / 0.05, 0.0, 1.0)
+            * (role == LampRole::Key && !zoned ? std::min(1.0, 0.5 + radius) : 1.0);
+        const double sheen = std::pow(std::abs(std::cos(turn * (angle - state.swing / 4) / 2)), 12);
+        const double groove = 0.09 + 0.09 * (0.5 + 0.5 * std::cos(turn * 3 * radius)) + 0.16 * sheen;
+        return over(hsv(0.10 - 0.25 * behind + 0.1 * state.onsets[2], 0.95 - 0.5 * pulse * std::exp(-behind / 0.04), needle),
+                    hsv(0.64 + 0.12 * radius, 0.75, state.presence * groove), 0.6);
     }
     case LiveMode::Pendulum: {
         // A rod swings from above the keys; its end is at the turning points on the beat. It stays visible between
@@ -399,7 +408,7 @@ static QRgb rhythmColor(LiveMode mode, const QPointF &point, LampRole role, cons
         }
         const double pulse = beatPulse(state);
         if (role == LampRole::Front) light = std::max(light, pulse * beam(x - 0.5 - 0.44 * std::cos(std::numbers::pi * std::round(state.swing)), 0.16));
-        const double level = std::max(0.35 * state.presence, pulse) * (0.55 + 0.45 * reach);
+        const double level = std::max(0.45 * state.presence, pulse) * (0.6 + 0.4 * reach);
         return hsv(0.48 + 0.25 * x, 0.9 - 0.3 * pulse * light, level * light);
     }
     case LiveMode::ChordGarden: {
@@ -565,7 +574,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             color = rhythmColor(mode, point, layout.role(lamp), state, zoned);
             // The sustained harmonic layer stays visible between percussion hits, under the
             // accents. Pitch distribution sets the ribbon height; treble bends its complementary rim.
-            if (mode == LiveMode::VinylGroove || mode == LiveMode::CrossEcho) {
+            if (mode == LiveMode::CrossEcho) {
                 const double mids = brightness[1], air = brightness[3];
                 const double wave = 0.5 + 0.38 * std::sin(6.28 * (point.x() + state.hue) + 2 * air);
                 const double distance = zoned ? point.x() - mids : point.y() - wave;
@@ -578,11 +587,14 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             const int band = int(bandPosition);
             const double local = std::lerp(brightness[band], brightness[std::min(3, band + 1)], bandPosition - band);
             // Effects with a figure of their own keep it low, and lower still right after a beat.
-            const bool figure = mode == LiveMode::Pendulum;
+            const bool figure = mode == LiveMode::Pendulum || mode == LiveMode::VinylGroove;
             const double share = figure ? 0.25 * (1 - 0.8 * std::exp(-(state.clock - state.lastBeat) / 8)) : 0.6;
             const double bed = share * local * std::exp(-1.5 * local);
             hue = state.hue + 0.65 * point.x();
             color = over(color, hsv(hue, 0.86, bed));
+            // Treble is the dust on the record.
+            if (mode == LiveMode::VinylGroove && layout.role(lamp) == LampRole::Key && sparkle(lamp, unsigned(state.clock)) < 0.08 * brightness[3])
+                color = add(color, hsv(0.12, 0.3, 0.8 * brightness[3]));
         } else if (mode == LiveMode::SpiralRainbow) {
             const double x = point.x() - 0.5, y = (point.y() - 0.5) / layout.placeAspect();
             const double phase = std::atan2(y, x) / (2 * std::numbers::pi)
