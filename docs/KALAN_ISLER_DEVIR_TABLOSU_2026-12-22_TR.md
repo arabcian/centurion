@@ -1,6 +1,6 @@
 # Centurion: kalan işler, toplu devir tablosu
 
-22 Aralık 2026 · arabcian/centurion · kod: `da5af3a` (bütün dallar birleşik)
+22 Aralık 2026 · arabcian/centurion · bütün dallar birleşik; kod denetimi `da5af3a` üzerinde, sonradan Testing T01–T05 (`317fcba`) ve ilgili düzeltmeler eklendi
 
 Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde toplar. Ayrıntı, "Kaynak" sütunundaki belgededir;
 çelişki olursa bu tablo daha yenidir.
@@ -11,24 +11,24 @@ Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde top
 ## 1. Durum
 
 - `claude/sweet-fermi-div3tf` ve `claude/zen-goldberg-we54dj` (bu oturum) birleştirildi. Diğer bütün `claude/*` dallarının
-  commit'leri bu kodun içinde; birleştirilmemiş dal ve açık PR yok.
+  commit'leri bu kodun içinde; bu iki dalın son değişiklikleri de 22 Aralık'taki senkronizasyon birleştirmesinde korundu.
 - Bu oturumun kodu (`ced61b7`): açılış değeri kalibrasyon referansından farklı olan ayarlar artık ortak modele giriyor;
   karar marjı 0,03 → 0,02, küçük etki cezası 0,10 → 0,05.
 - Hiçbir yeni iş gerçek Legion üzerinde denenmedi. Aşağıdaki en büyük borç budur.
 
-| Kontrol (birleşik kod, bulut) | Sonuç |
+| Kontrol (`da5af3a`, bulut) | Sonuç |
 |---|---|
 | `cargo test --release --workspace --locked` | 1203 geçti, 0 kaldı |
 | `cargo clippy … -D warnings` | Temiz |
 | Python testleri (`gui/tests/*_test.py`, `tests/test_*.py`) | 81 geçti, 0 kaldı |
 | Uzun simülasyonlar | `loso_against_loo` geçti; üç test **kaldı**, sayılar bu oturumdan önceki kodla aynı (bölüm 3, A-1) |
-| GUI derlemesi ve CTest | Yerelde koşulmadı (Qt 6 yok); CI `gui` işine bakın |
+| GUI derlemesi ve CTest | CI `gui` işi geçti; yerelde koşulmadı (Qt 6 yok). `317fcba` için o commit'in ve birleştirmenin CI sonucuna bakın |
 
 ## 2. Önce kullanıcı kararı isteyenler
 
 | No | Karar | Neden önemli | Öneri |
 |---|---|---|---|
-| Q-1 | Çekirdek 7.4 üzerinde yeni kalibrasyon (sıcak Load dahil) | Eski satırlar 7.2/7.3'ten; çekirdek, yaş ve protokol indirimiyle çok az ağırlık taşıyor | **Yap.** Autotune'un aynı presetleri üretmesine karşı en etkili adım |
+| Q-1 | Çekirdek 7.4 üzerinde yeni kalibrasyon (sıcak Load dahil) | Eski satırlar 7.2/7.3'ten; çekirdek, yaş ve protokol indirimiyle çok az ağırlık taşıyor | Önce yeni preseti `--verify` ile ölç. Beklenen yarar yaş değil ölçüm kalitesi ve sıcak Load kapsamı; aynı presetlerin tek çözümü değil |
 | Q-2 | Sabit kuralların ölçüme açılması | Gaming'de 60 satırın 43'ü ağırlıklarla hiç değişmiyor | Q-1'in sonucunu gördükten sonra karar ver |
 | Q-3 | `sim-baseline.json` yenilensin mi | A-1'deki `false_seen` artışı AT-A3 değişikliğiyle (`2c5e0e7`) geldi; yenilemek açık hatayı gizler | Önce A-1 |
 | Q-4 | `HealthTab` sayfalarının ilk açılışta kurulması | Büyük refactor; kazancı ölçülmedi | Önce `CENTURION_PERF_HEALTH=1` ile ölç |
@@ -39,6 +39,7 @@ Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde top
 
 ### Autotune ve kalibrasyon
 
+**Ayrıntılı ve daha güncel rapor: `AUTOTUNE_KALAN_ISLER_DEVIR_2026-12-22_TR.md`.** Çelişkide o geçerlidir.
 AT numaraları kullanıcının "Deep Autotune incelemesi" raporundandır (depoda yok).
 
 | No | Öncelik | Eksik | Nereden başlanır | Kanıt |
@@ -71,7 +72,7 @@ AT numaraları kullanıcının "Deep Autotune incelemesi" raporundandır (depoda
 | L-2 | P2 | K-3: ekran yakalama 1080p'de 20 ms, 1600p'de 32 ms (sanal ekran). Gerçek X11'de ölç, gerekirse ayrı iş parçacığı | aynı | belge |
 | L-3 | P2 | `CENTURION_SCREEN_CAPTURE` yolu Qt 6.8 ister; bulutta (6.4) hiç derlenmedi | aynı | belge |
 | Z-1 | P2 | ZenSMU: tPHYWRD, tSTAG genişliği, tRFC1/2 yalnız CS0, power-down etiketi, yenileme modu | `ZENSMU_KALAN_ISLER…` bölüm 3 | belge |
-| T-1 | P3 | Testing: tutarsızlık eşiği, SMART okumasının uykuyu engellemesi, koşuların saklanmaması | `TESTING_KALAN…` bölüm 4 | belge |
+| T-1 | P3 | Testing: tutarsızlık eşiği, SMART okumasının uykuyu engellemesi, koşuların saklanmaması, cTGP ve sürücü limitinin ayrı çizgi olmaması | `TESTING_KALAN…` bölüm 4 | belge |
 | P-1 | P2 | Kararlı Arch paketi eski `2.0.0` sürümüne ve commit'ine bağlı, `epoch` yok. Yenilenirken `epoch=1` gerekir | `packaging/arch/centurion/PKGBUILD` | kod |
 | G-1 | P2 | GUI-ARCH: arşivdeki eski GUI maddelerini kodla eşleştir. FIX-01–21'in özgün metni yok, kullanıcıdan iste | `KALAN_ISLER_DEVIR_RAPORU…` bölüm 6 | belge |
 
@@ -104,7 +105,7 @@ CPU yükü, güç sınırı ve `cpu_uncap` denemeleri kullanıcının açık izn
 | 4 | Sahneler K-06, 10 adım; 5 ve 6 WMI ile limit yazan Legion ister | `SCENES_KALAN…` bölüm 2 |
 | 5 | Ryzen Curve kabulü: canlı −5 iken all-core −3 kaydet, uygula, −3 oku; ayrıca RC-16 … RC-24 | `RYZEN_CURVE…` bölüm 6 ve ek |
 | 6 | ZenSMU, 12 adım | `ZENSMU_KALAN…` bölüm 2 |
-| 7 | Testing, T06 … T20 | `TESTING_KALAN…` bölüm 7 |
+| 7 | Testing, T04 ve T06 … T20 | `TESTING_KALAN…` bölüm 7 |
 | 8 | Aydınlatma D-1 … D-6 | `LIGHTING_KALAN…` bölüm 2 |
 | 9 | Kalibrasyon güvenliği: CAL-S01 (panikte fan kilidi), CAL-A06 (geri alma), sched_ext (E1), telemetri (A1, A2), Calibration sekmesi (C2–C4, C6) | `KALAN_ISLER_DEVIR_RAPORU…` bölüm 2, 7 |
 | 10 | Performans: `tools/perf-measure.sh`, ekran efektleri; Gentoo'da `emerge` | `PERF_REFACTOR…` |
@@ -114,7 +115,7 @@ CPU yükü, güç sınırı ve `cpu_uncap` denemeleri kullanıcının açık izn
 - PERF'te kalan 6 eski Python testi PERF-03 ile düzeltildi ve CI'da.
 - `--verify` hata verince biten blokların kaybolması: kodda düzeltilmiş (`verify_main`, `ended`).
 - SC-PREVIEW ve CAL-K01, K02, K07, K09, K10, S04, S05, A03: genel rapor "kodlanmadı" diyor, sonradan kodlandı (bölüm 4).
-- RC-01 … RC-24, K-01 … K-05, K-07, K-08, E-01 … E-19 kodlandı. NEW-02, AT-C5 ve CAL-A07 kullanıcı kararıyla atlandı.
+- RC-01 … RC-24, K-01 … K-05, K-07, K-08, E-01 … E-19 ve Testing T01 … T20 kodlandı. NEW-02, AT-C5 ve CAL-A07 kullanıcı kararıyla atlandı.
 
 ## 7. Devralan modele kurallar
 
