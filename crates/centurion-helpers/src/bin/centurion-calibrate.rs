@@ -2348,7 +2348,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                     if !between.is_empty() {
                         d.dependency.stale = true;
                         d.dependency.records.push(json!({"cfg": c.cfg, "state": "reference_shift", "prior": [c.before,c.probe,c.after],
-                            "current": [Some(before), None::<usize>, None], "between_drift_log": between}));
+                            "current": [Some(before), None::<usize>, None::<usize>], "between_drift_log": between}));
                     } else {
                         *picks.last_mut().expect("nonempty coverage batch") = c.cfg.clone();
                         // An interrupted attempt must not look like a completed comparison.
