@@ -28,6 +28,96 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - CPU test: *FFT in RAM*, larger than the L3 cache (`centurion-cpustress --load fftram`).
 - Optimizations → Devices: NPU power mode, with firmware, clocks, power and load on hover. Only where `amdxdna` runs.
 
+### Intel Undervolt
+- A trial revert that fails (cancelled password prompt, failed reset) counts down and tries again until the offsets are
+  reset or kept, as in the NVIDIA tab.
+
+### NVIDIA Curve Optimizer
+- A trial revert that fails (cancelled password prompt, failed reset) counts down and tries again until the curve is reset
+  or kept. Before, the tested curve stayed active without protection.
+- Compensation without a core cap is no longer sent or saved: Apply always failed with it, and saved profiles were refused
+  by Apply, scenes and the boot autoload. Loading a profile without a cap keeps the compensation you measured.
+- Read Curve shows the core cap last set by a scene, the boot autoload or the CLI, and Apply / Save As show such a cap
+  first instead of silently releasing or omitting it. Caps set by other tools remain unknown: NVML can't report them.
+- A failed or cancelled Apply, Read or Reset keeps the edited curve, so it can be sent again.
+- An apply that ends after the time-out still starts its trial; the tab waits until the helper has exited.
+- Clicking a selected curve point without dragging it no longer counts as an edit (it dropped a pending flatten).
+- `nvcurve profile save` stores the core cap and VRAM lock last set through nvcurve and prints them; it used to leave them
+  out of a new profile without a word.
+- Health → Curve stability follows a rollback to stock, a reset whose later steps fail, and curves written with the
+  `nvcurve` command, instead of blaming the previous curve.
+- A refused or rolled back Apply no longer replaces the stored copy of the last applied curve (`_live`).
+- A memory P-state the driver reports as "Not Supported" no longer blocks every profile; other read errors still do.
+- The driver's base clocks are also used when every point carries an offset. Without them, a flatten over points held at
+  the active core cap is refused: its offsets came out too high.
+- Save As stores the GPU's name, so a profile of another card is refused; it asks before replacing a profile and keeps
+  that profile's power limit.
+- The editor stops at the helper's own offset limit (`max_delta_khz`, +500 MHz by default) instead of failing at Apply.
+- Loading a profile without a VRAM lock says that the active lock stays. Its compensation no longer replaces the stored
+  measured value, and the ★ marks the default of the GPU in use.
+- A damaged `/etc/nvcurve/config.json` is reported instead of overwritten when the default profile changes. Deleting a
+  profile says when its default entry could not be cleared.
+- Snapshots taken with `nvcurve snapshot save` are no longer removed by the automatic ones, and two in one second no
+  longer overwrite each other. Snapshots of earlier versions are kept as well.
+- A profile's VRAM lock is set before its memory offset.
+- The `nvcurve` command and the boot autoload follow the helper's rules: no new GPU state on an unrecognised machine,
+  during a calibration or an active Ryzen CO trial. Resets need only that no calibration runs.
+- When the driver refuses a profile's core cap, the running curve is kept if its own cap is known to hold; it used to go
+  to stock every time.
+- `nvcurve write` puts the previous offsets back after a driver error too (Linux NvAPI errors are negative codes).
+
+### Testing: way back and trials
+- **Restore original value** returns to the value before the first change, not only one step back, and still works after
+  the window or the app was closed. **Restore all original values** does it for every setting changed in Testing.
+- A live PCIe or NVMe change is a trial: it returns to the previous value after 15 seconds unless it is kept. The timer
+  runs as root on its own, so it also works when the display or the app is gone.
+- Each change is on disk before the hardware is written. After an unexpected end of the session, Testing names the changes
+  that were in effect, the last one first. The stability history no longer charges such a crash to tuning settings.
+
+### Testing: automatic A/B experiment
+- **Run A/B…** in the PCIe settings editor measures battery draw with the running value (A) and a chosen value (B) in
+  A-B-B-A order, three to four minutes, and returns to A. It needs one password prompt. B is a trial of at most three
+  minutes, so A also comes back after a hang of the app.
+- The result compares the difference with how far repeats of the same value varied, and counts only new battery readings.
+  A changed profile or power source ends the experiment.
+- It also shows what the saving costs: the time of single 4 KiB reads after 0.1 s and 3 s pauses on the NVMe drives behind
+  the setting. **Measure drive latency** does the same for every NVMe drive. The test only reads.
+- **Experiment journal** keeps every finished run with its profile, kernel, BIOS and NVIDIA driver, and says in how many
+  runs of the same comparison the result agreed. The report after a run says the same.
+
+### Testing: NVMe load test
+- **Start load test** on the NVMe Thermal tab reads from one drive for up to three minutes and draws its temperature and speed
+  live. The report says for how long the drive throttled, not only how often, and for how long it was slower than at the start.
+- It writes nothing. It stops at the warning temperature the drive reports, when the temperature cannot be read, on **Stop**, and
+  when the tab, the page or the app closes. Earlier tests of the visit stay in the table, to compare HCTM thresholds.
+
+### Testing: power limits for up to an hour
+- **Start observation** on the Limits tab watches for 1, 30 or 60 minutes. It goes on while other pages are open and after the
+  PIN lock closes; it ends on **Stop** or when the app closes.
+- Every lasting change is listed with its time, profile and power source, and with what else happened then: a profile or adapter
+  change, an ACPI event, a suspend or a run of one of Centurion's own helpers.
+- With `ryzen_smu` loaded, it also reads the limits the CPU applies (PPT, TDC, EDC, temperature), not only the firmware's settings.
+
+### Testing: sleep and wake cycles
+- The new Sleep tab puts the machine to sleep and wakes it with the clock's alarm, 1 to 20 times. After every wake it lists missing
+  devices, settings with another value, new hardware errors, how long the devices took, the share of deep sleep and what woke the
+  machine. The test ends at the first missing device or after two failed sleeps in a row.
+- It asks first, because a machine that does not wake has to be switched off. It does not start under 20% battery without the
+  charger, while a program blocks sleep, or when another program has set the wake-up alarm.
+
+### Testing: captures wait for new battery readings
+- **Capture A** and **Capture B** on the PCIe tab last until the battery has reported enough new values, 12 to 45 seconds, instead
+  of taking six readings two seconds apart. A battery that updates slowly repeated the same value, and the comparison counted every
+  repeat; the first readings could still be from before the capture. With too few new values, the report says so and gives no
+  difference.
+
+### Testing: what a WMI code means
+- The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo
+  hotkey and more. On the Legion Pro 7 16AFR10H it also says which action was seen to send a code (Fn+Q, Fn+Space, charger). The
+  power limit observation uses the same names.
+- Each capture window also lists the keys and switches that hotkey devices report, with their scan codes, and says when an action
+  reaches the desktop as a key that a shortcut can use. Keyboards that can type are never read.
+
 ### Calibration
 - Sequential calibration batches keep two fifths of their runs for the knobs and values measured least, at the same total
   number of runs. Strong effects are missed less often (AT-A3); the independent acceptance simulation still fails on one
@@ -48,6 +138,9 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 ### GUI
 - Health → This boot saves the report filter once typing pauses instead of on every key, and says when it cannot be saved.
 - The Autotune report's source, objective, table and score labels follow the interface language (Turkish added).
+- The Autotune report marks risky recommendations with ⚠ and says when a live value is stale, cached, unreadable or the
+  setting is unavailable. Selecting a row also shows its risk, support, live value and what undo returns; settings left out
+  show the reason (CAL-A08).
 - The Scenes tab opens faster the first time (PERF-01): its page is built in place, so each part is styled once.
 
 ### Recommended sysctl settings

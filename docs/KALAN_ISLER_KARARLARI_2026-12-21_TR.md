@@ -157,3 +157,24 @@ Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60,
 - Kalan: gerçek Gentoo'da `emerge` denenmedi.
 - Ek (kullanıcı onayıyla): `doc_consistency::constants_match_doc` de eskimiş testti; aradığı cümle `AUTOTUNE.md`'deki
   "up to 0.3 below the entry threshold" ile eşitlendi. Değer ve belge değişmedi. CI'daki `rust` işini durduran test buydu.
+
+## CAL-A08 — Eylem başına risk, destek, geri okuma ve geri dönüş
+
+- Karar: **Yaz**.
+- Durum: **yazılım PASS**.
+- Önceden kapalı olan: desteklenmeyen ayar uygulanamıyordu (`collectValues`, yardımcı program `not available`), uygulama
+  onayı riskli ayarları sayıyordu, İşlem Günlüğü geri okuma sonucunu ayar başına ayırıyordu.
+- Değişiklik (`showAutotuneReport`, yardımcı program değişmedi):
+  - `caution`, çakışma veya kararlılık cezası (< -0,05; `application_advice` ile aynı eşik) olan satırda ⚠.
+  - "live unverified" yerine ayrı durum: kullanılamıyor, eski, önbellekten, okunamıyor.
+  - Seçilen satırın ayrıntısında Risk, Destek, Canlı değer, Geri dönüş.
+  - Önerilmeyen ayarın nedeni, ör. `safety audit: …`.
+- Doğrulama: gerçek rapor penceresi ekransız açıldı; sekiz satırda riskli, cezalı, kullanılamayan, okunamayan, önbellekli, zaten
+  etkin, sahipli ve normal ayar denendi; eski geri okuma ayrıca, İngilizce ve Türkçe. Kalıcı test eklenmedi.
+- Kalan: gerçek kalibrasyon verisi olan makinede raporun gözle kontrolü.
+
+## CAL-K01 — Hızlı eleme, belirsizde tam ölçüm
+
+- Karar: **yazma onayı verilmedi**; kullanıcı kalan bütün maddeleri başka modele devretti.
+- Durum: **incelendi, kodlanmadı**. Simülasyonda iki aşamalı akış bugünkü bayraktan iyi, varsayılan tam ölçümden iyi değil.
+- Ölçüm tablosu, seçenekler ve kalan maddelerin tümü: `KALAN_ISLER_DEVIR_RAPORU_2026-12-22_TR.md`.

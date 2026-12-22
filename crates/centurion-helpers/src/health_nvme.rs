@@ -69,6 +69,8 @@ fn smart_public(v: &Value) -> Value {
     put("critical_temp_minutes", pick(&["critical_comp_time"]));
     put("throttle_light", pick(&["thm_temp1_trans_count", "thermal_mgmt_temp1_transition_count"]));
     put("throttle_heavy", pick(&["thm_temp2_trans_count", "thermal_mgmt_temp2_transition_count"]));
+    put("throttle_light_s", pick(&["thm_temp1_total_time", "thermal_mgmt_temp1_total_time"]));
+    put("throttle_heavy_s", pick(&["thm_temp2_total_time", "thermal_mgmt_temp2_total_time"]));
     // Data units are 1000 x 512 bytes.
     put("written_tb", pick(&["data_units_written"]).map(|u| (u * 512_000.0 / 1e10).round() / 100.0));
     Value::Object(out)
@@ -119,6 +121,26 @@ fn hctm_json(raw: &[u8]) -> Result<Value, &'static str> {
     current.ok_or("Current HCTM thresholds not present in feature JSON")
 }
 
+/// Thresholds of a controller: what it identifies as, and the running HCTM temperatures.
+fn settings(bin: &str, dev: &str) -> Result<Value, &'static str> {
+    let mut t = thermal_identify(&query(bin, "id-ctrl", dev)?);
+    if t["supported"].as_bool() == Some(true) {
+        match query(bin, "hctm", dev).ok().as_ref().and_then(hctm_current) {
+            Some((first, second)) => { t["tmt1_k"] = json!(first); t["tmt2_k"] = json!(second); }
+            None => t["status"] = json!("Current HCTM thresholds unavailable"),
+        }
+    }
+    Ok(t)
+}
+
+/// `name` has passed `controller()`.
+pub(crate) fn thermal_settings(name: &str) -> Result<Value, &'static str> {
+    settings(nvme_binary().ok_or("nvme-cli not installed")?, &format!("/dev/{name}"))
+}
+pub(crate) fn smart(name: &str) -> Result<Value, &'static str> {
+    query(nvme_binary().ok_or("nvme-cli not installed")?, "smart-log", &format!("/dev/{name}")).map(|v| smart_public(&v))
+}
+
 fn collect(root: &Path, exe: Option<&str>, thermal: bool) -> Value {
     let sys=root.join("sys/class/nvme");
     let mut found=Vec::new();
@@ -149,16 +171,7 @@ fn collect(root: &Path, exe: Option<&str>, thermal: bool) -> Value {
                 Err(e) => c["smart_status"]=json!(e),
             }
             if thermal {
-                let mut t = match query(bin, "id-ctrl", &dev) {
-                    Ok(v) => thermal_identify(&v),
-                    Err(e) => json!({"status": e}),
-                };
-                if t["supported"].as_bool() == Some(true) {
-                    match query(bin, "hctm", &dev).ok().as_ref().and_then(hctm_current) {
-                        Some((first, second)) => { t["tmt1_k"] = json!(first); t["tmt2_k"] = json!(second); }
-                        None => t["status"] = json!("Current HCTM thresholds unavailable"),
-                    }
-                }
+                let t = settings(bin, &dev).unwrap_or_else(|e| json!({"status": e}));
                 let stable = match (sysfs, base.metadata().ok(), node.as_ref(), path.symlink_metadata().ok()) {
                     (Some(first), Some(last), Some(initial), Some(now))
                         if (first.dev(), first.ino()) == (last.dev(), last.ino()) && now.file_type().is_char_device()

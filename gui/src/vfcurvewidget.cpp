@@ -524,7 +524,7 @@ void VfCurveWidget::mousePressEvent(QMouseEvent *e) {
     } else if (hit >= 0) {
         if (sel_.contains(hit)) {
             dragIndex_ = hit;
-            dragFreq_ = pts_[hit].y();
+            dragFreq_ = dragStart_ = pts_[hit].y();
         } else {
             sel_.clear();
             sel_.insert(hit);
@@ -587,7 +587,8 @@ void VfCurveWidget::leaveEvent(QEvent *e) {
 
 void VfCurveWidget::mouseReleaseEvent(QMouseEvent *e) {
     if(e->button()!=Qt::LeftButton){e->ignore();return;}
-    if (dragIndex_ >= 0) Q_EMIT pointEdited(dragIndex_, int(std::lround(dragFreq_)));
+    // A click on a selected point, or a drag that ends where it began, is not an edit.
+    if (dragIndex_ >= 0 && std::lround(dragFreq_) != std::lround(dragStart_)) Q_EMIT pointEdited(dragIndex_, int(std::lround(dragFreq_)));
     dragIndex_ = -1;
     groupDrag_ = false;
     if (band_) {

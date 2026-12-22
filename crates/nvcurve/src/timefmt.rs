@@ -8,10 +8,10 @@ fn local_tm() -> (libc::tm, u32) {
     (tm, (ts.tv_nsec / 1000) as u32)
 }
 
-/// `%Y%m%d_%H%M%S` — snapshot file stem (lexicographic == chronological).
+/// `%Y%m%d_%H%M%S_%f` — snapshot file stem (lexicographic == chronological).
 pub fn stamp() -> String {
-    let (t, _) = local_tm();
-    format!("{:04}{:02}{:02}_{:02}{:02}{:02}",
+    let (t, us) = local_tm();
+    format!("{:04}{:02}{:02}_{:02}{:02}{:02}_{us:06}",
         t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec)
 }
 

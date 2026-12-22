@@ -47,6 +47,9 @@
 //!       never from the request ("preset":null with replace:true = no preset: restore what the previous one set)
 //!   {"op":"preset_save","name":"..","values":{..}} | {"op":"preset_save","presets":{name:{..}}}   tune-helper only:
 //!       validate and store presets (root-owned); {"op":"preset_delete","name":".."} removes one
+//!   {"op":"testing_keep"|"testing_revert","trial":ID}  tune-helper only: end the trial of a Health → Testing change
+//!   {"op":"testing_restore","kind":..,"id":..,"identity":..} | {"op":"testing_restore","all":true}   tune-helper only:
+//!       back to the value(s) before Testing, from the root-owned journal (centurion_helpers::testing_journal)
 //!   {"op":"guard_reset"}                               resume boot presets paused by centurion-boot-guard
 //!   {"op":"calibrate_on_boot","sessions":N,"budget":MIN,"scene":"..","cancel":bool}   tune-helper only:
 //!       schedule (or cancel) centurion-calibrate sessions at the next boot (centurion-calibrate-boot service)
@@ -2353,9 +2356,9 @@ fn run() -> Value {
         "pin_set" => return centurion_helpers::unlock::set_pin(req["pin"].as_str().unwrap_or("")),
         _ => {}
     }
-    // Preset deletion always needs the live window grant; it is not a replayable scene step.
+    // Preset deletion and the Testing controls always need the live window grant; they are not replayable scene steps.
     if !profile_role() && !admin_role() && !PROFILE_OPS.contains(&op) {
-        let authorization = if op == "preset_delete" { &Value::Null } else { &req };
+        let authorization = if op == "preset_delete" || op.starts_with("testing_") { &Value::Null } else { &req };
         if let Some(r) = centurion_helpers::unlock::refuse(authorization) { return r; }
     }
     let boot_receipt = if op == "boot" {
@@ -2406,6 +2409,7 @@ fn run() -> Value {
             Err(e) => json!({"ok": false, "error": e}),
         },
         "preset_delete" => op_preset_delete(&req),
+        "testing_keep" | "testing_revert" | "testing_restore" => centurion_helpers::testing_knobs::control(&req),
         "calibrate_now" | "verify_now" | "calibrate_stop" => {
             let result = match op {
                 "calibrate_now" => centurion_helpers::caljob::start(&req),
@@ -2676,7 +2680,7 @@ mod tests {
         for op in ["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"] {
             assert!(ADMIN_OPS.contains(&op), "{op} must need the administrator password (tune-admin-helper)");
         }
-        for op in ["preset_save", "preset_delete"] {
+        for op in ["preset_save", "preset_delete", "testing_keep", "testing_revert", "testing_restore"] {
             assert!(!ADMIN_OPS.contains(&op) && !PROFILE_OPS.contains(&op), "{op} must stay in tune-helper, behind the PIN");
         }
     }

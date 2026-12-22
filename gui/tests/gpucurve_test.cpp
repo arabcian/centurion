@@ -6,6 +6,7 @@
 // Arguments: none (full run), "--minimal" (NVML without utilisation/P-state symbols).
 #include "../src/nvidiatab.h"
 #include "../src/theme.h"
+#include "../src/trialbar.h"
 #include "../src/privileged.h"
 #include "../src/unlock.h"
 #include "../src/vfclockprobe.h"
@@ -27,6 +28,7 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -34,6 +36,9 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QMessageBox>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QToolTip>
 #include <algorithm>
@@ -50,6 +55,7 @@ namespace {
 QList<QJsonObject> helperCalls;
 QString pendingOp;
 privileged::Callback pendingReply;
+std::function<void()> pendingTimeout;
 void reply(QJsonObject json) { std::exchange(pendingReply, {})({true, std::move(json), {}}); }
 }
 namespace privileged {
@@ -69,7 +75,10 @@ void run(const QString &, const QByteArray &payload, QObject *context, Callback 
     run(QString(), QJsonDocument::fromJson(payload).object(), context, std::move(cb), timeout);
 }
 void runUntilExit(const QString &h, const QJsonObject &payload, QObject *ctx, Callback cb, int timeout,
-                  std::function<void()>, std::uint64_t) { run(h, payload, ctx, std::move(cb), timeout); }
+                  std::function<void()> onTimeout, std::uint64_t) {
+    pendingTimeout = std::move(onTimeout);
+    run(h, payload, ctx, std::move(cb), timeout);
+}
 }  // namespace privileged
 
 struct NvidiaTabTestAccess {
@@ -124,6 +133,19 @@ struct NvidiaTabTestAccess {
     void undo() { t.restoreCurveDraft(false); }
     void redo() { t.restoreCurveDraft(true); }
     void setBusy(bool busy) { t.busy_ = busy; }
+    void capFile(const QString &path) { t.coreCapFile_ = path; }
+    void files(const QString &base) { t.configFile_ = base + "/config.json"; t.profilesDir_ = base; t.memLockFile_ = base + "/mem-lock"; }
+    void refresh() { t.refreshProfiles(); }
+    void gpuName(const QString &name) { t.readGpuName_ = name; }
+    void uuid(const QString &uuid) { t.readGpuDevice_["uuid"] = uuid; }
+    void setOffset(int i, int mhz) { t.setOffsetClamped(i, mhz); t.curveModified_ = true; t.recompute(); }
+    int offset(int i) { return t.offsetOf(i); }
+    void saveAs() { t.saveProfileAs(); }
+    void syncCap() { t.syncCoreCap(); }
+    void apply() { t.applyOffsets(); }
+    void loadProfile(const QJsonObject &data) { t.applyProfileToUi(data, QStringLiteral("test")); }
+    TrialBar *trial() { return t.trial_; }
+    void startTrial() { t.startTrial(); }
 };
 
 struct VfCurveWidgetTestAccess {
@@ -143,6 +165,7 @@ struct VfCurveWidgetTestAccess {
         out += QRectF(pos.x() - 14, pos.y() - 14, 28, 28).toAlignedRect();
         return out & w.rect();
     }
+    QPointF pixel(int i) { return w.toPixel(w.pts_[i], w.plotRect()); }
     void select(int from, int to) {
         w.sel_.clear();
         for (int i = from; i <= to; ++i) w.sel_.insert(i);
@@ -433,6 +456,141 @@ static int probe(NvidiaTab &tab, NvidiaTabTestAccess &a) {
     QElapsedTimer timer;
     timer.start();
     CHECK(run("hang") && timer.elapsed() >= 9500 && a.probeText() == QStringLiteral("CUDA measurement unavailable"));
+    return EXIT_SUCCESS;
+}
+
+// ── Apply / trial revert outcomes and the core cap the tab did not set ─────
+static int applying(NvidiaTabTestAccess &a) {
+    a.load(readback(), QString::fromLatin1(UUID));
+    write("core-cap", R"({"max_mhz":null})");
+    a.capFile(dir + "/core-cap");
+    a.syncCap();
+    // Compensation without a cap is not sent (the helper refuses it) and survives such a profile.
+    a.comp()->setValue(90);
+    CHECK(a.cap()->value() < 210 && a.draft().value("gpu_clock_comp_mhz").isNull());
+    a.loadProfile({{"curve_deltas", QJsonObject{{"95", 15000}}}, {"gpu_clock_cap_mhz", QJsonValue()}, {"gpu_clock_comp_mhz", QJsonValue()}});
+    CHECK(a.comp()->value() == 90);
+    // A refused Apply keeps the draft and can be sent again.
+    const auto draft = a.draft();
+    for (int i = 0; i < 2; ++i) {
+        helperCalls.clear();
+        a.apply();
+        CHECK(helperCalls.size() == 1 && pendingOp == QStringLiteral("apply_gpu_offsets"));
+        reply({{"ok", false}});
+        CHECK(a.draft() == draft);
+    }
+    // A cap set elsewhere (scene, autoload, CLI) is shown first, not released.
+    write("core-cap", R"({"max_mhz":2490})");
+    helperCalls.clear();
+    a.apply();
+    CHECK(helperCalls.isEmpty() && a.cap()->value() == 2400);
+    a.apply();
+    CHECK(helperCalls.size() == 1);
+    CHECK(helperCalls.first().value("profile_data").toObject().value("gpu_clock_cap_mhz").toInt() == 2400);
+    reply({{"ok", false}});
+    // Turned off on purpose afterwards: released.
+    a.cap()->setValue(0);
+    helperCalls.clear();
+    a.apply();
+    CHECK(helperCalls.size() == 1);
+    CHECK(helperCalls.first().value("profile_data").toObject().value("gpu_clock_cap_mhz").isNull());
+    reply({{"ok", false}});
+    // An apply that ends after the time-out may have written the curve: its trial starts all the same.
+    a.trial()->findChild<QCheckBox *>()->setChecked(true);
+    a.apply();
+    CHECK(pendingTimeout);
+    std::exchange(pendingTimeout, {})();
+    CHECK(!a.trial()->running() && pendingReply);
+    std::exchange(pendingReply, {})({false, {}, QStringLiteral("timed out")});
+    CHECK(a.trial()->running());
+    a.trial()->cancel();
+    // A click on a selected point is no edit: a pending flatten stays. A drag is one.
+    a.loadProfile({{"flatten_from", 90}, {"flatten_mhz", 2400}});
+    a.curve()->resize(1200, 520);
+    VfCurveWidgetTestAccess w{*a.curve()};
+    w.select(95, 95);
+    const auto mouse = [&](QEvent::Type type, QPointF at) {
+        QMouseEvent e(type, at, at, Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(a.curve(), &e);
+    };
+    const auto before = a.curve()->points();
+    const QPointF at = w.pixel(95);
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseButtonRelease, at);
+    CHECK(a.flatFrom() == 90 && a.curve()->points() == before);
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(0, 40));
+    mouse(QEvent::MouseButtonRelease, at + QPointF(0, 40));
+    CHECK(a.flatFrom() == -1 && a.curve()->points()[95].y() < before[95].y());
+    // The ★ follows the GPU; a single entry counts while no GPU was read.
+    a.files(dir);
+    write("config.json", R"({"auto_load_profiles":{"GPU-0":"other","GPU-9":"mine"},"max_delta_khz":300000})");
+    a.uuid("GPU-9");
+    CHECK(a.t.defaultProfileName() == QStringLiteral("mine"));
+    a.uuid("GPU-5");
+    CHECK(a.t.defaultProfileName().isEmpty());
+    a.uuid(QString::fromLatin1(UUID));
+    // Edits stop at the helper's own limit; a loaded offset above it is refused before the password prompt.
+    a.refresh();
+    a.setOffset(95, 900);
+    CHECK(a.offset(95) == 300);
+    a.loadProfile({{"curve_deltas", QJsonObject{{"95", 400000}}}});
+    CHECK(a.offset(95) == 400);
+    helperCalls.clear();
+    a.apply();
+    CHECK(helperCalls.isEmpty() && a.log().contains("+400 MHz"));
+    a.setOffset(95, 15);
+    // A profile of another GPU is not loaded; one without a VRAM lock says that the active one stays.
+    a.gpuName("RTX A");
+    a.loadProfile({{"gpu_name", "RTX B"}, {"curve_deltas", QJsonObject{{"95", 30000}}}});
+    CHECK(a.offset(95) == 15);
+    write("mem-lock", R"({"min_mhz":0,"max_mhz":14001})");
+    a.loadProfile({{"gpu_name", "RTX A"}, {"curve_deltas", QJsonObject{{"95", 30000}}}});
+    CHECK(a.offset(95) == 30 && a.log().contains("14001 MHz"));
+    // The compensation of a profile is shown, but the measured value stays stored.
+    const auto storedComp = [] {
+        return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/centurion/nvidia-state.ini",
+                         QSettings::IniFormat).value("core_cap_comp_mhz").toInt();
+    };
+    CHECK(storedComp() == 90);
+    a.loadProfile({{"gpu_clock_cap_mhz", 2400}, {"gpu_clock_comp_mhz", QJsonValue()}});
+    CHECK(a.comp()->value() == 0 && storedComp() == 90);
+    a.comp()->setValue(90);
+    // Save As asks before it replaces a profile and keeps its power limit.
+    write("old.json", R"({"name":"old","power_limit_w":120})");
+    const auto saveAs = [&](const QString &name, QMessageBox::StandardButton answer) {
+        helperCalls.clear();
+        QTimer::singleShot(0, [=] {
+            auto *input = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+            QTimer::singleShot(100, [=] {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) box->button(answer)->click();
+            });
+            input->setTextValue(name);
+            input->accept();
+        });
+        a.saveAs();
+    };
+    const auto saved = [] { return QJsonDocument::fromJson(helperCalls.first().value("content").toString().toUtf8()).object(); };
+    saveAs("old", QMessageBox::No);
+    CHECK(helperCalls.isEmpty());
+    saveAs("old", QMessageBox::Yes);
+    CHECK(helperCalls.size() == 1 && saved().value("power_limit_w").toInt() == 120 && saved().value("gpu_name") == "RTX A");
+    reply({{"ok", false}});
+    saveAs("new", QMessageBox::No);
+    CHECK(helperCalls.size() == 1 && saved().value("power_limit_w").isNull() && !helperCalls.first().value("replace_existing").toBool(true));
+    reply({{"ok", false}});
+    // A failed trial revert stays armed; a successful one ends the trial.
+    a.trial()->findChild<QCheckBox *>()->setChecked(true);
+    a.startTrial();
+    a.trial()->findChildren<QPushButton *>().last()->click();
+    CHECK(pendingOp == QStringLiteral("reset_gpu_curve") && !a.trial()->running());
+    reply({{"ok", false}});
+    CHECK(a.trial()->running());
+    a.trial()->findChildren<QPushButton *>().last()->click();
+    CHECK(pendingReply);
+    reply({{"ok", true}});
+    CHECK(!a.trial()->running());
+    a.trial()->findChild<QCheckBox *>()->setChecked(false);
     return EXIT_SUCCESS;
 }
 
@@ -773,6 +931,7 @@ int main(int argc, char **argv) {
     };
     CHECK(reads() == 0);  // both reopens above had a suspended card
     if (int rc = shaping(window, a)) return rc;
+    if (int rc = applying(a)) return rc;
     a.load(readback(), QString::fromLatin1(UUID));
     write("pci/card0/power/runtime_status", "active\n");
     tab->hide();

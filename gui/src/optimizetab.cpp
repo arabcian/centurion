@@ -4160,6 +4160,9 @@ void OptimizeTab::importFieldData() {
     proc->start(pkexec, args);
 }
 
+// Below this stability score a decision counts as risky (application_advice in autotune.rs).
+static constexpr double RISK_FLAG = -0.05;
+
 void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly) {
     buildAllRows();  // reads or sets the editors of rows on any page
     const QJsonObject preset = d.value("preset").toObject();
@@ -4317,7 +4320,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     const QJsonObject reportWeights = d.value(QStringLiteral("weights")).toObject();
     QJsonObject nowWeights = reportWeights;
     if (const QJsonObject w = autotuneWeights(goal); !w.isEmpty()) for (auto it = w.begin(); it != w.end(); ++it) nowWeights[it.key()] = it.value();
-    auto add = [table, rich, &dec, &scores, reportWeights, nowWeights](const QString &key, const QString &g, const QString &name, const QString &val, const QString &reason, bool changes) {
+    auto add = [table, rich, &dec, &scores, reportWeights, nowWeights](const QString &key, const QString &g, const QString &name, const QString &val, const QString &reason, bool changes, const QStringList &facts = {}) {
         const int r = table->rowCount();
         table->insertRow(r);
         auto *a = new QTableWidgetItem(g), *b = new QTableWidgetItem(name), *c = new QTableWidgetItem(val), *e = new QTableWidgetItem(reason);
@@ -4326,6 +4329,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         for (auto *it : {a, b, c, e}) it->setToolTip(reason);
         a->setData(Qt::UserRole, changes);
         a->setData(Qt::UserRole + 1, key);
+        a->setData(Qt::UserRole + 2, facts);
         table->setItem(r, 0, a); table->setItem(r, 1, b); table->setItem(r, 2, c);
         if (!rich) { table->setItem(r, 3, e); return; }
         const QJsonObject o = dec.value(key);
@@ -4354,6 +4358,24 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         for (auto *it : {s, k}) { it->setToolTip(tip); it->setData(Qt::UserRole, !trace.isEmpty()); }
         table->setItem(r, 3, s); table->setItem(r, 4, k); table->setItem(r, 5, e);
     };
+    // Risk, support, readback and undo of one recommendation, for the details under the table.
+    const QJsonArray owned = state_.value(QStringLiteral("keys")).toArray();
+    const auto actionFacts = [this, &owned](const Row &r, double penalty, bool known, bool changes) {
+        QStringList risk, support{r.available ? tr("Available") : tr("Not present on this kernel/hardware")};
+        if (r.caution) risk << tr("May adversely affect stability, temperature or idle power consumption.");
+        if (penalty < RISK_FLAG) risk << tr("Stability penalty in this report: %1").arg(penalty, 0, 'f', 2);
+        if (!r.conflict.isEmpty()) risk << r.conflict;
+        if (!r.shadowedBy.isEmpty()) support << tr("Covered by %1").arg(r.shadowedBy);
+        const QString undo = !r.available ? tr("Nothing is written.")
+            : owned.contains(r.key) ? tr("Restore originals returns the value saved before Centurion first changed it.")
+            : !known ? tr("The helper reads and saves the value first; a value it cannot read is not overwritten.")
+            : !changes ? tr("Already the live value.")
+            : tr("Restore originals returns the value held just before Apply (now %1).").arg(r.current);
+        return QStringList{tr("Risk: %1").arg(risk.isEmpty() ? tr("not flagged") : risk.join(QLatin1Char(' '))),
+                           tr("Support: %1").arg(support.join(QStringLiteral(" · "))),
+                           tr("Live value: %1 (%2)").arg(r.current.isEmpty() ? tr("Unknown") : r.current, readbackQuality(r)),
+                           tr("Undo: %1").arg(undo)};
+    };
     int changing = 0;
     for (const char *gname : GROUPS) {
         for (const Row &r : rows_) {
@@ -4364,8 +4386,10 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             const bool ch = !known || (exploreOnly ? proposed != r.current : differs(r));
             changing += ch;
             const QString was = since.value(r.key);
-            add(r.key, r.group, r.label, shown + (!known ? tr(" (live unverified)") : ch ? QString() : QStringLiteral("  (=)")) + (was.isEmpty() ? QString() : QStringLiteral("  ↻")),
-                was.isEmpty() ? why.value(r.key).toString() : tr("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch);
+            const double penalty = dec.value(r.key).value(QStringLiteral("risk")).toDouble();
+            const bool flagged = r.caution || !r.conflict.isEmpty() || penalty < RISK_FLAG;
+            add(r.key, r.group, (flagged ? QStringLiteral("⚠ ") : QString()) + r.label, shown + (!known ? QStringLiteral(" (%1)").arg(readbackQuality(r)) : ch ? QString() : QStringLiteral("  (=)")) + (was.isEmpty() ? QString() : QStringLiteral("  ↻")),
+                was.isEmpty() ? why.value(r.key).toString() : tr("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch, actionFacts(r, penalty, known, ch));
         }
     }
     const QJsonObject run = preset.value("run").toObject();
@@ -4406,6 +4430,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     split->setStretchFactor(0, 4); split->setStretchFactor(1, 1);
     connect(table, &QTableWidget::currentCellChanged, detail, [table, detail](int r, int, int, int) {
         QStringList lines;
+        if (r >= 0) lines << table->item(r, 0)->data(Qt::UserRole + 2).toStringList();
         if (r >= 0) for (int c = 0; c < table->columnCount(); ++c) {
             const auto *item = table->item(r, c);
             if (!item) continue;
@@ -4524,7 +4549,10 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     }
 
     QStringList off;
-    for (const auto &s : d.value("skipped").toArray()) off << s.toObject().value("key").toString();
+    for (const auto &s : d.value("skipped").toArray()) {
+        const QString key = s.toObject().value("key").toString(), reason = s.toObject().value("why").toString();
+        off << (reason.isEmpty() || reason == QLatin1String("not available on this machine/kernel") ? key : QStringLiteral("%1 (%2)").arg(key, reason));
+    }
     off << notLoaded;
     off.removeDuplicates();
     auto *foot = muted((exploreOnly ? tr("Explore only: %1 proposed values; %2 displayed rows differ or have unverified live values. The editor was not changed.%3")
@@ -5164,6 +5192,10 @@ void OptimizeTab::setDrift(const QStringList &lines, const QString &culprits, st
     driftBar_->show();
 }
 
+QString OptimizeTab::readbackQuality(const Row &r) const {
+    return readbackStale_ ? tr("Stale readback") : !r.available ? tr("Unavailable") : r.cached ? tr("Cached readback") : r.current.isEmpty() ? tr("Unreadable") : tr("Last helper readback");
+}
+
 void OptimizeTab::sourceWorkspace() {
     buildAllRows();  // reads or sets the editors of rows on any page
     QDialog dlg(this); dlg.setObjectName(QStringLiteral("optimizationSourcesConflicts")); dlg.setWindowTitle(tr("Optimization Sources & Conflicts")); dlg.resize(1040, 650);
@@ -5181,7 +5213,7 @@ void OptimizeTab::sourceWorkspace() {
         if (tlp.contains(r.key)) owner << tr("TLP candidate at capture (not verified)");
         if (saved.contains(r.key)) owner << tr("Boot configuration");
         const QString unknown = tr("Unknown");
-        const QString quality = readbackStale_ ? tr("Stale readback") : !r.available ? tr("Unavailable") : r.cached ? tr("Cached readback") : r.current.isEmpty() ? tr("Unreadable") : tr("Last helper readback");
+        const QString quality = readbackQuality(r);
         QStringList policy; if (!r.conflict.isEmpty()) policy << r.conflict; if (!r.shadowedBy.isEmpty()) policy << tr("Covered by %1").arg(r.shadowedBy);
         const QStringList cells{r.key, r.current.isEmpty() ? unknown : r.current, saved.contains(r.key) ? tuningview::valueText(saved.value(r.key)) : tr("Not saved"), r.include ? editorValue(r) : unknown, quality, owner.isEmpty() ? unknown : owner.join(QStringLiteral(" · ")), policy.join(QStringLiteral(" · "))};
         const int n = table->rowCount(); table->insertRow(n);

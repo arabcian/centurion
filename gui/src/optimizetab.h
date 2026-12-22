@@ -231,6 +231,7 @@ private:
     void importFieldData();
 
     void applySelected(const QString &home = {});  // home: only that page's checked rows
+    QString readbackQuality(const Row &r) const;
     QStringList riskyChanges(const QJsonObject &values) const;  // caution rows that would change
     /// High-risk Autotune changes need a current ABBA proof or an explicit override. false: do not apply.
     bool confirmAutotuneRisk(const QString &name, const QJsonObject &values, bool *requireVerified);

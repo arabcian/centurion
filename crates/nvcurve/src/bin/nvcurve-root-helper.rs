@@ -11,7 +11,7 @@ use nvcurve::atomicio::{ensure_dir, write_bytes, write_json};
 use nvcurve::config::{Config, PERSISTENT_CONFIG_FILE};
 use nvcurve::hal::limits;
 use nvcurve::profiles::apply::run_autoload;
-use nvcurve::profiles::native::is_canonical_profile_name;
+use nvcurve::profiles::native::{is_canonical_profile_name, ProfileData};
 use nvcurve::{logging, ops};
 use serde_json::{json, Map, Value};
 use std::io::Read;
@@ -42,12 +42,6 @@ fn config() -> Config {
 fn profile_file(name: &str) -> PathBuf { Path::new(PROFILES_DIR).join(format!("{name}.json")) }
 
 /// What the curve journal keeps of a profile: its settings without the name (renaming is not a new curve).
-fn journal_values(data: &Value) -> Value {
-    let mut v = data.clone();
-    if let Some(o) = v.as_object_mut() { o.remove("name"); o.remove("saved_at"); o.remove("created"); }
-    v
-}
-
 fn name_param<'a>(p: &'a Obj, key: &str) -> Result<&'a str, String> {
     p.get(key).and_then(Value::as_str).filter(|n| is_canonical_profile_name(n))
         .ok_or_else(|| "Invalid profile name".to_string())
@@ -181,11 +175,13 @@ fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     let observed = ops::read_curve_retry(0, 2)?;
     check_expected_curve(p, &observed)?;
     if &observed["device_identity"] != expected_device { return Err("GPU device identity changed; read curve again".into()); }
-    ensure_dir(Path::new(PROFILES_DIR), 0o755).map_err(|e| format!("Could not prepare {PROFILES_DIR}: {e}"))?;
-    write_bytes(&profile_file(name), text.as_bytes(), 0o644).map_err(|e| format!("Could not write profile: {e}"))?;
-
-    let out = nvcurve::profiles::apply::apply_profile_checked(0,name,&config(),Some((expected_gpu,expected_points,expected_device)))?;
+    let profile = ProfileData::from_value(Value::Object(data.clone()), name)?;
+    let mut out = nvcurve::profiles::apply::apply_profile_checked(0,&profile,&config(),Some((expected_gpu,expected_points,expected_device)))?;
     if !out.errors.is_empty() { return Err(out.errors.join("; ")); }
+    // Stored only now: a refused or rolled back draft must not replace the last one that was applied.
+    if let Err(e) = ensure_dir(Path::new(PROFILES_DIR), 0o755).and_then(|()| write_bytes(&profile_file(name), text.as_bytes(), 0o644)) {
+        out.warnings.push(format!("the applied curve could not be stored as {name}: {e}"));
+    }
     let mut msg = format!("Profile '{name}' applied and verified.");
     for warning in out.warnings { msg.push('\n'); msg.push_str(&warning); }
     if let Ok(mut v) = ops::read_curve_retry(0, 2) {
@@ -309,9 +305,12 @@ fn op_delete_nvcurve_profile(p: &Obj) -> OpResult {
     let target = profile_file(name);
     if !target.is_file() { return Err(format!("Profile not found: {name}")); }
     std::fs::remove_file(&target).map_err(|e| format!("Could not delete profile: {e}"))?;
-    let cleared = ops::clear_default_references(name).unwrap_or(false);
     let mut msg = format!("Profile '{name}' deleted.");
-    if cleared { msg.push_str(" (it was the default profile — default cleared too.)"); }
+    match ops::clear_default_references(name) {
+        Ok(true) => msg.push_str(" (it was the default profile — default cleared too.)"),
+        Ok(false) => {}
+        Err(e) => msg.push_str(&format!("\n⚠️ The default-profile setting could not be checked: {e}. If this was the default, the boot autoload will fail.")),
+    }
     Ok(msg)
 }
 
@@ -450,15 +449,11 @@ fn run() -> Value {
         Ok(m) => {
             // Curve journal (Health → Curve stability): which curve is in effect from now on.
             match op {
-                "apply_gpu_offsets" => nvcurve::ocjournal::record_values("custom", obj.get("profile_data").map(journal_values).as_ref()),
-                "apply_named_profile" => {
-                    let name = obj.get("name").and_then(Value::as_str).unwrap_or("?");
-                    let saved = name_param(obj, "name").ok()
-                        .and_then(|n| nvcurve::atomicio::read_regular(&profile_file(n), MAX_PROFILE_BYTES as u64).ok())
-                        .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-                    nvcurve::ocjournal::record_values(&format!("profile:{name}"), saved.as_ref().map(journal_values).as_ref())
-                }
-                "reset_gpu_curve" | "reset_all" => nvcurve::ocjournal::record("reset"),
+                "apply_gpu_offsets" => nvcurve::ocjournal::record_values("custom", obj.get("profile_data").map(nvcurve::ocjournal::values).as_ref()),
+                "apply_named_profile" => if let Ok(name) = name_param(obj, "name") {
+                    nvcurve::ocjournal::record_profile(name, &profile_file(name));
+                },
+                // Resets write their own line (ops::reset_vf_offsets_verified).
                 _ => {}
             }
             json!({"ok": true, "message": m})

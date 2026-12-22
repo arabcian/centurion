@@ -271,6 +271,16 @@ fn run() -> Value {
     // Every request writes firmware power limits: the unlocked GUI only (centurion_helpers::unlock).
     // A scene sends {"scene": true, "batch": [..]}, an array or a single item otherwise.
     if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; }
+    // Health → Testing sends one item with "testing": true: its original value is recorded before the write.
+    if req["testing"] == true {
+        let item = req["batch"][0].clone();
+        let Some(path) = item["path"].as_str().filter(|p| path_shape_ok(p)) else { return json!({"ok": false, "error": "malformed request"}) };
+        return centurion_helpers::testing_knobs::apply_firmware(path, &item["value"], || write_request(json!([item])));
+    }
+    write_request(req)
+}
+
+fn write_request(req: Value) -> Value {
     let req = match req { Value::Object(mut o) if o.get("batch").is_some_and(Value::is_array) => o.remove("batch").unwrap_or_default(), v => v };
     if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; }
     let _hardware = match centurion_helpers::calctx::hardware_lock() {

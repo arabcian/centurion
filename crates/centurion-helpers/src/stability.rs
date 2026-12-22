@@ -104,6 +104,8 @@ pub fn changed_now() -> BTreeMap<String, String> {
         let v = crate::tune::find(k).and_then(crate::tune::current).unwrap_or_else(|| "?".into());
         out.insert(k.to_owned(), v);
     }
+    // Health → Testing has a hardware experiment in effect: what happens now says nothing about the knobs.
+    if crate::testing_journal::Journal::load().in_effect() { out.insert("@testing".into(), "1".into()); }
     out
 }
 
@@ -321,8 +323,8 @@ pub fn field_risk(exposure: &Value, now_s: u64, current_boot: &str, boot_value: 
     for k in keys {
         let (mut h_on, mut e_on, mut h_off, mut e_off) = (0.0, 0.0, 0.0, 0.0);
         for b in &boots {
-            // Calibration time is neither side: what it changed is measured in its own record.
-            let cal = b.share.get("@calibrate").copied().unwrap_or(0.0).min(1.0);
+            // Calibration time is neither side: what it changed is measured in its own record. Nor is Testing time.
+            let cal = ["@calibrate", "@testing"].iter().filter_map(|k| b.share.get(*k)).sum::<f64>().min(1.0);
             let s = b.share.get(&k).copied().unwrap_or(0.0).min(1.0 - cal);
             let off = (1.0 - cal - s).max(0.0);
             h_on += b.h * s; e_on += b.e * s;
@@ -396,6 +398,15 @@ mod tests {
         // Changed only during calibration: never charged (no exposure outside it).
         let ex = json!({"boots": [boot(0, Some(10 * h), Some(false), &[(0, &[("@calibrate", "1"), ("vm.x", "9")])], json!({}))]});
         assert!(field_risk(&ex, 20 * h, "now", &|_| Some("1".into())).iter().all(|k| k.h_on == 0.0 || k.key != "vm.x" || k.risk == 0.0));
+        // The same crash during a Testing experiment is not charged either.
+        let run = |k: &str| {
+            let boots: Vec<Value> = (0..24u64).map(|i| {
+                let cfg: &[(&str, &str)] = if i % 2 == 0 { &[("vm.x", "9"), (k, "1")] } else { &[] };
+                boot(i * 10 * h, Some((i * 10 + 4) * h), Some(i % 2 != 0), &[(i * 10 * h, cfg)], json!({}))
+            }).collect();
+            field_risk(&json!({"boots": boots}), 300 * h, "now", &|_| Some("1".into())).iter().any(|x| x.key == "vm.x" && x.risk < 0.0)
+        };
+        assert!(run("vm.ok") && !run("@testing"));
         // An old boot nobody closed counts until its last segment, not until now.
         let ex = json!({"boots": [boot(0, None, None, &[(0, &[("vm.y", "2")]), (h, &[("vm.y", "2")])], json!({})), boot(100 * h, None, None, &[(100 * h, &[])], json!({}))]});
         let r = field_risk(&ex, 110 * h, "b360000", &|_| Some("1".into()));

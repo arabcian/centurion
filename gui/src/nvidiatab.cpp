@@ -70,8 +70,6 @@
 #include <cstring>
 #include <dlfcn.h>
 
-static const QString PROFILES_DIR = QStringLiteral("/etc/nvcurve/profiles");
-static const QString CONFIG_PATH = QStringLiteral("/etc/nvcurve/config.json");
 static const QString RUN_DIR = QStringLiteral("/run/nvcurve-gui");
 static const QString SCRATCH = QStringLiteral("_live");
 static const QString STAR = QStringLiteral(" ★");
@@ -486,7 +484,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     prow->addWidget(bDrv);
     auto *compareProfiles = new QPushButton(tr("Compare…"));
     connect(compareProfiles, &QPushButton::clicked, this, [this] {
-        profilediff::show(this, profileNames(), [](const QString &name) { return profilediff::read(PROFILES_DIR + '/' + name + ".json"); }, {}, presetstorage::label);
+        profilediff::show(this, profileNames(), [this](const QString &name) { return profilediff::read(profilesDir_ + '/' + name + ".json"); }, {}, presetstorage::label);
     });
     prow->addWidget(compareProfiles);
     sv->addLayout(prow);
@@ -799,8 +797,8 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
                              "(target − clock under load) and enter it here, so the GPU lands on the value you set.\n"
                              "Saved with the profile; 0 = off."));
     capCompSpin_->setValue(std::clamp(QSettings(nvStatePath(), QSettings::IniFormat).value("core_cap_comp_mhz", 0).toInt(), 0, 500));
-    connect(capCompSpin_, &QSpinBox::valueChanged, this, [](int v) {
-        QSettings(nvStatePath(), QSettings::IniFormat).setValue("core_cap_comp_mhz", v);
+    connect(capCompSpin_, &QSpinBox::valueChanged, this, [this](int v) {
+        if (!restoringCurve_) QSettings(nvStatePath(), QSettings::IniFormat).setValue("core_cap_comp_mhz", v);
     });
     // Graph overlay: how far up the curve the compensation lets the GPU climb.
     auto syncCapComp = [this] {
@@ -1242,7 +1240,11 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
                    {"boot",diagsrc::bootId()},{"requested",payload},{"evidence",QJsonObject{{"status","pending"}}}};
     const bool journaled = tracked && !journalPath.isEmpty() && QDir().mkpath(QFileInfo(journalPath).absolutePath()) && tunejournal::store(journalPath,tx,false);
     if (tracked && !journaled) log(tr("V/F transaction journal unavailable; existing history preserved."));
-    privileged::run(helperPath(), payload, this, [=, this](const privileged::Result &r) mutable {
+    // An apply is followed until the helper has really exited: one that ends after the time-out has still
+    // written the curve, and its trial must start.
+    const bool apply = op == QStringLiteral("apply_gpu_offsets") || op == QStringLiteral("apply_named_profile");
+    const auto timedOut = std::make_shared<bool>(false);
+    const auto reply = [=, this](const privileged::Result &r) mutable {
         if (journaled) {
             const auto file = op == QStringLiteral("reset_gpu_curve") ? QStringLiteral("nvcurve_reset_result.json") : QStringLiteral("nvcurve_apply_result.json");
             const auto observed = r.ok() ? curvejournal::readResult(RUN_DIR + '/' + file) : QJsonObject{};
@@ -1260,11 +1262,22 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
         } else {
             log("✘ " + failMsg + ": " + r.message());
         }
+        if (*timedOut && !r.ok()) {
+            log(tr("The apply timed out: the new curve may be active. Read the curve to check it."));
+            startTrial();
+        }
+        // Writes that set or release the core cap: the boxes follow them below.
+        static const QStringList capOps{"apply_gpu_offsets", "apply_named_profile", "reset_gpu_curve", "reset_all",
+                                        "set_gpu_clocklock", "reset_gpu_clocklock"};
+        if (r.ok() && capOps.contains(op)) knownCap_ = recordedCap().value_or(0);
         restoringCurve_ = true;
         if (done) done(r.ok(), r.json);
         restoringCurve_ = false;
         clearCurveHistory();
-    }, 120000);
+    };
+    // 120 s for the password and the helper's own limit of 180 s.
+    if (apply) privileged::runUntilExit(helperPath(), payload, this, reply, 300000, [timedOut] { *timedOut = true; });
+    else privileged::run(helperPath(), payload, this, reply, 120000);
     return true;
 }
 
@@ -1282,7 +1295,9 @@ bool NvidiaTab::loadCurveFile(const QString &file, const QString &requestId, QJs
     if (result) *result = o;
     *out = o.value("vf_curve").toArray();
     readGpuName_ = identity->gpu;
+    const bool otherGpu = readGpuDevice_.value("uuid") != identity->device.value("uuid");
     readGpuDevice_ = identity->device;
+    if (otherGpu) refreshProfiles();  // the ★ belongs to one GPU
     if (readGpuDevice_.isEmpty()) log(tr("GPU UUID identity unavailable; edited Apply and Validate are disabled."));
     applyMemOffset(o);
     return true;
@@ -1347,7 +1362,7 @@ void NvidiaTab::setOffsetClamped(int i, int total) {
     // (The Python widget clamped *frequencies* to 800..3000, so dragging the
     // whole curve silently lifted idle points far below 800 MHz up to 800 —
     // a large positive offset nobody asked for.)
-    total = std::clamp(total, MIN_OFFSET, MAX_OFFSET);
+    total = std::clamp(total, MIN_OFFSET, maxOffset_);
     if (i < base_.size()) total = std::max(total, -int(base_[i].y()));
     pointOffsets_[i] = total - coreAt(i);
 }
@@ -1491,9 +1506,11 @@ void NvidiaTab::readCurve() {
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
     runHelper({{"op", "read_gpu_curve"}, {"request_id", t0}}, QString(), "Curve read failed", [this, t0](bool ok, const QJsonObject &) {
         readBtn_->setText(tr("Read Curve"));
+        if (!ok) return;  // nothing was read: the draft stays usable
         curveReadbackValid_ = false;
         QJsonArray pts;
-        if (!ok || !loadCurveFile("nvcurve_read.json", t0, &pts)) return;
+        if (!loadCurveFile("nvcurve_read.json", t0, &pts)) return;
+        syncCoreCap();
         flatFrom_ = -1;
         takeGpuPoints(pts, true);
         log(QStringLiteral("✅ V/F curve loaded (%1 GPU points, %2).")
@@ -1513,9 +1530,42 @@ QJsonObject NvidiaTab::draftProfileData() const {
                            {"mem_locked_min_mhz", lmax ? QJsonValue(lmin) : QJsonValue()},
                            {"mem_locked_max_mhz", lmax ? QJsonValue(lmax) : QJsonValue()},
                            {"gpu_clock_cap_mhz", coreCapSpin_->value() >= 210 ? QJsonValue(coreCapSpin_->value()) : QJsonValue()},
-                           {"gpu_clock_comp_mhz", capCompSpin_->value() ? QJsonValue(capCompSpin_->value()) : QJsonValue()},
+                           {"gpu_clock_comp_mhz", sentComp()},
                            {"flatten_from", flattenPending() ? QJsonValue(pointIds_.at(flatFrom_)) : QJsonValue()},
                            {"flatten_mhz", flattenPending() ? QJsonValue(flatMhz_) : QJsonValue()}};
+}
+
+/// Compensation belongs to a cap: the helper refuses a profile that has it without one.
+QJsonValue NvidiaTab::sentComp() const {
+    return coreCapSpin_->value() >= 210 && capCompSpin_->value() ? QJsonValue(capCompSpin_->value()) : QJsonValue();
+}
+
+/// The cap last written through nvcurve (0 = released). NVML can't report it; none if never written since boot.
+std::optional<int> NvidiaTab::recordedCap() const {
+    const auto o = curvejournal::readResult(coreCapFile_);
+    if (!o.contains("max_mhz")) return std::nullopt;
+    return o.value("max_mhz").toInt();
+}
+
+/// Core cap box ← the cap in effect. The box plus the compensation is what gets written.
+void NvidiaTab::syncCoreCap() {
+    const auto cap = recordedCap();
+    knownCap_ = cap.value_or(0);
+    if (!cap || *cap == capSent()) return;
+    const bool restoring = std::exchange(restoringCurve_, true);
+    coreCapSpin_->setValue(*cap ? std::max(210, *cap - capCompSpin_->value()) : 0);
+    restoringCurve_ = restoring;
+}
+
+/// True when the box says "off" but a scene, the autoload or the CLI set a cap this tab never showed:
+/// writing the draft would release it. The box then shows it and the user decides again.
+bool NvidiaTab::adoptUnseenCap() {
+    const int cap = recordedCap().value_or(0);
+    if (coreCapSpin_->value() >= 210 || !cap || cap == knownCap_) return false;
+    syncCoreCap();
+    log(tr("A core clock cap of %1 MHz was set outside this tab and is now shown in the Core cap box. "
+           "Press again to keep it, or set the box to off first to release it.").arg(cap));
+    return true;
 }
 
 void NvidiaTab::validateDraft() {
@@ -1592,6 +1642,7 @@ void NvidiaTab::applyOffsets() {
     if (!curveReadbackValid_) { log(tr("Read a valid curve before applying edits.")); return; }
     if (readGpuDevice_.isEmpty()) { log(tr("GPU UUID identity unavailable; edited Apply and Validate are disabled.")); return; }
     if (base_.isEmpty()) { log("❌ No curve loaded yet — read the current curve or load a profile first."); return; }
+    if (adoptUnseenCap() || !offsetsWithinLimit()) return;
     QJsonObject deltas;
     for (int i = 0; i < base_.size(); ++i)
         if (const int o = offsetOf(i)) deltas.insert(QString::number(pointIds_.at(i)), qint64(o) * 1000);
@@ -1615,11 +1666,15 @@ void NvidiaTab::applyOffsets() {
     runHelper({{"op", "apply_gpu_offsets"}, {"request_id", t0}, {"expected_gpu", gpuBefore},
                {"expected_points", expectedPoints}, {"expected_device",deviceBefore}, {"profile_name", SCRATCH}, {"profile_data", data}},
               tr("Helper reported Apply completed; checking fresh readback."), "Apply failed", [this, t0, requested, baseBefore, flatFrom, idsBefore, voltsBefore, gpuBefore, deviceBefore](bool ok, const QJsonObject &) {
+        // A refused or failed apply keeps the draft: it can be corrected and sent again. The helper checks
+        // the live curve layout, GPU and offsets on every apply, whatever this readback says.
+        if (!ok) return;
         curveReadbackValid_ = false;
         QJsonArray pts;
-        if (ok) { clearCurveHistory(); startTrial(); }
+        clearCurveHistory();
+        startTrial();
         QJsonObject result;
-        if (!ok || !loadCurveFile("nvcurve_apply_result.json", t0, &pts, deviceBefore, &result)) return;
+        if (!loadCurveFile("nvcurve_apply_result.json", t0, &pts, deviceBefore, &result)) return;
         takeGpuPoints(pts, true);
         log("✅ Curve re-read from the GPU after apply.");
         if (idsBefore != pointIds_ || voltsBefore != pointVoltages_ || gpuBefore != readGpuName_) {
@@ -1680,11 +1735,18 @@ void NvidiaTab::resetCurveImpl(bool fromTrial) {
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
     runHelper({{"op", "reset_gpu_curve"}, {"request_id", t0}, {"origin", fromTrial ? QStringLiteral("trial") : QStringLiteral("manual")}}, "Reset successful.", "Reset failed", [this, t0, fromTrial](bool ok, const QJsonObject &reply) {
         resetBtn_->setText(tr("Reset Curve"));
-        curveReadbackValid_ = false;
         // A trial reset also releases the VRAM lock. Clear the lock boxes only when the helper verified the
         // release (or the GPU has no lock API), so the next Apply does not send the trial's lock again.
         if (fromTrial) clearReleasedLocks(reply);
-        if (!ok) return;
+        if (!ok) {
+            // The tested curve may still be active: count down again and retry, until it is reset or kept.
+            if (fromTrial) {
+                log(tr("Trial revert failed: the tested curve may still be active. Trying again unless you keep it."));
+                trial_->arm([this, id = trialId_] { revertTrial(id); });
+            }
+            return;
+        }
+        curveReadbackValid_ = false;
         ++trialId_;
         trial_->cancel();
         flatFrom_ = -1;
@@ -1717,7 +1779,7 @@ void NvidiaTab::vramUnlock() {
 
 QStringList NvidiaTab::profileNames() const {
     QStringList out;
-    for (QString f : QDir(PROFILES_DIR).entryList({"*.json"}, QDir::Files | QDir::Readable, QDir::Name)) {
+    for (QString f : QDir(profilesDir_).entryList({"*.json"}, QDir::Files | QDir::Readable, QDir::Name)) {
         f.chop(5);
         if (f != SCRATCH) out << f;
     }
@@ -1725,16 +1787,36 @@ QStringList NvidiaTab::profileNames() const {
 }
 
 QString NvidiaTab::defaultProfileName() const {
-    QFile f(CONFIG_PATH);
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) return {};
-    const QJsonObject c = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonObject c = nvcurveConfig();
     const QJsonObject m = c.value("auto_load_profiles").toObject();
-    if (!m.isEmpty()) return m.begin().value().toString();
-    return c.value("auto_load_profile").toString();
+    if (m.isEmpty()) return c.value("auto_load_profile").toString();
+    // Keyed by GPU as in ops.rs default_profile_for(): the UUID, else the index (this tab drives GPU 0).
+    const QString read = readGpuDevice_.value("uuid").toString(), uuid = read.isEmpty() ? gpuUuid_ : read;
+    if (m.contains(uuid)) return m.value(uuid).toString();
+    if (uuid.isEmpty() && m.size() == 1) return m.begin().value().toString();  // GPU not read yet
+    return m.value("idx:0").toString();
+}
+
+QJsonObject NvidiaTab::nvcurveConfig() const {
+    QFile f(configFile_);
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) return {};
+    return QJsonDocument::fromJson(f.readAll()).object();
+}
+
+/// False when an offset is above the helper's own limit: say so before the password prompt.
+bool NvidiaTab::offsetsWithinLimit() {
+    for (int i = 0; i < base_.size(); ++i) {
+        if (offsetOf(i) <= maxOffset_) continue;
+        log(tr("Point %1 is at +%2 MHz, above the limit of +%3 MHz (max_delta_khz in %4). Lower it first.")
+                .arg(i).arg(offsetOf(i)).arg(maxOffset_).arg(configFile_));
+        return false;
+    }
+    return true;
 }
 
 void NvidiaTab::refreshProfiles() {
     const QString cur = profiles_->currentData().toString(), def = defaultProfileName();
+    maxOffset_ = int(std::clamp<qint64>(nvcurveConfig().value("max_delta_khz").toInteger(500000), 0, MAX_OFFSET * 1000) / 1000);
     profiles_->blockSignals(true);
     profiles_->clear();
     for (const QString &n : profileNames()) profiles_->addItem(presetstorage::label(n) + (n == def ? STAR : QString()), n);
@@ -1746,7 +1828,7 @@ void NvidiaTab::refreshProfiles() {
 void NvidiaTab::onProfileSelected() {
     const QString name = profiles_->currentData().toString();
     if (name.isEmpty()) return;
-    QFile f(PROFILES_DIR + '/' + name + ".json");
+    QFile f(profilesDir_ + '/' + name + ".json");
     if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) { log("❌ Cannot read profile: " + f.fileName()); return; }
     QJsonParseError pe;
     const QJsonDocument d = QJsonDocument::fromJson(f.readAll(), &pe);
@@ -1756,6 +1838,11 @@ void NvidiaTab::onProfileSelected() {
 
 void NvidiaTab::applyProfileToUi(const QJsonObject &data, const QString &name) {
     if (base_.isEmpty()) { log("⚠️ Read the curve first, then load a profile onto it."); return; }
+    // Its offsets would go out as this tab's own edit, past the helper's check of the profile's GPU.
+    const QString savedFor = data.value("gpu_name").toString();
+    if (!savedFor.isEmpty() && !readGpuName_.isEmpty() && savedFor != readGpuName_) {
+        log(tr("Profile '%1' was saved for %2, not for %3; not loaded.").arg(name, savedFor, readGpuName_)); return;
+    }
     const QJsonObject deltas = data.value("curve_deltas").toObject();
     // Exactly what profiles::native loads and apply writes through NVML (incl. the legacy key).
     // Never derived from memory-domain curve_deltas: apply doesn't use them as the mem offset.
@@ -1792,10 +1879,9 @@ void NvidiaTab::applyProfileToUi(const QJsonObject &data, const QString &name) {
     memSpin_->setValue(mem);
     lockMinSpin_->setValue(data.value("mem_locked_min_mhz").toInt());
     lockMaxSpin_->setValue(data.value("mem_locked_max_mhz").toInt());
-    restoringCurve_ = true;
-    coreCapSpin_->setValue(data.value("gpu_clock_cap_mhz").toInt());
-    restoringCurve_ = false;
-    if (data.contains("gpu_clock_comp_mhz")) capCompSpin_->setValue(data.value("gpu_clock_comp_mhz").toInt());
+    if (const int lock = curvejournal::readResult(memLockFile_).value("max_mhz").toInt(); lock && !lockMaxSpin_->value())
+        log(tr("This profile has no VRAM lock. The one set earlier (%1 MHz) stays on the GPU until you press Unlock.").arg(lock));
+    showProfileCap(data);
     flatFrom_ = requestedFlat > 0 ? int(flatIt - pointIds_.cbegin()) : -1;
     flatMhz_ = requestedFlat;
     if (flatMhz_ <= 0) flatFrom_ = -1;
@@ -1815,24 +1901,32 @@ void NvidiaTab::saveProfileAs() {
     const auto session = unlock::Manager::instance().writeSession();
     if (!session) return;
     if (!curveReadbackValid_) { log(tr("Read a valid curve before saving edits.")); return; }
+    if (adoptUnseenCap() || !offsetsWithinLimit()) return;
     bool ok = false;
     const QString name = QInputDialog::getText(this, "Profile Name", "Enter profile name:", QLineEdit::Normal,
                                                profiles_->currentData().toString(), &ok).trimmed();
     if (!ok || name.isEmpty()) return;
+    const QString file = profilesDir_ + '/' + name + ".json";
+    const bool replace = QFile::exists(file);
+    if (replace && QMessageBox::question(this, tr("Replace profile"), tr("Profile '%1' already exists. Replace it?").arg(name),
+                                         QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
     if (!unlock::Manager::instance().canWrite(session)) return;
     QJsonObject deltas;
     for (int i = 0; i < base_.size(); ++i)
         if (const int o = offsetOf(i)) deltas.insert(QString::number(pointIds_.at(i)), qint64(o) * 1000);
     const int lmax = lockMaxSpin_->value(), lmin = lockMinSpin_->value() ? lockMinSpin_->value() : lmax;
-    const QJsonObject data{{"name", name}, {"curve_deltas", deltas}, {"mem_offset_mhz", memSpin_->value()},
-                           {"power_limit_w", QJsonValue()},
+    // The tab has no power limit box: a replaced profile keeps the one it has.
+    const QJsonValue power = replace ? profilediff::read(file).value_or(QJsonObject()).value("power_limit_w") : QJsonValue();
+    const QJsonObject data{{"name", name}, {"gpu_name", readGpuName_}, {"curve_deltas", deltas}, {"mem_offset_mhz", memSpin_->value()},
+                           {"power_limit_w", power.isDouble() ? power : QJsonValue()},
                            {"mem_locked_min_mhz", lmax ? QJsonValue(lmin) : QJsonValue()},
                            {"mem_locked_max_mhz", lmax ? QJsonValue(lmax) : QJsonValue()},
                            {"gpu_clock_cap_mhz", coreCapSpin_->value() >= 210 ? QJsonValue(coreCapSpin_->value()) : QJsonValue()},
-                           {"gpu_clock_comp_mhz", capCompSpin_->value() ? QJsonValue(capCompSpin_->value()) : QJsonValue()},
+                           {"gpu_clock_comp_mhz", sentComp()},
                            {"flatten_from", flattenPending() ? QJsonValue(pointIds_.at(flatFrom_)) : QJsonValue()},
                            {"flatten_mhz", flattenPending() ? QJsonValue(flatMhz_) : QJsonValue()}};
-    runHelper({{"op", "write_nvcurve_profile"}, {"name", name},
+    runHelper({{"op", "write_nvcurve_profile"}, {"name", name}, {"replace_existing", replace},
                {"content", QString::fromUtf8(QJsonDocument(data).toJson(QJsonDocument::Indented))}},
               "Profile '" + name + "' saved.", "Profile '" + name + "' could not be saved", [this, name](bool ok, const QJsonObject &) {
         if (!ok) return;
@@ -1867,8 +1961,8 @@ void NvidiaTab::applyNamedProfile(const QString &name) {
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
     runHelper({{"op", "apply_named_profile"}, {"request_id", t0}, {"name", name}}, QString(), "Could not apply '" + name + "'",
               [this, t0, name](bool ok, const QJsonObject &) {
-        curveReadbackValid_ = false;
         if (!ok) return;
+        curveReadbackValid_ = false;
         startTrial();
         selectProfile(name);        // tray quick-apply: the box still showed the previous pick
         QJsonArray pts;
@@ -1883,14 +1977,23 @@ void NvidiaTab::selectProfile(const QString &name) {
     profiles_->setCurrentIndex(profiles_->findData(name));
 }
 
+/// Core cap and compensation boxes ← a profile. Without a cap there is no compensation to restore. The
+/// measured value kept for the next start changes only when the user edits it.
+void NvidiaTab::showProfileCap(const QJsonObject &profile) {
+    const int cap = profile.value("gpu_clock_cap_mhz").toInt();
+    restoringCurve_ = true;
+    coreCapSpin_->setValue(cap);
+    if (cap >= 210 && profile.contains("gpu_clock_comp_mhz")) capCompSpin_->setValue(profile.value("gpu_clock_comp_mhz").toInt());
+    restoringCurve_ = false;
+}
+
 /// apply_profile() sets the core cap or removes it, and sets the VRAM lock if the profile has one
 /// (otherwise leaves it): the boxes mirror exactly that.
 void NvidiaTab::mirrorProfileLimits(const QString &name) {
-    QFile f(PROFILES_DIR + '/' + name + ".json");
+    QFile f(profilesDir_ + '/' + name + ".json");
     if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) return;
     const QJsonObject d = QJsonDocument::fromJson(f.readAll()).object();
-    restoringCurve_ = true; coreCapSpin_->setValue(d.value("gpu_clock_cap_mhz").toInt()); restoringCurve_ = false;
-    if (d.contains("gpu_clock_comp_mhz")) capCompSpin_->setValue(d.value("gpu_clock_comp_mhz").toInt());
+    showProfileCap(d);
     flatFrom_ = d.value("flatten_mhz").toInt() > 0 ? pointIds_.indexOf(d.value("flatten_from").toInt(-1)) : -1;
     flatMhz_ = d.value("flatten_mhz").toInt();
     if (d.value("mem_locked_max_mhz").toInt() > 0) {
@@ -2188,7 +2291,7 @@ void NvidiaTab::shapeCurve(int mode) {
     const auto preview = [&] {
         const int goal = target->value();
         const auto shaped = vfshape::shape(mode, original, base, volts, selected, qRound64(mv->value()*1000),
-                                           goal, width->value(), compensation, MIN_OFFSET, MAX_OFFSET);
+                                           goal, width->value(), compensation, MIN_OFFSET, maxOffset_);
         result = shaped.points;
         anchor = shaped.anchor;
         const int changed = shaped.changed;
@@ -2262,7 +2365,7 @@ void NvidiaTab::compareCurves() {
     note->setWordWrap(true);
     layout->addWidget(note);
     const auto project = [&](const QString &name) -> QVector<QPointF> {
-        QFile f(PROFILES_DIR + '/' + name + ".json");
+        QFile f(profilesDir_ + '/' + name + ".json");
         if (!f.open(QIODevice::ReadOnly) || f.size() > 256*1024) return {};
         const auto document = QJsonDocument::fromJson(f.read(256*1024+1));
         if (!document.isObject()) return {};

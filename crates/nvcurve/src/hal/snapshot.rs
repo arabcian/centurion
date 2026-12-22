@@ -21,8 +21,9 @@ fn offsets(raw: &[u8]) -> Vec<i32> {
 }
 
 /// Save the current table (or `raw` if the caller already has it).
-/// Returns the .bin path.
-pub fn save(gpu: Gpu, gpu_name: &str, dir: &str, max_snapshots: usize, raw: Option<&[u8]>)
+/// `auto_keep`: Some(n) for one taken before a write, of which the newest n are kept (0 = all);
+/// None for one the user asked for, which is never removed. Returns the .bin path.
+pub fn save(gpu: Gpu, gpu_name: &str, dir: &str, auto_keep: Option<usize>, raw: Option<&[u8]>)
     -> Option<PathBuf>
 {
     let owned;
@@ -38,7 +39,7 @@ pub fn save(gpu: Gpu, gpu_name: &str, dir: &str, max_snapshots: usize, raw: Opti
         error!("Cannot create snapshot dir {}: {e}", dir.display());
         return None;
     }
-    let ts = timefmt::stamp();
+    let ts = timefmt::stamp() + if auto_keep.is_some() { AUTO } else { "" };
     let bin = dir.join(format!("clock_boost_table_{ts}.bin"));
     let meta_path = dir.join(format!("clock_boost_table_{ts}.json"));
     if let Err(e) = write_bytes(&bin, raw, 0o644) {
@@ -64,7 +65,7 @@ pub fn save(gpu: Gpu, gpu_name: &str, dir: &str, max_snapshots: usize, raw: Opti
         return None;
     }
     info!("Snapshot saved: {} ({} bytes, {nonzero} non-zero offsets)", bin.display(), raw.len());
-    if max_snapshots > 0 { prune(dir, max_snapshots); }
+    if let Some(keep) = auto_keep.filter(|&n| n > 0) { prune(dir, keep); }
     Some(bin)
 }
 
@@ -76,8 +77,13 @@ fn bins_sorted(dir: &Path) -> Vec<String> {
     v
 }
 
+/// End of an automatic snapshot's file stem. Files of earlier versions have none: they may be the
+/// user's own and stay.
+const AUTO: &str = "_auto";
+
 fn prune(dir: &Path, max: usize) {
-    let bins = bins_sorted(dir);
+    let mut bins = bins_sorted(dir);
+    bins.retain(|n| n.ends_with("_auto.bin"));
     if bins.len() <= max { return; }
     for name in &bins[..bins.len() - max] {
         if name.len() <= 4 { continue; }
@@ -247,14 +253,15 @@ mod tests {
         let d = std::env::temp_dir().join(format!("nvc-prune-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         for i in 0..5 {
-            std::fs::write(d.join(format!("clock_boost_table_{i}.bin")), b"").unwrap();
-            std::fs::write(d.join(format!("clock_boost_table_{i}.json")), b"{}").unwrap();
+            std::fs::write(d.join(format!("clock_boost_table_{i}_auto.bin")), b"").unwrap();
+            std::fs::write(d.join(format!("clock_boost_table_{i}_auto.json")), b"{}").unwrap();
         }
+        std::fs::write(d.join("clock_boost_table_0.bin"), b"").unwrap();  // the user's own
         prune(&d, 10); // under limit: nothing removed (the Python bug)
-        assert_eq!(bins_sorted(&d).len(), 5);
+        assert_eq!(bins_sorted(&d).len(), 6);
         prune(&d, 2);
-        assert_eq!(bins_sorted(&d), vec!["clock_boost_table_3.bin", "clock_boost_table_4.bin"]);
-        assert!(!d.join("clock_boost_table_0.json").exists());
+        assert_eq!(bins_sorted(&d), vec!["clock_boost_table_0.bin", "clock_boost_table_3_auto.bin", "clock_boost_table_4_auto.bin"]);
+        assert!(!d.join("clock_boost_table_0_auto.json").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
