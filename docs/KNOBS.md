@@ -1,5 +1,22 @@
 # Knob envanteri (kalibrasyon ve autotune)
 
+## 21 Aralık 2026 güncellemesi
+
+Toplam 356 ayar tanımı var. Bu sürümde eklenen 33 satırı elle seçebilirsiniz. Yerleşik profiller, kalibrasyon ve Autotune bu yeni değerleri seçmez. Çekirdeğin sunmadığı dosyanın satırı görünmez.
+
+| Sayfa | Anahtar | Kapsam ve sınırlar |
+|---|---|---|
+| Network Tuning | `net.tcp_rmem_max`, `net.tcp_wmem_max` | `tcp_rmem` / `tcp_wmem` üçüncü değeri. Diğer iki değer olduğu gibi kalır. |
+| Network Tuning | `net.tcp_rto_min_us`, `net.tcp_fin_timeout`, `net.tcp_keepalive_{time,intvl,probes}` | TCP süreleri ve yoklama sayısı. |
+| Network Tuning | `net.tcp_comp_sack_{delay_ns,slack_ns,nr,rtt_percent}` | Seçmeli onayların birleştirilmesi. |
+| Network Tuning | `net.skb_defer_max`, `net.rfs_flow_entries`, `net.rfs_flow_cnt` | Ertelenen tampon bırakma ve RFS. RFS için iki satır birlikte gerekir. |
+| Storage Tuning | `blk.async_depth`, `blk.io_timeout_ms`, `blk.discard_max_bytes`, `blk.write_cache` | Discard boyutu her diskin donanım sınırına ve birim boyutuna göre denetlenir. `write_cache=through` veri kaybı riski taşır. |
+| Kernel Tuning | `vm.overcommit_memory`, `vm.overcommit_ratio`, `vm.admin_reserve_kbytes`, `vm.user_reserve_kbytes` | Bellek taahhüdü. `overcommit_kbytes` ayarlıyken oran satırı görünmez. |
+| Kernel Tuning | `vm.lowmem_reserve_ratio_dma32`, `vm.nr_hugepages`, `fs.fuse_max_pages_limit`, `kernel.watchdog_thresh`, `sched.tunable_scaling` | `lowmem_reserve_ratio` dizisinde yalnızca DMA32 sütunu değişir. |
+| Optimize → Devices | `pm.sync_on_suspend`, `pm.async`, `pm.image_size`, `pm.hibernate_threads`, `snd.acp_pdm_gain`, `nvme.temp_warn_c` | NVMe uyarısı 40–95 °C. Disk tam kelvine yuvarlar; 0,5 °C'ye kadar fark aynı değer sayılır. |
+
+`queue/io_poll` eklenmedi: güncel çekirdekler bu dosyaya yazılanı yok sayar.
+
 ## 18 Aralık 2026 güncellemesi
 
 Toplam 322 ayar tanımı var. Bu sürümde eklenen 16 satırı elle seçebilirsiniz. Yerleşik profiller, kalibrasyon ve Autotune bu yeni değerleri seçmez. Aşağıdaki aralıklar Centurion’un kabul ettiği değerlerdir. Bir satırın kullanılabilirliği çekirdeğin sunduğu dosyalara ve aygıt kimliğinin doğrulanabilmesine bağlıdır.

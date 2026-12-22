@@ -77,9 +77,9 @@ const char *const DEBIAN[] = {"/var/lib/apt/lists/*", "/var/crash/*", "/var/lib/
 QString osReleaseField(const QString &text, const QString &key) {
     const QString prefix = key + QLatin1Char('=');
     QString last;
-    for (const QString &line : text.split(QLatin1Char('\n'))) {
-        auto assignment = trimStart(line);
-        if (assignment.endsWith(QLatin1Char('\r'))) assignment.chop(1);
+    // As str::lines() in distro.rs: a CR belongs to the line end only before an LF, not at the end of the file.
+    for (const QString &line : QString(text).replace(QLatin1String("\r\n"), QLatin1String("\n")).split(QLatin1Char('\n'))) {
+        const auto assignment = trimStart(line);
         if (!assignment.startsWith(prefix)) continue;
         if (const auto value = assignmentValue(assignment.sliced(prefix.size()))) last = *value;
     }

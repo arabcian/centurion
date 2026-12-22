@@ -291,6 +291,14 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         "access after idle. Costs idle power on battery — the opposite of a battery setup."), false, false,
         [] { return QFile::exists("/sys/module/nvme_core/parameters/default_ps_max_latency_us"); },
         tokenOr("nvme_core.default_ps_max_latency_us=0", [param] { return param("nvme_core", "default_ps_max_latency_us") == "0" ? 1 : 0; }));
+    cmd("lenovo_wmi_other.expose_all_fans=1", tr("Lenovo fan driver: show every fan the firmware answers for, even when its capability list does not "
+        "name it. Only for a fan that is missing from the sensors; an extra entry may show wrong values."), false, true,
+        [hasParam] { return hasParam("lenovo_wmi_other", "expose_all_fans"); },
+        tokenOr("lenovo_wmi_other.expose_all_fans=1", [param] { return param("lenovo_wmi_other", "expose_all_fans") == "Y" ? 1 : 0; }));
+    cmd("lenovo_wmi_other.relax_fan_constraint=1", tr("Lenovo fan driver: accept fan targets outside the firmware's own minimum and maximum. Not recommended: "
+        "the driver warns that a target that is too low stops the fan, and the machine can overheat."), false, true,
+        [hasParam] { return hasParam("lenovo_wmi_other", "relax_fan_constraint"); },
+        tokenOr("lenovo_wmi_other.relax_fan_constraint=1", [param] { return param("lenovo_wmi_other", "relax_fan_constraint") == "Y" ? 1 : 0; }));
     cmd("init_on_alloc=0", tr("Stops zeroing every page and slab object at allocation (hardened kernels turn it on): measurably "
         "faster allocation-heavy work. Leftover kernel data is no longer scrubbed."), false, true, always,
         tokenOr("init_on_alloc=0", {}));

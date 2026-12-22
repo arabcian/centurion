@@ -1,0 +1,113 @@
+# Kalan işler: kararlar ve sonuçlar (21 Aralık 2026)
+
+Temel: `7cef9b2` (`main` = `experimental`). Kabul testleri bulut konteynerinde çalıştı; gerçek cihaz yok.
+
+## AT-A3 — Bağımsız makinede güçlü etki tespiti
+
+- Karar: **Yaz**, ardından **tut ve FAIL olarak kaydet**.
+- Durum: **kodlandı, kabul FAIL**.
+- Neden: geliştirme makinelerindeki (7/19/43) 24 kaçışın yaklaşık yarısında, güçlü etkinin olduğu kontrastta veri
+  yetersizdi (bilgi payı < 0,25). Sıralı ölçümler yalnız hedef kararlarındaki şüpheye göre seçiliyordu.
+- Değişiklik: her sıralı grubun beşte ikisi `model::design()` ile en az ölçülmüş ayar ve değerlere gidiyor
+  (`with_coverage`, `centurion-calibrate.rs`). Toplam ölçüm sayısı, `SEEN_ALPHA`, eşikler, tohumlar, toleranslar ve
+  `sim-baseline.json` değişmedi.
+
+| Test | Önce | Sonra |
+| --- | --- | --- |
+| `seen_independent_holdout` | FAIL (71, 181) | **FAIL** (71) |
+| `seen_test_rates` | geçti | **FAIL**: makine 7'de yanlış alarm 4/42 = 0,095 (sınır 0,05). Test burada durdu, 19 ve 43 koşulmadı. |
+| `sim_regression` | geçti | **FAIL**: realistic `false_seen` 0,095 (baseline 0); gaming regret 0,074 (baseline 0,110; iyileşme, test iki yönlü) |
+| `optimism_sim_regression` | geçti | geçti |
+| `loso_against_loo` | geçti | geçti (oturum sapması 0,10'da LOSO kapsaması 0,72 → 0,71) |
+
+| Bağımsız makine | Tespit önce → sonra (hedef ≥ 0,90) | Gerçekçi yanlış alarm | Saf gürültü yanlış alarm |
+| --- | --- | --- | --- |
+| 71 | 0,859 → 0,886 | 0,028 | 0,016 |
+| 113 | 0,925 → 0,955 | 0,023 | 0,000 |
+| 181 | 0,859 → 0,905 | 0,031 | 0,010 |
+
+Ek ölçüm, testlerin parçası değil: geliştirme makinelerinde makine başına 8 yeni tohum (101–104, 201–204), geçici kopyada
+aynı yöntem. Tespit 0,86 → 0,93, yanlış alarm 8/320 → 5/320, ortalama regret 0,075 → 0,079. Bu, makine 7'deki 4/42'nin
+küçük örneklem etkisi olduğunu düşündürüyor ama sabit testlerin FAIL sonucunu değiştirmiyor.
+
+Kalan: üç kırmızı test ve gerçek donanımda kalibrasyon kabulü.
+
+Ayrı bulgu: `doc_consistency::constants_match_doc` temel SHA `7cef9b2`'de de FAIL (`SEEN_HYST 0.3 not in AUTOTUNE.md`).
+Bu işten kaynaklanmıyor, düzeltilmedi.
+
+## A15-18 — os-release Qt/Rust satır sonu
+
+- Karar: **Yaz**.
+- Durum: **PASS**.
+- Değişiklik: `osReleaseField()` (Qt) CR'yi artık yalnız LF'den önce siliyor, Rust `str::lines()` gibi. Rust kodu
+  değişmedi; iki tarafa da dosya sonunda CR testi eklendi.
+- Sonuç: tohum 18, 20.000 girdi, dört alan: 43 fark → **0 fark**. `ctest -R '^eventinfo$'` ve Rust `distro` testleri geçti.
+
+## A15-16 — Rapor filtresinin kaydı (Health > This Boot)
+
+- Karar: **Yaz**.
+- Durum: **PASS** (offscreen).
+- Değişiklik: filtre her tuşta uygulanıyor; `health/evidenceFocus` son tuştan 400 ms sonra bir kez yazılıyor. Değer aynıysa
+  ve sayfa açılırken yazılmıyor. Kapanışta bekleyen değer yazılıyor. Yazma hatasında durum satırında uyarı çıkıyor; sonraki
+  değişiklik veya kapanış yeniden deniyor. AER örneğinin kaydı aynı.
+- Sonuç: yeni `healthevidence` testi geçti. Aynı test eski sayfa koduyla beş kontrolde kırılıyor.
+
+## A15-21 — Autotune raporu etiketleri
+
+- Karar: **Yaz**.
+- Durum: **PASS** (metin düzeyinde); açık pencerenin ekran görüntüsüyle görsel kontrolü yapılmadı.
+- Değişiklik: rozetler, "unseen", "not set", "was", hedef ve ağırlık adları, tablo başlıkları ve pencerenin sabit İngilizce
+  satırları çeviriye alındı. JSON anahtarları, değerler, helper metinleri ve bilinmeyen kaynak adları aynen kalıyor. Ayrıntı
+  paneli puan satırını artık çevrilen "Scores" metninden değil, hücredeki veri işaretinden tanıyor.
+- Sonuç: `autotunereport` ve `insights` testleri, `translation_tr_test.py` ve `lrelease` geçti. `lupdate` ile değişen üç
+  dosyada çevirisi eksik metin kalmadı.
+
+## CAL-S01 — Kalibrasyon kesintisinde geri yükleme
+
+- Karar: **Yaz**.
+- Durum: **yazılım PASS, donanım açık**.
+- Değişiklik (`centurion-calibrate.rs`): SIGHUP ve SIGQUIT de Ctrl-C gibi düzgün durduruyor, `nohup` korunuyor. Panikte
+  süreç kapanmadan diskteki journal'lardan ayarlar, fan ve sahne gücü geri yükleniyor. Doğrulanamayan kısmın journal'ı
+  kalıyor; `--restore` aynı işlevi kullanıyor.
+- Yöntem: konteynerde, geçici kopyada gerçek `Journal` koduyla `vm.swappiness` 60 → 77 yazılıp süreç kesildi. Bu düzenek
+  depoya eklenmedi.
+
+| Kesinti | Önce | Sonra |
+| --- | --- | --- |
+| SIGINT, SIGTERM | 60 | 60 |
+| SIGHUP | 77, journal var | 60, journal yok |
+| SIGQUIT | 77, journal var | 60, journal yok |
+| Kopuk çıktı borusu (panik) | 77, journal var | 60, journal yok |
+| Terminal kapandı | denenmedi | 60, journal yok |
+| İş parçacığında panik | denenmedi | 60, journal yok |
+| SIGKILL (yakalanamaz) | 77, `--restore` ile 60 | aynı |
+
+- Testler: calibrate 68 geçti (yeni sinyal testi dahil). Yazma, geri okuma ve journal silme hatalarını önceden var olan
+  `recovery_preserves_the_whole_batch_until_verified_and_unlinked` kapsıyor.
+- Kalan: fan kilidi ve sahne gücünün panikte geri yüklenmesi gerçek Legion'da denenmedi.
+
+## CAL-A06 — Riskli Autotune preset'inde onay, doğrulama ve geri dönüş
+
+- Karar: **Yaz (A + B)**.
+- Durum: **yazılım PASS, donanım açık**.
+- Zaten vardı: "Apply checked" yolunda risk uyarısı ve ABBA kanıtı; helper kanıtı kendisi de denetliyor.
+- A (`tune-helper.rs`): kanıtla yapılan uygulama, preset değiştirmenin snapshot + rollback yolunu kullanıyor. Yazma veya
+  geri okuma hatasında önceki değerlere dönülüyor; GUI sonucu bildiriyor.
+- B (`optimizetab.cpp`): "Apply preset" ve tepsi aynı kapıdan geçiyor. Ayar listesi henüz yüklenmemişse de soruyor. Başka
+  ayar etkinken kanıt geçersiz olduğundan hata yerine aynı soru çıkıyor. Sahne, oyun, açılış ve drift yolu değişmedi.
+
+Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60, page-cluster 3; istenen 10 ve 0):
+
+| Durum | Önce | Sonra |
+| --- | --- | --- |
+| Sorunsuz | 10 / 0, ok | 10 / 0, ok |
+| page-cluster başka süreçce geri yazılıyor | 10 / 3, **ok=true** | 60 / 3, ok=false, rolled_back |
+| page-cluster yazılamıyor | 10 / 3, ok=false | 60 / 3, ok=false, rolled_back |
+| Elle uygulama (kanıtsız) | değişmedi | değişmedi |
+
+- GUI kapısı gerçek `OptimizeTab` ile, pkexec taklidiyle denendi: iptalde ve "Verify now" sonrası vazgeçmede istek gitmiyor;
+  kanıt varken `require_verified` gidiyor.
+- Testler: ctest 156 geçti (son küçük GUI düzeltmesinden sonra ilgili 11 test yeniden geçti), tune-helper 27 geçti,
+  Python statik testlerinde önceden var olan aynı 8 hata.
+- Kalan: gerçek Legion'da ABBA + uygulama denenmedi. Rollback'in kendisinin başarısız olduğu durum denenmedi. "Apply
+  without verification" ile uygulamada otomatik rollback yok; Restore originals kullanılır.

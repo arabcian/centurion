@@ -94,6 +94,37 @@ const TUNE_STATE: &str = "/run/centurion/tune/state.json";
 static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(_: libc::c_int) { STOP.store(true, Ordering::SeqCst); }
+/// Ctrl-C, Ctrl-\, a closed terminal and a service stop all end the session cleanly (everything restored).
+fn catch_stop_signals() {
+    let stop = on_signal as *const () as libc::sighandler_t;
+    unsafe {
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGQUIT] { libc::signal(sig, stop); }
+        // `nohup` ignores SIGHUP on purpose: the session goes on without its terminal.
+        if libc::signal(libc::SIGHUP, stop) == libc::SIG_IGN { libc::signal(libc::SIGHUP, libc::SIG_IGN); }
+    }
+}
+/// The knobs, then the fan, then (only when both are back) the scene's power context. Whatever is not
+/// confirmed keeps its journal.
+fn restore_all(j: &mut Journal) -> Vec<String> {
+    let mut errs = j.restore();
+    if let Err(e) = fan_unlock() { errs.push(e); }
+    if errs.is_empty() { errs.extend(centurion_helpers::calctx::restore_scene_power()); }
+    errs
+}
+/// A panic aborts the release build before any destructor runs - printing to a closed terminal or a
+/// broken pipe is enough. Put back what the journals on disk hold first; `--restore` stays the fallback.
+/// Installed under the calibration lock, once no older journal is left.
+fn restore_on_panic() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        unsafe { libc::alarm(60); } // a lock the panicking code still holds must not hang the exit
+        report(info);
+        if Journal::load().is_ok_and(|mut j| restore_all(&mut j).is_empty()) {
+            centurion_helpers::stability::inflight_clear();
+            centurion_helpers::stability::record_calibration(false);
+        }
+    }));
+}
 
 fn die(msg: &str) -> ! { eprintln!("centurion-calibrate: {msg}"); std::process::exit(1) }
 /// A numeric option's value; None when the option is not given. A value that is missing, does not
@@ -1647,6 +1678,17 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
     Some(Analysis { risk, doubt_pairs, optima, picks, r2, cover })
 }
 
+/// Two fifths of a sequential batch go to the knobs and values measured least so far. Doubt alone
+/// never returns to an effect that no goal's decision hangs on, and too few runs leave a strong
+/// one below what the "seen" test can resolve. The best doubt-driven picks keep the rest.
+fn with_coverage(mut picks: Vec<Cfg>, batch: usize, factors: &[Factor], mix: &Mix, mut seen: Vec<Cfg>, rng: &mut Rng) -> Vec<Cfg> {
+    let cover = batch * 2 / 5;
+    picks.truncate(batch - cover);
+    seen.extend(picks.iter().cloned());
+    picks.extend(model::design(factors, cover, rng, mix, &seen));
+    picks
+}
+
 /// Hot runs of a batch go last, so the cool ones are not measured right after a heat soak.
 fn cool_first(v: Vec<Cfg>) -> Vec<Cfg> {
     let (mut cool, hot): (Vec<Cfg>, Vec<Cfg>) = v.into_iter().partition(|c| !is_hot(c));
@@ -2092,13 +2134,14 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
         let settled = an.risk < 0.35 && an.doubt_pairs == 0;
         if settled && !dp.explore { eprintln!("{name}: decisions are settled, stopping early"); break; }
         // Settled (progressive) or nothing to ask: the time goes to coverage the log still lacks.
+        let seen: Vec<Cfg> = prior.iter().cloned().chain(d.runs.iter().map(|r| r.cfg.clone())).collect();
+        let open = design_factors(&factors, &rn.unwritable);
         let picks = if settled || an.picks.is_empty() {
             if settled && !exploring { eprintln!("{name}: decisions are settled; the rest of the session fills gaps ({})", dp.name); exploring = true; }
-            let seen: Vec<Cfg> = prior.iter().cloned().chain(d.runs.iter().map(|r| r.cfg.clone())).collect();
-            model::design(&design_factors(&factors, &rn.unwritable), dp.batch, &mut rng, &dp.mix, &seen).into_iter().filter(|c| !cal.avoid_cfg(c)).collect()
+            model::design(&open, dp.batch, &mut rng, &dp.mix, &seen).into_iter().filter(|c| !cal.avoid_cfg(c)).collect()
         } else {
-            // Doubt-driven runs, heat-soaked where that state is worth its soak (`analyse`).
-            an.picks
+            // Doubt-driven runs, heat-soaked where that state is worth its soak (`analyse`), plus coverage.
+            with_coverage(an.picks, dp.batch, &open, &dp.mix, seen, &mut rng)
         };
         let mut attempted = false;
         for cfg in thermal_block(picks, batches) {
@@ -2640,10 +2683,7 @@ fn main() {
     // A managed Stop can arrive during initialization, before the normal
     // signal setup; install handlers before any hardware change.
     if centurion_helpers::caljob::managed_child() {
-        unsafe {
-            libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-            libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-        }
+        catch_stop_signals();
     }
     centurion_helpers::init();
     if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
@@ -2775,9 +2815,7 @@ fn main() {
         if centurion_helpers::calibration_hold().is_some() { die("live calibration hold: stop it before manual recovery"); }
         let mut j = Journal::load().unwrap_or_else(|e| die(&e));
         let n = j.entries.len();
-        let mut errs = j.restore();
-        if let Err(e) = fan_unlock() { errs.push(e); }
-        if errs.is_empty() { errs.extend(centurion_helpers::calctx::restore_scene_power()); }
+        let errs = restore_all(&mut j);
         let left = j.entries.len();
         println!("restored {} of {n} file(s)", n - left);
         if left > 0 && flag("--drop") {
@@ -2830,10 +2868,8 @@ fn main() {
         },
     };
     if state_active { die("an Optimizations preset is active: Restore originals first, so every knob is measured from the boot state"); }
-    unsafe {
-        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-    }
+    catch_stop_signals();
+    restore_on_panic();
     // Session conditions: nothing else changes the power context while this runs (calibration hold),
     // a scene's power context if asked, the fan held at full speed on AC, the battery reading's cadence.
     // Before the teardown exists: die() skips destructors, and a failure after this point must not
@@ -3229,10 +3265,7 @@ fn boot_run() -> i32 {
     let unlinked = centurion_helpers::tune::service_boot(centurion_helpers::calctx::BOOT_SERVICE, false);
     // Service stop / shutdown (SIGINT from both init systems, SIGTERM): end the wait or the running
     // session cleanly instead of being killed with the hold and the taken flag left behind.
-    unsafe {
-        libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
-    }
+    catch_stop_signals();
     let sessions = v["sessions"].as_u64().unwrap_or(2).clamp(1, 12);
     let budget = v["budget"].as_f64().unwrap_or(15.0).clamp(5.0, 60.0);
     let scene = v["scene"].as_str().map(str::to_owned);
@@ -3976,6 +4009,23 @@ mod tests {
         assert!(journal.entries.is_empty());
     }
 
+    /// In a process of its own: signal handlers and STOP are process-wide.
+    #[test]
+    fn every_stop_signal_ends_the_session_and_nohup_is_kept() {
+        const CASE: &str = "CENTURION_TEST_STOP_SIGNAL";
+        if let Some(sig) = std::env::var(CASE).ok().and_then(|s| s.parse::<i32>().ok()) {
+            unsafe { if sig < 0 { libc::signal(libc::SIGHUP, libc::SIG_IGN); } }
+            catch_stop_signals();
+            unsafe { libc::raise(sig.abs()); }
+            assert_eq!(STOP.load(Ordering::SeqCst), sig > 0);
+            return;
+        }
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGQUIT, libc::SIGHUP, -libc::SIGHUP] {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["every_stop_signal_ends_the_session_and_nohup_is_kept"]).env(CASE, sig.to_string()).output().unwrap();
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{sig}: {out:?}");
+        }
+    }
     #[test]
     fn recovery_journal_rejects_duplicates_and_invalid_identity() {
         let row = json!(["cpu.boost", "/sys/example", "1"]);

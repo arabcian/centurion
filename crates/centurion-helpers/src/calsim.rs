@@ -272,7 +272,9 @@ fn calibrate(sc: &Scenario, seed: u64) -> Option<(Analysis, PhaseSet, [Option<Ar
         }
         while b.n + 6 <= end {
             let Some((an, _, _)) = analysis(&sc.factors, &b.rows, 5, &mut rng) else { break };
-            let picks = if an.picks.is_empty() { model::initial_design(&sc.factors, 5, &mut rng) } else { an.picks };
+            let picks = if an.picks.is_empty() { model::initial_design(&sc.factors, 5, &mut rng) } else {
+                with_coverage(an.picks, 5, &sc.factors, &Mix::lean(), b.rows.iter().map(|r| r.cfg.clone()).collect(), &mut rng)
+            };
             for c in picks { b.run(&c); }
             b.run(&Vec::new());
         }
@@ -393,6 +395,18 @@ fn scenarios_are_well_formed() {
     assert_eq!(a.rows.iter().map(|r| r.y[0].to_bits()).collect::<Vec<_>>(), b.rows.iter().map(|r| r.y[0].to_bits()).collect::<Vec<_>>());
     let ys: Vec<f64> = a.rows.iter().map(|r| r.y[1]).collect();
     assert!(ys.windows(2).any(|w| w[0] != w[1]), "noise present");
+}
+
+#[test]
+fn a_batch_keeps_the_best_picks_and_measures_what_the_log_lacks() {
+    let fs = [fac("a", "0", &["1"]), fac("b", "0", &["1"]), fac("c", "0", &["1", "2"])];
+    let picks: Vec<Cfg> = (0..5).map(|_| vec![kv("a", "1")]).collect();
+    let seen: Vec<Cfg> = (0..20).map(|_| vec![kv("a", "1"), kv("b", "1"), kv("c", "1")]).collect();
+    let mix = Mix { cluster: 0.0, spread_k: (1, 1), ..Mix::lean() };
+    let got = with_coverage(picks.clone(), 5, &fs, &mix, seen, &mut Rng::new(1));
+    assert_eq!(got.len(), 5, "the batch size does not change");
+    assert_eq!(got[..3], picks[..3]);
+    assert!(got[3..].contains(&vec![kv("c", "2")]), "the value the log lacks: {got:?}");
 }
 
 /// "Seen" verdicts against the truth: the share of no-effect knobs called seen, and the share of

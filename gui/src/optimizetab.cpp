@@ -4237,12 +4237,12 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     {
         QStringList w;
         const QJsonObject wo = d.value(QStringLiteral("weights")).toObject();
-        for (const char *k : WEIGHT_KEYS) w << QStringLiteral("%1 %2").arg(QLatin1String(k)).arg(wo.value(k).toDouble(), 0, 'f', 2);
+        for (const char *k : WEIGHT_KEYS) w << QStringLiteral("%1 %2").arg(autotunereport::objectiveName(QLatin1String(k))).arg(wo.value(k).toDouble(), 0, 'f', 2);
         QStringList extra;
-        for (const auto &c : d.value(QStringLiteral("constraints")).toArray()) extra << QStringLiteral("constraint: ") + c.toString();
+        for (const auto &c : d.value(QStringLiteral("constraints")).toArray()) extra << tr("constraint: %1").arg(c.toString());
         for (const auto &i : d.value(QStringLiteral("live_issues")).toArray()) {
             const QJsonObject o = i.toObject();
-            extra << QStringLiteral("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
+            extra << tr("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
         }
         auto *wl = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Weights</b>&nbsp; %1%2").arg(w.join(QStringLiteral(" · ")).toHtmlEscaped(),
             extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QStringLiteral("<br>")).toHtmlEscaped()));
@@ -4255,7 +4255,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             QStringList nl;
             for (const auto &n : notes) nl << n.toString().toHtmlEscaped();
             auto *btn = new QToolButton;
-            btn->setText(QStringLiteral("Notes / Evidence (%1)").arg(notes.size()));
+            btn->setText(tr("Notes / Evidence (%1)").arg(notes.size()));
             btn->setCheckable(true);
             btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             btn->setArrowType(Qt::RightArrow);
@@ -4290,8 +4290,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     filters->addWidget(search, 1);
     v->addLayout(filters);
     auto *table = new QTableWidget(0, rich ? 6 : 4);
-    if (rich) table->setHorizontalHeaderLabels({QStringLiteral("Group"), QStringLiteral("Setting"), QStringLiteral("Value"), QStringLiteral("Source"), QStringLiteral("Confidence"), QStringLiteral("Why (for this machine)")});
-    else table->setHorizontalHeaderLabels({QStringLiteral("Group"), QStringLiteral("Setting"), QStringLiteral("Value"), QStringLiteral("Why (for this machine)")});
+    if (rich) table->setHorizontalHeaderLabels({tr("Group"), tr("Setting"), tr("Value"), tr("Source"), tr("Confidence"), tr("Why (for this machine)")});
+    else table->setHorizontalHeaderLabels({tr("Group"), tr("Setting"), tr("Value"), tr("Why (for this machine)")});
     table->verticalHeader()->hide();
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionMode(exploreOnly ? QAbstractItemView::SingleSelection : QAbstractItemView::ExtendedSelection);
@@ -4322,7 +4322,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         auto *k = new QTableWidgetItem(autotunereport::confidence(o));
         const QJsonArray traceArr = scores.value(key).toArray();
         const QString trace = autotunereport::scoreTrace(traceArr);
-        QString tip = trace.isEmpty() ? reason : QStringLiteral("Scores (value → U): ") + trace;
+        QString tip = trace.isEmpty() ? reason : tr("Scores (value → U): %1").arg(trace);
         // One row per candidate: what it does to latency, throughput and power (before weighting).
         for (const auto &cv : traceArr) {
             const QJsonObject co = cv.toObject();
@@ -4336,11 +4336,11 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             const QString by = autotunereport::decidingObjective(traceArr, reportWeights, nowWeights);
             if (w >= 0 && !by.isEmpty()) {
                 const QJsonValue v = traceArr.at(w).toObject().value(QStringLiteral("value"));
-                tip += QStringLiteral("\nWith your current weights: %1 would win (decided by the %2 weight).")
-                           .arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), by);
+                tip += QLatin1Char('\n') + tr("With your current weights: %1 would win (decided by the %2 weight).")
+                           .arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), autotunereport::objectiveName(by));
             }
         }
-        for (auto *it : {s, k}) it->setToolTip(tip);
+        for (auto *it : {s, k}) { it->setToolTip(tip); it->setData(Qt::UserRole, !trace.isEmpty()); }
         table->setItem(r, 3, s); table->setItem(r, 4, k); table->setItem(r, 5, e);
     };
     int changing = 0;
@@ -4354,15 +4354,15 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             changing += ch;
             const QString was = since.value(r.key);
             add(r.key, r.group, r.label, shown + (!known ? tr(" (live unverified)") : ch ? QString() : QStringLiteral("  (=)")) + (was.isEmpty() ? QString() : QStringLiteral("  ↻")),
-                was.isEmpty() ? why.value(r.key).toString() : QStringLiteral("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch);
+                was.isEmpty() ? why.value(r.key).toString() : tr("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch);
         }
     }
     const QJsonObject run = preset.value("run").toObject();
     if (why.contains("run"))
-        add(QStringLiteral("run"), QStringLiteral("Launch"), QStringLiteral("Game launch boost"),
+        add(QStringLiteral("run"), tr("Launch"), tr("Game launch boost"),
             QStringLiteral("nice %1 · %2%3").arg(run.value("nice").toInt()).arg(run.value("affinity").toString(),
-                run.value("timerslack_ns").toInt(0) > 0 ? QStringLiteral(" · precise timers") : QString())
-                + (run.value("slice_us").toInt(0) > 0 ? QStringLiteral(" · slice %1 µs").arg(run.value("slice_us").toInt()) : QString()), why.value("run").toString(), true);
+                run.value("timerslack_ns").toInt(0) > 0 ? tr(" · precise timers") : QString())
+                + (run.value("slice_us").toInt(0) > 0 ? tr(" · slice %1 µs").arg(run.value("slice_us").toInt()) : QString()), why.value("run").toString(), true);
     table->resizeRowsToContents();
     onlyChanges->setText(tr("Changes or unverified"));
     auto *count = new QLabel;
@@ -4399,7 +4399,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             const auto *item = table->item(r, c);
             if (!item) continue;
             lines << table->horizontalHeaderItem(c)->text() + QStringLiteral(": ") + item->text();
-            if (item->toolTip().startsWith(QStringLiteral("Scores"))) lines << item->toolTip();
+            if (c >= 3 && item->data(Qt::UserRole).toBool()) lines << item->toolTip();
         }
         detail->setPlainText(lines.join(QStringLiteral("\n")));
     });
@@ -4445,7 +4445,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         QStringList p;
         for (const char *k : {"latency", "throughput", "power", "memory"}) {
             const QJsonArray a = o.value(QLatin1String(k)).toArray();
-            if (a.size() == 2 && a[0].isDouble() && a[1].isDouble() && std::isfinite(a[0].toDouble()) && std::isfinite(a[1].toDouble()) && a[1].toDouble() >= 0) p << QStringLiteral("%1 %2 % ± %3").arg(QLatin1String(k)).arg(a[0].toDouble() * 100.0, 0, 'f', 1).arg(a[1].toDouble() * 100.0, 0, 'f', 1);
+            if (a.size() == 2 && a[0].isDouble() && a[1].isDouble() && std::isfinite(a[0].toDouble()) && std::isfinite(a[1].toDouble()) && a[1].toDouble() >= 0) p << QStringLiteral("%1 %2 % ± %3").arg(autotunereport::objectiveName(QLatin1String(k))).arg(a[0].toDouble() * 100.0, 0, 'f', 1).arg(a[1].toDouble() * 100.0, 0, 'f', 1);
         }
         return p.join(QStringLiteral(" · "));
     };
@@ -4506,7 +4506,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             for (const auto &y : o.value(QStringLiteral("flips")).toArray()) f << y.toString();
             lines << QStringLiteral("%1 = %2: %3").arg(o.value("key").toString(), o.value("value").toString(QStringLiteral("(leave)")), f.join(QStringLiteral("; ")));
         }
-        auto *l = muted(QStringLiteral("Close calls (a weight 30 % lower / higher changes them):\n") + lines.join(QLatin1Char('\n')));
+        auto *l = muted(tr("Close calls (a weight 30 % lower / higher changes them):") + QLatin1Char('\n') + lines.join(QLatin1Char('\n')));
         l->setWordWrap(true);
         l->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->addWidget(l);
@@ -4617,8 +4617,7 @@ void OptimizeTab::applySelected(const QString &home) {
         for (const Row &r : rows_) if (!r.home.isEmpty()) values.remove(r.key);
     if (values.isEmpty()) { QMessageBox::information(this, tr("Apply"), tr("No row is checked.")); return; }
     const QJsonObject instances = selectedStorage(values, true);
-    QStringList risky;
-    for (const Row &r : rows_) if (values.contains(r.key) && r.caution && differs(r)) risky << "• " + r.label + " → " + (r.combo ? r.combo->currentText() : editorValue(r));
+    const QStringList risky = riskyChanges(values);
     QString summary = tr("Apply %1 selected setting(s) to the running system? This does not save a boot preset.").arg(values.size());
     if (!risky.isEmpty()) summary += tr("\n\nThese changes can cost stability, heat or idle power:\n") + risky.join(QLatin1Char('\n'));
     QMessageBox preview(risky.isEmpty() ? QMessageBox::Question : QMessageBox::Warning,
@@ -4627,43 +4626,55 @@ void OptimizeTab::applySelected(const QString &home) {
     preview.setDetailedText(changePreview(values, false));
     preview.setDefaultButton(QMessageBox::No);
     if (preview.exec() != QMessageBox::Yes) return;
-    // An autotuned preset with potentially destabilizing changes must be
-    // proved against the *current boot baseline* before Apply. For ordinary
-    // manual presets the legacy explicit caution confirmation still applies.
-    const QJsonObject preset = presetObject(loadedPreset_);
-    const bool autoPreset = home.isEmpty() && preset.value(QStringLiteral("autotune")).isObject();
+    bool requireVerified = false;
+    if (home.isEmpty() && !confirmAutotuneRisk(loadedPreset_, values, &requireVerified)) return;
+    applyValues(values, loadedPreset_, requireVerified, false, instances);
+}
+
+QStringList OptimizeTab::riskyChanges(const QJsonObject &values) const {
+    QStringList risky;
+    for (const Row &r : rows_) if (values.contains(r.key) && r.caution && differs(r)) risky << "• " + r.label + " → " + (r.combo ? r.combo->currentText() : editorValue(r));
+    return risky;
+}
+
+// An autotuned preset with potentially destabilizing changes must be
+// proved against the *current boot baseline* before Apply. For ordinary
+// manual presets the legacy explicit caution confirmation still applies.
+bool OptimizeTab::confirmAutotuneRisk(const QString &name, const QJsonObject &values, bool *requireVerified) {
+    const QJsonObject preset = presetObject(name);
+    if (!preset.value(QStringLiteral("autotune")).isObject()) return true;
     // Extensive = many rows that actually change something (an autotuned preset checks every row,
     // most of them already at their live value).
     int changed = 0;
     for (const Row &r : rows_) if (values.contains(r.key) && differs(r)) ++changed;
-    const bool highRisk = !risky.isEmpty() || changed >= 12;
+    const QStringList risky = riskyChanges(values);
+    // No rows yet (tray, before the first describe): the risk is unknown, so ask.
+    if (!rows_.isEmpty() && risky.isEmpty() && changed < 12) return true;
+    // The proof holds only from the boot settings; the helper refuses it while other tuning is active.
+    bool clean = state_.value("refcount").toInt() == 0;
+    for (const auto &key : state_.value("keys").toArray()) clean &= key.toString() == QLatin1String("pci.latency_timer");
     const QJsonObject criteria = preset.value(QStringLiteral("autotune")).toObject();
-    if (autoPreset && highRisk && !verifiedAutotunePreset(loadedPreset_, values, criteria)) {
-        if (!validPresetName(loadedPreset_) || !storeHas(loadedPreset_) ||
-            preset.value(QStringLiteral("values")).toObject() != values) {
-            QMessageBox::warning(this, tr("Verify before apply"),
-                tr("Save these exact settings as a preset and approve its root-owned copy first. "
-                   "Any changed value invalidates the previous ABBA verification."));
-            return;
-        }
-        auto *question = new QMessageBox(QMessageBox::Warning, tr("ABBA verification required"),
-            tr("This autotuned preset contains high-risk or extensive changes. "
-               "Run a paired ABBA benchmark against your boot settings before applying it? "
-               "The test temporarily changes settings, journals originals, and restores them.\n\n"
-               "Some settings (SMT, power limits, TCC offset, IRQ affinity, radios…) cannot be measured by ABBA; "
-               "a preset containing them never passes and can only be applied without verification."),
-            QMessageBox::Cancel, this);
-        QPushButton *verify = question->addButton(tr("Verify now"), QMessageBox::AcceptRole);
-        QPushButton *anyway = question->addButton(tr("Apply without verification"), QMessageBox::DestructiveRole);
-        question->exec();
-        const QAbstractButton *clicked = question->clickedButton();
-        question->deleteLater();
-        if (clicked == anyway) { applyValues(values, loadedPreset_, false, false, instances); return; }
-        if (clicked != verify) return;
-        startPresetVerification(loadedPreset_, values, criteria);
-        return;
+    if (clean && verifiedAutotunePreset(name, values, criteria)) { *requireVerified = true; return true; }
+    if (!validPresetName(name) || !storeHas(name) || preset.value(QStringLiteral("values")).toObject() != values) {
+        QMessageBox::warning(this, tr("Verify before apply"),
+            tr("Save these exact settings as a preset and approve its root-owned copy first. "
+               "Any changed value invalidates the previous ABBA verification."));
+        return false;
     }
-    applyValues(values, loadedPreset_, autoPreset && highRisk, false, instances);
+    QMessageBox question(QMessageBox::Warning, tr("ABBA verification required"),
+        tr("This autotuned preset contains high-risk or extensive changes. "
+           "Run a paired ABBA benchmark against your boot settings before applying it? "
+           "The test temporarily changes settings, journals originals, and restores them.\n\n"
+           "Some settings (SMT, power limits, TCC offset, IRQ affinity, radios…) cannot be measured by ABBA; "
+           "a preset containing them never passes and can only be applied without verification."),
+        QMessageBox::Cancel, this);
+    question.setTextFormat(Qt::PlainText);
+    if (!risky.isEmpty()) question.setInformativeText((tr("\n\nThese changes can cost stability, heat or idle power:\n") + risky.join(QLatin1Char('\n'))).trimmed());
+    QPushButton *verify = question.addButton(tr("Verify now"), QMessageBox::AcceptRole);
+    QPushButton *anyway = question.addButton(tr("Apply without verification"), QMessageBox::DestructiveRole);
+    question.exec();
+    if (question.clickedButton() == verify) startPresetVerification(name, values, criteria);
+    return question.clickedButton() == anyway;
 }
 
 void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, bool requireVerified, bool approvedPreset,
@@ -4674,6 +4685,14 @@ void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, 
     if (requireVerified) req["require_verified"] = true;
     runOp(req, tr("Apply"), [this, values](const QJsonObject &res) {
         const auto result = tuneoutcome::applied(res, values);
+        if (res.contains(QStringLiteral("rolled_back"))) {
+            const bool complete = res.value("rolled_back").toBool();
+            const QString text = complete ? tr("Apply failed; the previous values were restored.")
+                : tr("Apply failed and not every previous value could be restored. Check the live values, then use Restore originals.");
+            showStatus(text, complete ? theme::WARN : theme::DANGER, 15000);
+            QMessageBox::warning(this, tr("Apply"), text + QStringLiteral("\n\n") + (result.errors + result.mismatches).join('\n'));
+            return;
+        }
         QString msg = tr("Applied: %1 file(s) written").arg(result.written);
         if (result.skipped) msg += tr(", %1 not available").arg(result.skipped);
         const auto omitted = res.value("approval_omitted_keys").toArray();
@@ -4696,19 +4715,21 @@ void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, 
     });
 }
 
-bool OptimizeTab::applyNamedPreset(const QString &name) {
-    if (busy_) return false;
+OptimizeTab::NamedApply OptimizeTab::applyNamedPreset(const QString &name, bool confirmRisk) {
+    if (busy_) return NamedApply::Unavailable;
     const QJsonObject p = presetObject(name);
-    if (p.isEmpty()) return false;
+    if (p.isEmpty()) return NamedApply::Unavailable;
     const auto all = p.value("values").toObject();
     if (all.isEmpty() || !storeFresh(name, p)) {
         showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
-        return false;
+        return NamedApply::Unavailable;
     }
     loadPresetObject(p, nullptr);
     loadedPreset_ = name;
-    applyValues(all, name, false, true);
-    return true;
+    bool requireVerified = false;
+    if (confirmRisk && !confirmAutotuneRisk(name, all, &requireVerified)) return NamedApply::Declined;
+    applyValues(all, name, requireVerified, true);
+    return NamedApply::Started;
 }
 
 void OptimizeTab::revertRow(const QString &key) {
@@ -4906,6 +4927,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
                     if (row.isObject()) receipts.append(tunejournal::receipt(row.toObject()));
             }
             if (op == "restore_defaults") for (const auto &v : r.json.value("applied").toArray()) if (v.isObject()) receipts.append(tunejournal::receipt(v.toObject()));
+            for (const auto &v : r.json.value("rollback_per_key").toArray()) receipts.append(tunejournal::receipt(v.toObject()));
             tx.insert("receipts",receipts);
             tx.insert("finished",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
             tx.insert("reply",!r.reached ? "unknown" : r.ok() ? "reported_ok" : "reported_failure");

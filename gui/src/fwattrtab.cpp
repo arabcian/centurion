@@ -29,6 +29,7 @@
 #include "experimentalui.h"
 
 #include <QDir>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QHeaderView>
@@ -318,6 +319,36 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
                 });
             });
             if (!spins->isEmpty()) ol->addWidget(btn);
+            if (r.json.contains("cpu_oc")) {
+                const QJsonValue state = r.json.value("cpu_oc");
+                auto *sw = new QCheckBox(tr("CPU overclocking switch"));
+                sw->setChecked(state.toBool());
+                sw->setEnabled(state.isBool());
+                sw->setToolTip(state.isBool()
+                    ? tr("The BIOS's own switch for CPU overclocking (firmware feature 0x01080200). Its state is read back,\n"
+                         "but what the BIOS changes with it has not been tested. Asks for the administrator password.")
+                    : tr("The firmware answers only while the full-power adapter is connected."));
+                navigationtargets::mark(sw, QStringLiteral("fw.oc.switch"), QStringLiteral("CPU overclocking switch"), QStringLiteral("BIOS CPU OC overclock hız aşırtma anahtarı"));
+                connect(sw, &QCheckBox::clicked, this, [this, sw, note](bool on) {
+                    const auto undo = [sw, on] { sw->setChecked(!on); sw->setEnabled(true); };
+                    if (QMessageBox::question(this, tr("CPU overclocking switch"),
+                            tr("Turn the BIOS's CPU overclocking switch %1?\n\nThis was read from the firmware code and has not been tested on "
+                               "hardware. If the laptop does not start afterwards, load the BIOS defaults.").arg(on ? tr("on") : tr("off")))
+                        != QMessageBox::Yes) { undo(); return; }
+                    sw->setEnabled(false);
+                    prewrite::backupThen(QStringLiteral("biosoc"), this, [this, sw, note, on, undo] {
+                        privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), QJsonObject{{"op", "set_cpu_oc"}, {"on", on}}, this,
+                                        [sw, note, undo](const privileged::Result &r) {
+                            if (!r.ok()) { undo(); note->setText(tr("Failed: %1").arg(r.message())); return; }
+                            sw->setEnabled(true);
+                            sw->setChecked(r.json.value("cpu_oc").toBool());
+                            note->setText(r.json.value("verified").toBool() ? tr("CPU overclocking switch saved")
+                                : tr("Request sent, but the firmware still reports the old state — check again after a restart"));
+                        }, privileged::FIRMWARE_TIMEOUT_MS);
+                    });
+                });
+                ol->addWidget(sw);
+            }
             ol->addStretch(1);
             ol->addWidget(note);
             QString status = mode == 0 ? QStringLiteral("OC is disabled in BIOS setup — values are ignored")

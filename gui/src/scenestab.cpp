@@ -69,6 +69,7 @@
 #include <QSignalBlocker>
 #include <QSet>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShowEvent>
@@ -464,6 +465,27 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
 
     // Global shortcut: not a step — the desktop's GlobalShortcuts portal applies the scene when it is pressed.
     shortcut_ = new QKeySequenceEdit;
+    // Held down, the Copilot key is Meta+Shift (plus F23, which nothing binds): with F1 the desktop sees Meta+Shift+F1.
+    auto *scCopilot = new QPushButton(tr("Copilot + F…"));
+    scCopilot->setObjectName("btnMini");
+    scCopilot->setToolTip(tr("Hold the keyboard's Copilot key and press F1–F12 to apply this scene.\n"
+                             "The keyboard sends the Copilot key as Meta+Shift, so the field shows Meta+Shift+F1."));
+    auto *copilotMenu = new QMenu(scCopilot);
+    scCopilot->setMenu(copilotMenu);
+    connect(copilotMenu, &QMenu::aboutToShow, this, [this, copilotMenu] {
+        copilotMenu->clear();
+        QHash<QString, QString> used;
+        for (const QString &name : scenes::names())
+            if (const auto s = scenes::load(name); s && name != loaded_.name) used.insert(s->shortcut, name);
+        for (int n = 1; n <= 12; ++n) {
+            const QString keys = QStringLiteral("Meta+Shift+F%1").arg(n), owner = used.value(keys);
+            QAction *a = copilotMenu->addAction(QStringLiteral("Copilot + F%1").arg(n) + (owner.isEmpty() ? QString() : QStringLiteral(" — ") + owner));
+            a->setEnabled(owner.isEmpty());
+            connect(a, &QAction::triggered, this, [this, keys] {
+                shortcut_->setKeySequence(QKeySequence::fromString(keys, QKeySequence::PortableText));
+            });
+        }
+    });
     auto *scClear = new QPushButton(tr("Clear"));
     scClear->setObjectName("btnMini");
     shortcutNote_ = muted(QString());
@@ -480,6 +502,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     connect(shortcutConfigure_, &QPushButton::clicked, win_->shortcuts(), &GlobalShortcuts::configure);
     auto *scl = new QHBoxLayout;
     scl->addWidget(shortcut_, 1);
+    scl->addWidget(scCopilot);
     scl->addWidget(scClear);
     scl->addWidget(shortcutConfigure_);
     scv->addLayout(scl);

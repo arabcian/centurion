@@ -609,7 +609,11 @@ in the phase's newest session - is left out of these counts: it can never reach
    heat-soaked run adds its soak). Measured on the offline simulator
    (`sim::sweep`, 16 seeds x 6 noise/budget cases, two seed sets): the decision
    quality is unchanged within noise (0.6436 vs 0.6457 before; ±0.01 between seed
-   sets). The phase stops early when the expected number of
+   sets). Two fifths of each batch (2 of 5) are not chosen by doubt: they go to the
+   knobs and values measured least so far, because doubt never returns to an effect no
+   goal's decision hangs on. On the synthetic machines this raised the detection of
+   strong effects from 0.86 to 0.93 at the same number of runs (mean regret 0.075 to
+   0.079). The phase stops early when the expected number of
    wrong decisions drops below 0.35 and no interaction is left in doubt.
 3. *Dose refinement* (deep/max). For numeric knobs of the predicted optima the
    geometric midpoints between the chosen dose and its measured neighbours (never between
@@ -1152,7 +1156,11 @@ process refuses the user's signals); it stops and restores on its own. A failed
 verification never automatically applies the preset; run
 `sudo centurion-calibrate --restore` if the interrupted runner reports an
 unrestored journal. Ordinary manual presets retain their previous warning
-and apply workflow.
+and apply workflow. **Apply preset** and the tray menu pass the same check; scenes, game mode,
+the boot preset and the drift watch's re-apply do not ask.
+
+An Apply authorized by such a record is all or nothing: if a value is refused or reads back
+differently, the helper writes the previous values back and reports whether that was complete.
 
 The GUI passes the goal and objective weights saved with the autotuned preset, including
 when the preset has a custom name. A verification record matches those criteria and the exact

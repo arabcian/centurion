@@ -43,7 +43,9 @@ inline Apply applied(const QJsonObject &reply, const QJsonObject &requested) {
         out.written += row.value("written").toInt();
         out.refused += row.value("refused").toInt();
         if (row.contains("skipped")) ++out.skipped;
-        if (!row.value("ok").toBool()) out.errors << key + ": " + row.value("error").toString();
+        // A row that failed only by its readback has no error text: its mismatch lines say it.
+        if (!row.value("ok").toBool() && !(row.value("error").toString().isEmpty() && !row.value("mismatch").toArray().isEmpty()))
+            out.errors << key + ": " + row.value("error").toString();
         out.notStuck += row.value("mismatch_count").toInt();
         for (const auto &m : row.value("mismatch").toArray())
             out.mismatches << key + ": " + m.toString();

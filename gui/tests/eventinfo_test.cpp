@@ -104,6 +104,10 @@ int main(int argc, char **argv) {
           == QStringLiteral(R"(A "quoted" path C:\Temp $HOME)"));
     CHECK(pretty(QStringLiteral(R"(PRETTY_NAME=A\ B\'\")")) == QStringLiteral("A B'\""));
     CHECK(pretty(QStringLiteral("PRETTY_NAME=Linux\\ \r\n")) == QStringLiteral("Linux "));
+    // A CR without an LF at the end of the file is data (escaped here), as in distro.rs.
+    CHECK(familyOf(QStringLiteral("ID=Arch\\\r")) == QLatin1String("arch"));
+    CHECK(pretty(QStringLiteral("PRETTY_NAME=Linux\\\r")) == QStringLiteral("Linux\r"));
+    CHECK(pretty(QStringLiteral("PRETTY_NAME=Linux\\\r\n")).isEmpty());
     CHECK(pretty(QStringLiteral("PRETTY_NAME=\"first\"\nPRETTY_NAME=\"second\" # note\nPRETTY_NAME=\"invalid\"junk\n"))
           == QStringLiteral("second"));
     CHECK(pretty(QStringLiteral("PRETTY_NAME=\"first\"\nPRETTY_NAME=\"\"\n")).isEmpty());

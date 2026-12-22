@@ -9,8 +9,10 @@
 namespace autotunereport {
 // key -> decision object; empty when the JSON predates the field (old report layout then).
 QHash<QString, QJsonObject> decisionsByKey(const QJsonObject &report);
-// "Rule", "Estimate", "Measured", "Joint", "Pinned", "Evidence", "Audit", "Retired".
+// "Rule", "Estimate", "Measured", "Joint", "Pinned", "Evidence", "Audit", "Retired", translated; an unknown source as it is.
 QString badge(const QString &source);
+// Display name of an objective or weight key ("power"), translated; an unknown key as it is.
+QString objectiveName(const QString &key);
 // Gain with uncertainty, evidence count and observability when the report provides them.
 QString confidence(const QJsonObject &decision);
 // key -> "was 512 (new data)" for the keys that changed since the last run ("diff_vs_last").
@@ -28,6 +30,6 @@ QString tradeoff(const QJsonObject &candidate);
 int winnerUnder(const QJsonArray &trace, const QJsonObject &weights);
 
 // Why the winner changes between two weight sets: the objective whose weight change moved the
-// new winner's lead over the old winner the most ("power"); empty when the winner stays.
+// new winner's lead over the old winner the most (its key, "power"); empty when the winner stays.
 QString decidingObjective(const QJsonArray &trace, const QJsonObject &before, const QJsonObject &after);
 }

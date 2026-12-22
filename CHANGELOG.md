@@ -62,6 +62,45 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Each capture window also lists the keys and switches that hotkey devices report, with their scan codes, and says when an action
   reaches the desktop as a key that a shortcut can use. Keyboards that can type are never read.
 
+### Calibration
+- Sequential calibration batches keep two fifths of their runs for the knobs and values measured least, at the same total
+  number of runs. Strong effects are missed less often (AT-A3); the independent acceptance simulation still fails on one
+  of three machines.
+- Closing the terminal, Ctrl-\ or a crash (a broken output pipe is enough) no longer leaves a calibration's test values,
+  fan lock or scene power in effect: they are put back as after Ctrl-C (CAL-S01). A run started with `nohup` goes on.
+- An Autotune preset applied on its ABBA proof now holds entirely or not at all: if a setting is refused or reads back
+  differently, the previous values are restored (CAL-A06). "Apply preset" and the tray menu ask the same high-risk question
+  as "Apply checked"; with other tuning active, where the proof does not hold, the dialog appears instead of an error.
+
+### Distribution detection
+- The GUI and the helper read a carriage return at the very end of `os-release` (no line feed after it) the same way, so
+  both always pick the same distribution family.
+
+### GUI
+- Health → This boot saves the report filter once typing pauses instead of on every key, and says when it cannot be saved.
+- The Autotune report's source, objective, table and score labels follow the interface language (Turkish added).
+
+### Recommended sysctl settings
+- *Configuration files* → sysctl: **Recommended settings…** offers general performance and latency values (swap, writeback,
+  metadata cache, memory-map limit, BBR + fq, TCP latency, receive backlog) chosen for the machine's swap type and kernel.
+  A live value that already goes further is never lowered, a key already set in the file is not ticked, and the three
+  settings with a real cost are listed unticked. Nothing is written before *Save…*.
+
+### More kernel and firmware settings
+- 33 more manual rows: TCP buffer ceilings, retransmit, SACK compression, keepalive and FIN times, RFS and deferred
+  buffer frees (Network Tuning); async depth, request timeout, largest discard and write cache (Storage Tuning);
+  overcommit, reserves, huge pages, FUSE request size, watchdog threshold and slice scaling (Kernel Tuning); suspend,
+  hibernation, built-in microphone gain and NVMe temperature warning (Devices). Built-in presets, calibration and
+  Autotune do not pick them. A row that owns one number of a sysctl list leaves the others as they are.
+- On the verified 83RU firmware only: power sub-level of Balanced and Performance, the firmware's logo light and white
+  backlight level (Home), and the BIOS's CPU overclocking switch (Firmware tab, administrator password). These come from
+  the firmware's code, are read back after every write and **have not been tested on hardware yet**.
+- Boot advisor: `lenovo_wmi_other.expose_all_fans` and `relax_fan_constraint`.
+
+### Copilot key for scenes
+- Scenes → Shortcut → **Copilot + F…** gives a scene one of Copilot+F1 to F12. The keyboard sends a held Copilot key as
+  Meta+Shift, so the saved shortcut is Meta+Shift+F1 and so on; keys used by another scene are listed with its name.
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

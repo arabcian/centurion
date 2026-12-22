@@ -50,10 +50,11 @@ bool coSearchBlocks(const QString &helper, const QJsonObject &request) {
         return request.contains("profile") || device == QLatin1String("charge_type")
             || device == QLatin1String("charge_end_threshold") || device == QLatin1String("charge_behaviour")
             || (request.value("wmae_toggle").toString() == QLatin1String("set")
-                && (key == QLatin1String("rapid_charge") || key == QLatin1String("dgpu")));
+                && (key == QLatin1String("rapid_charge") || key == QLatin1String("dgpu")))
+            || (request.value("wmae_toggle").toString() == QLatin1String("set_level") && key == QLatin1String("sub_level"));
     }
     if (helper == QLatin1String("legion-firmware-helper") || helper == QLatin1String("legion-gpu-helper"))
-        return op == QLatin1String("set_gpu_mode") || op == QLatin1String("set_igpu_mode") || op == QLatin1String("dgpu_restore");
+        return op == QLatin1String("set_cpu_oc") || op == QLatin1String("set_gpu_mode") || op == QLatin1String("set_igpu_mode") || op == QLatin1String("dgpu_restore");
     if (helper == QLatin1String("sysadmin-helper")) {
         const QString key = request.value("key").toString();
         return op == QLatin1String("drop_caches") || (op == QLatin1String("sysfs_set")

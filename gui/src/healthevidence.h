@@ -13,22 +13,27 @@ class QComboBox;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
+class QTimer;
 
 class HealthEvidencePage : public QWidget {
     Q_OBJECT
 public:
     explicit HealthEvidencePage(QWidget *parent = nullptr);
+    ~HealthEvidencePage() override;
 
 private:
     void collect();
     void display(const QJsonObject &reply);
     void applyFocus();
+    void saveFocus();
     QComboBox *focus_ = nullptr;
     QStackedWidget *reports_ = nullptr;
     QComboBox *component_ = nullptr;
     QPushButton *nextFinding_ = nullptr;
     QPushButton *scan_ = nullptr;
     QLabel *status_ = nullptr;
+    QTimer *saveTimer_ = nullptr;
+    QString savedFocus_;
     QList<DiagReportView *> views_;
     bool busy_ = false;
 };
