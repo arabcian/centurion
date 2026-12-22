@@ -22,10 +22,10 @@ Bu rapor işi devralan modele yazıldı ve önceki konuşmayı görmediğini var
 | `74831e5` | T20 GPU bağlantısı yük altında |
 | `964ec6c` | `main` (`c33ee36`) dala birleştirildi, çakışmasız |
 
-**`main`'e alma:** Kullanıcı onay verdi: CI geçince `main` ve `experimental` aynı commit'e fast-forward edilecek. Rapor yazılırken `964ec6c` için CI çalışması `51020920413` sürüyordu. İlk işin bunun yapılıp yapılmadığına bakmak:
+**`main` durumu:** Yukarıdaki commit'ler ve E1 düzeltmesi (`0cd790b`) `934b394` ile `main` ve `experimental`'da. E2 düzeltmesi (`752365d`) için kullanıcı "CI geçince al" dedi; bu satır yazılırken CI sürüyordu. Alındı mı diye bak:
 
 ```bash
-git fetch origin && git log --oneline -3 origin/main && git merge-base --is-ancestor 964ec6c origin/main && echo alinmis
+git fetch origin && git merge-base --is-ancestor 752365d origin/main && echo alinmis
 ```
 
 ## 2. Kullanıcı tercihleri ve kurallar
@@ -43,23 +43,55 @@ Değişmez davranışlar:
 - PIN kilidi, yazma kilidi, sayfa gizleme ve geri alma davranışı korunur. Geciken yanıt yeni koşuya karışmaz (`lockEpoch_`, `samplingGeneration_`).
 - Paylaşılan rapora UUID, seri numarası, serbest metin veya özel sahne adı girmez.
 
-## 3. Önerilen sıra
+## 3. Devir tablosu
 
-Efor: K küçük, O orta, B büyük.
+Yalnızca açık işler, önerilen sırayla. Efor: K küçük, O orta, B büyük. Kabul ölçütü ve ayrıntı Bölüm 4'te. "Öneri" sütunundaki eşikler plandan değil, bu raporu yazandan gelir.
 
-| Sıra | İş | Efor | Neden bu sırada |
-|---|---|---|---|
-| – | E1 uyku ve kayıp doğrulama zinciri | K | Düzeltildi |
-| – | E2 sahne adı | K | Düzeltildi |
-| 3 | T11 tutarsızlık ve çift farkları | K | Veri zaten var, yalnızca rapor değişir |
-| 4 | T16 geri alma sonucu | O | NVIDIA mesajı bugün yanıltabiliyor |
-| 5 | T09, ardından T10 | O | T10, T09'un olay dizisine dayanır |
-| 6 | T13 | O | T14'ün ön koşulu |
-| 7 | T12 | O | T11 koşu kayıtlarını kullanır |
-| 8 | T14 | O | T13 ve tercihen T12 gerekir |
-| 9 | T15 | O | Önceki maddelerin ortak bilgisini kullanır |
+### 3.1 Kod işleri
 
-Donanım kabulü (Bölüm 7) bunlardan bağımsızdır ve hemen yapılabilir. T18 ve T20'nin eşikleri gerçek veriyle değişebileceği için erken yapılması iyi olur.
+| Sıra | Madde | Eksik | Çözüm önerisi | Dokunulacak yer | Bitti sayılması için test | Efor | Bağımlılık |
+|---|---|---|---|---|---|---|---|
+| 1 | T11 | Çelişen çiftlere "belirgin fark yok" deniyor; B₁−A₁ ve B₂−A₂ görünmüyor | İki farkı tabloya ekle. İşaretler ters ve ikisi de blok içi gürültüden büyükse "tutarsız" yaz | `abPower()`, `abReport()` | Ters büyük çiftler "tutarsız"; ters küçük çiftler "belirgin fark yok"; aynı yönlü çiftlerde sonuç değişmez | K | – |
+| 2 | T11 | Bloklar medyan yerine ortalamayla özetleniyor | Ortalamayı koru, gerekçeyi tablo notuna yaz. Medyana geçilecekse günlük kaydına yöntem alanı ekle | `abPower()`, `abRecord()` | Eski kayıtlar yeni yöntemle aynı tekrarda sayılmaz | K | – |
+| 3 | T16 | NVIDIA'da kayıt geri alınınca "özgün değer geri geldi" deniyor; çalışan modül eski değerde olabilir | NVIDIA için "Kayıtlı değer geri alındı, sürücü yeniden yüklenince geçerli olur" mesajı | `TestingKnobDialog::control()`, `TestingPage::restoreAll()` | NVIDIA ve diğer türlerde farklı mesaj; T06 satırı "bekliyor" kalır | K | – |
+| 4 | T14 (ilk parça) | Uyarı ve kritik sıcaklık dakikaları raporda yok | Yardımcının zaten döndürdüğü iki sayaç için fark sütunu ekle | `nvmeThermal()` | Farklı disk, firmware veya açılışta fark yazılmaz | K | – |
+| 5 | T16 | Özgün / istenen / okunan / son değer tablosu yok; PCIe'de birlikte dönen L1 durumları listelenmiyor | `restore()` her ayar için `{label, original, applied, live}` döndürsün, arayüz tabloyu göstersin | `testing_journal.rs`, `testing_knobs.rs` `control()`, diyalog | Dışarıdan değişen değer ezilmez ve tabloda görünür; biri hata verince diğerlerinin sonucu kaybolmaz | O | 3 |
+| 6 | T09 | Bildirimler koda göre sıralı; eylem değişince pencereler siliniyor; ortak kod işaretlenmiyor | Pencereye eylem adı ve sıralı `{ms, olay}` listesi ekle; pencereleri eylem başına sakla; başka eylemde de görülen kodu "ortak" say ve aday yapma | `WmiWindow`, `wmiReport()`, `startWmi()`, `stopWmi()` | E3/E7 ile E5/E7/E9 örneğinde E7 ortak; boşluklu pencere kesin sonuç vermez | O | – |
+| 7 | T10 | Bildirimden durum değişimine geçen süre yok; uyumsuz durumlar ayrılmıyor | Pencere boyunca profil ve güç kaynağını arka planda sık oku; süreyi iki okuma arası aralık olarak ver; "olay var, değişim yok" ve tersini ayrı bulgu yap | `beginWmiWindow()`, `stopWmi()`, `wmiReport()` | Dört durum: ikisi de var, yalnız olay, yalnız değişim, değişim olaydan önce | O | 6 |
+| 8 | T10 | Klavye aydınlatması gözlenmiyor | Tek ve salt okunur güvenilir kaynak varsa ekle, yoksa "gözlenmedi" yaz | Örnekleyici | Kaynak yokken değişim iddiası çıkmaz | O | 7 |
+| 9 | T13 | Referans her okumada değişiyor | "Referansı sabitle" düğmesi; ara okuma yalnızca karşılaştırır | `readNvme()`, `previousNvme_` | Üç ara okumadan sonra referans aynı | K | – |
+| 10 | T13 | Soğuma eğrisi, 3 °C yakına dönüş, ek sensörler ve en düşük pay yok; kullanıcının kendi yükü izlenemiyor | Yük başlatmayan izleme; sıcaklığı hwmon etiketiyle oku, SMART / HCTM yalnızca başta ve sonda | `NvmeLoad` yanında yeni izleme, `nvmeLoad()` raporu | Dönüş süresi; "henüz dönmedi"; geçersiz üst sınır atılır; Composite eşiği ek sensöre uygulanmaz | O | 9 |
+| 11 | T12 | Az örnekte p95 uyarısı yok | 20'den az okumada p95 yanına uyarı | `latency()`, `shownLatency()` | 4 ve 19 okumada uyarı var, 20'de yok | K | – |
+| 12 | T12 | Ölçüm listesi, tür, birim ve örnek sayısı yok; güç, gecikme, AER ve askı oranı ayrı yerlerde | Sayı listesi yapıştırma, tür ve birim seçimi; A/B için tek özet tablosu | `LinkRun`, `pcieComparison()`, PCIe sekmesi | Ağ RTT'si ile disk gecikmesi karşılaştırılmaz; geçersiz satır sayısı yazılır; AER artışı güç kazancıyla aynı satırda | O | 11 |
+| 13 | T14 | HCTM, APST, I/O hacmi ve gecikmeyi birleştiren rapor yok; diğer ayarın sabitliği denetlenmiyor | Sabit referans üzerine birleşik rapor; I/O için `/sys/block/<disk>/stat`; iki ayar değiştiyse yalnızca gözlem yaz | `nvmeThermal()` yanında yeni rapor | Sıfırlanan sayaç, farklı disk ve iki ayar birden değişme senaryoları | O | 4, 10, 12 |
+| 14 | T15 | Kayıtlı tarif, "Tekrarla" ve ön koşul listesi yok | İlk sürüm yalnızca Power Limit Drift: süre, canlı GPU seçimi, profil, güç kaynağı, cihaz kimliği. Önce uyuşmayanları göster | `startWatch()`, QSettings | Farklı cihaz veya profil sessizce kabul edilmez; kayıtta komut veya ayar değeri yok | O | Karar 5 |
+| 15 | T03 | Yeni değerde geçen süre ve eski değere dönüş ayrı gösterilmiyor | Değişim satırına "bu değerde kaldığı süre" ekle; uyku ve boşlukta süreyi kes | `LimitLog::report()` | 60→75→60 için süre; kesintide "en az" ifadesi | K | – |
+| 16 | T01, T02, T04, T05 | Kabul ölçütlerine karşı tek tek denetlenmedi | Kod okumasıyla ölçüt başına var / eksik listesi çıkar, sonra ayrı madde aç | Yalnızca inceleme | Her ölçüt için dosya ve test adı | O | – |
+| 17 | T07 | Gerçekten girilen uyku durumu değil, seçili kip kaydediliyor | Donanım uykusu payı zaten kaydediliyor. Girilen kipi çekirdek günlüğündeki `PM: suspend entry (…)` satırından al ve uykunun zamanıyla eşleştir; satır yoksa "bilinmiyor" | `sleepEvidence()`, `sleepResolve()` | Seçili ve girilen kip ayrı sütun; kanıt yoksa bilinmiyor | O | – |
+| 18 | E2 | Paylaşılan metinde "Sahne Sahne 1 → Sahne 2" yazıyor | Yerine geçen adı olay satırında "#1", "#2" yap veya olay önekini kaldır | `LimitLog::report()` | Sözcük bir kez geçer | K | – |
+
+### 3.2 Donanım isteyen işler
+
+Bunları kod yazmadan yapabilecek tek yer kullanıcının Legion'ı. Adımlar Bölüm 7'de.
+
+| Konu | Bilinmeyen | Sonuç farklı çıkarsa öneri |
+|---|---|---|
+| T18 | 100 dev/dk eşiği ve 3 okumalık boşta aralığı yeterli mi | Boştaki dalgalanma büyükse eşiği ölçülen aralığa göre belirle |
+| T19 | Alarm biti okununca siliniyor; başka araçlar alarmı kaçırabilir | Rahatsız ederse alarmı yalnızca gözlemin başında ve sonunda oku |
+| T20 | GPU yükü %50 eşiği ve 32 GT/s ×16 beklentisi doğru mu | Kısa yüklerde hız geç çıkıyorsa yükün ilk saniyelerini değerlendirme dışı bırak |
+| T17 | 120 W ve 70 W limitleri doğru okunuyor mu | Farklıysa iki kaynağı birlikte göster, birini doğru sayma |
+| T06, T07 | Sürücü yeniden yükleme ve gerçek uyku sonrası kayıtlar | Kayıt yoksa önce uyku kancasının kurulu olduğunu denetle |
+| Güvenlik | Varsayılan gözlem uykudaki dGPU'yu uyandırıyor mu | Uyandırıyorsa **diğer işleri durdur ve önce bunu düzelt** |
+
+### 3.3 Kullanıcı kararları
+
+| No | Soru | Öneri |
+|---|---|---|
+| 1 | T07 hangi sekmede olsun? | NVIDIA'da kalsın; plan da orayı söylüyor |
+| 2 | T11'de otomatik süreli yazma yeterli mi? | Yeterli; onay, parola ve kendiliğinden geri dönüş var |
+| 3 | T20 hangi sekmede olsun? | Güç Limiti Değişimi'nde kalsın; aynı yük evrelerini kullanıyor |
+| 4 | T17 için çizelge gerekli mi? | Önce donanımda tabloyu dene, yetmezse çizelge ekle |
+| 5 | T15 ilk sürümü yalnızca Power Limit Drift olsun mu? | Evet; kapsamı küçük tutar |
 
 ## 4. Eksikler
 
@@ -287,8 +319,4 @@ cargo test --locked -p centurion-helpers --lib testing
 
 ## 9. Kullanıcı kararı bekleyenler
 
-1. T07 NVIDIA sekmesinde mi kalsın, Uyku sekmesine mi geçsin? Şimdi NVIDIA'da.
-2. T11'de otomatik süreli yazma yeterli mi, elle adım adım akış da isteniyor mu?
-3. T20 Güç Limiti Değişimi sekmesinde kalsın mı? Plan PCIe diyor.
-4. T17 için tablo yeterli mi, zaman çizelgesi isteniyor mu?
-5. T15'in ilk sürümü yalnızca Power Limit Drift ile sınırlı olsun mu?
+Bölüm 3.3'teki tablo.
