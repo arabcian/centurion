@@ -1902,7 +1902,110 @@ struct Design<'a> { phase: Phase, bs: Benches, fast_scan: bool, sess: u64, n_tot
                     /// The seed of the design's random stream (`design_seed`), kept in its quality record.
                     seed: u64,
                     /// What the runs cost, for the phase's deadline (`Design::may_start`).
-                    clock: Clock, retune: Retune }
+                    clock: Clock, retune: Retune, dependency: DependencyChecks }
+
+/// Opt-in diagnostic classification, not a new model feature or Verify/Apply path.
+const DEPENDENCY_LIMIT: usize = 3;
+
+#[derive(Default)]
+struct DependencyChecks { enabled: bool, used: Vec<Cfg>, records: Vec<Value>, stale: bool }
+
+struct DependencyCandidate { cfg: Cfg, before: usize, probe: usize, after: usize, effects: BTreeMap<Metric, f64> }
+
+fn dependency_clean(r: &Run) -> bool { r.full && r.w.is_finite() && r.w >= 0.999 && !is_hot(&r.cfg) }
+
+fn dependency_log(r: &Run, m: Metric) -> Option<f64> {
+    let v = *r.s.get(&m)? + m.eps();
+    (v.is_finite() && v > 0.0).then(|| v.ln())
+}
+
+// A conservative diagnostic threshold, not a confidence interval. Prior scatter
+// and the metric's own noise floor both constrain a reported change.
+fn dependency_threshold(m: Metric, meta: &Meta) -> f64 {
+    let sd = meta.sd[Phase::Idle.idx()].get(&m).copied().filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(0.0);
+    3.0 * m.noise_floor().max(sd)
+}
+
+fn dependency_drift(before: &Run, after: &Run, meta: &Meta) -> BTreeMap<&'static str, f64> {
+    let mut drift = BTreeMap::new();
+    for m in Metric::ALL.into_iter().filter(|m| calib::power_metric_ok(*m, meta.src)) {
+        if let (Some(a), Some(b)) = (dependency_log(before, m), dependency_log(after, m)) {
+            if (b - a).abs() > dependency_threshold(m, meta) { drift.insert(m.name(), round3(b - a)); }
+        }
+    }
+    drift
+}
+
+fn dependency_effects(before: &Run, probe: &Run, after: &Run, meta: &Meta) -> BTreeMap<Metric, f64> {
+    if !before.cfg.is_empty() || !after.cfg.is_empty() || probe.cfg.len() != 1
+        || model::is_ctx(&probe.cfg[0].0) || ![before, probe, after].into_iter().all(dependency_clean) { return BTreeMap::new(); }
+    Metric::ALL.into_iter().filter(|m| calib::power_metric_ok(*m, meta.src)).filter_map(|m| {
+        let (a, v, b) = (dependency_log(before, m)?, dependency_log(probe, m)?, dependency_log(after, m)?);
+        Some((m, v - (a + b) * 0.5))
+    }).collect()
+}
+
+/// Revisit an already measured, currently writable cool singleton with a strong
+/// metric contrast. Multiple changed metrics take priority over a single one.
+fn dependency_candidate(runs: &[Run], meta: &Meta, allowed: impl Fn(&Cfg) -> bool) -> Option<DependencyCandidate> {
+    let refs: Vec<_> = runs.iter().enumerate().filter(|(_, r)| r.cfg.is_empty()).map(|(i, _)| i).collect();
+    let mut best: Option<DependencyCandidate> = None;
+    let mut score = (0, 0.0);
+    for pair in refs.windows(2) {
+        let (before, after) = (pair[0], pair[1]);
+        if !dependency_clean(&runs[before]) || !dependency_clean(&runs[after])
+            || !dependency_drift(&runs[before], &runs[after], meta).is_empty() { continue; }
+        for probe in before + 1..after {
+            let r = &runs[probe];
+            if r.cfg.len() != 1 || model::is_ctx(&r.cfg[0].0) || !dependency_clean(r) || !allowed(&r.cfg) { continue; }
+            let mut effects = dependency_effects(&runs[before], r, &runs[after], meta);
+            effects.retain(|m, v| v.abs() > dependency_threshold(*m, meta));
+            let strength = effects.values().map(|v| v.abs()).fold(0.0_f64, f64::max);
+            if !effects.is_empty() && (effects.len(), strength) > score {
+                score = (effects.len(), strength);
+                best = Some(DependencyCandidate { cfg: r.cfg.clone(), before, probe, after, effects });
+            }
+        }
+    }
+    best
+}
+
+fn dependency_due(enabled: bool, stale: bool, used: usize, batches: usize, coverage: bool) -> bool {
+    enabled && !stale && used < DEPENDENCY_LIMIT && batches % 2 == 1 && coverage
+}
+
+fn dependency_result(c: &DependencyCandidate, runs: &[Run], before: usize, probe: Option<usize>, after: Option<usize>, meta: &Meta) -> Value {
+    let mut out = json!({"cfg": c.cfg, "state": "incomplete", "prior": [c.before, c.probe, c.after],
+                        "current": [Some(before), probe, after]});
+    let Some(after) = after else { return out };
+    let (a, b) = (&runs[before], &runs[after]);
+    if !a.cfg.is_empty() || !b.cfg.is_empty() || !dependency_clean(a) || !dependency_clean(b) { return out; }
+    let drift = dependency_drift(a, b, meta);
+    let between = dependency_drift(&runs[c.after], a, meta);
+    if !drift.is_empty() || !between.is_empty() {
+        out["state"] = json!("reference_shift");
+        out["block_drift_log"] = json!(drift);
+        out["between_drift_log"] = json!(between);
+        return out;
+    }
+    let Some(probe) = probe.filter(|p| before < *p && *p < after) else { return out };
+    if runs[probe].cfg != c.cfg || !dependency_clean(&runs[probe]) { return out; }
+    let effects = dependency_effects(a, &runs[probe], b, meta);
+    let metrics: Vec<_> = c.effects.iter().map(|(&m, &old)| {
+        let threshold = dependency_threshold(m, meta);
+        let current = effects.get(&m).copied();
+        let state = match current {
+            None => "missing",
+            Some(v) if v.signum() == old.signum() && v.abs() > threshold && (v - old).abs() <= threshold => "reproduced",
+            Some(_) => "changed",
+        };
+        json!({"metric": m.name(), "previous_log": round3(old), "current_log": current.map(round3),
+               "threshold_log": round3(threshold), "state": state})
+    }).collect();
+    out["state"] = json!("compared");
+    out["metrics"] = json!(metrics);
+    out
+}
 
 /// The phase's run costs by kind and what its deadline left out (`Design::may_start`).
 #[derive(Default)]
@@ -2057,6 +2160,9 @@ impl Design<'_> {
         quality["overrun_s"] = json!(round3((-self.left_s()).max(0.0)));
         quality["restore_s"] = json!(round3(rn.restore_s - self.q0.restore_s));
         self.retune.record_quality(quality);
+        if self.dependency.enabled {
+            quality["dependency_control"] = json!({"limit": DEPENDENCY_LIMIT, "stale": self.dependency.stale, "checks": self.dependency.records});
+        }
     }
     fn commit(&self, cal: &mut Calibration, rn: &Runner) {
         let rows = compute_rows(&self.runs, self.phase, self.sess, self.kernel, self.n_total, &self.meta);
@@ -2137,7 +2243,8 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let mut d = Design { phase, bs, fast_scan: fast_scan_ok(phase, calibrate_flag("CENTURION_FAST_SCAN"), if rn.c.battery { bench::battery_uw().is_some() } else { bench::rapl_available() }), sess, n_total, kernel, refs, runs: Vec::new(), oom_left: 12, t0: Instant::now(), secs: budget, spent: 0.0,
                          meta: Meta::new(cal, if phase == Phase::Dev || rn.c.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, rn.c.cx.clone()),
                          strategy: dp.name, tries: 0, checked: false, soak0: rn.soak_s, q0: QualityBase::of(rn), seed,
-                         clock: Clock { hint: cost, heat_s: heat_secs, ..Default::default() }, retune: Retune::default() };
+                         clock: Clock { hint: cost, heat_s: heat_secs, ..Default::default() }, retune: Retune::default(),
+                         dependency: DependencyChecks { enabled: phase == Phase::Idle && calibrate_flag("CENTURION_DEPENDENCY_CHECK"), ..Default::default() } };
     rn.disp0 = None;
     rn.barren = 0;
     // Quality metadata belongs to this phase rather than previous phases.
@@ -2169,7 +2276,9 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             n += 1;
         }
     }
+    let ref_start = d.runs.len();
     d.exec(cal, rn, &none, false)?;
+    let mut anchor = (d.runs.len() == ref_start + 1 && d.runs[ref_start].cfg.is_empty() && dependency_clean(&d.runs[ref_start])).then_some(ref_start);
     d.commit(cal, rn);
     d.retune.run(cal, phase, 2);
     save(cal)?;
@@ -2200,21 +2309,69 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
         // Preserve the identity of uncertainty-driven picks through thermal reordering.
         // Coverage picks that also occur in this set are conservatively measured in full.
         let decision_picks = if d.fast_scan && !settled { an.picks.clone() } else { Vec::new() };
-        let picks = if settled || an.picks.is_empty() {
+        let coverage_only = settled || an.picks.is_empty();
+        let mut picks = if coverage_only {
             if settled && !exploring { eprintln!("{name}: decisions are settled; the rest of the session fills gaps ({})", dp.name); exploring = true; }
             model::design(&open, dp.batch, &mut rng, &dp.mix, &seen).into_iter().filter(|c| !cal.avoid_cfg(c)).collect()
         } else {
             // Doubt-driven runs, heat-soaked where that state is worth its soak (`analyse`), plus coverage.
             with_coverage(an.picks, dp.batch, &open, &dp.mix, seen, &mut rng)
         };
+        // Replace at most one coverage slot, never a doubt-driven pick. Keep the
+        // existing reference cadence, cap, confirmation reserve and per-run gates.
+        let mut control = None;
+        if let Some(before) = anchor.filter(|_| dependency_due(d.dependency.enabled, d.dependency.stale,
+                d.dependency.used.len(), batches, picks.len() == dp.batch && (coverage_only || dp.batch * 2 / 5 > 0))) {
+            let candidate = dependency_candidate(&d.runs, &d.meta, |cfg| {
+                let (k, v) = &cfg[0];
+                open.iter().any(|f| &f.key == k && &f.reference != v && f.values.contains(v))
+                    && !picks.contains(cfg) && !d.dependency.used.iter().any(|c| &c[0].0 == k)
+                    && !cal.avoid_cfg(cfg) && !rn.refused(cfg)
+            });
+            if let Some(c) = candidate {
+                // Estimate every remaining slot as a full probe, including the
+                // closing reference and the reserve, before replacing a pick.
+                let cool = d.clock.est(true, false);
+                let need = picks[..picks.len()-1].iter().map(|cfg| d.clock.est(true, is_hot(cfg))).sum::<f64>()
+                    + (reserve + 2) as f64 * cool;
+                if d.left_s() >= need {
+                    let between = dependency_drift(&d.runs[c.after], &d.runs[before], &d.meta);
+                    d.dependency.used.push(c.cfg.clone());
+                    if !between.is_empty() {
+                        d.dependency.stale = true;
+                        d.dependency.records.push(json!({"cfg": c.cfg, "state": "reference_shift", "prior": [c.before,c.probe,c.after],
+                            "current": [Some(before), None::<usize>, None], "between_drift_log": between}));
+                    } else {
+                        *picks.last_mut().expect("nonempty coverage batch") = c.cfg.clone();
+                        // An interrupted attempt must not look like a completed comparison.
+                        d.dependency.records.push(json!({"cfg": c.cfg, "state": "incomplete", "prior": [c.before,c.probe,c.after]}));
+                        control = Some((c, before));
+                    }
+                }
+            }
+        }
+        let mut control_probe = None;
         let mut attempted = false;
+        let power_waits = rn.power_waits;
         for cfg in thermal_block(picks, alternate_heat, &mut hot_first) {
             if cal.avoid_cfg(&cfg) || rn.refused(&cfg) { continue; }
             attempted = true;
-            d.exec(cal, rn, &cfg, decision_picks.contains(&cfg))?;
+            let targeted = control.as_ref().is_some_and(|(c, _)| c.cfg == cfg);
+            let (start, tries) = (d.runs.len(), d.tries);
+            d.exec(cal, rn, &cfg, targeted || decision_picks.contains(&cfg))?;
+            if targeted && d.runs.len() == start + 1 && d.tries == tries + 1 && d.runs[start].cfg == cfg
+                && !cal.avoid_cfg(&cfg) && !rn.refused(&cfg) { control_probe = Some(start); }
         }
         if !attempted { break; }
+        let ref_start = d.runs.len();
         d.exec(cal, rn, &none, false)?;
+        anchor = (d.runs.len() == ref_start + 1 && d.runs[ref_start].cfg.is_empty() && dependency_clean(&d.runs[ref_start])).then_some(ref_start);
+        if let Some((c, before)) = control {
+            let after = anchor.filter(|_| rn.power_waits == power_waits);
+            let result = dependency_result(&c, &d.runs, before, control_probe, after, &d.meta);
+            d.dependency.stale |= result["state"] == "reference_shift";
+            if let Some(last) = d.dependency.records.last_mut() { *last = result; }
+        }
         d.commit(cal, rn);
         batches += 1;
         if batches % 4 == 0 && (d.runs.len().saturating_sub(last_retune_rows) >= 8 || batches % 12 == 0) {
@@ -2513,6 +2670,9 @@ fn quality_line(q: &Value) -> String {
         if let (Some(h), Some(c), Some(delta)) = (o["hot_first"].as_u64(), o["cool_first"].as_u64(), o["mean_hot_minus_cool_position"].as_f64()) {
             s.push_str(&format!("; observed mixed thermal segments: {h} hot-first, {c} cool-first, hot-minus-cool mean position {delta:+.2}"));
         }
+    }
+    if let Some(checks) = q["dependency_control"]["checks"].as_array() {
+        s.push_str(&format!("; {} dependency control(s), reference shift: {}", checks.len(), q["dependency_control"]["stale"]));
     }
     if q["ended_early"] == true { s.push_str("; ended early: the power source did not come back"); }
     if let (Some(c), Some(n)) = (q["checks"].as_u64().filter(|c| *c > 0), q["surprises"].as_u64()) { s.push_str(&format!("; {n} of {c} confirmation(s) SURPRISE")); }
@@ -4720,6 +4880,45 @@ mod tests {
 
     fn run(cfg: Cfg, s: &[(Metric, f64)]) -> Run { Run { cfg, s: s.iter().copied().collect(), order: 0, t: 0, w: 1.0, temp: None, budget: None, full: true } }
 
+    #[test]
+    fn dependency_control_repeats_only_strong_singleton_effects() {
+        let meta = Meta { src: calib::PowerSrc::Rapl, cx: "test".into(), sd: std::array::from_fn(|_| BTreeMap::new()) };
+        let cfg = vec![("test.knob".into(), "1".into())];
+        let reference = || run(vec![], &[(Metric::CpuSingle, 100.0), (Metric::IdleW, 10.0)]);
+        let candidate = || run(cfg.clone(), &[(Metric::CpuSingle, 140.0), (Metric::IdleW, 7.0)]);
+        let mut runs = vec![reference(), candidate(), reference(), candidate(), reference()];
+        let c = dependency_candidate(&runs[..3], &meta, |_| true).unwrap();
+        assert_eq!(c.effects.len(), 2);
+        assert_eq!(c.cfg, cfg);
+        let r = dependency_result(&c, &runs, 2, Some(3), Some(4), &meta);
+        assert_eq!(r["state"], "compared");
+        assert!(r["metrics"].as_array().unwrap().iter().all(|m| m["state"] == "reproduced"));
+        runs[3].s.remove(&Metric::IdleW);
+        runs[3].s.insert(Metric::CpuSingle, 90.0);
+        let r = dependency_result(&c, &runs, 2, Some(3), Some(4), &meta);
+        assert!(r["metrics"].as_array().unwrap().iter().any(|m| m["state"] == "missing" && m["current_log"].is_null()));
+        assert!(r["metrics"].as_array().unwrap().iter().any(|m| m["state"] == "changed"));
+        runs[4].s.insert(Metric::CpuSingle, 150.0);
+        assert_eq!(dependency_result(&c, &runs, 2, Some(3), Some(4), &meta)["state"], "reference_shift");
+        assert_eq!(dependency_result(&c, &runs, 2, Some(3), None, &meta)["state"], "incomplete");
+        runs[1].full = false;
+        assert!(dependency_candidate(&runs[..3], &meta, |_| true).is_none());
+        runs[1].full = true;
+        runs[1].w = 0.5;
+        assert!(dependency_candidate(&runs[..3], &meta, |_| true).is_none());
+        runs[1].w = 1.0;
+        assert!(dependency_candidate(&runs[..3], &meta, |_| false).is_none());
+    }
+
+    #[test]
+    fn dependency_control_has_bounded_coverage_slots() {
+        for batch in 0..8 { assert_eq!(dependency_due(true, false, 0, batch, true), batch % 2 == 1); }
+        assert!(!dependency_due(false, false, 0, 1, true));
+        assert!(!dependency_due(true, true, 0, 1, true));
+        assert!(!dependency_due(true, false, DEPENDENCY_LIMIT, 1, true));
+        assert!(!dependency_due(true, false, 0, 1, false));
+    }
+
     /// The probes' slice request is not a file the journal restores: every run starts from the reference
     /// (no request) again, and only a run that tries the knob sets it.
     #[test]
@@ -4812,7 +5011,7 @@ mod tests {
         let refs = BTreeMap::new();
         let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::default(),
-                             seed: 0, clock: Clock::default(), retune: Retune::default() };
+                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default() };
         let mut cal = Calibration::default();
         // Too few runs to make rows: nothing to keep, and no empty session record either.
         d.runs.push(run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]));
@@ -4839,7 +5038,7 @@ mod tests {
         let refs = BTreeMap::new();
         let d = Design { phase: Phase::Load, bs: Benches::default(), fast_scan: false, sess: 8, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                          t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::of(&rn),
-                         seed: 0, clock: Clock::default(), retune: Retune::default() };
+                         seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default() };
         // The second phase: 2 thrown away, one more refusal, one IRQ storm, one disk one.
         rn.dropped += 2;
         rn.unwritable.push(("vm.b".into(), "1".into()));

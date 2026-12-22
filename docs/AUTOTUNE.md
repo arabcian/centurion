@@ -1164,6 +1164,23 @@ helper until its Rust/Qt tests and a paired hardware baseline comparison pass.
   based on partial rows. The default remains the full suite for
   every candidate; quality, duration and energy gains of the new policy are not
   yet validated.
+* `CENTURION_DEPENDENCY_CHECK=1`: opt-in idle-design diagnostic. Every second
+  sequential batch can replace one of its coverage picks with a previously
+  measured, still-allowed cool singleton, at most three distinct keys per phase.
+  The strongest multi-metric contrasts take priority. Full, undisturbed samples
+  and the existing reference brackets are used; significant reference drift
+  (within a bracket or between the old and current bracket) marks the check
+  stale and stops further dependency controls for that phase. No extra slots,
+  reference runs, writes outside the ordinary Runner, or change to the
+  confirmation reserve. The full-suite cost estimate must fit alongside that
+  reserve. Quality JSON `dependency_control` records the config, sample indices,
+  old/new raw log ratios, thresholds and reproduced/changed/missing outcomes
+  (or incomplete/reference_shift). The threshold is three times the greater of
+  the metric noise floor and prior reference log scatter, not a confidence
+  interval. These are descriptive single-setting/metric observations, not
+  causal multi-knob interactions; the ordinary measured rows still go through
+  existing processing. Historical baseline checks, strict mode, model fitting
+  and safety rules are unchanged. Default off; hardware acceptance is pending.
 * `CENTURION_ADAPTIVE_PROBES=1`: try confidence-based stopping of the timer
   wake-up probe only after at least 4 independent windows (the full established
   duration) and 600 observed wake-ups; cap at 6 windows, so the probe is never
