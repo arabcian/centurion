@@ -1315,6 +1315,8 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         }
     }
     state.glazed = glass;
+    const bool lightRims = state.rims.size() != layout.lamps.size();
+    if (mode == LiveMode::ShadowTheatre) state.rims.resize(layout.lamps.size());
     if (mode == LiveMode::RainGlass) {
         // The more the picture moves, the harder it rains and the faster the drops run.
         const double seconds = ticks * EffectTick;
@@ -1524,11 +1526,20 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         case LiveMode::ShadowTheatre: {
             // Map the dark side of a silhouette to cool rim light. The lit side
             // runs from violet through scarlet to amber as local exposure rises.
+            if (layout.role(lamp) != LampRole::Key) {
+                // The sky behind the stage and the ground in front of it.
+                color = mix(qRgb(3, 1, 8), broadColor(pixels, p.x(), p.y() < 0.5 ? 0 : 24), 0.7);
+                break;
+            }
             const double local = fourZones ? tile.level : boxLevel(pixels, cx - 1, cy - 1, cx + 2, cy + 2);
             const double wide = fourZones ? level : boxLevel(pixels, cx - 8, cy - 5, cx + 9, cy + 6);
             const double contrast = local - wide;
             const double exposure = std::clamp(1.15 * local + 2.65 * contrast, 0.0, 1.0);
-            const double rim = fourZones ? 0.0 : std::clamp((-contrast - 0.06) * 3.4, 0.0, 1.0);
+            const double edge = fourZones ? 0.0 : std::clamp((-contrast - 0.06) * 3.4, 0.0, 1.0);
+            // The rim light follows within 150 ms and fades more slowly: a moving silhouette draws it out behind itself.
+            double &rim = state.rims[lamp];
+            rim = lightRims ? edge : std::lerp(rim, edge, 1 - std::exp(-ticks * EffectTick / (edge > rim ? 0.06 : 0.15)));
+            if (std::abs(rim - edge) > 0.004) state.moving = true;
             const QRgb shade = mix(qRgb(3, 1, 8), qRgb(96, 9, 230), std::min(1.0, exposure * 3));
             const QRgb fire = mix(qRgb(255, 21, 55), qRgb(255, 200, 44),
                                   std::clamp((exposure - 0.55) / 0.45, 0.0, 1.0));

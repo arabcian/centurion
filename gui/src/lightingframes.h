@@ -158,6 +158,8 @@ struct MotionHistory {
     std::array<Drop, 24> drops{};
     unsigned dropCount = 0;
     double nextDrop = 0, gust = 0;
+    /// Shadow theatre: how strong the rim light is on each key, following the picture softly.
+    QVector<double> rims;
     /// Stained glass: what each pane shows, and the pigment it is locked to (-1 = none).
     std::array<Shade, 96> panes{};
     std::array<int, 96> pigment{};

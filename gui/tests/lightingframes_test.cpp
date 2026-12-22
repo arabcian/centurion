@@ -752,6 +752,29 @@ static void rainTests(const LampLayout &board, const LampLayout &zones) {
     for (int i = 1; i < order.size(); ++i) check(order[i] == (order[i - 1] + 1) % 4, "zones flash in turn");
 }
 
+// E-18: the rim light of a slowly moving silhouette glides, and comes to rest with it.
+static void rimTests(const LampLayout &board) {
+    const auto picture = [](int edge) {
+        QImage image(64, 36, QImage::Format_RGB32);
+        image.fill(Qt::black);
+        for (int y = 0; y < 36; ++y)
+            for (int x = edge; x < 64; ++x) image.setPixelColor(x, y, Qt::white);
+        return image;
+    };
+    MotionHistory stage;
+    stage.seconds = 1.0 / 30;
+    screenFrame(board, picture(20), LiveMode::ShadowTheatre, &stage);
+    check(!stage.moving, "a still stage stands still");
+    auto last = stage.rims;
+    for (int frame = 0; frame < 60; ++frame) {
+        screenFrame(board, picture(20 + frame / 4), LiveMode::ShadowTheatre, &stage);
+        for (int lamp = 0; lamp < 102; ++lamp) check(std::abs(stage.rims[lamp] - last[lamp]) < 0.45, "the rim light does not jump");
+        last = stage.rims;
+    }
+    for (int frame = 0; frame < 40; ++frame) screenFrame(board, picture(34), LiveMode::ShadowTheatre, &stage);
+    check(!stage.moving, "the rim light arrives");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -1132,6 +1155,7 @@ int main() {
     curtainTests(board);
     inkTests(board);
     rainTests(board, lamps);
+    rimTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);
