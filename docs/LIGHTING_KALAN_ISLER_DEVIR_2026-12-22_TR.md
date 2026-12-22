@@ -10,7 +10,37 @@
 
 Öneri notundaki madde ayrıntıları burada tekrarlanmaz. İki not çelişirse **bu not geçerlidir**.
 
-## 1. Durum
+## 0. Güncelleme: maddeler yapıldı (dal `claude/wonderful-babbage-eu32ke`)
+
+Kullanıcı gerçek lamba yerleşimini gönderdi ve kalan maddelerin tamamlanmasını istedi. Aşağıdaki 1-7. bölümler **işten önceki** durumu anlatır.
+
+| Madde | Sonuç |
+|---|---|
+| T-02, T-03, T-06, T-07, T-08 | Yapıldı |
+| E-01 … E-19 | Yapıldı; her efekt kendi commit'inde, tek başına geri alınabilir |
+| N-01 Rain glass, K-5 | Yapıldı; galeride 10 ses ve 10 ekran kutusu var |
+| R-01, R-02 | Yapıldı. Pil göstergesi nefes almaz: dolu pil uyarı değildir |
+| *Rotate colors* | Ses (açık) ve ekran (kapalı) için ayrı. Eskiden kaydedilmiş seçim ikisinde de korunur |
+| K-1, K-2, K-4 | Yapıldı. Klavye çiziminde kaydırma artık Ctrl+ok tuşları |
+| Bölüm 3 (`main`) | `main` bu dala alındı; bu dal `main`'e birleştirilmedi |
+
+**Açık kalanlar**
+
+| Madde | Durum |
+|---|---|
+| T-04 "renk farkı en az iki kat" | **Tutmadı.** Gerçek yerleşimde Cross echo–Vinyl 48,0 → 55,2; Cross echo–Pendulum 53,5 → 50,3; Vinyl–Pendulum 34,0 → 37,2. Efektler artık şekil ve hareketle ayrışıyor, ortalama renkle değil |
+| R-03 | Yapılmadı. Kullanıcının "şeritler seçilemez" kararını değiştirir; ayrıca sorulmalı |
+| K-3 | Yalnız ölçüldü. Xvfb'de kare başına 1920x1080 için 20 ms, 2560x1600 için 32 ms (sanal ekran, kaba değer). Gerçek X11'de ölçülüp ayrı iş parçacığına alınması düşünülmeli |
+| D-1 … D-6 | Klavyede hiçbir şey denenmedi |
+
+**Gerçek yerleşim (319 lamba):** 102 tuş (y %24-64), arka şerit 142 (y = 1 mm), ön şerit 56 (y = 272 mm), ayrıca tuşsuz 19 lamba ortada (y = 144 mm).
+Bölüm 4.3'teki "217 şerit lambası" varsayımı yanlıştı. 19 lambanın ne olduğu bilinmiyor (kapak logosu olabilir); çizimde arka şeridin üstünde gösterilir.
+Yerleşim testlerde `gui/tests/lamplayout319.h` içinde.
+
+**Ölçümler:** vuruş bulma 90-174 BPM'de en az %95. Kare süresi ortalama 0,3-1,9 ms (hedef 2 ms altı).
+Yeni çıktı `output-final.txt`, yeni görüntü `effects-sheet-final.png` (`docs/qa/lighting-2026-12-22/`).
+
+## 1. Durum (işten önce)
 
 - 19 hata maddesinin hepsi düzeltildi. Kalan küçük parçalar bölüm 5'te.
 - 162 CTest'in hepsi geçti (`7c09dea`, 22 Aralık). Testler sahte helper ile çalışır; **gerçek klavyede hiçbir şey denenmedi.**
