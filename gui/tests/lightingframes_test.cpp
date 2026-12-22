@@ -411,6 +411,74 @@ static void screenSyncTests(const LampLayout &board) {
     check(screenFrame(board, image, LiveMode::Screen, &state) == screenFrame(board, image, LiveMode::Screen), "a new shot is shown at once");
 }
 
+// T-06, T-07: effects fade into each other, and the whole keyboard neither flashes in one frame nor too often.
+static void easeTests() {
+    constexpr int lamps = 100;
+    const auto solid = [](const char *color, int count = 100) {
+        return QByteArray(color).repeated(count) + QByteArray("000000").repeated(lamps - count) + '\n';
+    };
+    const auto level = [](const FrameHistory &history) {
+        double sum = 0;
+        for (QRgb color : history.shown) sum += QColor(color).valueF() / lamps;
+        return sum;
+    };
+    FrameHistory history;
+    auto frame = solid("ff0000");
+    easeFrame(frame, history, 0.033);
+    check(frame == solid("ff0000") && !history.moving, "the first frame passes");
+    beginFade(history);
+    double red = 255;
+    int frames = 0;
+    do {
+        frame = solid("0000ff");
+        easeFrame(frame, history, 0.033);
+        const double now = qRed(lampColor(frame, 0));
+        check(now < red && red - now < 32, "the next effect fades in evenly");
+        red = now;
+        ++frames;
+    } while (history.moving && frames < 20);
+    check(frames == 10 && frame == solid("0000ff"), "the fade takes 0.3 s and ends on the new effect");
+
+    // A cut from black to white: spread over four frames. A few lamps may jump.
+    history = {};
+    for (const auto &[color, count] : {std::pair{"000000", lamps}, std::pair{"ffffff", 20}}) {
+        frame = solid(color, count);
+        easeFrame(frame, history, 0.033);
+        check(frame == solid(color, count), "light in a small part of the keyboard passes unchanged");
+    }
+    history = {};
+    frame = solid("000000");
+    easeFrame(frame, history, 0.033);
+    for (int i = 1; i <= 4; ++i) {
+        const double before = level(history);
+        frame = solid("ffffff");
+        easeFrame(frame, history, 0.033);
+        check(level(history) - before <= 0.2501, "one frame raises the mean brightness by a quarter at most");
+    }
+    for (int i = 0; i < 3 && history.moving; ++i) frame = solid("ffffff"), easeFrame(frame, history, 0.033);
+    check(frame == solid("ffffff") && !history.moving, "the flash arrives");
+
+    // Ten flashes a second for three seconds: at most three get through in any second.
+    history = {};
+    QVector<double> rises;
+    double low = 0, high = 0;
+    bool up = false;
+    for (int i = 0; i < 90; ++i) {
+        frame = solid(i % 3 ? "ffffff" : "000000");
+        easeFrame(frame, history, 1.0 / 30);
+        const double now = level(history);
+        if (up) {
+            high = std::max(high, now);
+            if (now < high - 0.25) up = false, low = now;
+        } else {
+            low = std::min(low, now);
+            if (now >= low + 0.25) up = true, high = now, rises << i / 30.0;
+        }
+    }
+    for (qsizetype i = 3; i < rises.size(); ++i) check(rises[i] - rises[i - 3] > 0.99, "at most three flashes in a second");
+    check(rises.size() >= 6, "flashes are spread, not swallowed");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -781,6 +849,7 @@ int main() {
     emberTests(board);
     compassTests(board);
     screenSyncTests(board);
+    easeTests();
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);

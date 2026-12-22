@@ -163,6 +163,26 @@ QVector<int> frontStripLamps(const LampLayout &layout);
 /// (other keys, the front strip) off. The rear strip keeps the effect. Empty without a rear strip.
 QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wasd);
 
+/// What the keyboard showed last, for the two rules that look at whole frames.
+struct FrameHistory {
+    QVector<QRgb> shown;
+    /// The last frame of the effect before this one and how many seconds it still shines through.
+    QVector<QRgb> from;
+    double fade = 0;
+    /// The flash count: seconds since each of the latest three, and the brightness (0..1) the next one starts from.
+    std::array<double, 3> flashes{10, 10, 10};
+    double low = 1, high = 0;
+    bool raised = false;
+    /// The frame was held back: another one is due even if the effect itself stands still.
+    bool moving = false;
+};
+/// Another effect follows: it fades in over 0.3 s.
+void beginFade(FrameHistory &history);
+/// Eases a frame before it is dimmed and sent: fades from the last effect, and spreads a flash of the whole keyboard
+/// (mean brightness up by at most a quarter per frame, at most three flashes in a second). Light that moves or flashes
+/// in a small part passes unchanged.
+void easeFrame(QByteArray &frame, FrameHistory &history, double seconds);
+
 /// An encoded frame (six hex digits per lamp, then a newline) with every channel scaled by brightness / full,
 /// rounded, written into `out` in one pass. `out` keeps its capacity between frames: no per-frame allocation
 /// once it has grown, no decode to bytes and re-encode. A malformed frame gives an empty `out`.

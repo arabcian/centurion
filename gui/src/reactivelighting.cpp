@@ -816,6 +816,7 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
             mode_ = mode;
             levels_ = {};
             motion_ = {};
+            lighting::beginFade(history_);
         }
         Q_EMIT changed();
         return;
@@ -1016,7 +1017,9 @@ void ReactiveLighting::renderAudio() {
     levels_.seconds = frameSeconds();
     levels_.fresh = int(std::min<qsizetype>(std::exchange(freshBytes_, 0), lighting::AudioHistoryBytes) / lighting::AudioSampleBytes);
     bool hasSignal;
-    submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns()));
+    auto frame = lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns());
+    lighting::easeFrame(frame, history_, levels_.seconds);
+    submitFrame(frame);
     if (hasSignal) lastSignal_.start();
     const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
         ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
@@ -1088,9 +1091,10 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    if (!screenDirty_ && !motion_.moving && !rotateColors_) return;
+    if (!screenDirty_ && !motion_.moving && !history_.moving && !rotateColors_) return;
     motion_.seconds = frameSeconds();
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
+    lighting::easeFrame(frame, history_, motion_.seconds);
     if (rearOnly_) lighting::overlay(frame, lighting::rearOnlyOverlay(layout_, lettersColor_, wasdColor_));
     if (submitFrame(frame)) screenDirty_ = false;
 }
@@ -1144,6 +1148,7 @@ void ReactiveLighting::stop(const QString &status) {
     lastSignal_.invalidate();
     levels_ = {};
     motion_ = {};
+    history_ = {};
     if (portal_) portal_->stop();
 #ifdef CENTURION_SCREEN_CAPTURE
     if (screen_) {

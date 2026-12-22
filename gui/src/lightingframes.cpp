@@ -12,6 +12,8 @@
 
 namespace lighting {
 
+constexpr double FadeSeconds = 0.3;
+
 // Fills in the roles and the field of a layout with light strips and at least two rows of keys.
 static void assignRoles(LampLayout &layout) {
     const auto rear = rearStripLamps(layout), front = frontStripLamps(layout);
@@ -1392,6 +1394,66 @@ QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wa
         out.insert(i, isWasd ? wasd : usage >= 0x04 && usage <= 0x1D ? letters : qRgb(0, 0, 0));
     }
     return out;
+}
+
+static double brightness(QRgb color) { return std::max({qRed(color), qGreen(color), qBlue(color)}) / 255.0; }
+
+void beginFade(FrameHistory &history) {
+    history.from = history.shown;
+    history.fade = FadeSeconds;
+}
+
+void easeFrame(QByteArray &frame, FrameHistory &history, double seconds) {
+    constexpr double largestRise = 0.25;
+    auto colors = frameColors(frame);
+    if (colors.isEmpty()) return;
+    const int lamps = colors.size();
+    bool changed = false;
+    history.fade = std::max(0.0, history.fade - seconds);
+    if (history.fade > 0 && history.from.size() == lamps) {
+        for (int i = 0; i < lamps; ++i) colors[i] = mix(colors[i], history.from[i], history.fade / FadeSeconds);
+        changed = true;
+    }
+    for (double &flash : history.flashes) flash += seconds;
+    double level = 0, rise = 0;
+    for (int i = 0; i < lamps; ++i) level += brightness(colors[i]) / lamps;
+    history.moving = false;
+    if (history.shown.size() == lamps) {
+        double before = 0;
+        for (int i = 0; i < lamps; ++i) {
+            before += brightness(history.shown[i]) / lamps;
+            rise += std::max(0.0, brightness(colors[i]) - brightness(history.shown[i])) / lamps;
+        }
+        double allowed = largestRise;
+        // The fourth flash within a second stays just below what counts as one.
+        if (!history.raised && history.flashes.back() < 1) allowed = std::clamp(history.low + 0.95 * largestRise - before, 0.0, allowed);
+        if (rise > allowed && level > before) {
+            for (int i = 0; i < lamps; ++i) colors[i] = mix(history.shown[i], colors[i], allowed / rise);
+            level = 0;
+            for (int i = 0; i < lamps; ++i) level += brightness(colors[i]) / lamps;
+            changed = history.moving = true;
+        }
+    }
+    // A flash: the mean brightness went up by a quarter; the next one counts after it went down by as much.
+    if (history.raised) {
+        history.high = std::max(history.high, level);
+        if (level < history.high - largestRise) history.raised = false, history.low = level;
+    } else {
+        history.low = std::min(history.low, level);
+        if (level >= history.low + largestRise) {
+            history.raised = true;
+            history.high = level;
+            history.flashes = {0, history.flashes[0], history.flashes[1]};
+        }
+    }
+    history.moving |= history.fade > 0;
+    if (changed) {
+        constexpr char hex[] = "0123456789abcdef";
+        char *to = frame.data();
+        for (QRgb color : std::as_const(colors))
+            for (int channel : {qRed(color), qGreen(color), qBlue(color)}) *to++ = hex[channel >> 4], *to++ = hex[channel & 15];
+    }
+    history.shown = std::move(colors);
 }
 
 void scaleFrame(const QByteArray &frame, int brightness, int full, QByteArray &out) {

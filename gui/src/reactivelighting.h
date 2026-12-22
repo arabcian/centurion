@@ -105,6 +105,7 @@ private:
     bool screenDirty_ = false;
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;
+    lighting::FrameHistory history_;
     std::unique_ptr<ScreenCapture> screen_;
     ScreenPortal *portal_ = nullptr;
     lighting::LampLayout layout_;
