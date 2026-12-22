@@ -255,14 +255,18 @@ fn fit(fs: &[Factor], rows: &[model::Row]) -> Option<(PhaseSet, [Option<Arc<mode
 }
 
 fn analysis(fs: &[Factor], rows: &[model::Row], want: usize, rng: &mut Rng) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
+    analysis_at(fs, rows, want, rng, SEARCH_AT)
+}
+fn analysis_at(fs: &[Factor], rows: &[model::Row], want: usize, rng: &mut Rng, at: (f64, f64)) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
     let (ps, fits) = fit(fs, rows)?;
-    let an = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY") })?;
+    let an = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY"), at, own: None })?;
     Some((an, ps, fits))
 }
 
 /// One calibration: per session reference runs (one every 6), a space-filling start in the first
 /// session, doubt-driven picks after; then the final decisions.
-fn calibrate(sc: &Scenario, seed: u64) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
+fn calibrate(sc: &Scenario, seed: u64) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> { calibrate_at(sc, seed, SEARCH_AT) }
+fn calibrate_at(sc: &Scenario, seed: u64, at: (f64, f64)) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
     let mut b = Bench::new(sc, seed);
     let mut rng = Rng::new(seed ^ 0xD5);
     let per = sc.budget / sc.sessions;
@@ -277,7 +281,7 @@ fn calibrate(sc: &Scenario, seed: u64) -> Option<(Analysis, PhaseSet, [Option<Ar
             }
         }
         while b.n + 6 <= end {
-            let Some((an, _, _)) = analysis(&sc.factors, &b.rows, 5, &mut rng) else { break };
+            let Some((an, _, _)) = analysis_at(&sc.factors, &b.rows, 5, &mut rng, at) else { break };
             let picks = if an.picks.is_empty() { model::initial_design(&sc.factors, 5, &mut rng) } else {
                 with_coverage(an.picks, 5, &sc.factors, &Mix::lean(), b.rows.iter().map(|r| r.cfg.clone()).collect(), &mut rng)
             };
@@ -285,7 +289,7 @@ fn calibrate(sc: &Scenario, seed: u64) -> Option<(Analysis, PhaseSet, [Option<Ar
             b.run(&Vec::new());
         }
     }
-    analysis(&sc.factors, &b.rows, 0, &mut rng)
+    analysis_at(&sc.factors, &b.rows, 0, &mut rng, at)
 }
 
 /// Per goal: wrong-decision rate over the knobs and regret; overall: 90 % interval coverage of the
@@ -536,7 +540,7 @@ fn decide_at(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::Fit>>; 4], 
     let j = Joint::new(None, Some(m), None, 1.0);
     let keys: Vec<String> = sc.factors.iter().map(|f| f.key.clone()).collect();
     let cands: Vec<Vec<(String, f64)>> = sc.factors.iter().map(|f| {
-        let mut c: Vec<(String, f64)> = std::iter::once((f.reference.clone(), 0.0)).chain(f.values.iter().map(|v| (v.clone(), modesty / 0.1 * model::modest_cost(&f.reference, v)))).collect();
+        let mut c: Vec<(String, f64)> = std::iter::once((f.reference.clone(), 0.0)).chain(f.values.iter().map(|v| (v.clone(), model::modest_cost_at(modesty, &f.reference, v)))).collect();
         if let Some(inc) = value_of(incumbent, &f.key) { model::favour_incumbent(&mut c, &inc, delta); }
         c
     }).collect();
@@ -616,6 +620,37 @@ fn joint_thresholds() {
             assert!(worst[1] >= worst[0] - TOL, "{mach} {kind}: a goal made worse {worst:?}");
         }
     }
+}
+
+/// A-2: the runs as the search chooses them (`SEARCH_AT`) against a search with the decision's own margin
+/// and modesty, at the same budget and decided the same way. Not adopted (see `SEARCH_AT`); kept to repeat
+/// the comparison. One machine per process with `CENTURION_SIM_MACHINE`; the machines of
+/// `joint_thresholds`, the `seen_*` holdout and the baseline stay out while anything here is being chosen.
+#[test]
+#[ignore]
+fn search_thresholds() {
+    let machines: Vec<u64> = match std::env::var("CENTURION_SIM_MACHINE") { Ok(m) => vec![m.parse().unwrap()], _ => vec![19, 43, 211, 307] };
+    let mut invented = Vec::new();
+    for mach in machines {
+        for (kind, sc) in [("noise", Scenario::noise(mach)), ("small", Scenario::realistic(mach).scaled(0.4)), ("realistic", Scenario::realistic(mach))] {
+            let gain = |g: Goal, c: &Cfg| sc.net(g, c) - sc.modesty(c);
+            let (mut n, mut harm, mut sum) = ([0usize; 2], [0usize; 2], [0.0; 2]);
+            for seed in [mach * 10 + 3, mach * 10 + 4, mach * 10 + 5] {
+                for (i, at) in [SEARCH_AT, (JOINT_MARGIN, JOINT_MODESTY)].into_iter().enumerate() {
+                    let (_, ps, fits) = calibrate_at(&sc, seed, at).unwrap();
+                    for g in Goal::ALL {
+                        let c = decide_like_autotune(&sc, &ps, &fits, g, &Vec::new(), 0.0, &mut Rng::new(seed));
+                        n[i] += c.len();
+                        harm[i] += c.iter().filter(|kv| { let mut o = c.clone(); o.retain(|x| x != *kv); gain(g, &c) < gain(g, &o) - 1e-12 }).count();
+                        sum[i] += gain(g, &c);
+                    }
+                }
+            }
+            eprintln!("SEARCH {mach} {kind}: changes {n:?}, harmful {harm:?}, gain [{:.4}, {:.4}]", sum[0], sum[1]);
+            if kind == "noise" && n[0] > 0 { invented.push((mach, n)); }
+        }
+    }
+    assert!(invented.is_empty(), "changes out of pure noise {invented:?}");
 }
 
 /// B4: ten consecutive sessions on the same machine, a decision after each from session 2 on:

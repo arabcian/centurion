@@ -219,12 +219,12 @@ NVMe drive warms by tens of °C over a few runs and throttles near its warning t
 nothing about a drive; older IO rows lose theirs when the file is read), every IO run waits
 (at most 20 s, and never longer than the drive keeps cooling) until the drive is back within
 5 °C of the phase's first start and 8 °C under its warning temperature, and a run that ends at
-or above the warning temperature counts 30 %.
+or above the warning temperature is discarded.
 
 **Forced idle and hidden samplers.** The firmware can park CPUs in forced idle through the ACPI
 processor aggregator (`acpi_pad`, `ACPI000C`, a platform power-capping request); the scheduler
 does not see those CPUs as busy, so the run meter cannot either. `idlecpus` is read before and
-after every run: a run measured while CPUs were forced idle counts 10 %, and the session and
+after every run: a run measured while CPUs were forced idle is discarded, and the session and
 autotune say so. Kernel-side samplers that wake every CPU from kernel timers are named at the
 start of a session (CoreFreq's driver while corefreqd holds it): the per-run CPU meter counts
 user-space programs only.

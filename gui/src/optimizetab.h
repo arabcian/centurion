@@ -236,8 +236,11 @@ private:
     QString readbackQuality(const Row &r) const;
     QStringList riskyChanges(const QJsonObject &values) const;  // caution rows that would change
     /// High-risk Autotune changes need a current ABBA proof or an explicit override. false: do not apply.
-    bool confirmAutotuneRisk(const QString &name, const QJsonObject &values, bool *requireVerified);
-    void applyValues(const QJsonObject &values, const QString &preset, bool requireVerified = false, bool approvedPreset = false,
+    /// `autotune`: the preset's Autotune record (goal, weights), empty for a preset made by hand. Fills
+    /// `verifiedFor` with the goal and weights the proof was found for.
+    bool confirmAutotuneRisk(const QString &name, const QJsonObject &values, const QJsonObject &autotune, QJsonObject *verifiedFor);
+    /// `verifiedFor` not empty: the helper applies only with a verification for that goal and those weights.
+    void applyValues(const QJsonObject &values, const QString &preset, const QJsonObject &verifiedFor = {}, bool approvedPreset = false,
                      const QJsonObject &storageInstances = {});
     void revertRow(const QString &key);
     void runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then = {});
@@ -303,4 +306,10 @@ private:
     QStringListModel *settingSearchModel_ = nullptr;
     QTimer *poll_ = nullptr, *statusTimer_ = nullptr;
     QString loadedPreset_;
+    /// Autotune record ("autotune", "summary") of what the editor was last filled from; empty for a preset
+    /// made by hand. Kept while rows are edited: the draft is still that proposal, and a changed value
+    /// invalidates its verification by itself.
+    QJsonObject autotuneOrigin_;
+    /// The preset file for the draft in the editor, the same whichever button saves it.
+    QJsonObject draftPreset(const QJsonObject &values) const;
 };

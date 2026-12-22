@@ -36,7 +36,7 @@ fn interval(mean: f64, variance: f64) -> Value {
 
 fn progress_data(p: &Progress) -> Value {
     json!({"stage":format!("{:?}",p.stage()).to_lowercase(), "description":p.stage().what(),
-           "runs":p.runs,"sessions":p.sessions,"least_measured":p.main_min,"pairs_twice_fraction":p.pairs2,
+           "runs":p.runs,"sessions":p.sessions,"least_measured":(p.main_min*10.0).round()/10.0,"pairs_twice_fraction":p.pairs2,
            "crowded":p.crowded,"crowd_target":p.crowd_need,"refined":p.refined,"numeric":p.numeric,
            "refine_done":p.refine_done,"line":p.line()})
 }
@@ -70,7 +70,8 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
     let mut result = json!({"phase":ph.name(),"rows":rows.len(),"sessions":sessions.len(),"objective_rows":counts,
                           "latest":rows.iter().map(|r|r.t).max(), "power_source":c.pwr_source(ph).map(|s|s.name()),
                           "benchmark_version":active,"compatible_design_rows":compatible,"incompatible_design_rows":rows.len()-compatible,
-                          "progress":null,"model":null,"effects":[],"effect_total":0,"interactions":[]});
+                          "weakened":c.weight_causes(ph).into_iter().map(|(cause,n,w)|json!({"cause":cause,"rows":n,"mean_factor":finite(w)})).collect::<Vec<_>>(),
+                          "remeasure":[],"progress":null,"model":null,"effects":[],"effect_total":0,"interactions":[]});
     let Some(pf) = c.phase_fit(ph) else {
         return result;
     };
@@ -91,6 +92,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
         json!({"objective":name,"available":true,"nobs":f.nobs,"loo_r2":finite(f.loo_r2),"loo_rmse":finite(f.loo_rmse),
                "cover90":finite(f.cover90),"loso_r2":finite(f.loso_r2),"loso_cover90":finite(f.loso_cover),
                "variance_scale":finite(f.var_scale),"sd_multiplier":finite(f.var_scale.sqrt())}))).collect();
+    result["remeasure"] = json!(calib::unpredicted(&pf.fits));
     result["model"] = json!({"rows":pf.set.nrows(),"order":m.space.order,"objectives":fits,
                             "reference_context":"phase_reference", "interval":"posterior_90", "units":"model_log_ratio"});
     // Apply the same conditional contrast test as autotune, to this single
@@ -147,7 +149,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
 }
 
 fn verify_history(c: &Calibration) -> Value {
-    recent(&c.verify,&["t","preset","goal","phase","rounds","planned_rounds","gain","ci95","objectives","objective_intervals","prediction_check","prediction_benchmark_match","bv","run_id","decision_ci","paired","skipped","weight_overrides","complete","passed","restore_confirmed","context_confirmed","coverage_confirmed","ended_early","oom_kills"])
+    recent(&c.verify,&["t","preset","goal","phase","phases","unmeasured_effects","rounds","planned_rounds","gain","ci95","objectives","objective_intervals","prediction_check","prediction_benchmark_match","bv","run_id","decision_ci","paired","skipped","weight_overrides","complete","passed","restore_confirmed","context_confirmed","coverage_confirmed","ended_early","oom_kills"])
 }
 pub(super) fn verify_data(c: &Calibration, status: &str, reason: Option<&str>) -> Value {
     json!({"schema":1,"kind":"verification_history","signature_status":status,"reason":reason,
@@ -199,7 +201,7 @@ pub(super) fn plan_data(
     json!({"schema":1,"kind":"calibration_plan","signature_status":status,"oat":oat,"progressive":progressive,"depth":dp.name,
            "budget_seconds":finite(budget),"estimated_oat_seconds":items.iter().map(|i|i.secs).sum::<f64>(),
            "items":items.iter().map(|i|json!({"phase":i.phase.name(),"key":i.key,"reference":i.reference,"values":i.values,
-             "estimated_seconds":i.secs,"coverage":c.coverage_for(&i.key,i.phase,calib::bench_version(i.phase))})).collect::<Vec<_>>(),
+             "estimated_seconds":i.secs,"coverage":(c.coverage_for(&i.key,i.phase,calib::bench_version(i.phase))*10.0).round()/10.0})).collect::<Vec<_>>(),
            "phases":phases,"skipped":skipped.iter().map(|(key,reason)|json!({"key":key,"reason":reason})).collect::<Vec<_>>(),
            "storage":{"directory":dir,"device":disk.as_ref().ok(),"error":disk.as_ref().err()}})
 }

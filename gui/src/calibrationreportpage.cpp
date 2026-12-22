@@ -1,4 +1,5 @@
 #include "calibrationreportpage.h"
+#include "abcoverage.h"
 #include "consolelog.h"
 #include "calibrationreportmodel.h"
 #include "charts.h"
@@ -226,6 +227,15 @@ void CalibrationReportPage::displayReport(const QJsonObject &r){
         const auto pr=p.value("progress").toObject();
         lines<<tr("%1: %2 rows, %3 sessions; power source: %4").arg(name,value(p.value("rows")),value(p.value("sessions")),src);
         if(!pr.isEmpty())lines<<tr("Historical observed factors: %1 — %2").arg(value(pr.value("stage")),value(pr.value("line")));
+        QStringList weak;
+        for(const auto &w:p.value("weakened").toArray()){
+            const auto o=w.toObject();const auto cause=o.value("cause").toString();
+            weak<<tr("%1 run(s) %2 (×%3)").arg(value(o.value("rows")),cause=="unknown"?tr("unknown cause"):cause,number(o.value("mean_factor")));
+        }
+        if(!weak.isEmpty())lines<<tr("%1: runs that count less: %2").arg(name,weak.join(", "));
+        QStringList poor;
+        for(const auto &o:p.value("remeasure").toArray())poor<<value(o);
+        if(!poor.isEmpty())lines<<tr("%1: %2 — another session is predicted no better than by its average. Too few or too noisy runs: measure this phase again.").arg(name,poor.join(", "));
         const auto m=p.value("model").toObject();
         if(m.isEmpty())append(models_,{name,tr("No fitted model"),tr("Unknown"),tr("Unknown"),tr("Unknown"),tr("Unknown"),tr("Unknown"),tr("Unknown")});
         for(const auto &o:m.value("objectives").toArray()){
@@ -301,6 +311,9 @@ void CalibrationReportPage::displayVerifyResult(const QJsonObject &r){
         tr("Run ID: %1").arg(value(r.value("run_id"))),
         tr("Skipped settings: %1 · OOM counts: %2").arg(value(r.value("skipped")),value(r.value("oom_kills"))),
         tr("Early termination: %1").arg(value(r.value("ended_early")))};
+    const auto cover=abcoverage::of(r);
+    lines<<tr("Benchmark phases run: %1").arg(cover.phases.isEmpty()?tr("Unknown"):cover.phases.join(", "));
+    if(!cover.elsewhere.isEmpty())lines<<tr("Changed settings that also act in a phase that was not run (no claim about that part): %1").arg(cover.elsewhere.join(", "));
     const auto prediction=r.value("prediction_check").toObject();
     const auto status=prediction.value("state").toString();
     QString predictionText=tr("Unavailable or not comparable");

@@ -982,6 +982,10 @@ pub struct Calibration {
     pub io_days: BTreeMap<u64, u64>,
     /// Session -> environment hash (an environment is fixed for a session; rows find theirs by `sess`).
     pub sess_env: BTreeMap<u64, String>,
+    /// Why a design row counts less than a full run: (session, row time) -> each cause and the factor it
+    /// took ("busy", "irq", "display", ...). The row holds only their product. A weakened row without an
+    /// entry is from before the causes were kept: unknown.
+    pub row_why: BTreeMap<(u64, u64), BTreeMap<String, f64>>,
     /// Current kernel (major.minor) and time used to weight records.
     pub kernel: String,
     pub now: u64,
@@ -1023,6 +1027,14 @@ pub fn env_weight(cur: &Value, row: &Value) -> f64 {
 fn neg(m: Measured) -> Measured {
     let n = |x: Option<f64>| x.map(|v| -v);
     Measured { lat: n(m.lat), thr: n(m.thr), pwr: n(m.pwr), mem: n(m.mem), ..m }
+}
+
+/// Objective names in row order (`Row::y`).
+pub const OBJECTIVES: [&str; 4] = ["latency", "throughput", "power", "memory"];
+
+/// Objectives whose fit predicts a left-out session no better than that session's average would.
+pub fn unpredicted(fits: &[Option<Arc<Fit>>; 4]) -> Vec<&'static str> {
+    OBJECTIVES.into_iter().zip(fits).filter(|(_, f)| f.as_ref().is_some_and(|f| f.loso_r2 <= 0.0)).map(|(n, _)| n).collect()
 }
 
 fn major_minor(k: &str) -> String { k.split(['.', '-']).take(2).collect::<Vec<_>>().join(".") }
@@ -1862,18 +1874,43 @@ impl Calibration {
             v.drain(..drop);
         }
     }
-    /// Records for `key` in `phase` (all values): drives "least covered first".
-    pub fn coverage(&self, key: &str, phase: Phase) -> usize {
+    /// How much a design row says about this machine as it is now: its run weight, halved on another
+    /// kernel and less in another environment, as the model weighs it. Age is left out: a value does not
+    /// become unmeasured from one day to the next.
+    pub fn row_say(&self, r: &Row) -> f64 {
+        r.w * if self.this_kernel(&r.kernel) { 1.0 } else { 0.5 } * self.row_env_weight(r.sess)
+    }
+    /// Whether `kernel` is the running one (major.minor); an unknown current kernel tells nothing apart.
+    pub fn this_kernel(&self, kernel: &str) -> bool { self.kernel.is_empty() || major_minor(kernel) == major_minor(&self.kernel) }
+    /// Causes of the weakened design rows of `phase`: (cause, rows, mean factor), "unknown" for rows
+    /// from before the causes were kept; the most frequent first.
+    pub fn weight_causes(&self, phase: Phase) -> Vec<(String, usize, f64)> {
+        let mut by: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
+        for r in self.rows.iter().filter(|r| r.phase == phase && !r.field && r.w < 0.999) {
+            let mut note = |k, w| { let e = by.entry(k).or_default(); e.0 += 1; e.1 += w; };
+            match self.row_why.get(&(r.sess, r.t)) {
+                Some(why) => for (k, w) in why { note(k.as_str(), *w); },
+                None => note("unknown", r.w),
+            }
+        }
+        let mut out: Vec<_> = by.into_iter().map(|(k, (n, w))| (k.to_owned(), n, w / n as f64)).collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1));
+        out
+    }
+    /// What the log holds on `key` in `phase` (all values), in full runs on this kernel: drives "least
+    /// covered first". A hundred disturbed runs of an old kernel are not a hundred measurements.
+    pub fn coverage(&self, key: &str, phase: Phase) -> f64 {
         self.coverage_for(key, phase, self.active_bv(phase))
     }
-    pub fn coverage_for(&self, key: &str, phase: Phase, bv: u8) -> usize {
-        self.rows.iter().filter(|r| r.phase == phase && protocol_compatible(phase, r.bv, r.field, bv) && r.cfg.iter().any(|(k, _)| k == key)).count() +
-        self.keys.get(key).map_or(0, |gs| gs.iter().flat_map(|g| g.values.values())
+    pub fn coverage_for(&self, key: &str, phase: Phase, bv: u8) -> f64 {
+        self.rows.iter().filter(|r| r.phase == phase && protocol_compatible(phase, r.bv, r.field, bv) && r.cfg.iter().any(|(k, _)| k == key)).map(|r| self.row_say(r)).sum::<f64>() +
+        self.keys.get(key).map_or(0.0, |gs| gs.iter().flat_map(|g| g.values.values())
             .map(|s| match phase {
                 Phase::Idle | Phase::Load => (if phase == Phase::Idle { &s.idle } else { &s.load }).iter()
-                    .filter(|r| r.bv.map_or(bv == standard_bv(phase), |v| protocol_compatible(phase, v, false, bv))).count(),
-                Phase::Io | Phase::Dev => 0,
-            }).sum())
+                    .filter(|r| r.bv.map_or(bv == standard_bv(phase), |v| protocol_compatible(phase, v, false, bv)))
+                    .map(|r| if self.this_kernel(&r.kernel) { 1.0 } else { 0.5 }).sum::<f64>(),
+                Phase::Io | Phase::Dev => 0.0,
+            }).sum::<f64>())
     }
 
     pub fn to_json(&self) -> Value {
@@ -1921,7 +1958,11 @@ impl Calibration {
         if self.masked_battery_power_rows > 0 {
             signature["masked_battery_power_rows"] = json!(self.masked_battery_power_rows);
         }
+        if !self.row_why.is_empty() {
+            signature["row_why"] = self.row_why.iter().map(|((s, t), w)| (format!("{s}.{t}"), json!(w))).collect::<Map<_, _>>().into();
+        }
         signature["field_comparisons"] = Value::Array(crate::field::comparisons(&self.field_sessions));
+        signature["field_summary"] = Value::Array(crate::field::summary(&self.field_sessions));
         signature["unsafe_sets"] = cfgs_json(&self.unsafe_sets);
         signature["brakes"] = cfgs_json(&self.brakes);
         signature["soft_unsafe"] = cfgs_json(&self.soft_unsafe);
@@ -2009,6 +2050,12 @@ impl Calibration {
             if let (Ok(s), Some(h)) = (s.parse::<u64>(), h.as_str()) { c.sess_env.insert(s, h.to_owned()); }
         }
         c.predcheck = v["predcheck"].as_array().cloned().unwrap_or_default();
+        // Only for rows still in the log (the oldest are dropped from it).
+        let rows: BTreeSet<(u64, u64)> = c.rows.iter().map(|r| (r.sess, r.t)).collect();
+        for (id, w) in v["row_why"].as_object().into_iter().flatten() {
+            let Some(id) = id.split_once('.').and_then(|(s, t)| Some((s.parse().ok()?, t.parse().ok()?))).filter(|id| rows.contains(id)) else { continue };
+            c.row_why.insert(id, w.as_object().into_iter().flatten().filter_map(|(k, x)| Some((k.clone(), x.as_f64()?))).collect());
+        }
         // Format <= 7: IO rows carried the CPU's start temperature; since 8 they carry the drive's.
         if version < 8 { for r in c.rows.iter_mut().filter(|r| r.phase == Phase::Io) { r.tc = f64::NAN; } }
         // Format 4 logged vm.dirty design rows against the live limits while labelling them window "1".
@@ -2414,20 +2461,26 @@ impl Calibration {
             let mut s = format!("{}: {} run(s) in {} session(s), newest {}", ph.name(), rows.len(), sess.len(),
                                 if self.now == 0 || newest == 0 { "?".to_owned() } else if age_d < 1.0 { "today".to_owned() } else { format!("{age_d:.0} day(s) old") });
             if let Some(pf) = self.phase_fit(ph) {
-                let fits: Vec<&Arc<Fit>> = pf.fits.iter().flatten().collect();
+                // Per objective: an average hid an objective the model cannot predict at all behind good ones.
+                let fits: Vec<(&str, &Arc<Fit>)> = OBJECTIVES.iter().zip(&pf.fits).filter_map(|(n, f)| Some((*n, f.as_ref()?))).collect();
                 if !fits.is_empty() {
-                    let n = fits.len() as f64;
-                    let r2 = fits.iter().map(|f| f.loo_r2).sum::<f64>() / n;
-                    let cov = fits.iter().map(|f| f.cover90).sum::<f64>() / n;
-                    let infl = fits.iter().map(|f| f.var_scale).fold(1.0f64, f64::max);
-                    s.push_str(&format!(", model R² {r2:.2}, 90 % intervals hold {:.0} %", cov * 100.0));
-                    let lr: Vec<f64> = fits.iter().map(|f| f.loso_r2).filter(|x| x.is_finite()).collect();
-                    let lc: Vec<f64> = fits.iter().map(|f| f.loso_cover).filter(|x| x.is_finite()).collect();
-                    if !lr.is_empty() && !lc.is_empty() {
-                        s.push_str(&format!(" (in a left-out session: R² {:.2}, {:.0} %)", lr.iter().sum::<f64>() / lr.len() as f64, lc.iter().sum::<f64>() / lc.len() as f64 * 100.0));
+                    let list = |f: fn(&Fit) -> f64, pct: bool| fits.iter().filter(|(_, x)| f(x).is_finite())
+                        .map(|(n, x)| if pct { format!("{n} {:.0} %", f(x) * 100.0) } else { format!("{n} {:.2}", f(x)) }).collect::<Vec<_>>().join(", ");
+                    s.push_str(&format!(", model R² {}, 90 % intervals hold {}", list(|f| f.loo_r2, false), list(|f| f.cover90, true)));
+                    let out = list(|f| f.loso_r2, false);
+                    if out.is_empty() { s.push_str("; not checked against a left-out session (needs more sessions)"); }
+                    else { s.push_str(&format!("; in a left-out session R² {out}, intervals hold {}", list(|f| f.loso_cover, true))); }
+                    let poor = unpredicted(&pf.fits);
+                    if !poor.is_empty() {
+                        s.push_str(&format!("; {}: another session is predicted no better than by its average - too few or too noisy runs, measure this phase again", poor.join(", ")));
                     }
+                    let infl = fits.iter().map(|(_, f)| f.var_scale).fold(1.0f64, f64::max);
                     if infl > 1.05 { s.push_str(&format!(", uncertainty widened x{:.2} (the model is less sure than its fit claims)", infl.sqrt())); }
                 }
+            }
+            let causes = self.weight_causes(ph);
+            if !causes.is_empty() {
+                s.push_str(&format!("; runs that count less: {}", causes.iter().map(|(k, n, w)| format!("{n} {k} (x{w:.2})")).collect::<Vec<_>>().join(", ")));
             }
             s.push_str(&format!("; benchmark {active}, {} incompatible rows excluded", total - rows.len()));
             if other_k > 0 { s.push_str(&format!("; {other_k} run(s) on another kernel count half")); }
@@ -2680,7 +2733,7 @@ mod tests {
         let mut back = Calibration::from_json(&c.to_json());
         back.kernel = c.kernel.clone(); back.now = now;
         assert_eq!(back.keys, c.keys);
-        assert_eq!(c.coverage("k", Phase::Idle), 3);
+        assert_eq!(c.coverage("k", Phase::Idle), 3.0);
         // Records beyond KEEP drop the oldest.
         for _ in 0..15 { c.add("k", "128", "256", Phase::Idle, Some(m(0.0, 0.0)), ( false, now, "7.2.8")); }
         assert_eq!(c.keys["k"][0].values["256"].idle.len(), KEEP);

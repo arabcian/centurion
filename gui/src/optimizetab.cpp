@@ -14,6 +14,7 @@
 #include "abverify.h"
 #include "insights.h"
 #include "optimizetab.h"
+#include "mangohud.h"
 #include "calibrationjobstatus.h"
 #include <QResizeEvent>
 #include <QTabBar>
@@ -909,6 +910,28 @@ void OptimizeTab::buildUi() {
             gameTabs->addTab(table,title);
             return table;
         };
+        // Per game: the preset launches against the reference launches, all of them together.
+        auto *summaryTable=new QTableWidget(0,7);
+        summaryTable->setHorizontalHeaderLabels({tr("Game"),tr("Workload"),tr("Reference launches"),tr("Preset launches"),
+            tr("Median reduction (95% interval)"),tr("Worst 1% reduction (95% interval)"),tr("Pacing reduction (95% interval)")});
+        summaryTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        summaryTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+        for(const auto &entry:sig.value("field_summary").toArray()) {
+            const auto s=entry.toObject();
+            const auto figure=[&](const char *key) {
+                const auto f=s.value(QLatin1String(key)).toObject();
+                if(!f.value("reduction").isDouble()) return tr("Unknown");
+                const auto ci=f.value("ci95").toArray();
+                const auto pct=[](const QJsonValue &v) {return QString::number(v.toDouble(),'f',1);};
+                return ci.size()==2 ? QStringLiteral("%1% (%2 … %3)").arg(pct(f.value("reduction")),pct(ci.at(0)),pct(ci.at(1)))
+                                    : tr("%1% (needs two launches of each)").arg(pct(f.value("reduction")));
+            };
+            const QStringList cells{s.value("game").toString(),s.value("workload").toString(),QString::number(s.value("a").toInt()),
+                QString::number(s.value("b").toInt()),figure("med"),figure("tail"),figure("pacing")};
+            const int row=summaryTable->rowCount(); summaryTable->insertRow(row);
+            for(int column=0;column<cells.size();++column) summaryTable->setItem(row,column,new QTableWidgetItem(cells.at(column)));
+        }
+        summaryTable->resizeColumnsToContents();
         auto *matchedTable=makeGameTable(tr("Matched"));
         auto *unmatchedTable=makeGameTable(tr("Unmatched"));
         auto *gameDetails=new QPlainTextEdit; gameDetails->setReadOnly(true);
@@ -971,12 +994,14 @@ void OptimizeTab::buildUi() {
             });
         }
         connect(gameTabs,&QTabWidget::currentChanged,&dlg,[=](int index) {
+            if(index>1) { gameDetails->clear(); return; }
             auto *table=index==0?matchedTable:unmatchedTable;
             const auto *item=table->item(table->currentRow(),0);
             gameDetails->setPlainText(item?item->data(Qt::UserRole).toString().trimmed():QString());
         });
         connect(gameFilter,&QLineEdit::textChanged,&dlg,refillGame); refillGame();
         if(matchedTable->rowCount()==0) gameTabs->setCurrentIndex(1);
+        gameTabs->addTab(summaryTable,tr("Per game"));
         tabs->addTab(gamePage,tr("Measured Game Sessions"));
         auto *qualityPage=new QWidget; auto *qualityLayout=new QVBoxLayout(qualityPage);
         auto *qualityTable=new QTableWidget(0,8);
@@ -1397,7 +1422,25 @@ QWidget *OptimizeTab::buildLaunchPage() {
         showStatus(on ? tr("A/B comparison on: the next launch of each game uses the preset, the one after the boot defaults.")
                       : tr("A/B comparison off."), theme::OK, 6000);
     });
-    ug->addWidget(fieldAb_, 4, 0, 1, 3);
+    ug->addWidget(fieldAb_, 4, 0, 1, 2);
+    auto *fieldLog = new QCheckBox(tr("Record their frame times (MangoHud)"));
+    fieldLog->setChecked(cfg.value("field_log").toBool());
+    fieldLog->setEnabled(fieldAb_->isChecked() && mangohud::available());
+    fieldLog->setToolTip(mangohud::available()
+        ? tr("MangoHud logs every frame of an A/B launch for ten minutes, from 30 seconds after the start. "
+             "Your MangoHud settings stay as they are; the overlay is not shown unless you use it already. "
+             "Vulkan games need nothing else; OpenGL games need mangohud in their launch options. "
+             "Import the logs with \"Import game telemetry\".")
+        : tr("MangoHud is not installed."));
+    connect(fieldAb_, &QCheckBox::toggled, fieldLog, [fieldLog](bool on) { fieldLog->setEnabled(on && mangohud::available()); });
+    connect(fieldLog, &QCheckBox::toggled, this, [this](bool on) {
+        QJsonObject cfg = readJsonFile(configFile());
+        if (on) cfg["field_log"] = true; else cfg.remove("field_log");
+        QString err;
+        if (!writeJsonFile(configFile(), cfg, &err)) { showStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
+        showStatus(on ? tr("Frame times of the next A/B launches are recorded.") : tr("Frame-time recording off."), theme::OK, 6000);
+    });
+    ug->addWidget(fieldLog, 4, 2);
     detectLaunchers_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Detect games started from Heroic and Bottles (no launch options needed)"));
     detectLaunchers_->setChecked(cfg.value("detect_launchers").toBool());
     detectLaunchers_->setToolTip(QCoreApplication::translate("OptimizeTab", "Heroic and Bottles have no pre/post hook like Lutris. With this on, Centurion notices their games itself\n"
@@ -3138,6 +3181,10 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
     buildAllRows();  // reads or sets the editors of rows on any page
     const QJsonObject values = p.value("values").toObject();
     const QJsonObject targets = p.value("storage_targets").toObject();
+    if (fillDefaults) {  // without the fill it is the draft itself coming back after a rebuild
+        autotuneOrigin_ = {};
+        if (p.value("autotune").isObject()) for (const char *k : {"autotune", "summary"}) if (p.contains(k)) autotuneOrigin_[k] = p.value(k);
+    }
     int n = 0;
     for (Row &r : rows_) {
         if (!r.include) continue;
@@ -3230,6 +3277,14 @@ bool OptimizeTab::writeUserPreset(const QString &name, const QJsonObject &p, QSt
     return writeJsonFile(presetsDir() + '/' + name + ".json", o, err);
 }
 
+QJsonObject OptimizeTab::draftPreset(const QJsonObject &values) const {
+    QJsonObject p = autotuneOrigin_;
+    p["values"] = values;
+    p["run"] = collectRun();
+    p["storage_targets"] = selectedStorage(values);
+    return p;
+}
+
 void OptimizeTab::saveAs() {
     const auto session = unlock::Manager::instance().writeSession();
     if (!session) return;
@@ -3242,7 +3297,7 @@ void OptimizeTab::saveAs() {
             return;
         }
     }
-    const QJsonObject preset{{"values", values}, {"run", collectRun()}, {"storage_targets", targets}};
+    const QJsonObject preset = draftPreset(values);
     // Checked rows that have no value to save: say so instead of dropping them.
     QStringList dropped;
     for (const Row &r : rows_)
@@ -3961,6 +4016,15 @@ void OptimizeTab::startCalibrationNow() {
     for (const QString &name : scenes::names()) scene->addItem(presetstorage::label(name), name);
     scene->setToolTip(tr("Uses only the scene's power context, never its Optimizations preset."));
     form->addRow(tr("Power context"), scene);
+    // Runs are planned for the four goals' default weights; a goal the user reweighted can turn on other settings.
+    const QString goal = autoGoal_->currentData().toString();
+    const QJsonObject ownWeights = autotuneWeights(goal);
+    QCheckBox *own = nullptr;
+    if (!ownWeights.isEmpty()) {
+        own = new QCheckBox(tr("Also plan for my own weights (%1)").arg(autoGoal_->currentText()), &dlg);
+        own->setToolTip(tr("Spends part of the runs on the settings your weights decide, besides the four standard goals."));
+        form->addRow(QString(), own);
+    }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("Start calibration"));
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
@@ -3971,6 +4035,7 @@ void OptimizeTab::startCalibrationNow() {
     refreshCalibrationStatus();
     QJsonObject req{{"op", "calibrate_now"}, {"sessions", sessions->value()}, {"budget", minutes->value()}};
     if (!scene->currentData().toString().isEmpty()) req["scene"] = scene->currentData().toString();
+    if (own && own->isChecked()) req["own"] = QJsonObject{{"goal", goal}, {"weights", ownWeights}};
     privileged::run(helperForOp(QStringLiteral("calibrate_now")), req, this, [this](const privileged::Result &r) {
         calRequest_ = false;
         showStatus(r.ok() ? tr("Calibration launch registered — monitor its status.") : tr("Calibration: %1").arg(r.message()), r.ok() ? theme::OK : theme::DANGER, 12000);
@@ -4031,7 +4096,17 @@ void OptimizeTab::verifyPresetNow() {
     if (!ok) return;
     const auto p=presetObject(name);
     auto criteria=p.value("autotune").toObject();
-    if (criteria.isEmpty()) criteria=QJsonObject{{"goal",autoGoal_->currentData().toString()},{"weights",QJsonObject{}}};
+    if (criteria.isEmpty()) {
+        // Made by hand, or saved without its Autotune record: whatever goal Autotune happens to be set to
+        // is not this preset's. The gain means nothing without a goal, so ask.
+        QStringList labels;
+        for (int i=0;i<autoGoal_->count();++i) labels << autoGoal_->itemText(i);
+        const auto picked=QInputDialog::getItem(this,tr("Verify saved preset"),
+            tr("\"%1\" has no recorded goal. Which goal should the measurement be judged by (with that goal's default weights)?").arg(name),
+            labels,std::max(0,autoGoal_->currentIndex()),false,&ok);
+        if (!ok) return;
+        criteria=QJsonObject{{"goal",autoGoal_->itemData(int(labels.indexOf(picked))).toString()},{"weights",QJsonObject{}}};
+    }
     startPresetVerification(name,p.value("values").toObject(),criteria);
 }
 
@@ -4055,6 +4130,7 @@ void OptimizeTab::startPresetVerification(const QString &name,const QJsonObject 
     }
     QMessageBox confirm(QMessageBox::Warning,tr("Verify saved preset"),
         tr("Verify %1 for %2 with four fixed ABBA blocks against the boot settings? Restore active Optimizations presets first. "
+           "Only a quiet machine is measured: what the settings do under load and on the disk is not covered. "
            "Unsupported settings cannot pass verification. This temporarily changes settings and may take several minutes. "
            "Closing Centurion does not stop the test. Use Stop active calibration / verification to request restoration. "
            "The result is saved; nothing is automatically applied.").arg(name,goal),
@@ -4131,8 +4207,12 @@ void OptimizeTab::scheduleBootCalibration() {
 
 void OptimizeTab::importFieldData() {
     if (busy_ || autoRunning_) return;
+    // Where centurion-gamemode records A/B launches, once there is a recording.
+    QString recorded = qEnvironmentVariable("XDG_STATE_HOME");  // GenericStateLocation needs Qt 6.7
+    if (!recorded.startsWith('/')) recorded = QDir::homePath() + QStringLiteral("/.local/state");
+    recorded += QStringLiteral("/centurion/frametimes");
     const QStringList files = QFileDialog::getOpenFileNames(this, tr("Import game telemetry"),
-        QStandardPaths::writableLocation(QStandardPaths::HomeLocation),
+        QDir(recorded).exists() ? recorded : QStandardPaths::writableLocation(QStandardPaths::HomeLocation),
         tr("Frame-time logs (*.csv *.log *.txt);;All files (*)"));
     if (files.isEmpty()) return;
     if (files.size() > 4) {
@@ -4245,14 +4325,27 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         v->addWidget(hint);
     }
     if (const QJsonObject a = d.value(QStringLiteral("application_advice")).toObject(); !a.isEmpty()) {
-        // The verdict is judged on the settings that would change (`changes`); the whole set's size beside a
-        // "High-impact" verdict read as if all of them were changes.
-        auto *label = new QLabel(tr("Suggested next step: %1 (%2 of %3 settings would change, %4 uncertain effects, %5 without model evidence)")
-            .arg(QCoreApplication::translate("OptimizeTab", a.value(QStringLiteral("text")).toString().toUtf8().constData()))
-            .arg(a.value(QStringLiteral("changes")).toInt())
-            .arg(a.value(QStringLiteral("settings")).toInt())
-            .arg(a.value(QStringLiteral("uncertain_effects")).toInt())
-            .arg(a.value(QStringLiteral("not_modelled")).toInt()));
+        // Proposed, different from the boot value, different from the live value and added by the editor are
+        // four numbers: one count of "settings" read as if all of them were changes.
+        const auto n = [&a](const char *k) { return a.value(QLatin1String(k)).toInt(); };
+        QStringList lines{tr("Suggested next step: %1").arg(QCoreApplication::translate("OptimizeTab", a.value(QStringLiteral("text")).toString().toUtf8().constData()))};
+        if (a.contains(QStringLiteral("differs_from_boot"))) {
+            int unknownBoot = 0, unknownLive = 0;
+            for (const auto &x : d.value(QStringLiteral("decisions")).toArray()) {
+                unknownBoot += x.toObject().value(QStringLiteral("differs_from_boot")).isNull();
+                unknownLive += x.toObject().value(QStringLiteral("differs_from_live")).isNull();
+            }
+            lines << tr("Proposed: %1 · differ from the boot value: %2 (unknown: %3) · differ from the live value: %4 (unknown: %5)")
+                         .arg(n("settings")).arg(n("differs_from_boot")).arg(unknownBoot).arg(n("differs_from_live")).arg(unknownLive);
+            if (!exploreOnly) {
+                int filled = 0;
+                for (const auto &k : collectValues().keys()) filled += !values.contains(k);
+                if (filled) lines << tr("The editor also checked %1 setting(s) Autotune did not propose, at their boot or live value.").arg(filled);
+            }
+            lines << tr("Effects: %1 uncertain · %2 measured, too small to see · %3 measured, not decided yet · %4 never measured")
+                         .arg(n("uncertain_effects")).arg(n("no_effect_seen")).arg(n("effect_unknown")).arg(n("not_modelled"));
+        }
+        auto *label = new QLabel(lines.join(QLatin1Char('\n')));
         label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->addWidget(label);
@@ -4334,9 +4427,13 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     for (int c = 3; c < table->columnCount() - 1; ++c) table->horizontalHeader()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
     table->horizontalHeader()->setSectionResizeMode(table->columnCount() - 1, QHeaderView::Stretch);
     // What-if: the user's current weights for this goal against the weights this report was computed with.
-    const QJsonObject reportWeights = d.value(QStringLiteral("weights")).toObject();
+    // The scores were made with `weights_used`: `weights` plus the CPU-GPU budget credit on power.
+    const QJsonObject adapted = d.value(QStringLiteral("weights")).toObject();
+    const QJsonObject reportWeights = d.contains(QStringLiteral("weights_used")) ? d.value(QStringLiteral("weights_used")).toObject() : adapted;
     QJsonObject nowWeights = reportWeights;
     if (const QJsonObject w = autotuneWeights(goal); !w.isEmpty()) for (auto it = w.begin(); it != w.end(); ++it) nowWeights[it.key()] = it.value();
+    if (const double credit = reportWeights.value("power").toDouble() - adapted.value("power").toDouble(); credit > 0 && autotuneWeights(goal).contains("power"))
+        nowWeights["power"] = std::min(3.0, nowWeights.value("power").toDouble() + credit);
     auto add = [table, rich, &dec, &scores, reportWeights, nowWeights](const QString &key, const QString &g, const QString &name, const QString &val, const QString &reason, bool changes, const QStringList &facts = {}) {
         const int r = table->rowCount();
         table->insertRow(r);
@@ -4368,7 +4465,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             const QString by = autotunereport::decidingObjective(traceArr, reportWeights, nowWeights);
             if (w >= 0 && !by.isEmpty()) {
                 const QJsonValue v = traceArr.at(w).toObject().value(QStringLiteral("value"));
-                tip += QLatin1Char('\n') + tr("With your current weights: %1 would win (decided by the %2 weight).")
+                tip += QLatin1Char('\n') + tr("With your current weights: %1 would probably win (decided by the %2 weight). Approximate: this setting alone, without the joint search.")
                            .arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), autotunereport::objectiveName(by));
             }
         }
@@ -4377,7 +4474,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     };
     // Risk, support, readback and undo of one recommendation, for the details under the table.
     const QJsonArray owned = state_.value(QStringLiteral("keys")).toArray();
-    const auto actionFacts = [this, &owned](const Row &r, double penalty, bool known, bool changes) {
+    const auto actionFacts = [this, &owned, &dec](const Row &r, double penalty, bool known, bool changes) {
+        const QJsonValue boot = dec.value(r.key).value(QStringLiteral("differs_from_boot"));
         QStringList risk, support{r.available ? tr("Available") : tr("Not present on this kernel/hardware")};
         if (r.caution) risk << tr("May adversely affect stability, temperature or idle power consumption.");
         if (penalty < RISK_FLAG) risk << tr("Stability penalty in this report: %1").arg(penalty, 0, 'f', 2);
@@ -4391,6 +4489,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         return QStringList{tr("Risk: %1").arg(risk.isEmpty() ? tr("not flagged") : risk.join(QLatin1Char(' '))),
                            tr("Support: %1").arg(support.join(QStringLiteral(" · "))),
                            tr("Live value: %1 (%2)").arg(r.current.isEmpty() ? tr("Unknown") : r.current, readbackQuality(r)),
+                           tr("Against the boot value: %1").arg(!boot.isBool() ? tr("Unknown") : boot.toBool() ? tr("differs") : tr("the same")),
                            tr("Undo: %1").arg(undo)};
     };
     int changing = 0;
@@ -4559,6 +4658,9 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             for (const auto &y : o.value(QStringLiteral("flips")).toArray()) f << y.toString();
             lines << QStringLiteral("%1 = %2: %3").arg(o.value("key").toString(), o.value("value").toString(QStringLiteral("(leave)")), f.join(QStringLiteral("; ")));
         }
+        QStringList untried;
+        for (const auto &x : d.value(QStringLiteral("sensitivity_untried")).toArray()) untried << autotunereport::objectiveName(x.toString());
+        if (!untried.isEmpty()) lines << tr("Not tried: the weights of %1.").arg(untried.join(QStringLiteral(", ")));
         auto *l = muted(tr("Close calls (a weight 30 % lower / higher changes them):") + QLatin1Char('\n') + lines.join(QLatin1Char('\n')));
         l->setWordWrap(true);
         l->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -4605,9 +4707,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     if (!unlock::Manager::instance().canWrite(session)) return;
     // What is saved is what the tab now holds (the user may have edited rows
     // while the report was open), plus the autotune record and summary.
-    const auto current = collectValues();
-    QJsonObject p{{"values", current}, {"run", collectRun()}, {"summary", preset.value("summary")}, {"autotune", preset.value("autotune")},
-                  {"storage_targets", selectedStorage(current)}};
+    const QJsonObject p = draftPreset(collectValues());
     QString err;
     if (!writeUserPreset(name, p, &err)) { QMessageBox::critical(this, tr("Save preset"), err); return; }
     loadedPreset_ = name;
@@ -4669,7 +4769,7 @@ void OptimizeTab::applySelected(const QString &home) {
     if (!home.isEmpty()) for (const Row &r : rows_) if (r.home != home) values.remove(r.key);
     // An Autotune preset never sets System tools rows; one saved by an older version may still hold some
     // (tune-helper drops them too).
-    if (home.isEmpty() && presetObject(loadedPreset_).value(QStringLiteral("autotune")).isObject())
+    if (home.isEmpty() && autotuneOrigin_.value(QStringLiteral("autotune")).isObject())
         for (const Row &r : rows_) if (!r.home.isEmpty()) values.remove(r.key);
     if (values.isEmpty()) { QMessageBox::information(this, tr("Apply"), tr("No row is checked.")); return; }
     const QJsonObject instances = selectedStorage(values, true);
@@ -4682,9 +4782,9 @@ void OptimizeTab::applySelected(const QString &home) {
     preview.setDetailedText(changePreview(values, false));
     preview.setDefaultButton(QMessageBox::No);
     if (preview.exec() != QMessageBox::Yes) return;
-    bool requireVerified = false;
-    if (home.isEmpty() && !confirmAutotuneRisk(loadedPreset_, values, &requireVerified)) return;
-    applyValues(values, loadedPreset_, requireVerified, false, instances);
+    QJsonObject verifiedFor;
+    if (home.isEmpty() && !confirmAutotuneRisk(loadedPreset_, values, autotuneOrigin_.value(QStringLiteral("autotune")).toObject(), &verifiedFor)) return;
+    applyValues(values, loadedPreset_, verifiedFor, false, instances);
 }
 
 QStringList OptimizeTab::riskyChanges(const QJsonObject &values) const {
@@ -4696,9 +4796,9 @@ QStringList OptimizeTab::riskyChanges(const QJsonObject &values) const {
 // An autotuned preset with potentially destabilizing changes must be
 // proved against the *current boot baseline* before Apply. For ordinary
 // manual presets the legacy explicit caution confirmation still applies.
-bool OptimizeTab::confirmAutotuneRisk(const QString &name, const QJsonObject &values, bool *requireVerified) {
+bool OptimizeTab::confirmAutotuneRisk(const QString &name, const QJsonObject &values, const QJsonObject &autotune, QJsonObject *verifiedFor) {
+    if (autotune.isEmpty()) return true;
     const QJsonObject preset = presetObject(name);
-    if (!preset.value(QStringLiteral("autotune")).isObject()) return true;
     // Extensive = many rows that actually change something (an autotuned preset checks every row,
     // most of them already at their live value).
     int changed = 0;
@@ -4709,8 +4809,8 @@ bool OptimizeTab::confirmAutotuneRisk(const QString &name, const QJsonObject &va
     // The proof holds only from the boot settings; the helper refuses it while other tuning is active.
     bool clean = state_.value("refcount").toInt() == 0;
     for (const auto &key : state_.value("keys").toArray()) clean &= key.toString() == QLatin1String("pci.latency_timer");
-    const QJsonObject criteria = preset.value(QStringLiteral("autotune")).toObject();
-    if (clean && verifiedAutotunePreset(name, values, criteria)) { *requireVerified = true; return true; }
+    const QJsonObject criteria{{"goal", autotune.value(QStringLiteral("goal"))}, {"weights", autotune.value(QStringLiteral("weights"))}};
+    if (clean && verifiedAutotunePreset(name, values, criteria)) { *verifiedFor = criteria; return true; }
     if (!validPresetName(name) || !storeHas(name) || preset.value(QStringLiteral("values")).toObject() != values) {
         QMessageBox::warning(this, tr("Verify before apply"),
             tr("Save these exact settings as a preset and approve its root-owned copy first. "
@@ -4733,12 +4833,12 @@ bool OptimizeTab::confirmAutotuneRisk(const QString &name, const QJsonObject &va
     return question.clickedButton() == anyway;
 }
 
-void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, bool requireVerified, bool approvedPreset,
+void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, const QJsonObject &verifiedFor, bool approvedPreset,
                               const QJsonObject &storageInstances) {
     QJsonObject req{{"op", "apply"}, {"mode", "manual"}, {"values", values}, {"storage_instances", storageInstances}};
     if (approvedPreset) req = QJsonObject{{"op", "apply_preset"}, {"mode", "manual"}};
     if (validPresetName(preset)) req["preset"] = preset;
-    if (requireVerified) req["require_verified"] = true;
+    if (!verifiedFor.isEmpty()) { req["require_verified"] = true; req["verified_for"] = verifiedFor; }
     runOp(req, tr("Apply"), [this, values](const QJsonObject &res) {
         const auto result = tuneoutcome::applied(res, values);
         if (res.contains(QStringLiteral("rolled_back"))) {
@@ -4782,9 +4882,9 @@ OptimizeTab::NamedApply OptimizeTab::applyNamedPreset(const QString &name, bool 
     }
     loadPresetObject(p, nullptr);
     loadedPreset_ = name;
-    bool requireVerified = false;
-    if (confirmRisk && !confirmAutotuneRisk(name, all, &requireVerified)) return NamedApply::Declined;
-    applyValues(all, name, requireVerified, true);
+    QJsonObject verifiedFor;
+    if (confirmRisk && !confirmAutotuneRisk(name, all, p.value("autotune").toObject(), &verifiedFor)) return NamedApply::Declined;
+    applyValues(all, name, verifiedFor, true);
     return NamedApply::Started;
 }
 

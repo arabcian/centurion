@@ -37,6 +37,9 @@
 //!                   launches of a game alternate B (game preset) and A
 //!                   (reference: no preset, no launch boost; same game scene).
 //!
+//!   "field_log"     true: MangoHud records the frame times of those A/B launches (one CSV per launch in
+//!                   ~/.local/state/centurion/frametimes, for centurion-calibrate --field).
+//!
 //! Every first game of a session is recorded for centurion-calibrate --field in
 //! ~/.local/state/centurion/game-sessions.jsonl (start, end, game,
 //! preset and its values, A/B turn). The game's name comes from CENTURION_GAME,
@@ -508,11 +511,15 @@ fn game_name(cmd: Option<&[String]>) -> String {
         .find(|b| !wrappers.contains(&b.as_str())).unwrap_or_else(|| "unknown".into())
 }
 
-/// A/B turn of a game when the comparison is on (tune.json "field_ab": true for every game, or a
-/// list of game names): launches alternate B (game preset), A (reference without the preset), B, A, ...
+/// The A/B comparison is on for `game` (tune.json "field_ab": true for every game, or a list of game names).
+fn ab_on(cfg: &Value, game: &str) -> bool {
+    match &cfg["field_ab"] { Value::Bool(b) => *b, Value::Array(a) => a.iter().any(|g| g.as_str() == Some(game)), _ => false }
+}
+
+/// A/B turn of a game when the comparison is on: launches alternate B (game preset), A (reference without
+/// the preset), B, A, ...
 fn ab_turn(cfg: &Value, game: &str) -> Option<(&'static str, Value)> {
-    let on = match &cfg["field_ab"] { Value::Bool(b) => *b, Value::Array(a) => a.iter().any(|g| g.as_str() == Some(game)), _ => false };
-    if !on { return None; }
+    if !ab_on(cfg, game) { return None; }
     let f = state_dir().join("ab.json");
     let mut st = match std::fs::symlink_metadata(&f) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
@@ -2046,6 +2053,7 @@ fn wrap(args: &[String]) -> i32 {
     if cmd.is_empty() { log!("centurion-gamemode WRAP: no command"); return 2; }
     let Some(tuning_guard) = tuning_allowed() else { return exec_game(&cmd) };
     let cfg = read_json(&config_dir().join("tune.json")).unwrap_or(Value::Null);
+    frame_log_env(&cfg, &cmd);
     let (pname, mut preset) = if scene_only(&cfg, name.as_deref()) {
         (None, Value::Null)
     } else {
@@ -2159,6 +2167,47 @@ fn ntsync_env() {
     }
 }
 
+/// Frame-time logs kept in the recording folder (a launch writes at most ten minutes, some megabytes).
+const KEEP_LOGS: usize = 40;
+
+/// MANGOHUD_CONFIG that logs every frame into `dir`: ten minutes from 30 s after the start, past the
+/// loading screens. The user's own settings stay: their variable is extended, else their config file is
+/// read first (`read_cfg` has to come first), and a HUD they did not ask for stays hidden. None when they
+/// already record on their own terms, or `dir` cannot be written in this comma-separated format.
+fn log_config(user: Option<&str>, hud: bool, dir: &str) -> Option<String> {
+    let has = |key: &str| user.is_some_and(|u| u.split(',').any(|p| p.split('=').next().is_some_and(|k| k.trim() == key)));
+    if has("autostart_log") || has("output_folder") || dir.contains(',') { return None; }
+    let base = match user.filter(|u| !u.trim().is_empty()) {
+        Some(u) => u.to_owned(),
+        None => format!("read_cfg{}", if hud { "" } else { ",no_display" }),
+    };
+    Some(format!("{base},autostart_log=30,log_duration=600,log_interval=0,output_folder={dir}"))
+}
+
+/// tune.json "field_log": MangoHud records the frame times of A/B launches, so both sides are measured
+/// without a key press. A Vulkan game loads its layer from MANGOHUD=1 alone; an OpenGL game only through
+/// the `mangohud` wrapper in the launch options.
+fn frame_log_env(cfg: &Value, cmd: &[String]) {
+    if cfg["field_log"] != true || !ab_on(cfg, &game_name(Some(cmd))) { return; }
+    if !std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("mangohud").is_file())) {
+        log!("centurion-gamemode: frame-time recording is on, but MangoHud is not installed");
+        return;
+    }
+    let dir = state_dir().join("frametimes");
+    let hud = std::env::var("MANGOHUD").is_ok_and(|v| v == "1") || cmd.iter().any(|a| Path::new(a).file_name().is_some_and(|f| f == "mangohud"));
+    let Some(config) = log_config(std::env::var("MANGOHUD_CONFIG").ok().as_deref(), hud, &dir.to_string_lossy()) else {
+        log!("centurion-gamemode: MANGOHUD_CONFIG already sets a log: frame times are left to it");
+        return;
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir) { log!("centurion-gamemode: {}: {e}", dir.display()); return; }
+    let mut logs: Vec<_> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "csv"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    logs.sort();
+    for (_, old) in logs.iter().rev().skip(KEEP_LOGS) { let _ = std::fs::remove_file(old); }
+    std::env::set_var("MANGOHUD_CONFIG", config);
+    std::env::set_var("MANGOHUD", "1");
+}
+
 fn run_exec(args: &[String]) -> i32 {
     // Marks the game as already handled by a hook: the GUI's Heroic / Bottles watcher leaves it alone.
     std::env::set_var("CENTURION_WRAPPED", "1");
@@ -2167,6 +2216,7 @@ fn run_exec(args: &[String]) -> i32 {
     if cmd.is_empty() { log!("centurion-gamemode RUN: no command"); return 2; }
     let Some(_tuning_guard) = tuning_allowed() else { return exec_game(&cmd) };
     let cfg = read_json(&config_dir().join("tune.json")).unwrap_or(Value::Null);
+    frame_log_env(&cfg, &cmd);
     if scene_only(&cfg, name.as_deref()) {
         wait_for_start(&Value::Null);
         return exec_game(&cmd);
@@ -2856,6 +2906,16 @@ mod tests {
         assert!(is_lutris_wrapper("python3.13", b"/usr/bin/python3.13\0/usr/share/lutris/bin/lutris-wrapper\0/usr/bin/centurion-gamemode\x001\x000\0"));
         assert!(!is_lutris_wrapper("lutris", b"/usr/bin/python3.13\0/usr/bin/lutris\0"));
         assert!(!is_lutris_wrapper("steam", b"/home/u/.steam/steam\0"));
+    }
+    #[test]
+    fn frame_logs_extend_the_users_mangohud_settings() {
+        let log = "autostart_log=30,log_duration=600,log_interval=0,output_folder=/s/frametimes";
+        assert_eq!(log_config(None, false, "/s/frametimes").unwrap(), format!("read_cfg,no_display,{log}"));
+        assert_eq!(log_config(None, true, "/s/frametimes").unwrap(), format!("read_cfg,{log}"), "a HUD the user asked for stays");
+        assert_eq!(log_config(Some("fps_limit=60"), false, "/s/frametimes").unwrap(), format!("fps_limit=60,{log}"));
+        for own in ["output_folder=/mine", "read_cfg, autostart_log=5"] { assert_eq!(log_config(Some(own), true, "/s/frametimes"), None); }
+        assert_eq!(log_config(None, true, "/a,b"), None);
+        assert!(ab_on(&json!({"field_ab": ["x"]}), "x") && !ab_on(&json!({"field_ab": ["x"]}), "y") && !ab_on(&json!({}), "x"));
     }
     #[test]
     fn ab_launch_owner() {

@@ -1340,7 +1340,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                 return json!({"ok":false,"applied":false,"error":"verified Apply requires the same clean baseline and no game session"});
             }
             let Some(name) = preset.as_deref() else { return json!({"ok":false,"applied":false,"error":"verified Apply requires a named preset"}); };
-            if let Err(e) = abverify::authorize(name, values) { return json!({"ok":false,"applied":false,"error":e}); }
+            if let Err(e) = abverify::authorize(name, values, &req["verified_for"]) { return json!({"ok":false,"applied":false,"error":e}); }
         }
         let combined = match centurion_helpers::scx::combine(values, centurion_helpers::scx::current().as_deref()) {
             Ok(v) => v, Err(error) => return json!({"ok":false,"applied":false,"error":error}),

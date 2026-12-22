@@ -152,7 +152,9 @@ pub fn ctx_func(space: &Space, cfg: &[(String, String)], ctxs: &[(f64, Cfg)]) ->
 }
 
 /// Utility cost of leaving the reference (same modesty as autotune's default).
-pub fn modest_cost(reference: &str, value: &str) -> f64 { -0.1 * (0.2 + 0.1 * dose_dist(reference, value).unwrap_or(1.0)) }
+pub fn modest_cost(reference: &str, value: &str) -> f64 { modest_cost_at(0.1, reference, value) }
+/// The same at another modesty (the joint decision uses autotune's JOINT_MODESTY).
+pub fn modest_cost_at(modesty: f64, reference: &str, value: &str) -> f64 { -modesty * (0.2 + 0.1 * dose_dist(reference, value).unwrap_or(1.0)) }
 
 /// Measured values plus geometric midpoints snapped to multiples of `step`.
 pub fn with_mids(reference: &str, values: &[String], step: i64) -> Vec<String> {

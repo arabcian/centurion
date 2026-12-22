@@ -120,6 +120,11 @@ int main(int argc, char **argv) {
     CHECK(autotunereport::decidingObjective(trace, gaming, gaming).isEmpty());
     CHECK(autotunereport::winnerUnder(arr(R"([{"value":1,"u":0}])"), gaming) == -1);  // old traces: no what-if
 
+    // An alternative that does not clear the margin does not win.
+    const auto close = arr(R"j([{"value":0,"fx":{"latency":0},"modesty":0},{"value":1,"fx":{"latency":0.02},"modesty":0}])j");
+    CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":1})")) == 0);
+    CHECK(autotunereport::winnerUnder(close, obj(R"({"latency":1.5})")) == 1);
+
     // ── ABBA coverage ──
     const auto cov = abcoverage::of(obj(R"({"rounds":3,"planned_rounds":4,"skipped":["vm.swappiness"],"ended_early":"thermal",
         "objectives":{"latency":[0.1,0.02],"throughput":[0.05,0.01]},"weights":{"latency":1,"throughput":1,"power":0.5,"footprint":0},
@@ -129,6 +134,11 @@ int main(int argc, char **argv) {
     CHECK(cov.interval && cov.lo == 0.01 && cov.hi == 0.2);
     CHECK(abcoverage::lines(cov).join('\n').contains(QLatin1String("not measurable here (no claim about them): power")));
     CHECK(!abcoverage::of(obj(R"({"decision_ci":[0.3,0.1]})")).interval);
+    const auto part = abcoverage::of(obj(R"({"phases":["idle"],"unmeasured_effects":[{"key":"vm.swappiness","phases":["load"]},{"key":"net.x","phases":[]}],
+        "objectives":{"memory":[0.1,0.02]},"weights":{"footprint":1}})"));
+    CHECK(part.phases == QStringList{"idle"} && part.elsewhere == (QStringList{"vm.swappiness (load)", "net.x (no benchmark)"}));
+    CHECK(part.measured == QStringList{"footprint"} && part.unmeasured.isEmpty());  // the record calls the weight's objective "memory"
+    CHECK(abcoverage::lines(part).join('\n').contains(QLatin1String("where nothing was measured: vm.swappiness (load)")));
 
     // ── CPU test coverage ──
     const auto pass = obj(R"({"mode":"allcore","load":"avx2","seconds":1800,"cycles":1,"cpus":[0,1,2,3,8],"temp_min":52,"temp_max":88.4})");

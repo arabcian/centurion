@@ -25,8 +25,9 @@ QString scoreTrace(const QJsonArray &trace);
 QString tradeoff(const QJsonObject &candidate);
 
 // What-if for one knob: the trace's winner under `weights` (keys as Weights::KEYS: latency, throughput, power,
-// footprint, stability). U = Σ weight × effect − modesty, the helper's own formula. Index into `trace`
-// (0 = reference), -1 without per-objective effects.
+// footprint, stability). U = Σ weight × effect − modesty and the margin over the reference, the helper's
+// own rule for one knob. Approximate: the trace is rounded, and the joint search weighs the knobs together.
+// Index into `trace` (0 = reference), -1 without per-objective effects.
 int winnerUnder(const QJsonArray &trace, const QJsonObject &weights);
 
 // Why the winner changes between two weight sets: the objective whose weight change moved the

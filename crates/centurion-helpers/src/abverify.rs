@@ -27,6 +27,16 @@ pub fn baseline(values: &Map<String, Value>) -> Result<Value, String> {
     Ok(Value::Object(evidence))
 }
 
+/// Whether a record was judged for what the caller asks for: the same goal under the same weights, the
+/// ones it was given (`weight_overrides`) or the full set it used. A request without a goal and weights
+/// matches nothing: a gain measured for one goal is no evidence for another.
+fn same_criteria(v: &Value, criteria: &Value) -> bool {
+    let (Some(goal), true) = (criteria["goal"].as_str(), criteria["weights"].is_object()) else { return false };
+    let Some(g) = crate::autotune::Goal::parse(goal) else { return false };
+    let full = |w: &Value| crate::autotune::Weights::for_goal(g).with_overrides(w).to_json();
+    v["goal"].as_str() == Some(goal) && ["weights", "weight_overrides"].iter().any(|k| v[*k].is_object() && full(&v[*k]) == full(&criteria["weights"]))
+}
+
 /// Pure receipt checks, before any context/baseline read. Old or partial
 /// records are display-only. Integer JSON fields must actually be integers.
 pub fn candidate(v: &Value, name: &str, values: &Map<String, Value>, boot: &str, now: u64) -> bool {
@@ -45,7 +55,8 @@ pub fn candidate(v: &Value, name: &str, values: &Map<String, Value>, boot: &str,
     ci[0].as_f64().zip(ci[1].as_f64()).is_some_and(|(lo, hi)| lo.is_finite() && hi.is_finite() && lo > 0.0 && hi >= lo)
 }
 
-pub fn authorize(name: &str, values: &Map<String, Value>) -> Result<(), String> {
+/// `criteria`: the goal and weights the caller applies the preset for ({"goal", "weights"}).
+pub fn authorize(name: &str, values: &Map<String, Value>, criteria: &Value) -> Result<(), String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
     let boot = crate::bootguard::boot_id();
     let raw = crate::read_root_file(crate::calib::FILE, 8 << 20).ok_or("verification signature unavailable")?;
@@ -53,7 +64,8 @@ pub fn authorize(name: &str, values: &Map<String, Value>) -> Result<(), String> 
     let records = sig["verify"].as_array().ok_or("verification records unavailable")?;
     // Only the latest matching preset/value receipt can grant permission. A
     // newer failed measurement must not be bypassed by an older positive one.
-    let record = records.iter().rev().find(|v| v["preset"].as_str() == Some(name) && v["verified_values"].as_object().is_some_and(|v| tune::same_preset_values(v, values)))
+    let record = records.iter().rev().find(|v| v["preset"].as_str() == Some(name) && v["verified_values"].as_object().is_some_and(|v| tune::same_preset_values(v, values))
+        && same_criteria(v, criteria))
         .ok_or("no exact verification receipt")?;
     if !candidate(record, name, values, &boot, now) { return Err("latest verification is incomplete, expired or invalid".into()); }
     let current = crate::calctx::capture(None);
@@ -66,6 +78,19 @@ pub fn authorize(name: &str, values: &Map<String, Value>) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_receipt_holds_for_the_goal_and_weights_it_was_judged_by() {
+        let full = crate::autotune::Weights::for_goal(crate::autotune::Goal::Gaming).with_overrides(&json!({"power": 0.7})).to_json();
+        let r = json!({"goal": "gaming", "weights": full, "weight_overrides": {"power": 0.7}});
+        let ok = |goal: &str, w: Value| same_criteria(&r, &json!({"goal": goal, "weights": w}));
+        assert!(ok("gaming", full.clone()) && ok("gaming", json!({"power": 0.7})));
+        assert!(!ok("gaming", json!({})) && !ok("gaming", json!({"power": 0.8})) && !ok("desktop", full.clone()));
+        for missing in [Value::Null, json!({}), json!({"goal": "gaming"}), json!({"weights": full}), json!({"goal": "all", "weights": full})] { assert!(!same_criteria(&r, &missing), "{missing}"); }
+        // Verified without any override: the goal's own weights.
+        let r = json!({"goal": "gaming", "weights": crate::autotune::Weights::for_goal(crate::autotune::Goal::Gaming).to_json(), "weight_overrides": {}});
+        assert!(same_criteria(&r, &json!({"goal": "gaming", "weights": {}})));
+    }
+
     #[test]
     fn receipt_rejects_legacy_incomplete_or_inconsistent() {
         let values = json!({"cpu.boost": "1"});

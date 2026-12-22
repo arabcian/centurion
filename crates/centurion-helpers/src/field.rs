@@ -166,6 +166,62 @@ pub fn comparisons(records: &[Value]) -> Vec<Value> {
     out
 }
 
+/// Per recorded condition (game, workload, settings, platform): the preset launches (B) against the
+/// reference launches (A), as the reduction of each frame-time figure in percent with its 95 % interval
+/// (Welch's t on the logs). No interval below two launches a side: one launch says nothing about how
+/// much launches differ among themselves.
+pub fn summary(records: &[Value]) -> Vec<Value> {
+    let mut groups: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+    for r in records.iter().filter(|r| r["comparison"].is_object() && (r["ab"] == "A" || r["ab"] == "B")) {
+        groups.entry(r["comparison"].to_string()).or_default().push(r);
+    }
+    groups.into_iter().filter_map(|(context, rs)| {
+        let logs = |side: &str, key: &str| rs.iter().filter(|r| r["ab"] == side).filter_map(|r| r[key].as_f64().filter(|v| *v > 0.0).map(f64::ln)).collect::<Vec<_>>();
+        let (na, nb) = (logs("A", "med").len(), logs("B", "med").len());
+        if na == 0 || nb == 0 { return None; }
+        let figure = |key: &str| {
+            let (a, b) = (logs("A", key), logs("B", key));
+            if a.is_empty() || b.is_empty() { return Value::Null; }
+            let stat = |v: &[f64]| { let n = v.len() as f64; let m = v.iter().sum::<f64>() / n; (m, v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (n - 1.0).max(1.0) / n) };
+            let ((ma, va), (mb, vb)) = (stat(&a), stat(&b));
+            let d = mb - ma;
+            let pct = |x: f64| (1.0 - x.exp()) * 100.0;
+            let ci = (a.len() >= 2 && b.len() >= 2 && va + vb > 0.0).then(|| {
+                let df = (va + vb).powi(2) / (va.powi(2) / (a.len() - 1) as f64 + vb.powi(2) / (b.len() - 1) as f64);
+                let h = t_crit((df.floor() as usize).max(1), 0.05) * (va + vb).sqrt();
+                [pct(d + h), pct(d - h)]
+            });
+            json!({"reduction": pct(d), "ci95": ci})
+        };
+        Some(json!({"group": format!("{:016x}", crate::model::fnv(context.as_bytes())), "game": rs[0]["comparison"]["game"], "workload": rs[0]["comparison"]["workload"],
+                    "a": na, "b": nb, "med": figure("med"), "tail": figure("tail"), "pacing": figure("pacing")}))
+    }).collect()
+}
+
+/// Two-sided critical value of Student's t (P(|T| > t) = alpha) for integer `df`: the exact CDF
+/// (Abramowitz & Stegun 26.7.3-4), inverted by bisection.
+pub fn t_crit(df: usize, alpha: f64) -> f64 {
+    if df == 0 { return f64::INFINITY; }
+    let inside = |t: f64| {
+        let th = (t / (df as f64).sqrt()).atan();
+        let (c2, s) = (th.cos().powi(2), th.sin());
+        let (mut term, mut sum) = (1.0, 1.0);
+        if df % 2 == 0 {
+            for k in (2..df).step_by(2) { term *= c2 * (k - 1) as f64 / k as f64; sum += term; }
+            s * sum
+        } else {
+            if df == 1 { return 2.0 * th / std::f64::consts::PI; }
+            let mut acc = 1.0;
+            for k in (3..df).step_by(2) { term *= c2 * (k - 1) as f64 / k as f64; acc += term; }
+            sum = acc;
+            2.0 / std::f64::consts::PI * (th + s * th.cos() * sum)
+        }
+    };
+    let (mut lo, mut hi) = (0.0, 1e4);
+    for _ in 0..100 { let m = 0.5 * (lo + hi); if inside(m) < 1.0 - alpha { lo = m } else { hi = m } }
+    0.5 * (lo + hi)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +252,20 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["references"], json!(["1", "2"]));
         assert!((found[0]["med"].as_f64().unwrap() - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_game_summary_gives_an_interval_only_with_repeated_launches() {
+        let rec = |ab: &str, med: f64| json!({"id": format!("{ab}{med}"), "ab": ab, "comparison": {"game": "g", "workload": "route"}, "med": med, "tail": 2.0 * med, "pacing": 0.5});
+        let one = summary(&[rec("A", 10.0), rec("B", 9.0)]);
+        assert!((one[0]["med"]["reduction"].as_f64().unwrap() - 10.0).abs() < 1e-9 && one[0]["med"]["ci95"].is_null());
+        assert!(summary(&[rec("A", 10.0), rec("A", 10.1)]).is_empty(), "no preset launch");
+        let s = summary(&[rec("A", 10.0), rec("A", 10.1), rec("A", 9.9), rec("B", 9.0), rec("B", 9.1), rec("B", 8.9)]);
+        let (lo, hi) = (s[0]["med"]["ci95"][0].as_f64().unwrap(), s[0]["med"]["ci95"][1].as_f64().unwrap());
+        assert!(s.len() == 1 && s[0]["a"] == 3 && s[0]["b"] == 3 && 5.0 < lo && lo < 10.0 && 10.0 < hi && hi < 15.0, "{s:?}");
+        // Launches that differ as much among themselves as between the sides decide nothing.
+        let s = summary(&[rec("A", 10.0), rec("A", 8.0), rec("B", 9.5), rec("B", 7.5)]);
+        assert!(s[0]["med"]["ci95"][0].as_f64().unwrap() < 0.0);
     }
 
     #[test]

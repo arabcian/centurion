@@ -72,15 +72,24 @@ fn preset_name(v: &Value) -> Result<&str, String> {
         && !s.contains("..") && s.bytes().all(|c| c.is_ascii_alphanumeric() || b" _-.".contains(&c)))
         .ok_or_else(|| "invalid verification preset name".into())
 }
+pub fn valid_weights(v: &Value) -> bool {
+    v.as_object().is_some_and(|o| o.iter().all(|(k, v)| crate::autotune::Weights::KEYS.contains(&k.as_str())
+        && v.as_f64().is_some_and(|n| n.is_finite() && (0.0..=3.0).contains(&n))))
+}
+/// The user's own weights a calibration plans for besides the four goals: `{"goal", "weights"}`.
+fn own_weights(req: &Value) -> Result<Option<(&str, &Value)>, String> {
+    let own = &req["own"];
+    if own.is_null() { return Ok(None); }
+    let goal = own["goal"].as_str().filter(|s| crate::autotune::Goal::ALL.iter().any(|g| g.key() == *s)).ok_or("invalid calibration goal")?;
+    if !valid_weights(&own["weights"]) { return Err("invalid calibration weights".into()); }
+    Ok(Some((goal, &own["weights"])))
+}
 fn verify_options(req: &Value) -> Result<(&str, &str, &Value), String> {
     let name = preset_name(&req["preset"])?;
     let goal = req["goal"].as_str().filter(|s| crate::autotune::Goal::ALL.iter().any(|g| g.key() == *s))
         .ok_or("invalid verification goal")?;
     let weights = &req["weights"];
-    if !weights.as_object().is_some_and(|o| o.iter().all(|(k, v)| crate::autotune::Weights::KEYS.contains(&k.as_str())
-        && v.as_f64().is_some_and(|n| n.is_finite() && (0.0..=3.0).contains(&n)))) {
-        return Err("invalid verification weights".into());
-    }
+    if !valid_weights(weights) { return Err("invalid verification weights".into()); }
     if !req["expected_values"].as_object().is_some_and(|o| !o.is_empty()) {
         return Err("verification requires the reviewed preset values".into());
     }
@@ -131,6 +140,7 @@ fn launch(req: &Value, verify: bool) -> Result<Value, String> {
     root()?;
     let (sessions, budget) = if verify { (VERIFY_ROUNDS, 0) } else { params(req)? };
     let scene = if verify { None } else { scene_name(req)? };
+    let own = if verify { None } else { own_weights(req)? };
     let options = if verify { Some(verify_options(req)?) } else { None };
     let _lock = crate::helper_lock(COMMAND_LOCK)?;
     if read(STATUS).is_some_and(|s| live(&s)) || crate::calibration_hold().is_some() {
@@ -163,6 +173,7 @@ fn launch(req: &Value, verify: bool) -> Result<Value, String> {
     let pid = child.id() as i32;
     let receipt = crate::proc_start_time(pid).ok_or_else(|| "supervisor exited before registration".to_owned()).and_then(|start| {
         let mut s = json!({"version":1, "run_id":id, "state":"starting", "pid":pid, "start":start, "sessions":sessions, "budget":budget, "scene":scene, "session":0, "phase":"preparing"});
+        if let Some((goal, weights)) = own { s["own"] = json!({"goal":goal, "weights":weights}); }
         if let Some((name, goal, _)) = options {
             s["kind"] = json!("verify");
             s["preset"] = json!(name);
@@ -259,6 +270,7 @@ pub fn supervise(id: &str) -> Result<i32, String> {
             "--verify-weights", &snapshot["weights"].to_string()]);
     } else {
         cmd.args(["--sessions", &sessions.to_string(), "--budget", &budget.to_string()]);
+        if let Some((goal, weights)) = own_weights(&s)? { cmd.args(["--goal", goal, "--own-weights", &weights.to_string()]); }
     }
     if let Some(scene) = scene_name(&s)? {
         if let Err(e) = scene_snapshot(id, scene) { return Ok(finish(&mut s, Some(1), &e)); }
@@ -370,6 +382,9 @@ mod tests {
     }
     #[test]
     fn managed_requests_are_bounded_and_run_scoped() {
+        assert_eq!(own_weights(&json!({"sessions":1})), Ok(None));
+        assert!(own_weights(&json!({"own":{"goal":"gaming","weights":{"power":2.0}}})).unwrap().is_some_and(|(g, w)| g == "gaming" && w["power"] == 2.0));
+        for bad in [json!({"own":{"goal":"x","weights":{}}}), json!({"own":{"goal":"gaming"}}), json!({"own":{"goal":"gaming","weights":{"power":9}}}), json!({"own":{"goal":"gaming","weights":{"--x":1}}})] { assert!(own_weights(&bad).is_err(), "{bad}"); }
         assert_eq!(params(&json!({"sessions":4,"budget":60})), Ok((4,60)));
         for bad in [json!({}),json!({"sessions":0,"budget":15}),json!({"sessions":5,"budget":15}),json!({"sessions":1,"budget":4}),json!({"sessions":1,"budget":61}),json!({"sessions":1,"budget":5.5}),json!({"sessions":"1","budget":15})] { assert!(params(&bad).is_err()); }
         assert_eq!(scene_name(&json!({})), Ok(None));

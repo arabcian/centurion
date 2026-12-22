@@ -2918,6 +2918,8 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     if let Some(Explored { alternatives: alts, sensitivity: sens, predicted: pred }) = ex {
         out["alternatives"] = Value::Array(alts);
         out["sensitivity"] = Value::Array(sens);
+        // Weights the -30 % / +30 % steps leave alone: "no close call" says nothing about them.
+        out["sensitivity_untried"] = json!(["stability", "storage", "budget"]);
         if !pred.is_null() { out["predicted"] = pred; }
     }
     // What changed since the last run for this goal, and why (B4). Skipped for a scene's preset:

@@ -13955,6 +13955,32 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>&quot;%1&quot; has no recorded goal. Which goal should the measurement be judged by (with that goal&apos;s default weights)?</source><translation>&quot;%1&quot; için kayıtlı hedef yok. Ölçüm hangi hedefe göre (o hedefin varsayılan ağırlıklarıyla) değerlendirilsin?</translation></message>
+        <message><source>%1% (needs two launches of each)</source><translation>%1% (her birinden iki başlatma gerekli)</translation></message>
+        <message><source>Against the boot value: %1</source><translation>Açılış değerine göre: %1</translation></message>
+        <message><source>Also plan for my own weights (%1)</source><translation>Kendi ağırlıklarım için de planla (%1)</translation></message>
+        <message><source>Effects: %1 uncertain · %2 measured, too small to see · %3 measured, not decided yet · %4 never measured</source><translation>Etkiler: %1 belirsiz · %2 ölçüldü, görülemeyecek kadar küçük · %3 ölçüldü, henüz karar verilemedi · %4 hiç ölçülmedi</translation></message>
+        <message><source>Frame times of the next A/B launches are recorded.</source><translation>Sonraki A/B başlatmalarının kare süreleri kaydedilecek.</translation></message>
+        <message><source>Frame-time recording off.</source><translation>Kare süresi kaydı kapalı.</translation></message>
+        <message><source>MangoHud is not installed.</source><translation>MangoHud kurulu değil.</translation></message>
+        <message><source>MangoHud logs every frame of an A/B launch for ten minutes, from 30 seconds after the start. Your MangoHud settings stay as they are; the overlay is not shown unless you use it already. Vulkan games need nothing else; OpenGL games need mangohud in their launch options. Import the logs with &quot;Import game telemetry&quot;.</source><translation>MangoHud, A/B başlatmasının her karesini başlangıçtan 30 saniye sonra başlayarak on dakika kaydeder. MangoHud ayarlarınız olduğu gibi kalır; katmanı zaten kullanmıyorsanız ekranda gösterilmez. Vulkan oyunları için başka bir şey gerekmez; OpenGL oyunlarının başlatma seçeneklerinde mangohud bulunmalıdır. Günlükleri &quot;Oyun telemetrisini içe aktar&quot; ile alın.</translation></message>
+        <message><source>Median reduction (95% interval)</source><translation>Medyan azalması (yüzde 95 aralığı)</translation></message>
+        <message><source>Not tried: the weights of %1.</source><translation>Denenmedi: %1 ağırlıkları.</translation></message>
+        <message><source>Pacing reduction (95% interval)</source><translation>Kare aralığı değişkenliğinde azalma (yüzde 95 aralığı)</translation></message>
+        <message><source>Per game</source><translation>Oyun başına</translation></message>
+        <message><source>Preset launches</source><translation>Ön ayarlı oturumlar</translation></message>
+        <message><source>Proposed: %1 · differ from the boot value: %2 (unknown: %3) · differ from the live value: %4 (unknown: %5)</source><translation>Önerilen: %1 · açılış değerinden farklı: %2 (bilinmeyen: %3) · canlı değerden farklı: %4 (bilinmeyen: %5)</translation></message>
+        <message><source>Record their frame times (MangoHud)</source><translation>Kare sürelerini kaydet (MangoHud)</translation></message>
+        <message><source>Reference launches</source><translation>Referans oturumları</translation></message>
+        <message><source>Spends part of the runs on the settings your weights decide, besides the four standard goals.</source><translation>Koşuların bir kısmını, dört standart hedefin yanında sizin ağırlıklarınızın belirlediği ayarlara ayırır.</translation></message>
+        <message><source>Suggested next step: %1</source><translation>Önerilen sonraki adım: %1</translation></message>
+        <message><source>The editor also checked %1 setting(s) Autotune did not propose, at their boot or live value.</source><translation>Düzenleyici, Autotune&apos;un önermediği %1 ayarı da açılış veya canlı değeriyle işaretledi.</translation></message>
+        <message><source>Verify %1 for %2 with four fixed ABBA blocks against the boot settings? Restore active Optimizations presets first. Only a quiet machine is measured: what the settings do under load and on the disk is not covered. Unsupported settings cannot pass verification. This temporarily changes settings and may take several minutes. Closing Centurion does not stop the test. Use Stop active calibration / verification to request restoration. The result is saved; nothing is automatically applied.</source><translation>%1 ön ayarı %2 hedefi için açılış ayarlarına karşı dört sabit ABBA bloğuyla doğrulansın mı? Önce etkin Optimizasyon ön ayarlarını geri yükleyin. Yalnızca boştaki makine ölçülür: ayarların yük altında ve diskte ne yaptığı kapsam dışıdır. Desteklenmeyen ayarlar doğrulamayı geçemez. Bu işlem ayarları geçici olarak değiştirir ve birkaç dakika sürebilir. Centurion’u kapatmak testi durdurmaz. Geri yükleme istemek için Etkin kalibrasyonu / doğrulamayı durdur seçeneğini kullanın. Sonuç kaydedilir; hiçbir şey otomatik uygulanmaz.</translation></message>
+        <message><source>With your current weights: %1 would probably win (decided by the %2 weight). Approximate: this setting alone, without the joint search.</source><translation>Geçerli ağırlıklarınızla büyük olasılıkla %1 kazanırdı (belirleyen ağırlık: %2). Yaklaşık sonuçtur: ortak arama yapılmadan yalnızca bu ayar için.</translation></message>
+        <message><source>Workload</source><translation>İş yükü</translation></message>
+        <message><source>Worst 1% reduction (95% interval)</source><translation>En kötü yüzde 1 azalması (yüzde 95 aralığı)</translation></message>
+        <message><source>differs</source><translation>farklı</translation></message>
+        <message><source>the same</source><translation>aynı</translation></message>
         <message><source>AMD GPU trial</source><translation>AMD GPU denemesi</translation></message>
         <message><source>live lighting effect</source><translation>canlı aydınlatma efekti</translation></message>
         <message><source>command before apply</source><translation>uygulamadan önceki komut</translation></message>
@@ -13968,7 +13994,6 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message><source>Confidence</source><translation>Güven</translation></message>
         <message><source>Why (for this machine)</source><translation>Neden (bu makine için)</translation></message>
         <message><source>Scores (value → U): %1</source><translation>Puanlar (değer → U): %1</translation></message>
-        <message><source>With your current weights: %1 would win (decided by the %2 weight).</source><translation>Geçerli ağırlıklarınızla %1 kazanırdı (belirleyen ağırlık: %2).</translation></message>
         <message><source>Changed since the last autotune: %1. %2</source><translation>Son Autotune çalıştırmasından beri değişti: %1. %2</translation></message>
         <message><source>Launch</source><translation>Başlatma</translation></message>
         <message><source>Game launch boost</source><translation>Oyun başlatma desteği</translation></message>
@@ -13994,7 +14019,6 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message><source>Verification failed or incomplete: %1 — see status and results.</source><translation>Doğrulama başarısız veya eksik: %1 — durum ve sonuçlara bakın.</translation></message>
         <message><source>Verification launch registered — monitor progress and results.</source><translation>Doğrulama başlatma isteği kaydedildi — ilerlemeyi ve sonuçları izleyin.</translation></message>
         <message><source>Verification: %1</source><translation>Doğrulama: %1</translation></message>
-        <message><source>Verify %1 for %2 with four fixed ABBA blocks against the boot settings? Restore active Optimizations presets first. Unsupported settings cannot pass verification. This temporarily changes settings and may take several minutes. Closing Centurion does not stop the test. Use Stop active calibration / verification to request restoration. The result is saved; nothing is automatically applied.</source><translation>%1 ön ayarı %2 hedefi için açılış ayarlarına karşı dört sabit ABBA bloğuyla doğrulansın mı? Önce etkin Optimizasyon ön ayarlarını geri yükleyin. Desteklenmeyen ayarlar doğrulamayı geçemez. Bu işlem ayarları geçici olarak değiştirir ve birkaç dakika sürebilir. Centurion’u kapatmak testi durdurmaz. Geri yükleme istemek için Etkin kalibrasyonu / doğrulamayı durdur seçeneğini kullanın. Sonuç kaydedilir; hiçbir şey otomatik uygulanmaz.</translation></message>
         <message><source>Calibrate now…</source><translation>Şimdi kalibre et…</translation></message>
         <message><source>Calibrate Now</source><translation>Şimdi kalibre et</translation></message>
         <message><source>Calibration…</source><translation>Kalibrasyon…</translation></message>
@@ -14950,10 +14974,6 @@ Optimizations preset - those knobs are what is measured).</source>
         <message>
             <source>Game telemetry import</source>
             <translation>Oyun telemetrisi içe aktarma</translation>
-        </message>
-        <message>
-            <source>Suggested next step: %1 (%2 of %3 settings would change, %4 uncertain effects, %5 without model evidence)</source>
-            <translation>Önerilen sonraki adım: %1 (%3 ayardan değişecek olan: %2, %4 belirsiz etki, %5 model kanıtı olmayan)</translation>
         </message>
         <message>
             <source>Verify before apply</source>
@@ -45975,6 +45995,12 @@ Now: %2</source>
     </context>
     <context>
         <name>CalibrationReportPage</name>
+        <message><source>%1 run(s) %2 (×%3)</source><translation>%1 koşu: %2 (×%3)</translation></message>
+        <message><source>%1: %2 — another session is predicted no better than by its average. Too few or too noisy runs: measure this phase again.</source><translation>%1: %2 — başka bir oturum, kendi ortalamasından daha iyi tahmin edilemiyor. Koşular çok az veya çok gürültülü: bu fazı yeniden ölçün.</translation></message>
+        <message><source>%1: runs that count less: %2</source><translation>%1: daha az sayılan koşular: %2</translation></message>
+        <message><source>Benchmark phases run: %1</source><translation>Çalıştırılan ölçüm fazları: %1</translation></message>
+        <message><source>Changed settings that also act in a phase that was not run (no claim about that part): %1</source><translation>Değişen ve çalıştırılmayan bir fazda da etkili olan ayarlar (o kısım için sonuç bildirilmez): %1</translation></message>
+        <message><source>unknown cause</source><translation>nedeni bilinmiyor</translation></message>
         <message><source>%1 · session %2 · median %3 ± %4</source><translation>%1 · oturum %2 · medyan %3 ± %4</translation></message>
         <message><source>%1 · session %2 · noise %3%</source><translation>%1 · oturum %2 · gürültü %3%</translation></message>
         <message><source>As predicted</source><translation>Tahminle uyumlu</translation></message>
