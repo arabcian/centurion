@@ -72,6 +72,9 @@ LimitSample LimitSampler::sample(bool liveGpu) {
     if (const auto celsius = sysinfo::cpuTempC()) out.measured.insert(MeasuredCpuTemp, *celsius);
     const auto ticks = lightingsources::cpuTicks(diagsrc::read(QStringLiteral("/proc/stat"), 4096).toLatin1());
     if (const auto busy = lightingsources::cpuPercent(std::exchange(ticks_, ticks), ticks)) out.measured.insert(MeasuredCpuLoad, *busy);
+    if (const auto fans = sysinfo::presentationReading(sysinfo::PresentationMetric::Fans); fans.fresh())
+        for (const auto &fan : fans.metrics) // "fan4_rpm"
+            out.fans.insert(QStringView(fan.key).mid(3).chopped(4).toInt(), {fan.value, fan.source});
     if (liveGpu) readGpu(out);
 
     scenes::onAc(false, &out.adapterOnline);

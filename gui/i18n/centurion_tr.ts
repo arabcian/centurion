@@ -39044,6 +39044,21 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>CPU load also fell from %1% to %2%, so lower demand can explain it.</source><translation>CPU yükü de %%1 değerinden %%2 değerine düştü; daha düşük talep bunu açıklayabilir.</translation></message>
         <message><source>The CPU used %1 W less with the GPU under load (%2 W → %3 W).</source><translation>GPU yük altındayken CPU %1 W daha az kullandı (%2 W → %3 W).</translation></message>
         <message><source>GPU state</source><translation>GPU durumu</translation></message>
+        <message><source>Reading source changed</source><translation>Okuma kaynağı değişti</translation></message>
+        <message><source>Readings missing</source><translation>Okumalar eksik</translation></message>
+        <message><source>Fan Response</source><translation>Fan Tepkisi</translation></message>
+        <message><source>Load since</source><translation>Yük başlangıcı</translation></message>
+        <message><source>Fan</source><translation>Fan</translation></message>
+        <message><source>Fan %1</source><translation>Fan %1</translation></message>
+        <message><source>Idle range (RPM)</source><translation>Boşta aralığı (dev/dk)</translation></message>
+        <message><source>Highest under load (RPM)</source><translation>Yük altında en yüksek (dev/dk)</translation></message>
+        <message><source>Rose after</source><translation>Yükselme süresi</translation></message>
+        <message><source>Back to idle after</source><translation>Boşa dönüş süresi</translation></message>
+        <message><source>Counted from when you marked the load, as the time between two readings. A rise is two readings in a row more than %1 RPM above the idle range just before the load; the way back is two within it.</source><translation>Yükü işaretlediğiniz andan sayılır ve iki okuma arasındaki süre olarak verilir. Yükselme, yükten hemen önceki boşta aralığının %1 dev/dk üstünü aşan art arda iki okumadır. Geri dönüş, bu sınırın altındaki art arda iki okumadır.</translation></message>
+        <message><source>Too few readings</source><translation>Okuma çok az</translation></message>
+        <message><source>%1 – %2 s</source><translation>%1 – %2 sn</translation></message>
+        <message><source>No lasting rise</source><translation>Kalıcı yükselme yok</translation></message>
+        <message><source>Not seen in this observation</source><translation>Bu gözlemde görülmedi</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

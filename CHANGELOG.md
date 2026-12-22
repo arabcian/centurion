@@ -136,6 +136,7 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   wakes the GPU, but keeps an awake one from sleeping.
 - Say when a CPU load or a CPU and GPU load is running, and the report compares power, load, temperatures and what holds the
   GPU back under each. Less CPU power next to a busy GPU is not reported as a changed setting.
+- For each fan, the report shows how long it took to speed up after a load began and to slow down after it ended.
 - **Not tested on Legion hardware yet.**
 
 ### Testing: sleep and wake cycles

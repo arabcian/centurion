@@ -109,6 +109,8 @@ struct LimitSample {
     QMap<QString, double> measured;    // consumption, load and temperature by Measured* name; not read = absent, never 0
     QString cpuSource;
     qint64 suspendNs = -1;             // CLOCK_BOOTTIME - CLOCK_MONOTONIC: a jump means the machine slept
+    struct Fan { double rpm = 0; QString source; };
+    QMap<int, Fan> fans;               // by fan number; a fan that several drivers report is in here once
     QString gpuHeld;                   // the driver's reasons for lower GPU clocks; empty = none or not read
     bool adapterOnline = false;        // confirmed, not inferred from the battery status
     int batteryPct = -1;
@@ -166,6 +168,11 @@ private:
         QMap<QString, int> held; // samples by reason
     };
     void addPhases(diag::Report &out) const;
+    /// `run` changes where the readings cannot be compared with the earlier ones; `cut` says why.
+    struct FanReading { QDateTime at; double rpm = 0; QString source; int run = 0; QString cut; };
+    void trackFans(const LimitSample &sample, const QDateTime &at, bool steady);
+    void addFans(diag::Report &out) const;
+    QMap<int, QList<FanReading>> fans_;
     QList<Phase> phases_;
     QList<Event> events_;
     QList<Change> changes_, brief_; // brief_: a value seen in one reading only

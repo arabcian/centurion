@@ -1442,6 +1442,7 @@ QMap<QString, QString> cpuConditions(const QString &root) {
 }
 
 namespace {
+constexpr double FanMargin = 100; // RPM above the idle range; many fans are reported in steps of 100
 constexpr qint64 MaxGapMs = 12000; // two missed 5-second readings: what the battery did in between is unknown
 
 QString clockTime(const QDateTime &at) { return at.toString(QStringLiteral("HH:mm:ss")); }
@@ -1508,6 +1509,7 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
     auto &phase = phases_.last();
     for (auto it = sample.measured.cbegin(); it != sample.measured.cend(); ++it) phase.measured[it.key()] << it.value();
     if (!sample.gpuHeld.isEmpty()) ++phase.held[sample.gpuHeld];
+    trackFans(sample, at, last_.isValid() && last_.msecsTo(at) <= MaxGapMs && std::abs(sample.suspendNs - lastSuspendNs_) <= 10000000);
     // A value that could not be read once did not change. No active scene is a value of its own.
     const auto changes = [&](QMap<QString, QString> &known, const QMap<QString, QString> &now) {
         for (auto it = now.cbegin(); it != now.cend(); ++it) {
@@ -1720,6 +1722,79 @@ void LimitLog::addPhases(diag::Report &out) const {
             why.join(QLatin1Char(' ')));
 }
 
+void LimitLog::trackFans(const LimitSample &sample, const QDateTime &at, bool steady) {
+    for (auto it = sample.fans.cbegin(); it != sample.fans.cend(); ++it) {
+        auto &series = fans_[it.key()];
+        FanReading next{at, it->rpm, it->source, 0, {}};
+        if (!series.isEmpty()) {
+            const auto &before = series.last();
+            if (before.source != next.source) next.cut = Text::tr("Reading source changed");
+            else if (!steady || before.at != last_) next.cut = Text::tr("Readings missing");
+            next.run = before.run + !next.cut.isEmpty();
+        }
+        series.append(next);
+    }
+}
+
+/// How long each fan took to rise after a marked load began and to come back after it ended.
+void LimitLog::addFans(diag::Report &out) const {
+    diag::Table t;
+    t.title = Text::tr("Fan Response");
+    t.headers = {Text::tr("Load since"), Text::tr("Fan"), Text::tr("Idle range (RPM)"), Text::tr("Highest under load (RPM)"), Text::tr("Rose after"), Text::tr("Back to idle after")};
+    t.note = Text::tr("Counted from when you marked the load, as the time between two readings. A rise is two readings in a row more than %1 RPM above the idle range just before the load; the way back is two within it.").arg(FanMargin);
+    for (qsizetype p = 1; p < phases_.size(); ++p) {
+        if (phases_.at(p).load == Load::None || phases_.at(p - 1).load != Load::None) continue;
+        const QDateTime idleFrom = phases_.at(p - 1).at, begin = phases_.at(p).at;
+        QDateTime end, next; // of the load, and of the idle time after it
+        for (auto q = p + 1; q < phases_.size() && !next.isValid(); ++q) {
+            if (!end.isValid() && phases_.at(q).load == Load::None) end = phases_.at(q).at;
+            else if (end.isValid() && phases_.at(q).load != Load::None) next = phases_.at(q).at;
+        }
+        for (auto fan = fans_.cbegin(); fan != fans_.cend(); ++fan) {
+            QList<FanReading> idle, load, after;
+            for (const auto &r : *fan) {
+                if (r.at >= idleFrom && r.at < begin) idle << r;
+                else if (r.at >= begin && (!end.isValid() || r.at < end)) load << r;
+                else if (end.isValid() && r.at >= end && (!next.isValid() || r.at < next)) after << r;
+            }
+            if (load.isEmpty()) continue;
+            // Only the readings just before the load, from one unbroken series: an earlier load may still have been cooling down.
+            if (idle.size() > 10) idle = idle.last(10);
+            while (!idle.isEmpty() && idle.first().run != idle.last().run) idle.removeFirst();
+            const auto rpm = [](const FanReading &a, const FanReading &b) { return a.rpm < b.rpm; };
+            const auto name = Text::tr("Fan %1").arg(fan.key()), since = QStringLiteral("%1 · %2").arg(clockTime(begin), loadName(phases_.at(p).load));
+            const auto top = QString::number(std::max_element(load.cbegin(), load.cend(), rpm)->rpm, 'f', 0);
+            if (idle.size() < 3) {
+                t.add({since, name, Text::tr("Too few readings"), top, Text::tr("Unknown"), Text::tr("Unknown")}, diag::Level::Unknown);
+                continue;
+            }
+            const double low = std::min_element(idle.cbegin(), idle.cend(), rpm)->rpm, high = std::max_element(idle.cbegin(), idle.cend(), rpm)->rpm;
+            const int run = idle.last().run;
+            // The first of two readings in a row on the wanted side, as "10 – 15 s"; `none` when there is no such pair.
+            const auto first = [&](const QList<FanReading> &readings, const QDateTime &from, QDateTime before, bool above, const QString &none) {
+                for (qsizetype i = 0; i < readings.size(); ++i) {
+                    const auto &r = readings.at(i);
+                    const auto side = [&](const FanReading &x) { return x.run == run && (x.rpm > high + FanMargin) == above; };
+                    if (r.run != run) {
+                        const auto cut = std::find_if(fan->cbegin(), fan->cend(), [run](const FanReading &x) { return x.run == run + 1; });
+                        return cut->cut;
+                    }
+                    if (side(r) && i + 1 < readings.size() && side(readings.at(i + 1)))
+                        return Text::tr("%1 – %2 s").arg(std::max<qint64>(0, from.secsTo(before))).arg(from.secsTo(r.at));
+                    before = r.at;
+                }
+                return none;
+            };
+            const auto rise = first(load, begin, idle.last().at, true, Text::tr("No lasting rise"));
+            const bool rose = std::adjacent_find(load.cbegin(), load.cend(), [&](const FanReading &a, const FanReading &b) {
+                return a.run == run && b.run == run && a.rpm > high + FanMargin && b.rpm > high + FanMargin; }) != load.cend();
+            t.add({since, name, low == high ? QString::number(low, 'f', 0) : QStringLiteral("%1 – %2").arg(low, 0, 'f', 0).arg(high, 0, 'f', 0), top, rise,
+                   !rose ? QStringLiteral("—") : first(after, end, load.last().at, false, Text::tr("Not seen in this observation"))});
+        }
+    }
+    if (!t.rows.isEmpty()) out.tables << t;
+}
+
 diag::Report LimitLog::report() const {
     auto out = healthtesting::report(QStringLiteral("limits"), Text::tr("Power Limit Changes"));
     const auto time = clockTime;
@@ -1810,6 +1885,7 @@ diag::Report LimitLog::report() const {
     for (auto it = actors_.cbegin(); it != actors_.cend(); ++it) actors.add({it.key(), shown(it.value())});
     for (const auto &table : {changes, limits, contexts, measured, brief}) if (!table.rows.isEmpty()) out.tables << table;
     addPhases(out);
+    addFans(out);
     addLoss(out);
     addSources(out);
     if (!actors.rows.isEmpty()) out.tables << actors;

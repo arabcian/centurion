@@ -405,6 +405,31 @@ int main(int argc, char **argv) {
     CHECK(contains(loads(40), "fell from 95% to 40%") && contains(loads(95, 60), "A limit changed after the CPU load began"));
     CHECK(!contains(watch(step).report(), "Marked Loads"));
 
+    // Fan response: idle until 20 s, loaded from 24 s to 59 s; fan 4 stays out of the merge of 1 and 2.
+    const auto fans = [&](const std::function<void(int, LimitSample &)> &edit = {}, int count = 20) {
+        return watch(QList<double>(count, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+            if (i == 5) log.setLoad(begin.addSecs(24), Load::Combined);
+            if (i == 12) log.setLoad(begin.addSecs(59), Load::None);
+            const bool loaded = i >= 7 && i < 15;
+            sample.fans = {{1, {loaded ? 4000. : i % 2 ? 2200. : 2100., "a"}}, {2, {i == 6 ? 4000. : 2100., "a"}}, {4, {loaded ? 3000. : 0., "b"}}};
+            if (edit) edit(i, sample);
+        }).report();
+    };
+    const auto response = [](const diag::Report &report) {
+        for (const auto &t : report.tables) if (t.title == "Fan Response") return t.rows;
+        return QList<QStringList>();
+    };
+    auto fanRows = response(fans());
+    CHECK(fanRows.size() == 3);
+    CHECK((fanRows.at(0) == QStringList{"12:00:24 · CPU and GPU load", "Fan 1", "2100 – 2200", "4000", "6 – 11 s", "11 – 16 s"}));
+    CHECK(fanRows.at(1).at(4) == "No lasting rise" && fanRows.at(1).at(5) == QString::fromUtf8("—")); // one reading is no rise
+    CHECK(fanRows.at(2).at(1) == "Fan 4" && fanRows.at(2).at(2) == "0" && fanRows.at(2).at(4) == "6 – 11 s");
+    CHECK(response(fans({}, 14)).first().last() == "Not seen in this observation");
+    CHECK(response(fans([](int i, LimitSample &s) { if (i >= 6) s.fans[1].source = "c"; })).first().at(4) == "Reading source changed");
+    CHECK(response(fans([](int i, LimitSample &s) { if (i == 9) s.fans.remove(1); })).first().last() == "Readings missing");
+    CHECK(response(fans([](int i, LimitSample &s) { if (i < 3) s.fans.clear(); })).first().at(2) == "Too few readings");
+    CHECK(response(watch(step, [](LimitLog &, int, LimitSample &s) { s.fans = {{1, {2000, "a"}}}; }).report()).isEmpty());
+
     // Battery loss while the adapter stays connected, whatever the status text says.
     struct Charge { int pct; double wh = -1; bool online = true; qint64 suspendNs = 0; };
     const auto battery = [&](const QList<Charge> &charges) {
