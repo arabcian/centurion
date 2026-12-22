@@ -58,6 +58,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   differently, the previous values are restored (CAL-A06). "Apply preset" and the tray menu ask the same high-risk question
   as "Apply checked"; with other tuning active, where the proof does not hold, the dialog appears instead of an error.
 
+### Packaging
+- Gentoo: the Manifest matches the live ebuild again; emerge would have refused the package. CI now checks it (PERF-03).
+
 ### Distribution detection
 - The GUI and the helper read a carriage return at the very end of `os-release` (no line feed after it) the same way, so
   both always pick the same distribution family.
@@ -65,6 +68,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### GUI
 - Health → This boot saves the report filter once typing pauses instead of on every key, and says when it cannot be saved.
 - The Autotune report's source, objective, table and score labels follow the interface language (Turkish added).
+- The Autotune report marks risky recommendations with ⚠ and says when a live value is stale, cached, unreadable or the
+  setting is unavailable. Selecting a row also shows its risk, support, live value and what undo returns; settings left out
+  show the reason (CAL-A08).
+- The Scenes tab opens faster the first time (PERF-01): its page is built in place, so each part is styled once.
 
 ### Recommended sysctl settings
 - *Configuration files* → sysctl: **Recommended settings…** offers general performance and latency values (swap, writeback,

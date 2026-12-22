@@ -172,10 +172,24 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(10);
 
-    // ── left: scene list ──
-    auto *left = new QVBoxLayout;
+    // The page's frame first, every part created inside it: a part built detached is matched against the style
+    // sheet again each time it, or something around it, gets a new parent.
+    auto *work = theme::experimentalEnabled() ? new QSplitter(Qt::Horizontal) : nullptr;
+    auto *leftHost = new QWidget;
+    auto *left = new QVBoxLayout(leftHost);
+    if (work) {
+        root->addWidget(work, 1);
+        work->setObjectName(QStringLiteral("scenesWorkspace"));
+        work->setChildrenCollapsible(false);
+        work->addWidget(leftHost);
+    } else {
+        root->addWidget(leftHost);
+    }
     left->setSpacing(6);
+
+    // ── left: scene list ──
     auto *listBox = new QGroupBox(tr("Scenes"));
+    left->addWidget(listBox, 1);
     auto *ll = new QVBoxLayout(listBox);
     sceneSearch_ = new QLineEdit;
     sceneSearch_->setPlaceholderText(tr("Search scenes…"));
@@ -267,9 +281,6 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     dup_->setToolTip("Duplicate this scene under a new name");
     del_ = new QPushButton(tr("Delete"));
     del_->setObjectName("btnDanger");
-    left->addWidget(listBox, 1);
-    auto *leftHost = new QWidget;
-    leftHost->setLayout(left);
     // A little wider in Experimental so long scene names do not truncate.
     // The right editor keeps its original content and operational callbacks.
     if (theme::experimentalEnabled()) {
@@ -277,14 +288,25 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         leftHost->setMaximumWidth(340);
     } else {
         leftHost->setFixedWidth(190);
-        root->addWidget(leftHost);
     }
 
     // ── right: editor + automatic switching ──
     auto *right = new QVBoxLayout;
+    if (work) {
+        auto *editorScroll = new QScrollArea;
+        editorScroll->setWidgetResizable(true);
+        editorScroll->setFrameShape(QFrame::NoFrame);
+        work->addWidget(editorScroll);
+        auto *editorHost = new QWidget;
+        editorScroll->setWidget(editorHost);
+        editorHost->setLayout(right);
+    } else {
+        root->addLayout(right, 1);
+    }
     right->setSpacing(6);
 
     editor_ = new QGroupBox(tr("Scene"));
+    right->addWidget(editor_);
     auto *g = new QGridLayout(editor_);
     g->setHorizontalSpacing(10);
     g->setVerticalSpacing(6);
@@ -875,7 +897,6 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     eb->addWidget(diff);
     eb->addWidget(apply_);
     g->addLayout(eb, row++, 0, 1, 4);
-    right->addWidget(editor_);
 
     empty_ = muted("No scenes yet. A scene bundles a power profile, firmware limits, CPU and GPU curves and an "
                    "Optimizations preset (and keyboard lighting) under one name — create one with New…");
@@ -933,6 +954,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         // the always-visible scene picker. Its signal is unchanged.
         ag->removeWidget(pause_);
         left->insertWidget(0, pause_);
+        QWidget::setTabOrder(imp, pause_);
         auto *advanced = experimentalui::disclosure(tr("AUTOMATION  ·  Triggers and active-scene rules"), autoBox);
         right->addWidget(advanced);
     }
@@ -970,24 +992,10 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     right->addWidget(lastApply_);
     right->addStretch(1);
     if (theme::experimentalEnabled()) {
-        auto *work = new QSplitter(Qt::Horizontal);
-        work->setObjectName(QStringLiteral("scenesWorkspace"));
-        work->setChildrenCollapsible(false);
-        work->addWidget(leftHost);
-        auto *editorScroll = new QScrollArea;
-        editorScroll->setWidgetResizable(true);
-        editorScroll->setFrameShape(QFrame::NoFrame);
-        auto *editorHost = new QWidget;
-        editorHost->setLayout(right); // all original callbacks/controls remain
-        editorScroll->setWidget(editorHost);
-        work->addWidget(editorScroll);
         work->setStretchFactor(0, 2);
         work->setStretchFactor(1, 8);
         work->setSizes({245, 900});
         experimentalui::rememberSplitter(work, QStringLiteral("ui/studio/scenes_split"));
-        root->addWidget(work, 1);
-    } else {
-        root->addLayout(right, 1);
     }
 
     // ── wiring ──

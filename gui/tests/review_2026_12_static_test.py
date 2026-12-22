@@ -60,7 +60,7 @@ def bug02_deferred_gpu_follows_its_trigger():
 
 def bug03_thermal_control_outranks_workload():
     metrics = studio.split('void SceneEngine::acceptMetrics', 1)[1]
-    assert 'scenepolicy::decide(p, {cpu, gpu, battery, load})' in metrics
+    assert 'scenepolicy::decide(p, {cpu, gpu, battery, load, gpuAsleep})' in metrics
     assert 'p.workloadBaseProfile = base->platformProfile' in metrics
 
 
