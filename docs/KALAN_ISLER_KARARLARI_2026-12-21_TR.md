@@ -111,3 +111,49 @@ Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60,
   Python statik testlerinde önceden var olan aynı 8 hata.
 - Kalan: gerçek Legion'da ABBA + uygulama denenmedi. Rollback'in kendisinin başarısız olduğu durum denenmedi. "Apply
   without verification" ile uygulamada otomatik rollback yok; Restore originals kullanılır.
+
+## PERF-01 — Optimize ve Scenes ilk açılışı
+
+- Karar: **Yaz** (yalnız Scenes). Optimize için değişiklik önerilmedi.
+- Durum: **yazılım PASS, kullanıcı makinesinde ölçüm bekliyor**.
+- Ölçüm: konteyner, offscreen Qt 6.4, -O3, LTO yok, 8 sahne, sürüm başına 15 taze süreç, dönüşümlü. Tıklamadan çizime:
+
+| Sekme | Önce p50 / p95 (ms) | Sonra p50 / p95 (ms) |
+| --- | --- | --- |
+| Scenes, ilk açılış | 113 / 150 | 75 / 95 |
+| Optimize, ilk açılış | 124 / 157 | 121 / 168 (kod aynı, ölçüm gürültüsü) |
+
+- Ayrım (callgrind): Scenes kurucusunda sahne ve liste mantığı en çok yaklaşık %3; %80'den fazlası hazır parçaların yeni
+  ebeveyne bağlanırken yeniden stillenmesi. Optimize'da ayar verisinin işlenmesi ~7 ms; gerisi satırların kurulumu, stili,
+  yerleşimi ve çizimi. Satırlar 57552d2 ile bilerek ilk gösterime ertelenmişti.
+- Değişiklik (`scenestab.cpp`): önce sayfa çerçevesi kuruluyor, parçalar onun içinde oluşturuluyor.
+- Eşlik: iki arayüz modunda ekran görüntüsü piksel piksel aynı, Tab sırası aynı. İlk açılıştaki RSS artışı aynı (~7 MiB).
+- Testler: ctest 156 geçti. Python statik testlerinde önceki 8 hataya ek olarak `tests/test_lpm_collect.py` kalıyor; neden bu
+  değişiklik değil, bc79c6a / 3bf747c (25fedd2'de geçiyor, 008f17a'da kalıyor).
+- Kalan: gerçek ekran, Qt 6.12 ve LTO ile ölçüm yapılmadı (`tools/perf-measure.sh`).
+
+## PERF-03 — Tarihsel statik ve CSV başarısızlıklarını gerçek regresyondan ayırma
+
+- Karar: **Yaz + CI'a ekle**.
+- Durum: **yazılım PASS**. Uygulama kodu değişmedi.
+
+| Test | Sınıf | Neden |
+| --- | --- | --- |
+| `gentoo_manifest` | **gerçek hata** | `centurion-9999.ebuild` 10974 bayt, Manifest 10918 diyordu; `--update` ile yenilendi |
+| `advanced_17`, `test_session_audit` | eskimiş test | `saveJson(path, all)` → `saveJson(notesPath(), all)` |
+| `gui_completion` | eskimiş test | imza sürümü denetimi `calibrationcoverage::supportedSignature` içinde |
+| `health_ui` | eskimiş test (2) | gün okuması arka planda; iki sütun eşiği 760 |
+| `review_2026_12` | eskimiş test | `decide` girdisine `gpuAsleep` eklenmiş |
+| `six_features` | eskimiş test | çizelge `insights::showIncident` ile açılıyor |
+| `health_catalog_redesign` | eskimiş test (4) | arama metni, belirti menüsü, favori listesi; favori yokken bölüm gösterilmiyor |
+| `test_lpm_collect` | eskimiş test (2) | bc79c6a: `privacy.txt` eklendi, gizleme Python `scrub()` işlevine taşındı |
+| CSV diyaloğu (`appearance-layout`) | sorun yok | 48/48 geçti: 24'ü 4, 24'ü 12 eşzamanlı süreçle (4 çekirdek) |
+
+- `scrub()` şu biçimleri gizlemiyor: `sn : …` (nvme-cli) ve `Device Serial Number …` (ayrıntılı lspci; yalnız bir kısmı
+  gizleniyor). Betik bu çıktıları artık toplamıyor; test, toplanmaya başlarsa kalacak biçimde yazıldı.
+- Testler: 82 Python testinin tümü geçti. Düzeltilen kontroller, kod geçici olarak bozularak denendi: 15 bozmanın 14'ü yakalandı.
+  Yakalanmayan (`interface_status` içinden `wwid`/`subsysnqn` satırının çıkarılması) etkisiz: izin listesi yine reddediyor.
+- Dokuz test CI'daki `gui` işine eklendi.
+- Kalan: gerçek Gentoo'da `emerge` denenmedi.
+- Ek (kullanıcı onayıyla): `doc_consistency::constants_match_doc` de eskimiş testti; aradığı cümle `AUTOTUNE.md`'deki
+  "up to 0.3 below the entry threshold" ile eşitlendi. Değer ve belge değişmedi. CI'daki `rust` işini durduran test buydu.

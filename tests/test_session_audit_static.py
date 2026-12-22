@@ -40,7 +40,7 @@ class SessionAuditGuards(unittest.TestCase):
         self.assertIn('incidentNote(key)',gui)
         self.assertIn('saved.value(QStringLiteral("note"))', gui)
         s=source('gui/src/advanceddiagnostics.cpp')
-        self.assertIn('diagsrc::saveJson(path, all)',s)
+        self.assertIn('diagsrc::saveJson(notesPath(), all)',s)
         self.assertIn('f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)',source('gui/src/diagsources.cpp'))
     def test_nvme_helper_drained_and_timeout_coherent(self):
         rust=source('crates/centurion-helpers/src/health_nvme.rs')

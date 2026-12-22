@@ -28,7 +28,7 @@ checks.update({
     'GPU active query opt-in': 'activeGpuQuery()' in h and 'nvidia-smi' in h,
     'GPU active query bounded': 'QTimer::singleShot(5000' in h,
     'wizard category selection': 'category_->currentData()' in h,
-    'safe incident note store': 'diagsrc::saveJson(path, all)' in a and 'QSaveFile f(path);' in read('gui/src/diagsources.cpp') and 'ReadOwner | QFileDevice::WriteOwner' in read('gui/src/diagsources.cpp'),
+    'safe incident note store': 'diagsrc::saveJson(notesPath(), all)' in a and 'QSaveFile f(path);' in read('gui/src/diagsources.cpp') and 'ReadOwner | QFileDevice::WriteOwner' in read('gui/src/diagsources.cpp'),
     'PCIe same-boot comparison': 'linkDelta' in read('gui/src/systemdiagnostics.cpp') and 'sameBoot' in read('gui/src/systemdiagnostics.cpp') and 'previousLinks_' in s,
     'boot baseline uncertainty': 'No boot has its versions recorded yet' in a and 'no recorded versions' in a,
     'no CO crash guard modifications': 'co-search-crash-guards.json' in a and 'readCrashGuards' not in a,
