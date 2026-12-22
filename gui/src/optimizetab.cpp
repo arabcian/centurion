@@ -305,7 +305,7 @@ QJsonObject OptimizeTab::builtinValues(const QString &name) {
 }
 
 /// Same rule as centurion-gamemode's valid_name().
-static bool validPresetName(const QString &n) {
+bool OptimizeTab::validPresetName(const QString &n) {
     static const QRegularExpression re(QStringLiteral(R"(^[\p{L}\p{N}][\p{L}\p{N} _.\-]{0,63}\z)"));
     return re.match(n).hasMatch() && !n.contains(QStringLiteral("..")) && n.toUtf8().size() <= 64;
 }

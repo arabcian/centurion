@@ -116,6 +116,15 @@ int main(int argc, char **argv) {
     all.append(QJsonObject{{"curve", "profile:daily"}, {"profile_hash", h}, {"verdict", "crashed"}, {"t", 4}});
     CHECK(verification(all, "daily", h).value("verdict").toString() == "crashed");
 
+    // A wrong result of a load that works in RAM does not name the core; a kernel error during the run does.
+    const auto failedRun = [](const char *load, int faults) {
+        return QJsonObject{{"verdict", "fail"}, {"load", load}, {"errors", 1}, {"faults", faults}};
+    };
+    CHECK(ramSuspect(failedRun("mem", 0)) && ramSuspect(failedRun("fftram", 0)));
+    CHECK(!ramSuspect(failedRun("mem", 1)) && !ramSuspect(failedRun("sse", 0)));
+    CHECK(!ramSuspect(QJsonObject{{"verdict", "crashed"}, {"load", "mem"}}));
+    CHECK(!ramSuspect(QJsonObject{{"verdict", "pass"}, {"load", "mem"}, {"faults", 0}}));
+
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::printf("cpustress_test: all checks passed\n");
     return failures ? 1 : 0;

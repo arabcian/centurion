@@ -1001,6 +1001,64 @@ fn scene_choice(v: &Value) -> Option<Result<String, ()>> {
     v["profile"].as_str().filter(|n| valid_name(n)).map(|n| Ok(n.to_owned()))
 }
 
+/// A profile name this tool cannot use: reported as a failed step instead of being left out silently.
+fn invalid_choice(v: &Value) -> Option<&str> {
+    if v["reset"] == true { return None; }
+    v["profile"].as_str().filter(|n| !n.is_empty() && !valid_name(n))
+}
+
+/// Same inheritance as scenes::resolve() in the GUI: parent, then layers, then the scene itself.
+/// Command and shortcut stay local; of the Studio options only these are inherited.
+fn resolve_scene(name: &str, path: &mut Vec<String>) -> Result<Value, String> {
+    const INHERITED: [&str; 6] = ["amd", "effect", "mode", "scale", "hdr", "colorProfile"];
+    if path.len() >= 16 || path.iter().any(|n| n == name) { return Err(format!("circular or oversized scene graph at {name}")); }
+    let own = valid_name(name).then(|| read_json(&scenes_dir().join(format!("{name}.json")))).flatten()
+        .filter(Value::is_object).ok_or_else(|| format!("missing scene: {name}"))?;
+    path.push(name.to_owned());
+    let studio = &own["studio"];
+    let refs = studio["parent"].as_str().filter(|p| !p.is_empty()).into_iter()
+        .chain(studio["layers"].as_array().into_iter().flatten().filter_map(Value::as_str));
+    let mut out = json!({});
+    for item in refs.map(|r| resolve_scene(r, path)).collect::<Result<Vec<_>, _>>()?.iter().chain([&own]) {
+        // One panel choice: the nearer scene's rate replaces an inherited mode, and the other way round.
+        let mode = item["studio"]["mode"].as_str().is_some_and(|m| !m.is_empty());
+        if mode {
+            if let Some(display) = out["display"].as_object_mut() { display.remove("refresh"); }
+        } else if item["display"]["refresh"].as_f64().is_some_and(|hz| hz > 0.0) {
+            if let Some(studio) = out["studio"].as_object_mut() { studio.remove("mode"); }
+        }
+        // Firmware limits exist only in Custom: another profile chosen here ends their inheritance.
+        if item["platform_profile"].as_str().is_some_and(|p| !p.is_empty() && p != "custom") {
+            if let Some(o) = out.as_object_mut() { o.remove("firmware"); o.remove("fan_table"); }
+        }
+        for (key, value) in item.as_object().into_iter().flatten() {
+            match key.as_str() {
+                "command" | "shortcut" => {}
+                "display" | "lighting" | "firmware" | "studio" => for (k, v) in value.as_object().into_iter().flatten() {
+                    if key != "studio" || INHERITED.contains(&k.as_str()) { out[key][k] = v.clone(); }
+                },
+                _ => out[key] = value.clone(),
+            }
+        }
+    }
+    path.pop();
+    if !own["command"].is_null() { out["command"] = own["command"].clone(); }
+    for (k, v) in studio.as_object().into_iter().flatten() { out["studio"][k] = v.clone(); }
+    Ok(out)
+}
+
+/// Studio options only the Centurion window can carry out: (missing from this apply, continued by the window later).
+fn window_only(studio: &Value) -> (Vec<&'static str>, Vec<&'static str>) {
+    let set = |k: &&str| studio[*k] == true || studio[*k].as_str().is_some_and(|v| !v.is_empty());
+    (["amd", "effect", "before", "after"].into_iter().filter(set).collect(),
+     ["adaptive", "workload", "exit", "restore", "failure", "recover"].into_iter().filter(set).collect())
+}
+
+/// CPU limits can take the WMI route too; only the GPU's own values need the GPU. (cpu, gpu)
+fn split_wmi(values: serde_json::Map<String, Value>) -> (serde_json::Map<String, Value>, serde_json::Map<String, Value>) {
+    values.into_iter().partition(|(k, _)| !matches!(k.as_str(), "ctgp" | "boost_up" | "boost_down"))
+}
+
 fn apply_keyboard_lighting(req: &Value) -> Result<String, String> {
     let out = Command::new("dbus-send")
         .args(["--session", "--print-reply", "--reply-timeout=65000", "--dest=com.centurion.Centurion",
@@ -1031,7 +1089,7 @@ fn firmware_error(v: &Value) -> String {
 }
 
 /// Applies a saved scene in dependency order, printing one line per part.
-/// A failing part is reported and the rest still runs. Returns overall ok.
+/// A failing part is reported and the rest still runs. Returns whether all of the scene was applied.
 fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_generation: Option<&str>) -> bool {
     apply_scene_traced(name, parts, entering_game, restore_generation, &mut Vec::new())
 }
@@ -1040,10 +1098,13 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                       steps: &mut Vec<Value>) -> bool {
     let Some(_tuning_guard) = tuning_allowed() else { return false };
     if !valid_name(name) { log!("centurion-gamemode: invalid scene name '{name}'"); return false; }
-    let Some(s) = read_json(&scenes_dir().join(format!("{name}.json"))).filter(Value::is_object) else {
-        steps.push(json!({"step":"Scene", "ok":false, "detail":"scene missing or unreadable"}));
-        log!("centurion-gamemode: scene \"{name}\" not found ({})", scenes_dir().display());
-        return false;
+    let s = match resolve_scene(name, &mut Vec::new()) {
+        Ok(s) => s,
+        Err(e) => {
+            steps.push(json!({"step":"Scene", "ok":false, "detail":e}));
+            log!("centurion-gamemode: scene \"{name}\": {e} ({})", scenes_dir().display());
+            return false;
+        }
     };
     static NEXT_SCENE: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -1081,23 +1142,34 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
         return false;
     }
     let superseded = || read_scene_state()["scene_generation"].as_str() != Some(id.as_str());
-    let mut ok = true;
-    let mut failures = Vec::new();
-    let trace = entering_game || restore_generation.is_some();
-    let mut line = |what: &str, r: Result<String, String>| {
-        let success = r.is_ok();
-        let msg = r.unwrap_or_else(|e| e);
-        ok &= success;
-        log!("centurion-gamemode: scene {name}: {}{what}: {msg}", if success { "" } else { "✗ " });
-        if !success {
-            let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect::<String>() };
-            failures.push(format!("{what}: {detail}"));
-        }
-        if !trace { return; }
+    use std::cell::{Cell, RefCell};
+    // `partial`: something was left out, but nothing failed: the deferred GPU curve still follows.
+    let (ok, partial) = (Cell::new(true), Cell::new(false));
+    let problems = RefCell::new(Vec::new());
+    let trace = (entering_game || restore_generation.is_some()).then(|| RefCell::new(&mut *steps));
+    let record = |what: &str, state: &str, msg: String| {
+        log!("centurion-gamemode: scene {name}: {}{what}: {msg}", if state == "failed" { "✗ " } else { "" });
         // Command arguments and their output do not belong in persistent history.
-        let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect() };
-        steps.push(json!({"step":what, "ok":success, "detail":detail}));
+        let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect::<String>() };
+        if state != "ok" { problems.borrow_mut().push(format!("{what}: {detail}")); }
+        match state {
+            "failed" => ok.set(false),
+            "skipped" => partial.set(true),
+            _ => {}
+        }
+        if let Some(steps) = &trace {
+            let mut step = json!({"step":what, "ok":state != "failed", "detail":detail});
+            if state == "skipped" { step["skipped"] = json!(true); }
+            steps.borrow_mut().push(step);
+        }
     };
+    let line = |what: &str, r: Result<String, String>| match r {
+        Ok(msg) => record(what, "ok", msg),
+        Err(msg) => record(what, "failed", msg),
+    };
+    for (key, what, used) in [("cpu_curve", "CPU curve", parts.cpu), ("gpu_curve", "GPU curve", parts.gpu), ("tuning", "Optimizations", parts.tuning)] {
+        if let Some(bad) = invalid_choice(&s[key]).filter(|_| used) { line(what, Err(format!("invalid profile name '{bad}'"))); }
+    }
 
     if superseded() { return false; }
     // 0. EC fan boost (Full Speed flag) FIRST: switching it off before the profile change means
@@ -1203,21 +1275,27 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 Ok(()) => details.push(format!("{} sysfs value(s)", batch.len())),
                 Err(e) => details.push(format!("sysfs: {e}")),
             }
-            let gpu = || -> Result<String, String> {
-                if wmi.keys().any(|k| matches!(k.as_str(), "ctgp" | "boost_up" | "boost_down")) && !nvidia_usable() {
-                    return Err(format!("{} WMI value(s) skipped (NVIDIA dGPU is off)", wmi.len()));
+            // Always two requests, as in the GUI: root approves exact payloads, so the CPU part must look
+            // the same with the GPU on and off.
+            let (cpu, gpu) = split_wmi(wmi);
+            let send = |label: &str, values: &serde_json::Map<String, Value>| -> Result<String, String> {
+                if label == "GPU" && !nvidia_usable() {
+                    return Err(format!("{} value(s) skipped (NVIDIA dGPU is off)", values.len()));
                 }
-                let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "apply", "values": wmi, "scene": true}))?;
+                let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "apply", "values": values, "scene": true}))?;
                 if v["ok"] != true { return Err(firmware_error(&v)); }
-                Ok(format!("{} GPU value(s) (WMI)", wmi.len()))
+                Ok(format!("{} {label} value(s) (WMI)", values.len()))
             };
             let mut ok = sysfs.is_ok() && unknown == 0;
-            if !wmi.is_empty() && !sysfs.is_ok() {
+            if !(cpu.is_empty() && gpu.is_empty()) && !sysfs.is_ok() {
                 details.push("WMI phase not sent because sysfs did not verify".into());
-            } else if !wmi.is_empty() {
-                match gpu() {
-                    Ok(msg) => details.push(msg),
-                    Err(e) => { ok = false; details.push(format!("GPU (WMI): {e}")); }
+            } else {
+                for (label, values) in [("CPU", &cpu), ("GPU", &gpu)] {
+                    if values.is_empty() { continue; }
+                    match send(label, values) {
+                        Ok(msg) => details.push(msg),
+                        Err(e) => { ok = false; details.push(format!("{label} (WMI): {e}")); break; }
+                    }
                 }
             }
             let summary = details.join("; ") + &note;
@@ -1288,7 +1366,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
         if let Some(c) = scene_choice(&s["gpu_curve"]) {
             let usable = nvidia_usable();
             match c {
-                _ if !usable => line("GPU curve", Ok(GPU_OFF.into())),
+                _ if !usable => record("GPU curve", "skipped", GPU_OFF.into()),
                 Err(()) => {
                     if did_cpu { std::thread::sleep(UNDERVOLT_GAP); }
                     if superseded() { return false; }
@@ -1362,9 +1440,25 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     }
 
     if superseded() { return false; }
-    // 6d. internal panel refresh rate — as the user, through the desktop's own tool.
-    if let Some(hz) = s["display"]["refresh"].as_f64().filter(|h| *h > 0.0) {
-        line("display", centurion_helpers::display::set_refresh(hz));
+    // 6d. internal panel — as the user, through the desktop's own tool. A mode includes the refresh rate.
+    use centurion_helpers::display::{self, ColorSetting};
+    let studio = &s["studio"];
+    if let Some(mode) = studio["mode"].as_str().filter(|m| !m.is_empty()) {
+        let parsed = mode.split_once('x').and_then(|(w, r)| r.split_once('@').map(|(h, z)| (w, h, z)))
+            .and_then(|(w, h, z)| Some((w.parse().ok()?, h.parse().ok()?, z.parse().ok()?)));
+        line("display mode", parsed.ok_or_else(|| "invalid display mode".to_owned()).and_then(|(w, h, z)| display::set_mode(w, h, z)));
+    } else if let Some(hz) = s["display"]["refresh"].as_f64().filter(|h| *h > 0.0) {
+        line("display", display::set_refresh(hz));
+    }
+    if superseded() { return false; }
+    if let Some(scale) = studio["scale"].as_f64().filter(|v| (0.5..=4.0).contains(v)) {
+        line("display scale", display::set_scale(scale));
+    }
+    if let Some(hdr) = studio["hdr"].as_str().filter(|v| matches!(*v, "on" | "off")) {
+        line("HDR", display::set_color(ColorSetting::Hdr, hdr == "on"));
+    }
+    if let Some(source) = studio["colorProfile"].as_str().filter(|v| matches!(*v, "edid" | "srgb")) {
+        line("color profile", display::set_color(ColorSetting::PanelColorProfile, source == "edid"));
     }
 
     if superseded() { return false; }
@@ -1378,19 +1472,32 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     if superseded() { return false; }
     // 8. screen brightness — after the command (it may switch display mode / GPU and reset the backlight).
     if let Some(pct) = s["display"]["brightness"].as_u64().filter(|p| (1..=100).contains(p)) {
-        line("brightness", centurion_helpers::display::set_brightness(pct as u32));
+        line("brightness", display::set_brightness(pct as u32));
     }
 
-    if !ok { deferred_gpu=None; }
+    let (missing, later) = window_only(studio);
+    if !missing.is_empty() { record("Scene options", "skipped", format!("only the Centurion window applies: {}", missing.join(", "))); }
+    if !later.is_empty() { line("Scene options (window)", Ok(format!("left to the Centurion window: {}", later.join(", ")))); }
+
+    if !ok.get() {
+        if let Some(n) = deferred_gpu.take() {
+            let cause = problems.borrow().first().cloned().unwrap_or_default();
+            record("GPU curve", "skipped", format!("'{n}' not applied: a prerequisite did not complete ({cause})"));
+        }
+    }
+    let complete = ok.get() && !partial.get();
+    let mut detail = problems.borrow().join("\n");
+    if deferred_gpu.is_some() {
+        detail = if complete { "Scene applied; GPU curve pending.".into() } else { format!("{detail}\nGPU curve pending.") };
+    }
     // Publish the result and deferred GPU request together while this scene owns the state.
     let published = edit_scene_state(|st| {
         if st["scene_generation"].as_str() != Some(id.as_str()) { return false; }
         st["active"] = json!(name);
-        st["partial"] = json!(!ok);
+        st["partial"] = json!(!complete);
         st["external_pending"] = Value::Null;
-        st["external_result"] = json!({"generation": id, "receipt": format!("{id}:apply"), "ok": ok,
-                                      "detail": if ok && deferred_gpu.is_some() { "Scene applied; GPU curve pending.".to_owned() }
-                                                else { failures.join("\n").chars().take(2048).collect::<String>() }});
+        st["external_result"] = json!({"generation": id, "receipt": format!("{id}:apply"), "ok": complete,
+                                      "detail": detail.chars().take(2048).collect::<String>()});
         st["gpu_pending"] = if deferred_gpu.is_some() { json!(id) } else { Value::Null };
         true
     });
@@ -1428,7 +1535,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
             }
         }
     }
-    ok
+    complete
 }
 
 /// How long after a scene its GPU curve profile is applied (centurion-gamemode and the GUI's
@@ -2615,6 +2722,86 @@ mod tests {
         std::fs::create_dir(&lock).unwrap();
         assert!(!apply_scene("Broken", parts(), false, None));
         assert!(!marker.exists());
+    }
+
+    fn write_scene(name: &str, scene: Value) {
+        std::fs::create_dir_all(scenes_dir()).unwrap();
+        std::fs::write(scenes_dir().join(format!("{name}.json")), scene.to_string()).unwrap();
+    }
+
+    #[test]
+    fn child_scene_runs_inherited_steps_and_reports_the_rest() {
+        if !isolated("tests::child_scene_runs_inherited_steps_and_reports_the_rest") { return; }
+        let parts = || SceneParts { cpu: true, gpu: true, tuning: true };
+        let run = |name: &str| {
+            let mut steps = Vec::new();
+            let complete = apply_scene_traced(name, parts(), true, None, &mut steps);
+            (complete, steps)
+        };
+        let step = |steps: &[Value], what: &str| steps.iter().find(|s| s["step"] == what).cloned();
+        // SC-01: the parent's display rate is a step of the child (it fails here: no desktop tool in the test).
+        write_scene("Parent", json!({"display": {"refresh": 165}, "command": "/bin/false"}));
+        write_scene("Child", json!({"studio": {"parent": "Parent"}}));
+        let (complete, steps) = run("Child");
+        assert!(!complete);
+        assert_eq!(step(&steps, "display").unwrap()["ok"], false);
+        assert!(step(&steps, "command").is_none());
+        // Window-only options make the scene partial without failing it.
+        write_scene("Hooked", json!({"studio": {"after": "/bin/true", "adaptive": true}}));
+        let (complete, steps) = run("Hooked");
+        assert!(!complete);
+        assert!(steps.iter().all(|s| s["ok"] == true));
+        assert_eq!(step(&steps, "Scene options").unwrap()["skipped"], true);
+        assert!(step(&steps, "Scene options (window)").unwrap()["detail"].as_str().unwrap().contains("adaptive"));
+        assert_eq!(read_scene_state()["partial"], true);
+        assert_eq!(read_scene_state()["external_result"]["ok"], false);
+        // Options the window continues on its own leave the scene complete.
+        write_scene("Policy", json!({"studio": {"adaptive": true, "exit": "/bin/true"}}));
+        assert!(run("Policy").0);
+        assert_eq!(read_scene_state()["partial"], false);
+        // SC-18: a GPU curve that cannot run is named, and the scene is partial.
+        if !nvidia_usable() {
+            write_scene("Curve", json!({"gpu_curve": {"profile": "UV"}}));
+            let (complete, steps) = run("Curve");
+            assert!(!complete);
+            assert_eq!(step(&steps, "GPU curve").unwrap()["skipped"], true);
+        }
+        // SC-15: a name this tool cannot use is a failed step, not an "applied" scene.
+        write_scene("Named", json!({"tuning": {"profile": "Foo (1)"}}));
+        let (complete, steps) = run("Named");
+        assert!(!complete);
+        assert_eq!(step(&steps, "Optimizations").unwrap()["ok"], false);
+        write_scene("Orphan", json!({"studio": {"parent": "Gone"}}));
+        assert!(!run("Orphan").0);
+    }
+
+    #[test]
+    fn nearer_scene_replaces_inherited_mode_rate_and_firmware() {
+        if !isolated("tests::nearer_scene_replaces_inherited_mode_rate_and_firmware") { return; }
+        let resolve = |n: &str| resolve_scene(n, &mut Vec::new());
+        write_scene("P", json!({"platform_profile": "custom", "firmware": {"ppt_pl1_spl": 55}, "fan_table": [1,1,1,1,1,1,1,1,1,1],
+                                "studio": {"mode": "2560x1600@165", "after": "x"}}));
+        write_scene("Rate", json!({"platform_profile": "balanced", "display": {"refresh": 60}, "studio": {"parent": "P"}}));
+        let s = resolve("Rate").unwrap();
+        assert_eq!(s["display"]["refresh"], 60);
+        assert!(s["studio"]["mode"].is_null() && s["studio"]["after"].is_null());
+        assert!(s["firmware"].is_null() && s["fan_table"].is_null());
+        write_scene("Mode", json!({"studio": {"parent": "Rate", "mode": "1920x1200@120"}}));
+        let s = resolve("Mode").unwrap();
+        assert_eq!(s["studio"]["mode"], "1920x1200@120");
+        assert!(s["display"]["refresh"].is_null());
+        write_scene("Keep", json!({"studio": {"parent": "P"}}));
+        assert_eq!(resolve("Keep").unwrap()["firmware"]["ppt_pl1_spl"], 55);
+        write_scene("Loop", json!({"studio": {"layers": ["Loop"]}}));
+        assert!(resolve("Loop").is_err());
+    }
+
+    #[test]
+    fn cpu_limits_are_separate_from_gpu_limits() {
+        let values = json!({"spl": 55, "ctgp": 80, "boost_up": 15, "cpu_temp": 90});
+        let (cpu, gpu) = split_wmi(values.as_object().unwrap().clone());
+        assert_eq!(Value::Object(cpu), json!({"spl": 55, "cpu_temp": 90}));
+        assert_eq!(Value::Object(gpu), json!({"ctgp": 80, "boost_up": 15}));
     }
 
     #[test]

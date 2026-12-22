@@ -16,6 +16,7 @@
 #include "profilediff.h"
 #include "ryzenprofilediff.h"
 #include "cpustress.h"
+#include "cpustressbox.h"
 #include "trialbar.h"
 #include <QShowEvent>
 #include "platformprofile.h"
@@ -1246,13 +1247,16 @@ void RyzenTab::updateVerified() {
     if (r.isEmpty()) return;
     const QString v = r.value(QStringLiteral("verdict")).toString();
     const bool pass = v == QLatin1String("pass");
-    verified_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(pass ? theme::OK : theme::DANGER,
-        pass ? tr("✓ verified") : v == QLatin1String("crashed") ? tr("✗ crashed") : tr("✗ failed")));
+    const bool ram = cpustress::ramSuspect(r);
+    verified_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(pass ? theme::OK : ram ? theme::WARN : theme::DANGER,
+        pass ? tr("✓ verified") : ram ? tr("⚠ RAM or core") : v == QLatin1String("crashed") ? tr("✗ crashed") : tr("✗ failed")));
     const QString test = r.value(QStringLiteral("mode")).toString() == QLatin1String("percore") ? tr("per-core") : tr("all-core");
-    verified_->setToolTip(tr("CPU test (Health → Curve stability), %1 %2, %3: %4")
-        .arg(test, r.value(QStringLiteral("load")).toString().toUpper(),
+    QString tip = tr("CPU test (Health → Curve stability), %1 %2, %3: %4")
+        .arg(test, CpuStressBox::loadName(r.value(QStringLiteral("load")).toString()),
              QDateTime::fromSecsSinceEpoch(r.value(QStringLiteral("t")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm")),
-             pass ? tr("passed") : v == QLatin1String("crashed") ? tr("the machine went down") : tr("failed")));
+             pass ? tr("passed") : v == QLatin1String("crashed") ? tr("the machine went down") : tr("failed"));
+    if (ram) tip += QLatin1Char('\n') + tr("This load also uses the RAM: run the memory test before you blame the core.");
+    verified_->setToolTip(tip);
 }
 
 QJsonObject RyzenTab::currentState() {

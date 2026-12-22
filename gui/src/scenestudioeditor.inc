@@ -132,13 +132,21 @@ void ScenesTab::editStudio() {
     number(rules,"gpuLimit",tr("GPU limit (°C)"),45,95,78);
     auto *explain = new QLabel(tr("Optional workload rule on AC with battery above 20%. Enter after 15 s above 65% GPU load. Return after 60 s below 20% load or at low battery. Requires an active DRM GPU with gpu_busy_percent and explicit power profiles."));
     explain->setWordWrap(true); rules->addRow(explain);
-    choice(rules,"workload",tr("High load scene"),names);
+    auto *workload = choice(rules,"workload",tr("High load scene"),names);
+    if (!scenes::gpuLoadReadable()) {
+        workload->setEnabled(workload->currentIndex() > 0);  // a stored choice can still be removed
+        auto *unsupported = new QLabel(tr("Not available here: no GPU on this machine reports its load through gpu_busy_percent (NVIDIA GPUs do not)."));
+        unsupported->setWordWrap(true); rules->addRow(unsupported);
+    }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     buttons->button(QDialogButtonBox::Ok)->setEnabled(!scenes::locked(loaded_.name));
     connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
-        if (revision != editorRevision_ || scenes::locked(loaded_.name)) { dialog.reject(); return; }
+        if (revision != editorRevision_ || scenes::locked(loaded_.name)) {
+            QMessageBox::warning(&dialog,tr("Scene options"),tr("The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again."));
+            return;
+        }
         auto o = studio_;
         for (auto it=choices.begin();it!=choices.end();++it) {
             const auto value = it.value()->currentData().toString();

@@ -84,7 +84,7 @@ def bug07_rolled_back_reflects_recovery():
 
 
 def rgb01_live_effect_result_reaches_its_transaction():
-    step = scenes.split('addLightingStep("Reactive"', 1)[1].split('});', 1)[0]
+    step = scenes.split('addSoftStep("Reactive"', 1)[1].split('});', 1)[0]
     assert 'watchLiveEffect(id);' in step and 'stepDisposition_ = QStringLiteral("deferred_pending");' in step
     assert 'Q_EMIT streaming(id)' in live
 
