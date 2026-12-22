@@ -2448,6 +2448,29 @@ diag::Report LimitLog::report() const {
     return out;
 }
 
+QString testingDevice(const QString &root) {
+    const auto dmi = QStringLiteral("/sys/class/dmi/id/");
+    QStringList out{rd(root, dmi + QLatin1String("product_name")), rd(root, dmi + QLatin1String("product_version"))};
+    const auto devices = QStringLiteral("/sys/bus/pci/devices/");
+    for (const auto &device : diagsrc::dir(root + devices))
+        if (rd(root, devices + device + QLatin1String("/class")).startsWith(QLatin1String("0x03")))
+            out << QStringLiteral("%1:%2").arg(rd(root, devices + device + QLatin1String("/vendor")), rd(root, devices + device + QLatin1String("/device")));
+    out.removeAll(QString());
+    return out.join(QStringLiteral(" · "));
+}
+
+QStringList recipeMismatches(const QJsonObject &recipe, const PowerSample &now, const QString &device) {
+    QStringList out;
+    const auto check = [&](const QString &name, const char *key, const QString &current) {
+        const auto saved = recipe.value(QLatin1String(key)).toString();
+        if (saved.isEmpty() || saved != current) out << Text::tr("%1: %2 then, %3 now").arg(name, shown(saved), shown(current));
+    };
+    check(Text::tr("Computer"), "device", device);
+    check(Text::tr("Profile"), "profile", now.profile);
+    check(Text::tr("Power source"), "supply", now.supply);
+    return out;
+}
+
 diag::Report sleepReport(const QJsonObject &run) {
     using diag::Level;
     auto out = report(QStringLiteral("sleep"), Text::tr("Sleep Cycles"));

@@ -84,6 +84,9 @@ private:
     void startLoad();
     void showLoad();
     void startWatch();
+    void showPower();
+    void saveRecipe();
+    void repeatRecipe();
     void readLimitSources(std::function<void(healthtesting::LimitLog::Sources)> done);
     void startSleep();
     void endSleep(const QString &error);
@@ -113,7 +116,11 @@ private:
     QJsonArray loads_;
     QComboBox *limitsLength_, *limitsLoad_;
     QCheckBox *limitsGpu_;
-    QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
+    QWidget *limitsCharts_;
+    LineChart *limitsCpu_, *limitsGpuPower_;
+    QLabel *limitsGpuName_;
+    QJsonObject limitsSetup_, limitsRecipe_; // the last observation's setup and the saved one
+    QPushButton *limitsStart_, *limitsStop_, *limitsSave_, *limitsRepeat_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;
     AcpiEvents *receiver_ = nullptr;

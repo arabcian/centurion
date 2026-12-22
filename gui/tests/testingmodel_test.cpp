@@ -743,6 +743,22 @@ int main(int argc, char **argv) {
     put(root, "/sys/bus/platform/drivers/amd_x3d_vcache/AMDI0101:00/amd_x3d_mode", "frequency");
     CHECK(cpuConditions(root).value("governor") == "performance, powersave" && cpuConditions(root).value("x3d") == "frequency");
 
+    // A saved observation: another computer, profile or power source is named, and so is one that cannot be read.
+    put(root, "/sys/class/dmi/id/product_version", "Legion Pro 7 16AFR10H");
+    put(root, "/sys/class/dmi/id/product_serial", "SECRET");
+    put(root, "/sys/bus/pci/devices/0000:01:00.0/class", "0x030000");
+    put(root, "/sys/bus/pci/devices/0000:01:00.0/vendor", "0x10de");
+    put(root, "/sys/bus/pci/devices/0000:01:00.0/device", "0x2c59");
+    const auto computer = testingDevice(root);
+    CHECK(computer.contains("Legion Pro 7 16AFR10H · 0x10de:0x2c59") && !computer.contains("SECRET"));
+    const QJsonObject recipe{{"minutes", 15}, {"gpu", true}, {"profile", "balanced"}, {"supply", "battery"}, {"device", computer}};
+    CHECK(recipeMismatches(recipe, power, computer).isEmpty());
+    auto otherPower = power;
+    otherPower.profile = "performance";
+    otherPower.supply.clear();
+    CHECK((recipeMismatches(recipe, otherPower, "other") == QStringList{"Computer: " + computer + " then, other now", "Profile: balanced then, performance now", "Power source: battery then, Unknown now"}));
+    CHECK(recipeMismatches({}, power, computer).size() == 3);
+
     // Sleep cycles.
     const auto sleeps = [&](QJsonArray runs, const QJsonObject &more = {}) {
         QJsonObject run{{"cycles", 3}, {"mode", "s2idle"}, {"ok", true}, {"stopped", "done"}};

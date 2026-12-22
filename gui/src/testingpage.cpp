@@ -75,7 +75,7 @@ bool saveObject(const char *key, const QJsonObject &value) {
     return settings.status() == QSettings::NoError;
 }
 constexpr char NvidiaBaseline[] = "healthTesting/nvidiaBaseline", NvidiaChanges[] = "healthTesting/nvidiaChanges",
-               NvidiaSleep[] = "healthTesting/nvidiaSleep", NvidiaErrors[] = "healthTesting/nvidiaErrors";
+               LimitsRecipe[] = "healthTesting/limitsRecipe", NvidiaSleep[] = "healthTesting/nvidiaSleep", NvidiaErrors[] = "healthTesting/nvidiaErrors";
 constexpr int MaxSleepTrials = 20;
 
 QLabel *note(const QString &text, QWidget *parent) {
@@ -209,6 +209,13 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     limits.controls->insertWidget(1, limitsGpu_);
     limitsStart_ = addButton(limits, tr("Start observation"), [this] { startWatch(); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { watch_->stop(); });
+    limitsSave_ = addButton(limits, tr("Save setup"), [this] { saveRecipe(); });
+    limitsSave_->setToolTip(tr("Saves the length, the GPU choice, the profile, the power source and the computer model of the last observation. No command and no setting value is saved."));
+    limitsRepeat_ = addButton(limits, tr("Repeat…"), [this] { repeatRecipe(); });
+    limitsRepeat_->setToolTip(tr("Shows the saved setup and what is different now, before anything starts."));
+    limitsRecipe_ = savedObject(LimitsRecipe);
+    limitsGpuName_ = new QLabel(tr("GPU power"), limits.widget);
+    limitsCharts_ = addCharts(limits, {{&limitsCpu_, new QLabel(tr("CPU package power"), limits.widget)}, {&limitsGpuPower_, limitsGpuName_}});
     limitsLoad_ = new QComboBox(limits.widget);
     limitsLoad_->setAccessibleName(tr("What is running now"));
     limitsLoad_->setToolTip(tr("Choose this when you start or stop a load yourself. The report compares the readings under each load."));
@@ -419,6 +426,8 @@ void TestingPage::updateControls() {
     limitsStop_->setEnabled(watch_);
     limitsGpu_->setEnabled(!watch_);
     limitsLoad_->setEnabled(watch_);
+    limitsSave_->setEnabled(!watch_ && !limitsSetup_.isEmpty() && limitsSetup_ != limitsRecipe_);
+    limitsRepeat_->setEnabled(!watch_ && !limitsRecipe_.isEmpty());
     nvmeRead_->setEnabled(!nvmeBusy_ && !sampling);
     nvmePin_->setEnabled(!nvmeNow_.isEmpty() && nvmeReadAt_ != nvmeReferenceAt_);
     nvmeWatchButton_->setText(nvmeWatch_ ? tr("Stop watching") : tr("Watch temperatures"));
@@ -712,10 +721,15 @@ void TestingPage::startWatch() {
         const auto &log = watch_->log();
         panes_[Limits].status->setText(tr("Observing · %1 of %2 min · %3 samples · changes: %4")
             .arg(watch_->elapsedMs() / 60000).arg(minutes).arg(log.samples()).arg(log.changes()));
+        showPower();
         if (std::exchange(watchChanges_, log.changes()) != log.changes()) showReport(Limits, log.report());
     });
-    connect(watch_, &LimitWatch::finished, this, [this] {
+    connect(watch_, &LimitWatch::finished, this, [this, minutes, gpu = limitsGpu_->isChecked()] {
         auto log = watch_->log();
+        if (log.samples()) {
+            const auto [profile, supply] = log.startConditions();
+            limitsSetup_ = {{"minutes", minutes}, {"gpu", gpu}, {"profile", profile}, {"supply", supply}, {"device", healthtesting::testingDevice()}};
+        }
         // Closing the driver session can take a moment; the last reference goes away on a worker.
         QThreadPool::globalInstance()->start([sampler = std::exchange(limitSampler_, nullptr)]() mutable { sampler.reset(); });
         if (log.samples()) showReport(Limits, log.report());
@@ -734,6 +748,63 @@ void TestingPage::startWatch() {
     watch_->start(QFileInfo::exists(QStringLiteral("/sys/kernel/ryzen_smu_drv")) ? privileged::pkexecPath() : QString());
     readLimitSources([watch = QPointer(watch_)](healthtesting::LimitLog::Sources sources) {
         if (watch) watch->log().first = std::move(sources);
+    });
+}
+
+/// CPU and GPU power side by side. Without a GPU reading the CPU chart takes the whole width.
+void TestingPage::showPower() {
+    QVector<LineChart::Point> cpu, gpu;
+    const auto &power = watch_->log().power();
+    bool cutCpu = false, cutGpu = false;
+    for (const auto &point : power) {
+        const double x = double(power.first().at.msecsTo(point.at)) / 1000;
+        const auto label = QStringLiteral("%1 · %2").arg(point.at.toString(QStringLiteral("HH:mm:ss")), healthtesting::loadName(point.load));
+        cutCpu |= point.gap || !point.cpu;
+        cutGpu |= point.gap || !point.gpu;
+        if (point.cpu) cpu.append({x, *point.cpu, label, std::exchange(cutCpu, false)});
+        if (point.gpu) gpu.append({x, *point.gpu, label, std::exchange(cutGpu, false)});
+    }
+    limitsCpu_->setPoints(cpu, QStringLiteral(" W"), QStringLiteral("watts"));
+    limitsGpuPower_->setPoints(gpu, QStringLiteral(" W"), QStringLiteral("watts"));
+    limitsGpuPower_->setVisible(!gpu.isEmpty());
+    limitsGpuName_->setVisible(!gpu.isEmpty());
+    auto *grid = qobject_cast<QGridLayout *>(limitsCharts_->layout());
+    grid->setColumnStretch(1, gpu.isEmpty() ? 0 : 1);
+    grid->setHorizontalSpacing(gpu.isEmpty() ? 0 : 16);
+    limitsCharts_->setVisible(cpu.size() + gpu.size() > 1);
+}
+
+void TestingPage::saveRecipe() {
+    if (saveObject(LimitsRecipe, limitsSetup_)) {
+        limitsRecipe_ = limitsSetup_;
+        panes_[Limits].status->setText(tr("The setup of the last observation is saved."));
+    } else panes_[Limits].status->setText(tr("The setup could not be saved."));
+    updateControls();
+}
+
+/// Names what is different now. Only the user starts the observation, and nothing is set to match.
+void TestingPage::repeatRecipe() {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled() || watch_) return;
+    readInBackground(this, [] { return std::make_pair(healthtesting::powerSample(), healthtesting::testingDevice()); }, [this, epoch = lockEpoch_](auto now) {
+        const int length = limitsLength_->findData(limitsRecipe_.value("minutes").toInt());
+        if (epoch != lockEpoch_ || !isVisible() || watch_ || length < 0) return;
+        const bool gpu = limitsRecipe_.value("gpu").toBool();
+        const auto differences = healthtesting::recipeMismatches(limitsRecipe_, now.first, now.second);
+        QMessageBox box(differences.isEmpty() ? QMessageBox::Question : QMessageBox::Warning, tr("Repeat Observation"),
+                        tr("Saved setup: %1 min · live GPU readings %2 · profile %3 · power source %4")
+                            .arg(QString::number(limitsRecipe_.value("minutes").toInt()), gpu ? tr("on") : tr("off"),
+                                 limitsRecipe_.value("profile").toString(), limitsRecipe_.value("supply").toString())
+                            + QStringLiteral("\n\n")
+                            + (differences.isEmpty() ? tr("The conditions are the same now.")
+                                                     : tr("Different now:\n%1\n\nThe results may not be comparable. Change this yourself first, or start anyway.").arg(differences.join(QLatin1Char('\n')))),
+                        QMessageBox::Cancel, this);
+        auto *start = box.addButton(tr("Start observation"), QMessageBox::AcceptRole);
+        box.setDefaultButton(QMessageBox::Cancel);
+        box.exec();
+        if (box.clickedButton() != start || epoch != lockEpoch_ || watch_) return;
+        limitsLength_->setCurrentIndex(length);
+        limitsGpu_->setChecked(gpu);
+        startWatch();
     });
 }
 

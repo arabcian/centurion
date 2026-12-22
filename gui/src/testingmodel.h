@@ -195,6 +195,8 @@ public:
     /// CPU package and GPU power of one sample, W. `gap`: a sleep or missed samples before it.
     struct PowerPoint { QDateTime at; Load load = Load::None; std::optional<double> cpu, gpu; bool gap = false; };
     const QList<PowerPoint> &power() const { return power_; }
+    /// Profile and power source of the first sample; empty = not readable.
+    QPair<QString, QString> startConditions() const { return contexts_.isEmpty() ? QPair<QString, QString>{} : QPair{contexts_.first().profile, contexts_.first().supply}; }
     int samples() const { return samples_; }
     int changes() const { return int(changes_.size()); }
     diag::Report report() const;
@@ -264,6 +266,11 @@ private:
     QDateTime last_;
     int samples_ = 0;
 };
+
+/// The computer model and its GPUs, without a serial number: a saved setup belongs to it.
+QString testingDevice(const QString &root = {});
+/// What differs now from a saved observation {minutes, gpu, profile, supply, device}; a condition that cannot be read is named too.
+QStringList recipeMismatches(const QJsonObject &recipe, const PowerSample &now, const QString &device);
 
 /// A run of `sysadmin-helper sleep_cycles`: {"cycles", "mode", "runs": [one line per sleep], "stopped", "error"}.
 diag::Report sleepReport(const QJsonObject &run);
