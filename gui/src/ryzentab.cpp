@@ -16,6 +16,7 @@
 #include "profilediff.h"
 #include "ryzenprofilediff.h"
 #include "cpustress.h"
+#include "cpustressbox.h"
 #include "trialbar.h"
 #include <QShowEvent>
 #include "platformprofile.h"
@@ -1250,7 +1251,7 @@ void RyzenTab::updateVerified() {
         pass ? tr("✓ verified") : v == QLatin1String("crashed") ? tr("✗ crashed") : tr("✗ failed")));
     const QString test = r.value(QStringLiteral("mode")).toString() == QLatin1String("percore") ? tr("per-core") : tr("all-core");
     verified_->setToolTip(tr("CPU test (Health → Curve stability), %1 %2, %3: %4")
-        .arg(test, r.value(QStringLiteral("load")).toString().toUpper(),
+        .arg(test, CpuStressBox::loadName(r.value(QStringLiteral("load")).toString()),
              QDateTime::fromSecsSinceEpoch(r.value(QStringLiteral("t")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm")),
              pass ? tr("passed") : v == QLatin1String("crashed") ? tr("the machine went down") : tr("failed")));
 }

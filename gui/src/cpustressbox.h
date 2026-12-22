@@ -31,6 +31,7 @@ public:
     void onFault(const QJsonObject &e);
     /// Whether the kernel log is read live (CurvePage::setKernelLog). When not, events come minutes late and are not counted.
     void setKernelLog(bool live);
+    static QString loadName(const QString &load);
 
 Q_SIGNALS:
     void alert(const QString &title, const QString &message);
@@ -49,7 +50,6 @@ private:
     void loadChanged();
     void setIdle(bool idle);
     void note(const QString &text, const char *color);
-    static QString loadName(const QString &load);
     static QString loadTip(const QString &load);
     QString cpuName(int cpu) const;
     QString cpuList(const QList<int> &cpus) const;

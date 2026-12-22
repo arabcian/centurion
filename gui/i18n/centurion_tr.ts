@@ -2854,10 +2854,6 @@ Kernel uptime: %2
             <translation>Sabitlenenler</translation>
         </message>
         <message>
-            <source>Recently used</source>
-            <translation>Son kullanılanlar</translation>
-        </message>
-        <message>
             <source>No tool matches “%1”. Try a part (GPU, disk, fan), a symptom or an error code; the search box at the top left also finds Health pages.</source>
             <translation>“%1” ile eşleşen araç yok. Bir parça (GPU, disk, fan), bir belirti ya da hata kodu deneyin; sol üstteki arama kutusu Sağlık sayfalarını da bulur.</translation>
         </message>
