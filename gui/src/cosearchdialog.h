@@ -87,6 +87,7 @@ private:
     void note(const QString &line, const char *tone = nullptr);
     void probeTools(std::function<void(bool)> then);
     bool acAvailable();
+    int ownTestMinutes() const;  ///< length of the user's own test, 0 without one
     void updateEstimate();
     void updateForecast();
     void applyTuning();

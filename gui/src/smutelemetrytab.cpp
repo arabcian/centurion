@@ -752,7 +752,6 @@ void SmuTelemetryTab::reflowRaw() {
                                        : (field == 1 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
                 if (word < rawWords && field == 0) item->setText(QString::number(word));
                 if (word < rawWords && field == 1) item->setText(QStringLiteral("0x%1").arg(word * 4, 3, 16, QLatin1Char('0')));
-                if (field == 0) item->setForeground(QColor(theme::MUTED));
                 raw_->setItem(row, column + field, item);
             }
         }
@@ -1021,6 +1020,7 @@ void SmuTelemetryTab::renderRaw() {
         const int row = i % rows, column = i / rows * rawColumns;
         const auto bits = static_cast<quint32>(words.at(i).toInteger());
         const float value = std::bit_cast<float>(bits);
+        raw_->item(row, column)->setForeground(QColor(theme::MUTED));  // follows a theme change
         auto *hex = raw_->item(row, column + 2);
         auto *number = raw_->item(row, column + 3);
         hex->setText(hasWords ? QStringLiteral("0x%1").arg(bits, 8, 16, QLatin1Char('0')) : dash);

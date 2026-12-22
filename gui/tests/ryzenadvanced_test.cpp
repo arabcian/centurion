@@ -374,5 +374,26 @@ int main(int argc, char **argv) {
     CHECK(dragon.findChild<QSpinBox *>("slow0")->value() == 70);
     CHECK(!dragon.findChild<QSpinBox *>("fast0"));
     CHECK(dragon.findChild<QSpinBox *>("ppt0")->value() == 90);
+    // Reset is allowed during a trial and closes its journal: the page must not stay locked afterwards.
+    mobile->load({{"ppt", 88}}, false);
+    confirm();
+    dragon.findChild<QPushButton *>("btnAccent")->click();
+    CHECK(calls.last()["op"] == "advanced_trial");
+    answer({{"ok", true},
+            {"verification", "verified"},
+            {"trial", "three"},
+            {"can_keep", true},
+            {"deadline_ms", qint64(9000000000000LL)},
+            {"live", QJsonObject{{"ppt", 88}}}});
+    CHECK(mobile->active());
+    for (auto *b : dragon.findChildren<QPushButton *>())
+        if (b->text() == "Revert now") b->click();
+    CHECK(calls.last()["op"] == "trial_revert");
+    std::exchange(pending, {})({{"ok", false}, {"trial_missing", true}, {"error", "No matching Ryzen CO trial"}},
+                               "No matching Ryzen CO trial");
+    app.processEvents();
+    CHECK(!mobile->active() && feature() == "limits");
+    answer(limits);
+    CHECK(dragon.findChild<QSpinBox *>("ppt0")->isEnabled());
     return 0;
 }

@@ -520,7 +520,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     al->addWidget(previewAll);
     auto *bAll = new QPushButton(tr("Apply All-Core"));
     bAll->setObjectName("btnAccent");
-    bAll->setFixedWidth(APPLY_W);
+    bAll->setMinimumWidth(APPLY_W);
     connect(bAll, &QPushButton::clicked, this, [this] { applyAllCore(); });
     al->addWidget(bAll);
     if (experimental) {
@@ -630,7 +630,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     bClear->setToolTip(tr("Empty every per-core field and untick Disable (nothing is sent)"));
     auto *bCores = new QPushButton(tr("Apply Per-Core"));
     bCores->setObjectName("btnAccent");
-    bCores->setFixedWidth(APPLY_W);
+    bCores->setMinimumWidth(APPLY_W);
     connect(bClear, &QPushButton::clicked, this, &RyzenTab::clearCores);
     connect(bCores, &QPushButton::clicked, this, [this] { applyPerCore(); });
     auto *previewCores = new QPushButton(tr("Preview"));

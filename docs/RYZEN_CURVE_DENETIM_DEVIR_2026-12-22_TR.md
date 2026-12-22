@@ -230,3 +230,23 @@ Kilitliyken fare tekerleği denendi ama simüle olay kilitsizken de kaydırmadı
 - Harness, `RyzenTab`'ın özel üyelerine erişir ve helper'ı taklit eder; üye adları değişirse `harness.cpp` güncellenmeli.
 - Donanım kabulü 9955HX3D üzerinde yapılmalı. RC-01 için küçük değerler yeterli: canlı -5 iken all-core -3 kaydet, profili
   uygula, "Refresh live CO" ile -3 gör.
+
+## Ek: alt sekmelerin denetimi (RC-16 … RC-24)
+
+İlk denetim bu sayfaları ayrıntılı incelememişti. Bu turda Curve Shaper / iGPU, PBO / DPTC, SMU Telemetry, Raw PM Table
+ve CO Search arayüzü ile `smu/advanced.rs`, `ryzen-co/trial.rs`, `ryzen-co/preset.rs` ve `pmtable.rs` okundu. Hepsi düzeltildi.
+
+| No | Önem | Bulgu | Düzeltme | Kontrol |
+|---|---|---|---|---|
+| RC-16 | Yüksek | PBO / Shaper denemesi sürerken *Reset* deneme kaydını siler. "Revert now" hep "No matching Ryzen CO trial" alır; sayfalar ve eğri düğmeleri uygulama kapanana kadar kilitli kalır. | Helper `trial_missing` döndürür, arayüz denemeyi kapatıp canlı değerleri okur. | `ryzenadvanced_test.cpp` (önce başarısız, sonra geçti) |
+| RC-17 | Yüksek | CO Search sırasında "doğrulamayı tekrarla" işaretlenirse, stok ölçümü olmadığı için arama saatler sonra doğrulamada iptal olur. | Stok ölçümü yoksa kutu arama sırasında işaretlenemez. | Ekran dışı pencere testi |
+| RC-18 | Orta | Süre tahminleri "Kendi testiniz" süresini (240 dk'ya kadar) saymaz. | Tahmin, onay ve kalan süreye eklendi. | Ekran dışı pencere testi (tahmin); onay ve kalan süre yalnızca kod okuması |
+| RC-19 | Düşük | Başlatma onayı çekirdeklerin Start değerlerini yok sayar; pencerede yazandan uzun süre gösterir. | Aynı Start değerleri kullanılır. | Kod okuması |
+| RC-20 | Orta | Stok sıfırlaması başarısız olunca "Aramayı başlat" pencere kapanana kadar kapalı kalır. | Yeniden açılır; kayıtlı arama önce kurtarma sorusunu getirir. | Ekran dışı pencere testi |
+| RC-21 | Orta | "Profil doğrula" Shaper / iGPU / PBO ayarlarını uygulamaz ve yeni profile kopyalamaz, ama bunu söylemez. | Onay penceresinde yazılır. | Kod okuması |
+| RC-22 | Düşük | Oturum dışa aktarırken XML veya Markdown seçilip uzantı yazılmazsa JSON yazılır. | Seçilen türün uzantısı eklenir. | Kod okuması |
+| RC-23 | Düşük | Raw PM Table'ın # sütunu tema değişince eski renkte kalır. | Renk her çizimde yenilenir. | Kod okuması |
+| RC-24 | Düşük | Türkçe: CO Search'te *Start* sütunu "Başlat" yazıyor; "uygula" düğmelerinin yazısı kesiliyor. | Başlık "Start", düğmeler yazıya göre genişler. | Ekran görüntüsü |
+
+Curve Shaper / PBO yazma sınırları, geri alma ve onay kodunda ayrıca hata bulunmadı. PM tablosu ofsetlerinin doğruluğu
+yalnızca gerçek donanımda kontrol edilebilir; "aday" işaretli alanlar bu yüzden adaydır.

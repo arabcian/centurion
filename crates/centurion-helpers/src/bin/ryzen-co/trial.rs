@@ -263,8 +263,10 @@ pub(super) fn before_write(reset: bool) -> Result<(), String> {
 pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, String> {
     let owner = caller()?;
     let _lock = helper_lock(CO_LOCK)?;
-    let mut trial = read()?.filter(|trial| trial.owner == owner && params.get("trial").and_then(Value::as_str) == Some(trial.id.as_str()))
-        .ok_or("No matching Ryzen CO trial")?;
+    let Some(mut trial) = read()?.filter(|trial| trial.owner == owner && params.get("trial").and_then(Value::as_str) == Some(trial.id.as_str())) else {
+        // The journal is gone: a stock reset (allowed during a trial) or an earlier Keep closed it.
+        return Ok(json!({"ok": false, "trial_missing": true, "error": "No matching Ryzen CO trial"}));
+    };
     let expired = trial.expired()?;
     let mut out = trial.restored.clone().unwrap_or_else(|| json!({}));
     if (op == "trial_revert" && out["state"] != "original") || (expired && trial.restored.is_none()) {

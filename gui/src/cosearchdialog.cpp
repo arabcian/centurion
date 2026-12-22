@@ -478,7 +478,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     refine_ = new QCheckBox(tr("Refine by 1"));
     refine_->setToolTip(tr("All-core uses the selected step until a failure, then probes individual points inside the safe bracket. Off keeps the original five-point walk."));
     continuous_ = new QCheckBox(tr("Repeat confirmation until unchecked (500 ms between loads)"));
-    continuous_->setToolTip(tr("Uncheck to finish after the current round. Stop cancels and resets the curve."));
+    continuous_->setToolTip(tr("Choose before starting: it needs a stock measurement first. Uncheck to finish after the current round. Stop cancels and resets the curve."));
     tuningRow->addWidget(refine_);
     tuningRow->addWidget(applyTuning_);
     tuningRow->addStretch();
@@ -599,6 +599,9 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
 
     loadSettings();
     connect(refine_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
+    connect(continuous_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
+    connect(ownCommand_, &QLineEdit::textChanged, this, &CoSearchDialog::updateEstimate);
+    connect(ownMinutes_, &QSpinBox::valueChanged, this, &CoSearchDialog::updateEstimate);
     for (QComboBox *c : {mode_, level_}) connect(c, &QComboBox::currentIndexChanged, this, &CoSearchDialog::updateEstimate);
     for (QSpinBox *spin : {limit_, allStart_, step_})
         connect(spin, &QSpinBox::valueChanged, this, &CoSearchDialog::updateEstimate);
@@ -700,6 +703,10 @@ Tuning CoSearchDialog::tuning() const {
     return {allStart_->value(), step_->value(), refine_->isChecked()};
 }
 
+int CoSearchDialog::ownTestMinutes() const {
+    return ownTest(ownCommand_->text(), ownMinutes_->value()) ? ownMinutes_->value() : 0;
+}
+
 void CoSearchDialog::updateEstimate() {
     const auto mode = Mode(mode_->currentData().toInt());
     const bool perCore = mode == Mode::PerCore;
@@ -709,6 +716,8 @@ void CoSearchDialog::updateEstimate() {
     allStart_->setEnabled(!perCore && !running_ && !finalizing_);
     ownCommand_->setEnabled(!running_ && !finalizing_);  // checked once, at the start
     ownMinutes_->setEnabled(!running_ && !finalizing_);
+    // Checked during a search without the stock measurement, it would end the search at its verification.
+    continuous_->setEnabled(!running_ || continuous_->isChecked() || !initialStock_.isEmpty());
     // The previous CPU curve may still be applied between finishTrial() and step().
     // Do not replace its pending journal with a non-pending snapshot in that gap.
     applyTuning_->setEnabled(perCore && running_ && !resetting_ && !abort_ && !pausedMeasurement_ &&
@@ -756,7 +765,9 @@ void CoSearchDialog::updateEstimate() {
             const qint64 futureTests = work.tests + trial_->tests.size() - testIndex_ - 1;
             // 2.5 seconds kernel debounce per trial; unknown helper latency and
             // restoration are excluded rather than invented.
-            return current + work.seconds + (futureTests * overhead + (qint64(work.trials)+1)*2500)/1000;
+            // The search does not know the own test that ends every verification round.
+            const qint64 own = work.trials ? ownTestMinutes() * 60 : 0;
+            return current + work.seconds + own + (futureTests * overhead + (qint64(work.trials)+1)*2500)/1000;
         };
         if (passForecast_) details += QStringLiteral("\n") + tr("If current and later trials pass: %1").arg(duration(projected(*passForecast_)));
         if (failForecast_) details += QStringLiteral("\n") + tr("If current trial fails and later trials pass: %1").arg(duration(projected(*failForecast_)));
@@ -772,7 +783,7 @@ void CoSearchDialog::updateEstimate() {
         ++cores;
         starts << starts_.value(coreKey(c.ccd, c.slot), DEFAULT_START);
     }
-    const int m = Search::estimateMinutes(mode, level, std::max(cores, 1), limit_->value(), tuning(), starts);
+    const int m = Search::estimateMinutes(mode, level, std::max(cores, 1), limit_->value(), tuning(), starts) + ownTestMinutes();
     estimate_->setText(tr("Roughly %1 h %2 min for %3 cores (depends on where the offsets fail).").arg(m / 60).arg(m % 60, 2, 10, QLatin1Char('0')).arg(cores));
 }
 
@@ -1113,8 +1124,12 @@ void CoSearchDialog::showSessionArchive() {
         if (pick->currentIndex()<0) return;
         const auto record=entries->at(pick->currentData().toInt()).toObject();
         if (QMessageBox::question(&dlg,tr("Session archive"),tr("Historical logs may contain private system details. Export this frozen record?"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
-        const auto path=QFileDialog::getSaveFileName(&dlg,tr("Export selected session…"),QStringLiteral("co-session-export"),QStringLiteral("JSON (*.json);;Phoronix XML (*.xml);;Markdown (*.md)"));
+        QString filter;
+        auto path=QFileDialog::getSaveFileName(&dlg,tr("Export selected session…"),QStringLiteral("co-session-export"),QStringLiteral("JSON (*.json);;Phoronix XML (*.xml);;Markdown (*.md)"),&filter);
         if (path.isEmpty()) return;
+        // The extension selects the format: without a known one, take the chosen file type's.
+        if (!QStringList{"json","xml","md"}.contains(QFileInfo(path).suffix().toLower()))
+            path+=filter.contains("*.xml")?QStringLiteral(".xml"):filter.contains("*.md")?QStringLiteral(".md"):QStringLiteral(".json");
         // Never let an export overwrite recovery state (including aliases or links).
         const auto target=QFileInfo(path); const auto state=QFileInfo(stateDir()).canonicalFilePath();
         const auto parent=QFileInfo(target.absolutePath()).canonicalFilePath();
@@ -1407,8 +1422,10 @@ void CoSearchDialog::startPrepared() {
     if (skipped.size() == cores.size()) {
         QMessageBox::warning(this, tr("No cores to test"), tr("Every core is unticked. Tick at least one core to search.")); return;
     }
+    QList<int> firsts;
+    for (const Core &c : cores) if (!skipped.contains(c)) firsts << starts_.value(coreKey(c.ccd, c.slot), DEFAULT_START);
     const int minutes = Search::estimateMinutes(mode, levelFrom(level_->currentData().toString()).value_or(Level::Fast),
-                                                int(cores.size() - skipped.size()), limit_->value(), tuning());
+                                                int(firsts.size()), limit_->value(), tuning(), firsts) + ownTestMinutes();
     if (QMessageBox::warning(this, tr("Risk of a system crash"),
             tr("Undervolting may freeze or reboot the system. No applications can be protected against a hard lockup. "
                "The assistant resets the CPU curve when it can, but it cannot restore unsaved offsets. "
@@ -1554,7 +1571,9 @@ void CoSearchDialog::verifyPrepared() {
     if (QMessageBox::warning(this, tr("Risk of a system crash"),
             tr("Verifying '%1' applies its offsets under load for about %2 min (longer if a core has to back off). "
                "Undervolting may freeze or reboot the system; the curve is reset to stock afterwards. Continue?")
-                .arg(pick).arg((t->seconds() + 59) / 60),
+                .arg(pick).arg((t->seconds() + 59) / 60 + ownTestMinutes())
+                + (d.value("advanced").toObject().isEmpty() ? QString() : QStringLiteral("\n\n")
+                    + tr("Its Curve Shaper, iGPU and PBO / DPTC settings are not applied here and not copied to the new profile.")),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) { search_.reset(); return; }
     if (readCrashGuards() != perGuards || readAllCoreGuard() != allGuard) {
         search_.reset();
@@ -3054,8 +3073,7 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
     operations::notifyChanged();
     if (quitting_) { releaseCpuLease(); return; }
     if (!resetOk) releaseCpuLease();
-    go_->setEnabled(false);
-    for (QWidget *w : std::initializer_list<QWidget *>{mode_, level_, limit_, scene_, verifyBtn_, guardsBtn_}) w->setEnabled(!finalizing_);
+    for (QWidget *w : std::initializer_list<QWidget *>{go_, mode_, level_, limit_, scene_, verifyBtn_, guardsBtn_}) w->setEnabled(!finalizing_);
     stop_->setEnabled(false);
     refreshTable();
     updateResultButtons();

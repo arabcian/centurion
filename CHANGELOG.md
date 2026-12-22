@@ -27,6 +27,16 @@ Findings and checks: `docs/RYZEN_CURVE_DENETIM_DEVIR_2026-12-22_TR.md`. Tested a
   Rollback conflicts are logged. Out-of-range offsets are not saved. A deleted profile's name is no longer attached to
   later writes. Readings of a stopped stream are cleared. Locked core tables scroll. Remaining texts are translated.
 
+### Ryzen Curve sub-pages (RC-16 … RC-24)
+Curve Shaper / iGPU, PBO / DPTC, SMU Telemetry, Raw PM Table and CO Search. Not tested on hardware.
+- *Reset* during a Curve Shaper / PBO trial no longer leaves both pages and the curve buttons locked until restart.
+- CO Search: *Repeat confirmation* can no longer be checked mid-search without its stock measurement, which ended the
+  search at its verification. Time estimates include the own test and each core's Start. *Start search* works again after
+  a failed reset. *Verify a profile* says that Curve Shaper, iGPU and PBO / DPTC settings are not applied or copied.
+  A session export without a file extension uses the chosen file type.
+- Raw PM Table: the index column follows a theme change. Turkish: the *Start* column header and the clipped *Apply*
+  buttons.
+
 ### Version numbering
 - Versions are renumbered: this release is 0.9.0 and later ones continue from it. It contains 2.0.0 and every change
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over

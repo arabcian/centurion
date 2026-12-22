@@ -23197,8 +23197,8 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
             <translation>İşaret kaldırılana kadar doğrulamayı tekrarla (yükler arasında 500 ms)</translation>
         </message>
         <message>
-            <source>Uncheck to finish after the current round. Stop cancels and resets the curve.</source>
-            <translation>Geçerli turdan sonra bitirmek için işareti kaldırın. Durdur, işlemi iptal eder ve eğriyi sıfırlar.</translation>
+            <source>Choose before starting: it needs a stock measurement first. Uncheck to finish after the current round. Stop cancels and resets the curve.</source>
+            <translation>Başlatmadan önce seçin: önce stok ölçümü gerekir. Geçerli turdan sonra bitirmek için işareti kaldırın. Durdur, işlemi iptal eder ve eğriyi sıfırlar.</translation>
         </message>
         <message>
             <source>Stability:</source>
@@ -23588,7 +23588,7 @@ Bu arama silinsin ve çökme dışlamaları korunsun mu? İptal, günlüğü sak
         </message>
         <message>
             <source>Start</source>
-            <translation>Başlat</translation>
+            <translation>Start</translation>
         </message>
         <message>
             <source>Per-core: Start is the core's first probe (0 = one step below stock). Untick a core to leave it at stock (0) for the whole search and in the saved result.</source>
@@ -24295,6 +24295,10 @@ Daha az negatif yapın ya da artık güvenmiyorsanız korumayı Crash korumalar�
         <message>
             <source>Verifying &apos;%1&apos; applies its offsets under load for about %2 min (longer if a core has to back off). Undervolting may freeze or reboot the system; the curve is reset to stock afterwards. Continue?</source>
             <translation>&apos;%1&apos; doğrulaması ofsetlerini yaklaşık %2 dk yük altında uygular (bir çekirdek geri çekilmek zorunda kalırsa daha uzun). Undervolt sistemi dondurabilir veya yeniden başlatabilir; eğri sonrasında stoka sıfırlanır. Devam edilsin mi?</translation>
+        </message>
+        <message>
+            <source>Its Curve Shaper, iGPU and PBO / DPTC settings are not applied here and not copied to the new profile.</source>
+            <translation>Curve Shaper, iGPU ve PBO / DPTC ayarları burada uygulanmaz ve yeni profile kopyalanmaz.</translation>
         </message>
         <message>
             <source>Verifying profile &apos;%1&apos;: %2</source>
@@ -44617,6 +44621,7 @@ Now: %2</source>
         <message><source>Include in profile</source><translation>Profile ekle</translation></message>
         <message><source>Keep experimental setting</source><translation>Deneysel ayarı koru</translation></message>
         <message><source>Keep live setting</source><translation>Ayarı koru</translation></message>
+        <message><source>This trial had already ended. Check the live values.</source><translation>Bu deneme zaten sona ermişti. Canlı değerleri kontrol edin.</translation></message>
         <message><source>Kept for this session.</source><translation>Bu oturum için korundu.</translation></message>
         <message><source>Live</source><translation>Canlı</translation></message>
         <message><source>Low</source><translation>Düşük</translation></message>
