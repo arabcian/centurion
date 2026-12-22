@@ -3,7 +3,12 @@
 //! * defaults.json - every tunable's value early in boot: after the kernel,
 //!   the distro and the user's own sysctl.conf, before TLP and before any Centurion
 //!   preset. Captured by `centurion-boot-guard arm` (and by the centurion-tune boot op as
-//!   a fallback). "clean" = no Centurion state existed and TLP had not run yet.
+//!   a fallback). "clean" = no Centurion state existed and TLP had not run yet;
+//!   "unclean" says which of the two it was. TLP can run before any service: its udev rule
+//!   (85-tlp.rules, `change` events of a power supply, which every battery and charger driver
+//!   sends when it registers) starts `tlp auto` while udev settles the boot, so ordering
+//!   centurion-boot-guard before the tlp service does not by itself make a snapshot clean.
+//!   TLP changes only the settings it knows (`tlp_manages`); the others are boot values still.
 //!   A clean snapshot is never replaced by a dirty one of the same kernel.
 //!   Radio switches (rf.*, tune::user_switch) are never part of it: their early-boot state is
 //!   whatever rfkill had before systemd-rfkill / NetworkManager restored it, not a default.
@@ -28,7 +33,31 @@ pub const OUTCOMES_FILE: &str = "/var/lib/centurion/outcomes.json";
 const TUNE_STATE: &str = "/run/centurion/tune/state.json";
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Defaults { pub values: BTreeMap<String, String>, pub clean: bool, pub kernel: String }
+pub struct Defaults {
+    pub values: BTreeMap<String, String>, pub clean: bool, pub kernel: String,
+    /// What had run before a snapshot that is not clean ("tlp", "centurion"); empty when not recorded.
+    pub unclean: Vec<String>,
+}
+
+/// The settings TLP can change, by key prefix.
+const TLP_KEYS: &[&str] = &["pm.", "usb.", "pci.aspm", "cpu.epp", "cpu.governor", "cpu.boost", "cpu.dynamic_epp", "cpu.min_freq",
+                            "cpu.max_freq", "snd.", "net.wifi", "net.wol", "disk.", "gpu.amdgpu_abm", "gpu.amdgpu_dpm", "kernel.watchdog",
+                            "vm.dirty_writeback", "vm.dirty_expire", "vm.laptop_mode", "blk.scheduler", "cpu.platform"];
+pub fn tlp_manages(key: &str) -> bool { TLP_KEYS.iter().any(|p| key.starts_with(p)) }
+
+impl Defaults {
+    /// Whether the value on record for `key` is the machine's own: nothing that could have changed it had run.
+    pub fn untouched(&self, key: &str) -> bool { self.clean || (self.unclean == ["tlp"] && !tlp_manages(key)) }
+    /// What the value on record for `key` is, for a rationale.
+    pub fn describe(&self, key: &str) -> &'static str {
+        let ran = |who: &str| self.unclean.iter().any(|u| u == who);
+        if self.clean { "Boot default (kernel + distro + your sysctl, before TLP/Centurion)." }
+        else if self.untouched(key) { "Boot default (kernel + distro + your sysctl; TLP had already run, but does not manage this setting)." }
+        else if ran("centurion") { "Value early in this boot, recorded after Centurion had changed settings: it may not be the boot default." }
+        else if ran("tlp") { "Value early in this boot, recorded after TLP had run: it may be TLP's, not the boot default." }
+        else { "Value early in this boot; the record is not clean (TLP or Centurion had already run), so it may not be the boot default." }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Outcome { pub applies: u32, pub rollbacks: u32, pub pressure_events: u32, pub failed_restores: u32 }
@@ -51,7 +80,8 @@ pub fn capture() -> Result<Value, String> {
     if old.as_ref().is_some_and(|o| o["boot_id"] == json!(id)) {
         return Ok(json!({"captured": false, "reason": "already captured this boot"}));
     }
-    let clean = !Path::new(TUNE_STATE).exists() && !Path::new("/run/tlp").exists();
+    let unclean: Vec<&str> = [("centurion", TUNE_STATE), ("tlp", "/run/tlp")].into_iter().filter(|(_, f)| Path::new(f).exists()).map(|(who, _)| who).collect();
+    let clean = unclean.is_empty();
     if !clean && old.as_ref().is_some_and(|o| o["clean"] == json!(true) && o["kernel"] == json!(kr)) {
         return Ok(json!({"captured": false, "reason": "keeping the clean snapshot of this kernel"}));
     }
@@ -67,10 +97,10 @@ pub fn capture() -> Result<Value, String> {
         // boot defaults report those knobs as failed.
         if let Some(v) = tune::current(t).filter(|v| storable(t, v)) { values.insert(t.key.to_owned(), json!(v)); }
     }
-    let body = json!({"boot_id": id, "kernel": kr, "time": now(), "clean": clean, "values": values});
+    let body = json!({"boot_id": id, "kernel": kr, "time": now(), "clean": clean, "unclean": unclean, "values": values});
     crate::secure_dir(DIR)?;
     crate::write_root_file(DEFAULTS_FILE, &serde_json::to_vec_pretty(&body).unwrap())?;
-    Ok(json!({"captured": true, "clean": clean, "keys": body["values"].as_object().map_or(0, |m| m.len())}))
+    Ok(json!({"captured": true, "clean": clean, "unclean": unclean, "keys": body["values"].as_object().map_or(0, |m| m.len())}))
 }
 
 pub fn load() -> Option<Defaults> {
@@ -83,7 +113,8 @@ pub fn parse_defaults(v: &Value) -> Option<Defaults> {
     let values = v["values"].as_object()?.iter()
         .filter(|(k, _)| !tune::find(k).is_some_and(tune::user_switch))
         .filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect();
-    Some(Defaults { values, clean: v["clean"].as_bool().unwrap_or(false), kernel: v["kernel"].as_str().unwrap_or("").to_owned() })
+    Some(Defaults { values, clean: v["clean"].as_bool().unwrap_or(false), kernel: v["kernel"].as_str().unwrap_or("").to_owned(),
+        unclean: v["unclean"].as_array().into_iter().flatten().filter_map(|x| Some(x.as_str()?.to_owned())).collect() })
 }
 
 pub fn load_outcomes() -> BTreeMap<String, Outcome> {
@@ -147,6 +178,22 @@ mod tests {
             "values": {"vm.swappiness": "60", "rf.wlan": "0", "rf.bluetooth": "0", "rf.wwan": "1"}})).unwrap();
         assert_eq!(d.values.len(), 1);
         assert_eq!(d.values["vm.swappiness"], "60");
+    }
+
+    #[test]
+    fn a_snapshot_that_is_not_clean_says_so_and_why() {
+        let at = |v: Value, key: &str| { let d = parse_defaults(&v).unwrap(); (d.untouched(key), d.describe(key)) };
+        let rec = |unclean: Value| json!({"clean": false, "kernel": "7.4", "unclean": unclean, "values": {}});
+        assert!(at(json!({"clean": true, "values": {}}), "cpu.epp").1.contains("before TLP/Centurion"));
+        // TLP ran first: only its own settings are in doubt.
+        assert_eq!(at(rec(json!(["tlp"])), "vm.swappiness").0, true);
+        let (own, text) = at(rec(json!(["tlp"])), "cpu.epp");
+        assert!(!own && text.contains("may be TLP's"));
+        let (own, text) = at(rec(json!(["centurion", "tlp"])), "vm.swappiness");
+        assert!(!own && text.contains("after Centurion"));
+        // Records from before the reason was kept.
+        let (own, text) = at(json!({"clean": false, "values": {}}), "vm.swappiness");
+        assert!(!own && text.contains("not clean") && !text.contains("before TLP/Centurion"));
     }
 
     #[test]

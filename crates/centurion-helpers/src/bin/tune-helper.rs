@@ -233,10 +233,7 @@ struct GameLayer {
 /// TLP candidate: presence of its runtime directory and an overlapping key family
 /// are not evidence that TLP was the last writer.
 fn origin_of(key: &str) -> &'static str {
-    const TLP: &[&str] = &["pm.", "usb.", "pci.aspm", "cpu.epp", "cpu.governor", "cpu.boost", "cpu.dynamic_epp", "cpu.min_freq",
-                           "cpu.max_freq", "snd.", "net.wifi", "net.wol", "disk.", "gpu.amdgpu_abm", "gpu.amdgpu_dpm", "kernel.watchdog",
-                           "vm.dirty_writeback", "vm.dirty_expire", "vm.laptop_mode", "blk.scheduler", "cpu.platform"];
-    if Path::new("/run/tlp").is_dir() && TLP.iter().any(|p| key.starts_with(p)) { "tlp" } else { "system" }
+    if Path::new("/run/tlp").is_dir() && centurion_helpers::defaults::tlp_manages(key) { "tlp" } else { "system" }
 }
 
 fn valid_state_entry(e: &Value) -> bool {

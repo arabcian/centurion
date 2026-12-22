@@ -19,7 +19,7 @@
 //! always changed (a boot preset) cannot be judged and are never charged.
 //!
 //! /var/lib/centurion/exposure.json (root-owned, world-readable):
-//!   {"boots": [{"boot", "start", "segs": [{"t", "cfg": {k: v}}], "end"?, "clean"?, "events"?: {kind: n}, "versions"?, "fpdt"?}]}
+//!   {"boots": [{"boot", "start", "segs": [{"t", "cfg": {k: v}, "events"?: {kind: n}}], "ref": {k: boot value}, "end"?, "clean"?, "events"?: {kind: n}, "versions"?, "fpdt"?}]}
 
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,11 +109,32 @@ pub fn changed_now() -> BTreeMap<String, String> {
     out
 }
 
+/// Keeps what each boot's changed knobs are judged against with the boot itself: a boot value that
+/// changes later (a new kernel, another sysctl.conf, a cleaner snapshot) must not turn hours already
+/// lived into the other side. A value once recorded stays. Entries from before this was kept get
+/// today's value the first time, and keep it from then on.
+fn fill_refs(v: &mut Value, boot_value: &dyn Fn(&str) -> Option<String>) {
+    for b in v["boots"].as_array_mut().into_iter().flatten() {
+        let keys: BTreeSet<String> = b["segs"].as_array().into_iter().flatten().filter_map(|s| s["cfg"].as_object())
+            .flat_map(|c| c.keys().filter(|k| !k.starts_with('@')).cloned()).collect();
+        if !b["ref"].is_object() { b["ref"] = json!({}); }
+        let Some(refs) = b["ref"].as_object_mut() else { continue };
+        for k in keys { if !refs.contains_key(&k) { if let Some(x) = boot_value(&k) { refs.insert(k, json!(x)); } } }
+    }
+}
+
 /// Adds a segment to this boot when the configuration changed (root; best effort).
 pub fn record(cfg: &BTreeMap<String, String>) {
     let Some(_lock) = exposure_lock() else { return };
     let mut v = load();
-    let Some(b) = this_boot(&mut v) else { return };
+    add_segment(&mut v, cfg);
+    let defaults = crate::defaults::load();
+    fill_refs(&mut v, &|k| defaults.as_ref()?.values.get(k).cloned());
+    let _ = save(&v);
+}
+
+fn add_segment(v: &mut Value, cfg: &BTreeMap<String, String>) {
+    let Some(b) = this_boot(v) else { return };
     let cfg_v: Map<String, Value> = cfg.iter().map(|(k, x)| (k.clone(), json!(x))).collect();
     let segs = b["segs"].as_array_mut();
     let Some(segs) = segs else { return };
@@ -121,7 +142,6 @@ pub fn record(cfg: &BTreeMap<String, String>) {
     segs.push(json!({"t": now(), "cfg": cfg_v}));
     let drop = segs.len().saturating_sub(MAX_SEGS);
     segs.drain(..drop);
-    let _ = save(&v);
 }
 
 /// tune-helper after an apply/restore: the knobs in effect now.
@@ -159,19 +179,38 @@ fn event_weight(kind: &str, level: &str) -> f64 {
 fn boot_events(b: &Value) -> f64 {
     let mut e = 0.0;
     if b["clean"] == false { e += event_weight("unclean", ""); }
-    for (k, n) in b["events"].as_object().into_iter().flatten() {
+    (e + kernel_events(&b["events"])).min(6.0)
+}
+fn kernel_events(events: &Value) -> f64 {
+    let mut e = 0.0;
+    for (k, n) in events.as_object().into_iter().flatten() {
         let (kind, level) = k.split_once(':').unwrap_or((k.as_str(), ""));
         e += event_weight(kind, level) * n.as_f64().unwrap_or(0.0).min(3.0);
     }
-    e.min(6.0)
+    e
+}
+
+/// Files a boot's kernel events under the segment that was in effect when each happened
+/// (`times`: epoch seconds, kind). One from before the first segment belongs to none.
+fn file_events(b: &mut Value, times: &[(u64, String)]) {
+    let Some(segs) = b["segs"].as_array_mut() else { return };
+    for (t, kind) in times {
+        let Some(s) = segs.iter_mut().rev().find(|s| s["t"].as_u64().is_some_and(|x| x <= *t)) else { continue };
+        if !s["events"].is_object() { s["events"] = json!({}); }
+        let n = s["events"][kind.as_str()].as_u64().unwrap_or(0);
+        s["events"][kind.as_str()] = json!(n + 1);
+    }
 }
 
 /// centurion-boot-guard at a clean shutdown: closes this boot with its classified kernel events.
 pub fn on_shutdown() {
     let scan = crate::health::scan(0);
     let mut ev: BTreeMap<String, u64> = BTreeMap::new();
+    let mut times: Vec<(u64, String)> = Vec::new();
+    let boot_epoch = now().saturating_sub(std::fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split('.').next()?.parse::<u64>().ok()).unwrap_or(0));
     for e in scan["events"].as_array().into_iter().flatten() {
         let k = format!("{}:{}", e["kind"].as_str().unwrap_or("?"), e["level"].as_str().unwrap_or(""));
+        if let Some(us) = e["ts_us"].as_u64() { times.push((boot_epoch + us / 1_000_000, k.clone())); }
         *ev.entry(k).or_default() += 1;
     }
     let Some(_lock) = exposure_lock() else { return };
@@ -180,6 +219,7 @@ pub fn on_shutdown() {
     b["end"] = json!(now());
     b["clean"] = json!(true);
     b["events"] = json!(ev);
+    file_events(b, &times);
     let _ = save(&v);
     inflight_clear_if_this_boot();
 }
@@ -248,7 +288,7 @@ pub struct KeyRisk { pub key: String, pub h_on: f64, pub e_on: f64, pub h_off: f
 
 impl KeyRisk {
     pub fn note(&self) -> String {
-        format!("Field stability: {} changed: {:.1} weighted event(s) in {:.0} h, at its boot value: {:.1} in {:.0} h (P(rate >= 1.5x) = {:.2}) -> stability cost {:+.2}.",
+        format!("Field stability (kernel events and unclean shutdowns, not a benchmark): {} changed: {:.1} weighted event(s) in {:.0} h, at its boot value: {:.1} in {:.0} h (P(rate >= 1.5x) = {:.2}) -> stability cost {:+.2}.",
                 self.key, self.e_on, self.h_on, self.e_off, self.h_off, self.p, self.risk)
     }
 }
@@ -283,10 +323,13 @@ pub fn p_excess(e_on: f64, h_on: f64, e_off: f64, h_off: f64, prior_rate: f64, r
 }
 
 /// Per knob: exposure and event rates on both sides, and the stability cost a credible excess
-/// earns (0 .. -0.5). `boot_value(key)` = the knob's boot value (a segment holding that value
-/// counts as "at its boot value"). Keys starting with '@' are bookkeeping, not knobs.
+/// earns (0 .. -0.5). A segment holding the knob's boot value counts as "at its boot value": the value
+/// recorded with that boot (`fill_refs`), `boot_value(key)` for a boot without one. An event counts for
+/// what was in effect when it happened (an unclean end: the last segment); one without a time is
+/// spread over the boot. Keys starting with '@' are bookkeeping, not knobs.
 pub fn field_risk(exposure: &Value, now_s: u64, current_boot: &str, boot_value: &dyn Fn(&str) -> Option<String>) -> Vec<KeyRisk> {
-    struct B { h: f64, e: f64, share: BTreeMap<String, f64> }
+    /// `share`: part of the boot's time the key was changed; `hit`: its part of the boot's events.
+    struct B { h: f64, e: f64, share: BTreeMap<String, f64>, hit: BTreeMap<String, f64> }
     let mut boots: Vec<B> = Vec::new();
     for b in exposure["boots"].as_array().into_iter().flatten() {
         let start = b["start"].as_u64().unwrap_or(0);
@@ -302,19 +345,27 @@ pub fn field_risk(exposure: &Value, now_s: u64, current_boot: &str, boot_value: 
         }).collect();
         // Time each key spent changed (away from its boot value) within the boot.
         let mut share: BTreeMap<String, f64> = BTreeMap::new();
+        let mut hit: BTreeMap<String, f64> = BTreeMap::new();
         let total = (end - start).max(1) as f64;
+        // The boot's events by the segment they fell in; `loose` = without a known time.
+        let mut at: Vec<f64> = b["segs"].as_array().into_iter().flatten().filter(|s| s["cfg"].is_object() && s["t"].is_u64()).map(|s| kernel_events(&s["events"])).collect();
+        if b["clean"] == false { if let Some(last) = at.last_mut() { *last += event_weight("unclean", ""); } }
+        let raw = kernel_events(&b["events"]) + if b["clean"] == false { event_weight("unclean", "") } else { 0.0 };
+        let loose = (raw - at.iter().sum::<f64>()).max(0.0);
         for (i, (t, cfg)) in segs.iter().enumerate() {
             let t0 = (*t).max(start).min(end);
             let t1 = segs.get(i + 1).map_or(end, |s| s.0.max(start).min(end));
             let dt = t1.saturating_sub(t0) as f64 / total;
+            let de = if raw > 0.0 { (at.get(i).copied().unwrap_or(0.0) + loose * dt) / raw } else { 0.0 };
             for (k, v) in cfg {
-                if k.starts_with('@') { *share.entry(k.clone()).or_default() += dt; continue; }
-                if boot_value(k).as_deref() == Some(v.as_str()) { continue; }
+                let reference = b["ref"][k.as_str()].as_str().map(str::to_owned).or_else(|| boot_value(k));
+                if !k.starts_with('@') && reference.as_deref() == Some(v.as_str()) { continue; }
                 *share.entry(k.clone()).or_default() += dt;
+                *hit.entry(k.clone()).or_default() += de;
             }
         }
         // A boot still running has no events recorded yet: it only adds exposure.
-        boots.push(B { h, e: if open { 0.0 } else { boot_events(b) }, share });
+        boots.push(B { h, e: if open { 0.0 } else { boot_events(b) }, share, hit });
     }
     let (eh, ee): (f64, f64) = boots.iter().fold((0.0, 0.0), |a, b| (a.0 + b.h, a.1 + b.e));
     let prior_rate = (ee + 0.5) / (eh + 1.0);
@@ -324,11 +375,14 @@ pub fn field_risk(exposure: &Value, now_s: u64, current_boot: &str, boot_value: 
         let (mut h_on, mut e_on, mut h_off, mut e_off) = (0.0, 0.0, 0.0, 0.0);
         for b in &boots {
             // Calibration time is neither side: what it changed is measured in its own record. Nor is Testing time.
-            let cal = ["@calibrate", "@testing"].iter().filter_map(|k| b.share.get(*k)).sum::<f64>().min(1.0);
-            let s = b.share.get(&k).copied().unwrap_or(0.0).min(1.0 - cal);
-            let off = (1.0 - cal - s).max(0.0);
-            h_on += b.h * s; e_on += b.e * s;
-            h_off += b.h * off; e_off += b.e * off;
+            let split = |part: &BTreeMap<String, f64>| {
+                let cal = ["@calibrate", "@testing"].iter().filter_map(|k| part.get(*k)).sum::<f64>().min(1.0);
+                let on = part.get(&k).copied().unwrap_or(0.0).min(1.0 - cal);
+                (on, (1.0 - cal - on).max(0.0))
+            };
+            let ((on, off), (hit_on, hit_off)) = (split(&b.share), split(&b.hit));
+            h_on += b.h * on; e_on += b.e * hit_on;
+            h_off += b.h * off; e_off += b.e * hit_off;
         }
         if h_on < MIN_HOURS || h_off < MIN_HOURS { continue; }
         let p = p_excess(e_on, h_on, e_off, h_off, prior_rate, 1.5);
@@ -380,6 +434,44 @@ mod tests {
         assert!(bad.note().contains("vm.bad"));
         // vm.ok was changed in every boot: no "off" exposure, never judged.
         assert!(r.iter().all(|x| x.key != "vm.ok"));
+    }
+
+    #[test]
+    fn past_boots_keep_the_boot_value_they_were_judged_against() {
+        let h = 3600u64;
+        let boots: Vec<Value> = (0..24u64).map(|i| {
+            let cfg: &[(&str, &str)] = if i % 2 == 0 { &[("vm.x", "9")] } else { &[("vm.x", "1")] };
+            boot(i * 10 * h, Some((i * 10 + 4) * h), Some(i % 4 != 0), &[(i * 10 * h, cfg)], json!({}))
+        }).collect();
+        let mut ex = json!({"boots": boots});
+        fill_refs(&mut ex, &|_| Some("1".into()));
+        let judge = |v: &str| field_risk(&ex, 300 * h, "now", &|_| Some(v.to_owned()));
+        let before = judge("1");
+        assert!(before[0].risk < 0.0, "{before:?}");
+        assert_eq!(judge("9"), before, "today's boot value has no say about them");
+        fill_refs(&mut ex, &|_| Some("9".into()));
+        assert_eq!(ex["boots"][0]["ref"]["vm.x"], "1", "a recorded value stays");
+    }
+
+    #[test]
+    fn an_event_counts_for_what_was_in_effect_when_it_happened() {
+        let h = 3600u64;
+        // Half of each boot with the knob changed; a lockup in the other half, a clean end.
+        let mk = |at: u64| {
+            let mut b = boot(0, Some(8 * h), Some(true), &[(0, &[("vm.x", "9")]), (4 * h, &[])], json!({"lockup:critical": 1}));
+            file_events(&mut b, &[(at, "lockup:critical".to_owned())]);
+            field_risk(&json!({"boots": [b]}), 9 * h, "now", &|_| Some("1".into())).remove(0)
+        };
+        let (off, on) = (mk(5 * h), mk(h));
+        assert_eq!((off.e_on, off.e_off, on.e_on, on.e_off), (0.0, 2.0, 2.0, 0.0));
+        // A crash belongs to the configuration it ended.
+        let b = boot(0, Some(8 * h), Some(false), &[(0, &[("vm.x", "9")]), (4 * h, &[])], json!({}));
+        let r = field_risk(&json!({"boots": [b]}), 9 * h, "now", &|_| Some("1".into())).remove(0);
+        assert_eq!((r.e_on, r.e_off, r.h_on, r.h_off), (0.0, 3.0, 4.0, 4.0));
+        // Events without a time (older records) are spread as before.
+        let b = boot(0, Some(8 * h), Some(true), &[(0, &[("vm.x", "9")]), (4 * h, &[])], json!({"lockup:critical": 1}));
+        let r = field_risk(&json!({"boots": [b]}), 9 * h, "now", &|_| Some("1".into())).remove(0);
+        assert_eq!((r.e_on, r.e_off), (1.0, 1.0));
     }
 
     #[test]

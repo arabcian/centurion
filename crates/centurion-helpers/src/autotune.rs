@@ -693,6 +693,14 @@ pub struct Profile {
     pub seen_prev: BTreeMap<String, bool>,
     /// Live values of the rows whose rule depends on the current state.
     pub current: BTreeMap<String, String>,
+    /// Knobs this machine or kernel does not have; true = worth a line in the report's "skipped"
+    /// list (false: another vendor's row). Known before the decision: such a knob is no part of the
+    /// search, the counts, the alternatives or the prediction.
+    pub unusable: BTreeMap<String, bool>,
+    /// (key, value) -> why the row refuses the value (None: accepted), filled as candidates come up.
+    pub refused: RefCell<BTreeMap<(String, String), Option<String>>>,
+    /// Gathered from the running machine: its rows can be asked whether they take a value.
+    pub host: bool,
 }
 
 fn rd(p: impl AsRef<Path>) -> Option<String> { crate::read_trimmed(p.as_ref()).ok() }
@@ -836,6 +844,12 @@ impl Profile {
             live_profile: None,
             mglru_ttl_step_ms,
             current,
+            unusable: tune::TUNABLES.iter().filter_map(|t| {
+                if !tune::vendor_ok(t) { return Some((t.key.to_owned(), false)); }
+                (!t.debugfs && tune::files(t).is_empty()).then(|| (t.key.to_owned(), true))
+            }).collect(),
+            refused: RefCell::default(),
+            host: true,
         }
     }
 
@@ -867,10 +881,22 @@ impl Profile {
         overlay(&mut c.fx, m);
         c.why.push_str(" (effects measured on this machine)");
     }
+    /// Whether this machine has the knob (see `unusable`).
+    fn usable(&self, key: &str) -> bool { !self.unusable.contains_key(key) }
+    /// Why the knob's row does not take `value` here (an option this kernel does not offer), if it does not.
+    fn refusal(&self, key: &str, value: &str) -> Option<String> {
+        let k = (key.to_owned(), value.to_owned());
+        if let Some(r) = self.refused.borrow().get(&k) { return r.clone(); }
+        if !self.host { return None; }
+        let r = tune::find(key).and_then(|t| tune::validate(t, &json_value(value)).err());
+        self.refused.borrow_mut().insert(k, r.clone());
+        r
+    }
     /// A candidate that caused an OOM kill during the calibration load phase.
     fn measured_unsafe(&self, key: &str, value: &str) -> bool {
         self.calibration.as_ref().is_some_and(|c| c.is_unsafe(key, value))
     }
+    fn audit_ctx(&self) -> AuditCtx { AuditCtx { ram_kb: self.ram_kb, cmdline: self.cmdline.clone(), numa_nodes: self.numa_nodes } }
     /// Boot-time value of a tunable, when a snapshot exists.
     pub fn boot_default(&self, k: &str) -> Option<&str> { self.defaults.as_ref()?.values.get(k).map(String::as_str) }
     /// Stability cost learned from guard rollbacks: None = key retired (>= 2 rollbacks).
@@ -912,7 +938,7 @@ impl Profile {
                          "psi_cpu_some": self.evidence.psi_cpu_some, "psi_io_some": self.evidence.psi_io_some,
                          "psi_io_full": self.evidence.psi_io_full},
             "storage_write": self.io.to_json(),
-            "boot_defaults": self.defaults.as_ref().map(|d| json!({"clean": d.clean, "kernel": d.kernel, "keys": d.values.len()})),
+            "boot_defaults": self.defaults.as_ref().map(|d| json!({"clean": d.clean, "unclean": d.unclean, "kernel": d.kernel, "keys": d.values.len()})),
         })
     }
 
@@ -932,7 +958,8 @@ impl Profile {
         p.push(self.io.summary());
         p.push(match &self.defaults {
             Some(d) if d.clean => "anchored at boot defaults".into(),
-            Some(_) => "anchored at boot defaults (captured after TLP/Centurion)".into(),
+            Some(d) => format!("anchored at early boot values (not a clean record: {} had already run)",
+                               if d.unclean.is_empty() { "TLP or Centurion".to_owned() } else { d.unclean.iter().map(|u| if u == "tlp" { "TLP" } else { "Centurion" }).collect::<Vec<_>>().join(" and ") }),
             None => "no boot-default snapshot (enable centurion-boot-guard)".into(),
         });
         let mut g = Vec::new();
@@ -995,15 +1022,17 @@ struct Rules<'a> {
     jkeys: BTreeSet<String>,
     /// key -> (verdict, whether it was retained by hysteresis).
     seen: RefCell<BTreeMap<String, (Option<bool>, bool)>>,
-    /// Keys no rule knows, decided from the measurements alone (signature pass).
-    measured_only: BTreeSet<&'static str>,
+    /// Key -> the value picked for it from the measurements alone, whether the signature pass or a
+    /// rule's place in the order asked for it. The value has that standing, not the knob.
+    measured_only: BTreeMap<&'static str, String>,
     /// Stability cost a rule gave a candidate, (key, value) -> risk (<= 0), relative to the
     /// key's reference and without the learned rollback risk. The joint pass charges it too:
     /// a benchmark measures what a value gains, never what it risks.
     risk: BTreeMap<(String, String), f64>,
-    /// The dirty window `dirty_rules` chose, in the calibration's labels ("0.25", "0.5", "1", "2"):
-    /// fixed context of the joint pass, where it interacts with the elevator, queue depth and throttling.
-    dirty_window: Option<String>,
+    /// Decided keys this machine cannot take, with the reason (the report's "skipped" list).
+    left_out: BTreeMap<&'static str, String>,
+    /// The joint search's trace for the report (see `joint_pass`).
+    search: Value,
     /// Source stamped on the next `set` (see [`Decision`]).
     src: &'static str,
     /// Joint-pass gains per key: (alone, in context), each [mean, sd].
@@ -1011,12 +1040,50 @@ struct Rules<'a> {
 }
 
 fn vstr(v: &Value) -> String { match v { Value::String(s) => s.clone(), x => x.to_string() } }
+/// The inverse of [`vstr`]: whole numbers as JSON integers.
+fn json_value(v: &str) -> Value { v.parse::<i64>().map(Value::from).unwrap_or_else(|_| json!(v)) }
+
+const DIRTY_WINDOWS: [f64; 4] = [1.0, 0.25, 0.5, 2.0];
+
+/// Value of a model knob in the calibration's terms, from the settings a plan holds (`eff`). Two model
+/// knobs are no rows of their own: "thp" (mode + mTHP) and "vm.dirty" (the window, in seconds of
+/// writeback, whose limits the two byte rows hold; None for limits no window gives). The one place
+/// that knows it: the joint pass's context, and the plan and the boot state of the prediction.
+fn model_value(key: &str, eff: &dyn Fn(&str) -> Option<String>, rate_bps: u64, ram_bytes: u64) -> Option<String> {
+    match key {
+        "vm.dirty" => {
+            let n = |k: &str| eff(k).and_then(|v| v.parse::<u64>().ok());
+            let pair = (n("vm.dirty_background_bytes")?, n("vm.dirty_bytes")?);
+            DIRTY_WINDOWS.iter().find(|t| dirty_pair(rate_bps.max(1), ram_bytes, **t) == pair).map(|t| t.to_string())
+        }
+        "thp" => {
+            let m = eff("thp.enabled")?;
+            if m != "always" && m != "madvise" { return None; }
+            let mthp = ["thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k"].iter().any(|k| eff(k).is_some_and(|v| v != "never"));
+            Some(if mthp { format!("{m}+mthp") } else { m })
+        }
+        _ => tune::find(key).and_then(|t| eff(t.key)),
+    }
+}
+
+/// The rows a grouped model knob stands for.
+fn group_rows(key: &str) -> &'static [&'static str] {
+    match key {
+        "vm.dirty" => &["vm.dirty_background_bytes", "vm.dirty_bytes"],
+        "thp" => &["thp.enabled", "thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k"],
+        _ => &[],
+    }
+}
 
 impl<'a> Rules<'a> {
     fn set(&mut self, key: &'static str, value: impl Into<Value>, why: impl Into<String>) {
         self.out.retain(|d| d.key != key);
+        let value = value.into();
+        if !self.available(key) { return; }
+        if let Some(e) = self.p.refusal(key, &vstr(&value)) { self.left_out.insert(key, e); return; }
+        self.left_out.remove(key);
         let seen = self.seen_verdict(key);
-        self.out.push(Decision { seen, ..Decision::new(key, value.into(), why.into(), self.src) });
+        self.out.push(Decision { seen, ..Decision::new(key, value, why.into(), self.src) });
     }
     /// Like `set`, but skipped when the live value already matches. Only for a preset meant for the
     /// live context: one for another scene's profile must carry the value, since the live value is
@@ -1025,6 +1092,11 @@ impl<'a> Rules<'a> {
         let value = value.into();
         if self.p.target_profile.is_none() && self.p.cur(key) == Some(vstr(&value).as_str()) { self.out.retain(|d| d.key != key); return; }
         self.set(key, value, why);
+    }
+    /// Whether the machine has the knob; one it lacks goes to the skipped list once a rule asks for it.
+    fn available(&mut self, key: &'static str) -> bool {
+        if self.p.unusable.get(key) == Some(&true) { self.left_out.insert(key, "not available on this machine/kernel".into()); }
+        self.p.usable(key)
     }
     fn is(&self, g: Goal) -> bool { self.g == g }
     /// Whether the benchmarks can see `key` on this machine at all (see SEEN_ALPHA, SEEN_HYST). Keys
@@ -1042,6 +1114,8 @@ impl<'a> Rules<'a> {
     }
     /// How this goal combines the calibration phases (load share, storage weight).
     fn blend(&self) -> calib::Blend { calib::Blend { load: self.w.load, io: self.w.storage } }
+    /// Evidence behind a measurement for this goal: its weakest weighted objective's.
+    fn evidence(&self, m: &calib::Measured) -> f64 { m.evidence([self.w.latency, self.w.throughput, self.w.power, self.w.footprint]) }
     fn u(&self, c: &Cand) -> f64 { c.fx.u(&self.w) - MODESTY * c.dev }
     /// Index of the winning alternative, None = the reference stays.
     fn pick(&mut self, key: &str, reference: &Cand, alts: &[Cand]) -> Option<usize> {
@@ -1065,12 +1139,13 @@ impl<'a> Rules<'a> {
     ///   move at most 2x from it (x 2^(2*evidence) for evidence-driven knobs);
     /// * guard rollbacks add stability cost; two rollbacks retire the key's alternatives.
     fn choose(&mut self, key: &'static str, reference: Cand, alts: Vec<Cand>) -> Option<String> {
+        if !self.available(key) { return None; }
         let (reference, mut alts) = self.anchor(key, reference, alts);
         // Reference for the measurements: anchor, else live value, else what was live while calibrating.
         let ref_str = if !reference.value.is_null() { Some(vstr(&reference.value)) } else {
             self.p.cur(key).map(str::to_owned).or_else(|| self.p.calibration.as_ref().and_then(|c| c.values(key, "")).map(|(r, _)| r))
         };
-        alts.retain(|c| !self.p.measured_unsafe(key, &vstr(&c.value)));
+        alts.retain(|c| !self.p.measured_unsafe(key, &vstr(&c.value)) && self.p.refusal(key, &vstr(&c.value)).is_none());
         // The POLL-only C-state cap is never a candidate (not benchmarked, not tuned).
         if key == "cpu.cstate_max" { let names = self.poll_names(); alts.retain(|c| !tune::poll_only_cstate(&names, &vstr(&c.value))); }
         // Costs no calibration run can see (sustained idle power and heat of capped C-states): every
@@ -1096,7 +1171,7 @@ impl<'a> Rules<'a> {
         match learned { Some(l) => for c in alts.iter_mut() { c.fx.risk += l; }, None => alts.clear() }
         let cal = self.p.calibration.as_ref();
         let share = self.blend();
-        let seen = |v: &str| cal.and_then(|c| c.get(key, &d0, v, share)).map_or(0.0, |m| m.n);
+        let seen = |v: &str| cal.and_then(|c| c.get(key, &d0, v, share)).map_or(0.0, |m| self.evidence(&m));
         alts.retain_mut(|c| match anchor_dist(&vstr(&c.value), &d0) {
             // Measured twice or more: one more doubling is allowed.
             Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen(&vstr(&c.value)) >= 2.0) => false,
@@ -1104,7 +1179,7 @@ impl<'a> Rules<'a> {
             None => { c.dev += 0.1; c.fx = sub(c.fx, fx0); true }
         });
         let v = d0.parse::<i64>().map(Value::from).unwrap_or_else(|_| json!(d0));
-        reference = Cand { value: v, fx: Fx::default(), dev: 0.0, why: "Boot default (kernel + distro + your sysctl, before TLP/Centurion).".into() };
+        reference = Cand { value: v, fx: Fx::default(), dev: 0.0, why: self.p.defaults.as_ref().map_or("", |d| d.describe(key)).into() };
         (reference, alts)
     }
 
@@ -1153,10 +1228,10 @@ impl<'a> Rules<'a> {
         if let Ok(r) = reference.parse::<i64>() {
             let mut pts: Vec<(i64, calib::Measured)> = vals.iter().filter_map(|v| {
                 let n = v.parse::<i64>().ok()?;
-                Some((n, if n == r { calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.0), mem: Some(0.0), n: 99.0 } }
+                Some((n, if n == r { calib::Measured::zero() }
                          else { cal.get(key, &reference, v, share)? }))
             }).collect();
-            if !pts.iter().any(|(n, _)| *n == r) { pts.push((r, calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.0), mem: Some(0.0), n: 99.0 })); }
+            if !pts.iter().any(|(n, _)| *n == r) { pts.push((r, calib::Measured::zero())); }
             if pts.len() >= 3 && !cal.in_unsafe_set(key) {
                 for (v, m) in calib::curve(&pts) {
                     if vals.iter().any(|x| x.parse::<i64>().ok() == Some(v)) { continue; }
@@ -1167,6 +1242,7 @@ impl<'a> Rules<'a> {
             }
         }
         self.choose(key, leave(), alts);
+        if let Some(v) = self.out.iter().find(|d| d.key == key).map(|d| vstr(&d.value)) { self.measured_only.insert(key, v); }
         true
     }
     /// `calibrated_choice` for a knob a rule knows (swappiness, page_cluster, elevator,
@@ -1290,15 +1366,18 @@ fn anchor_dist(a: &str, b: &str) -> Option<f64> {
 
 /// Measured effects replace the estimates in proportion to the evidence:
 /// (n·measured + K·estimate) / (n + K), K = 1 run. One run halves the
-/// estimate's say, five runs leave it a sixth.
+/// estimate's say, five runs leave it a sixth. Every objective by its own
+/// evidence: a noisy memory reading says nothing about the throughput one.
 fn overlay(f: &mut Fx, m: calib::Measured) {
-    const K: f64 = 1.0;
-    let n = m.n.max(0.0);
-    let mix = |est: f64, meas: f64| (n * meas + K * est) / (n + K);
-    if let Some(v) = m.lat { f.lat = mix(f.lat, v); }
-    if let Some(v) = m.thr { f.thr = mix(f.thr, v); }
-    if let Some(v) = m.pwr { f.pwr = mix(f.pwr, v); }
-    if let Some(v) = m.mem { f.mem = mix(f.mem, v); }
+    const K: f64 = calib::ESTIMATE_RUNS;
+    let mix = |est: &mut f64, i: usize, meas: Option<f64>| {
+        let n = m.ns[i].max(0.0);
+        if let Some(v) = meas { *est = (n * v + K * *est) / (n + K); }
+    };
+    mix(&mut f.lat, 0, m.lat);
+    mix(&mut f.thr, 1, m.thr);
+    mix(&mut f.pwr, 2, m.pwr);
+    mix(&mut f.mem, 3, m.mem);
 }
 
 fn sub(a: Fx, b: Fx) -> Fx { fx(a.lat - b.lat, a.thr - b.thr, a.pwr - b.pwr, a.mem - b.mem, a.risk - b.risk) }
@@ -1318,10 +1397,10 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     let mut pre = Vec::new();
     let w = measurement_frame(goal, p, w, &mut pre);
     let mut r = Rules { p, g: goal, w, out: Vec::new(), scores: Map::new(), notes: pre, joint: None, jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()),
-                          measured_only: BTreeSet::new(), risk: BTreeMap::new(), dirty_window: None, src: "structural", jstat: BTreeMap::new() };
+                          measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
     r.joint = p.calibration.as_ref().and_then(|c| c.joint([w.latency, w.throughput, w.power, w.footprint], r.blend()));
     for k in p.field_risk.values().filter(|k| k.risk < 0.0) { r.notes.push(k.note()); }
-    r.jkeys = r.joint.as_ref().map(|j| j.keys().into_iter().collect()).unwrap_or_default();
+    r.jkeys = r.joint.as_ref().map(|j| j.keys().into_iter().filter(|k| p.usable(k)).collect()).unwrap_or_default();
     cpu_rules(&mut r);
     memory_rules(&mut r);
     sched_rules(&mut r);
@@ -1353,16 +1432,47 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
                            if held > 0 { format!(" ({held} kept from the last matching run)") } else { String::new() }));
     }
     let constraints = enforce(&mut r.out, p);
+    let skipped = finalize(&mut r.out, p, std::mem::take(&mut r.left_out));
     let share = r.blend();
     for d in r.out.iter_mut() {
         let v = vstr(&d.value);
         d.risk = r.risk.get(&(d.key.to_owned(), v.clone())).copied().unwrap_or(0.0);
         if let Some((a, c)) = r.jstat.get(d.key) { (d.alone, d.in_context) = (Some(*a), Some(*c)); }
         if let (Some(cal), Some(rf)) = (p.calibration.as_ref(), p.boot_default(d.key).or_else(|| p.cur(d.key))) {
-            if rf != v { d.n = cal.get(d.key, rf, &v, share).map(|m| m.n); }
+            if rf != v { d.n = cal.get(d.key, rf, &v, share).map(|m| m.evidence([r.w.latency, r.w.throughput, r.w.power, r.w.footprint])); }
         }
     }
-    Decided { decisions: r.out, scores: r.scores, notes, constraints, seen }
+    Decided { decisions: r.out, scores: r.scores, notes, constraints, seen, skipped, used: r.w, search: r.search }
+}
+
+/// The last word on a decision set, before anything is predicted, compared or reported from it: values
+/// as their rows store them, and nothing the machine cannot take or autotune's own audit rejects.
+/// Returns the report's "skipped" list.
+fn finalize(out: &mut Vec<Decision>, p: &Profile, left_out: BTreeMap<&'static str, String>) -> Vec<Value> {
+    let mut skipped: Vec<Value> = left_out.into_iter().filter(|(k, _)| !out.iter().any(|d| d.key == *k)).map(|(k, e)| json!({"key": k, "why": e})).collect();
+    let mut drop = |k: &str, why: String| skipped.push(json!({"key": k, "why": why}));
+    out.retain_mut(|d| {
+        // The launch block's slice is no row (see `assemble`).
+        let Some(t) = tune::find(d.key) else { return d.key == SLICE_KEY };
+        if !p.usable(d.key) {
+            if p.unusable.get(d.key) == Some(&true) { drop(d.key, "not available on this machine/kernel".into()); }
+            return false;
+        }
+        match validate_static(t, &d.value) {
+            Ok(v) => {
+                d.value = match t.kind { tune::Kind::Int { .. } => json_value(&v), _ => Value::String(v) };
+                true
+            }
+            Err(e) => { drop(d.key, e); false }
+        }
+    });
+    // Invariant: nothing autotune emits may fail its own audit.
+    let values: Map<String, Value> = out.iter().filter(|d| d.key != SLICE_KEY).map(|d| (d.key.to_owned(), d.value.clone())).collect();
+    for is in audit(&values, &p.audit_ctx()).into_iter().filter(|i| i.reject) {
+        out.retain(|d| d.key != is.key);
+        drop(&is.key, format!("safety audit: {}", is.msg));
+    }
+    skipped
 }
 
 /// The power context the preset will run in: a power profile (the scene's, else the live one) on AC,
@@ -1443,7 +1553,8 @@ fn measurement_frame(goal: Goal, p: &Profile, mut w: Weights, notes: &mut Vec<St
                     None => ((ppab / (0.3 * cw)).min(1.0), 0.35, "from the firmware's Dynamic Boost ceiling and an assumed GPU clock elasticity of 0.35 - run centurion-calibrate --gpu-coupling for the real figure"),
                 };
                 let k = (c * eps * cw / gw).clamp(0.0, 0.5);
-                let add = w.budget * w.throughput * k;
+                // A weight never exceeds 3 (`with_overrides`): a verification could not repeat it.
+                let add = (w.budget * w.throughput * k).min(3.0 - w.power);
                 if add >= 0.005 {
                     notes.push(format!("CPU-GPU budget: the GPU gets {:.0} % of a watt the CPU saves, a GPU watt buys {eps:.2} of its share in clock (CPU {cw:.0} W, GPU {gw:.0} W; {how}): power weight {:.2} -> {:.2}.",
                                        c * 100.0, w.power, w.power + add));
@@ -1471,12 +1582,12 @@ impl<'a> Rules<'a> {
         let strength = if key == "vm.watermark_scale_factor" { self.p.evidence.reclaim_strength() } else { 0.0 };
         let max_dist = 1.0 + 2.0 * strength;
         for v in values {
-            if v == reference || self.p.measured_unsafe(key, v) { continue; }
+            if v == reference || self.p.measured_unsafe(key, v) || self.p.refusal(key, v).is_some() { continue; }
             if key == tune::MGLRU_MIN_TTL && !tune::mglru_ttl_supported(v, self.p.mglru_ttl_step_ms) { continue; }
             if key == "cpu.cstate_max" && tune::poll_only_cstate(&self.poll_names(), v) { continue; }
             let mut dev = 0.2;
             if let Some(d0) = &d0 {
-                let seen = cal.and_then(|c| c.get(key, d0, v, share)).map_or(0.0, |m| m.n);
+                let seen = cal.and_then(|c| c.get(key, d0, v, share)).map_or(0.0, |m| self.evidence(&m));
                 match anchor_dist(v, d0) {
                     Some(d) if d > max_dist && !(d <= max_dist + 1.0 && seen >= 2.0) => continue,
                     Some(d) => dev += 0.1 * d,
@@ -1494,16 +1605,7 @@ impl<'a> Rules<'a> {
     }
     /// Value in effect for a model knob that the rules already decided (context for the joint search).
     fn context_value(&self, key: &str) -> Option<String> {
-        // Not a tunable row (it writes two of them): without this the joint pass read the I/O knobs at
-        // window "1" whatever dirty_rules chose, and the elevator x dirty-window terms never counted.
-        if key == "vm.dirty" { return self.dirty_window.clone(); }
-        if key == "thp" {
-            let m = self.eff("thp.enabled")?;
-            if m != "always" && m != "madvise" { return None; }
-            let mthp = ["thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k"].iter().any(|k| self.eff(k).is_some_and(|v| v != "never"));
-            return Some(if mthp { format!("{m}+mthp") } else { m });
-        }
-        tune::find(key).and_then(|t| self.eff(t.key))
+        model_value(key, &|k| self.eff(k), self.p.io.bps, self.p.ram_kb * 1024)
     }
 }
 
@@ -1539,6 +1641,8 @@ fn joint_pass(r: &mut Rules) {
     let mut anchored: Vec<bool> = Vec::new();
     let mut unmeasured_boot: Vec<String> = Vec::new();
     for key in joint.keys() {
+        // A knob this machine lacks holds no value: neither searched nor context.
+        if !r.p.usable(&key) { continue; }
         // The target context's reference (references are kept per measurement context).
         let Some(reference) = cal.model_ref(&key) else { continue };
         if tune::find(&key).is_none() || calib::excluded(&key) || covered(&r.out, &key) {
@@ -1587,7 +1691,7 @@ fn joint_pass(r: &mut Rules) {
     // confidence (KEEP_Z) - not when the benchmarks merely fail to see what it does. Learned
     // rollback risk still counts in full. A value picked from the measurements alone (no rule
     // behind it) has no such standing: it must pay in context like any other change.
-    let ruled: Vec<bool> = keys.iter().zip(&start).map(|(k, s)| *s > 0 && !r.measured_only.contains(k.as_str())).collect();
+    let ruled: Vec<bool> = keys.iter().zip(&cands).zip(&start).map(|((k, c), s)| *s > 0 && r.measured_only.get(k.as_str()) != Some(&c[*s].0)).collect();
     for (i, c) in cands.iter_mut().enumerate() {
         if !ruled[i] { continue; }
         // (The stability cost the rule itself gave its value is not charged again here: the rule chose
@@ -1615,7 +1719,9 @@ fn joint_pass(r: &mut Rules) {
     let mut rng = model::Rng::new(0x5EED);
     let mut sel = prob.optimize(&start, &mut rng, 8);
     if prob.score(&sel, 0.0) < prob.score(&start, 0.0) - 1e-9 { sel = start.clone(); }
+    let found = sel.clone();
     let mut dropped = prob.prune(&mut sel, model::RISK_Z, JOINT_MARGIN);
+    let pruned = sel.clone();
     let reverted = revert_unsafe(&prob, &mut sel, &start);
     // Historical checks use phase utilities, not the joint preset's marginal
     // gains. Treat sustained optimism as bounded *extra risk*, not a literal
@@ -1626,6 +1732,15 @@ fn joint_pass(r: &mut Rules) {
     let extra: Vec<f64> = keys.iter().map(|k| penalties.iter().enumerate().filter_map(|(i, p)| {
         joint.model(i).filter(|m| m.space.has(k)).and_then(|_| p.map(|(z, _)| z))
     }).fold(0.0f64, f64::max)).collect();
+    // The search's trace for the report: the start, what the search found and every elimination in order,
+    // each with the margin it had to clear.
+    let round3 = |x: f64| (x * 1000.0).round() / 1000.0;
+    let picks = |s: &[usize]| -> Map<String, Value> { (0..keys.len()).filter(|&i| s[i] > 0).map(|i| (keys[i].clone(), json!(cands[i][s[i]].0))).collect() };
+    let step = |stage: &str, from: &[usize], (i, m, sd): &(usize, f64, f64), z: f64| json!({"stage": stage, "key": keys[*i], "value": cands[*i][from[*i]].0,
+        "gain": round3(*m), "sd": round3(*sd), "z": round3(z), "lower": round3(m - z * sd), "margin": JOINT_MARGIN, "rule": ruled[*i]});
+    let mut steps: Vec<Value> = dropped.iter().map(|d| step("margin", &found, d, model::RISK_Z)).collect();
+    steps.extend((0..keys.len()).filter(|&i| sel[i] != pruned[i]).map(|i| json!({"stage": "unsafe", "key": keys[i], "value": cands[i][pruned[i]].0, "back_to": cands[i][sel[i]].0})));
+    let before_guard = sel.clone();
     let mut optimism_dropped = BTreeSet::new();
     if extra.iter().any(|&z| z > 0.0) {
         let corrected = prob.prune_optimism(&mut sel, JOINT_MARGIN, |i, _| {
@@ -1634,12 +1749,15 @@ fn joint_pass(r: &mut Rules) {
             if ruled[i] { 0.0 } else { extra[i] }
         });
         optimism_dropped.extend(corrected.iter().map(|d| d.0));
+        steps.extend(corrected.iter().map(|d| step("optimism", &before_guard, d, model::RISK_Z + extra[d.0])));
         let evidence = calib::Phase::ALL.into_iter().zip(penalties).filter_map(|(phase, p)|
             p.map(|(z, n)| format!("{} +{z:.2} sd ({n} sessions)", phase.name()))).collect::<Vec<_>>().join(", ");
         r.notes.push(format!("Historical optimism guard: {evidence}; {} measurement-selected change(s) dropped by the extra confidence margin. Raw predictions are unchanged.", corrected.len()));
         dropped.extend(corrected);
     }
     if reverted > 0 { r.notes.push(format!("Joint model: {reverted} change(s) went back to the per-knob choice: with the settings held fixed they formed a combination found unsafe.")); }
+    r.search = json!({"searched": keys.len(), "margin": JOINT_MARGIN, "risk_z": model::RISK_Z, "modesty": JOINT_MODESTY, "incumbent": INCUMBENT,
+                      "start": picks(&start), "found": picks(&found), "eliminated": steps, "final": picks(&sel)});
     let cfg0 = prob.cfg(&start);
     let marg = prob.marginals(&sel);
     let mut kept = 0usize;
@@ -1650,8 +1768,13 @@ fn joint_pass(r: &mut Rules) {
         let mut stat = None;
         let why = if sel[i] == 0 && ruled[i] {
             let (m, v) = joint.eval_diff(&[(key.clone(), cands[i][start[i]].0.clone())], &zero);
-            format!("Joint model: {} = {} measured {:+.3} (±{:.3}) against the reference on this machine - worse with confidence, so the rule's choice goes back to the reference.",
-                    key, cands[i][start[i]].0, m, v.max(0.0).sqrt())
+            let sd = v.max(0.0).sqrt();
+            // The benchmarks' verdict and the stability record's price are two things: say which one it was.
+            let price = r.w.stability * r.p.learned_risk(key).unwrap_or(0.0);
+            let reason = if price < 0.0 && m + KEEP_Z * sd >= 0.0 { format!("the benchmarks do not find it worse; its stability record (guard rollbacks, events in use) costs {price:+.3}, and that decides: the rule's choice goes back to the reference.") }
+                else if price < 0.0 { format!("worse with confidence (its stability record costs another {price:+.3}), so the rule's choice goes back to the reference.") }
+                else { "worse with confidence, so the rule's choice goes back to the reference.".to_owned() };
+            format!("Joint model: {} = {} measured {:+.3} (±{:.3}) against the reference on this machine - {reason}", key, cands[i][start[i]].0, m, sd)
         } else if sel[i] == 0 && optimism_dropped.contains(&i) {
             let d = dropped.iter().find(|d| d.0 == i);
             format!("Historical optimism guard: a candidate for {} adds {:+.3} (±{:.3}) in context, but does not clear the extra +{:.2} sd confidence margin; back to the reference.",
@@ -1714,22 +1837,23 @@ fn thp_fx(always: bool, mthp: bool, ptes: u32, pace: Pace) -> (Fx, f64) {
 
 type Combo = (bool, bool, u32, Pace);
 
-/// Swaps the fault-time part of a THP combination (mode + mTHP) for the
-/// calibrated one; khugepaged's slow effects (max_ptes_none, pace) stay modelled.
+/// Blends the measurements into the fault-time part of a THP combination (mode + mTHP), by their
+/// evidence against the estimate of that part ([`overlay`]); khugepaged's slow effects
+/// (max_ptes_none, pace) stay modelled. The estimate used to be removed first and the measurement
+/// shrunk towards zero instead: with weak evidence the combination then had no effect at all.
 fn thp_measured(p: &Profile, b: calib::Blend, c: Combo, f: &mut Fx) {
     let Some(cal) = p.calibration.as_ref() else { return };
     let label = format!("{}{}", if c.0 { "always" } else { "madvise" }, if c.1 { "+mthp" } else { "" });
-    let m = if label == "madvise" { calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.0), mem: Some(0.0), n: 99.0 } }
-            else { match cal.get("thp", "madvise", &label, b) { Some(m) => m, None => return } };
-    let (em, _) = thp_fx(c.0, c.1, 511, Pace::Default);
-    let mut model = *f;
-    model.lat -= em.lat; model.thr -= em.thr; model.pwr -= em.pwr; model.mem -= em.mem;
-    let mut meas = Fx::default();
-    overlay(&mut meas, m);
-    f.lat = model.lat + if m.lat.is_some() { meas.lat } else { em.lat };
-    f.thr = model.thr + if m.thr.is_some() { meas.thr } else { em.thr };
-    f.pwr = model.pwr + if m.pwr.is_some() { meas.pwr } else { em.pwr };
-    f.mem = model.mem + if m.mem.is_some() { meas.mem } else { em.mem };
+    // Every effect is relative to plain madvise, whose own estimate is zero.
+    if label == "madvise" { return; }
+    let Some(m) = cal.get("thp", "madvise", &label, b) else { return };
+    let (est, _) = thp_fx(c.0, c.1, 511, Pace::Default);
+    let mut part = est;
+    overlay(&mut part, m);
+    f.lat += part.lat - est.lat;
+    f.thr += part.thr - est.thr;
+    f.pwr += part.pwr - est.pwr;
+    f.mem += part.mem - est.mem;
 }
 
 fn combo_dist(a: Combo, b: Combo) -> f64 {
@@ -1754,9 +1878,10 @@ fn thp_anchor(p: &Profile, mthp_ok: bool) -> Option<Combo> {
 
 fn thp_rules(r: &mut Rules) {
     let p = r.p;
+    if !r.available("thp.enabled") { return; }
     // A transparent_hugepage= boot parameter is the user's own decision.
     let boot = p.boot_param("transparent_hugepage").map(str::to_owned);
-    let mthp_ok = p.kernel_at_least(6, 8);
+    let mthp_ok = p.kernel_at_least(6, 8) && MTHP.iter().any(|(k, kb)| *kb <= 64 && p.usable(k));
     // Reference: the boot-time THP configuration when it is valid, else the kernel default.
     let anchor = thp_anchor(p, mthp_ok).filter(|a| boot.as_deref().map_or(true, |b| (b == "always") == a.0));
     let refc: Combo = anchor.unwrap_or((boot.as_deref() == Some("always"), false, 511, Pace::Default));
@@ -1793,8 +1918,9 @@ fn thp_rules(r: &mut Rules) {
     }
     let win = r.pick("thp", &reference, &alts);
     let (always, mthp, ptes, pace) = win.map(|i| combos[i]).unwrap_or(refc);
-    let (f, d) = thp_fx(always, mthp, ptes, pace);
-    let score = f.explain(&r.w, d);
+    // The chosen candidate's own score, measurements included.
+    let chosen = win.map_or(&reference, |i| &alts[i]);
+    let score = chosen.fx.explain(&r.w, chosen.dev);
     if boot.is_none() {
         r.set_live("thp.enabled", if always { "always" } else { "madvise" }, if always {
             format!("THP everywhere: fewer TLB misses for large heaps; costs RSS bloat (a touched 2 MB range takes a whole huge page, returned only under pressure). {score}")
@@ -1848,6 +1974,7 @@ pub fn dirty_pair(rate_bps: u64, ram_bytes: u64, window_s: f64) -> (u64, u64) {
 
 fn dirty_rules(r: &mut Rules) {
     let p = r.p;
+    if !["vm.dirty_background_bytes", "vm.dirty_bytes"].into_iter().fold(true, |ok, k| r.available(k) && ok) { return; }
     let ram = p.ram_kb * 1024;
     let rate = p.io.bps.max(1);
     let frac = |t: f64| dirty_pair(rate, ram, t).1 as f64 / ram as f64;
@@ -1871,7 +1998,6 @@ fn dirty_rules(r: &mut Rules) {
     }
     let win = r.pick("vm.dirty_bytes", &reference, &alts);
     let (t, c) = match win { Some(i) => (alts[i].value.as_f64().unwrap_or(1.0), &alts[i]), None => (1.0, &reference) };
-    r.dirty_window = Some(format!("{t}"));
     let (bg, d) = dirty_pair(rate, ram, t);
     let score = format!("{}{}", c.fx.explain(&r.w, c.dev), c.why);
     let src = p.io.summary();
@@ -2116,7 +2242,7 @@ fn covered(out: &[Decision], key: &str) -> bool {
 /// variant of it (cpu.epp vs cpu.epp_ccd0: CCD roles stay structural).
 fn signature_pass(r: &mut Rules) {
     let Some(cal) = r.p.calibration.as_ref() else { return };
-    let keys: Vec<&'static str> = cal.key_names().iter().filter_map(|k| tune::find(k).map(|t| t.key)).collect();
+    let keys: Vec<&'static str> = cal.key_names().iter().filter_map(|k| tune::find(k).map(|t| t.key)).filter(|k| r.p.usable(k)).collect();
     for key in keys {
         if r.scores.contains_key(key) { continue; }
         // Measured by an older version and no longer part of the plan (frequency caps, dynamic EPP):
@@ -2126,7 +2252,7 @@ fn signature_pass(r: &mut Rules) {
         let before: Vec<Decision> = r.out.iter().filter(|d| d.key == key).cloned().collect();
         if !before.is_empty() && r.jkeys.contains(key) { continue; }
         r.out.retain(|d| d.key != key);
-        if r.calibrated_choice(key) { r.measured_only.insert(key); } else { r.out.extend(before); }
+        if !r.calibrated_choice(key) { r.out.extend(before); }
     }
 }
 
@@ -2135,7 +2261,7 @@ fn repair_live(r: &mut Rules) {
     let live: Map<String, Value> = r.p.current.iter().map(|(k, v)| {
         (k.clone(), v.parse::<i64>().map(Value::from).unwrap_or_else(|_| Value::String(v.clone())))
     }).collect();
-    let ctx = AuditCtx { ram_kb: r.p.ram_kb, cmdline: r.p.cmdline.clone(), numa_nodes: r.p.numa_nodes };
+    let ctx = r.p.audit_ctx();
     for is in audit(&live, &ctx) {
         let (Some(fix), Some(t)) = (is.fix, tune::find(&is.key)) else { continue };
         if r.out.iter().any(|d| d.key == t.key) { continue; }
@@ -2720,11 +2846,10 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     p.target_profile = opts["profile"].as_str().filter(|s| !s.is_empty() && s.len() <= 32).map(str::to_owned);
     p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
     let seen_path = crate::overview::state_dir().join("autotune-seen.json");
-    let mut seen_all: Value = std::fs::read_to_string(&seen_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
     let (w, notes) = effective_weights(goal, &p.evidence);
     let w = w.with_overrides(weights);
     if p.target_profile.is_none() {
-        p.seen_prev = seen_history(&seen_all[goal.key()], &target_context(goal, &p), &w.to_json());
+        p.seen_prev = seen_history(&read_seen(&seen_path)[goal.key()], &target_context(goal, &p), &w.to_json());
     }
     let inputs_ms = total_started.elapsed().as_millis();
     let want_explore = mode != "fast" && opts["explore"] != false && p.calibration.as_ref().is_some_and(|c| !c.rows.is_empty());
@@ -2753,15 +2878,14 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
         else { eprintln!("CENTURION_STAGE validation"); }
     }
     let mut out = assemble(goal, &p, w, main);
-    // A setting that is live already is not a change (for another scene's preset every value is one:
-    // the live values belong to the current scene).
-    let live_target = p.target_profile.is_none();
-    let is_change = |k: &str, v: &Value| {
-        if !live_target { return true; }
-        let live = p.cur(k).map(str::to_owned).or_else(|| tune::find(k).and_then(tune::current));
-        live.map_or(true, |l| l != vstr(v))
-    };
-    let advice = application_advice(out["decisions"].as_array().map_or(&[][..], Vec::as_slice), &is_change);
+    // What the caller set, before the machine's history and the budget credit.
+    let requested = if weights.is_object() { weights.clone() } else { json!({}) };
+    out["weights_requested"] = requested.clone();
+    out["preset"]["autotune"]["weights_requested"] = requested;
+    // A setting that is live already is not a change. For another scene's preset the live values belong
+    // to the current scene: that scene starts from the boot state.
+    let against = if p.target_profile.is_none() { "differs_from_live" } else { "differs_from_boot" };
+    let advice = application_advice(out["decisions"].as_array().map_or(&[][..], Vec::as_slice), against);
     out["application_advice"] = advice;
     // Record the context actually passed to prefit, not a later live-profile query.
     // Later decisions may observe changed conditions; this is not proof of a controlled run.
@@ -2808,7 +2932,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
         let path = crate::overview::state_dir().join("autotune-history.jsonl");
         if let Some(prev) = history_last(&path, goal) { out["diff_vs_last"] = Value::Array(diff_vs_last(&prev, &entry)); }
         if opts["record"] != false {
-            persist_run(&path, &seen_path, goal, entry, &out["seen"], &mut seen_all, drift.is_none());
+            persist_run(&path, &seen_path, goal, entry, &out["seen"], drift.is_none());
         }
     }
     if let Some((decided, live)) = drift {
@@ -2851,36 +2975,43 @@ fn write_replace(path: &std::path::Path, data: &[u8]) {
 /// calibration evidence cannot be presented as a verified gain, and an uncertain predicted effect
 /// is not an instruction to apply privileged settings.
 ///
-/// Judged on the settings that would change something (`is_change`: key, value -> differs from
-/// what is live). It used to count every decided setting: the structural rules alone decide
-/// dozens, nearly all of them live already on a tuned machine and none of them "seen" by a
-/// benchmark, so every report said "high-impact" (12 settings or more) and the two milder
-/// verdicts could not be reached - while the GUI's own gate before an apply counts changed rows.
-/// The counts reported next to the verdict stay those of the whole set (`settings`, ...);
-/// `changes` is new.
-fn application_advice(decisions: &[Value], is_change: &dyn Fn(&str, &Value) -> bool) -> Value {
-    let unmodelled = |d: &Value| d["seen"].is_null() || d["seen"] == false;
+/// Judged on the settings that would change something (`against`: the decision field that says so,
+/// null when the value it is compared with is not known). It used to count every decided setting:
+/// the structural rules alone decide dozens, nearly all of them live already on a tuned machine and
+/// none of them "seen" by a benchmark, so every report said "high-impact" (12 settings or more) and
+/// the two milder verdicts could not be reached - while the GUI's own gate before an apply counts
+/// changed rows. A setting that cannot be compared is counted apart (`unknown_changes`), and as a
+/// possible change for the verdict. What the benchmarks say is told apart as well: no effect seen,
+/// too little data to tell, and not measured at all.
+fn application_advice(decisions: &[Value], against: &str) -> Value {
+    let no_effect = |d: &Value| d["seen"] == false;
+    let undecided = |d: &Value| d["seen"].is_null() && d["seen_unknown"] == true;
+    let unmeasured = |d: &Value| d["seen"].is_null() && d["seen_unknown"] != true;
     let risky = |d: &Value| d["risk"].as_f64().is_some_and(|r| r < -0.05);
     let doubtful = |d: &Value| d["in_context"].as_array().is_some_and(|a| {
         a.len() == 2 && a[0].as_f64().zip(a[1].as_f64()).is_some_and(|(m, sd)| sd > 0.0 && m.abs() < 2.0 * sd)
     });
     let count = |ds: &[&Value], f: &dyn Fn(&Value) -> bool| ds.iter().filter(|d| f(d)).count();
     let all: Vec<&Value> = decisions.iter().collect();
-    let changed: Vec<&Value> = decisions.iter().filter(|d| is_change(d["key"].as_str().unwrap_or(""), &d["value"])).collect();
-    let high_risk = changed.len() >= 12 || count(&changed, &risky) > 0;
-    let advice = if changed.is_empty() { "Nothing to apply: every decided setting is live already." }
+    let possible: Vec<&Value> = decisions.iter().filter(|d| d[against] != false).collect();
+    let unknown = count(&all, &|d| d[against].is_null());
+    let high_risk = possible.len() >= 12 || count(&possible, &risky) > 0;
+    let advice = if possible.is_empty() { "Nothing to apply: every decided setting has that value already." }
         else if high_risk { "High-impact suggestion: save a named preset and validate with paired ABBA measurements before applying." }
-        else if count(&changed, &doubtful) > 0 || count(&changed, &unmodelled) > changed.len() / 2 { "Limited or uncertain evidence: run additional calibration or matched game A/B sessions before relying on predicted gains." }
+        else if count(&possible, &doubtful) > 0 || count(&possible, &|d| d["seen"] != true) > possible.len() / 2 { "Limited or uncertain evidence: run additional calibration or matched game A/B sessions before relying on predicted gains." }
         else { "Review every selected setting; calibrated estimates are predictions, not proof of a real-workload improvement." };
-    json!({"text": advice, "high_risk": high_risk, "settings": all.len(), "changes": changed.len(),
-           "not_modelled": count(&all, &unmodelled), "uncertain_effects": count(&all, &doubtful), "risk_flags": count(&all, &risky)})
+    json!({"text": advice, "high_risk": high_risk, "settings": all.len(), "changes": possible.len() - unknown, "unknown_changes": unknown,
+           "compared_with": if against == "differs_from_live" { "live" } else { "boot" },
+           "differs_from_boot": count(&all, &|d| d["differs_from_boot"] == true), "differs_from_live": count(&all, &|d| d["differs_from_live"] == true),
+           "no_effect_seen": count(&all, &no_effect), "effect_unknown": count(&all, &undecided), "not_modelled": count(&all, &unmeasured),
+           "uncertain_effects": count(&all, &doubtful), "risk_flags": count(&all, &risky)})
 }
 
 /// One autotune run as kept in the history: what decided it (weights, context, how many
 /// calibration rows) and what it decided.
 fn history_entry(goal: Goal, p: &Profile, w: Weights, out: &Value) -> Value {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    json!({"t": t, "goal": goal.key(), "weights": w.to_json(), "context": target_context(goal, p),
+    json!({"t": t, "goal": goal.key(), "weights": w.to_json(), "weights_used": out["weights_used"], "context": target_context(goal, p),
            "rows": p.calibration.as_ref().map_or(0, |c| c.rows.len()),
            "newest": p.calibration.as_ref().and_then(|c| c.rows.iter().map(|r| r.t).max()).unwrap_or(0), "values": out["preset"]["values"]})
 }
@@ -2920,17 +3051,36 @@ fn seen_history(saved: &Value, context: &Value, weights: &Value) -> BTreeMap<Str
 /// Stores a finished run. A run whose context changed while it decided (`valid` false) stays in the
 /// history for the audit trail, marked `"invalid": "context_changed"`, but it is never the previous run
 /// a later decision is compared with and it never updates the "seen" hysteresis.
-fn persist_run(history: &std::path::Path, seen_path: &std::path::Path, goal: Goal, mut entry: Value, seen: &Value,
-               seen_all: &mut Value, valid: bool) {
+///
+/// Two autotunes may finish together (GUI and CLI): both files are read, changed and replaced under
+/// one lock, from what they hold now. The verdicts used to be written from the copy read before the
+/// decision, so the later run threw away what the other had stored for its goal meanwhile.
+fn persist_run(history: &std::path::Path, seen_path: &std::path::Path, goal: Goal, mut entry: Value, seen: &Value, valid: bool) {
+    let _lock = state_lock(history);
     if !valid { entry["invalid"] = json!("context_changed"); }
     history_push(history, &entry);
-    if valid && seen.as_object().is_some_and(|m| !m.is_empty()) && seen_all.is_object() {
-        seen_all[goal.key()] = json!({"method": SEEN_METHOD, "context": entry["context"],
-                                      "weights": entry["weights"], "verdicts": seen});
+    if valid && seen.as_object().is_some_and(|m| !m.is_empty()) {
+        let mut all = read_seen(seen_path);
+        all[goal.key()] = json!({"method": SEEN_METHOD, "context": entry["context"],
+                                 "weights": entry["weights"], "verdicts": seen});
         // Replaced whole (tmp + rename), like the history: a torn write left a file that did not
         // parse, and every goal's hysteresis was lost with it.
-        write_replace(seen_path, seen_all.to_string().as_bytes());
+        write_replace(seen_path, all.to_string().as_bytes());
     }
+}
+
+/// Every goal's stored "seen" verdicts; an empty object when there are none.
+fn read_seen(path: &std::path::Path) -> Value {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
+}
+
+/// Exclusive lock next to the history file, released when dropped. Best effort like the files it
+/// guards: a state directory without locking still gets its record.
+fn state_lock(history: &std::path::Path) -> Option<std::fs::File> {
+    use std::os::fd::AsRawFd;
+    if let Some(dir) = history.parent() { let _ = std::fs::create_dir_all(dir); }
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(history.with_extension("lock")).ok()?;
+    (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } == 0).then_some(f)
 }
 
 /// Appends `entry`, keeping the last [`HISTORY_PER_GOAL`] runs per goal. Best effort.
@@ -2948,10 +3098,17 @@ fn history_push(path: &std::path::Path, entry: &Value) {
     write_replace(path, text.as_bytes());
 }
 
-/// The calibrated part of a decision set: the knobs the joint model holds, at their decided values.
-fn calibrated_cfg(d: &[Decision], cal: &calib::Calibration) -> model::Cfg {
-    let known: BTreeSet<String> = cal.key_names().into_iter().collect();
-    d.iter().filter(|x| known.contains(x.key)).map(|x| (x.key.to_owned(), vstr(&x.value))).collect()
+/// The calibrated part of a decision set, in the model's terms (`model_value`): the knobs the joint
+/// model holds, at their decided values. A grouped knob counts once the plan holds one of its rows;
+/// the rows a plan leaves out are live already (`set_live`), else at their boot value.
+fn calibrated_cfg(d: &[Decision], p: &Profile, cal: &calib::Calibration) -> model::Cfg {
+    let plan = |k: &str| d.iter().find(|x| x.key == k).map(|x| vstr(&x.value));
+    let eff = |k: &str| plan(k).or_else(|| p.cur(k).filter(|_| p.target_profile.is_none()).or_else(|| p.boot_default(k)).map(str::to_owned));
+    cal.key_names().into_iter().filter_map(|k| {
+        let rows = group_rows(&k);
+        let v = if rows.is_empty() { plan(&k) } else if rows.iter().any(|r| plan(r).is_some()) { model_value(&k, &eff, p.io.bps, p.ram_kb * 1024) } else { None };
+        v.map(|v| (k, v))
+    }).collect()
 }
 
 /// Predicted gain per objective (latency, throughput, power, memory) of a decision set's calibrated
@@ -2959,11 +3116,12 @@ fn calibrated_cfg(d: &[Decision], cal: &calib::Calibration) -> model::Cfg {
 /// measured, else the model's reference.
 fn predict(goal: Goal, p: &Profile, w: Weights, d: &[Decision]) -> Value {
     let Some(cal) = p.calibration.as_ref() else { return Value::Null };
-    let mut cfg = calibrated_cfg(d, cal);
+    let mut cfg = calibrated_cfg(d, p, cal);
     let b = calib::Blend { load: w.load, io: w.storage };
     let mut o = Map::new();
     let base: model::Cfg = cal.joint([1.0; 4], b).map_or_else(Vec::new, |j| j.keys().into_iter().filter_map(|k| {
-        let d = p.boot_default(&k)?.to_owned();
+        if !p.usable(&k) { return None; }
+        let d = model_value(&k, &|k| p.boot_default(k).map(str::to_owned), p.io.bps, p.ram_kb * 1024)?;
         (cal.model_ref(&k)? != d && j.holds(&k, &d)).then_some((k, d))
     }).collect());
     for kv in &base { if !cfg.iter().any(|(k, _)| *k == kv.0) { cfg.push(kv.clone()); } }
@@ -3008,6 +3166,13 @@ struct Decided {
     notes: Vec<String>,
     constraints: Vec<String>,
     seen: BTreeMap<String, Option<bool>>,
+    /// Decided but not part of the plan, with the reason.
+    skipped: Vec<Value>,
+    /// The weights the candidates were scored with: the caller's plus the CPU-GPU budget credit
+    /// (`measurement_frame`). What a verification of this plan has to judge it by.
+    used: Weights,
+    /// How the joint search got to its choices (`joint_pass`); null without a joint model.
+    search: Value,
 }
 
 struct Explored {
@@ -3153,41 +3318,23 @@ pub fn autotune_with(goal: Goal, p: &Profile) -> Value { autotune_weighted(goal,
 pub fn autotune_weighted(goal: Goal, p: &Profile, w: Weights) -> Value { assemble(goal, p, w, decide_full(goal, p, w)) }
 
 /// The reply for a decision set: availability filter, audit, rationale.
-fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, notes, constraints, seen }: Decided) -> Value {
+fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, notes, constraints, seen, skipped, used, search }: Decided) -> Value {
     let mut values = Map::new();
     let mut why = Map::new();
-    let mut skipped = Vec::new();
     let mut structured = Vec::new();
     let slice = decisions.iter().find(|d| d.key == SLICE_KEY).map(|d| (d.value.as_u64(), d.why.clone()));
-    for d in decisions {
-        let Some(t) = tune::find(d.key) else { continue };
-        if !cfg!(test) {
-            if !tune::vendor_ok(t) { continue; }
-            if !t.debugfs && tune::files(t).is_empty() {
-                skipped.push(json!({"key": d.key, "why": "not available on this machine/kernel"}));
-                continue;
-            }
-        }
-        match validate_static(t, &d.value) {
-            Ok(v) => {
-                let jv = match t.kind { tune::Kind::Int { .. } => v.parse::<i64>().map(Value::from).unwrap_or(Value::String(v)), _ => Value::String(v) };
-                structured.push(json!({"key": d.key, "value": jv.clone(), "source": d.source, "seen": d.seen,
-                                       "seen_unknown": seen.get(d.key).is_some_and(|verdict| verdict.is_none()),
-                                       "alone": d.alone, "in_context": d.in_context, "n": d.n.map(round2), "risk": round2(d.risk)}));
-                values.insert(d.key.to_owned(), jv);
-                why.insert(d.key.to_owned(), Value::String(d.why));
-            }
-            Err(e) => skipped.push(json!({"key": d.key, "why": e})),
-        }
+    for d in decisions.into_iter().filter(|d| d.key != SLICE_KEY) {
+        let v = vstr(&d.value);
+        let live = p.cur(d.key).map(str::to_owned).or_else(|| if p.host { tune::find(d.key).and_then(tune::current) } else { None });
+        structured.push(json!({"key": d.key, "value": d.value, "source": d.source, "seen": d.seen,
+                               "seen_unknown": seen.get(d.key).is_some_and(|verdict| verdict.is_none()),
+                               // null: not known what the machine booted with / has now.
+                               "differs_from_boot": p.boot_default(d.key).map(|b| b != v), "differs_from_live": live.map(|l| l != v),
+                               "alone": d.alone, "in_context": d.in_context, "n": d.n.map(round2), "risk": round2(d.risk)}));
+        values.insert(d.key.to_owned(), d.value);
+        why.insert(d.key.to_owned(), Value::String(d.why));
     }
-    // Invariant: nothing autotune emits may fail its own audit.
-    let ctx = AuditCtx { ram_kb: p.ram_kb, cmdline: p.cmdline.clone(), numa_nodes: p.numa_nodes };
-    for is in audit(&values, &ctx).into_iter().filter(|i| i.reject) {
-        values.remove(&is.key);
-        why.remove(&is.key);
-        structured.retain(|d| d["key"] != is.key.as_str());
-        skipped.push(json!({"key": is.key, "why": format!("safety audit: {}", is.msg)}));
-    }
+    let ctx = p.audit_ctx();
     let live: Map<String, Value> = p.current.iter().map(|(k, v)| (k.clone(), v.parse::<i64>().map(Value::from).unwrap_or_else(|_| json!(v)))).collect();
     let live_issues: Vec<Value> = audit(&live, &ctx).iter().map(Issue::to_json).collect();
     let (mut run, mut run_why) = run_block(goal, p);
@@ -3200,11 +3347,14 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
     json!({
         "ok": true, "goal": goal.key(), "goal_label": goal.label(), "name": goal.preset_name(),
         "profile": p.to_json(), "profile_summary": p.summary(), "evidence_summary": p.evidence.summary(),
-        "weights": w.to_json(), "scores": scores, "notes": notes, "constraints": constraints, "live_issues": live_issues,
+        "weights": w.to_json(), "weights_used": used.to_json(), "scores": scores, "notes": notes, "constraints": constraints, "live_issues": live_issues,
         "preset": {"values": values, "run": run, "summary": summary,
                    "autotune": {"goal": goal.key(), "kernel": format!("{}.{}", p.kernel.0, p.kernel.1),
-                                "weights": w.to_json(), "storage_write": p.io.to_json()}},
-        "rationale": why, "decisions": structured, "seen": seen, "skipped": skipped,
+                                // The weights the plan was decided with: its verification is judged by them.
+                                // The credit is in them already; `weights_adapted` is what a new
+                                // decision starts from (it adds its own credit).
+                                "weights": used.to_json(), "weights_adapted": w.to_json(), "storage_write": p.io.to_json()}},
+        "rationale": why, "decisions": structured, "seen": seen, "skipped": skipped, "joint_search": search,
     })
 }
 
@@ -3278,6 +3428,7 @@ mod tests {
             io: iorate::IoRate { bps: 1500 * MIB, source: iorate::Source::Probe, device: "nvme0n1".into(), class: iorate::DevClass::Nvme },
             cmdline: "root=/dev/nvme0n1p2 nowatchdog pcie_aspm=force usbcore.autosuspend=-1 processor.max_cstate=9".into(),
             defaults: None, outcomes: BTreeMap::new(), calibration: None, field_risk: BTreeMap::new(), seen_prev: BTreeMap::new(), target_profile: None, live_profile: None,
+            unusable: BTreeMap::new(), refused: RefCell::default(), host: false,
             current: BTreeMap::from([
                 ("vm.min_free_kbytes".into(), "67584".into()), ("cpu.ccd_park".into(), "none".into()),
                 ("thp.enabled".into(), "always".into()), ("thp.khp_max_ptes_none".into(), "409".into()),
@@ -3459,7 +3610,7 @@ mod tests {
 
 
     pub(super) fn with_defaults(mut p: Profile, kv: &[(&str, &str)]) -> Profile {
-        p.defaults = Some(defaults::Defaults { values: kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), clean: true, kernel: "7.2.8".into() });
+        p.defaults = Some(defaults::Defaults { values: kv.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), clean: true, kernel: "7.2.8".into(), ..Default::default() });
         p
     }
 
@@ -3625,7 +3776,7 @@ mod tests {
     }
 
 
-    fn meas(lat: f64, thr: f64, mem: Option<f64>) -> calib::Measured { calib::Measured { lat: Some(lat), thr: Some(thr), pwr: None, mem, n: 1.0 } }
+    fn meas(lat: f64, thr: f64, mem: Option<f64>) -> calib::Measured { calib::Measured { lat: Some(lat), thr: Some(thr), pwr: None, mem, n: 1.0, ns: [1.0; 4] } }
     /// n runs of the same result, idle or load.
     fn sig(c: &mut calib::Calibration, key: &str, r: &str, v: &str, load: bool, m: calib::Measured, runs: usize) {
         for _ in 0..runs { c.add(key, r, v, if load { calib::Phase::Load } else { calib::Phase::Idle }, Some(m), ( false, 0, "")); }
@@ -3668,11 +3819,198 @@ mod tests {
         let mut q = p.clone();
         q.calibration = None;
         let (_, modelled, _) = decide_weighted(Goal::Throughput, &q, w);
-        assert!(u_of(&measured) < 0.0 && u_of(&modelled) > 0.3, "measured: THP=always buys ~nothing here");
+        // Five runs against an estimate worth one: a sixth of the estimate is left, next to the measured 1 %.
+        assert!(u_of(&measured) < 0.15 && u_of(&modelled) > 0.3, "measured: THP=always buys ~nothing here ({} / {})", u_of(&measured), u_of(&modelled));
         assert_eq!(get(&d, "blk.read_ahead_kb"), Some(&json!(1024)));
         let de = decide(Goal::Desktop, &p);
         assert_eq!(int(&de, "vm.dirty_bytes") as u64, dirty_pair(p.io.bps, p.ram_kb * 1024, 0.5).1);
         assert!(de.iter().find(|x| x.key == "vm.dirty_bytes").unwrap().why.contains("measured"));
+    }
+
+    /// Two rows the joint model groups, with a known effect: `thp` and `vm.dirty` (one phase each).
+    fn grouped_signature(boot: &[(&str, &str)]) -> Profile {
+        let mut p = with_defaults(legion(), boot);
+        p.current.clear();
+        p.io.bps = 400 * MIB;
+        let mut cal = calib::Calibration::default();
+        for (phase, key, reference, value, gain) in [(calib::Phase::Load, "thp", "madvise", "always", 0.12), (calib::Phase::Io, "vm.dirty", "1", "0.5", 0.10)] {
+            let facs = [model::Factor { key: key.into(), reference: reference.into(), values: vec![value.into()] }];
+            let mut rng = model::Rng::new(4);
+            let rows: Vec<calib::Row> = (0..40).map(|i| {
+                let on = i % 2 == 1;
+                calib::Row { phase, sess: 1, pos: i as f64 / 40.0, t: 0, kernel: String::new(), cfg: if on { vec![(key.into(), value.into())] } else { Vec::new() },
+                             y: [if on { gain } else { 0.0 } + ((rng.unit() + rng.unit()) - 1.0) * 0.01, f64::NAN, f64::NAN, f64::NAN],
+                             w: 1.0, bv: calib::bench_version(phase), ..Default::default() }
+            }).collect();
+            cal.put_session(phase, 1, rows);
+            for f in &facs { cal.refs.insert(f.key.clone(), f.reference.clone()); }
+        }
+        p.calibration = Some(cal);
+        p
+    }
+
+    #[test]
+    fn prediction_reads_thp_and_the_dirty_window_from_the_rows_that_hold_them() {
+        let ram = legion().ram_kb * 1024;
+        let (bg, d) = dirty_pair(400 * MIB, ram, 1.0);
+        let boot = [("thp.enabled", "madvise".to_owned()), ("vm.dirty_background_bytes", bg.to_string()), ("vm.dirty_bytes", d.to_string())];
+        let boot: Vec<(&str, &str)> = boot.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let p = grouped_signature(&boot);
+        let w = Weights { storage: 1.0, ..Weights::for_goal(Goal::Throughput) };
+        measurement_frame(Goal::Throughput, &p, w, &mut Vec::new());
+        let gain = |plan: &[(&'static str, Value)]| {
+            let d: Vec<Decision> = plan.iter().map(|(k, v)| Decision::new(k, v.clone(), String::new(), "structural")).collect();
+            predict(Goal::Throughput, &p, w, &d)["latency"][0].as_f64().unwrap_or(0.0)
+        };
+        let same = [("thp.enabled", json!("madvise")), ("vm.dirty_background_bytes", json!(bg)), ("vm.dirty_bytes", json!(d))];
+        assert_eq!(gain(&same), 0.0, "the plan the machine booted with changes nothing");
+        assert_eq!(gain(&[]), 0.0);
+        let thp = gain(&[("thp.enabled", json!("always"))]);
+        assert!(thp > 0.02, "{thp}");
+        let (bg2, d2) = dirty_pair(400 * MIB, ram, 0.5);
+        let dirty = gain(&[("vm.dirty_background_bytes", json!(bg2)), ("vm.dirty_bytes", json!(d2))]);
+        assert!(dirty > 0.05, "{dirty}");
+        // Booted with THP on everywhere: keeping it is no gain, going back is a loss.
+        let mut q = p.clone();
+        q.defaults.as_mut().unwrap().values.insert("thp.enabled".into(), "always".into());
+        let at = |v: &str| predict(Goal::Throughput, &q, w, &[Decision::new("thp.enabled", json!(v), String::new(), "structural")])["latency"][0].as_f64().unwrap_or(0.0);
+        assert!(at("always") == 0.0 && at("madvise") < -0.02, "{} {}", at("always"), at("madvise"));
+    }
+
+    #[test]
+    fn a_knob_the_machine_lacks_is_no_part_of_the_decision() {
+        let p = gaining_signature(&[("sched.itmt", "0", "1"), ("vm.page_lock_unfairness", "5", "3"), ("cpu.epp_boost", "0", "1")], 0.15);
+        let w = Weights::for_goal(Goal::Gaming);
+        let mut q = p.clone();
+        q.unusable.insert("vm.page_lock_unfairness".into(), true);
+        q.unusable.insert("cpu.epp_boost".into(), true);
+        q.unusable.insert("cpu.intel_pstate_status".into(), false);
+        let (a, ea) = explore(Goal::Gaming, &p, w);
+        let (b, eb) = explore(Goal::Gaming, &q, w);
+        let gone = ["vm.page_lock_unfairness", "cpu.epp_boost"];
+        assert!(gone.iter().all(|k| get(&a.decisions, k).is_some()));
+        // Everything else is decided the same.
+        let rest = |d: &[Decision]| d.iter().filter(|d| !gone.contains(&d.key)).map(|d| (d.key, vstr(&d.value))).collect::<BTreeMap<_, _>>();
+        assert_eq!(rest(&a.decisions), rest(&b.decisions));
+        assert_eq!(b.decisions.len() + 2, a.decisions.len());
+        // Not in the counts, the scores, the alternatives; and the prediction is that of what is left.
+        assert!(gone.iter().all(|k| !b.seen.contains_key(*k) && !b.scores.contains_key(*k)));
+        let text = json!([eb.alternatives, eb.sensitivity]).to_string();
+        assert!(gone.iter().all(|k| !text.contains(k)), "{text}");
+        let lat = |e: &Explored| e.predicted["latency"][0].as_f64().unwrap();
+        assert!(lat(&ea) > 0.35 && lat(&eb) < 0.2, "{} {}", ea.predicted, eb.predicted);
+        // The report says which rule had something to say about a missing knob.
+        let out = assemble(Goal::Gaming, &q, w, b);
+        assert!(out["skipped"].as_array().unwrap().iter().any(|s| s["key"] == "cpu.epp_boost" && s["why"].as_str().unwrap().contains("not available")), "{}", out["skipped"]);
+        assert!(!out["skipped"].to_string().contains("intel_pstate"));
+    }
+
+    #[test]
+    fn a_value_the_row_refuses_is_neither_chosen_nor_predicted() {
+        let p = gaining_signature(&[("vm.page_lock_unfairness", "5", "3")], 0.15);
+        let w = Weights::for_goal(Goal::Gaming);
+        assert_eq!(get(&decide_weighted(Goal::Gaming, &p, w).0, "vm.page_lock_unfairness"), Some(&json!(3)));
+        for v in ["3", "4"] { p.refused.borrow_mut().insert(("vm.page_lock_unfairness".into(), v.into()), Some("not offered here".into())); }
+        let (d, e) = explore(Goal::Gaming, &p, w);
+        assert!(get(&d.decisions, "vm.page_lock_unfairness").map_or(true, |v| *v == json!(5)));
+        assert_eq!(e.predicted["latency"][0].as_f64().unwrap_or(0.0), 0.0, "{}", e.predicted);
+    }
+
+    #[test]
+    fn a_noisy_unweighted_objective_does_not_dilute_a_weighted_one() {
+        let mk = |mem_runs: usize| {
+            let mut p = legion();
+            p.current.clear();
+            let mut cal = calib::Calibration::default();
+            sig(&mut cal, "blk.read_ahead_kb", "128", "1024", false, meas(0.0, 0.30, None), 5);
+            sig(&mut cal, "blk.read_ahead_kb", "128", "1024", false, meas(0.0, 0.30, Some(-0.4)), mem_runs);
+            p.current.insert("blk.read_ahead_kb".into(), "128".into());
+            p.calibration = Some(cal);
+            p
+        };
+        let b = calib::Blend { load: 0.5, io: 1.0 };
+        let effect = |p: &Profile| { let mut c = cand(1024, fx(0.0, -0.1, 0.0, 0.0, 0.0), 0.2, ""); p.apply_measured(b, "blk.read_ahead_kb", "128", "1024", &mut c); c.fx };
+        let (clean, noisy) = (effect(&mk(0)), effect(&mk(1)));
+        assert!((clean.thr - (5.0 * 0.30 - 0.1) / 6.0).abs() < 1e-9 && noisy.thr >= clean.thr, "{} {}", clean.thr, noisy.thr);
+        assert!((noisy.mem + 0.2).abs() < 1e-9, "one memory reading halves the estimate's say, five throughput ones do not help it: {}", noisy.mem);
+    }
+
+    #[test]
+    fn thp_effects_go_back_to_the_rule_as_the_evidence_goes() {
+        let c: Combo = (true, false, 511, Pace::Default);
+        let rule = thp_fx(c.0, c.1, c.2, c.3).0;
+        let at = |n: f64| {
+            let mut p = legion();
+            let mut cal = calib::Calibration::default();
+            // One record of age `n` half-lives carries 2^-n runs.
+            cal.now = (n * 90.0 * 86_400.0) as u64;
+            sig(&mut cal, "thp", "madvise", "always", false, meas(0.0, -0.30, Some(0.0)), 1);
+            p.calibration = Some(cal);
+            let mut f = rule;
+            thp_measured(&p, calib::Blend { load: 0.0, io: 0.0 }, c, &mut f);
+            f
+        };
+        assert!((at(0.0).thr - (rule.thr - 0.30) / 2.0).abs() < 1e-6, "one run: halfway");
+        assert!((at(12.0).thr - rule.thr).abs() < 1e-3 && (at(12.0).mem - rule.mem).abs() < 1e-3, "no evidence left: the rule ({:?})", at(12.0));
+        assert_eq!(at(0.0).pwr, rule.pwr, "not measured: the estimate stands");
+    }
+
+    #[test]
+    fn the_thp_rationale_quotes_the_chosen_candidate() {
+        let mut p = legion();
+        p.current.clear();
+        let mut cal = calib::Calibration::default();
+        sig(&mut cal, "thp", "madvise", "always", false, meas(0.40, 0.40, Some(0.0)), 9);
+        p.calibration = Some(cal);
+        let w = Weights::for_goal(Goal::Throughput);
+        let (d, sc, _) = decide_weighted(Goal::Throughput, &p, w);
+        let t = d.iter().find(|x| x.key == "thp.enabled").unwrap();
+        assert_eq!(t.value, json!("always"));
+        let trace = sc["thp"].as_array().unwrap();
+        let best = trace.iter().max_by(|a, b| a["u"].as_f64().unwrap().total_cmp(&b["u"].as_f64().unwrap())).unwrap();
+        assert!(best["fx"]["throughput"].as_f64().unwrap() > 0.3);
+        let quoted = format!("throughput {:+.2}", best["fx"]["throughput"].as_f64().unwrap());
+        assert!(t.why.contains(&quoted), "{quoted} not in {}", t.why);
+    }
+
+    #[test]
+    fn a_measured_candidate_is_judged_the_same_whoever_asked_for_it() {
+        // sched.preempt is picked from the measurements by a rule's place in the order, page_lock_unfairness
+        // by the signature pass: neither has a rule behind its value.
+        let p = gaining_signature(&[("sched.preempt", "voluntary", "full"), ("vm.page_lock_unfairness", "5", "3")], 0.15);
+        let w = Weights::for_goal(Goal::Desktop);
+        let mut r = Rules { p: &p, g: Goal::Desktop, w, out: Vec::new(), scores: Map::new(), notes: Vec::new(), joint: None,
+                            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
+        assert!(r.measured_rule("sched.preempt") && r.calibrated_choice("vm.page_lock_unfairness"));
+        for key in ["sched.preempt", "vm.page_lock_unfairness"] {
+            assert_eq!(r.measured_only.get(key).cloned(), r.out.iter().find(|d| d.key == key).map(|d| vstr(&d.value)), "{key}");
+        }
+        // A rule that sets the knob afterwards is a rule: the standing belongs to the value.
+        r.set("sched.preempt", "lazy", "");
+        assert_ne!(r.measured_only.get("sched.preempt").map(String::as_str), Some("lazy"));
+    }
+
+    #[test]
+    fn requested_adapted_and_used_weights_are_told_apart() {
+        let mut p = legion();
+        let mut cal = calib::Calibration::default();
+        cal.ref_w.insert("game_w".into(), 60.0);
+        cal.coupling = Some(json!({"reliable": true, "c": 0.8, "eps": 0.4, "cpu_w": 60.0, "gpu_w": 120.0, "context": crate::calctx::coupling_context(&json!({"profile": "performance", "power": "ac"}))}));
+        p.target_profile = Some("performance".into());
+        p.calibration = Some(cal);
+        let w = Weights { budget: 1.0, ..Weights::for_goal(Goal::Gaming) };
+        let out = autotune_weighted(Goal::Gaming, &p, w);
+        let (adapted, used) = (out["weights"]["power"].as_f64().unwrap(), out["weights_used"]["power"].as_f64().unwrap());
+        assert!(adapted == w.power && used > adapted, "{adapted} {used}: {}", out["notes"]);
+        let a = &out["preset"]["autotune"];
+        assert_eq!((&a["weights"], &a["weights_adapted"]), (&out["weights_used"], &out["weights"]));
+        // Deciding again from what the report calls its weights adds the credit once, not twice.
+        let again = autotune_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming).with_overrides(&out["weights"]));
+        assert_eq!(again["weights_used"], out["weights_used"]);
+        // A verification repeats the used weights exactly, also next to the upper bound.
+        assert_eq!(Weights::for_goal(Goal::Gaming).with_overrides(&a["weights"]).to_json(), a["weights"]);
+        let top = autotune_weighted(Goal::Gaming, &p, Weights { power: 3.0, ..w });
+        assert_eq!(Weights::for_goal(Goal::Gaming).with_overrides(&top["weights_used"]).to_json(), top["weights_used"]);
     }
 
     #[test]
@@ -3722,29 +4060,40 @@ mod tests {
 
     #[test]
     fn advice_is_judged_on_what_would_change() {
-        let d = |k: &str, seen: Value, risk: f64, ctx: Value| json!({"key": k, "value": "x", "seen": seen, "risk": risk, "in_context": ctx});
+        let d = |live: Value, seen: Value, risk: f64, ctx: Value| json!({"key": "k", "value": "x", "seen": seen, "seen_unknown": false, "risk": risk, "in_context": ctx,
+                                                                          "differs_from_live": live, "differs_from_boot": false});
+        let advice = |ds: &[Value]| application_advice(ds, "differs_from_live");
         // Forty structural settings, all live already, and two measured changes the model is sure of.
-        let mut ds: Vec<Value> = (0..40).map(|i| d(&format!("live.{i}"), Value::Null, 0.0, Value::Null)).collect();
-        ds.push(d("new.a", json!(true), 0.0, json!([0.08, 0.01])));
-        ds.push(d("new.b", json!(true), 0.0, json!([0.05, 0.01])));
-        let change = |k: &str, _: &Value| k.starts_with("new.");
-        let a = application_advice(&ds, &change);
+        let mut ds: Vec<Value> = (0..40).map(|_| d(json!(false), Value::Null, 0.0, Value::Null)).collect();
+        ds.push(d(json!(true), json!(true), 0.0, json!([0.08, 0.01])));
+        ds.push(d(json!(true), json!(true), 0.0, json!([0.05, 0.01])));
+        let a = advice(&ds);
         assert_eq!((a["settings"].as_u64(), a["changes"].as_u64(), a["high_risk"].as_bool()), (Some(42), Some(2), Some(false)), "{a}");
         assert!(a["text"].as_str().unwrap().starts_with("Review every"), "{a}");
         // The counts next to the verdict are still those of the whole set.
         assert_eq!((a["not_modelled"].as_u64(), a["uncertain_effects"].as_u64(), a["risk_flags"].as_u64()), (Some(40), Some(0), Some(0)));
         // An uncertain change asks for more evidence; a risky one, or a dozen changes, for ABBA.
-        ds.push(d("new.c", json!(true), 0.0, json!([0.01, 0.02])));
-        assert!(application_advice(&ds, &change)["text"].as_str().unwrap().starts_with("Limited"));
-        ds.push(d("new.d", json!(true), -0.2, Value::Null));
-        assert_eq!(application_advice(&ds, &change)["high_risk"], true);
-        // Another scene's preset: every setting is a change.
-        assert_eq!(application_advice(&ds[..40], &|_, _| true)["high_risk"], true);
-        assert_eq!(application_advice(&[], &|_, _| true)["high_risk"], false);
+        ds.push(d(json!(true), json!(true), 0.0, json!([0.01, 0.02])));
+        assert!(advice(&ds)["text"].as_str().unwrap().starts_with("Limited"));
+        ds.push(d(json!(true), json!(true), -0.2, Value::Null));
+        assert_eq!(advice(&ds)["high_risk"], true);
+        // Another scene's preset is compared with the boot state: rows that boot that way are no changes.
+        let boot = application_advice(&ds, "differs_from_boot");
+        assert_eq!((boot["changes"].as_u64(), boot["compared_with"].as_str(), boot["high_risk"].as_bool()), (Some(0), Some("boot"), Some(false)));
+        // A value that cannot be compared is no reported change, but may be one: the verdict stays careful.
+        let unknown: Vec<Value> = (0..12).map(|_| d(Value::Null, Value::Null, 0.0, Value::Null)).collect();
+        let u = advice(&unknown);
+        assert_eq!((u["changes"].as_u64(), u["unknown_changes"].as_u64(), u["high_risk"].as_bool()), (Some(0), Some(12), Some(true)));
+        assert_eq!(advice(&[])["high_risk"], false);
         // Nothing would change: no "review every selected setting" for a set that is live already.
-        let none = application_advice(&ds[..40], &|_, _| false);
+        let none = advice(&ds[..40]);
         assert!(none["text"].as_str().unwrap().starts_with("Nothing to apply"), "{none}");
         assert_eq!((none["changes"].as_u64(), none["high_risk"].as_bool()), (Some(0), Some(false)));
+        // "No effect seen", "cannot tell yet" and "not measured" are three different things.
+        let mut undecided = d(json!(false), Value::Null, 0.0, Value::Null);
+        undecided["seen_unknown"] = json!(true);
+        let c = advice(&[undecided, d(json!(false), json!(false), 0.0, Value::Null), d(json!(false), Value::Null, 0.0, Value::Null)]);
+        assert_eq!((c["effect_unknown"].as_u64(), c["no_effect_seen"].as_u64(), c["not_modelled"].as_u64()), (Some(1), Some(1), Some(1)));
     }
     /// A mode the helper does not know is an error: a typo ("Fast") ran the most expensive mode, deep.
     #[test]
@@ -4184,7 +4533,7 @@ mod tests {
     fn the_chosen_dirty_window_is_context_of_the_joint_pass() {
         let p = legion();
         let mut r = Rules { p: &p, g: Goal::Gaming, w: Weights::for_goal(Goal::Gaming), out: Vec::new(), scores: Map::new(), notes: Vec::new(), joint: None,
-                            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeSet::new(), risk: BTreeMap::new(), dirty_window: None, src: "structural", jstat: BTreeMap::new() };
+                            jkeys: BTreeSet::new(), seen: RefCell::new(BTreeMap::new()), measured_only: BTreeMap::new(), risk: BTreeMap::new(), left_out: BTreeMap::new(), search: Value::Null, src: "structural", jstat: BTreeMap::new() };
         assert_eq!(r.context_value("vm.dirty"), None);
         dirty_rules(&mut r);
         let w = r.context_value("vm.dirty").expect("window recorded");
@@ -4301,7 +4650,7 @@ mod tests {
         }
         // Measured idle-power gain on this machine: power saving takes it, gaming (power weight 0.15) does not.
         let mut cal = calib::Calibration::default();
-        sig(&mut cal, "kernel.nmi_watchdog", "1", "0", false, calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.12), mem: None, n: 1.0 }, 5);
+        sig(&mut cal, "kernel.nmi_watchdog", "1", "0", false, calib::Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.12), mem: None, n: 1.0, ns: [1.0; 4] }, 5);
         p.calibration = Some(cal);
         assert_eq!(get(&decide(Goal::PowerSave, &p), "kernel.nmi_watchdog"), Some(&json!(0)));
         assert_eq!(get(&decide(Goal::Gaming, &p), "kernel.nmi_watchdog"), None);
@@ -4744,22 +5093,23 @@ mod persist_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (hist, seen_path) = (dir.join("autotune-history.jsonl"), dir.join("autotune-seen.json"));
         let entry = |v: i64| json!({"t": v, "goal": Goal::Gaming.key(), "values": {"x": v}});
-        let mut seen_all = json!({});
+        // Another goal's run stored its verdicts after this one had started: they stay.
+        std::fs::write(&seen_path, json!({"desktop": {"verdicts": {"other": true}}}).to_string()).unwrap();
         // A steady run is recorded normally.
-        persist_run(&hist, &seen_path, Goal::Gaming, entry(1), &json!({"k": true}), &mut seen_all, true);
+        persist_run(&hist, &seen_path, Goal::Gaming, entry(1), &json!({"k": true}), true);
         let seen_before = std::fs::read_to_string(&seen_path).unwrap();
         assert_eq!(history_last(&hist, Goal::Gaming).unwrap()["t"], 1);
         // The profile changed during the decision: audit line only.
-        persist_run(&hist, &seen_path, Goal::Gaming, entry(2), &json!({"k": false}), &mut seen_all, false);
+        persist_run(&hist, &seen_path, Goal::Gaming, entry(2), &json!({"k": false}), false);
         assert_eq!(std::fs::read_to_string(&seen_path).unwrap(), seen_before);
-        assert_eq!(seen_all[Goal::Gaming.key()]["verdicts"]["k"], true);
         assert_eq!(history_last(&hist, Goal::Gaming).unwrap()["t"], 1);
         let text = std::fs::read_to_string(&hist).unwrap();
         assert!(text.lines().any(|l| l.contains("\"invalid\":\"context_changed\"")));
         // The next steady run is compared with the last valid one and recorded.
-        persist_run(&hist, &seen_path, Goal::Gaming, entry(3), &json!({"k": false}), &mut seen_all, true);
+        persist_run(&hist, &seen_path, Goal::Gaming, entry(3), &json!({"k": false}), true);
         assert_eq!(history_last(&hist, Goal::Gaming).unwrap()["t"], 3);
-        assert_eq!(seen_all[Goal::Gaming.key()]["verdicts"]["k"], false);
+        assert_eq!(read_seen(&seen_path)[Goal::Gaming.key()]["verdicts"]["k"], false);
+        assert_eq!(read_seen(&seen_path)["desktop"]["verdicts"]["other"], true);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

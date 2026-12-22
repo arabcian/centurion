@@ -429,8 +429,14 @@ pub fn metric_effects(refs: &[Sample], cands: &[Sample]) -> BTreeMap<Metric, f64
 /// Metric effects folded into the four measurable objectives (mean per objective).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Measured { pub lat: Option<f64>, pub thr: Option<f64>, pub pwr: Option<f64>, pub mem: Option<f64>,
-                      /// Evidence weight behind these numbers (recency- and kernel-weighted run count).
-                      pub n: f64 }
+                      /// Evidence weight behind these numbers (recency- and kernel-weighted run count):
+                      /// the weakest objective's, for reports. A decision reads `ns` or `evidence`.
+                      pub n: f64,
+                      /// The same per objective (latency, throughput, power, memory).
+                      pub ns: [f64; 4] }
+
+/// Runs a structural estimate is worth next to measurements (`autotune::overlay`).
+pub const ESTIMATE_RUNS: f64 = 1.0;
 
 pub fn fold(effects: &BTreeMap<Metric, f64>) -> Measured {
     let mean = |o: Objective| {
@@ -438,13 +444,29 @@ pub fn fold(effects: &BTreeMap<Metric, f64>) -> Measured {
         for (m, e) in effects.iter().filter(|(m, _)| m.objective() == o) { let a = fam.entry(m.family()).or_default(); a.0 += e; a.1 += 1.0; }
         (!fam.is_empty()).then(|| fam.values().map(|(s, n)| s / n).sum::<f64>() / fam.len() as f64 * objective_gain(fam.len()))
     };
-    Measured { lat: mean(Objective::Lat), thr: mean(Objective::Thr), pwr: mean(Objective::Pwr), mem: mean(Objective::Mem), n: 1.0 }
+    Measured { lat: mean(Objective::Lat), thr: mean(Objective::Thr), pwr: mean(Objective::Pwr), mem: mean(Objective::Mem), n: 1.0, ns: [1.0; 4] }
 }
 
 type StoredModelInput = (Vec<Factor>, Vec<model::Row>, Vec<Option<Hyper>>, String);
 impl Measured {
+    /// The reference itself: no effect, known.
+    pub fn zero() -> Measured { Measured { lat: Some(0.0), thr: Some(0.0), pwr: Some(0.0), mem: Some(0.0), n: 99.0, ns: [99.0; 4] } }
+    pub fn objectives(&self) -> [Option<f64>; 4] { [self.lat, self.thr, self.pwr, self.mem] }
+    /// From per-objective effects with their evidence; an objective without an effect has none.
+    fn of(y: [Option<f64>; 4], ns: [f64; 4]) -> Measured {
+        let ns: [f64; 4] = std::array::from_fn(|i| if y[i].is_some() { ns[i] } else { 0.0 });
+        let n = (0..4).filter(|&i| y[i].is_some()).map(|i| ns[i]).fold(f64::INFINITY, f64::min);
+        Measured { lat: y[0], thr: y[1], pwr: y[2], mem: y[3], n: if n.is_finite() { n } else { 0.0 }, ns }
+    }
+    /// Evidence for a goal: the least of the objectives it weighs (`w`: latency, throughput, power,
+    /// memory). An objective nobody asks for does not hold back the others.
+    pub fn evidence(&self, w: [f64; 4]) -> f64 {
+        let n = self.objectives().iter().enumerate().filter(|(i, y)| y.is_some() && w[*i] > 0.0).map(|(i, _)| self.ns[i]).fold(f64::INFINITY, f64::min);
+        if n.is_finite() { n } else { 0.0 }
+    }
     fn from_json(v: &Value) -> Measured {
-        Measured { lat: v["lat"].as_f64(), thr: v["thr"].as_f64(), pwr: v["pwr"].as_f64(), mem: v["mem"].as_f64(), n: v["n"].as_f64().unwrap_or(1.0) }
+        let n = v["n"].as_f64().unwrap_or(1.0);
+        Measured { lat: v["lat"].as_f64(), thr: v["thr"].as_f64(), pwr: v["pwr"].as_f64(), mem: v["mem"].as_f64(), n, ns: [n; 4] }
     }
 }
 
@@ -1000,7 +1022,7 @@ pub fn env_weight(cur: &Value, row: &Value) -> f64 {
 
 fn neg(m: Measured) -> Measured {
     let n = |x: Option<f64>| x.map(|v| -v);
-    Measured { lat: n(m.lat), thr: n(m.thr), pwr: n(m.pwr), mem: n(m.mem), n: m.n }
+    Measured { lat: n(m.lat), thr: n(m.thr), pwr: n(m.pwr), mem: n(m.mem), ..m }
 }
 
 fn major_minor(k: &str) -> String { k.split(['.', '-']).take(2).collect::<Vec<_>>().join(".") }
@@ -1013,13 +1035,26 @@ pub fn aggregate(recs: &[Rec], now: u64, kernel: &str) -> Option<Measured> {
         let age = now.saturating_sub(r.t) as f64 / 86_400.0;
         0.5f64.powf(age / HALF_LIFE_DAYS) * if kernel.is_empty() || major_minor(&r.kernel) == mm { 1.0 } else { 0.5 }
     }).collect();
-    let field = |f: &dyn Fn(&Measured) -> Option<f64>| {
+    let field = |i: usize| {
         let (mut s, mut ws) = (0.0, 0.0);
-        for (r, wt) in recs.iter().zip(&w) { if let Some(x) = f(&r.m) { s += x * wt; ws += wt; } }
-        (ws > 0.0).then(|| s / ws)
+        for (r, wt) in recs.iter().zip(&w) { if let Some(x) = r.m.objectives()[i] { s += x * wt; ws += wt; } }
+        ((ws > 0.0).then(|| s / ws), ws)
     };
-    let n: f64 = w.iter().sum();
-    (n > 0.0).then(|| Measured { lat: field(&|m| m.lat), thr: field(&|m| m.thr), pwr: field(&|m| m.pwr), mem: field(&|m| m.mem), n })
+    let f: [(Option<f64>, f64); 4] = std::array::from_fn(field);
+    (w.iter().sum::<f64>() > 0.0).then(|| Measured { n: w.iter().sum(), ..Measured::of(f.map(|x| x.0), f.map(|x| x.1)) })
+}
+
+/// One objective's idle and load measurements as one (effect, evidence), each phase with its own
+/// evidence. Mixed into an estimate (weight n / (n + `ESTIMATE_RUNS`)) the pair gives what mixing each
+/// phase first and blending by `load` afterwards gives: a phase measured once does not take the say
+/// of one measured thirty times. Without evidence in either phase: the plain blend.
+fn blend_phases(idle: (f64, f64), load_m: (f64, f64), load: f64) -> (Option<f64>, f64) {
+    const K: f64 = ESTIMATE_RUNS;
+    let say = |share: f64, n: f64| share * n.max(0.0) / (n.max(0.0) + K);
+    let (a, b) = (say(1.0 - load, idle.1), say(load, load_m.1));
+    let s = a + b;
+    if s <= 0.0 { return (Some((1.0 - load) * idle.0 + load * load_m.0), 0.0); }
+    (Some((a * idle.0 + b * load_m.0) / s), K * s / (1.0 - s))
 }
 
 impl Calibration {
@@ -1047,8 +1082,8 @@ impl Calibration {
         let b = at(reference)?;
         if value == g.reference { return Some(neg(b)); }
         let a = at(value)?;
-        let d = |x: Option<f64>, y: Option<f64>| Some(x? - y?);
-        Some(Measured { lat: d(a.lat, b.lat), thr: d(a.thr, b.thr), pwr: d(a.pwr, b.pwr), mem: d(a.mem, b.mem), n: a.n.min(b.n) })
+        let (x, y) = (a.objectives(), b.objectives());
+        Some(Measured { n: a.n.min(b.n), ..Measured::of(std::array::from_fn(|i| Some(x[i]? - y[i]?)), std::array::from_fn(|i| a.ns[i].min(b.ns[i]))) })
     }
     /// The phases blended for a goal: idle and load by `b.load` (a phase without data leaves
     /// the other in full); a knob of the IO phase is measured there only and its effects are
@@ -1058,22 +1093,24 @@ impl Calibration {
         if io_key(key) {
             if let Some(m) = self.get_phase(key, reference, value, Phase::Io) {
                 let sc = |x: Option<f64>| x.map(|v| v * b.io);
-                return Some(Measured { lat: sc(m.lat), thr: sc(m.thr), pwr: sc(m.pwr), mem: sc(m.mem), n: m.n });
+                return Some(Measured { lat: sc(m.lat), thr: sc(m.thr), pwr: sc(m.pwr), mem: sc(m.mem), ..m });
             }
         }
         let load = b.load;
         let (i, l) = (self.get_phase(key, reference, value, Phase::Idle), self.get_phase(key, reference, value, Phase::Load));
-        let mix = |a: Option<f64>, b: Option<f64>| match (a, b) {
-            (Some(x), Some(y)) => Some((1.0 - load) * x + load * y),
-            (x, None) => x,
-            (None, y) => y,
-        };
         match (i, l) {
             (None, None) => None,
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b),
-            (Some(a), Some(b)) => Some(Measured { lat: mix(a.lat, b.lat), thr: mix(a.thr, b.thr), pwr: mix(a.pwr, b.pwr),
-                                                  mem: mix(a.mem, b.mem), n: a.n.min(b.n) }),
+            (Some(a), Some(b)) => {
+                let (x, y) = (a.objectives(), b.objectives());
+                let c: [(Option<f64>, f64); 4] = std::array::from_fn(|o| match (x[o], y[o]) {
+                    (Some(p), Some(q)) => blend_phases((p, a.ns[o]), (q, b.ns[o]), load),
+                    (p, None) => (p, a.ns[o]),
+                    (None, q) => (q, b.ns[o]),
+                });
+                Some(Measured::of(c.map(|v| v.0), c.map(|v| v.1)))
+            }
         }
     }
     pub fn new(fingerprint: Fingerprint) -> Calibration { Calibration { fingerprint, ..Default::default() } }
@@ -1552,15 +1589,11 @@ impl Calibration {
             if !space.factors[i].values.iter().any(|v| v == reference) { return None; }
             f = model::sub(&f, &model::ctx_func(space, &[(key.to_owned(), reference.to_owned())], &self.target.borrow())?);
         }
-        let (mut m, mut n, mut any) = (Measured::default(), f64::MAX, false);
-        for (o, fit) in pf.fits.iter().enumerate() {
-            let Some(fit) = fit else { continue };
-            let (mu, var, prior) = (fit.mean(&f), fit.var(&f), fit.prior(&f, &f));
-            n = n.min((prior / var.max(1e-12) - 1.0).clamp(0.0, 30.0));
-            match o { 0 => m.lat = Some(mu), 1 => m.thr = Some(mu), 2 => m.pwr = Some(mu), _ => m.mem = Some(mu) }
-            any = true;
-        }
-        any.then(|| { m.n = n; m })
+        let c: [Option<(f64, f64)>; 4] = std::array::from_fn(|o| {
+            let fit = pf.fits[o].as_ref()?;
+            Some((fit.mean(&f), (fit.prior(&f, &f) / fit.var(&f).max(1e-12) - 1.0).clamp(0.0, 30.0)))
+        });
+        c.iter().any(Option::is_some).then(|| Measured::of(c.map(|x| x.map(|v| v.0)), c.map(|x| x.map_or(0.0, |v| v.1))))
     }
     /// Utility model of one phase for objective weights (latency, throughput, power, footprint).
     pub fn phase_model(&self, phase: Phase, wts: [f64; 4]) -> Option<Model> {
@@ -2436,8 +2469,8 @@ pub fn curve(points: &[(i64, Measured)]) -> Vec<(i64, Measured)> {
         if mid <= *a || mid >= *b { continue; }
         let t = ((mid as f64 + 1.0).log2() - (*a as f64 + 1.0).log2()) / ((*b as f64 + 1.0).log2() - (*a as f64 + 1.0).log2());
         let lerp = |x: Option<f64>, y: Option<f64>| Some(x? + (y? - x?) * t);
-        out.push((mid, Measured { lat: lerp(ma.lat, mb.lat), thr: lerp(ma.thr, mb.thr), pwr: lerp(ma.pwr, mb.pwr),
-                                  mem: lerp(ma.mem, mb.mem), n: ma.n.min(mb.n) * 0.5 }));
+        let (x, y) = (ma.objectives(), mb.objectives());
+        out.push((mid, Measured { n: ma.n.min(mb.n) * 0.5, ..Measured::of(std::array::from_fn(|i| lerp(x[i], y[i])), std::array::from_fn(|i| ma.ns[i].min(mb.ns[i]) * 0.5)) }));
     }
     out
 }
@@ -2556,7 +2589,7 @@ mod tests {
     }
     use super::*;
     fn s(pairs: &[(Metric, f64)]) -> Sample { pairs.iter().copied().collect() }
-    fn m(lat: f64, thr: f64) -> Measured { Measured { lat: Some(lat), thr: Some(thr), pwr: None, mem: None, n: 1.0 } }
+    fn m(lat: f64, thr: f64) -> Measured { Measured { lat: Some(lat), thr: Some(thr), pwr: None, mem: None, n: 1.0, ns: [1.0; 4] } }
 
     /// Every EEVDF/scheduler feature bit in the table is either measured by the calibration or named in
     /// EXCLUDED with a reason: a new bit cannot silently fall out of (or into) the plan.
@@ -2604,6 +2637,21 @@ mod tests {
     }
 
     #[test]
+    fn a_barely_measured_phase_does_not_take_the_say_of_a_well_measured_one() {
+        let (v, n) = blend_phases((0.2, 30.0), (-0.2, 0.5), 0.5);
+        assert!(v.unwrap() > 0.09 && n > 1.0, "{v:?} {n}");
+        // The same evidence in both: the plain blend. None in either: the plain blend, worth nothing.
+        let (v, n) = blend_phases((0.2, 4.0), (-0.1, 4.0), 0.25);
+        assert!((v.unwrap() - 0.125).abs() < 1e-12 && (n - 4.0).abs() < 1e-9);
+        let (v, n) = blend_phases((0.2, 0.0), (-0.1, 0.0), 0.25);
+        assert!((v.unwrap() - 0.125).abs() < 1e-12 && n == 0.0);
+        // Evidence for a goal is that of the objectives it weighs.
+        let m = Measured::of([None, Some(0.1), None, Some(0.0)], [9.0, 8.0, 7.0, 0.1]);
+        assert_eq!((m.evidence([1.0, 1.0, 1.0, 0.0]), m.evidence([1.0, 1.0, 1.0, 1.0]), m.n), (8.0, 0.1, 0.1));
+        assert_eq!(m.evidence([1.0, 0.0, 1.0, 0.0]), 0.0, "nothing measured that the goal weighs");
+    }
+
+    #[test]
     fn signature_accumulates_weights_and_migrates() {
         let now = 400 * 86_400;
         let mut c = Calibration { kernel: "7.2.8".into(), now, ..Default::default() };
@@ -2621,7 +2669,12 @@ mod tests {
         assert!((c2.get_phase("k", "128", "256", Phase::Idle).unwrap().n - 0.5).abs() < 1e-9);
         // Blend + rebase + unsafe + roundtrip.
         let b = c.get("k", "128", "1024", Blend { load: 0.6, io: 1.0 }).unwrap();
-        assert!((b.lat.unwrap() - 0.6 * -0.2).abs() < 1e-9);
+        // Mixed into any estimate, the blend gives what the phases give mixed in one by one, each by its
+        // own evidence (idle 1.5 runs, load 1).
+        for est in [0.0, 0.3, -1.0] {
+            let mix = |n: f64, v: f64| (n * v + est) / (n + 1.0);
+            assert!((mix(b.ns[0], b.lat.unwrap()) - (0.4 * mix(1.5, 0.0) + 0.6 * mix(1.0, -0.2))).abs() < 1e-9);
+        }
         assert!((c.get_phase("k", "256", "1024", Phase::Idle).unwrap().thr.unwrap() - (0.25 / 1.5 - 0.04)).abs() < 1e-9);
         assert!(c.is_unsafe("k", "4096"));
         let mut back = Calibration::from_json(&c.to_json());
@@ -2900,8 +2953,8 @@ mod tests {
         let mut c = Calibration::default();
         c.refs.insert("vm.a".into(), "0".into());
         let cx = c.add_context(json!({"profile": "performance", "power": "ac", "limits": {"ppt_pl1_spl": 120}}));
-        c.add("vm.a", "0", "1", Phase::Idle, Some(Measured { lat: Some(0.1), thr: None, pwr: Some(f64::NAN), mem: Some(-0.0), n: 1.0 }), (false, 5, "6.18 çekirdek"));
-        c.add("vm.a", "0", "2", Phase::Load, Some(Measured { lat: None, thr: Some(1e-300), pwr: Some(3.0), mem: None, n: 2.0 }), (true, 7, ""));
+        c.add("vm.a", "0", "1", Phase::Idle, Some(Measured { lat: Some(0.1), thr: None, pwr: Some(f64::NAN), mem: Some(-0.0), n: 1.0, ns: [1.0; 4] }), (false, 5, "6.18 çekirdek"));
+        c.add("vm.a", "0", "2", Phase::Load, Some(Measured { lat: None, thr: Some(1e-300), pwr: Some(3.0), mem: None, n: 2.0, ns: [2.0; 4] }), (true, 7, ""));
         c.add("blk.\"q\"", "mq-deadline", "none", Phase::Io, None, (true, 9, "k"));
         c.unsafe_sets.push(vec![("vm.a".into(), "9".into())]);
         let long = "x".repeat(pad);
