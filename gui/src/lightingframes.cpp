@@ -1146,7 +1146,7 @@ static void trackEdge(const QImage &pixels, int columns, MotionHistory &state) {
             state.wavePower[x] = std::min(1.0, distance(next, average) / 145.0);
             average = next;
         }
-        if (state.waveAge[x] > 0.55) state.wavePower[x] = 0;
+        if (state.waveAge[x] > 0.64) state.wavePower[x] = 0;
         // The picture may stand still by now: the caller keeps drawing until the colour has arrived.
         if (state.wavePower[x] > 0 || distance(smooth, next) > 0.5) state.edgeMoving = true;
         state.edgeColors[x] = rounded(smooth);
@@ -1154,17 +1154,24 @@ static void trackEdge(const QImage &pixels, int columns, MotionHistory &state) {
     state.edgeReady = true;
 }
 
-static QRgb edgeGlow(const MotionHistory &state, int x, double depth) {
+// `spread`: a wave reaches the three columns to each side too, 30 ms later per column, so its front is an arc.
+static QRgb edgeGlow(const MotionHistory &state, int x, double depth, bool spread) {
     float sourceHue, saturation, value;
     QColor(state.edgeColors[x]).getHsvF(&sourceHue, &saturation, &value);
     const double hue = sourceHue < 0 ? 0.60 : sourceHue;
     const double reach = 1.0 - depth * (0.95 - 0.21 * value);
     const QRgb body = hsv(hue + depth * 0.12, saturation,
                           std::min(1.0, value * 1.25) * reach);
-    const double offset = (state.waveAge[x] - depth * 0.40) / 0.095;
-    const double wave = state.wavePower[x] * std::exp(-offset * offset);
+    double wave = 0;
+    int source = x;
+    for (int column = std::max(0, x - 3 * spread); column <= std::min(15, x + 3 * spread); ++column) {
+        const int away = std::abs(column - x);
+        const double offset = (state.waveAge[column] - 0.03 * away - depth * 0.40) / 0.095;
+        const double light = state.wavePower[column] * std::pow(0.75, away) * std::exp(-offset * offset);
+        if (light > wave) wave = light, source = column;
+    }
     // The wave stands out against the colour the edge is moving to, not against the blend on the way there.
-    const float target = QColor(rounded(state.edgeAverage[x])).hueF();
+    const float target = QColor(rounded(state.edgeAverage[source])).hueF();
     return overAmbient(mix(body, hsv((target < 0 ? 0.60 : target) + 0.44, 0.68, 1), wave), qRgb(3, 1, 10));
 }
 
@@ -1339,7 +1346,10 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             break;
         }
         case LiveMode::ScreenEdge:
-            color = edgeGlow(state, x, fourZones ? 0.0 : p.y());
+            color = edgeGlow(state, x, fourZones ? 0.0 : p.y(), !fourZones);
+            // The wave breaks into sparks on the front strip.
+            if (layout.role(lamp) == LampRole::Front && sparkle(lamp, unsigned(state.clock * 16)) < 0.4)
+                color = mix(color, qRgb(255, 250, 235), state.wavePower[x] * std::clamp(1 - std::abs(state.waveAge[x] - 0.48) / 0.14, 0.0, 1.0));
             break;
         case LiveMode::SceneCurtain: {
             // Vertical pleats bend at the foot. A curved gold seam reveals the new

@@ -610,6 +610,37 @@ static void weaveTests(const LampLayout &board) {
     check(levels.steps[0][0].repeats >= 4, "a repeated step is counted");
 }
 
+static int colorGap(QRgb a, QRgb b) {
+    return std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
+}
+
+// E-12: a change in one column spreads to its neighbours as an arc.
+static void edgeWaveTests(const LampLayout &board) {
+    LampLayout grid;
+    for (int y = 0; y < 6; ++y)
+        for (int x = 0; x < 16; ++x) grid.lamps.append({(x + 0.5) / 16, y / 5.0});
+    QImage image(64, 36, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    for (const auto &layout : {grid, board}) {
+        MotionHistory edge;
+        edge.seconds = 1.0 / 30;
+        const auto still = frameColors(screenFrame(layout, image, LiveMode::ScreenEdge, &edge));
+        QImage changed = image;
+        for (int y = 0; y < 36; ++y)
+            for (int x = 32; x < 36; ++x) changed.setPixelColor(x, y, Qt::blue);
+        std::array<int, 16> arrival{};
+        for (int frame = 1; frame < 30; ++frame) {
+            const auto now = frameColors(screenFrame(layout, changed, LiveMode::ScreenEdge, &edge));
+            if (layout.lamps.size() != grid.lamps.size()) continue;
+            for (int x = 0; x < 16; ++x)
+                if (!arrival[x] && colorGap(now[16 + x], still[16 + x]) > 60) arrival[x] = frame;
+        }
+        if (layout.lamps.size() == grid.lamps.size())
+            check(arrival[8] && arrival[10] > arrival[8] && arrival[6] > arrival[8] && !arrival[12] && !arrival[4], "the wave's front is an arc");
+        check(!edge.edgeMoving, "the wave ends");
+    }
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -985,6 +1016,7 @@ int main() {
     loomTests();
     gardenTests(board);
     weaveTests(board);
+    edgeWaveTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);
