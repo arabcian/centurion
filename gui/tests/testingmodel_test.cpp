@@ -605,11 +605,12 @@ int main(int argc, char **argv) {
     CHECK(contains(drift, "No persistent limit change observed") && line.size() == 7);
     CHECK((line.at(0).mid(0, 2) == QStringList{"12:00:00", "Observation started"}) && (line.at(1) == QStringList{"12:00:03", "ACPI Fn+Q", QString::fromUtf8("cTGP 125 W · GPU power (W) 25 · battery 80%")}));
     CHECK((line.at(2).mid(0, 2) == QStringList{QString::fromUtf8("12:00:05 – 12:00:10"), QString::fromUtf8("Scene “Quiet” → “Game”")}));
-    CHECK(line.at(3).at(1) == QString::fromUtf8("X3D mode frequency → cache") && line.at(5).at(1) == "Battery loss on the adapter first seen" && line.last().at(1) == "Stopped");
+    CHECK(line.at(3).at(1) == QString::fromUtf8("X3D mode frequency → cache") && (line.at(5).mid(0, 2) == QStringList{QString::fromUtf8("12:00:10 – 12:00:15"), "Battery loss on the adapter first seen"}) && line.last().at(1) == "Stopped");
     CHECK(!line.at(4).at(1).contains("Battery status") && table(drift, "Conditions").rows.contains(QStringList{"Battery status", "Full", "Not charging"}));
     CHECK(table(drift, "Conditions").rows.contains(QStringList{"Scene result", "Partly applied", "Applied"}));
     diag::redactPrivateFields(drift);
     CHECK(!contains(drift, "Quiet") && !contains(drift, "Game”"));
+    CHECK((table(watch(step).report(), "Timeline").rows.at(1).mid(0, 2) == QStringList{QString::fromUtf8("12:00:15 – 12:00:20"), QString::fromUtf8("PL1 (W) 60 → 75")}));
     // A changed CPU limit does not hide that only the GPU's consumption rose; a changed GPU limit does.
     for (const auto &[limit, only] : {std::pair{"lenovo-wmi-other-0/ppt_pl1_spl (W)", true}, {"lenovo-wmi-other-0/gpu_nv_ctgp (W)", false}})
         CHECK(contains(watch({60, 60, 60, 60}, [&](LimitLog &, int i, LimitSample &s) {

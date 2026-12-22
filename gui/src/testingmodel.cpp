@@ -2088,11 +2088,14 @@ void LimitLog::addTimeline(diag::Report &out) const {
     QList<Row> rows;
     for (const auto &event : events_) rows.append({event.at, event.since, event.text});
     const auto value = [](double v) { return QString::number(std::round(v * 10) / 10); };
-    for (const auto &c : changes_) rows.append({c.at, {}, QStringLiteral("%1 %2 → %3").arg(c.limit, value(c.from), value(c.to)), diag::Level::Review});
-    for (const auto &c : brief_) rows.append({c.at, {}, Text::tr("%1 %2 → %3 in one reading only").arg(c.limit, value(c.from), value(c.to))});
+    for (const auto &c : changes_) rows.append({c.at, c.since, QStringLiteral("%1 %2 → %3").arg(c.limit, value(c.from), value(c.to)), diag::Level::Review});
+    for (const auto &c : brief_) rows.append({c.at, c.since, Text::tr("%1 %2 → %3 in one reading only").arg(c.limit, value(c.from), value(c.to))});
     auto losses = losses_;
     if (drain_.recorded) losses.append(currentLoss({}));
-    for (const auto &loss : std::as_const(losses)) rows.append({loss.seen, {}, Text::tr("Battery loss on the adapter first seen"), diag::Level::Review});
+    for (const auto &loss : std::as_const(losses)) {
+        const auto seen = std::find_if(power_.cbegin(), power_.cend(), [&loss](const PowerPoint &p) { return p.at >= loss.seen; });
+        rows.append({loss.seen, seen == power_.cbegin() ? QDateTime() : std::prev(seen)->at, Text::tr("Battery loss on the adapter first seen"), diag::Level::Review});
+    }
     std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.at < b.at; });
     rows.prepend({power_.first().at, {}, Text::tr("Observation started")});
     constexpr qsizetype MaxRows = 500;
