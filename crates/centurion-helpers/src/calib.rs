@@ -1894,7 +1894,7 @@ impl Calibration {
             }
         }
         let mut out: Vec<_> = by.into_iter().map(|(k, (n, w))| (k.to_owned(), n, w / n as f64)).collect();
-        out.sort_by(|a, b| b.1.cmp(&a.1));
+        out.sort_by_key(|c| std::cmp::Reverse(c.1));
         out
     }
     /// What the log holds on `key` in `phase` (all values), in full runs on this kernel: drives "least

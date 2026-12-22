@@ -13956,7 +13956,6 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     <context>
         <name>OptimizeTab</name>
         <message><source>&quot;%1&quot; has no recorded goal. Which goal should the measurement be judged by (with that goal&apos;s default weights)?</source><translation>&quot;%1&quot; için kayıtlı hedef yok. Ölçüm hangi hedefe göre (o hedefin varsayılan ağırlıklarıyla) değerlendirilsin?</translation></message>
-        <message><source>%1% (needs two launches of each)</source><translation>%1% (her birinden iki başlatma gerekli)</translation></message>
         <message><source>Against the boot value: %1</source><translation>Açılış değerine göre: %1</translation></message>
         <message><source>Also plan for my own weights (%1)</source><translation>Kendi ağırlıklarım için de planla (%1)</translation></message>
         <message><source>Effects: %1 uncertain · %2 measured, too small to see · %3 measured, not decided yet · %4 never measured</source><translation>Etkiler: %1 belirsiz · %2 ölçüldü, görülemeyecek kadar küçük · %3 ölçüldü, henüz karar verilemedi · %4 hiç ölçülmedi</translation></message>
@@ -45967,6 +45966,8 @@ Now: %2</source>
     </context>
     <context>
         <name>AutotuneReport</name>
+        <message><source>%1% (needs two launches of each)</source><translation>%1% (her birinden iki başlatma gerekli)</translation></message>
+        <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
         <message><source>Rule</source><translation>Kural</translation></message>
         <message><source>Estimate</source><translation>Tahmin</translation></message>
         <message><source>Measured</source><translation>Ölçülen</translation></message>

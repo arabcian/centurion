@@ -55,6 +55,11 @@ int main(int argc, char **argv) {
     // A report from before the field: no decisions, the dialog keeps its old layout.
     CHECK(decisionsByKey(QJsonObject{{"rationale", QJsonObject{}}}).isEmpty());
 
+    // A game's A/B figure: with its interval, without one (a single launch of a side), and without data.
+    CHECK(frameReduction(QJsonObject{{"reduction", 3.14}, {"ci95", QJsonArray{0.4, 5.72}}}) == QStringLiteral("3.1% (0.4 … 5.7)"));
+    CHECK(frameReduction(QJsonObject{{"reduction", -2.0}, {"ci95", QJsonValue::Null}}) == "-2.0% (needs two launches of each)");
+    CHECK(frameReduction(QJsonObject{}) == "Unknown");
+
     // Labels are translated at call time; keys, values, reasons and unknown sources are not.
     CHECK(objectiveName("power") == "power" && objectiveName("other") == "other");
     Marker marker;

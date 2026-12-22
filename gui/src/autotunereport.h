@@ -33,4 +33,7 @@ int winnerUnder(const QJsonArray &trace, const QJsonObject &weights);
 // Why the winner changes between two weight sets: the objective whose weight change moved the
 // new winner's lead over the old winner the most (its key, "power"); empty when the winner stays.
 QString decidingObjective(const QJsonArray &trace, const QJsonObject &before, const QJsonObject &after);
+
+// One frame-time figure of a game's A/B summary ({"reduction", "ci95"}): "3.1% (0.4 … 5.7)", percent.
+QString frameReduction(const QJsonObject &figure);
 }

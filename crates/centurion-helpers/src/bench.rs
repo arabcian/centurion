@@ -1916,4 +1916,20 @@ mod tests {
         assert!(pingpong_burst(58).is_some_and(|v| v.len() == 58));
         if let Some(p) = pingpong_p99_us(200) { assert!(p > 0.0); }
     }
+
+    /// CAL-K02: how often each latency tail of the CPU suite, at its real length, has enough independent
+    /// samples to count. On an otherwise idle machine; it changes no setting.
+    #[test]
+    #[ignore]
+    fn tail_acceptance() {
+        const ROUNDS: usize = 12;
+        let ms = Duration::from_millis;
+        let mut kept = [0; 6];
+        for _ in 0..ROUNDS {
+            let tails = [pingpong_p99_us(2000).is_some(), frame_us(ms(600)).is_some_and(|f| f.0.is_some()), game_loop(ms(720)).is_some_and(|g| g.tail_ms.is_some()),
+                         cache_loop(ms(600)).is_some_and(|c| c.1.is_some()), wake_p99_us(ms(600)).is_some(), contended(ms(600)).frame_tail.is_some()];
+            for (k, t) in kept.iter_mut().zip(tails) { *k += usize::from(t); }
+        }
+        for (name, k) in ["ping-pong", "frame", "game loop", "cache loop", "wake-up", "busy frame"].iter().zip(kept) { eprintln!("TAIL {name}: {k} of {ROUNDS} kept"); }
+    }
 }

@@ -127,5 +127,12 @@ QString decidingObjective(const QJsonArray &trace, const QJsonObject &before, co
     return which;
 }
 
+QString frameReduction(const QJsonObject &figure) {
+    const QJsonValue reduction = figure.value(QStringLiteral("reduction"));
+    if (!reduction.isDouble()) return QCoreApplication::translate("AutotuneReport", "Unknown");
+    const QJsonArray ci = figure.value(QStringLiteral("ci95")).toArray();
+    const auto pct = [](const QJsonValue &v) { return QString::number(v.toDouble(), 'f', 1); };
+    return ci.size() == 2 ? QStringLiteral("%1% (%2 … %3)").arg(pct(reduction), pct(ci.at(0)), pct(ci.at(1)))
+                          : QCoreApplication::translate("AutotuneReport", "%1% (needs two launches of each)").arg(pct(reduction));
 }
-
+}

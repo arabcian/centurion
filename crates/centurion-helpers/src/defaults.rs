@@ -186,7 +186,7 @@ mod tests {
         let rec = |unclean: Value| json!({"clean": false, "kernel": "7.4", "unclean": unclean, "values": {}});
         assert!(at(json!({"clean": true, "values": {}}), "cpu.epp").1.contains("before TLP/Centurion"));
         // TLP ran first: only its own settings are in doubt.
-        assert_eq!(at(rec(json!(["tlp"])), "vm.swappiness").0, true);
+        assert!(at(rec(json!(["tlp"])), "vm.swappiness").0);
         let (own, text) = at(rec(json!(["tlp"])), "cpu.epp");
         assert!(!own && text.contains("may be TLP's"));
         let (own, text) = at(rec(json!(["centurion", "tlp"])), "vm.swappiness");

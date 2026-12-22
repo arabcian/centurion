@@ -1974,7 +1974,7 @@ pub fn dirty_pair(rate_bps: u64, ram_bytes: u64, window_s: f64) -> (u64, u64) {
 
 fn dirty_rules(r: &mut Rules) {
     let p = r.p;
-    if !["vm.dirty_background_bytes", "vm.dirty_bytes"].into_iter().fold(true, |ok, k| r.available(k) && ok) { return; }
+    if ["vm.dirty_background_bytes", "vm.dirty_bytes"].map(|k| r.available(k)).contains(&false) { return; }
     let ram = p.ram_kb * 1024;
     let rate = p.io.bps.max(1);
     let frac = |t: f64| dirty_pair(rate, ram, t).1 as f64 / ram as f64;

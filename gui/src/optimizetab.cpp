@@ -918,14 +918,7 @@ void OptimizeTab::buildUi() {
         summaryTable->setSelectionBehavior(QAbstractItemView::SelectRows);
         for(const auto &entry:sig.value("field_summary").toArray()) {
             const auto s=entry.toObject();
-            const auto figure=[&](const char *key) {
-                const auto f=s.value(QLatin1String(key)).toObject();
-                if(!f.value("reduction").isDouble()) return tr("Unknown");
-                const auto ci=f.value("ci95").toArray();
-                const auto pct=[](const QJsonValue &v) {return QString::number(v.toDouble(),'f',1);};
-                return ci.size()==2 ? QStringLiteral("%1% (%2 … %3)").arg(pct(f.value("reduction")),pct(ci.at(0)),pct(ci.at(1)))
-                                    : tr("%1% (needs two launches of each)").arg(pct(f.value("reduction")));
-            };
+            const auto figure=[&](const char *key) {return autotunereport::frameReduction(s.value(QLatin1String(key)).toObject());};
             const QStringList cells{s.value("game").toString(),s.value("workload").toString(),QString::number(s.value("a").toInt()),
                 QString::number(s.value("b").toInt()),figure("med"),figure("tail"),figure("pacing")};
             const int row=summaryTable->rowCount(); summaryTable->insertRow(row);

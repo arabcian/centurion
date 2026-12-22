@@ -720,7 +720,7 @@ fn local_screening_errors() {
                 let i = rng.below(a.len());
                 let b = a.clone();
                 let f = sc.factors.iter().find(|f| f.key == a[i].0).unwrap();
-                match f.values.iter().filter(|v| **v != a[i].1).next() { Some(v) => a[i].1 = v.clone(), None => { a.remove(i); } }
+                match f.values.iter().find(|v| **v != a[i].1) { Some(v) => a[i].1 = v.clone(), None => { a.remove(i); } }
                 asked += 1;
                 if !m.local_sensitivity_negligible(&a, &b, MARGIN) { continue; }
                 alike += 1;
@@ -767,10 +767,10 @@ fn heat_order_in_the_model() {
                 }
                 let (ps, fits) = fit(&factors, &rows).unwrap();
                 let j = Joint::new(None, Model::new(ps.space.clone(), fits, [1.0, 0.0, 0.0, 0.0]), None, 1.0);
-                let e = j.mean(&vec![heat.clone()]) + 0.03;
+                let e = j.mean(std::slice::from_ref(&heat)) + 0.03;
                 out[mode][0] += e / SEEDS as f64;
                 out[mode][1] += e * e / SEEDS as f64;
-                out[mode][2] += (0..8).map(|i| { let c = vec![kv(&format!("vm.h{i}"), "1")]; (j.mean(&c) - truth(&c)).powi(2) }).sum::<f64>() / 8.0 / SEEDS as f64;
+                out[mode][2] += (0..8).map(|i| { let c: Cfg = vec![kv(&format!("vm.h{i}"), "1")]; (j.mean(&c) - truth(&c)).powi(2) }).sum::<f64>() / 8.0 / SEEDS as f64;
             }
         }
         for (name, o) in ["cool first", "alternating"].iter().zip(out) {
