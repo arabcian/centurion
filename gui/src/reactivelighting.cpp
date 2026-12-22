@@ -56,7 +56,7 @@ bool usesScreen(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass
         || mode == lighting::LiveMode::PanCompass || mode == lighting::LiveMode::SceneCurtain
         || mode == lighting::LiveMode::InkContour || mode == lighting::LiveMode::ShadowTheatre
-        || mode == lighting::LiveMode::DepthOfField;
+        || mode == lighting::LiveMode::DepthOfField || mode == lighting::LiveMode::RainGlass;
 }
 
 // What an effect does, in one sentence (its tile's tooltip).
@@ -79,6 +79,7 @@ QString description(lighting::LiveMode mode) {
     case Mode::PanCompass: return ReactiveLighting::tr("The keys rest in the picture's colors; camera pans send colored bands across them.");
     case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks that dry slowly; the strips show their balance.");
     case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
+    case Mode::RainGlass: return ReactiveLighting::tr("Drops in the picture's colors run down the keys; movement makes it rain harder.");
     case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
     case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");
     case Mode::ShadowTheatre: return ReactiveLighting::tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.");
@@ -105,7 +106,8 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::ChordGarden, "chord-garden"}, {lighting::LiveMode::RhythmWeave, "rhythm-weave"},
     {lighting::LiveMode::PanCompass, "panoramic-compass"}, {lighting::LiveMode::SceneCurtain, "scene-curtain"},
     {lighting::LiveMode::InkContour, "ink-contour"}, {lighting::LiveMode::ShadowTheatre, "shadow-theatre"},
-    {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::ResourceReactive, "resource-reactive"}};
+    {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::RainGlass, "rain-glass"},
+    {lighting::LiveMode::ResourceReactive, "resource-reactive"}};
 
 QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
@@ -359,7 +361,8 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::SceneCurtain, tr("Scene curtain")},
             {Mode::InkContour, tr("Ink contour")},
             {Mode::ShadowTheatre, tr("Shadow theatre")},
-            {Mode::DepthOfField, tr("Depth of field")}, {Mode::ResourceReactive, tr("Resource Reactive")}};
+            {Mode::DepthOfField, tr("Depth of field")}, {Mode::RainGlass, tr("Rain glass")},
+            {Mode::ResourceReactive, tr("Resource Reactive")}};
 }
 
 // Whether this computer can run the effect at all. Switching between effects that need another input

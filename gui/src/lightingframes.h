@@ -37,7 +37,7 @@ inline constexpr double EffectTick = 0.05;
 
 enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass,
                       CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
-                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, ResourceReactive };
+                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, RainGlass, ResourceReactive };
 
 /// Where a lamp sits. A lamp without a key that is in neither strip (a logo) counts as a key.
 enum class LampRole : quint8 { Key, Rear, Front };
@@ -152,6 +152,12 @@ struct MotionHistory {
     struct Ink { double now = 0, wet = 0; QRgb stroke = 0; };
     QVector<Ink> ink;
     double balance = 0.5;
+    /// Rain glass: the drops on their way (age and fall time in seconds), how many have fallen, the share of the next
+    /// one, and how much the picture moves (0..1).
+    struct Drop { double x = 0, age = 1000, fall = 1; };
+    std::array<Drop, 24> drops{};
+    unsigned dropCount = 0;
+    double nextDrop = 0, gust = 0;
     /// Stained glass: what each pane shows, and the pigment it is locked to (-1 = none).
     std::array<Shade, 96> panes{};
     std::array<int, 96> pigment{};

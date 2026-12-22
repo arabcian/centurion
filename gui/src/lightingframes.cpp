@@ -1277,7 +1277,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     }
     // Keys that read the picture around themselves need no tiles.
     const bool perKey = mode == LiveMode::PanCompass || mode == LiveMode::SceneCurtain
-        || mode == LiveMode::ScreenEdge || (!fourZones && (mode == LiveMode::InkContour || mode == LiveMode::ShadowTheatre));
+        || mode == LiveMode::ScreenEdge || mode == LiveMode::RainGlass || (!fourZones && (mode == LiveMode::InkContour || mode == LiveMode::ShadowTheatre));
     for (int y = 0; y < rows && !perKey; ++y) {
         for (int x = 0; x < columns; ++x) {
             auto &tile = tiles[y * columns + x];
@@ -1315,6 +1315,20 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         }
     }
     state.glazed = glass;
+    if (mode == LiveMode::RainGlass) {
+        // The more the picture moves, the harder it rains and the faster the drops run.
+        const double seconds = ticks * EffectTick;
+        int change = 0;
+        for (int y = 0; y < 36 && !state.previous.isNull(); y += 2)
+            for (int x = 0; x < 64; x += 2) change += colorDistance(pixels.pixel(x, y), state.previous.pixel(x, y));
+        state.gust = std::lerp(state.gust, std::min(1.0, change / (18 * 32 * 12.0)), 1 - std::exp(-seconds / 0.7));
+        for (auto &drop : state.drops) drop.age += seconds;
+        state.nextDrop += std::lerp(1.5, 9.0, state.gust) * seconds;
+        for (; state.nextDrop >= 1; state.nextDrop -= 1, ++state.dropCount)
+            state.drops[state.dropCount % state.drops.size()] = {sparkle(int(state.dropCount), 7), 0, std::lerp(0.9, 0.5, state.gust)};
+        state.previous = pixels;
+        state.moving = true;
+    }
     double inkLevel = 0;
     QRgb ground = 0;
     if (mode == LiveMode::InkContour && !fourZones) {
@@ -1390,6 +1404,36 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             double light = value;
             if (joint < 0.11) light = std::max(0.45 * light, std::min(light, 0.25));
             color = hsv(std::max(0.0f, hue), saturation * (1 - 0.25 * beam), std::min(1.0, light * (1 + 0.2 * beam)));
+            break;
+        }
+        case LiveMode::RainGlass: {
+            // Drops start on the rear strip, run down the key rows with a trail in the picture's colour, and splash on
+            // the front strip. Four zones flash in turn instead.
+            constexpr double splash = 0.3;
+            double light = 0;
+            for (size_t i = 0; i < state.drops.size(); ++i) {
+                const auto &drop = state.drops[i];
+                if (drop.age > drop.fall + splash) continue;
+                const double off = std::abs(p.x() - drop.x), head = drop.age / drop.fall;
+                double shine;
+                if (fourZones) {
+                    shine = i % 4 == size_t(lamp) ? std::exp(-drop.age / 0.25) : 0;
+                } else if (layout.role(lamp) == LampRole::Front) {
+                    const double since = drop.age - drop.fall;
+                    shine = since < 0 ? 0 : (1 - since / splash) * std::exp(-std::pow((off - 0.35 * since) / 0.02, 2));
+                } else {
+                    const double behind = head - p.y();
+                    shine = std::exp(-std::pow(off / 0.035, 2)) * (behind < 0 ? std::exp(-std::pow(behind / 0.09, 2)) : std::exp(-behind / 0.22))
+                        * std::clamp((drop.fall + splash - drop.age) / splash, 0.0, 1.0);
+                }
+                light = std::max(light, shine);
+            }
+            float hue, saturation, value;
+            QColor(softColor(pixels, p, 0.20)).getHsvF(&hue, &saturation, &value);
+            const QRgb ground = hsv(std::max(0.0f, hue), saturation, 0.20);
+            // On a grey picture the drops are pale blue.
+            const QRgb water = saturation < 0.15 ? hsv(0.56, 0.45, 1) : hsv(hue, 0.75 * saturation, 1);
+            color = mix(ground, water, light);
             break;
         }
         case LiveMode::ScreenEdge:

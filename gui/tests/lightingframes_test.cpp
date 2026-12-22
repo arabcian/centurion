@@ -719,6 +719,39 @@ static void inkTests(const LampLayout &board) {
     check(!ink.moving && meanStep(dry, screenFrame(board, picture(44), LiveMode::InkContour, &fresh)) < 0.004, "the ink dries");
 }
 
+// N-01: it rains on a still picture too, the same way every time; four zones flash in turn.
+static void rainTests(const LampLayout &board, const LampLayout &zones) {
+    QImage image(64, 36, QImage::Format_RGB32);
+    image.fill(qRgb(30, 90, 160));
+    const auto run = [&](const LampLayout &layout, int frames) {
+        MotionHistory rain;
+        rain.seconds = 1.0 / 30;
+        QVector<QByteArray> shown;
+        for (int i = 0; i < frames; ++i) shown << screenFrame(layout, image, LiveMode::RainGlass, &rain);
+        check(rain.moving, "the rain keeps falling");
+        return shown;
+    };
+    const auto rain = run(board, 240);
+    check(rain == run(board, 240), "the rain repeats itself");
+    int rear = 0, front = 0;
+    for (int second = 1; second < 8; ++second) {
+        bool wet = false;
+        for (int frame = 30 * second; frame < 30 * second + 30; ++frame) {
+            for (int lamp = 0; lamp < 102; ++lamp) wet |= QColor(lampColor(rain[frame], lamp)).value() > 200;
+            for (int lamp = 102; lamp < 244; ++lamp) rear += QColor(lampColor(rain[frame], lamp)).value() > 200;
+            for (int lamp = 244; lamp < 300; ++lamp) front += QColor(lampColor(rain[frame], lamp)).value() > 200;
+        }
+        check(wet, "a drop falls every second");
+    }
+    check(rear > 0 && front > 0, "drops start on the rear strip and splash on the front strip");
+    QVector<int> order;
+    for (const auto &frame : run(zones, 240))
+        for (int zone = 0; zone < 4; ++zone)
+            if (QColor(lampColor(frame, zone)).value() > 200 && (order.isEmpty() || order.last() != zone)) order << zone;
+    check(order.size() >= 8, "zones flash");
+    for (int i = 1; i < order.size(); ++i) check(order[i] == (order[i - 1] + 1) % 4, "zones flash in turn");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -1098,6 +1131,7 @@ int main() {
     glassTests(board);
     curtainTests(board);
     inkTests(board);
+    rainTests(board, lamps);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

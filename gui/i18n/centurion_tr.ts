@@ -38268,6 +38268,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Gölge tiyatrosu</translation>
     </message>
     <message>
+        <source>Rain glass</source>
+        <translation>Yağmur camı</translation>
+    </message>
+    <message>
+        <source>Drops in the picture's colors run down the keys; movement makes it rain harder.</source>
+        <translation>Görüntünün renklerindeki damlalar tuşlardan aşağı süzülür; hareket arttıkça yağmur hızlanır.</translation>
+    </message>
+    <message>
         <source>Resource Reactive</source>
         <translation>Kaynağa duyarlı</translation>
     </message>
