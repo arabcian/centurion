@@ -227,6 +227,78 @@ int main(int argc, char **argv) {
     // A profile that could not be read once did not change.
     CHECK(!contains(watch(step, [](LimitLog &, int i, LimitSample &sample) { if (i == 4) sample.power.profile.clear(); }).report(), "Profile balanced"));
 
+    // The firmware limit stays; brief readings, the driver's limit, scenes and measurements are told apart.
+    drift = watch({60, 60, 75, 60, 60, 60}).report();
+    CHECK(contains(drift, "1 brief changes") && contains(drift, "Brief Changes"));
+    const QString driver = DriverLimit + "0000:01:00.0 (W)";
+    const auto gpu = [&](const QList<double> &limit, const QList<double> &draw) {
+        return watch(QList<double>(draw.size(), 60), [&](LimitLog &, int i, LimitSample &sample) {
+            if (!limit.isEmpty()) sample.limits.insert(driver, limit.at(i));
+            sample.measured.insert(MeasuredGpuPower, draw.at(i));
+        }).report();
+    };
+    drift = gpu({125, 125, 150, 150}, {24, 116, 138, 144});
+    CHECK(contains(drift, "changed 1 times, between 125 W and 150 W") && contains(drift, "stayed the same"));
+    CHECK(!contains(drift, "no visible trigger") && drift.tables.first().levels.first() == diag::Level::Info);
+    drift = gpu({149.6, 150.4, 150.9, 150.2}, {24, 60, 116, 116}); // Dynamic Boost's small swings
+    CHECK(contains(drift, "GPU power rose from 24 W to 116 W") && contains(drift, "Only consumption changed"));
+    CHECK(contains(gpu({}, {24, 60, 116}), "did not report its limit"));
+    drift = watch(step, [](LimitLog &, int i, LimitSample &sample) {
+        sample.conditions = {{"scene", i < 4 ? "" : "Game"}, {"epp", i == 2 ? "" : "power"}};
+        sample.measured.insert(MeasuredCpuPower, i < 4 ? 20 : 50);
+    }).report();
+    CHECK(drift.tables.first().rows.first().last() == "Scene None → Game");
+    CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().at(3) == "Game" && drift.tables.at(2).rows.last().at(5) == "50");
+
+    // Battery loss while the adapter stays connected, whatever the status text says.
+    struct Charge { int pct; double wh = -1; bool online = true; qint64 suspendNs = 0; };
+    const auto battery = [&](const QList<Charge> &charges) {
+        return watch(QList<double>(charges.size(), 60), [&](LimitLog &, int i, LimitSample &sample) {
+            sample.batteryPct = charges.at(i).pct;
+            sample.batteryWh = charges.at(i).wh;
+            sample.adapterOnline = charges.at(i).online;
+            sample.suspendNs = charges.at(i).suspendNs;
+            sample.conditions = {{"battery_status", "Not charging"}, {"charge_type", "Long_Life"}};
+        }).report();
+    };
+    drift = battery({{80}, {79}, {78}});
+    CHECK(contains(drift, "lost 2 percentage points while the adapter") && contains(drift, "Long_Life"));
+    CHECK(contains(battery({{76, 75.93}, {76, 75.88}, {76, 75.83}}), "lost 0.10 Wh while"));
+    CHECK(!contains(battery({{80}, {79, -1, false}, {78}}), "The battery lost")); // lost while unplugged
+    CHECK(!contains(battery({{80}, {78, -1, true, 60000000000}, {78, -1, true, 60000000000}}), "The battery lost")); // lost while asleep
+    drift = battery({{80}, {79}, {80}, {80}});
+    CHECK(contains(drift, "lost 1 percentage points") && contains(drift, "Battery charging"));
+    CHECK(contains(battery({{80}, {80}, {80}}), "No battery loss was observed"));
+    CHECK(!contains(watch(step).report(), "battery loss was observed")); // no reading is not "no loss"
+
+    // Sources: a mismatch shows both values, and a missing range is not a range of zero.
+    const auto source = [&](int sysfs, int wmae) {
+        return LimitLog::Sources{begin, {{"limits", QJsonArray{QJsonObject{{"id", "lenovo-wmi-other-0/gpu_nv_ctgp"}, {"sysfs", sysfs}, {"wmae", wmae}, {"default", 80}},
+            QJsonObject{{"id", "lenovo-wmi-other-0/gpu_nv_ac_offset"}, {"sysfs", 100}, {"min", 10}, {"max", 130}, {"step", 1}}}}}, {}};
+    };
+    auto compared = watch(step);
+    compared.first = source(99, 125);
+    drift = compared.report();
+    CHECK(contains(drift, "The two sources differ") && contains(drift, "99 W") && contains(drift, "125 W") && !contains(drift, "99 W → "));
+    CHECK(contains(drift, "Not reported") && contains(drift, "10 W – 130 W") && !contains(drift, "0 W – 0 W"));
+    compared.first = compared.last = source(99, 99);
+    CHECK(!contains(compared.report(), "The two sources differ"));
+    compared.last = {begin, {}, "helper failed"};
+    CHECK(contains(compared.report(), "could not be compared") && contains(compared.report(), "helper failed"));
+    CHECK(!contains(watch(step).report(), "Limit Sources"));
+
+    put(root, "/sys/class/hwmon/hwmon3/name", "zenpower");
+    put(root, "/sys/class/hwmon/hwmon3/power1_label", "SVI2_P_Core");
+    put(root, "/sys/class/hwmon/hwmon3/power1_input", "30000000");
+    CHECK(!zenpowerPackage(root)); // the core rail is not the package
+    put(root, "/sys/class/hwmon/hwmon3/power3_label", "RAPL_P_Package");
+    put(root, "/sys/class/hwmon/hwmon3/power3_input", "44580000");
+    CHECK(zenpowerPackage(root) == 44.58);
+    put(root, "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor", "powersave");
+    put(root, "/sys/devices/system/cpu/cpufreq/policy1/scaling_governor", "performance");
+    put(root, "/sys/bus/platform/drivers/amd_x3d_vcache/AMDI0101:00/amd_x3d_mode", "frequency");
+    CHECK(cpuConditions(root).value("governor") == "performance, powersave" && cpuConditions(root).value("x3d") == "frequency");
+
     // Sleep cycles.
     const auto sleeps = [&](QJsonArray runs, const QJsonObject &more = {}) {
         QJsonObject run{{"cycles", 3}, {"mode", "s2idle"}, {"ok", true}, {"stopped", "done"}};

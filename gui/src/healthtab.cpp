@@ -538,7 +538,14 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     backup_ = new BackupPage;
     connect(backup_, &BackupPage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::BACKUP, QString(), t, m); });
     addPage(maintenance, backup_, tr("Backups"), QStringLiteral("backup"));
-    addPage(advanced, new LazyWidget([] { return new TestingPage; }), tr("Testing"), QStringLiteral("testing"));
+    addPage(advanced, new LazyWidget([this] {
+        auto *page = new TestingPage;
+        connect(page, &TestingPage::openAdapterHistory, this, [this] {
+            showDiagnostics(DiagnosticsPage::Findings);
+            diagnostics_->showAdapterStability();
+        });
+        return page;
+    }), tr("Testing"), QStringLiteral("testing"));
     // Search-only shortcuts to individual Diagnostics sections and system tools.
     toolResults_ = addGroup(tr("Shortcuts"), true);
     for (const QString &key : {QStringLiteral("investigations"), QStringLiteral("evidence"),

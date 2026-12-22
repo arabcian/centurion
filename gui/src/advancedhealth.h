@@ -3,6 +3,7 @@
 // (H17) and guided triage (H18). Nothing runs until a button is pressed; every source is read-only.
 #include "advanceddiagnostics.h"
 #include "diagreport.h"
+#include "healthcenter.h"
 
 #include <QHash>
 #include <QJsonObject>
@@ -35,6 +36,8 @@ public:
     explicit AdvancedHealthPage(QWidget *parent = nullptr);
     /// Guided triage for a category ("gpu", "storage" …): selects it and runs it (read-only).
     void startTriage(const QString &category);
+    /// Selects one Health Center check by its code; the user runs it.
+    void showCheck(healthcenter::Section section, const QString &code);
     /// Names the "Look next" links ("page:sleep", "tool:USB"); empty hides a link this system lacks.
     void setTargetLabel(std::function<QString(const QString &)> label) { targetLabel_ = std::move(label); }
 

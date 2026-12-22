@@ -17,6 +17,7 @@ public:
     void start(const QString &launcher);
     void stop();
     const healthtesting::LimitLog &log() const { return log_; }
+    healthtesting::LimitLog &log() { return log_; }
     qint64 elapsedMs() const { return clock_.elapsed(); }
 
 Q_SIGNALS:

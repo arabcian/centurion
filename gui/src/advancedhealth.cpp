@@ -557,6 +557,12 @@ void AdvancedHealthPage::startTriage(const QString &category) {
     run();
 }
 
+void AdvancedHealthPage::showCheck(healthcenter::Section section, const QString &code) {
+    if (busy_) return;
+    section_->setCurrentIndex(section_->findData(QString::number(int(section))));
+    feature_->setCurrentIndex(feature_->findData(code));
+}
+
 void AdvancedHealthPage::showRelated(const QStringList &targets) {
     auto *menu = related_->menu();
     menu->clear();

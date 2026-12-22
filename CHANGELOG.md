@@ -97,6 +97,11 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - Every lasting change is listed with its time, profile and power source, and with what else happened then: a profile or adapter
   change, an ACPI event, a suspend or a run of one of Centurion's own helpers.
 - With `ryzen_smu` loaded, it also reads the limits the CPU applies (PPT, TDC, EDC, temperature), not only the firmware's settings.
+- The report also lists values seen in one reading only, scene and CPU policy changes, measured CPU package power, and battery
+  lost while the adapter is connected. It compares the kernel's limits with the firmware method's at the start and end.
+- **Live GPU readings** (off by default) adds the limit the NVIDIA driver enforces and GPU power, load and temperature. It never
+  wakes the GPU, but keeps an awake one from sleeping. **Mark load start** notes when you start and stop a load.
+- **Not tested on Legion hardware yet.**
 
 ### Testing: sleep and wake cycles
 - The new Sleep tab puts the machine to sleep and wakes it with the clock's alarm, 1 to 20 times. After every wake it lists missing

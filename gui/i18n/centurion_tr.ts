@@ -37976,6 +37976,34 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Trigger %1 once in the next five seconds.</source><translation>Önümüzdeki beş saniye içinde %1 işlemini bir kez yapın.</translation></message>
         <message><source>Capture window complete.</source><translation>Kayıt tamamlandı.</translation></message>
         <message><source>Capture window cancelled.</source><translation>Kayıt iptal edildi.</translation></message>
+        <message>
+            <source>Live GPU readings</source>
+            <translation>Canlı GPU ölçümü</translation>
+        </message>
+        <message>
+            <source>Reads GPU power, the driver's limit, load and temperature through NVML with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone.</source>
+            <translation>Her örnekte GPU gücünü, sürücü limitini, yükü ve sıcaklığı NVML ile okur; yalnızca GPU zaten uyanıkken. Bu açıkken GPU uykuya geçemez. Kapalı: GPU'ya dokunulmaz.</translation>
+        </message>
+        <message>
+            <source>Mark load start</source>
+            <translation>Yük başladı</translation>
+        </message>
+        <message>
+            <source>Adapter history (HC18)</source>
+            <translation>Adaptör geçmişi (HC18)</translation>
+        </message>
+        <message>
+            <source>Mark load end</source>
+            <translation>Yük bitti</translation>
+        </message>
+        <message>
+            <source>Load start marked</source>
+            <translation>Yük başlangıcı işaretlendi</translation>
+        </message>
+        <message>
+            <source>Load end marked</source>
+            <translation>Yük bitişi işaretlendi</translation>
+        </message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -38165,7 +38193,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Last</source><translation>Son</translation></message>
         <message><source>Min / max</source><translation>En düşük / en yüksek</translation></message>
         <message><source>SMU rows are the limits the CPU applies now. The others are the settings the firmware reports.</source><translation>SMU satırları işlemcinin o anda uyguladığı limitlerdir. Diğerleri firmware’in bildirdiği ayarlardır.</translation></message>
-        <message><source>Profile and Power Source</source><translation>Profil ve Güç Kaynağı</translation></message>
         <message><source>Since</source><translation>Başlangıç</translation></message>
         <message><source>The CPU's effective limits were not read. %1</source><translation>İşlemcinin etkin limitleri okunmadı. %1</translation></message>
         <message><source>NVMe Load Test</source><translation>NVMe Yük Testi</translation></message>
@@ -38415,6 +38442,282 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Repeatable candidates: %1</source><translation>Tekrarlanabilir adaylar: %1</translation></message>
         <message><source>No repeatable GUID candidate was isolated.</source><translation>Tekrarlanabilir bir GUID adayı ayrıştırılamadı.</translation></message>
         <message><source>A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.</source><translation>Eşleşen kod bir adaydır. Birden çok GUID aynı kodu kullanabilir ve gözlemler bildirimin nedenini kanıtlamaz.</translation></message>
+        <message>
+            <source>Scene</source>
+            <translation>Sahne</translation>
+        </message>
+        <message>
+            <source>Scene result</source>
+            <translation>Sahne sonucu</translation>
+        </message>
+        <message>
+            <source>Game sessions</source>
+            <translation>Oyun oturumları</translation>
+        </message>
+        <message>
+            <source>X3D mode</source>
+            <translation>X3D modu</translation>
+        </message>
+        <message>
+            <source>CPU energy preference (EPP)</source>
+            <translation>CPU enerji tercihi (EPP)</translation>
+        </message>
+        <message>
+            <source>CPU governor</source>
+            <translation>CPU governor</translation>
+        </message>
+        <message>
+            <source>CPU boost</source>
+            <translation>CPU boost</translation>
+        </message>
+        <message>
+            <source>Partly applied</source>
+            <translation>Kısmen uygulandı</translation>
+        </message>
+        <message>
+            <source>Applied</source>
+            <translation>Uygulandı</translation>
+        </message>
+        <message>
+            <source>None</source>
+            <translation>Yok</translation>
+        </message>
+        <message>
+            <source>GPU power (W)</source>
+            <translation>GPU gücü (W)</translation>
+        </message>
+        <message>
+            <source>GPU load (%)</source>
+            <translation>GPU kullanımı (%)</translation>
+        </message>
+        <message>
+            <source>GPU temperature (°C)</source>
+            <translation>GPU sıcaklığı (°C)</translation>
+        </message>
+        <message>
+            <source>CPU package power (W)</source>
+            <translation>CPU paket gücü (W)</translation>
+        </message>
+        <message>
+            <source>CPU temperature (°C)</source>
+            <translation>CPU sıcaklığı (°C)</translation>
+        </message>
+        <message>
+            <source>Adapter disconnected or not confirmed</source>
+            <translation>Adaptör çıkarıldı veya doğrulanamadı</translation>
+        </message>
+        <message>
+            <source>Readings missing or the machine slept</source>
+            <translation>Ölçüm eksik veya sistem uyudu</translation>
+        </message>
+        <message>
+            <source>Battery reading lost</source>
+            <translation>Pil okunamadı</translation>
+        </message>
+        <message>
+            <source>Battery charging</source>
+            <translation>Pil şarj oluyor</translation>
+        </message>
+        <message>
+            <source>End of the observation</source>
+            <translation>Gözlemin sonu</translation>
+        </message>
+        <message>
+            <source>No battery loss was observed while the adapter was connected.</source>
+            <translation>Adaptör bağlıyken pil kaybı gözlenmedi.</translation>
+        </message>
+        <message>
+            <source>Battery Loss on the Adapter</source>
+            <translation>Adaptör Bağlıyken Pil Kaybı</translation>
+        </message>
+        <message>
+            <source>Percentage points</source>
+            <translation>Yüzde puan</translation>
+        </message>
+        <message>
+            <source>Energy (Wh)</source>
+            <translation>Enerji (Wh)</translation>
+        </message>
+        <message>
+            <source>Charge type</source>
+            <translation>Şarj türü</translation>
+        </message>
+        <message>
+            <source>Battery status</source>
+            <translation>Pil durumu</translation>
+        </message>
+        <message>
+            <source>Ended by</source>
+            <translation>Bitiş nedeni</translation>
+        </message>
+        <message>
+            <source>%1 percentage points</source>
+            <translation>%1 yüzde puan</translation>
+        </message>
+        <message>
+            <source>%1 Wh</source>
+            <translation>%1 Wh</translation>
+        </message>
+        <message>
+            <source>The battery lost %1 while the adapter was connected.</source>
+            <translation>Adaptör bağlıyken pil kaybı: %1.</translation>
+        </message>
+        <message>
+            <source>Only loss inside this observation is counted. This alone does not show that the adapter is too weak or faulty.</source>
+            <translation>Yalnızca bu gözlem sırasındaki kayıp sayılır. Bu sonuç tek başına adaptörün yetersiz veya arızalı olduğunu göstermez.</translation>
+        </message>
+        <message>
+            <source>Limit Sources at Start and End</source>
+            <translation>Başlangıç ve Bitişte Limit Kaynakları</translation>
+        </message>
+        <message>
+            <source>Kernel (sysfs)</source>
+            <translation>Çekirdek (sysfs)</translation>
+        </message>
+        <message>
+            <source>Firmware method (WMAE)</source>
+            <translation>Firmware yöntemi (WMAE)</translation>
+        </message>
+        <message>
+            <source>Firmware default</source>
+            <translation>Firmware varsayılanı</translation>
+        </message>
+        <message>
+            <source>Read at %1 and %2. These two readings say nothing about the time between them. A default is what the firmware reports, not a verified value to restore.</source>
+            <translation>%1 ve %2 anında okundu. Bu iki okuma aradaki süre hakkında bilgi vermez. Varsayılan değer firmware’in bildirdiği değerdir, doğrulanmış bir geri alma değeri değildir.</translation>
+        </message>
+        <message>
+            <source>The two sources differ</source>
+            <translation>İki kaynak farklı</translation>
+        </message>
+        <message>
+            <source>Both sources agree</source>
+            <translation>İki kaynak aynı</translation>
+        </message>
+        <message>
+            <source>Kernel value only: acpi_call is not loaded</source>
+            <translation>Yalnızca çekirdek değeri: acpi_call yüklü değil</translation>
+        </message>
+        <message>
+            <source>Kernel value only: the GPU is not available</source>
+            <translation>Yalnızca çekirdek değeri: GPU kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Kernel value only: firmware support was not verified</source>
+            <translation>Yalnızca çekirdek değeri: firmware desteği doğrulanamadı</translation>
+        </message>
+        <message>
+            <source>Kernel value only: the firmware method did not answer</source>
+            <translation>Yalnızca çekirdek değeri: firmware yöntemi yanıt vermedi</translation>
+        </message>
+        <message>
+            <source>Kernel value only</source>
+            <translation>Yalnızca çekirdek değeri</translation>
+        </message>
+        <message>
+            <source>Not reported</source>
+            <translation>Bildirilmiyor</translation>
+        </message>
+        <message>
+            <source>The kernel and the firmware method report different values for a limit.</source>
+            <translation>Çekirdek ve firmware yöntemi bir limit için farklı değerler bildiriyor.</translation>
+        </message>
+        <message>
+            <source>Both are listed. The kernel's copy of a GPU limit without a range can be out of date.</source>
+            <translation>İkisi de listelenir. Aralığı bildirilmeyen bir GPU limitinin çekirdekteki kopyası güncel olmayabilir.</translation>
+        </message>
+        <message>
+            <source>Limit sources could not be compared.</source>
+            <translation>Limit kaynakları karşılaştırılamadı.</translation>
+        </message>
+        <message>
+            <source>The firmware rates the connected adapter below the machine's full power budget.</source>
+            <translation>Firmware, bağlı adaptörü sistemin tam güç bütçesi için yetersiz değerlendiriyor.</translation>
+        </message>
+        <message>
+            <source>This is the firmware's own judgement and is separate from the measured battery loss.</source>
+            <translation>Bu, firmware’in kendi değerlendirmesidir ve ölçülen pil kaybından ayrıdır.</translation>
+        </message>
+        <message>
+            <source>%1 brief changes</source>
+            <translation>%1 kısa süreli değişiklik</translation>
+        </message>
+        <message>
+            <source>These values appeared in one reading only and are not counted as a change.</source>
+            <translation>Bu değerler yalnızca tek bir okumada görüldü ve değişiklik sayılmaz.</translation>
+        </message>
+        <message>
+            <source>The GPU limit reported by the driver changed %1 times, between %2 W and %3 W.</source>
+            <translation>Sürücünün bildirdiği GPU limiti %2 W ile %3 W arasında %1 kez değişti.</translation>
+        </message>
+        <message>
+            <source>A firmware limit also changed; compare the times in the table.</source>
+            <translation>Bir firmware limiti de değişti. Tablodaki zamanları karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>The firmware limits that could be read stayed the same.</source>
+            <translation>Okunabilen firmware limitleri sabit kaldı.</translation>
+        </message>
+        <message>
+            <source>Dynamic Boost can move this limit with the load. The component that changed it could not be identified.</source>
+            <translation>Dynamic Boost bu limiti yüke göre değiştirebilir. Limiti değiştiren bileşen belirlenemedi.</translation>
+        </message>
+        <message>
+            <source>GPU power rose from %1 W to %2 W without a lasting limit change.</source>
+            <translation>GPU gücü, kalıcı bir limit değişikliği olmadan %1 W'tan %2 W'a çıktı.</translation>
+        </message>
+        <message>
+            <source>Only consumption changed. A heavier load explains this without a change of settings.</source>
+            <translation>Yalnızca tüketim değişti. Artan yük, ayar değişmeden bunu açıklayabilir.</translation>
+        </message>
+        <message>
+            <source>The driver did not report its limit, so a change there cannot be ruled out.</source>
+            <translation>Sürücü kendi limitini bildirmedi. Bu nedenle orada bir değişim olmadığı söylenemez.</translation>
+        </message>
+        <message>
+            <source>The NVIDIA driver row is the limit the driver enforces.</source>
+            <translation>NVIDIA driver satırı, sürücünün uyguladığı limittir.</translation>
+        </message>
+        <message>
+            <source>Measured During the Observation</source>
+            <translation>Gözlem Sırasında Ölçülenler</translation>
+        </message>
+        <message>
+            <source>Reading</source>
+            <translation>Ölçüm</translation>
+        </message>
+        <message>
+            <source>CPU package power comes from %1.</source>
+            <translation>CPU paket gücünün kaynağı: %1.</translation>
+        </message>
+        <message>
+            <source>Brief Changes</source>
+            <translation>Kısa Süreli Değişiklikler</translation>
+        </message>
+        <message>
+            <source>Single reading</source>
+            <translation>Tek okuma</translation>
+        </message>
+        <message>
+            <source>Profile, Power Source and Scene</source>
+            <translation>Profil, Güç Kaynağı ve Sahne</translation>
+        </message>
+        <message>
+            <source>GPU power, median (W)</source>
+            <translation>GPU gücü, medyan (W)</translation>
+        </message>
+        <message>
+            <source>CPU package, median (W)</source>
+            <translation>CPU paketi, medyan (W)</translation>
+        </message>
+        <message>
+            <source>Battery</source>
+            <translation>Pil</translation>
+        </message>
+        <message>
+            <source>%1%</source>
+            <translation>%%1</translation>
+        </message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

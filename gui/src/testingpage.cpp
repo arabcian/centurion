@@ -8,6 +8,7 @@
 #include "diagsources.h"
 #include "helperstream.h"
 #include "limitwatch.h"
+#include "testingsampler.h"
 #include "nvmeload.h"
 #include "privileged.h"
 #include "systemdiagnostics.h"
@@ -190,8 +191,13 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     limitsLength_->setAccessibleName(tr("Length of the observation"));
     for (int minutes : {1, 30, 60}) limitsLength_->addItem(tr("%1 min").arg(minutes), minutes);
     limits.controls->insertWidget(0, limitsLength_);
+    limitsGpu_ = new QCheckBox(tr("Live GPU readings"), limits.widget);
+    limitsGpu_->setToolTip(tr("Reads GPU power, the driver's limit, load and temperature through NVML with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone."));
+    limits.controls->insertWidget(1, limitsGpu_);
     limitsStart_ = addButton(limits, tr("Start observation"), [this] { startWatch(); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { watch_->stop(); });
+    limitsMark_ = addButton(limits, tr("Mark load start"), [this] { markLoad(); });
+    addButton(limits, tr("Adapter history (HC18)"), [this] { Q_EMIT openAdapterHistory(); });
 
     for (const auto &[index, section] : QList<QPair<Index, QString>>{
             {Pcie, QStringLiteral("pcie")}, {Nvme, QStringLiteral("nvme")},
@@ -350,6 +356,9 @@ void TestingPage::updateControls() {
     limitsLength_->setEnabled(!watch_);
     limitsStart_->setEnabled(!watch_);
     limitsStop_->setEnabled(watch_);
+    limitsGpu_->setEnabled(!watch_);
+    limitsMark_->setEnabled(watch_);
+    limitsMark_->setText(watch_ && loadMarked_ ? tr("Mark load end") : tr("Mark load start"));
     nvmeRead_->setEnabled(!nvmeBusy_ && !sampling);
     nvmeDrive_->setEnabled(!sampling);
     nvmeLoadStart_->setEnabled(!sampling && !nvmeBusy_ && nvmeDrive_->count() > 0);
@@ -556,7 +565,11 @@ void TestingPage::cancelSampling() {
 void TestingPage::startWatch() {
     if (!unlock::Manager::instance().unlocked() || !isEnabled() || watch_) return;
     const int minutes = limitsLength_->currentData().toInt();
-    watch_ = new LimitWatch([this](auto done) { readInBackground(this, healthtesting::limitSample, std::move(done)); },
+    limitSampler_ = std::make_shared<LimitSampler>();
+    loadMarked_ = false;
+    watch_ = new LimitWatch([this, gpu = limitsGpu_->isChecked()](auto done) {
+        readInBackground(this, [sampler = limitSampler_, gpu] { return sampler->sample(gpu); }, std::move(done));
+    },
                             minutes * 60000, minutes == 1 ? 2000 : 5000, this);
     watchChanges_ = 0;
     connect(watch_, &LimitWatch::sampled, this, [this, minutes] {
@@ -566,8 +579,16 @@ void TestingPage::startWatch() {
         if (std::exchange(watchChanges_, log.changes()) != log.changes()) showReport(Limits, log.report());
     });
     connect(watch_, &LimitWatch::finished, this, [this] {
-        const auto &log = watch_->log();
+        auto log = watch_->log();
+        // Closing the driver session can take a moment; the last reference goes away on a worker.
+        QThreadPool::globalInstance()->start([sampler = std::exchange(limitSampler_, nullptr)]() mutable { sampler.reset(); });
         if (log.samples()) showReport(Limits, log.report());
+        // No closing comparison behind the PIN lock.
+        if (log.samples() && unlock::Manager::instance().unlocked())
+            readLimitSources([this, log](healthtesting::LimitLog::Sources sources) mutable {
+                log.last = std::move(sources);
+                if (!watch_) showReport(Limits, log.report());
+            });
         panes_[Limits].status->setText(tr("Observation ended · %1 samples").arg(log.samples()));
         std::exchange(watch_, nullptr)->deleteLater();
         updateControls();
@@ -575,6 +596,24 @@ void TestingPage::startWatch() {
     panes_[Limits].status->setText(tr("Observing power limits…"));
     updateControls();
     watch_->start(QFileInfo::exists(QStringLiteral("/sys/kernel/ryzen_smu_drv")) ? privileged::pkexecPath() : QString());
+    readLimitSources([watch = QPointer(watch_)](healthtesting::LimitLog::Sources sources) {
+        if (watch) watch->log().first = std::move(sources);
+    });
+}
+
+/// The kernel's and the firmware method's value of each limit, at one end of the observation. Read-only.
+void TestingPage::readLimitSources(std::function<void(healthtesting::LimitLog::Sources)> done) {
+    privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "limit_sources"}}, this,
+                    [at = QDateTime::currentDateTime(), done = std::move(done)](const privileged::Result &result) {
+        done({at, result.ok() ? result.json : QJsonObject{}, result.ok() ? QString() : result.message()});
+    }, 30000);
+}
+
+void TestingPage::markLoad() {
+    if (!watch_) return;
+    loadMarked_ = !loadMarked_;
+    watch_->log().event(QDateTime::currentDateTime(), loadMarked_ ? tr("Load start marked") : tr("Load end marked"));
+    updateControls();
 }
 
 // Goes on when the PIN lock closes: nobody touches the machine during the test. Closing the app ends it.

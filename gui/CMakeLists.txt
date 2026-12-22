@@ -118,6 +118,7 @@ set(CENTURION_GUI_SOURCES
     src/systemdiagnostics.cpp src/systemdiagnostics.h
     src/testingpage.cpp src/testingpage.h src/testingmodel.cpp src/testingmodel.h
     src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h
+    src/testingsampler.cpp src/testingsampler.h src/nvml.h src/acdrain.h
     src/distroprofile.cpp src/distroprofile.h
     src/eventinfo.cpp    src/eventinfo.h
     src/klogpage.cpp     src/klogpage.h

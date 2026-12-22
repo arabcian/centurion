@@ -16,6 +16,7 @@ public:
     explicit DiagnosticsPage(std::function<QString(const QString &)> targetLabel, QWidget *parent = nullptr);
     void loadBootSummary();
     void startTriage(const QString &category);
+    void showAdapterStability();  // HC18
     void showTab(Tab tab);
     /// The tab an earlier page key ("boot", "evidence", "investigations") stands for; -1 for any other key.
     static int tabForKey(const QString &key);

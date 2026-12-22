@@ -128,7 +128,10 @@ start over). Repeats are matched by setting, PCI address and vendor:device, both
 test is `health-reader {"op":"nvme_load"}` (`testing_nvme_load.rs`): eight readers of random 1 MiB `O_DIRECT` blocks, SMART once a
 second, at most 180 s, ended by stdin EOF or the drive's warning temperature (80 °C if it reports none). The power limit
 observation (`gui/src/limitwatch.cpp`) reads the firmware's limits every 5 s (2 s in the one-minute run) and, when `ryzen_smu` is loaded, the PM table's
-through `ryzen-co-helper {"op":"monitor_stream"}`. A change counts once a second reading confirms it. The WMI Events
+through `ryzen-co-helper {"op":"monitor_stream"}`. A change counts once a second reading confirms it; the driver's limit
+needs 2 W, because Dynamic Boost moves it. `LimitSampler` adds scene, CPU policy, measured power and battery to each sample, and NVML only when
+asked and while the GPU is awake. `health-reader {"op":"limit_sources"}` reads each firmware limit from sysfs and, where supported, WMAE at both
+ends (no closing read behind the PIN lock). Battery loss uses the same rules as Battery Use (`gui/src/acdrain.h`). The WMI Events
 capture adds `health-reader {"op":"hotkeys"}` (`testing_hotkeys.rs`): key presses and switch changes of input devices without letters,
 digits, keypad or pointer axes, until stdin EOF, at most 30 s. The sleep test
 is `sysadmin-helper {"op":"sleep_cycles"}` (`testing_sleep.rs`), which asks for the password: it arms the RTC alarm 45 s ahead, pushes it

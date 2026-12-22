@@ -1,4 +1,5 @@
 #pragma once
+#include "acdrain.h"
 #include "diagreport.h"
 #include <QDateTime>
 #include <QJsonArray>
@@ -76,8 +77,25 @@ struct LimitSample {
     PowerSample power;
     QMap<QString, double> limits; // the name ends with the unit
     QMap<QString, QString> actors;
+    QMap<QString, QString> conditions; // scene, scene_state, games, x3d, epp, governor, boost, charge_type, battery_status
+    QMap<QString, double> measured;    // consumption, load and temperature by Measured* name; not read = absent, never 0
+    QString cpuSource;
+    qint64 suspendNs = -1;             // CLOCK_BOOTTIME - CLOCK_MONOTONIC: a jump means the machine slept
+    bool adapterOnline = false;        // confirmed, not inferred from the battery status
+    int batteryPct = -1;
+    double batteryWh = -1;
 };
+inline const QString MeasuredGpuPower = QStringLiteral("gpu_power"), MeasuredGpuLoad = QStringLiteral("gpu_load"),
+                     MeasuredGpuTemp = QStringLiteral("gpu_temp"), MeasuredCpuPower = QStringLiteral("cpu_power"),
+                     MeasuredCpuTemp = QStringLiteral("cpu_temp");
+/// Prefix of the limit the NVIDIA driver enforces, followed by the GPU's address and " (W)".
+inline const QString DriverLimit = QStringLiteral("NVIDIA driver ");
+/// Firmware limits, power context and visible policy interfaces. LimitSampler adds the rest.
 LimitSample limitSample();
+/// CPU package power from zenpower's RAPL channel, or nothing.
+std::optional<double> zenpowerPackage(const QString &root = {});
+/// scaling_governor, EPP, boost and the X3D mode; policies that differ are all named.
+QMap<QString, QString> cpuConditions(const QString &root = {});
 
 /// The limits over an observation (LimitWatch): each change that a second sample confirms, and the events near it.
 class LimitLog {
@@ -88,20 +106,40 @@ public:
     int changes() const { return int(changes_.size()); }
     diag::Report report() const;
     QString effectiveError; // why the CPU's effective limits are missing; empty = read
+    /// health-reader "limit_sources" at both ends of the observation. An invalid time = not asked.
+    struct Sources { QDateTime at; QJsonObject reply; QString error; } first, last;
 
 private:
     struct Event { QDateTime at; QString text; };
     struct Pending { QDateTime since, at; double value = 0; };
     struct Change { QDateTime since, at; QString limit; double from = 0, to = 0; QString profile, supply; };
     struct Range { double first = 0, last = 0, low = 0, high = 0; int count = 0; };
-    struct Context { QDateTime at; QString profile, supply; };
+    struct Context {
+        QDateTime at;
+        QString profile, supply, scene;
+        QList<double> gpuWatts, cpuWatts;
+        int firstPct = -1, lastPct = -1;
+    };
+    struct Loss { QDateTime from, to, seen; int pct = 0; double wh = 0; QString chargeType, status, end; };
+    static void count(Range &range, double value);
+    void trackBattery(const LimitSample &sample, const QDateTime &at);
+    Loss currentLoss(const QString &end) const;
+    void addLoss(diag::Report &out) const;
+    void addSources(diag::Report &out) const;
     QList<Event> events_;
-    QList<Change> changes_;
+    QList<Change> changes_, brief_; // brief_: a value seen in one reading only
     QList<Context> contexts_;
-    QMap<QString, Range> ranges_;
+    QMap<QString, Range> ranges_, measured_;
     QMap<QString, double> stable_;
     QMap<QString, Pending> pending_;
-    QMap<QString, QString> actors_;
+    QMap<QString, QString> actors_, conditions_;
+    QString cpuSource_;
+    acdrain::Stretch drain_;
+    QList<Loss> losses_;
+    QDateTime drainFrom_, drainSeen_, drainLast_;
+    QString drainType_, drainStatus_;
+    qint64 lastSuspendNs_ = -1;
+    bool batteryRead_ = false;
     QDateTime last_;
     int samples_ = 0;
 };

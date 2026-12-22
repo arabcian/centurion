@@ -5,9 +5,12 @@
 #include <QElapsedTimer>
 #include <QWidget>
 #include <chrono>
+#include <functional>
+#include <memory>
 
 class AcpiEvents;
 class HelperStream;
+class LimitSampler;
 class LimitWatch;
 class LineChart;
 class NvmeLoad;
@@ -26,6 +29,9 @@ class TestingPage : public QWidget {
 public:
     explicit TestingPage(QWidget *parent = nullptr);
     bool operationActive() const;
+Q_SIGNALS:
+    /// Health Center HC18: battery loss on the adapter by day.
+    void openAdapterHistory();
 protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
@@ -65,6 +71,8 @@ private:
     void startLoad();
     void showLoad();
     void startWatch();
+    void readLimitSources(std::function<void(healthtesting::LimitLog::Sources)> done);
+    void markLoad();
     void startSleep();
     void endSleep(const QString &error);
 
@@ -84,7 +92,8 @@ private:
     NvmeLoad *load_ = nullptr;
     QJsonArray loads_;
     QComboBox *limitsLength_;
-    QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
+    QCheckBox *limitsGpu_;
+    QPushButton *limitsStart_, *limitsStop_, *limitsMark_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;
     AcpiEvents *receiver_ = nullptr;
@@ -100,6 +109,8 @@ private:
     QString linkStartError_;
     std::chrono::steady_clock::time_point linkStartedAt_;
     LimitWatch *watch_ = nullptr;
+    std::shared_ptr<LimitSampler> limitSampler_; // exists while an observation runs
+    bool loadMarked_ = false;
     int watchChanges_ = 0;
     QComboBox *sleepCount_;
     QPushButton *sleepStart_, *sleepStop_;
