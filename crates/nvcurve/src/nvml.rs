@@ -86,6 +86,11 @@ pub struct Memory { pub total: u64, pub free: u64, pub used: u64 }
 #[derive(Default)]
 pub struct Utilization { pub gpu: u32, pub memory: u32 }
 
+/// NVML_ERROR_NOT_SUPPORTED, or a function this driver does not have.
+pub fn unsupported(e: &str) -> bool {
+    e.starts_with("NVML error 3:") || e == "NVML error code: 3" || e.ends_with(" not found in libnvidia-ml")
+}
+
 impl Nvml {
     fn sym(&self, name: &str) -> Option<usize> {
         let c = CString::new(name).ok()?;
@@ -359,5 +364,14 @@ impl Nvml {
     pub fn reset_gpu_locked_clocks(&self, h: Handle) -> Result<(), String> {
         let f: unsafe extern "C" fn(usize) -> u32 = self.func("nvmlDeviceResetGpuLockedClocks")?;
         self.check(unsafe { f(h.0) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_missing_support_counts_as_unsupported() {
+        assert!(super::unsupported("NVML error 3: Not Supported") && super::unsupported("NVML error code: 3"));
+        for e in ["NVML error 15: GPU is lost", "NVML error code: 30", "NVML error 2: Invalid Argument"] { assert!(!super::unsupported(e), "{e}"); }
     }
 }

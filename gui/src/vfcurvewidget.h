@@ -103,7 +103,7 @@ private:
     bool groupDrag_ = false;
     double groupStartY_ = 0;
     int groupApplied_ = 0;
-    double dragFreq_ = 0;
+    double dragFreq_ = 0, dragStart_ = 0;
     int anchor_ = 0;          // Shift+click range start (last plain / Ctrl click)
     bool band_ = false;       // Ctrl/Shift + drag on empty space: rubber-band selection
     QPointF bandStart_, bandEnd_;

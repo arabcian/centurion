@@ -28,6 +28,7 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -51,6 +52,7 @@ namespace {
 QList<QJsonObject> helperCalls;
 QString pendingOp;
 privileged::Callback pendingReply;
+std::function<void()> pendingTimeout;
 void reply(QJsonObject json) { std::exchange(pendingReply, {})({true, std::move(json), {}}); }
 }
 namespace privileged {
@@ -70,7 +72,10 @@ void run(const QString &, const QByteArray &payload, QObject *context, Callback 
     run(QString(), QJsonDocument::fromJson(payload).object(), context, std::move(cb), timeout);
 }
 void runUntilExit(const QString &h, const QJsonObject &payload, QObject *ctx, Callback cb, int timeout,
-                  std::function<void()>, std::uint64_t) { run(h, payload, ctx, std::move(cb), timeout); }
+                  std::function<void()> onTimeout, std::uint64_t) {
+    pendingTimeout = std::move(onTimeout);
+    run(h, payload, ctx, std::move(cb), timeout);
+}
 }  // namespace privileged
 
 struct NvidiaTabTestAccess {
@@ -150,6 +155,7 @@ struct VfCurveWidgetTestAccess {
         out += QRectF(pos.x() - 14, pos.y() - 14, 28, 28).toAlignedRect();
         return out & w.rect();
     }
+    QPointF pixel(int i) { return w.toPixel(w.pts_[i], w.plotRect()); }
     void select(int from, int to) {
         w.sel_.clear();
         for (int i = from; i <= to; ++i) w.sel_.insert(i);
@@ -479,6 +485,33 @@ static int applying(NvidiaTabTestAccess &a) {
     CHECK(helperCalls.size() == 1);
     CHECK(helperCalls.first().value("profile_data").toObject().value("gpu_clock_cap_mhz").isNull());
     reply({{"ok", false}});
+    // An apply that ends after the time-out may have written the curve: its trial starts all the same.
+    a.trial()->findChild<QCheckBox *>()->setChecked(true);
+    a.apply();
+    CHECK(pendingTimeout);
+    std::exchange(pendingTimeout, {})();
+    CHECK(!a.trial()->running() && pendingReply);
+    std::exchange(pendingReply, {})({false, {}, QStringLiteral("timed out")});
+    CHECK(a.trial()->running());
+    a.trial()->cancel();
+    // A click on a selected point is no edit: a pending flatten stays. A drag is one.
+    a.loadProfile({{"flatten_from", 90}, {"flatten_mhz", 2400}});
+    a.curve()->resize(1200, 520);
+    VfCurveWidgetTestAccess w{*a.curve()};
+    w.select(95, 95);
+    const auto mouse = [&](QEvent::Type type, QPointF at) {
+        QMouseEvent e(type, at, at, Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(a.curve(), &e);
+    };
+    const auto before = a.curve()->points();
+    const QPointF at = w.pixel(95);
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseButtonRelease, at);
+    CHECK(a.flatFrom() == 90 && a.curve()->points() == before);
+    mouse(QEvent::MouseButtonPress, at);
+    mouse(QEvent::MouseMove, at + QPointF(0, 40));
+    mouse(QEvent::MouseButtonRelease, at + QPointF(0, 40));
+    CHECK(a.flatFrom() == -1 && a.curve()->points()[95].y() < before[95].y());
     // A failed trial revert stays armed; a successful one ends the trial.
     a.trial()->findChild<QCheckBox *>()->setChecked(true);
     a.startTrial();

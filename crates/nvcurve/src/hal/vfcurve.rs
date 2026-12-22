@@ -223,6 +223,8 @@ pub fn read_curve_with_raw_ct(gpu: Gpu, gpu_name: &str) -> Result<(CurveState, B
 
 /// Largest V1/V3 disagreement accepted on an offset-free point (the base moves in 7.5/15 MHz steps).
 const V3_AGREE_KHZ: i64 = 30_000;
+/// Clocks this close are the same step.
+pub const CLOCK_STEP_KHZ: i64 = 15_000;
 
 /// The V3 layout is NVIDIA-private: its base tuples are trusted only where they can be checked —
 /// GPU points with no offset that are not on the curve's top plateau (a core cap or the clock
@@ -234,8 +236,17 @@ fn v3_agrees(state: &CurveState) -> bool {
     // without at least two independent, non-plateau zero-offset anchors.
     let anchors: Vec<_> = gpu().filter(|p| p.delta_khz == 0 && p.freq_khz < top).collect();
     let independent: std::collections::HashSet<_> = anchors.iter().map(|p| p.freq_khz).collect();
-    independent.len() >= 2 && anchors.iter().all(|p| p.base_khz.is_some_and(|b|
-        (i64::from(b) - i64::from(p.freq_khz)).abs() <= V3_AGREE_KHZ))
+    if independent.len() >= 2 {
+        return anchors.iter().all(|p| p.base_khz.is_some_and(|b|
+            (i64::from(b) - i64::from(p.freq_khz)).abs() <= V3_AGREE_KHZ));
+    }
+    // (Almost) every point carries an offset: below the plateau the driver runs base + delta, which checks
+    // the tuple as well. Deep negative offsets are held at other clocks and prove nothing. More agreeing
+    // points are asked for than with untouched ones.
+    let modified: Vec<_> = gpu().filter(|p| p.freq_khz < top && p.delta_khz >= -500_000).collect();
+    let distinct: std::collections::HashSet<_> = modified.iter().map(|p| p.freq_khz).collect();
+    distinct.len() >= 4 && modified.iter().all(|p| p.base_khz.is_some_and(|b|
+        (i64::from(b) + i64::from(p.delta_khz) - i64::from(p.freq_khz)).abs() <= V3_AGREE_KHZ))
 }
 
 /// Why `v3_agrees` said no, for the log and `base_note` only — the decision itself stays in `v3_agrees`.
@@ -683,6 +694,12 @@ mod tests {
                                  pt(1, 900_000, Some(900_000), 100_000),
                                  pt(2, 2_500_000, Some(2_640_000), 0)]);
         assert!(!v3_agrees(&one_anchor));
+        // Every point has an offset (global offset): base + delta checks the tuples instead.
+        let global = |wrong: u32| st((0..6).map(|i| pt(i, 900_000 + i as u32 * 100_000,
+            Some(800_000 + i as u32 * 100_000 + if i == 2 { wrong } else { 0 }), 100_000)).collect());
+        assert!(v3_agrees(&global(0)));
+        assert!(!v3_agrees(&global(200_000)));
+        assert!(!v3_agrees(&st(global(0).points[..4].to_vec())));  // three points below the top are too few
     }
 
     #[test]

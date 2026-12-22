@@ -338,11 +338,15 @@ fn cmd_write(a: &Args, cfg: &Config) {
                 .collect();
             Some(match vfcurve::restore_offsets_verified(g, &previous) {
                 Ok(()) => "previous offsets restored and verified".to_owned(),
-                Err(e) => format!("ROLLBACK FAILED ({e}) — read the curve and reset it before continuing"),
+                Err(e) => {
+                    nvcurve::ocjournal::record_live(g, "unverified (failed write)");
+                    format!("ROLLBACK FAILED ({e}) — read the curve and reset it before continuing")
+                }
             })
         } else { None };
         die(1, format!("Write failed ({rc}): {d}{}", rollback.map(|r| format!("\n{r}")).unwrap_or_default()));
     }
+    nvcurve::ocjournal::record_live(g, "offsets written with nvcurve");
     println!("Write OK — {} point(s) updated.", deltas.len());
     // Points that would have dropped to 0 MHz were raised to their floor.
     if let Some(notes) = d.split_once(" [").map(|x| x.1.trim_end_matches(']')) {
@@ -368,6 +372,7 @@ fn cmd_snapshot(a: &Args, cfg: &Config) {
             if let Err(e) = snapshot::restore(g, &cfg.snapshot_dir, a.val("--file")) {
                 die(1, format!("Restore failed — {e}"));
             }
+            nvcurve::ocjournal::record_live(g, "snapshot restored with nvcurve");
             println!("Snapshot restored.");
         }
         Some("list") => {
@@ -427,16 +432,36 @@ fn cmd_profile(a: &Args, cfg: &Config) {
             // ClockBoostTable deltas would be applied on top of it.
             let curve_deltas: Map<String, Value> = s.points.iter().filter(|p| p.domain == Domain::Gpu && p.delta_khz != 0)
                 .map(|p| (p.index.to_string(), json!(p.delta_khz))).collect();
-            // NVML can't report an active mem lock; carry it over from an existing profile.
+            // NVML can't report an active core cap or VRAM lock: take the ones last set through nvcurve
+            // this boot, else carry them over from an existing profile.
             let existing = profile_path(&cfg.profile_dir, n).filter(|p| p.exists()).and_then(|p| load_profile(&p).ok());
+            let mhz = |v: u32| Some(i64::from(v));
+            let old_cap = existing.as_ref().and_then(|e| e.gpu_clock_cap_mhz);
+            let old_comp = existing.as_ref().and_then(|e| e.gpu_clock_comp_mhz);
+            let (cap, comp) = match limits::recorded_lock("core_cap", idx as u32) {
+                // The record includes the compensation: keep the profile's split when it gives the same cap.
+                Some(Some((_, max))) if old_cap.is_some_and(|c| c + old_comp.unwrap_or(0) == i64::from(max)) => (old_cap, old_comp),
+                Some(Some((_, max))) => (mhz(max), None),
+                Some(None) => (None, None),
+                None => {
+                    println!("NOTE: no core cap was set through nvcurve this boot; one set by another tool can't be read{}.",
+                             old_cap.map_or(String::new(), |c| format!(". Keeping the profile's {c} MHz")));
+                    (old_cap, old_comp)
+                }
+            };
+            let (lock_min, lock_max) = match limits::recorded_lock("mem_lock", idx as u32) {
+                Some(Some((min, max))) => (mhz(min), mhz(max)),
+                Some(None) => (None, None),
+                None => (existing.as_ref().and_then(|e| e.mem_locked_min_mhz), existing.as_ref().and_then(|e| e.mem_locked_max_mhz)),
+            };
+            let shown = |v: Option<i64>| v.map_or("none".to_owned(), |v| format!("{v} MHz"));
+            println!("Core cap: {}, VRAM lock: {}.", shown(cap.map(|c| c + comp.unwrap_or(0))), shown(lock_max));
             let data = ProfileData {
                 name: n.into(), gpu_name: gname, curve_deltas,
                 mem_offset_mhz: limits::get_clock_offsets(idx as u32).mem_offset_mhz.map(i64::from),
                 power_limit_w: limits::get_power_limit(idx as u32).power_limit_w.map(i64::from),
-                mem_locked_min_mhz: existing.as_ref().and_then(|e| e.mem_locked_min_mhz),
-                mem_locked_max_mhz: existing.as_ref().and_then(|e| e.mem_locked_max_mhz),
-                gpu_clock_cap_mhz: existing.as_ref().and_then(|e| e.gpu_clock_cap_mhz),
-                gpu_clock_comp_mhz: existing.as_ref().and_then(|e| e.gpu_clock_comp_mhz),
+                mem_locked_min_mhz: lock_min, mem_locked_max_mhz: lock_max,
+                gpu_clock_cap_mhz: cap, gpu_clock_comp_mhz: comp,
                 // a snapshot of the GPU's deltas, not a flatten request
                 flatten_from: None, flatten_mhz: None,
             };
@@ -458,6 +483,7 @@ fn cmd_profile(a: &Args, cfg: &Config) {
             require_root();
             let msg = ops::apply_profile_verified(a.gpu(), n, cfg, 1)
                 .unwrap_or_else(|e| die(1, format!("Profile '{n}': {e}")));
+            if let Some(path) = profile_path(&cfg.profile_dir, n) { nvcurve::ocjournal::record_profile(n, &path); }
             println!("{msg}");
         }
         _ => die(2, "usage: nvcurve profile list|save NAME|apply NAME|default (NAME|--clear)"),

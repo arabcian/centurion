@@ -1242,7 +1242,11 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
                    {"boot",diagsrc::bootId()},{"requested",payload},{"evidence",QJsonObject{{"status","pending"}}}};
     const bool journaled = tracked && !journalPath.isEmpty() && QDir().mkpath(QFileInfo(journalPath).absolutePath()) && tunejournal::store(journalPath,tx,false);
     if (tracked && !journaled) log(tr("V/F transaction journal unavailable; existing history preserved."));
-    privileged::run(helperPath(), payload, this, [=, this](const privileged::Result &r) mutable {
+    // An apply is followed until the helper has really exited: one that ends after the time-out has still
+    // written the curve, and its trial must start.
+    const bool apply = op == QStringLiteral("apply_gpu_offsets") || op == QStringLiteral("apply_named_profile");
+    const auto timedOut = std::make_shared<bool>(false);
+    const auto reply = [=, this](const privileged::Result &r) mutable {
         if (journaled) {
             const auto file = op == QStringLiteral("reset_gpu_curve") ? QStringLiteral("nvcurve_reset_result.json") : QStringLiteral("nvcurve_apply_result.json");
             const auto observed = r.ok() ? curvejournal::readResult(RUN_DIR + '/' + file) : QJsonObject{};
@@ -1260,6 +1264,10 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
         } else {
             log("✘ " + failMsg + ": " + r.message());
         }
+        if (*timedOut && !r.ok()) {
+            log(tr("The apply timed out: the new curve may be active. Read the curve to check it."));
+            startTrial();
+        }
         // Writes that set or release the core cap: the boxes follow them below.
         static const QStringList capOps{"apply_gpu_offsets", "apply_named_profile", "reset_gpu_curve", "reset_all",
                                         "set_gpu_clocklock", "reset_gpu_clocklock"};
@@ -1268,7 +1276,10 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
         if (done) done(r.ok(), r.json);
         restoringCurve_ = false;
         clearCurveHistory();
-    }, 120000);
+    };
+    // 120 s for the password and the helper's own limit of 180 s.
+    if (apply) privileged::runUntilExit(helperPath(), payload, this, reply, 300000, [timedOut] { *timedOut = true; });
+    else privileged::run(helperPath(), payload, this, reply, 120000);
     return true;
 }
 

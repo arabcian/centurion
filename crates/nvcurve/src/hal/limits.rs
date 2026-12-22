@@ -187,7 +187,7 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     let mut errors = Vec::new();
     let mut inspected = false;
-    let unsupported = |e: &str| e.starts_with("NVML error 3:") || e == "NVML error code: 3" || e.ends_with(" not found in libnvidia-ml");
+    let unsupported = nvml::unsupported;
     if n.has("nvmlDeviceGetClockOffsets") {
         // A failed P-state enumeration cannot be treated as "only P0": doing
         // so claimed a full reset while leaving P2/P3 offsets untouched.
@@ -381,43 +381,68 @@ pub fn get_current_mem_clock(gpu_index: u32) -> Option<u32> {
 
 pub fn set_mem_locked_clocks(min_mhz: u32, max_mhz: u32, gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.set_memory_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)
+    n.set_memory_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)?;
+    record_lock("mem_lock", gpu_index, Some((min_mhz, max_mhz)));
+    Ok(())
 }
 
 pub fn reset_mem_locked_clocks(gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    n.reset_memory_locked_clocks(n.handle(gpu_index)?)
+    n.reset_memory_locked_clocks(n.handle(gpu_index)?)?;
+    record_lock("mem_lock", gpu_index, None);
+    Ok(())
 }
 
 pub fn set_gpu_locked_clocks(min_mhz: u32, max_mhz: u32, gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
     n.set_gpu_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz)?;
-    record_core_cap(gpu_index, Some(max_mhz));
+    record_lock("core_cap", gpu_index, Some((min_mhz, max_mhz)));
     Ok(())
 }
 
 pub fn reset_gpu_locked_clocks(gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
     n.reset_gpu_locked_clocks(n.handle(gpu_index)?)?;
-    record_core_cap(gpu_index, None);
+    record_lock("core_cap", gpu_index, None);
     Ok(())
 }
 
-/// NVML can't report an active core cap. Leave the last one written here for the GUI, so it doesn't
-/// release a cap set by a scene, the boot autoload or the CLI. tmpfs: a reboot clears both.
-fn record_core_cap(gpu_index: u32, max_mhz: Option<u32>) {
-    let dir = Path::new("/run/nvcurve-gui");
-    let file = dir.join(format!("core_cap_{gpu_index}.json"));
-    if let Err(e) = ensure_dir(dir, 0o755).and_then(|()| write_json(&file, &serde_json::json!({"max_mhz": max_mhz}), 0o644)) {
-        warn!("core cap record not written: {e}");
+const LOCK_DIR: &str = "/run/nvcurve-gui";
+
+/// NVML can't report an active core cap or VRAM lock. Leave the last one written here for the GUI and
+/// `profile save`, so they neither release nor omit one set elsewhere. tmpfs: a reboot clears both.
+fn record_lock(kind: &str, gpu_index: u32, range: Option<(u32, u32)>) {
+    let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
+    let v = serde_json::json!({"min_mhz": range.map(|r| r.0), "max_mhz": range.map(|r| r.1)});
+    if let Err(e) = ensure_dir(Path::new(LOCK_DIR), 0o755).and_then(|()| write_json(&file, &v, 0o644)) {
+        warn!("{kind} record not written: {e}");
         let _ = std::fs::remove_file(&file); // no record beats a wrong one
     }
+}
+
+/// The lock last written through nvcurve this boot: Some(None) = released, None = never written.
+pub fn recorded_lock(kind: &str, gpu_index: u32) -> Option<Option<(u32, u32)>> {
+    let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
+    parse_lock(&crate::atomicio::read_regular(&file, 4096).ok()?)
+}
+
+fn parse_lock(text: &str) -> Option<Option<(u32, u32)>> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let mhz = |k: &str| v[k].as_u64().and_then(|n| u32::try_from(n).ok());
+    if v.get("max_mhz")?.is_null() { return Some(None); }
+    Some(Some((mhz("min_mhz").unwrap_or(0), mhz("max_mhz")?)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::raw_mem_to_effective as f;
-    use super::{decode_throttle, checked_power_mw};
+    use super::{decode_throttle, checked_power_mw, parse_lock};
+    #[test]
+    fn lock_records() {
+        assert_eq!(parse_lock(r#"{"min_mhz":0,"max_mhz":2490}"#), Some(Some((0, 2490))));
+        assert_eq!(parse_lock(r#"{"min_mhz":null,"max_mhz":null}"#), Some(None));
+        for bad in ["", "{}", "[]", r#"{"max_mhz":"x"}"#] { assert_eq!(parse_lock(bad), None, "{bad}"); }
+    }
     #[test]
     fn throttle_decoding() {
         let t = decode_throttle(0x0001 | 0x0004 | 0x0040);

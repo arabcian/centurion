@@ -13352,6 +13352,10 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <translation>Deneme geri alınamadı: denenen eğri hâlâ etkin olabilir. Korumayı seçmezseniz yeniden denenecek.</translation>
     </message>
     <message>
+        <source>The apply timed out: the new curve may be active. Read the curve to check it.</source>
+        <translation>Uygulama zaman aşımına uğradı: yeni eğri etkin olabilir. Kontrol etmek için eğriyi okuyun.</translation>
+    </message>
+    <message>
         <source>Trial over: requesting GPU curve reset.</source>
         <translation>Deneme bitti: GPU eğrisinin sıfırlanması isteniyor.</translation>
     </message>

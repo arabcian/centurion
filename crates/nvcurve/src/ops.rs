@@ -175,6 +175,8 @@ pub fn reset_vf_offsets_verified(gpu_index: usize, domain: Option<crate::types::
         let rollback = vfcurve::restore_offsets_verified(g, &before);
         return Err(format!("Reset read-back failed: {err}; rollback attempt: {rollback:?}"));
     }
+    // Here, not in the callers: a rollback to stock and a reset whose later steps fail end the curve too.
+    if domain != Some(Domain::Memory) { crate::ocjournal::record("reset"); }
     Ok(format!("{} V/F offsets reset and verified", match domain {
         None => "all", Some(Domain::Gpu) => "GPU", Some(Domain::Memory) => "memory" }))
 }

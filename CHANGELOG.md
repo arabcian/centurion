@@ -22,6 +22,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Read Curve shows the core cap last set by a scene, the boot autoload or the CLI, and Apply / Save As show such a cap
   first instead of silently releasing or omitting it. Caps set by other tools remain unknown: NVML can't report them.
 - A failed or cancelled Apply, Read or Reset keeps the edited curve, so it can be sent again.
+- An apply that ends after the time-out still starts its trial; the tab waits until the helper has exited.
+- Clicking a selected curve point without dragging it no longer counts as an edit (it dropped a pending flatten).
+- `nvcurve profile save` stores the core cap and VRAM lock last set through nvcurve and prints them; it used to leave them
+  out of a new profile without a word.
+- Health → Curve stability follows a rollback to stock, a reset whose later steps fail, and curves written with the
+  `nvcurve` command, instead of blaming the previous curve.
+- A refused or rolled back Apply no longer replaces the stored copy of the last applied curve (`_live`).
+- A memory P-state the driver reports as "Not Supported" no longer blocks every profile; other read errors still do.
+- The driver's base clocks are also used when every point carries an offset. Without them, a flatten over points held at
+  the active core cap is refused: its offsets came out too high.
 - `nvcurve write` puts the previous offsets back after a driver error too (Linux NvAPI errors are negative codes).
 
 ### Calibration
