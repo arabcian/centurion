@@ -38568,8 +38568,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>İğne her vuruşta klavyenin çevresinde ilerler.</translation>
     </message>
     <message>
-        <source>Light swings to the beat.</source>
-        <translation>Işık ritimle sallanır.</translation>
+        <source>A pendulum of light turns on every beat.</source>
+        <translation>Işıktan bir sarkaç her vuruşta yön değiştirir.</translation>
     </message>
     <message>
         <source>Each note grows its own column.</source>

@@ -177,6 +177,49 @@ static void beatGridTests(const LampLayout &lamps) {
     }
 }
 
+// 120 BPM kicks, with a chord under them where a test needs music between the beats.
+static double beatSong(int i, bool chord = true) {
+    if (i < 0) return 0;
+    const double since = std::fmod(i, AudioRate / 2.0) / AudioRate;
+    return 0.6 * std::exp(-since * 18) * std::sin(2 * std::numbers::pi * 50 * since)
+        + (chord ? 0.05 * (sine(330, i) + sine(1200, i)) : 0);
+}
+
+// Runs an effect over the beat song at 30 frames/s and hands every frame after the first three seconds to `look`.
+template <class Look>
+static void playBeat(const LampLayout &layout, LiveMode mode, Look look, int seconds = 9) {
+    AudioLevels levels;
+    levels.fresh = 1600;
+    levels.seconds = 1600.0 / AudioRate;
+    for (int frame = 1; frame <= seconds * 30; ++frame) {
+        const auto shown = audioFrame(layout, history(frame * 1600, [](int i) { return beatSong(i); }), nullptr, &levels, mode);
+        if (frame > 90) look(shown, levels, frame * 1600.0 / AudioRate);
+    }
+}
+
+// E-08: the pendulum turns on the beat and never goes out.
+static void pendulumTests(const LampLayout &board, const LampLayout &zones) {
+    for (const auto &layout : {board, zones}) {
+        double last = -2, before = -2;
+        int turns = 0;
+        playBeat(layout, LiveMode::Pendulum, [&](const QByteArray &frame, const AudioLevels &state, double at) {
+            int brightest = 0;
+            for (int lamp = 0; lamp < std::min<int>(layout.lamps.size(), 102); ++lamp)
+                brightest = std::max(brightest, QColor(lampColor(frame, lamp)).value());
+            check(brightest > 90, "the pendulum is visible in every frame");
+            const double end = std::cos(std::numbers::pi * state.swing);
+            if (before > -2 && std::abs(last) > std::abs(before) && std::abs(last) >= std::abs(end) && std::abs(last) > 0.9) {
+                ++turns;
+                const double turned = std::fmod(at - 1.0 / 30, 0.5);
+                check(std::min(turned, 0.5 - turned) <= 0.05, "the pendulum turns within 50 ms of the beat");
+            }
+            before = last;
+            last = end;
+        });
+        check(turns >= 10, "the pendulum turns on every beat");
+    }
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -540,6 +583,7 @@ int main() {
     clickTests(lamps);
     beatTests(lamps);
     beatGridTests(lamps);
+    pendulumTests(board, lamps);
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);

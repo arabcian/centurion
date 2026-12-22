@@ -70,7 +70,7 @@ QString description(lighting::LiveMode mode) {
     case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two wings.");
     case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves meet in the middle.");
     case Mode::VinylGroove: return ReactiveLighting::tr("A needle circles the keyboard on each beat.");
-    case Mode::Pendulum: return ReactiveLighting::tr("Light swings to the beat.");
+    case Mode::Pendulum: return ReactiveLighting::tr("A pendulum of light turns on every beat.");
     case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own column.");
     case Mode::RhythmWeave: return ReactiveLighting::tr("One measure of beats repeats across the keys.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");

@@ -86,7 +86,10 @@ struct AudioLevels {
     std::array<double, 16> measure{}, previousMeasure{};
     /// The kick detector: the bass amplitude a hit rises from, and the recent strongest rise.
     double bassFloor = 0, bassRise = 0;
-    double period = 10, vinyl = 0;
+    double period = 10;
+    /// Beats since the start, modulo a measure, running on between them (at 60 per minute without a beat), and how
+    /// present the music is (0..1): what an effect shows between beats fades out with it.
+    double swing = 0, presence = 0;
     unsigned measureSlot = 0;
     /// A kick was heard in this frame.
     bool hit = false;
