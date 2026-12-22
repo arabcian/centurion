@@ -145,6 +145,7 @@ set(CENTURION_GUI_SOURCES
     src/i18n.cpp         src/i18n.h
     src/trialbar.cpp     src/trialbar.h
     src/curvepage.cpp    src/curvepage.h      src/curvevalues.h
+    src/outputtables.cpp src/outputtables.h
     src/memtest.cpp      src/memtest.h
     src/memtestbox.cpp   src/memtestbox.h
     src/gpustress.cpp    src/gpustress.h
@@ -506,6 +507,11 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-appearance-layout-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME appearance-layout COMMAND centurion-appearance-layout-test)
     set_tests_properties(appearance-layout PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    add_executable(centurion-outputtables-test tests/outputtables_test.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
+    target_link_libraries(centurion-outputtables-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-outputtables-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME outputtables COMMAND centurion-outputtables-test)
+    set_tests_properties(outputtables PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-calibrationreportpage-test tests/calibrationreportpage_test.cpp
         src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationreportmodel.h src/consolelog.cpp src/consolelog.h
         src/charts.cpp src/charts.h src/theme.cpp src/theme.h)
@@ -631,10 +637,11 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-flightrec-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-flightrec-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME flightrec COMMAND centurion-flightrec-test)
-    add_executable(centurion-insights-test tests/insights_test.cpp src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp)
+    add_executable(centurion-insights-test tests/insights_test.cpp src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
     target_link_libraries(centurion-insights-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-insights-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME insights COMMAND centurion-insights-test)
+    set_tests_properties(insights PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-autotunereport-test tests/autotunereport_test.cpp src/autotunereport.cpp src/autotunereport.h)
     target_link_libraries(centurion-autotunereport-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-autotunereport-test PRIVATE QT_NO_KEYWORDS)
@@ -797,7 +804,7 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-netpage-test tests/netpage_test.cpp src/netpage.cpp src/netpage.h
         src/blacklistmodel.h src/blocklog.cpp src/blocklog.h src/consolelog.cpp src/blocklistsubs.cpp src/blocklistsubs.h
         src/charts.cpp src/charts.h src/diagsources.cpp src/netfirewall.cpp src/netfirewall.h src/netrules.cpp
-        src/netlookup.cpp src/netlookup.h src/theme.cpp src/theme.h src/unlock.h src/klogview.cpp src/eventinfo.cpp
+        src/netlookup.cpp src/netlookup.h src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/unlock.h src/klogview.cpp src/eventinfo.cpp
         src/privileged.cpp src/operationevents.h src/traffic.cpp)
     target_link_libraries(centurion-netpage-test PRIVATE Qt6::Widgets Qt6::Network Qt6::DBus)
     target_compile_definitions(centurion-netpage-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-helpers"
@@ -835,7 +842,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME dgpuwriter COMMAND centurion-dgpuusage-test --writer)
     add_test(NAME batterywriter COMMAND centurion-hometab-test --writer)
     add_test(NAME dgpuusage COMMAND centurion-dgpuusage-test)
-    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp)
+    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h)
     target_link_libraries(centurion-cooling-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-cooling-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
     add_test(NAME cooling COMMAND centurion-cooling-test)

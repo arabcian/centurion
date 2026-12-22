@@ -1,4 +1,5 @@
 #include "pagerefresh.h"
+#include "outputtables.h"
 #include "netpage.h"
 #include "blacklistmodel.h"
 #include "blocklog.h"
@@ -37,7 +38,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGuiApplication>
 #include <QGraphicsView>
@@ -1942,15 +1942,13 @@ void NetPage::connDetails(const QString &ip, int pid, const QString &exe, qint64
     d->setWindowTitle(tr("Connection Details — ") + ip);
     d->resize(760, 560);
     auto *v = new QVBoxLayout(d);
-    auto *txt = new QPlainTextEdit(out.join(QLatin1Char('\n')));
-    txt->setReadOnly(true);
-    txt->setLineWrapMode(QPlainTextEdit::NoWrap);
-    txt->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    auto *txt = new outputtables::View;
+    txt->setText(out.join(QLatin1Char('\n')));
     auto *box = new QDialogButtonBox(QDialogButtonBox::Close);
     auto *bInfo = box->addButton(QStringLiteral("IP info…"), QDialogButtonBox::ActionRole);
     auto *bCopy = box->addButton(QStringLiteral("Copy"), QDialogButtonBox::ActionRole);
     connect(bInfo, &QPushButton::clicked, this, [this, ip] { ipInfo(ip); });
-    connect(bCopy, &QPushButton::clicked, d, [txt] { QGuiApplication::clipboard()->setText(txt->toPlainText()); });
+    connect(bCopy, &QPushButton::clicked, d, [txt] { QGuiApplication::clipboard()->setText(txt->copyText()); });
     connect(box, &QDialogButtonBox::rejected, d, &QDialog::close);
     v->addWidget(txt, 1);
     v->addWidget(box);
@@ -1970,10 +1968,7 @@ void NetPage::ipInfo(const QString &ip) {
     head->setTextFormat(Qt::RichText);
     head->setTextInteractionFlags(Qt::TextSelectableByMouse);
     head->setWordWrap(true);
-    auto *raw = new QPlainTextEdit;
-    raw->setReadOnly(true);
-    raw->setLineWrapMode(QPlainTextEdit::NoWrap);
-    raw->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    auto *raw = new outputtables::View;
     auto *box = new QDialogButtonBox(QDialogButtonBox::Close);
     auto *bBl = box->addButton(QStringLiteral("Blacklist IP"), QDialogButtonBox::ActionRole);
     bBl->setObjectName(QStringLiteral("btnDanger"));
@@ -2011,7 +2006,7 @@ void NetPage::ipInfo(const QString &ip) {
             const QString server = str(r, "server");
             (*parts)[1] = QStringLiteral("<table>%1</table>%2").arg(rows.join(QString()),
                               server.isEmpty() ? QString() : QStringLiteral("<span style='color:%1'>source: %2</span>").arg(QLatin1String(theme::MUTED), server.toHtmlEscaped()));
-            raw->setPlainText(str(r, "raw"));
+            raw->setText(str(r, "raw"));
         }
         render();
     };

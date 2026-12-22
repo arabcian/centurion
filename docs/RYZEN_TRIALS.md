@@ -64,6 +64,7 @@ mobile firmware's protocol/readback is unverified.
    **Curve Shaper / iGPU** reads the selected curve once on entry and on each
    combo selection. **PBO / DPTC** reads all mapped limits in a single helper
    request. A failed field stays unavailable. Refresh with **Read live**.
+   The Experimental interface shows both on one page, **Curve Shaper / PBO**, and reads them one after the other.
 2. Edit a target or tick its box. Selected values survive refreshes and page
    switches. Uncheck a row to use the live value again. **Clear selection**
    removes all advanced targets from the editor without writing hardware.

@@ -90,14 +90,27 @@ LookupTab::LookupTab(HelperCall helper, QWidget *parent) : QWidget(parent), help
     output_->setLineWrapMode(QPlainTextEdit::NoWrap);
     output_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     v->addWidget(output_, 1);
+    if (theme::experimentalEnabled()) {
+        tables_ = new outputtables::View;
+        tables_->hide();
+        v->addWidget(tables_, 1);
+    }
 
     connect(tool_, &QComboBox::currentIndexChanged, this, &LookupTab::toolChanged);
     connect(run_, &QPushButton::clicked, this, &LookupTab::run);
     connect(stop_, &QPushButton::clicked, this, [this] { stop(); finish(tr("Stopped.")); });
     connect(target_, &QLineEdit::returnPressed, this, &LookupTab::run);
     connect(extra_, &QLineEdit::returnPressed, this, &LookupTab::run);
-    connect(copy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(output_->toPlainText()); });
+    connect(copy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(tables_ && !tables_->isHidden() ? tables_->copyText() : output_->toPlainText()); });
     toolChanged();
+}
+
+/// The answer is complete: tables instead of the text, which stays on their last tab.
+void LookupTab::showTables(const QList<outputtables::Table> &tables) {
+    if (!tables_ || output_->toPlainText().isEmpty()) return;
+    tables_->setTables(tables, output_->toPlainText());
+    output_->hide();
+    tables_->show();
 }
 
 void LookupTab::toolChanged() {
@@ -148,6 +161,8 @@ void LookupTab::run() {
     if (target.isEmpty()) { target_->setFocus(); return; }
     stop();
     output_->clear();
+    output_->show();
+    if (tables_) tables_->hide();
     summary_->clear();
     run_->setEnabled(false);
     stop_->setEnabled(true);
@@ -179,18 +194,27 @@ void LookupTab::runWhois(const QString &target) {
             return;
         }
         QStringList rows;
+        outputtables::Table fields{tr("Summary"), {QStringLiteral("Field"), QStringLiteral("Value")}, {}};
         for (const QJsonValue &x : r.value(QLatin1String("summary")).toArray()) {
             const QJsonArray pair = x.toArray();
             const QByteArray label = pair.at(0).toString().toUtf8();
             rows << QStringLiteral("<tr><td>%1:&nbsp;&nbsp;</td><td><b>%2</b></td></tr>").arg(tr(label.constData()).toHtmlEscaped(), pair.at(1).toString().toHtmlEscaped());
+            fields.rows.append({{tr(label.constData()), pair.at(1).toString()}, -1, false});
         }
-        summary_->setText(QStringLiteral("<table>%1</table>").arg(rows.join(QString())));
+        QList<outputtables::Table> tables;
+        if (!fields.rows.isEmpty()) tables.append(fields);
+        if (!tables_) summary_->setText(QStringLiteral("<table>%1</table>").arg(rows.join(QString())));
         QStringList text;
         for (const QJsonValue &x : r.value(QLatin1String("hops")).toArray()) {
             const QJsonObject hop = x.toObject();
             text << QStringLiteral("=== %1 ===").arg(str(hop, "server")) << str(hop, "text").trimmed() << QString();
+            for (outputtables::Table t : outputtables::parse(str(hop, "text").trimmed())) {
+                t.title = str(hop, "server");
+                tables.append(t);
+            }
         }
         output_->setPlainText(text.join(QLatin1Char('\n')));
+        showTables(tables);
         QString status = rows.isEmpty() ? tr("The registry sent no structured fields; its full answer is below.")
                          : str(r, "server").isEmpty() ? QString() : tr("Source: %1").arg(str(r, "server"));
         if (!str(r, "warning").isEmpty()) status += QStringLiteral(" · ") + tr("incomplete: %1").arg(str(r, "warning"));
@@ -209,6 +233,7 @@ void LookupTab::runDns(const QString &target) {
     else questions = {{QDnsLookup::A, "A"}, {QDnsLookup::AAAA, "AAAA"}, {QDnsLookup::CNAME, "CNAME"}, {QDnsLookup::MX, "MX"}, {QDnsLookup::NS, "NS"}, {QDnsLookup::TXT, "TXT"}};
     const QString name = reverse.isEmpty() ? target : reverse;
     auto answers = std::make_shared<QMap<int, QStringList>>();
+    auto rows = std::make_shared<QMap<int, QList<outputtables::Row>>>();
     auto left = std::make_shared<int>(questions.size());
     auto problem = std::make_shared<QString>();
     for (int i = 0; i < questions.size(); ++i) {
@@ -216,7 +241,10 @@ void LookupTab::runDns(const QString &target) {
         if (!server.isNull()) l->setNameserver(server);
         connect(l, &QDnsLookup::finished, job_, [=, this, type = questions[i].type, label = QString::fromLatin1(questions[i].name)] {
             QStringList &out = (*answers)[i];
-            const auto line = [&](quint32 ttl, const QString &value) { out << QStringLiteral("%1  %2  %3 s").arg(label.leftJustified(6), value).arg(ttl); };
+            const auto line = [&](quint32 ttl, const QString &value) {
+                out << QStringLiteral("%1  %2  %3 s").arg(label.leftJustified(6), value).arg(ttl);
+                (*rows)[i].append({{label, value, QStringLiteral("%1 s").arg(ttl)}, -1, false});
+            };
             // An answer also carries the aliases on the way to it: only what was asked for is listed under its type.
             if (type == QDnsLookup::A || type == QDnsLookup::AAAA) for (const auto &r : l->hostAddressRecords()) line(r.timeToLive(), r.value().toString());
             if (type == QDnsLookup::CNAME) for (const auto &r : l->canonicalNameRecords()) line(r.timeToLive(), r.value());
@@ -233,6 +261,9 @@ void LookupTab::runDns(const QString &target) {
             QStringList all;
             for (const QStringList &part : std::as_const(*answers)) all << part;
             output_->setPlainText(all.join(QLatin1Char('\n')));
+            outputtables::Table table{tr("DNS records"), {QStringLiteral("Type"), QStringLiteral("Value"), QStringLiteral("TTL")}, {}};
+            for (const auto &part : std::as_const(*rows)) table.rows += part;
+            showTables({table});
             finish(!all.isEmpty() ? tr("%1 record(s) for %2").arg(all.size()).arg(name)
                    : problem->isEmpty() ? tr("No records for %1.").arg(name) : tr("DNS lookup failed: %1").arg(*problem));
         });
@@ -255,7 +286,11 @@ void LookupTab::runPorts(const QString &target) {
             open += it.value() == tr("open");
         }
         output_->setPlainText(lines.join(QLatin1Char('\n')));
-        if (results->size() == total) finish(tr("%1: %2 of %3 port(s) open over TCP").arg(target).arg(open).arg(total));
+        if (results->size() < total) return;
+        outputtables::Table table{tr("Port check"), {QStringLiteral("Port"), QStringLiteral("Result")}, {}};
+        for (auto it = results->cbegin(); it != results->cend(); ++it) table.rows.append({{QString::number(it.key()), it.value()}, -1, false});
+        showTables({table});
+        finish(tr("%1: %2 of %3 port(s) open over TCP").arg(target).arg(open).arg(total));
     };
     // At most PORT_WINDOW sockets are in flight, so a long list stays under the open-file limit.
     auto next = std::make_shared<int>(0);
@@ -288,9 +323,11 @@ void LookupTab::runCommand(const QString &program, const QStringList &args) {
         output_->moveCursor(QTextCursor::End);
         output_->insertPlainText(QString::fromLocal8Bit(p->readAll()));
     });
-    connect(p, &QProcess::finished, job_, [this, p](int code, QProcess::ExitStatus) {
+    connect(p, &QProcess::finished, job_, [this, p, program](int code, QProcess::ExitStatus) {
         output_->moveCursor(QTextCursor::End);
         output_->insertPlainText(QString::fromLocal8Bit(p->readAll()));
+        const QString text = output_->toPlainText();
+        showTables({program == QLatin1String("ping") ? outputtables::pingTable(text) : outputtables::routeTable(text)});
         finish(code == 0 ? tr("Done.") : tr("Finished with exit code %1.").arg(code));
     });
     connect(p, &QProcess::errorOccurred, job_, [this, program](QProcess::ProcessError e) {

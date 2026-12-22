@@ -17,6 +17,10 @@
 #include <QWidget>
 
 class QCheckBox;
+class QGroupBox;
+class LineChart;
+class BarChart;
+namespace outputtables { class View; }
 class QLabel;
 class MemTestBox;
 class GpuStressBox;
@@ -50,7 +54,14 @@ protected:
 
 private:
     void recompute();
+    void showCurve();
     QTreeWidget *table_;
+    // The selected curve: what it set, as a chart and as a table.
+    QGroupBox *detail_;
+    QLabel *detailText_;
+    LineChart *vfChart_;
+    BarChart *coreChart_;
+    outputtables::View *detailValues_;
     QLabel *note_;
     QCheckBox *gpuReset_, *cpuReset_;
     MemTestBox *memTest_ = nullptr;

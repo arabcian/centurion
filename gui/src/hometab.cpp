@@ -171,6 +171,35 @@ protected:
     }
 };
 
+// Device | Hardware & Firmware: as tall as the taller page whichever is shown, so changing tabs moves nothing on Home.
+class DetailTabs final : public QTabWidget {
+public:
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override {
+        int need = 0;
+        for (int i = 0; i < count(); ++i) {
+            if (!isTabVisible(i)) continue;
+            const QWidget *page = widget(i);
+            need = std::max(need, page->hasHeightForWidth() ? page->heightForWidth(width) : page->sizeHint().height());
+        }
+        const auto *stack = findChild<QStackedWidget *>(QString(), Qt::FindDirectChildrenOnly);
+        return need + QTabWidget::minimumSizeHint().height() - stack->minimumSizeHint().height();
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QTabWidget::resizeEvent(event);
+        // The hidden page takes the columns it will have when shown.
+        for (int i = 0; i < count(); ++i) {
+            QWidget *page = widget(i);
+            if (page->isVisible() || !page->layout() || !page->layout()->count()) continue;
+            const QMargins edge = page->contentsMargins(), inner = page->layout()->contentsMargins();
+            static_cast<experimentalui::ColumnBox *>(page->layout()->itemAt(0)->widget())
+                ->fit(currentWidget()->width() - edge.left() - edge.right() - inner.left() - inner.right());
+        }
+    }
+};
+
 class DashboardScroll final : public QScrollArea {
 public:
     std::function<void(int)> reflow;
@@ -767,7 +796,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         auto *detailLayout = new QVBoxLayout(detailCard);
         detailLayout->setContentsMargins(6, 4, 6, 6);
         detailLayout->setSpacing(0);
-        detailTabs = new QTabWidget;
+        detailTabs = new DetailTabs;
         detailTabs->setObjectName(QStringLiteral("homeDetailTabs"));
         detailTabs->setProperty("homeCard", true);
         detailTabs->setDocumentMode(true);

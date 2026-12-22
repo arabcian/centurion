@@ -1,4 +1,5 @@
 #include "systools.h"
+#include "outputtables.h"
 #include "consolelog.h"
 #include "diagnostictools.h"
 #include "diagreportview.h"
@@ -852,13 +853,18 @@ public:
         text_->setLineWrapMode(QTextEdit::NoWrap);
         text_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         v->addWidget(text_, 1);
+        if (theme::experimentalEnabled()) {
+            // The same output as tables, one tab per command, with the text itself as the last tab.
+            tables_ = new outputtables::View;
+            tables_->hide();
+            v->addWidget(tables_, 1);
+            connect(tables_, &outputtables::View::hiddenClicked, this, [this](int i) { toggleSerial(i); });
+        }
         if (s.manual) text_->setPlainText(QCoreApplication::translate("systools", "Not run yet: press \"Run again\" to read this page."));
         connect(text_, &QTextBrowser::anchorClicked, this, [this](const QUrl &u) {
             bool ok = false;
             const int i = u.toString().mid(2).toInt(&ok);  // "s:<index>"
-            if (!ok) return;
-            if (shown_.contains(i)) shown_.remove(i); else shown_.insert(i);
-            render();
+            if (ok) toggleSerial(i);
         });
         connect(serialsBtn_, &QPushButton::clicked, this, [this] {
             // Any hidden → show all; all shown → hide all.
@@ -871,7 +877,7 @@ public:
             connect(find_, &QLineEdit::returnPressed, this, [this] { findNext(false); });
         }
         connect(run, &QPushButton::clicked, this, [this] { start(); });
-        connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(text_->toPlainText()); });
+        connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(tables_ && !tables_->isHidden() ? tables_->copyText() : text_->toPlainText()); });
     }
 
 protected:
@@ -887,6 +893,7 @@ private:
         out_.clear();
         structuredCapture_.clear(); structuredCaptureValid_=true;
         if (structured_) structured_->setEnabled(false);
+        if (tables_) { tables_->hide(); text_->show(); }
         text_->setPlainText(QCoreApplication::translate("systools", "Running…"));
         serialsBtn_->setVisible(false);
         if (spec_.rootTool) {
@@ -899,6 +906,11 @@ private:
             return;
         }
         step(0);
+    }
+
+    void toggleSerial(int i) {
+        if (shown_.contains(i)) shown_.remove(i); else shown_.insert(i);
+        render();
     }
 
     void finish() {
@@ -918,7 +930,7 @@ private:
     // Copy takes the text as displayed, so hidden serials stay hidden there too.
     void render(bool keepScroll = true) {
         const int vs = text_->verticalScrollBar()->value(), hs = text_->horizontalScrollBar()->value();
-        QString html = QStringLiteral("<pre style='margin:0'>");
+        QString html = QStringLiteral("<pre style='margin:0'>"), marked;
         qsizetype at = 0;
         int n = 0;
         auto it = SERIAL_RE.globalMatch(raw_);
@@ -928,6 +940,7 @@ private:
             if (PLACEHOLDERS.contains(val) || val.startsWith(QLatin1String("Not ")) || val.startsWith(QLatin1String("To Be Filled"))) continue;
             html += raw_.mid(at, m.capturedStart(2) - at).toHtmlEscaped();
             const bool show = shown_.contains(n);
+            marked += raw_.mid(at, m.capturedStart(2) - at) + outputtables::hiddenMark(n, show ? val : QStringLiteral("••••••••  [hidden]"));
             html += QStringLiteral("<a href='s:%1' style='color:%2; text-decoration:none'>%3</a>")
                         .arg(n).arg(QString::fromLatin1(show ? theme::ACCENT : theme::MUTED))
                         .arg(show ? val.toHtmlEscaped() : QStringLiteral("••••••••  [hidden]"));
@@ -937,15 +950,27 @@ private:
         html += raw_.mid(at).toHtmlEscaped() + QStringLiteral("</pre>");
         serials_ = n;
         text_->setHtml(html);
+        if (tables_) {
+            tables_->setText(marked + raw_.mid(at));
+            text_->hide();
+            tables_->show();
+        }
         serialsBtn_->setVisible(n > 0);
         serialsBtn_->setText(shown_.size() < n ? QCoreApplication::translate("systools", "Show serials") : QCoreApplication::translate("systools", "Hide serials"));
         if (keepScroll) { text_->verticalScrollBar()->setValue(vs); text_->horizontalScrollBar()->setValue(hs); }
-        highlight();   // setHtml dropped the previous highlights
+        if (tables_ && find_ && !find_->text().isEmpty()) findNext(true);
+        else highlight();   // setHtml dropped the previous highlights
     }
 
     // Jump to the next match of the find box (from the top when `restart`), wrapping at the end.
     void findNext(bool restart) {
         const QString q = find_->text();
+        if (tables_ && !tables_->isHidden()) {
+            const auto hit = tables_->find(q, restart);
+            findCount_->setText(q.isEmpty() ? QString() : hit.count ? QStringLiteral("%1/%2").arg(hit.at).arg(hit.count)
+                                                                    : QCoreApplication::translate("systools", "no match"));
+            return;
+        }
         QTextCursor c = text_->textCursor();
         if (restart) c.movePosition(QTextCursor::Start);
         else c.setPosition(c.selectionEnd());
@@ -1079,6 +1104,7 @@ private:
 
     Spec spec_;
     QTextBrowser *text_;
+    outputtables::View *tables_ = nullptr;
     QPushButton *serialsBtn_;
     QPushButton *structured_ = nullptr;
     QLabel *when_;

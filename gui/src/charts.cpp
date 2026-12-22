@@ -349,7 +349,9 @@ void LineChart::paintEvent(QPaintEvent *) {
         labels << label;
     }
     QStringList shortLabels;
-    for (const double tick : ticks) shortLabels << QString::number(tick, 'g', 6) + unit_;
+    // A wide axis reads in whole numbers: "74 MHz", not "74.3333 MHz".
+    const bool whole = y1 - y0 >= 10;
+    for (const double tick : ticks) shortLabels << (whole ? QString::number(tick, 'f', 0) : QString::number(tick, 'g', 6)) + unit_;
     auto uniqueLabels = shortLabels; uniqueLabels.removeDuplicates();
     if (uniqueLabels.size() == shortLabels.size()) labels = shortLabels;
     for (const auto &label : labels) axis = std::max(axis, fm.horizontalAdvance(label));

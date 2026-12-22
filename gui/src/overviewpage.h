@@ -12,6 +12,7 @@
 
 class QAbstractItemModel;
 class QTreeView;
+class QTreeWidget;
 class QComboBox;
 class QGridLayout;
 class QLabel;
@@ -89,6 +90,7 @@ private:
     QScrollArea *scroll_ = nullptr;
     QTreeView *events_ = nullptr;
     QLabel *noEvents_ = nullptr;
+    QTreeWidget *findings_ = nullptr, *checks_ = nullptr;  // one row per area, one per check; from the same reading as the cards
     QList<QFrame *> cards_;
     QSet<QString> expanded_;
     QString recommendedTarget_;

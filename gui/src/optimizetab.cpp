@@ -384,7 +384,7 @@ static QLabel *muted(const QString &t) {
 }
 
 // The two action groups retain their order when the available row becomes narrow.
-constexpr int HINT_WIDTH = 1100;  // a settings page this wide shows each row's help beside its name
+constexpr int ABOUT_WIDTH = 1150;  // a tab this wide has room for the explanation panel beside the settings
 
 class AdaptiveActionRows final : public QWidget {
 public:
@@ -1239,7 +1239,38 @@ void OptimizeTab::buildUi() {
     }
     groups_ = new QTabWidget;
     groups_->setDocumentMode(true);
-    root->addWidget(groups_, 1);
+    if (theme::experimentalEnabled()) {
+        auto *box = new QGroupBox(tr("About This Setting"));
+        about_ = box;
+        box->setObjectName(QStringLiteral("settingAbout"));
+        auto *column = new QVBoxLayout(box);
+        aboutTitle_ = new QLabel;
+        aboutTitle_->setProperty("role", "cardTitle");
+        aboutTitle_->setTextFormat(Qt::PlainText);
+        aboutTitle_->setWordWrap(true);
+        column->addWidget(aboutTitle_);
+        aboutText_ = new QLabel;
+        aboutText_->setTextFormat(Qt::RichText);
+        aboutText_->setWordWrap(true);
+        aboutText_->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        aboutText_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        auto *scroll = new QScrollArea;
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidget(aboutText_);
+        column->addWidget(scroll, 1);
+        box->setFixedWidth(340);
+        box->hide();
+        auto *work = new QHBoxLayout;
+        work->setSpacing(theme::GAP_S);
+        work->addWidget(groups_, 1);
+        work->addWidget(box);
+        root->addLayout(work, 1);
+        connect(groups_, &QTabWidget::currentChanged, this, &OptimizeTab::placeAbout);
+        showAbout({});
+    } else {
+        root->addWidget(groups_, 1);
+    }
 
     // Action bar
     auto *bar = new QHBoxLayout;
@@ -1296,6 +1327,14 @@ QWidget *OptimizeTab::buildLaunchPage() {
     auto *v = new QVBoxLayout(page);
     v->setContentsMargins(2, 6, 2, 2);
     v->setSpacing(5);
+    // Experimental: three tabs instead of one long page.
+    QTabWidget *parts = nullptr;
+    const auto part = [&](const QString &title) {
+        if (!theme::experimentalEnabled()) return v;
+        QVBoxLayout *layout = experimentalui::pagePart(v, parts, title);
+        layout->setAlignment(Qt::AlignTop);
+        return layout;
+    };
 
     auto *runBox = box("Launch boost  (saved in the preset's \"run\" block)", "box_green");
     auto *g = new QGridLayout(runBox);
@@ -1364,7 +1403,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     g->addWidget(l3Reserve_, 10, 1);
     g->addWidget(muted("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status."), 10, 2);
     g->setColumnStretch(2, 1);
-    v->addWidget(runBox);
+    part(tr("Launch Boost"))->addWidget(runBox);
 
     // Global (tune.json), not per preset: takes effect on the next game start.
     auto *uvBox = box(QStringLiteral("System at game start"), "box_purple");
@@ -1476,7 +1515,8 @@ QWidget *OptimizeTab::buildLaunchPage() {
     ntsyncState->setWordWrap(true);
     ug->addWidget(ntsyncState, 6, 2);
     ug->setColumnStretch(2, 1);
-    v->addWidget(uvBox);
+    QVBoxLayout *startPart = part(tr("At Game Start"));
+    startPart->addWidget(uvBox);
     fillGameScenes();
 
     auto *topo = box("CPU topology", "box_blue");
@@ -1485,7 +1525,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     topoLabel_->setTextFormat(Qt::RichText);
     topoLabel_->setWordWrap(true);
     tl->addWidget(topoLabel_);
-    v->addWidget(topo);
+    startPart->addWidget(topo);
 
     auto *hooks = box("Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)", "box_yellow");
     auto *hg = new QGridLayout(hooks);
@@ -1512,8 +1552,8 @@ QWidget *OptimizeTab::buildLaunchPage() {
                         "Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost "
                         "(nice, affinity) comes from the RUN prefix / WRAP."), 4, 0, 1, 3);
     hg->setColumnStretch(1, 1);
-    v->addWidget(hooks);
-    v->addStretch();
+    part(tr("Lutris and Steam"))->addWidget(hooks);
+    if (!parts) v->addStretch();
     scroll->setWidget(page);
 
     auto onRun = [this] { updateLaunchPreview(); };
@@ -1704,6 +1744,58 @@ void OptimizeTab::refreshDebugfs() {
         [this](const privileged::Result &) { debugfsRefreshing_=false; needFull_=true; refresh(); },15000);
 }
 
+void OptimizeTab::resizeEvent(QResizeEvent *e) {
+    QWidget::resizeEvent(e);
+    placeAbout();
+}
+
+// Beside the settings of the open tab where there is room for it, always with a setting of that tab in it.
+void OptimizeTab::placeAbout() {
+    if (!about_) return;
+    const auto *scroll = qobject_cast<QScrollArea *>(groups_->currentWidget());
+    const QVariant section = scroll && scroll->widget() ? scroll->widget()->property("optimizationSection") : QVariant();
+    about_->setVisible(section.isValid() && width() >= ABOUT_WIDTH);
+    if (about_->isHidden()) return;
+    const auto open = [&section](const Row &r) {
+        return r.section == section.toInt() && (!r.parts || !r.parts->isEnabled() || r.parts->currentIndex() == r.part);
+    };
+    const Row *shown = row(aboutKey_);
+    for (const Row &r : std::as_const(rows_)) {
+        if (shown && open(*shown)) break;
+        if (open(r)) shown = &r;
+    }
+    showAbout(shown ? shown->key : QString());
+}
+
+void OptimizeTab::showAbout(const QString &key) {
+    const Row *r = row(key);
+    if (!r) {
+        aboutKey_.clear();
+        aboutTitle_->clear();
+        aboutText_->clear();
+        return;
+    }
+    aboutKey_ = key;
+    aboutTitle_->setText(r->label);
+    const auto paragraph = [](const QString &text, const char *color) {
+        return QStringLiteral("<p style='color:%1'>%2</p>").arg(QLatin1String(color), text.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
+    };
+    QString html = paragraph(r->key, theme::MUTED) + paragraph(r->help, theme::FG);
+    if (r->caution) html += paragraph(tr("May adversely affect stability, temperature or idle power consumption."), theme::WARN);
+    if (!r->conflict.isEmpty()) html += paragraph(r->conflict, theme::WARN);
+    if (r->hotplug) html += paragraph(tr("Hot-plugs CPU cores: applied last and restored first."), theme::MUTED);
+    if (r->debugfs) html += paragraph(tr("debugfs: current values can only be read by root."), theme::MUTED);
+    html += QStringLiteral("<table cellspacing='0' cellpadding='3'>");
+    const auto line = [&html](const QString &name, const QLabel *value) {
+        html += QStringLiteral("<tr><td style='color:%1'>%2</td><td><b>%3</b></td></tr>")
+                    .arg(QLatin1String(theme::MUTED), name.toHtmlEscaped(), value ? value->text().toHtmlEscaped() : QStringLiteral("—"));
+    };
+    line(tr("Live value"), r->cur);
+    line(tr("Boot default"), r->baseline);
+    line(tr("Saved for boot"), r->bootValue);
+    aboutText_->setText(html + QStringLiteral("</table>"));
+}
+
 void OptimizeTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     // The manual Network/Storage/Kernel pages belong to Health, not to this tab.
@@ -1720,11 +1812,8 @@ bool OptimizeTab::eventFilter(QObject *watched, QEvent *event) {
         if (section.isValid() && section.toInt() < sections_.size() && sections_[section.toInt()].page == watched)
             buildSection(section.toInt());
     }
-    if (event->type() == QEvent::Resize && watched->property("optimizationSection").isValid()) {
-        const bool wide = static_cast<QWidget *>(watched)->width() >= HINT_WIDTH;
-        for (const Row &r : std::as_const(rows_))
-            if (r.hint && r.hint->parent() == watched) r.hint->setVisible(wide && !r.name->isHidden());
-    }
+    if (about_ && (event->type() == QEvent::Enter || event->type() == QEvent::FocusIn))
+        if (const QString key = watched->property("settingKey").toString(); !key.isEmpty()) showAbout(key);
     if (event->type() == QEvent::Show || event->type() == QEvent::Hide) {
         for (QWidget *holder : std::as_const(homeHolders_)) {
             if (watched != holder) continue;
@@ -1960,6 +2049,7 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     }
     updateStateBanner();
     reloadPresets(presetCombo_->currentData().toString(), true);
+    placeAbout();
     // Out of the describe callback: it may open a question.
     if (!radioRepairOffered_) QTimer::singleShot(0, this, &OptimizeTab::offerRadioRepairApproval);
 }
@@ -1972,7 +2062,7 @@ bool OptimizeTab::focusSettingKey(const QString &key) {
         for (int i=0; i<groups_->count(); ++i)
             if (groups_->widget(i)->property("optimizationGroup").toString() == r->group) { groups_->setCurrentIndex(i); break; }
     } else if (!homeHolders_.value(r->home) || !homeHolders_.value(r->home)->isVisible()) return false;
-    if (r->filter) r->filter->setCurrentIndex(0);
+    revealRow(*r);
     for (QWidget *p = r->name->parentWidget(); p; p=p->parentWidget())
         if (auto *scroll = qobject_cast<QScrollArea *>(p)) { scroll->ensureWidgetVisible(r->name,14,40); break; }
     if (r->include && r->include->isEnabled()) r->include->setFocus(Qt::OtherFocusReason);
@@ -2005,7 +2095,7 @@ void OptimizeTab::jumpToSetting(const QString &query) {
         for (int i = 0; i < groups_->count(); ++i) {
             if (groups_->widget(i)->property("optimizationGroup").toString() != r.group) continue;
             groups_->setCurrentIndex(i);
-            if (r.filter) r.filter->setCurrentIndex(0);
+            revealRow(r);
             if (auto *scroll = qobject_cast<QScrollArea *>(groups_->widget(i)))
                 scroll->ensureWidgetVisible(r.name, 14, 40);
             // Focus the checkbox only to show keyboard users where they are.
@@ -2200,6 +2290,49 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
 // Builds the row widgets of one page, where buildRows left it empty: on its first show, or when
 // something has to check or edit rows on pages nobody opened (buildAllRows). Until then a row is
 // data only, never checked or edited.
+// Experimental: the tab of a long list a setting belongs to. "" = this list is short enough to stay whole.
+static QString rowPart(const QString &group, const QString &home, const QString &key) {
+    const auto starts = [&key](std::initializer_list<const char *> prefixes) {
+        return std::any_of(prefixes.begin(), prefixes.end(), [&key](const char *p) { return key.startsWith(QLatin1String(p)); });
+    };
+    if (home == QLatin1String("network")) {
+        if (starts({"net.wifi", "net.mt76", "bt."})) return OptimizeTab::tr("Wi-Fi and Bluetooth");
+        if (starts({"net.tcp_rto", "net.tcp_comp", "net.tcp_fin", "net.tcp_keepalive"})) return OptimizeTab::tr("TCP Timers");
+        return starts({"net.tcp_"}) ? OptimizeTab::tr("TCP") : OptimizeTab::tr("Queues and Polling");
+    }
+    if (home == QLatin1String("kernel")) return QCoreApplication::translate("OptimizationGroups", group.toUtf8().constData());
+    if (!home.isEmpty()) return {};
+    if (group == QLatin1String("CPU"))
+        return starts({"cpu.idle", "cpu.cstate", "cpu.wake", "cpu.smt", "cpu.ccd", "clock."}) ? OptimizeTab::tr("Idle and Cores") : OptimizeTab::tr("Frequency and Power");
+    if (group == QLatin1String("Memory")) {
+        if (starts({"thp."})) return OptimizeTab::tr("Huge Pages");
+        if (starts({"zswap.", "zram.", "vm.swappiness", "vm.page_cluster", "vm.vfs_cache", "mm.lru_gen", "mm.swap_"})) return OptimizeTab::tr("Swap and Reclaim");
+        return starts({"vm.dirty", "vm.laptop_mode"}) ? OptimizeTab::tr("Writeback") : OptimizeTab::tr("Allocation and Compaction");
+    }
+    if (group == QLatin1String("Scheduler")) {
+        if (starts({"sched.feat_"})) return OptimizeTab::tr("Scheduler Features");
+        if (starts({"sched.llc", "sched.mc_", "sched.pkg_"})) return OptimizeTab::tr("Load Balancing");
+        if (starts({"kernel.sched_b", "kernel.infinity"})) return OptimizeTab::tr("BORE and Project C");
+        return starts({"wq.", "irq.", "kernel.split_lock", "kernel.watchdog", "kernel.nmi", "kernel.timer"}) ? OptimizeTab::tr("Interrupts and Watchdogs")
+                                                                                                          : OptimizeTab::tr("Tasks and Slices");
+    }
+    if (group == QLatin1String("Storage")) {
+        if (starts({"blk.nvme"})) return OptimizeTab::tr("Per Drive");
+        return starts({"f2fs.", "btrfs."}) ? OptimizeTab::tr("File Systems") : OptimizeTab::tr("All Drives");
+    }
+    if (group == QLatin1String("Devices")) {
+        if (starts({"pci."})) return OptimizeTab::tr("PCI Express");
+        return starts({"pm."}) ? OptimizeTab::tr("Sleep and Disk Power") : OptimizeTab::tr("Peripherals");
+    }
+    return {};
+}
+
+/// Shows a row that a filter or another tab of its list hides.
+void OptimizeTab::revealRow(const Row &r) {
+    if (r.filter) r.filter->setCurrentIndex(0);
+    if (r.parts) r.parts->setCurrentIndex(r.part);
+}
+
 void OptimizeTab::buildSection(int index) {
     if (index < 0 || index >= sections_.size() || sections_[index].built || !sections_[index].page) return;
     sections_[index].built = true;
@@ -2219,7 +2352,29 @@ void OptimizeTab::buildSection(int index) {
     filterHint->setWordWrap(true);
     filterHint->setProperty("role", "muted");
     const bool experimental = theme::experimentalEnabled();
+    QStringList partNames;
     if (experimental) {
+        for (const Row &r : std::as_const(rows_))
+            if (const QString part = r.section == index ? rowPart(r.group, home, r.key) : QString(); !part.isEmpty() && !partNames.contains(part)) partNames << part;
+    }
+    QTabBar *parts = nullptr;
+    if (partNames.size() > 1) {
+        parts = new QTabBar(page);
+        parts->setObjectName(QStringLiteral("settingParts"));
+        parts->setDrawBase(false);
+        parts->setExpanding(false);
+        for (const QString &part : std::as_const(partNames)) parts->addTab(part);
+        auto *partRow = new QHBoxLayout;
+        partRow->setContentsMargins(0, 0, 0, theme::GAP_XS);
+        partRow->addWidget(parts, 1);
+        partRow->addWidget(filter);
+        grid->addLayout(partRow, 0, 0, 1, 8);
+        filterHint->hide();  // the filter's tooltip says the same
+        connect(parts, &QTabBar::currentChanged, this, [this, parts] {
+            for (Row &r : rows_) if (r.parts == parts) updateRowPresentation(r);
+            placeAbout();
+        });
+    } else if (experimental) {
         auto *filterRow = new QHBoxLayout;
         filterRow->setContentsMargins(0, 0, 0, theme::GAP_XS);
         filterRow->addWidget(filter);
@@ -2229,7 +2384,8 @@ void OptimizeTab::buildSection(int index) {
         grid->addWidget(filter, 0, 0, 1, 3);
         grid->addWidget(filterHint, 0, 3, 1, 5);
     }
-    connect(filter, &QComboBox::currentIndexChanged, this, [this, filter](int) {
+    connect(filter, &QComboBox::currentIndexChanged, this, [this, filter, parts](int i) {
+        if (parts) parts->setEnabled(i == 0);  // a filter lists its matches from every tab
         for (Row &r : rows_) if (r.filter == filter) updateRowPresentation(r);
     });
     const char *heads[] = {"", "Setting", "Live value", "Boot default", "Saved for boot", "New value", "State", ""};
@@ -2242,13 +2398,15 @@ void OptimizeTab::buildSection(int index) {
     QString lastGroup;
     for (Row &r : rows_) {
         if (r.section != index) continue;
-        if (!home.isEmpty() && r.group != lastGroup) {  // a System tools page mixes groups: name them
+        if (!parts && !home.isEmpty() && r.group != lastGroup) {  // a System tools page mixes groups: name them
             lastGroup = r.group;
             auto *head = new QLabel(QCoreApplication::translate("OptimizationGroups", r.group.toUtf8().constData()), page);
             head->setProperty("role", "muted");
             grid->addWidget(head, line++, 0, 1, 8);
         }
         r.filter = filter;
+        r.parts = parts;
+        r.part = parts ? int(partNames.indexOf(rowPart(r.group, home, r.key))) : 0;
         r.grid = grid;
         r.gridLine = line;
         const QString key = r.key;
@@ -2333,23 +2491,13 @@ void OptimizeTab::buildSection(int index) {
         connect(r.revert, &QPushButton::clicked, this, [this, key] { revertRow(key); });
         connect(r.include, &QCheckBox::toggled, this, [this, key] { if (Row *x = row(key)) markRow(*x); applyShadows(); });
         grid->addWidget(r.include, line, 0);
-        if (experimental && !r.help.isEmpty()) {
-            // Name and explanation in the same proportions on every row, so the explanations line up.
-            r.hint = new experimentalui::ElidedLabel(QString(r.help).replace(QLatin1Char('\n'), QLatin1Char(' ')), page);
-            r.hint->setTextFormat(Qt::PlainText);
-            r.hint->setToolTip(tip);
-            r.hint->setProperty("role", "muted");
-            r.hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-            r.hint->setVisible(page->width() >= HINT_WIDTH);
-            r.name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-            auto *cell = new QHBoxLayout;
-            cell->setSpacing(theme::GAP_M);
-            cell->addWidget(r.name, 2);
-            cell->addWidget(r.hint, 5);
-            grid->addLayout(cell, line, 1);
-        } else {
-            grid->addWidget(r.name, line, 1);
-        }
+        if (about_)
+            for (QWidget *w : {static_cast<QWidget *>(r.include), static_cast<QWidget *>(r.name), static_cast<QWidget *>(r.cur),
+                               static_cast<QWidget *>(r.baseline), static_cast<QWidget *>(r.bootValue), static_cast<QWidget *>(r.viewState), editor}) {
+                w->setProperty("settingKey", key);
+                w->installEventFilter(this);
+            }
+        grid->addWidget(r.name, line, 1);
         grid->addWidget(r.cur, line, 2);
         // One column width for every editor, so the value controls line up.
         editor->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -2368,6 +2516,7 @@ void OptimizeTab::buildSection(int index) {
             target->setAccessibleName(tr("Verify storage target"));
             target->setToolTip(tr("Verify storage target"));
             buttons->addWidget(target);
+            r.target = target;
             buttons->addWidget(r.revert);
             connect(target, &QToolButton::clicked, this, [this, key] {
                 const Row *targetRow = row(key);
@@ -2413,7 +2562,7 @@ void OptimizeTab::buildSection(int index) {
         disc->setProperty("role", "muted");
         grid->addWidget(disc, line++, 0, 1, 8);
     }
-    grid->setColumnStretch(1, experimental ? 6 : 2);
+    grid->setColumnStretch(1, 2);
     grid->setColumnStretch(5, 2);
     if (experimental) for (int c : {2, 3, 4, 6}) grid->setColumnStretch(c, 1);
     grid->setRowStretch(line, 1);
@@ -2669,7 +2818,7 @@ void OptimizeTab::updateRowPresentation(Row &r) {
         case 3: visible = match == BootMatch::Different; break;
         case 4: visible = saved.contains(r.key); break;
         case 5: visible = !r.available || r.current.isEmpty() || readbackStale_ || r.cached; break;
-        default: break;
+        default: visible = !r.parts || r.parts->currentIndex() == r.part; break;
         }
         // Filtering only affects presentation; do not toggle include or change an editor.
         // Keep a focused editor visible until the next refresh to avoid losing typed input.
@@ -2682,7 +2831,7 @@ void OptimizeTab::updateRowPresentation(Row &r) {
             if (widget) widget->setVisible(visible);
         r.revert->setVisible(visible && state_.value("keys").toArray().contains(r.key));
         if (r.stripe) r.stripe->setVisible(visible);
-        if (r.hint) r.hint->setVisible(visible && r.grid->parentWidget()->width() >= HINT_WIDTH);
+        if (r.target) r.target->setVisible(visible);
     }
 }
 

@@ -1036,7 +1036,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         // Side by side under the editor: what switches scenes, and what the last switch did.
         below = new experimentalui::ColumnBox(theme::GAP_S);
         below->addPart(autoBox);
-        right->addWidget(below);
+        right->addWidget(below, 1);  // the free height of the page belongs to the rules and the last result
     } else {
         right->addWidget(autoBox);
     }
@@ -1092,12 +1092,11 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         rulesView_->setSelectionMode(QAbstractItemView::NoSelection);
         rulesView_->header()->setSectionResizeMode(QHeaderView::Stretch);
         rulesView_->setMinimumHeight(fontMetrics().height() * 5);
-        rulesView_->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);  // as tall as its rules, no empty box
         connect(rulesView_, &QTreeWidget::itemDoubleClicked, this, &ScenesTab::editRules);
         ag->addWidget(rulesView_, 5, 0, 1, 4);
         ag->setRowStretch(5, 1);
     }
-    right->addStretch(1);
+    if (!below) right->addStretch(1);
     if (theme::experimentalEnabled()) {
         work->setStretchFactor(0, 2);
         work->setStretchFactor(1, 8);
@@ -2094,6 +2093,10 @@ void ScenesTab::updatePowerLabel() {
             rulesView_->addTopLevelItem(new QTreeWidgetItem({!r.gameMode ? tr("An app is running") : r.process.isEmpty() ? tr("Any GameMode game") : tr("A specific GameMode game"),
                                                              r.process.isEmpty() ? QStringLiteral("—") : r.process, r.scene}));
         if (a.rules.isEmpty()) rulesView_->addTopLevelItem(new QTreeWidgetItem({tr("No rules yet"), QStringLiteral("—"), QStringLiteral("—")}));
+        // The table is the whole answer to "what switches scenes by itself", so the power source is in it too.
+        if (a.enabled)
+            for (const auto &[when, scene] : {std::pair{tr("On AC"), a.onAc}, std::pair{tr("On battery"), a.onBattery}})
+                rulesView_->addTopLevelItem(new QTreeWidgetItem({when, QStringLiteral("—"), scene.isEmpty() ? tr("— leave as is") : scene}));
     }
     if (a.rules.isEmpty()) rulesNote_->setText(tr("Switch power profiles while an app or GameMode game runs."));
     else {
@@ -2148,7 +2151,7 @@ void SceneTabState::updateLastApply(const QString &scene) {
         head += QStringLiteral("<br>") + ScenesTab::tr("%1 successful steps, %2 failed. See Execution Log for recovery results.")
                                              .arg(sum.count(Bucket::Applied)).arg(sum.count(Bucket::Failed));
     if (rows.isEmpty()) lastApply_ = head;
-    else if (theme::experimentalEnabled()) lastApply_ = head + QStringLiteral("<table cellspacing='2' cellpadding='0'>") + rows.join(QString()) + QStringLiteral("</table>");
+    else if (theme::experimentalEnabled()) lastApply_ = head + QStringLiteral("<table cellspacing='4' cellpadding='0'>") + rows.join(QString()) + QStringLiteral("</table>");
     else lastApply_ = head + QStringLiteral("<br>") + rows.join(QStringLiteral("<br>"));
 }
 

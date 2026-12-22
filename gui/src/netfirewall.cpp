@@ -1,4 +1,5 @@
 #include "netfirewall.h"
+#include "outputtables.h"
 
 #include "netrules.h"
 #include "theme.h"
@@ -7,7 +8,6 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFontDatabase>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -480,10 +480,8 @@ void FirewallTab::showInspection(const QJsonObject &report) {
     d->setWindowTitle(tr("Live Firewall Rules"));
     d->resize(760, 560);
     auto *v = new QVBoxLayout(d);
-    auto *text = new QPlainTextEdit(out.join(QLatin1Char('\n')));
-    text->setReadOnly(true);
-    text->setLineWrapMode(QPlainTextEdit::NoWrap);
-    text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    auto *text = new outputtables::View;
+    text->setText(out.join(QLatin1Char('\n')));
     v->addWidget(text, 1);
     auto *box = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(box, &QDialogButtonBox::rejected, d, &QDialog::close);

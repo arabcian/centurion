@@ -18,7 +18,7 @@ checks = {
  'Ryzen existing SMU slot layout retained': 'slots_.append({ccd, s, e, d, id, cppc, mhz, volt, watt})' in files['ryzentab.cpp'],
  'Ryzen single authoritative CCD slot editor': 'coreGrid_ = gridHost' in files['ryzentab.cpp'] and 'root->addWidget(coreBox, 1)' in files['ryzentab.cpp'],
  'Ryzen labels use offset units, not misleading millivolts': 'Curve Optimizer offset for this slot' in files['ryzentab.cpp'] and ' mV' not in files['ryzentab.cpp'],
- 'Ryzen tuning tabs precede monitoring tabs': ordered(files['ryzentab.cpp'], 'tabs->addTab(curveScroll, tr("Curve Optimizer"))', 'new RyzenAdvanced(tabs,', 'tabs->addTab(smu, tr("SMU Telemetry"))', 'tabs->addTab(raw, tr("Raw PM Table"))') and ordered(files['ryzenadvanced.cpp'], 'tabs_->addTab(curves_, tr("Curve Shaper / iGPU"))', 'tabs_->addTab(limits_, tr("PBO / DPTC"))'),
+ 'Ryzen tuning tabs precede monitoring tabs': ordered(files['ryzentab.cpp'], 'tabs->addTab(curveScroll, tr("Curve Optimizer"))', 'new RyzenAdvanced(tabs,', 'tabs->addTab(smu, tr("SMU Telemetry"))', 'tabs->addTab(raw, tr("Raw PM Table"))') and ordered(files['ryzenadvanced.cpp'], 'tabs_->addTab(curves_, tr("Curve Shaper / iGPU"))', 'tabs_->addTab(limits_, merged_ ? tr("Curve Shaper / PBO") : tr("PBO / DPTC"))'),
  'NVIDIA uses original full-width VfCurveWidget': 'root->addWidget(curve, 1)' in files['nvidiatab.cpp'] and 'vf_ = new VfCurveWidget' in files['nvidiatab.cpp'],
  'NVIDIA original write/reset operations retained': all(t in files['nvidiatab.cpp'] for t in ['applyOffsets', 'reset_all', 'resetCurve', 'toggleDefault']),
  'Optimize autotune parameters preserved': all(t in files['optimizetab.cpp'] for t in ['autoGoal_', 'autoCtx_', 'weightsBtn', 'calBtn', 'applySelected']),

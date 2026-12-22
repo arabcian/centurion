@@ -392,8 +392,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             (main && main->scenes() && main->scenes()->busy());
     },
         []{return unlock::Manager::instance().writeSession();},
-        []{return pp::currentProfile(pp::Watcher::instance().handler()).value_or(QString());});
-    // RyzenAdvanced inserts Curve Shaper / iGPU and PBO / DPTC after Curve Optimizer.
+        []{return pp::currentProfile(pp::Watcher::instance().handler()).value_or(QString());},
+        theme::experimentalEnabled());
+    // RyzenAdvanced inserts Curve Shaper / iGPU and PBO / DPTC after Curve Optimizer (one page in the Experimental UI).
     // Keep the monitoring pages at the end.
     auto *smu = new SmuTelemetryTab;
     tabs->addTab(smu, tr("SMU Telemetry"));
@@ -789,11 +790,11 @@ protected:
     void paintEvent(QPaintEvent *event) override {
         QLabel::paintEvent(event);
         if (share_ <= 0) return;
-        const int full = std::min(width(), 96), x = (width() - full) / 2;
+        const int full = std::min(width(), 130), x = (width() - full) / 2;
         const int y = std::min(height() - 3, height() / 2 + fontMetrics().height() / 2 + 1);
         QPainter p(this);
-        p.fillRect(x, y, full, 2, QColor(theme::BORDER_SOFT));
-        p.fillRect(x, y, qRound(full * share_), 2, QColor(theme::ACCENT));
+        p.fillRect(x, y, full, 3, QColor(theme::BORDER_SOFT));
+        p.fillRect(x, y, qRound(full * share_), 3, QColor(theme::ACCENT));
     }
 private:
     double share_ = 0;
@@ -830,7 +831,7 @@ void RyzenTab::ensureCores() {
                                     .arg(theme::BG2, theme::BORDER_SOFT, accent); });
         auto *g = new QGridLayout(card);
         g->setContentsMargins(8, 6, 8, 6);
-        g->setHorizontalSpacing(14);
+        g->setHorizontalSpacing(theme::experimentalEnabled() ? 6 : 14);
         g->setVerticalSpacing(1);
 
         // Row 0: title + quick fill
@@ -905,6 +906,7 @@ void RyzenTab::ensureCores() {
             auto *e = new QLineEdit;
             navigationtargets::mark(e, QStringLiteral("ryzen.ccd.%1.slot.%2").arg(ccd).arg(s),
                 tr("CCD %1 / SMU slot %2").arg(ccd).arg(s), cpuHint + QStringLiteral(" CO per-core çekirdek ofset"));
+            e->setObjectName(QStringLiteral("coreOffset"));
             e->setPlaceholderText(QStringLiteral("–"));
             e->setMinimumWidth(std::max(72, e->fontMetrics().horizontalAdvance(QString::number(CO_MIN)) + 18));
             e->setMinimumHeight(std::max(theme::experimentalEnabled() ? 24 : 20, e->fontMetrics().height() + 6));
@@ -938,7 +940,7 @@ void RyzenTab::ensureCores() {
                 auto *l = new MeterLabel;
                 l->setMinimumWidth(44);
                 l->setAlignment(Qt::AlignCenter);
-                theme::setLiveSheet(l, [] { return QStringLiteral("color:%1; background:transparent;").arg(theme::FG_DIM); });
+                theme::setLiveSheet(l, [] { return QStringLiteral("color:%1; background:transparent;").arg(theme::experimentalEnabled() ? theme::FG : theme::FG_DIM); });
                 // Clock and power also draw their share of the highest reading, so uneven cores stand out.
                 g->addWidget(l, r, col, theme::experimentalEnabled() && col != 5 ? Qt::Alignment() : Qt::AlignCenter);
                 return l;
@@ -950,7 +952,9 @@ void RyzenTab::ensureCores() {
         }
         // Spare width is shared evenly, so the columns spread across the
         // card instead of bunching up on the left.
-        for (int c = 0; c < COLS; ++c) g->setColumnStretch(c, 1);
+        // Experimental: by what each column holds, so the readings stand closer together.
+        constexpr int wide[COLS] = {2, 4, 2, 3, 5, 3, 5};
+        for (int c = 0; c < COLS; ++c) g->setColumnStretch(c, theme::experimentalEnabled() ? wide[c] : 1);
         // Experimental: the rows share spare height too, instead of leaving it empty under the table.
         if (theme::experimentalEnabled()) for (int s = 0; s < SLOTS_PER_CCD; ++s) g->setRowStretch(3 + s, 1);
         else g->setRowStretch(3 + SLOTS_PER_CCD, 1);

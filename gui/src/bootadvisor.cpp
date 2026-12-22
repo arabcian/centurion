@@ -36,6 +36,7 @@
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSysInfo>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 static QString readAll(const QString &p) {
@@ -469,15 +470,29 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
 
     cmdline_ = muted(QString());
     cmdline_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    v->addWidget(cmdline_);
     auto *service = new QPushButton(tr("Boot Service Inspector…"));
     connect(service, &QPushButton::clicked, this, [this] { inspectBootService(this); });
-    v->addWidget(service);
+    if (theme::experimentalEnabled()) {
+        auto *top = new QHBoxLayout;
+        top->addWidget(cmdline_, 1);
+        top->addWidget(service, 0, Qt::AlignTop);
+        v->addLayout(top);
+    } else {
+        v->addWidget(cmdline_);
+        v->addWidget(service);
+    }
     v->addWidget(muted(tr("Use caution with options marked ! in red. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.")));
 
     // Same column widths in every section, so names / states line up across boxes.
     QList<QLabel *> nameLabels, statusLabels;
-    auto section = [&](const QString &title, const QString &group) {
+    QTabWidget *groups = nullptr;  // Experimental: one tab per section, the resulting command line always in view
+    if (theme::experimentalEnabled()) {
+        groups = new QTabWidget;
+        groups->setDocumentMode(true);
+        groups->setMinimumHeight(160);  // its lists scroll: the command line below stays on screen
+        v->addWidget(groups, 1);
+    }
+    auto section = [&](const QString &title, const QString &tab, const QString &group) {
         auto *box = new QGroupBox(title);
         auto *g = new QGridLayout(box);
         g->setHorizontalSpacing(10);
@@ -512,16 +527,29 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
                 updateOutput();
             });
         }
-        if (row) v->addWidget(box); else delete box;
+        if (!row) delete box;
+        else if (groups) {
+            box->setTitle(QString());
+            auto *holder = new QWidget;
+            auto *l = new QVBoxLayout(holder);
+            l->setContentsMargins(0, 0, 0, 0);
+            l->addWidget(box);
+            l->addStretch(1);
+            auto *area = new QScrollArea;
+            area->setWidgetResizable(true);
+            area->setWidget(holder);
+            groups->addTab(area, tab);
+        } else v->addWidget(box);
     };
-    section(tr("Kernel command line — latency"), "Latency");
-    section(tr("Kernel command line — performance"), "Performance");
-    section(tr("Kernel command line — stability && recovery"), "Stability");
-    section(tr("Kernel command line — power saving"), "Power saving");
+    section(tr("Kernel command line — latency"), tr("Latency"), "Latency");
+    section(tr("Kernel command line — performance"), tr("Performance"), "Performance");
+    section(tr("Kernel command line — stability && recovery"), tr("Stability && Recovery"), "Stability");
+    section(tr("Kernel command line — power saving"), tr("Power Saving"), "Power saving");
     int nameW = 0;
     for (QLabel *l : nameLabels) nameW = std::max(nameW, l->sizeHint().width());
     for (QLabel *l : nameLabels) l->setMinimumWidth(nameW);
-    const int statusW = fontMetrics().horizontalAdvance(tr("✓ active") + QStringLiteral("  ")) + 8;
+    const int statusW = std::max(fontMetrics().horizontalAdvance(tr("✓ active")), fontMetrics().horizontalAdvance(tr("not set")))
+        + fontMetrics().horizontalAdvance(QStringLiteral("  ")) + 8;
     for (QLabel *l : statusLabels) l->setFixedWidth(statusW);
 
     auto out = [&](const QString &title, QPlainTextEdit *&edit, const QString &howto) {
@@ -530,7 +558,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         edit = new QPlainTextEdit;
         edit->setReadOnly(true);
         edit->setStyleSheet("font-family: monospace;");
-        edit->setMaximumHeight(64);
+        edit->setMaximumHeight(groups ? 38 : 64);
         auto *row = new QHBoxLayout;
         row->addWidget(muted(howto), 1);
         auto *copy = new QPushButton(QCoreApplication::translate("BootServiceInspector", "Copy"));
@@ -544,7 +572,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         tr("GRUB: append to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.  "
         "systemd-boot / UKI (installkernel, dracut): /etc/kernel/cmdline, then reinstall the kernel.  "
         "Built-in: CONFIG_CMDLINE.  Only options not already active are listed."));
-    v->addStretch(1);
+    if (!groups) v->addStretch(1);
     scroll->setWidget(page);
     outer->addWidget(scroll);
     refresh();

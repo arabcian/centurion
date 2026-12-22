@@ -1,5 +1,6 @@
 #include "sleeppage.h"
 #include "sysadmin.h"
+#include "experimentalui.h"
 #include "privileged.h"
 #include "sleepadvice.h"
 #include "diagnostichistory.h"
@@ -66,7 +67,8 @@ static QTreeWidget *table(const QStringList &head) {
 }
 
 SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
-    auto *root = new QVBoxLayout(this);
+    auto *page = new QVBoxLayout(this), *root = page;
+    QTabWidget *tabs = nullptr;
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
     auto *top = new QHBoxLayout;
@@ -99,7 +101,10 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     root->addLayout(top);
 
     auto *historyHead = new QHBoxLayout;
-    historyHead->addWidget(new QLabel(tr("<b>Recent Sleeps</b>")), 1);
+    if (theme::experimentalEnabled()) {
+        root = experimentalui::pagePart(page, tabs, tr("<b>Recent Sleeps</b>"));
+        historyHead->addStretch(1);
+    } else historyHead->addWidget(new QLabel(tr("<b>Recent Sleeps</b>")), 1);
     auto *history = new QPushButton(tr("Sleep History…")); historyHead->addWidget(history);
     connect(history, &QPushButton::clicked, this, &SleepPage::historyWorkspace);
     root->addLayout(historyHead);
@@ -129,7 +134,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     hibOut_->setVisible(false);
     root->addWidget(hibOut_);
 
-    root->addWidget(new QLabel(tr("<b>Wake Sources (ACPI)</b>")));
+    root = experimentalui::pagePart(page, tabs, tr("<b>Wake Sources (ACPI)</b>"));
     wake_ = table({tr("Device"), tr("Sleep state"), tr("May wake"), tr("Sysfs node")});
     root->addWidget(wake_, 1);
     sources_ = muted(QString());

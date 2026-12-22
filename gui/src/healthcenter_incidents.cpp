@@ -405,6 +405,7 @@ Coverage coverage(const Sources &src) {
     Coverage c;
     for (const Check &x : checks(src)) {
         ++c.total;
+        c.checks.append({x.name, x.running, x.reason});
         if (x.running) ++c.running;
         else c.blocked << x.name;
     }

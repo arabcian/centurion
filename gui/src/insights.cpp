@@ -1,4 +1,6 @@
 #include "insights.h"
+#include "theme.h"
+#include "outputtables.h"
 #ifndef CENTURION_HELPER_DIR
 #define CENTURION_HELPER_DIR "/usr/libexec/centurion"
 #endif
@@ -15,12 +17,11 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
-#include <QPlainTextEdit>
 #include <QPointer>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QThreadPool>
 #include <QScrollArea>
@@ -56,11 +57,9 @@ void show(QWidget *parent, const QString &title, const QStringList &lines) {
     dlg.setWindowTitle(title);
     dlg.resize(790, 570);
     auto *v = new QVBoxLayout(&dlg);
-    auto *text = new QPlainTextEdit;
-    text->setReadOnly(true);
-    text->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-    text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    text->setPlainText(lines.join(QLatin1Char('\n')));
+    auto *text = new outputtables::View;
+    text->setText(lines.join(QLatin1Char('\n')));
+    for (auto *raw : text->findChildren<QPlainTextEdit *>()) raw->setLineWrapMode(QPlainTextEdit::WidgetWidth);  // sentences
     v->addWidget(text);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -244,14 +243,28 @@ QWidget *capabilityPage(QWidget *parent) {
     auto *intro = new QLabel(QObject::tr("Read-only diagnosis of why hardware controls may be unavailable. No root prompts or GPU wake-up."));
     intro->setWordWrap(true);
     v->addWidget(intro);
-    auto *text = new QPlainTextEdit;
-    text->setReadOnly(true);
-    text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    auto *text = new outputtables::View;
     v->addWidget(text, 1);
+    const auto scan = [text] {
+        // "[state] feature", then its source and, where it is missing, what to check.
+        const QStringList lines = capabilities();
+        outputtables::Table t{Insights::tr("Features"), {QStringLiteral("Feature"), QStringLiteral("State"), QStringLiteral("Source"), QStringLiteral("What to check")}, {}};
+        for (const QString &line : lines) {
+            if (line.startsWith(QLatin1Char('['))) t.rows.append({{line.section(QStringLiteral("] "), 1), line.section(QLatin1Char(']'), 0, 0).mid(1)}, -1, false});
+            else if (line.startsWith(QLatin1String("    ")) && !t.rows.isEmpty()) t.rows.last().cells << (t.rows.last().cells.size() == 3 ? line.section(QStringLiteral(": "), 1) : line.trimmed());
+        }
+        text->setTables({t}, lines.join(QLatin1Char('\n')));
+    };
     auto *refresh = new QPushButton(QObject::tr("Scan capabilities"));
-    QObject::connect(refresh, &QPushButton::clicked, page, [text] { text->setPlainText(capabilities().join(QLatin1Char('\n'))); });
+    QObject::connect(refresh, &QPushButton::clicked, page, scan);
     v->addWidget(refresh);
-    text->setPlainText(capabilities().join(QLatin1Char('\n')));
+    if (theme::experimentalEnabled()) {
+        auto *note = new QLabel(capabilities().last());
+        note->setWordWrap(true);
+        note->setProperty("role", "muted");
+        v->insertWidget(2, note);
+    }
+    scan();
     return page;
 }
 

@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QWidget>
 
+class QFrame;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -70,6 +71,7 @@ private:
     QPointer<QSlider> tauSlider_;
     QPointer<QSpinBox> tauSpin_;
     QPointer<QLabel> tauNote_;
+    QPointer<QFrame> tauCard_;  // Experimental: the card around them
     int tauSeconds_ = 0;  // last value read (0 = none); rebuild() shows it before the next read
     void showTau();
     QPushButton *applyAll_, *rescan_;

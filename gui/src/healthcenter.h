@@ -190,7 +190,12 @@ QStringList presetCandidates();
 // ── Overview summaries ───────────────────────────────────────────────────────────────────────────────────
 
 /// Feature 5: "12 of 15 checks can run" and the ones that cannot.
-struct Coverage { int running = 0, total = 0; QStringList blocked; };
+struct Coverage {
+    int running = 0, total = 0;
+    QStringList blocked;
+    struct Row { QString name; bool running = false; QString reason; };
+    QList<Row> checks;  // all of them, with why one cannot run
+};
 Coverage coverage(const Sources &src);
 /// Feature 47: the differences since the last check.
 QStringList changesSinceCheck(const Sources &src);

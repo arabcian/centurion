@@ -8077,7 +8077,39 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
             <source>dGPU errors on wake</source>
             <translation>Uyanışta dGPU hatası</translation>
         </message>
-    </context>
+        <message>
+        <source>Findings by area</source>
+        <translation>Alanlara göre bulgular</translation>
+    </message>
+    <message>
+        <source>Area</source>
+        <translation>Alan</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Durum</translation>
+    </message>
+    <message>
+        <source>What was found</source>
+        <translation>Bulunanlar</translation>
+    </message>
+    <message>
+        <source>Check</source>
+        <translation>Denetim</translation>
+    </message>
+    <message>
+        <source>Why</source>
+        <translation>Neden</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>Çalışıyor</translation>
+    </message>
+    <message>
+        <source>Not covered</source>
+        <translation>Kapsanmıyor</translation>
+    </message>
+</context>
     <context>
         <name>ReportPreview</name>
         <message>
@@ -16668,6 +16700,114 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Uncheck every row</source>
             <translation>Bütün satırların işaretini kaldırır</translation>
         </message>
+    <message>
+        <source>About This Setting</source>
+        <translation>Bu Ayar Hakkında</translation>
+    </message>
+    <message>
+        <source>Launch Boost</source>
+        <translation>Başlatma Desteği</translation>
+    </message>
+    <message>
+        <source>At Game Start</source>
+        <translation>Oyun Başlarken</translation>
+    </message>
+    <message>
+        <source>Lutris and Steam</source>
+        <translation>Lutris ve Steam</translation>
+    </message>
+    <message>
+        <source>Hot-plugs CPU cores: applied last and restored first.</source>
+        <translation>CPU çekirdeklerini çalışırken kapatıp açar: en son uygulanır, ilk geri yüklenir.</translation>
+    </message>
+    <message>
+        <source>debugfs: current values can only be read by root.</source>
+        <translation>debugfs: geçerli değerleri yalnızca root okuyabilir.</translation>
+    </message>
+    <message>
+        <source>Wi-Fi and Bluetooth</source>
+        <translation>Wi-Fi ve Bluetooth</translation>
+    </message>
+    <message>
+        <source>TCP Timers</source>
+        <translation>TCP Zamanlayıcıları</translation>
+    </message>
+    <message>
+        <source>TCP</source>
+        <translation>TCP</translation>
+    </message>
+    <message>
+        <source>Queues and Polling</source>
+        <translation>Kuyruklar ve Yoklama</translation>
+    </message>
+    <message>
+        <source>Idle and Cores</source>
+        <translation>Boşta Durumları ve Çekirdekler</translation>
+    </message>
+    <message>
+        <source>Frequency and Power</source>
+        <translation>Frekans ve Güç</translation>
+    </message>
+    <message>
+        <source>Huge Pages</source>
+        <translation>Büyük Sayfalar</translation>
+    </message>
+    <message>
+        <source>Swap and Reclaim</source>
+        <translation>Takas ve Geri Kazanım</translation>
+    </message>
+    <message>
+        <source>Writeback</source>
+        <translation>Geri Yazma</translation>
+    </message>
+    <message>
+        <source>Allocation and Compaction</source>
+        <translation>Ayırma ve Sıkıştırma</translation>
+    </message>
+    <message>
+        <source>Scheduler Features</source>
+        <translation>Zamanlayıcı Özellikleri</translation>
+    </message>
+    <message>
+        <source>Load Balancing</source>
+        <translation>Yük Dengeleme</translation>
+    </message>
+    <message>
+        <source>BORE and Project C</source>
+        <translation>BORE ve Project C</translation>
+    </message>
+    <message>
+        <source>Interrupts and Watchdogs</source>
+        <translation>Kesmeler ve Watchdog</translation>
+    </message>
+    <message>
+        <source>Tasks and Slices</source>
+        <translation>Görevler ve Zaman Dilimleri</translation>
+    </message>
+    <message>
+        <source>Per Drive</source>
+        <translation>Sürücü Başına</translation>
+    </message>
+    <message>
+        <source>File Systems</source>
+        <translation>Dosya Sistemleri</translation>
+    </message>
+    <message>
+        <source>All Drives</source>
+        <translation>Tüm Sürücüler</translation>
+    </message>
+    <message>
+        <source>PCI Express</source>
+        <translation>PCI Express</translation>
+    </message>
+    <message>
+        <source>Sleep and Disk Power</source>
+        <translation>Uyku ve Disk Gücü</translation>
+    </message>
+    <message>
+        <source>Peripherals</source>
+        <translation>Çevre Birimleri</translation>
+    </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -23778,7 +23918,11 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
             <source>Choose direction</source>
             <translation>Yön seçin</translation>
         </message>
-    </context>
+        <message>
+        <source>Summary</source>
+        <translation>Özet</translation>
+    </message>
+</context>
     <context>
         <name>CoSearchDialog</name>
         <message>
@@ -33858,7 +34002,11 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>%1 to %2 · default %3</source>
             <translation>%1 – %2 · varsayılan %3</translation>
         </message>
-    </context>
+        <message>
+        <source>default %1</source>
+        <translation>varsayılan %1</translation>
+    </message>
+</context>
     <context>
         <name>FanCurveDialog</name>
         <message>
@@ -35854,7 +36002,23 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Include in the generated text below</source>
             <translation>Aşağıda oluşturulan metne ekle</translation>
         </message>
-  </context>
+      <message>
+        <source>Latency</source>
+        <translation>Gecikme</translation>
+    </message>
+    <message>
+        <source>Performance</source>
+        <translation>Performans</translation>
+    </message>
+    <message>
+        <source>Stability &amp;&amp; Recovery</source>
+        <translation>Kararlılık ve Kurtarma</translation>
+    </message>
+    <message>
+        <source>Power Saving</source>
+        <translation>Güç Tasarrufu</translation>
+    </message>
+</context>
   <context>
     <name>BootServiceInspector</name>
     <message>
@@ -37656,6 +37820,10 @@ Kayıt kimliği: %6
             <source>CCD%1 core %2: %3</source>
             <translation>CCD%1 çekirdek %2: %3</translation>
         </message>
+    <message>
+        <source>V/F curve: %1 points (%2 to %3), offsets %4 to %5 MHz</source>
+        <translation>V/F eğrisi: %1 nokta (%2 - %3), ofsetler %4 - %5 MHz</translation>
+    </message>
 </context>
 <context>
     <name>unlock::Manager</name>
@@ -40832,7 +41000,73 @@ Etkin CPU eğrisi: </translation>
             <source>CPU curve suspect</source>
             <translation>CPU eğrisiyle ilgili olası sorun</translation>
         </message>
-    </context>
+        <message>
+        <source>Curve History</source>
+        <translation>Eğri Geçmişi</translation>
+    </message>
+    <message>
+        <source>Selected Curve</source>
+        <translation>Seçili Eğri</translation>
+    </message>
+    <message>
+        <source>Offset of each V/F point</source>
+        <translation>Her V/F noktasının ofseti</translation>
+    </message>
+    <message>
+        <source>Offset of each core</source>
+        <translation>Her çekirdeğin ofseti</translation>
+    </message>
+    <message>
+        <source>%1 · %2
+In effect %3 · %4 error(s)</source>
+        <translation>%1 · %2
+Etkin kaldığı süre %3 · %4 hata</translation>
+    </message>
+    <message>
+        <source>V/F points</source>
+        <translation>V/F noktaları</translation>
+    </message>
+    <message>
+        <source>Point</source>
+        <translation>Nokta</translation>
+    </message>
+    <message>
+        <source>Offset (MHz)</source>
+        <translation>Ofset (MHz)</translation>
+    </message>
+    <message>
+        <source>Cores</source>
+        <translation>Çekirdekler</translation>
+    </message>
+    <message>
+        <source>Core</source>
+        <translation>Çekirdek</translation>
+    </message>
+    <message>
+        <source>Offset</source>
+        <translation>Ofset</translation>
+    </message>
+    <message>
+        <source>Other settings</source>
+        <translation>Diğer ayarlar</translation>
+    </message>
+    <message>
+        <source>Setting</source>
+        <translation>Ayar</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>Değer</translation>
+    </message>
+    <message>
+        <source>Point %1: %2 MHz</source>
+        <translation>Nokta %1: %2 MHz</translation>
+    </message>
+    <message>
+        <source>Stock: no offsets.</source>
+        <translation>Stok: ofset yok.</translation>
+    </message>
+</context>
     <context>
         <name>FanAssistDialog</name>
         <message>
@@ -41340,7 +41574,11 @@ Etkin CPU eğrisi: </translation>
             <source>PCI sysfs (aer_dev_correctable)</source>
             <translation>PCI sysfs (aer_dev_correctable)</translation>
         </message>
-    </context>
+        <message>
+        <source>Features</source>
+        <translation>Özellikler</translation>
+    </message>
+</context>
 <context>
     <name>LightingSources</name>
     <message>
@@ -46367,7 +46605,31 @@ Now: %2</source>
         <message><source>FW Attributes</source><translation>FW Attributes</translation></message>
         <message><source>Read only. The active power mode could not be verified.</source><translation>Salt okunur. Etkin güç modu doğrulanamadı.</translation></message>
         <message><source>All selected targets are managed by firmware in Custom.</source><translation>Seçilen hedeflerin tümünü Özel (Custom) modda sistem yazılımı yönetir.</translation></message>
-    </context>
+        <message>
+        <source>Power, current and temperature</source>
+        <translation>Güç, akım ve sıcaklık</translation>
+    </message>
+    <message>
+        <source>Power and temperature</source>
+        <translation>Güç ve sıcaklık</translation>
+    </message>
+    <message>
+        <source>Boost and iGPU</source>
+        <translation>Boost ve iGPU</translation>
+    </message>
+    <message>
+        <source>Current, boost and iGPU</source>
+        <translation>Akım, boost ve iGPU</translation>
+    </message>
+    <message>
+        <source>Curve Shaper / PBO</source>
+        <translation>Curve Shaper / PBO</translation>
+    </message>
+    <message>
+        <source>Curve Shaper is not available on this computer now: %1</source>
+        <translation>Curve Shaper şu anda bu bilgisayarda kullanılamıyor: %1</translation>
+    </message>
+</context>
     <context>
         <name>AutotuneReport</name>
         <message><source>%1% (needs two launches of each)</source><translation>%1% (her birinden iki başlatma gerekli)</translation></message>
@@ -47598,6 +47860,120 @@ A scene that uses the preset can be approved the same way: apply it once from th
     <message>
         <source>Front light strip</source>
         <translation>Ön ışık şeridi</translation>
+    </message>
+</context>
+<context>
+    <name>outputtables</name>
+    <message>
+        <source>Field</source>
+        <translation>Alan</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>Değer</translation>
+    </message>
+    <message>
+        <source>Parameter</source>
+        <translation>Parametre</translation>
+    </message>
+    <message>
+        <source>Module</source>
+        <translation>Modül</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Boyut</translation>
+    </message>
+    <message>
+        <source>Use count</source>
+        <translation>Kullanım sayısı</translation>
+    </message>
+    <message>
+        <source>Used by</source>
+        <translation>Kullanan</translation>
+    </message>
+    <message>
+        <source>Bus</source>
+        <translation>Veri yolu</translation>
+    </message>
+    <message>
+        <source>Device</source>
+        <translation>Aygıt</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Ad</translation>
+    </message>
+    <message>
+        <source>Reply</source>
+        <translation>Yanıt</translation>
+    </message>
+    <message>
+        <source>From</source>
+        <translation>Kimden</translation>
+    </message>
+    <message>
+        <source>Time</source>
+        <translation>Süre</translation>
+    </message>
+    <message>
+        <source>Hop</source>
+        <translation>Atlama</translation>
+    </message>
+    <message>
+        <source>Host</source>
+        <translation>Ana makine</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>Tür</translation>
+    </message>
+    <message>
+        <source>Port</source>
+        <translation>Port</translation>
+    </message>
+    <message>
+        <source>Result</source>
+        <translation>Sonuç</translation>
+    </message>
+    <message>
+        <source>Feature</source>
+        <translation>Özellik</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Durum</translation>
+    </message>
+    <message>
+        <source>Source</source>
+        <translation>Kaynak</translation>
+    </message>
+    <message>
+        <source>What to check</source>
+        <translation>Neye bakmalı</translation>
+    </message>
+</context>
+<context>
+    <name>outputtables::View</name>
+    <message>
+        <source>Raw Output</source>
+        <translation>Ham Çıktı</translation>
+    </message>
+    <message>
+        <source>Copy cell</source>
+        <translation>Hücreyi kopyala</translation>
+    </message>
+    <message>
+        <source>Copy selected rows</source>
+        <translation>Seçili satırları kopyala</translation>
+    </message>
+    <message>
+        <source>Copy table</source>
+        <translation>Tabloyu kopyala</translation>
+    </message>
+    <message>
+        <source>Table</source>
+        <translation>Tablo</translation>
     </message>
 </context>
 </TS>

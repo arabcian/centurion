@@ -15,6 +15,8 @@ class QVBoxLayout;
 class QWidget;
 class PageRefresh;
 
+namespace experimentalui { class ColumnBox; }
+
 // Two views, one set of explicitly selected profile targets. Live snapshots
 // are never profile data and a refresh must never overwrite a loaded target.
 class RyzenAdvanced final : public QObject {
@@ -23,7 +25,7 @@ public:
     using Reply = std::function<void(QJsonObject, QString)>;
     using Run = std::function<void(QJsonObject, Reply)>;
     RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString &driver, Run run, std::function<bool()> busy,
-                  std::function<quint64()> session, std::function<QString()> readMode = {});
+                  std::function<quint64()> session, std::function<QString()> readMode = {}, bool merged = false);
     static bool allowed(const QString &requested, const QString &actual);
     static bool keyAllowed(const QString &mode, const QString &key);
     static bool knownTargets(const QJsonObject &saved);
@@ -55,11 +57,15 @@ private:
     void readPage();
     void startTrial();
     void decide(bool keep);
-    QString page() const;
+    void readFeature(QStringList keys, QStringList errors, quint64 revision);
+    QStringList features() const;  // what the shown page reads, in this order
     void invalidate();
     bool updateMode(const QString &mode);
     QTabWidget *tabs_;
-    QWidget *curves_, *limits_, *footer_;
+    QWidget *curves_, *limits_, *footer_;  // merged: one page, curves_ == limits_
+    QWidget *shaperGrid_ = nullptr;        // merged: hidden while the processor does not offer Curve Shaper
+    experimentalui::ColumnBox *limitTables_ = nullptr;  // merged: stacked beside Curve Shaper, side by side without it
+    QLabel *shaperNote_ = nullptr;
     QComboBox *combo_;
     QCheckBox *offsets_, *approve_;
     QPushButton *read_, *test_, *keep_, *undo_, *clear_;
@@ -71,6 +77,7 @@ private:
     std::function<bool()> busy_;
     std::function<quint64()> session_;
     std::function<QString()> readMode_;
+    const bool merged_;
     PageRefresh *activation_ = nullptr;
     QString mode_, id_, trialMode_, afterRead_, keepFailure_;
     bool reading_ = false, queued_ = false, pendingBusy_ = false, applying_ = false, canKeep_ = false;

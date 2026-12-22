@@ -5,6 +5,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Tables, tabs and depth (Experimental)
+Classic keeps its layout. The request and its acceptance criteria: `docs/UI_TALEP_PROMPTU_2026-12-22_TR.md`.
+- Command output is shown as tables: *System Tools*, *Feature support*, *Lookup*, and the connection, IP and firewall
+  details. Each command has its own tab, *Raw Output* keeps the text, and a cell, rows or a whole table can be copied.
+  Hidden serial numbers stay hidden there too. *Kernel Log* and *Console* stay as text.
+- Long pages are split into tabs: the *Optimize* groups, *Game Launch*, *Boot Options*, *Network Tuning*, *Kernel Tuning*,
+  *Curve Stability*, *Battery Use* and *Sleep & Wake*. A search or a link opens the tab its setting is on.
+- **Optimize** explains the setting under the pointer in a panel beside the list, not in cut-off text after its name.
+- **CPU Curve** has one page for Curve Shaper and PBO/DPTC, and larger text in the core rows.
+- **Curve Stability** draws a recorded curve and lists its values. The tooltip with the raw JSON is gone.
+- **Firmware** limits stand on raised cards with thicker sliders.
+- Buttons, tabs and cards have a lit upper edge and a shaded lower one; tab titles are larger and bold.
+- **System Overview** cards are as tall as their content. **Scenes** fills its page. On **Home**, switching between *Device*
+  and *Hardware & Firmware* no longer resizes the cards above.
+- Fixed: a filter in *Optimize* left the "Verify storage target" buttons of hidden rows on screen.
+
 ### Pages that use their space (Experimental)
 Classic keeps its layout. No setting, shortcut or page was removed, and nothing is read more often than before.
 - **Home** opens with three equal cards: Processor and Graphics, each with a temperature dial, its limit and peak and the last
@@ -16,7 +32,7 @@ Classic keeps its layout. No setting, shortcut or page was removed, and nothing 
   below them.
 - **Scenes** splits the editor into two columns; *Automatic Switching*, with its app and game
   rules, and *Last Apply* are visible side by side.
-- **Firmware** puts processor and graphics limits side by side. **Optimize** shows what a setting does beside its name.
+- **Firmware** puts processor and graphics limits side by side.
 - All of these fold into fewer columns in a narrow window.
 - Fixed: the battery status on Home and some *Optimize* labels stayed English in the Turkish interface.
 

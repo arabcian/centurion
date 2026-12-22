@@ -27,6 +27,7 @@ class QPushButton;
 class QSpinBox;
 class SceneEngine;
 class Int64SpinBox;
+class QTabBar;
 class QTabWidget;
 class QTimer;
 class QStringListModel;
@@ -86,6 +87,7 @@ Q_SIGNALS:
 protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
@@ -106,9 +108,10 @@ private:
         QLabel *name = nullptr, *cur = nullptr, *bootValue = nullptr, *baseline = nullptr, *viewState = nullptr;
         bool cached = false;
         QComboBox *filter = nullptr;
+        QTabBar *parts = nullptr;  // Experimental: a long list is split into tabs; this row is on tab `part`
+        int part = 0;
         QGridLayout *grid = nullptr;
-        QWidget *stripe = nullptr;
-        QLabel *hint = nullptr;  // Experimental: the help beside the name, where the page is wide enough
+        QWidget *stripe = nullptr, *target = nullptr;  // target: the storage "verify" button
         int gridLine = -1;
         QComboBox *combo = nullptr;
         Int64SpinBox *spin = nullptr;  // 64-bit: dirty limits exceed INT_MAX
@@ -136,8 +139,15 @@ private:
     void buildSection(int index);
     void buildAllRows();
     QString includeTip(const Row &r) const;
+    // Experimental: what the setting under the pointer (or being edited) does, in a panel beside the list.
+    void showAbout(const QString &key);
+    void placeAbout();
+    QWidget *about_ = nullptr;
+    QLabel *aboutTitle_ = nullptr, *aboutText_ = nullptr;
+    QString aboutKey_;
     void jumpToSetting(const QString &query);
     bool focusSettingKey(const QString &key);
+    static void revealRow(const Row &r);
     QString pendingNavigationKey_;
     void updateRow(Row &r, const QJsonObject &o);
     void updateStateBanner();

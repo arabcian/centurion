@@ -45,6 +45,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <QPointer>
 #include <QPromise>
 #include <QThreadPool>
@@ -82,6 +83,7 @@ constexpr int DEBOUNCE_MS = 3000;  // a burst of kernel faults is one refresh
 struct OverviewInputs {
     QJsonObject request;
     QString coverage;
+    QList<healthcenter::Coverage::Row> checks;
 };
 
 QSettings guiSettings() {
@@ -326,17 +328,37 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         connect(events_, &QTreeView::activated, this, [this] { Q_EMIT openPage(QStringLiteral("monitor")); });
         noEvents_ = new QLabel(tr("No kernel or driver events recorded."));
         noEvents_->setProperty("tone", "dim");
-        noEvents_->setAlignment(Qt::AlignCenter);
         noEvents_->setWordWrap(true);
         auto *recent = new QGroupBox(tr("Recent Events"));
         auto *recentLayout = new QVBoxLayout(recent);
         recentLayout->addWidget(events_, 1);
-        recentLayout->addWidget(noEvents_, 1);
+        // Nothing went wrong: the panel says so and lists what each area reported instead of standing empty.
+        recentLayout->addWidget(noEvents_);
+        findings_ = new QTreeWidget;
+        findings_->setObjectName(QStringLiteral("healthFindings"));
+        findings_->setAccessibleName(tr("Findings by area"));
+        findings_->setHeaderLabels({tr("Area"), tr("State"), tr("What was found")});
+        findings_->setRootIsDecorated(false);
+        findings_->setAlternatingRowColors(true);
+        findings_->setWordWrap(true);
+        findings_->setMinimumHeight(fontMetrics().height() * 5);
+        for (int column : {0, 1}) findings_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+        connect(findings_, &QTreeWidget::itemActivated, this,
+                [this](const QTreeWidgetItem *item) { Q_EMIT openPage(item->data(0, Qt::UserRole).toString()); });
+        recentLayout->addWidget(findings_, 1);
         events_->hide();
         auto *checked = new QGroupBox(tr("What Was Checked"));
         auto *checkedLayout = new QVBoxLayout(checked);
         checkedLayout->addWidget(extra);
         extra->show();
+        checks_ = new QTreeWidget;
+        checks_->setObjectName(QStringLiteral("healthChecks"));
+        checks_->setAccessibleName(tr("What Was Checked"));
+        checks_->setHeaderLabels({tr("Check"), tr("State"), tr("Why")});
+        checks_->setRootIsDecorated(false);
+        checks_->setAlternatingRowColors(true);
+        checks_->setMinimumHeight(fontMetrics().height() * 5);
+        for (int column : {0, 1}) checks_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
         auto *panels = new experimentalui::ColumnBox(theme::GAP_S);
         panels->addPart(recent);
         panels->addPart(checked);
@@ -350,7 +372,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
     more->addWidget(hint);
-    if (theme::experimentalEnabled()) more->addStretch(1);
+    if (checks_) more->insertWidget(more->indexOf(coverage_) + 1, checks_, 1);
     auto *bTools = new QPushButton(tr("Browse System Tools"));
     bTools->setToolTip(tr("Open the searchable tool directory without running any diagnostic."));
     connect(bTools, &QPushButton::clicked, this, [this] { Q_EMIT openPage(QStringLiteral("tools")); });
@@ -454,6 +476,14 @@ void OverviewPage::startRefresh() {
             return;
         }
         const OverviewInputs inputs = watcher->result();
+        if (checks_) {
+            checks_->clear();
+            for (const auto &check : inputs.checks) {
+                auto *item = new QTreeWidgetItem(checks_, {check.name, check.running ? tr("Running") : tr("Not covered"),
+                                                           check.running ? QStringLiteral("—") : check.reason});
+                item->setForeground(1, QColor(QLatin1String(check.running ? theme::OK : theme::WARN)));
+            }
+        }
         requestCards(generation, inputs.request, inputs.coverage);
     });
 
@@ -484,8 +514,10 @@ void OverviewPage::startRefresh() {
                               {QStringLiteral("kernel_seen"), st.value(QStringLiteral("health/seen_ms"), 0).toLongLong() / 1000},
                               {QStringLiteral("unclean_seen"), st.value(QStringLiteral("health/unclean_seen"), 0).toLongLong()}};
         // Keep the coverage text and helper inputs in the same generation.
-        if (!result->isCanceled())
-            result->addResult(OverviewInputs{req, healthcenter::overviewLine(healthcenter::overviewSources(monitor))});
+        if (!result->isCanceled()) {
+            const auto sources = healthcenter::overviewSources(monitor);
+            result->addResult(OverviewInputs{req, healthcenter::overviewLine(sources), healthcenter::coverage(sources).checks});
+        }
         result->finish();
     });
 }
@@ -550,6 +582,7 @@ void OverviewPage::setEvents(QAbstractItemModel *events) {
     const auto show = [this, events] {
         events_->setVisible(events->rowCount() > 0);
         noEvents_->setVisible(events->rowCount() == 0);
+        findings_->setVisible(events->rowCount() == 0 && findings_->topLevelItemCount());
     };
     connect(events, &QAbstractItemModel::rowsInserted, this, show);
     connect(events, &QAbstractItemModel::rowsRemoved, this, show);
@@ -677,6 +710,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         delete item;
     }
     cards_.clear();
+    if (findings_) findings_->clear();
     columns_ = 0;
     cardsStale_ = stale_;
     QList<QJsonObject> sorted;
@@ -735,8 +769,18 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
             col->addWidget(old);
         }
         auto *detail = new QWidget;
-        auto *detailLayout = new QVBoxLayout(detail);
-        detailLayout->setContentsMargins(0, 0, 0, 0);
+        QVBoxLayout *detailLayout = nullptr, *factsLayout = nullptr;
+        if (theme::experimentalEnabled()) {  // the figure and its keys at the left, the recorded values at the right
+            auto *halves = new QHBoxLayout(detail);
+            halves->setContentsMargins(0, 0, 0, 0);
+            halves->setSpacing(theme::GAP_L);
+            halves->addLayout(detailLayout = new QVBoxLayout, 2);
+            halves->addLayout(factsLayout = new QVBoxLayout, 3);
+            factsLayout->setSpacing(1);
+        } else {
+            detailLayout = factsLayout = new QVBoxLayout(detail);
+            detailLayout->setContentsMargins(0, 0, 0, 0);
+        }
         col->addWidget(detail, theme::experimentalEnabled() ? 1 : 0);
         if (theme::experimentalEnabled()) {
             auto *figure = new QLabel(cardFigure(c));
@@ -781,7 +825,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         body->setWordWrap(true);
         body->setTextFormat(Qt::PlainText);
         body->setProperty("tone", "dim");
-        detailLayout->addWidget(body);
+        factsLayout->addWidget(body);
         if (theme::experimentalEnabled()) {
             // The recorded values, one per line, in place of the sentence that lists them.
             const auto facts = cardFacts(c);
@@ -796,14 +840,15 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
                 reading->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
                 row->addWidget(caption, 1);
                 row->addWidget(reading);
-                detailLayout->addLayout(row);
+                factsLayout->addLayout(row);
             }
             body->setVisible(facts.isEmpty());
             if (!facts.isEmpty()) card->setToolTip(body->text());
+            factsLayout->addStretch(1);
             detailLayout->addStretch(1);
         }
         auto *buttons = new QHBoxLayout;
-        buttons->addStretch(1);
+        if (!theme::experimentalEnabled()) buttons->addStretch(1);
         if (level > kOk && !acknowledged) {
             auto *reviewed = new QPushButton(tr("Mark reviewed"));
             reviewed->setObjectName(QStringLiteral("healthMarkReviewed"));
@@ -824,9 +869,17 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         const QString target = targetFor(id);
         connect(show, &QPushButton::clicked, this, [this, target] { Q_EMIT openPage(target); });
         buttons->addWidget(show);
+        if (theme::experimentalEnabled()) buttons->addStretch(1);
         detailLayout->addLayout(buttons);
         cards_.append(card);
+        if (findings_) {
+            auto *item = new QTreeWidgetItem(findings_, {cardTitle(id), tag->text(), body->text()});
+            item->setData(0, Qt::UserRole, target);
+            item->setForeground(1, QColor(QLatin1String(levelColor(level))));
+            item->setToolTip(2, body->text());
+        }
     }
+    if (findings_) findings_->setVisible(events_->isHidden() && findings_->topLevelItemCount());
     layoutCards();
 }
 

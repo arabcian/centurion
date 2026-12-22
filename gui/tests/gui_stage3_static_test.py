@@ -64,7 +64,7 @@ class Stage3(unittest.TestCase):
         self.assertIn('bool search = true;',s)
         self.assertIn('if (n >= 2000) { limited = true; break; }',s)
         self.assertIn('text_->document()->find(q, c)',s)
-        self.assertIn('QApplication::clipboard()->setText(text_->toPlainText())',s)
+        self.assertIn('setText(tables_ && !tables_->isHidden() ? tables_->copyText() : text_->toPlainText())',s)
     def test_smart_reading_freshness(self):
         s=src('smartpage.cpp')
         self.assertIn('Displaying previous readings from %1',s)

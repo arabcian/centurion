@@ -395,5 +395,65 @@ int main(int argc, char **argv) {
     CHECK(!mobile->active() && feature() == "limits");
     answer(limits);
     CHECK(dragon.findChild<QSpinBox *>("ppt0")->isEnabled());
+    // Experimental UI: one page reads the limits, the iGPU and Curve Shaper in turn.
+    dragon.hide();
+    QWidget one;
+    auto *oneLayout = new QVBoxLayout(&one);
+    auto *onePages = new QTabWidget;
+    oneLayout->addWidget(onePages);
+    onePages->addTab(new QWidget, "CO");
+    bool other = false;
+    auto *merged = new RyzenAdvanced(
+        onePages, oneLayout, "23",
+        [&](QJsonObject req, RyzenAdvanced::Reply reply) {
+            calls << req;
+            pending = reply;
+        },
+        [&] { return other; }, [] { return quint64(42); }, {}, true);
+    CHECK(onePages->count() == 2);
+    merged->setMode("balanced");
+    one.show();
+    onePages->setCurrentIndex(1);
+    app.processEvents();
+    CHECK(feature() == "limits");
+    auto *all15 = one.findChild<QSpinBox *>("shaper14"), *gpuOne = one.findChild<QSpinBox *>("igpu0"),
+         *pptOne = one.findChild<QSpinBox *>("ppt0");
+    CHECK(all15 && gpuOne && pptOne);
+    answer(limits);
+    CHECK(feature() == "igpu" && pptOne->value() == 90 && !pptOne->isEnabled());  // still reading
+    answer(row("igpu", -2));
+    CHECK(feature() == "shaper");
+    answer(shaper);
+    CHECK(pptOne->isEnabled() && gpuOne->isEnabled() && all15->isEnabled() && all15->isVisible());
+    // One trial over both former pages.
+    merged->load({{"ppt", 88}, {"igpu", -3}}, false);
+    confirm();
+    one.findChild<QPushButton *>("btnAccent")->click();
+    CHECK(calls.last()["op"] == "advanced_trial" && calls.last()["params"].toObject()["target"].toObject().size() == 2);
+    answer({{"ok", true}, {"verification", "verified"}, {"state", "original"}});
+    // Curve Shaper refused by the SMU: its grid gives way to the reason, the limits stay usable.
+    one.findChild<QPushButton *>("readAdvancedLive")->click();
+    answer(limits);
+    answer(row("igpu", -2));
+    std::exchange(pending, {})({{"ok", false}}, "SMU rejected operation (0xfd)");
+    app.processEvents();
+    CHECK(!all15->isVisible() && pptOne->isEnabled());
+    bool reason = false;
+    for (auto *l : one.findChildren<QLabel *>()) reason |= l->isVisible() && l->text().contains("0xfd");
+    CHECK(reason);
+    // Another CPU operation between two reads: nothing more is sent until it ends.
+    one.findChild<QPushButton *>("readAdvancedLive")->click();
+    other = true;
+    const int before = calls.size();
+    answer(limits);
+    CHECK(calls.size() == before && !pptOne->isEnabled());
+    other = false;
+    merged->retryPending();
+    app.processEvents();
+    CHECK(calls.size() == before + 1 && feature() == "limits");
+    answer(limits);
+    answer(row("igpu", -2));
+    answer(shaper);
+    CHECK(all15->isVisible() && all15->isEnabled());
     return 0;
 }

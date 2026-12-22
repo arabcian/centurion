@@ -1,5 +1,7 @@
 #include "curvepage.h"
 #include "curvevalues.h"
+#include "charts.h"
+#include "outputtables.h"
 #include "memtestbox.h"
 #include "cpustressbox.h"
 #include "gpustressbox.h"
@@ -15,6 +17,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFile>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -98,6 +101,8 @@ QString CurvePage::currentState(const QString &group) {
     return st;
 }
 
+enum { KEY = Qt::UserRole, KIND, VALUES };  // table_ rows: "group|state|fp", the journal's kind and values
+
 static QString profileOf(const QString &state) {
     return state.startsWith(QLatin1String("profile:")) ? state.mid(8) : QString();
 }
@@ -109,9 +114,21 @@ static QString pretty(const QString &state) {
 }
 
 CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 6, 8, 6);
-    root->setSpacing(6);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(8, 6, 8, 6);
+    outer->setSpacing(6);
+    // Experimental: the history and the three tests are pages of one tab row, each with the full height.
+    auto *tests = new QTabWidget;
+    auto *root = outer;
+    if (theme::experimentalEnabled()) {
+        tests->setDocumentMode(true);
+        auto *history = new QWidget;
+        root = new QVBoxLayout(history);
+        root->setContentsMargins(0, 0, 0, 0);
+        root->setSpacing(6);
+        tests->addTab(history, tr("Curve History"));
+        outer->addWidget(tests);
+    }
     auto *intro = new QLabel(tr("Each curve the tabs, scenes or game hooks applied, against the kernel errors logged while it was in effect "
         "(Monitor page's saved log). GPU curve ↔ NVIDIA Xid / GSP / D3cold; CPU curve ↔ machine checks and lockups. "
         "A curve that collects errors much faster than stock is the first thing to back off."));
@@ -127,7 +144,26 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     table_->setAlternatingRowColors(true);
     for (int i = 0; i < 5; ++i) table_->header()->setSectionResizeMode(i, QHeaderView::ResizeToContents);
     table_->header()->setStretchLastSection(true);
-    root->addWidget(table_, 1);
+    connect(table_, &QTreeWidget::currentItemChanged, this, &CurvePage::showCurve);
+    detail_ = new QGroupBox(tr("Selected Curve"));
+    auto *detail = new QVBoxLayout(detail_);
+    detailText_ = new QLabel;
+    detailText_->setWordWrap(true);
+    detailText_->setTextFormat(Qt::PlainText);
+    detailText_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    detail->addWidget(detailText_);
+    vfChart_ = new LineChart;
+    vfChart_->setAccessibleName(tr("Offset of each V/F point"));
+    detail->addWidget(vfChart_, 2);
+    coreChart_ = new BarChart;
+    coreChart_->setAccessibleName(tr("Offset of each core"));
+    detail->addWidget(coreChart_, 2);
+    detailValues_ = new outputtables::View;
+    detail->addWidget(detailValues_, 3);
+    auto *split = new QHBoxLayout;
+    split->addWidget(table_, 3);
+    split->addWidget(detail_, 2);
+    root->addLayout(split, 1);
     note_ = new QLabel;
     note_->setWordWrap(true);
     note_->setTextFormat(Qt::RichText);
@@ -149,9 +185,8 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     connect(bRefresh, &QPushButton::clicked, this, &CurvePage::recompute);
     row->addWidget(bRefresh);
     root->addLayout(row);
-    auto *tests = new QTabWidget;
     tests->setIconSize(QSize(18, 18));
-    root->addWidget(tests, 1);
+    if (!theme::experimentalEnabled()) root->addWidget(tests, 1);
     auto *cpuPage = new LazyWidget([this] {
         cpuTest_ = new CpuStressBox;
         cpuTest_->setKernelLog(kernelLive_);
@@ -292,6 +327,7 @@ void CurvePage::recompute() {
         }
     }
 
+    const QString selected = table_->currentItem() ? table_->currentItem()->data(0, KEY).toString() : QString();
     table_->clear();
     const bool cpuIntel = sysinfo::isIntel();
     for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
@@ -309,23 +345,70 @@ void CurvePage::recompute() {
         if (state != QLatin1String("stock") && s.errors >= 2 && s.hours >= 0.5 && rate > std::max(0.2, 2 * stockRate))
             for (int i = 0; i < 6; ++i) item->setForeground(i, QColor(QLatin1String(theme::WARN)));
         // The values that were written (newer journal lines): which core had which offset while the errors came.
-        const QStringList values = curvevalues::lines(s.kind, s.values);
-        for (const QString &line : values) {
-            auto *child = new QTreeWidgetItem({QString(), line});
-            child->setFirstColumnSpanned(false);
-            item->addChild(child);
-        }
-        if (!values.isEmpty()) item->setToolTip(1, values.join(QLatin1Char('\n')));
-        else if (state != QLatin1String("stock"))
-            item->setToolTip(1, tr("Recorded before Centurion kept the values of each curve: only the name is known."));
+        item->setData(0, KEY, it.key());
+        item->setData(0, KIND, s.kind);
+        item->setData(0, VALUES, s.values);
         table_->addTopLevelItem(item);
+        if (it.key() == selected) table_->setCurrentItem(item);
     }
+    // Nothing chosen yet: the first curve whose values are known.
+    for (int i = 0; !table_->currentItem() && i < table_->topLevelItemCount(); ++i)
+        if (table_->topLevelItem(i)->data(0, VALUES).toJsonValue().isObject()) table_->setCurrentItem(table_->topLevelItem(i));
+    showCurve();
     if (!table_->topLevelItemCount())
         table_->addTopLevelItem(new QTreeWidgetItem({tr("No curve history yet — it starts with the first curve applied after this update."),
                                                      QString(), QString(), QString(), QString(), QString()}));
     note_->setText(QStringLiteral("<span style='color:%1'>Now: GPU curve %2 · CPU curve %3%4</span>")
                        .arg(theme::MUTED, pretty(currentState("gpu")), pretty(currentState("cpu")),
                             unmatched ? QStringLiteral(" · %1 older error(s) outside the recorded curve history").arg(unmatched) : QString()));
+}
+
+// The values of the selected row: a chart for the shape, a table to read and copy the numbers from.
+void CurvePage::showCurve() {
+    using outputtables::Table;
+    const QTreeWidgetItem *item = table_->currentItem();
+    const QString key = item ? item->data(0, KEY).toString() : QString();
+    detail_->setVisible(!key.isEmpty());
+    if (key.isEmpty()) return;
+    const QString kind = item->data(0, KIND).toString();
+    const QJsonValue recorded = item->data(0, VALUES).toJsonValue();
+    const QJsonObject values = recorded.toObject();
+    QString text = tr("%1 · %2\nIn effect %3 · %4 error(s)").arg(item->text(0), item->text(1), item->text(2), item->text(3));
+
+    QVector<LineChart::Point> vf;
+    QVector<BarChart::Bar> cores;
+    Table points{tr("V/F points"), {tr("Point"), tr("Offset (MHz)")}, {}}, perCore{tr("Cores"), {tr("Core"), tr("Offset")}, {}},
+        others{tr("Other settings"), {tr("Setting"), tr("Value")}, {}};
+    if (kind == QLatin1String("cpu_co")) {
+        for (const QString &line : curvevalues::lines(kind, recorded)) {
+            const QString name = line.section(QLatin1String(": "), 0, 0), offset = line.section(QLatin1String(": "), 1);
+            perCore.rows.append({{name, offset}, -1, false});
+            cores.append({name, offset.toDouble(), offset});
+        }
+    } else {
+        for (auto it = values.begin(); it != values.end(); ++it) {
+            const auto curve = curvevalues::vfPoints(it.value());
+            for (const auto &[point, mhz] : curve) {
+                const QString offset = curvevalues::megahertz(mhz);
+                points.rows.append({{QString::number(point), offset}, -1, false});
+                vf.append({double(point), mhz, tr("Point %1: %2 MHz").arg(point).arg(offset)});
+            }
+            if (curve.isEmpty()) others.rows.append({{curvevalues::caption(it.key()), curvevalues::number(it.value())}, -1, false});
+        }
+    }
+    QList<Table> tables;
+    for (const Table &t : {points, perCore, others}) if (!t.rows.isEmpty()) tables.append(t);
+    if (tables.isEmpty())
+        text += QLatin1String("\n\n") + (key.endsWith(QLatin1String("|stock|")) ? tr("Stock: no offsets.")
+            : tr("Recorded before Centurion kept the values of each curve: only the name is known."));
+    detailText_->setText(text);
+    vfChart_->setVisible(!vf.isEmpty());
+    vfChart_->setPoints(vf, QStringLiteral("MHz"), QStringLiteral("offset_mhz"));
+    coreChart_->setVisible(cores.size() > 1);
+    coreChart_->setBars(cores);
+    detailValues_->setVisible(!tables.isEmpty());
+    detailValues_->setTables(tables);
+    static_cast<QVBoxLayout *>(detail_->layout())->setAlignment(detailText_, tables.isEmpty() ? Qt::AlignTop : Qt::Alignment());
 }
 
 static bool nvidiaUsable() {

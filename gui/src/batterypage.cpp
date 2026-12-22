@@ -4,6 +4,7 @@
 #include "charts.h"
 #include "dgpupage.h"
 #include "dgpuusage.h"
+#include "experimentalui.h"
 #include "privileged.h"
 #include "scenes.h"
 #include "sysinfo.h"
@@ -102,7 +103,8 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         data_ = *history;
         historyLoaded_ = true;
     }
-    auto *root = new QVBoxLayout(this);
+    auto *page = new QVBoxLayout(this), *root = page;
+    QTabWidget *tabs = nullptr;
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
     historyWarning_ = muted(tr("Could not load battery.json. The original file is preserved. History changes will not be saved this session."));
@@ -112,7 +114,8 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     now_->setTextFormat(Qt::RichText);
     root->addWidget(now_);
 
-    root->addWidget(new QLabel(tr("<b>On Battery, per Scene</b>")));
+    root = experimentalui::pagePart(page, tabs, tr("<b>On Battery, per Scene</b>"));
+    auto *scenePart = root;
     scenes_ = table({tr("Scene"), tr("Time on battery"), tr("Average draw"), tr("Full charge lasts ~")});
     root->addWidget(scenes_, 1);
     scenesChart_ = new BarChart;
@@ -120,7 +123,7 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(muted(tr("Energy actually taken from the battery while each scene was active (energy counter differences, "
                                          "sleep excluded). \"Full charge lasts\" = today's full capacity ÷ the average draw.")));
 
-    root->addWidget(new QLabel(tr("<b>Capacity History</b>")));
+    root = experimentalui::pagePart(page, tabs, tr("<b>Capacity History</b>"));
     root->addWidget(muted(tr("Historical capacity readings do not identify battery replacement. Interpret wear trends only for the same battery.")));
     batInfo_ = new QLabel;
     batInfo_->setTextFormat(Qt::RichText);
@@ -137,7 +140,7 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     capacity_ = table({tr("Date"), tr("Full charge"), tr("Health"), tr("Cycles")});
     root->addWidget(capacity_, 1);
 
-    root->addWidget(new QLabel(tr("<b>Charger Use</b>")));
+    root = experimentalui::pagePart(page, tabs, tr("<b>Charger Use</b>"));
     advice_ = new QLabel;
     advice_->setWordWrap(true);
     root->addWidget(advice_);
@@ -173,7 +176,7 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         resetScenes();
     });
     row->addWidget(reset);
-    root->addLayout(row);
+    (tabs ? scenePart : page)->addLayout(row);
 
     timer_ = new QTimer(this);
     timer_->setTimerType(Qt::VeryCoarseTimer);

@@ -21,6 +21,7 @@ struct HomeTabTest;
 #include <QSettings>
 #include <QSplitter>
 #include <QStyledItemDelegate>
+#include <QTabWidget>
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidget>
@@ -30,6 +31,26 @@ struct HomeTabTest;
 #include <utility>
 
 namespace experimentalui {
+/// The next titled part of a long page. Experimental: a tab of its own (`tabs` is made on the first call);
+/// Classic: the title as a line of the page itself. Returns the layout the part's widgets go in.
+inline QVBoxLayout *pagePart(QVBoxLayout *page, QTabWidget *&tabs, const QString &title) {
+    if (!theme::experimentalEnabled()) {
+        page->addWidget(new QLabel(title));
+        return page;
+    }
+    if (!tabs) {
+        tabs = new QTabWidget;
+        tabs->setDocumentMode(true);
+        page->addWidget(tabs, 1);
+    }
+    auto *part = new QWidget;
+    auto *layout = new QVBoxLayout(part);
+    layout->setContentsMargins(0, theme::GAP_S, 0, 0);
+    layout->setSpacing(page->spacing());
+    tabs->addTab(part, QString(title).remove(QStringLiteral("<b>")).remove(QStringLiteral("</b>")));
+    return layout;
+}
+
 // Purpose-drawn navigation symbols: consistent 18 px line icons in all
 // palettes, without icon-font or KDE-theme dependencies. One neutral stroke, or
 // per-page colours when the preference is on; the navigation button carries the selection marker.
@@ -412,20 +433,6 @@ private:
 };
 
 // Columns side by side while they fit, one under the other in a narrower page.
-// One line of text cut to the width it is given, for explanations that may be long (the tooltip has all of it).
-class ElidedLabel final : public QLabel {
-public:
-    using QLabel::QLabel;
-    QSize minimumSizeHint() const override { return {0, fontMetrics().height()}; }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        style()->drawItemText(&p, contentsRect(), int(alignment()), palette(), isEnabled(),
-                              fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()), foregroundRole());
-    }
-};
-
 class ColumnBox final : public QWidget {
 public:
     explicit ColumnBox(int spacing = theme::GAP_XL) : row_(new QBoxLayout(QBoxLayout::LeftToRight, this)) {
@@ -462,6 +469,19 @@ public:
         for (qsizetype i = columns_.size() - 1; i >= 0; --i)
             if (!static_cast<QVBoxLayout *>(columns_[i]->layout())->itemAt(1)->layout()->count()) delete columns_.takeAt(i);
     }
+    // Side by side where `width` has room for every part, else one under the other.
+    void fit(int width) {
+        int all = -row_->spacing();
+        for (const QWidget *c : std::as_const(columns_))
+            if (!c->isHidden()) all += c->minimumSizeHint().width() + row_->spacing();
+        const auto want = !stacked_ && width >= all ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+        if (row_->direction() != want) { row_->setDirection(want); updateGeometry(); }
+    }
+    // One under the other whatever the width (a neighbour has the other half of the page).
+    void setStacked(bool on) {
+        stacked_ = on;
+        fit(isVisible() ? width() : on ? 0 : QWIDGETSIZE_MAX);
+    }
     QSize minimumSizeHint() const override {
         int width = 0, height = 0;
         const bool across = row_->direction() == QBoxLayout::LeftToRight;
@@ -478,18 +498,14 @@ public:
 protected:
     bool event(QEvent *e) override {
         // A page not shown yet has no real width to decide on.
-        if (isVisible() && (e->type() == QEvent::Show || e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest)) {
-            int all = -row_->spacing();
-            for (const QWidget *c : std::as_const(columns_))
-                if (!c->isHidden()) all += c->minimumSizeHint().width() + row_->spacing();
-            const auto want = width() >= all ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
-            if (row_->direction() != want) { row_->setDirection(want); updateGeometry(); }
-        }
+        if (isVisible() && (e->type() == QEvent::Show || e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest))
+            fit(width());
         return QWidget::event(e);
     }
 
 private:
     QBoxLayout *row_;
+    bool stacked_ = false;
     QList<QWidget *> columns_;
 };
 }

@@ -1,6 +1,7 @@
 #pragma once
 // Health → Network → Lookup: on-demand questions about an address, name or port: whois (through the
 // unprivileged netguard-helper), DNS records, a TCP port check, ping and traceroute. Nothing runs by itself.
+#include "outputtables.h"
 #include <QJsonObject>
 #include <QWidget>
 #include <functional>
@@ -25,6 +26,7 @@ private:
     void run();
     void stop();
     void finish(const QString &status);
+    void showTables(const QList<outputtables::Table> &tables);
     void runWhois(const QString &target);
     void runDns(const QString &target);
     void runPorts(const QString &target);
@@ -37,6 +39,7 @@ private:
     QCheckBox *routing_;
     QPushButton *run_, *stop_;
     QPlainTextEdit *output_;
+    outputtables::View *tables_ = nullptr;  // Experimental: the finished answer as tables
     QObject *job_ = nullptr;  // owns everything the running lookup uses; deleting it cancels the lookup
     quint64 generation_ = 0;
 };

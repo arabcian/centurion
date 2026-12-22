@@ -31,6 +31,29 @@ inline std::optional<std::array<int, 3>> coKey(const QString &k) {
     return out;
 }
 
+/// A V/F point table ({"73": 332000, …}, kHz) in point order; empty for anything else.
+inline QList<std::pair<int, double>> vfPoints(const QJsonValue &v) {
+    QList<std::pair<int, double>> out;
+    const QJsonObject o = v.toObject();
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        bool ok = false;
+        const int point = it.key().toInt(&ok);
+        if (!ok || !it.value().isDouble()) return {};
+        out.append({point, it.value().toDouble() / 1000});
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+inline QString megahertz(double mhz) { return (mhz > 0 ? QStringLiteral("+") : QString()) + QString::number(mhz, 'g', 6); }
+
+/// "curve_deltas" as a caption: "Curve deltas".
+inline QString caption(QString key) {
+    key.replace(QLatin1Char('_'), QLatin1Char(' '));
+    if (!key.isEmpty()) key[0] = key[0].toUpper();
+    return key;
+}
+
 /// One line per value: "CCD0 core 3: -20" for a per-core Curve Optimizer state, "All cores: -20", else "key: value".
 inline QStringList lines(const QString &kind, const QJsonValue &values) {
     QStringList out;
@@ -46,7 +69,15 @@ inline QStringList lines(const QString &kind, const QJsonValue &values) {
             out << (k[1] ? tr("CCD%1 CCX%2 core %3: %4").arg(k[0]).arg(k[1]).arg(k[2]).arg(v) : tr("CCD%1 core %2: %3").arg(k[0]).arg(k[2]).arg(v));
         return out;
     }
-    for (auto it = o.begin(); it != o.end(); ++it) out << QStringLiteral("%1: %2").arg(it.key(), number(it.value()));
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        if (const auto points = vfPoints(it.value()); !points.isEmpty()) {
+            const auto [low, high] = std::minmax_element(points.begin(), points.end(), [](const auto &a, const auto &b) { return a.second < b.second; });
+            out << tr("V/F curve: %1 points (%2 to %3), offsets %4 to %5 MHz").arg(points.size()).arg(points.first().first).arg(points.last().first)
+                       .arg(megahertz(low->second), megahertz(high->second));
+        } else {
+            out << QStringLiteral("%1: %2").arg(it.key(), number(it.value()));
+        }
+    }
     return out;
 }
 
