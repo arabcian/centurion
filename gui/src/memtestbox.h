@@ -26,9 +26,12 @@ public:
     void onFault(const QJsonObject &e);
     /// Whether the kernel log is read live (CurvePage::setKernelLog). When not, events come minutes late and are not counted.
     void setKernelLog(bool live);
+    /// The stored results, newest first; without the test tool there is none.
+    const QTreeWidget *results() const { return results_; }
 
 Q_SIGNALS:
     void alert(const QString &title, const QString &message);
+    void resultsChanged();
 
 private:
     void start();

@@ -89,7 +89,7 @@ private:
 
     QScrollArea *scroll_ = nullptr;
     QTreeView *events_ = nullptr;
-    QLabel *noEvents_ = nullptr;
+    QLabel *noEvents_ = nullptr, *checkCount_ = nullptr;
     QTreeWidget *findings_ = nullptr, *checks_ = nullptr;  // one row per area, one per check; from the same reading as the cards
     QList<QFrame *> cards_;
     QSet<QString> expanded_;

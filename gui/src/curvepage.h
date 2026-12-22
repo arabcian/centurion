@@ -55,6 +55,9 @@ protected:
 private:
     void recompute();
     void showCurve();
+    QWidget *testsPage(QWidget *cards);
+    void fillTests();
+    void refreshGpuTest(bool wake);
     QTreeWidget *table_;
     // The selected curve: what it set, as a chart and as a table.
     QGroupBox *detail_;
@@ -67,6 +70,7 @@ private:
     MemTestBox *memTest_ = nullptr;
     GpuStressBox *gpuTest_ = nullptr;
     CpuStressBox *cpuTest_ = nullptr;
+    QTreeWidget *testResults_ = nullptr;  // Experimental: the results of all three tests
     bool kernelLive_ = true;
     qint64 lastGpuReset_ = 0, lastCpuReset_ = 0;  // ms since epoch: one reset per burst of errors
 };

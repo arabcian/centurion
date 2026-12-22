@@ -630,6 +630,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     for (auto *reading : std::as_const(limitReadings_)) reading->setTextFormat(Qt::RichText);
     if (experimental)
         for (auto it = limitReadings_.cbegin(); it != limitReadings_.cend(); ++it) limitBars_[it.key()] = telemetryui::addBar(it.value());
+    if (experimental) {
+        for (auto *reading : {tctl_, peakClock_, packagePower_}) traces_[reading] = telemetryui::addTrace(reading);
+        for (auto *reading : std::as_const(limitReadings_)) (traces_[reading] = telemetryui::addTrace(reading))->setLimits(LIMIT_PCT - 10, LIMIT_PCT);
+    }
     auto *telemetryCards = new QBoxLayout(QBoxLayout::TopToBottom);
     telemetryRows_ = telemetryCards;
     telemetryCards->setSpacing(experimental ? theme::GAP_S : theme::GAP_XS);
@@ -781,20 +785,31 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
 // Builds the CCD cards once (see the constructor): the slot rows replace their search anchors, then the cards
 // take the lock, parking and CPPC state the rest of the page already shows.
 namespace {
-// A number with a hairline under it: its share of the highest one read so far.
+// A number with a bar beside it: its share of the highest one read so far.
 class MeterLabel : public QLabel {
 public:
     MeterLabel() : QLabel(QStringLiteral("–")) {}
     void setShare(double share) { if (share != share_) { share_ = share; update(); } }
 protected:
     void paintEvent(QPaintEvent *event) override {
-        QLabel::paintEvent(event);
-        if (share_ <= 0) return;
-        const int full = std::min(width(), 130), x = (width() - full) / 2;
-        const int y = std::min(height() - 3, height() / 2 + fontMetrics().height() / 2 + 1);
+        if (!theme::experimentalEnabled()) { QLabel::paintEvent(event); return; }
         QPainter p(this);
-        p.fillRect(x, y, full, 3, QColor(theme::BORDER_SOFT));
-        p.fillRect(x, y, qRound(full * share_), 3, QColor(theme::ACCENT));
+        p.setRenderHint(QPainter::Antialiasing);
+        const int number = fontMetrics().horizontalAdvance(QStringLiteral("00000"));
+        p.setPen(QColor(QLatin1String(theme::FG)));
+        p.drawText(QRect(0, 0, number, height()), Qt::AlignRight | Qt::AlignVCenter, text());
+        QRectF rail(number + theme::GAP_S, height() / 2.0 - 4, width() - number - 2 * theme::GAP_S, 8);
+        if (rail.width() < 12) return;
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(QLatin1String(theme::WELL)));
+        p.drawRoundedRect(rail, 4, 4);
+        if (share_ <= 0) return;
+        rail.setWidth(std::max(8.0, rail.width() * std::min(1.0, share_)));
+        QLinearGradient fill(rail.topLeft(), rail.topRight());
+        fill.setColorAt(0, QColor(QLatin1String(theme::ACCENT_SOFT)));
+        fill.setColorAt(1, QColor(QLatin1String(theme::ACCENT)));
+        p.setBrush(fill);
+        p.drawRoundedRect(rail, 4, 4);
     }
 private:
     double share_ = 0;
@@ -906,7 +921,6 @@ void RyzenTab::ensureCores() {
             auto *e = new QLineEdit;
             navigationtargets::mark(e, QStringLiteral("ryzen.ccd.%1.slot.%2").arg(ccd).arg(s),
                 tr("CCD %1 / SMU slot %2").arg(ccd).arg(s), cpuHint + QStringLiteral(" CO per-core çekirdek ofset"));
-            e->setObjectName(QStringLiteral("coreOffset"));
             e->setPlaceholderText(QStringLiteral("–"));
             e->setMinimumWidth(std::max(72, e->fontMetrics().horizontalAdvance(QString::number(CO_MIN)) + 18));
             e->setMinimumHeight(std::max(theme::experimentalEnabled() ? 24 : 20, e->fontMetrics().height() + 6));
@@ -952,8 +966,8 @@ void RyzenTab::ensureCores() {
         }
         // Spare width is shared evenly, so the columns spread across the
         // card instead of bunching up on the left.
-        // Experimental: by what each column holds, so the readings stand closer together.
-        constexpr int wide[COLS] = {2, 4, 2, 3, 5, 3, 5};
+        // Experimental: by what each column holds; the bars take the most.
+        constexpr int wide[COLS] = {2, 3, 2, 3, 6, 2, 6};
         for (int c = 0; c < COLS; ++c) g->setColumnStretch(c, theme::experimentalEnabled() ? wide[c] : 1);
         // Experimental: the rows share spare height too, instead of leaving it empty under the table.
         if (theme::experimentalEnabled()) for (int s = 0; s < SLOTS_PER_CCD; ++s) g->setRowStretch(3 + s, 1);
@@ -1543,7 +1557,10 @@ void RyzenTab::fitOffsetRow() {
     const int chromeWidth = 2 * theme::GAP_S + style()->pixelMetric(QStyle::PM_ScrollBarExtent) + 4;
     offsetRow_->setDirection(width() - chromeWidth >= rowWidth ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
     offsetHint_->setVisible(width() >= 1000);
-    telemetryRows_->setDirection(width() >= 1250 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    const bool oneRow = width() >= 1250;
+    telemetryRows_->setDirection(oneRow ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    // Two rows of tiles leave the cores less height, so each is lower.
+    for (auto it = traces_.cbegin(); it != traces_.cend(); ++it) it.key()->parentWidget()->setMinimumHeight(oneRow ? 84 : 56);
     const bool beside = width() >= pages_->tabBar()->sizeHint().width() + profileHost_->sizeHint().width() + 2 * theme::GAP_L;
     if (beside == (pages_->cornerWidget() == profileHost_)) return;
     if (beside) {
@@ -1988,6 +2005,7 @@ void RyzenTab::monitorTick() {
     // zenpower (and zenpower5) replaces k10temp on the same PCI device, with the same labels.
     const QString dash = QStringLiteral("—");
     QString temperature = dash;
+    std::optional<double> tctl;
     for (QLabel *l : std::as_const(ccdTemps_)) l->clear();
     if (const QString hw = findHwmon({QStringLiteral("k10temp"), QStringLiteral("zenpower")}); !hw.isEmpty()) {
         for (const QString &lf : QDir(hw).entryList({"temp*_label"}, QDir::Files)) {
@@ -1995,7 +2013,7 @@ void RyzenTab::monitorTick() {
             bool ok = false;
             const double t = pp::readText(hw + '/' + QString(lf).replace("_label", "_input")).value_or(QString()).toInt(&ok) / 1000.0;
             if (!ok) continue;
-            if (label == QLatin1String("Tctl")) temperature = QStringLiteral("%1 °C").arg(QLocale().toString(t, 'f', 0));
+            if (label == QLatin1String("Tctl")) { tctl = t; temperature = QStringLiteral("%1 °C").arg(QLocale().toString(t, 'f', 0)); }
             else if (label.startsWith(QLatin1String("Tccd")))
                 if (QLabel *l = ccdTemps_.value(label.mid(4).toInt() - 1)) l->setText(QStringLiteral("%1 °C").arg(t, 0, 'f', 0));
         }
@@ -2004,6 +2022,8 @@ void RyzenTab::monitorTick() {
     auto boost = pp::readText(QStringLiteral("/sys/devices/system/cpu/cpufreq/boost"));
     if (!boost) boost = pp::readText(QStringLiteral("/sys/devices/system/cpu/cpufreq/policy0/boost"));
     tctl_->setText(temperature);
+    if (auto *trace = traces_.value(tctl_)) trace->push(tctl);
+    if (auto *trace = traces_.value(peakClock_)) trace->push(maxMhz > 0 ? std::optional(maxMhz) : std::nullopt);
     boost_->setText(boost ? (*boost == "1" ? tr("On") : tr("Off")) : dash);
     peakClock_->setText(maxMhz > 0 ? QStringLiteral("%1 MHz").arg(QLocale().toString(maxMhz, 'f', 0)) : dash);
     showMsr(msr_);
@@ -2101,6 +2121,11 @@ void RyzenTab::showMsr(const QJsonObject &s) {
     for (auto it = limitReadings_.cbegin(); it != limitReadings_.cend(); ++it)
         it.value()->setText(readings.value(it.key(), QStringLiteral("—")));
     for (auto it = limitBars_.cbegin(); it != limitBars_.cend(); ++it) it.value()->setValue(qRound(std::min(100.0, shares.value(it.key()))));
+    if (fresh) {
+        if (auto *trace = traces_.value(packagePower_)) trace->push(package.isDouble() ? std::optional(package.toDouble()) : std::nullopt);
+        for (auto it = limitReadings_.cbegin(); it != limitReadings_.cend(); ++it)
+            if (auto *trace = traces_.value(it.value())) trace->push(shares.contains(it.key()) ? std::optional(shares.value(it.key())) : std::nullopt);
+    }
     limitReadings_.value(QStringLiteral("PPT"))->setToolTip(powerLimits.join(QLatin1Char('\n')));
     monitorDetails_->setText(details.join(limitBars_.isEmpty() ? QStringLiteral("<br>") : QStringLiteral("&nbsp;&nbsp;·&nbsp; ")));
     monitorDetails_->setVisible(!details.isEmpty());

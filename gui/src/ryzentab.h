@@ -18,6 +18,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QProgressBar;
+namespace livetiles { class Sparkline; }
 class QTabWidget;
 class QPushButton;
 class QFile;
@@ -176,6 +177,7 @@ private:
     QLabel *tctl_ = nullptr, *boost_ = nullptr, *peakClock_ = nullptr, *packagePower_ = nullptr;
     QLabel *monitorDetails_ = nullptr;
     QMap<QString, QLabel *> limitReadings_;
+    QHash<QLabel *, livetiles::Sparkline *> traces_;      // Experimental: the last minutes beside each reading
     QMap<QString, QProgressBar *> limitBars_;  // Experimental: how much of each limit is in use
     double peakMhz_ = 0, peakWatts_ = 0;       // highest core readings since the page was opened
     QMap<int, QLabel *> ccdTemps_, ccdPowers_;

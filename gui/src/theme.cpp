@@ -940,8 +940,8 @@ QTabWidget#expPageStack::pane { border: 0; background: @BG0; }
 QTabWidget#expPageStack > QTabBar { max-height: 0px; }
 
 /* Tabs: raised keys, light on the upper edge and shadow under the lower one. The current one is tinted
-   and stands on an accent bar. One weight for all, so selecting a tab does not change its width. */
-QTabBar::tab { background: @BUMP_FACE; color: @FG_DIM; font-size: 10pt; font-weight: 700;
+   and stands on an accent bar. The text keeps the size and weight of the page. */
+QTabBar::tab { background: @BUMP_FACE; color: @FG_DIM;
     border: 1px solid @BUMP_SIDE; border-top-color: @BUMP_LIT; border-bottom: 2px solid @BUMP_DROP; border-radius: 8px;
     padding: 5px 14px; margin: 3px 4px 5px 0; }
 QTabBar::tab:hover:!selected { background: @BUMP_HOVER; color: @FG; }
@@ -971,7 +971,7 @@ QWidget#liveTiles QLabel[role="telemetryValue"] { font-size: 12pt; font-weight: 
 QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
 /* One number per tile, read from across the desk; card and group titles; the reading beside a name. */
 QLabel[role="tileValue"] { color: @FG; font-size: 16pt; font-weight: 700; }
-QLabel#healthCardFigure { font-size: 20pt; }
+QLabel#healthCardFigure { font-size: 11pt; }
 QLabel[role="dialValue"] { color: @FG; font-size: 24pt; font-weight: 700; }
 QLabel[role="rowValue"] { color: @FG; font-weight: 700; }
 QLabel[role="cardTitle"] { color: @FG; font-size: 10pt; font-weight: 700; }
@@ -1035,11 +1035,6 @@ QSlider::handle:horizontal { background: @FG; border: 3px solid @ACCENT; width: 
 QSlider#boldSlider::groove:horizontal { background: @WELL; border: 1px solid @BUMP_SIDE; border-top-color: @BUMP_DROP; height: 12px; border-radius: 7px; }
 QSlider#boldSlider::sub-page:horizontal { border: 1px solid transparent; border-radius: 7px; }
 QSlider#boldSlider::handle:horizontal { width: 16px; height: 16px; margin: -5px 0; border-radius: 11px; }
-QWidget#largeText QLabel, QWidget#largeText QCheckBox, QWidget#largeText QSpinBox { font-size: 11pt; }
-QWidget#largeText QSpinBox { min-height: 24px; font-weight: 600; }
-QFrame#ccdCard QLabel { font-size: 12pt; font-weight: 600; }
-QFrame#ccdCard QLabel[role="muted"] { font-size: 10pt; }
-QLineEdit#coreOffset { font-size: 12pt; font-weight: 700; }
 QFrame#limitCard { background: @BUMP_FACE; border: 1px solid @BUMP_SIDE; border-top-color: @BUMP_LIT; border-bottom: 2px solid @BUMP_DROP; border-radius: 9px; }
 QLabel[role="limitName"] { color: @FG; font-size: 10pt; font-weight: 600; }
 QSlider::handle:horizontal:hover { background: @ACCENT_HI; border-color: @ACCENT_HI; }

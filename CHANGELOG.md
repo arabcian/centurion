@@ -13,11 +13,14 @@ Classic keeps its layout. The request and its acceptance criteria: `docs/UI_TALE
 - Long pages are split into tabs: the *Optimize* groups, *Game Launch*, *Boot Options*, *Network Tuning*, *Kernel Tuning*,
   *Curve Stability*, *Battery Use* and *Sleep & Wake*. A search or a link opens the tab its setting is on.
 - **Optimize** explains the setting under the pointer in a panel beside the list, not in cut-off text after its name.
-- **CPU Curve** has one page for Curve Shaper and PBO/DPTC, and larger text in the core rows.
-- **Curve Stability** draws a recorded curve and lists its values. The tooltip with the raw JSON is gone.
+- **CPU Curve** has one page for Curve Shaper and PBO/DPTC. Where the processor refuses Curve Shaper, its grid stays,
+  greyed out, over the reason. Bars show each core's clock and power and where a limit stands in its trial range, and the
+  telemetry tiles draw the last two minutes.
+- **Curve Stability** draws a recorded curve and lists its values. The tooltip with the raw JSON is gone. The CPU, GPU and
+  memory tests stand side by side on one page over one table of results; opening it does not wake a sleeping NVIDIA GPU.
 - **Firmware** limits stand on raised cards with thicker sliders.
-- Buttons, tabs and cards have a lit upper edge and a shaded lower one; tab titles are larger and bold.
-- **System Overview** cards are as tall as their content. **Scenes** fills its page. On **Home**, switching between *Device*
+- Buttons, tabs and cards have a lit upper edge and a shaded lower one.
+- **System Overview** cards have an icon and are as tall as their content; the two lists below them mirror each other. **Scenes** fills its page. On **Home**, switching between *Device*
   and *Hardware & Firmware* no longer resizes the cards above.
 - Fixed: a filter in *Optimize* left the "Verify storage target" buttons of hidden rows on screen.
 

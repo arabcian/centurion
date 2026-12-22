@@ -8,12 +8,14 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QMessageBox>
+#include <QPainter>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTimer>
+#include <algorithm>
 #include <ctime>
 #include <utility>
 
@@ -66,6 +68,40 @@ QList<int> unpack(const QString &key, const QJsonValue &value) {
     }
     return out;
 }
+// Where the live value (tick) and the target (knob) stand in the range of one trial.
+class RangeBar final : public QWidget {
+public:
+    RangeBar() {
+        setMinimumSize(60, 16);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    }
+    void set(int lo, int hi, int live, int target) {
+        lo_ = lo; hi_ = hi; live_ = live; target_ = target;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF rail(8, height() / 2.0 - 3, width() - 16, 6);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(QLatin1String(theme::WELL)));
+        p.drawRoundedRect(rail, 3, 3);
+        if (hi_ <= lo_) return;
+        const auto at = [&](int v) { return rail.left() + rail.width() * std::clamp(double(v - lo_) / (hi_ - lo_), 0.0, 1.0); };
+        p.setBrush(QColor(QLatin1String(isEnabled() ? theme::ACCENT_SOFT : theme::BORDER)));
+        p.drawRoundedRect(QRectF(rail.topLeft(), QPointF(at(target_), rail.bottom())), 3, 3);
+        p.setBrush(QColor(QLatin1String(theme::FG_DIM)));
+        p.drawRect(QRectF(at(live_) - 1, rail.top() - 4, 2, rail.height() + 8));
+        if (live_ == target_) return;
+        p.setBrush(QColor(QLatin1String(theme::ACCENT)));
+        p.drawEllipse(QPointF(at(target_), rail.center().y()), 5, 5);
+    }
+
+private:
+    int lo_ = 0, hi_ = 0, live_ = 0, target_ = 0;
+};
 } // namespace
 
 RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString &driver, Run run,
@@ -146,6 +182,12 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         grid->addWidget(f.live.first(), i, 1);
         grid->addWidget(edit, i, 2);
         grid->addWidget(f.range, i, 3);
+        if (merged_) {
+            f.bar = new RangeBar;
+            f.bar->setToolTip(tr("Mark: live value. Bar: target within the trial range."));
+            grid->addWidget(f.bar, i, 4);
+            grid->setColumnStretch(4, 2);
+        }
         addField(key, f);
     };
     combo_->addItem(tr("iGPU Curve Optimizer"), "igpu");
@@ -186,13 +228,12 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         scalar(boostGrid, "igpu", tr("iGPU offset"));
         combo_->setParent(limitsBody);
         combo_->hide();  // nothing to choose: both curves are on the page
-        limitsBody->setObjectName("largeText");
         auto *columns = new experimentalui::ColumnBox(theme::GAP_XS);  // one under the other in a narrow window
-        limitTables_ = new experimentalui::ColumnBox(theme::GAP_XS);
-        limitTables_->addPart(panel);
-        limitTables_->addPart(boost);
-        limitTables_->setStacked(shaperGrid_);
-        columns->addPart(limitTables_);
+        auto *limitTables = new experimentalui::ColumnBox(theme::GAP_XS);
+        limitTables->addPart(panel);
+        limitTables->addPart(boost);
+        limitTables->setStacked(shaperGrid_);
+        columns->addPart(limitTables);
         power->addWidget(columns, 1);
         // The rows share the page's height, up to a comfortable distance.
         const int rows = std::max(grid->rowCount(), boostGrid->rowCount());
@@ -202,14 +243,14 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         if (shaperGrid_) {
             auto *shaper = new QGroupBox(tr("Curve Shaper"));
             auto *shaperBox = new QVBoxLayout(shaper);
-            shaperBox->addWidget(shaperGrid_);
+            shaperBox->addWidget(shaperGrid_, 1);
             columns->addPart(shaper);
             shaperGrid_->show();
             shaperGrid_ = shaper;
             shaperNote_ = label();
             shaperNote_->setWordWrap(true);
             shaperNote_->hide();
-            power->addWidget(shaperNote_);
+            shaperBox->addWidget(shaperNote_);
         }
         delete body;
     } else {
@@ -370,11 +411,15 @@ void RyzenAdvanced::render(const QString &key) {
         const bool inside = writable && !target.isEmpty() && v >= lo && v <= hi;
         f.valid &= inside;
         // Leave the disabled control in place even if no live Tctl was reported.
-        edit->setVisible(firmware || !target.isEmpty());
+        edit->setVisible(merged_ || firmware || !target.isEmpty());
         edit->setSpecialValueText(target.isEmpty() ? QStringLiteral("—") : QString());
         edit->setRange(inside ? lo : v, inside ? hi : v);
         edit->setValue(v);
         edit->setEnabled(inside && !active() && !reading_ && !pendingBusy_);
+    }
+    if (f.bar) {
+        const bool known = writable && !target.isEmpty();
+        static_cast<RangeBar *>(f.bar)->set(known ? lo : 0, known ? hi : 0, live.value(0), target.value(0));
     }
     f.use->setEnabled(!active() && !reading_ && !pendingBusy_ && permitted && (checked || f.valid));
     f.use->setToolTip(firmware ? customHint() : QString());
@@ -546,11 +591,10 @@ void RyzenAdvanced::readFeature(QStringList keys, QStringList errors, quint64 re
                                          : error.isEmpty() ? tr("Read failed or power mode changed. Refresh live values.")
                                                            : error;
                  if (merged_ && key == "shaper") {
-                     // Without a reading the grid says nothing: its place goes to the reason.
-                     shaperGrid_->setVisible(ok);
+                     // Without a reading the grid stays in place, greyed out, with the reason under it.
+                     shaperGrid_->setEnabled(ok);
                      shaperNote_->setVisible(!ok);
                      shaperNote_->setText(tr("Curve Shaper is not available on this computer now: %1").arg(problem));
-                     limitTables_->setStacked(ok);
                  } else if (!ok) {
                      errors << (merged_ && key == "igpu" ? fields_[key].use->text() + ": " + problem : problem);
                  }

@@ -25,14 +25,20 @@ public:
     bool operationActive() const { return proc_ || settling_; }
     /// The page is shown (CurvePage::showEvent). `blocked`: an NVIDIA dGPU is on the bus but unusable. Listing the
     /// Vulkan devices would then wake it or hang on it, so the tool is not run and the test is not offered.
-    void refresh(bool blocked);
+    /// `asleep`: usable, but listing would wake it; the page is about more than the GPU, so it waits for a click.
+    void refresh(bool blocked, bool asleep = false);
     /// A new kernel event of this session (CurvePage::onFault): NVIDIA Xids and AMD GPU resets count against a running test.
     void onFault(const QJsonObject &e);
     /// Whether the kernel log is read live (CurvePage::setKernelLog). When not, events come minutes late and are not counted.
     void setKernelLog(bool live);
+    /// The stored results, newest first; without the test tool there is none.
+    const QTreeWidget *results() const { return results_; }
 
 Q_SIGNALS:
     void alert(const QString &title, const QString &message);
+    void resultsChanged();
+    /// "Find GPUs": list them although that wakes a sleeping one.
+    void probeRequested();
 
 private:
     void loadDevices();

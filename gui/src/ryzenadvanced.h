@@ -15,8 +15,6 @@ class QVBoxLayout;
 class QWidget;
 class PageRefresh;
 
-namespace experimentalui { class ColumnBox; }
-
 // Two views, one set of explicitly selected profile targets. Live snapshots
 // are never profile data and a refresh must never overwrite a loaded target.
 class RyzenAdvanced final : public QObject {
@@ -50,6 +48,7 @@ private:
         QLabel *range;
         QJsonObject snapshot{};
         bool valid = false;
+        QWidget *bar = nullptr;  // merged: live and target within the trial range
     };
     void addField(const QString &key, Field field);
     void render(const QString &key);
@@ -63,8 +62,7 @@ private:
     bool updateMode(const QString &mode);
     QTabWidget *tabs_;
     QWidget *curves_, *limits_, *footer_;  // merged: one page, curves_ == limits_
-    QWidget *shaperGrid_ = nullptr;        // merged: hidden while the processor does not offer Curve Shaper
-    experimentalui::ColumnBox *limitTables_ = nullptr;  // merged: stacked beside Curve Shaper, side by side without it
+    QWidget *shaperGrid_ = nullptr;        // merged: greyed out while the processor does not offer Curve Shaper
     QLabel *shaperNote_ = nullptr;
     QComboBox *combo_;
     QCheckBox *offsets_, *approve_;

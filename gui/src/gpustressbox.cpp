@@ -4,6 +4,7 @@
 
 #include "curvepage.h"
 #include "curvevalues.h"
+#include "testcard.h"
 #include "theme.h"
 
 #include <QComboBox>
@@ -43,7 +44,8 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     auto *frame = new QGroupBox(tr("GPU Test"));
-    frame->setObjectName(QStringLiteral("box_green"));
+    const bool card = theme::experimentalEnabled();  // one of three equal cards (testcard.h)
+    frame->setObjectName(card ? QStringLiteral("box_grey") : QStringLiteral("box_green"));
     outer->addWidget(frame);
     auto *root = new QVBoxLayout(frame);
 
@@ -65,6 +67,8 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
             .toHtmlEscaped()));
     intro->setWordWrap(true);
     root->addWidget(intro);
+    if (card) testcard::head(root, QStringLiteral("dgpu"), intro,
+                             tr("VRAM: after a memory clock change. Core: after a curve change. The screen may stutter."));
     klogNote_ = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED,
         tr("The kernel log is not readable without a password here, so GPU errors are not counted during the test; "
            "only the test's own results are.").toHtmlEscaped()));
@@ -76,6 +80,11 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     row->addWidget(new QLabel(tr("GPU")));
     device_ = new QComboBox;
     row->addWidget(device_, 1);
+    if (card) {
+        device_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        device_->setMinimumContentsLength(12);
+        row->addWidget(new QLabel(tr("Test")));
+    }
     mode_ = new QComboBox;
     mode_->addItem(tr("VRAM"), static_cast<int>(gpustress::Mode::Vram));
     mode_->addItem(tr("Core"), static_cast<int>(gpustress::Mode::Core));
@@ -96,6 +105,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     run_ = new QPushButton(tr("Start"));
     run_->setEnabled(false);  // until a GPU is listed
     connect(run_, &QPushButton::clicked, this, [this] {
+        if (devices_.isEmpty()) { Q_EMIT probeRequested(); return; }  // "Find GPUs"
         if (!proc_) { start(); return; }
         cancelled_ = true;
         proc_->terminate();  // the tool stops at its next submission and prints "stopped"
@@ -119,6 +129,7 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     results_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     results_->setMaximumHeight(160);
     root->addWidget(results_);
+    if (card) testcard::form(root, row, status_);
 
     ticker_ = new QTimer(this);  // only while a test runs
     ticker_->setInterval(1000);
@@ -144,7 +155,7 @@ void GpuStressBox::setIdle(bool idle) {
     minutes_->setEnabled(idle);
 }
 
-void GpuStressBox::refresh(bool blocked) {
+void GpuStressBox::refresh(bool blocked, bool asleep) {
     if (!run_ || proc_) return;  // no tool, or a test is running
     if (blocked) {
         blocked_ = true;
@@ -154,11 +165,18 @@ void GpuStressBox::refresh(bool blocked) {
         return;
     }
     if (blocked_) { blocked_ = false; status_->setVisible(false); run_->setEnabled(!devices_.isEmpty()); }
+    if (asleep && devices_.isEmpty() && !listProc_) {
+        note(tr("The GPU is asleep. Listing the GPUs wakes it."), theme::MUTED);
+        run_->setText(tr("Find GPUs"));
+        run_->setEnabled(true);
+        return;
+    }
     // Listing initialises the Vulkan drivers, so it happens when the page is shown, never at start-up.
     if (devices_.isEmpty() && !listProc_) loadDevices();
 }
 
 void GpuStressBox::loadDevices() {
+    run_->setEnabled(false);
     listProc_ = new QProcess(this);
     consolelog::watch(listProc_);
     listProc_->setStandardErrorFile(QProcess::nullDevice());
@@ -179,6 +197,7 @@ void GpuStressBox::showDevices() {
     for (const gpustress::Device &d : std::as_const(devices_))
         device_->addItem(QStringLiteral("%1 (%2)").arg(d.name, d.pci), d.pci);
     device_->setCurrentIndex(gpustress::preselect(devices_));
+    run_->setText(tr("Start"));
     run_->setEnabled(!devices_.isEmpty() && !proc_);
     if (devices_.isEmpty())
         note(tr("No Vulkan GPU found. The test needs a Vulkan driver (Mesa, or the NVIDIA driver's Vulkan support)."), theme::WARN);
@@ -333,5 +352,6 @@ void GpuStressBox::fill() {
         it->setForeground(7, QColor(QLatin1String(color)));
         results_->addTopLevelItem(it);
     }
-    results_->setVisible(!all.isEmpty());
+    results_->setVisible(!theme::experimentalEnabled() && !all.isEmpty());  // Experimental: CurvePage's joint table
+    Q_EMIT resultsChanged();
 }

@@ -9,6 +9,7 @@
 #include "privileged.h"
 #include "ryzentab.h"
 #include "sysinfo.h"
+#include "testcard.h"
 #include "theme.h"
 
 #include <QCheckBox>
@@ -62,7 +63,8 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     auto *frame = new QGroupBox(tr("CPU Test"));
-    frame->setObjectName(QStringLiteral("box_yellow"));
+    const bool card = theme::experimentalEnabled();  // one of three equal cards (testcard.h)
+    frame->setObjectName(card ? QStringLiteral("box_grey") : QStringLiteral("box_yellow"));
     outer->addWidget(frame);
     auto *root = new QVBoxLayout(frame);
 
@@ -87,6 +89,8 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
             .toHtmlEscaped()));
     intro->setWordWrap(true);
     root->addWidget(intro);
+    if (card) testcard::head(root, QStringLiteral("cpu"), intro,
+                             tr("Looks for the core that fails at its offset. An unstable offset can freeze or reset the machine."));
     klogNote_ = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED,
         tr("The kernel log is not readable without a password here, so machine checks are not counted during the test; "
            "only the test's own results are.").toHtmlEscaped()));
@@ -95,6 +99,7 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     root->addWidget(klogNote_);
 
     auto *row = new QHBoxLayout;
+    if (card) row->addWidget(new QLabel(tr("Test")));
     mode_ = new QComboBox;
     mode_->addItem(tr("Per core"), static_cast<int>(cpustress::Mode::PerCore));
     mode_->addItem(tr("All cores"), static_cast<int>(cpustress::Mode::AllCore));
@@ -144,6 +149,7 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     connect(load_, &QComboBox::currentIndexChanged, this, &CpuStressBox::loadChanged);
     row2->addStretch(1);
     root->addLayout(row2);
+    if (card) row2->setDirection(QBoxLayout::TopToBottom);
 
     status_ = new QLabel;
     status_->setWordWrap(true);
@@ -157,6 +163,7 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     results_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     results_->setMaximumHeight(160);
     root->addWidget(results_);
+    if (card) testcard::form(root, row, status_);
 
     ticker_ = new QTimer(this);  // only while a test runs
     ticker_->setInterval(1000);
@@ -568,5 +575,6 @@ void CpuStressBox::fill() {
         it->setForeground(4, QColor(QLatin1String(color)));
         results_->addTopLevelItem(it);
     }
-    results_->setVisible(!all.isEmpty());
+    results_->setVisible(!theme::experimentalEnabled() && !all.isEmpty());  // Experimental: CurvePage's joint table
+    Q_EMIT resultsChanged();
 }

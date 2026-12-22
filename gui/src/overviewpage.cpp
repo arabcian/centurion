@@ -1,6 +1,7 @@
 #include "overviewpage.h"
 
 #include "advanceddiagnostics.h"
+#include "areaicon.h"
 #include "batterypage.h"
 #include "healthcenter.h"
 #include "monitorstatus.h"
@@ -331,9 +332,11 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         noEvents_->setWordWrap(true);
         auto *recent = new QGroupBox(tr("Recent Events"));
         auto *recentLayout = new QVBoxLayout(recent);
-        recentLayout->addWidget(events_, 1);
+        // Mirrored panels: one line of text over one list in each; what belongs to both stands below them.
         // Nothing went wrong: the panel says so and lists what each area reported instead of standing empty.
+        noEvents_->setWordWrap(false);
         recentLayout->addWidget(noEvents_);
+        recentLayout->addWidget(events_, 1);
         findings_ = new QTreeWidget;
         findings_->setObjectName(QStringLiteral("healthFindings"));
         findings_->setAccessibleName(tr("Findings by area"));
@@ -349,8 +352,13 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         events_->hide();
         auto *checked = new QGroupBox(tr("What Was Checked"));
         auto *checkedLayout = new QVBoxLayout(checked);
-        checkedLayout->addWidget(extra);
-        extra->show();
+        auto *line = new QHBoxLayout;
+        checkCount_ = new QLabel;
+        checkCount_->setProperty("tone", "dim");
+        line->addWidget(checkCount_, 1);
+        sensorStatus_->setWordWrap(false);
+        line->addWidget(sensorStatus_);
+        checkedLayout->addLayout(line);
         checks_ = new QTreeWidget;
         checks_->setObjectName(QStringLiteral("healthChecks"));
         checks_->setAccessibleName(tr("What Was Checked"));
@@ -359,10 +367,16 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         checks_->setAlternatingRowColors(true);
         checks_->setMinimumHeight(fontMetrics().height() * 5);
         for (int column : {0, 1}) checks_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+        checkedLayout->addWidget(checks_, 1);
         auto *panels = new experimentalui::ColumnBox(theme::GAP_S);
         panels->addPart(recent);
         panels->addPart(checked);
         outer->addWidget(panels, 1);
+        more->removeWidget(coverage_);
+        coverage_->setParent(extra);
+        coverage_->hide();  // its sentence is the tooltip of the count
+        outer->addWidget(extra);
+        extra->show();
     }
     scroll_->setWidget(content);
 
@@ -371,8 +385,8 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
                                "Details remain available for troubleshooting."));
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
-    more->addWidget(hint);
-    if (checks_) more->insertWidget(more->indexOf(coverage_) + 1, checks_, 1);
+    if (checks_) bottom->addWidget(hint, 1);
+    else more->addWidget(hint);
     auto *bTools = new QPushButton(tr("Browse System Tools"));
     bTools->setToolTip(tr("Open the searchable tool directory without running any diagnostic."));
     connect(bTools, &QPushButton::clicked, this, [this] { Q_EMIT openPage(QStringLiteral("tools")); });
@@ -380,7 +394,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     auto *bReport = new QPushButton(tr("Diagnostic report…"));
     connect(bReport, &QPushButton::clicked, this, &OverviewPage::report);
     bottom->addWidget(bReport);
-    bottom->addStretch();
+    if (!checks_) bottom->addStretch();
     more->addLayout(bottom);
 
     debounce_ = new QTimer(this);
@@ -478,6 +492,9 @@ void OverviewPage::startRefresh() {
         const OverviewInputs inputs = watcher->result();
         if (checks_) {
             checks_->clear();
+            const auto running = std::count_if(inputs.checks.begin(), inputs.checks.end(), [](const auto &c) { return c.running; });
+            checkCount_->setText(tr("%1 of %2 checks can run.").arg(running).arg(inputs.checks.size()));
+            checkCount_->setToolTip(inputs.coverage);
             for (const auto &check : inputs.checks) {
                 auto *item = new QTreeWidgetItem(checks_, {check.name, check.running ? tr("Running") : tr("Not covered"),
                                                            check.running ? QStringLiteral("—") : check.reason});
@@ -581,8 +598,9 @@ void OverviewPage::setEvents(QAbstractItemModel *events) {
     for (int column : {0, 1}) events_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
     const auto show = [this, events] {
         events_->setVisible(events->rowCount() > 0);
-        noEvents_->setVisible(events->rowCount() == 0);
-        findings_->setVisible(events->rowCount() == 0 && findings_->topLevelItemCount());
+        noEvents_->setText(events->rowCount() ? tr("%n kernel or driver event(s) recorded.", nullptr, events->rowCount())
+                                              : tr("No kernel or driver events recorded."));
+        findings_->setVisible(events->rowCount() == 0);
     };
     connect(events, &QAbstractItemModel::rowsInserted, this, show);
     connect(events, &QAbstractItemModel::rowsRemoved, this, show);
@@ -773,9 +791,9 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         if (theme::experimentalEnabled()) {  // the figure and its keys at the left, the recorded values at the right
             auto *halves = new QHBoxLayout(detail);
             halves->setContentsMargins(0, 0, 0, 0);
-            halves->setSpacing(theme::GAP_L);
-            halves->addLayout(detailLayout = new QVBoxLayout, 2);
-            halves->addLayout(factsLayout = new QVBoxLayout, 3);
+            halves->setSpacing(theme::GAP_M);
+            halves->addLayout(detailLayout = new QVBoxLayout, 4);
+            halves->addLayout(factsLayout = new QVBoxLayout, 5);
             factsLayout->setSpacing(1);
         } else {
             detailLayout = factsLayout = new QVBoxLayout(detail);
@@ -788,7 +806,15 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
             figure->setProperty("role", "tileValue");
             figure->setTextFormat(Qt::PlainText);
             figure->setWordWrap(true);
-            detailLayout->addWidget(figure);
+            auto *badge = new QHBoxLayout;
+            badge->setSpacing(theme::GAP_S);
+            badge->addWidget(new AreaIcon(id), 0, Qt::AlignTop);
+            auto *reading = new QVBoxLayout;
+            reading->setSpacing(theme::GAP_XS);
+            reading->addStretch(1);
+            reading->addWidget(figure);
+            badge->addLayout(reading, 1);
+            detailLayout->addLayout(badge);
             // Battery and dGPU are shares of a whole: a bar says how much at a glance.
             const QString share = id == QLatin1String("battery") ? QStringLiteral("health")
                                 : id == QLatin1String("dgpu") ? QStringLiteral("awake_pct") : QString();
@@ -796,10 +822,12 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
                 auto *bar = new QProgressBar;
                 bar->setObjectName(QStringLiteral("meterBar"));
                 bar->setTextVisible(false);
+                bar->setMinimumWidth(40);  // the columns of all cards stay equal
                 bar->setValue(std::clamp(qRound(c.value(share).toDouble()), 0, 100));
                 bar->setAccessibleName(cardTitle(id));
-                detailLayout->addWidget(bar);
+                reading->addWidget(bar);
             }
+            reading->addStretch(1);
         }
         // Keep actionable findings open. The other rows still show their state in words.
         // Experimental has room for every card's facts: nothing to open.
@@ -838,8 +866,11 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
                 reading->setProperty("role", "rowValue");
                 reading->setTextFormat(Qt::PlainText);
                 reading->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-                row->addWidget(caption, 1);
-                row->addWidget(reading);
+                // Whichever is longer wraps, so no card asks for more than its share of the width.
+                const bool longValue = value.size() > name.size();
+                (longValue ? reading : caption)->setWordWrap(true);
+                row->addWidget(caption, longValue ? 0 : 1);
+                row->addWidget(reading, longValue ? 1 : 0);
                 factsLayout->addLayout(row);
             }
             body->setVisible(facts.isEmpty());
@@ -879,7 +910,6 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
             item->setToolTip(2, body->text());
         }
     }
-    if (findings_) findings_->setVisible(events_->isHidden() && findings_->topLevelItemCount());
     layoutCards();
 }
 

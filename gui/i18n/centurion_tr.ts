@@ -8109,6 +8109,14 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <source>Not covered</source>
         <translation>Kapsanmıyor</translation>
     </message>
+    <message>
+        <source>%1 of %2 checks can run.</source>
+        <translation>%2 denetimden %1 tanesi çalışabiliyor.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n kernel or driver event(s) recorded.</source>
+        <translation><numerusform>%n çekirdek veya sürücü olayı kayıtlı.</numerusform></translation>
+    </message>
 </context>
     <context>
         <name>ReportPreview</name>
@@ -12481,7 +12489,11 @@ Devam etmek için RESTORE yazın:</translation>
             <source>Machine checks mentioning UMC: %1 · fabric/FCLK: %2. These are diagnostic clues.</source>
             <translation>UMC'den söz eden machine check'ler: %1 · fabric/FCLK: %2. Bunlar tanı ipuçlarıdır.</translation>
         </message>
-    </context>
+        <message>
+        <source>Writes and reads back free memory, for BIOS memory timings. The machine is slow while it runs.</source>
+        <translation>BIOS bellek zamanlamaları için boş belleği yazıp geri okur. Test sırasında bilgisayar yavaşlar.</translation>
+    </message>
+</context>
     <context>
         <name>CpuStressBox</name>
         <message>
@@ -12859,7 +12871,11 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <source>Core-switching test: %1 of %2 min</source>
             <translation>Çekirdekler arası geçiş testi: %1 / %2 dk</translation>
         </message>
-    </context>
+        <message>
+        <source>Looks for the core that fails at its offset. An unstable offset can freeze or reset the machine.</source>
+        <translation>Ofsetinde hata veren çekirdeği arar. Kararsız bir ofset bilgisayarı dondurabilir veya yeniden başlatabilir.</translation>
+    </message>
+</context>
     <context>
         <name>GpuStressBox</name>
         <message>
@@ -13058,7 +13074,19 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <source>GPU errors: %1 wrong result(s) from the test, %2 GPU error(s) in the kernel log. The curve or offset in effect is not stable.</source>
             <translation>GPU hataları: testten %1 yanlış sonuç, çekirdek günlüğünde %2 GPU hatası. Etkin eğri veya ofset kararlı değil.</translation>
         </message>
-    </context>
+        <message>
+        <source>VRAM: after a memory clock change. Core: after a curve change. The screen may stutter.</source>
+        <translation>VRAM: bellek saati değişince. Çekirdek: eğri değişince. Ekran takılabilir.</translation>
+    </message>
+    <message>
+        <source>The GPU is asleep. Listing the GPUs wakes it.</source>
+        <translation>GPU uykuda. GPU'ları listelemek onu uyandırır.</translation>
+    </message>
+    <message>
+        <source>Find GPUs</source>
+        <translation>GPU'ları Bul</translation>
+    </message>
+</context>
     <context>
         <name>IntelTab</name>
         <message>
@@ -41066,6 +41094,54 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>Stock: no offsets.</source>
         <translation>Stok: ofset yok.</translation>
     </message>
+    <message>
+        <source>Stability Tests</source>
+        <translation>Kararlılık Testleri</translation>
+    </message>
+    <message>
+        <source>Test Results</source>
+        <translation>Test Sonuçları</translation>
+    </message>
+    <message>
+        <source>Date</source>
+        <translation>Tarih</translation>
+    </message>
+    <message>
+        <source>Part</source>
+        <translation>Parça</translation>
+    </message>
+    <message>
+        <source>Test</source>
+        <translation>Test</translation>
+    </message>
+    <message>
+        <source>Duration</source>
+        <translation>Süre</translation>
+    </message>
+    <message>
+        <source>Result</source>
+        <translation>Sonuç</translation>
+    </message>
+    <message>
+        <source>Curve or Timings in Effect</source>
+        <translation>Etkin Eğri veya Zamanlamalar</translation>
+    </message>
+    <message>
+        <source>CPU</source>
+        <translation>CPU</translation>
+    </message>
+    <message>
+        <source>GPU</source>
+        <translation>GPU</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Bellek</translation>
+    </message>
+    <message>
+        <source>%1 passes</source>
+        <translation>%1 geçiş</translation>
+    </message>
 </context>
     <context>
         <name>FanAssistDialog</name>
@@ -46628,6 +46704,10 @@ Now: %2</source>
     <message>
         <source>Curve Shaper is not available on this computer now: %1</source>
         <translation>Curve Shaper şu anda bu bilgisayarda kullanılamıyor: %1</translation>
+    </message>
+    <message>
+        <source>Mark: live value. Bar: target within the trial range.</source>
+        <translation>Çizgi: canlı değer. Çubuk: deneme aralığındaki hedef.</translation>
     </message>
 </context>
     <context>

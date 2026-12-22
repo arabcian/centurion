@@ -28,9 +28,11 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QScrollArea>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <optional>
 
 static const char *JOURNAL = "/var/lib/centurion/oc-journal.jsonl";
 static const char *EXPOSURE = "/var/lib/centurion/exposure.json";
@@ -49,16 +51,19 @@ static QString bootId() {
 
 static bool nvidiaUsable();  // defined below, with the guard that uses it
 
-/// An NVIDIA display-class function is on the PCI bus (same directory listing as nvidiaUsable: no GPU wake-up).
-/// The GPU test is held back while one is there but unusable; machines with only AMD / Intel GPUs are not held back.
-static bool nvidiaOnBus() {
+/// The power state of the NVIDIA display-class function on the PCI bus; nullopt without one (same directory listing
+/// as nvidiaUsable: no GPU wake-up).
+static std::optional<QByteArray> nvidiaPower() {
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
         auto rd = [&](const char *f) { QFile x(d.filePath(e) + '/' + QLatin1String(f)); return x.open(QIODevice::ReadOnly) ? x.readAll().trimmed() : QByteArray(); };
-        if (rd("vendor") == "0x10de" && rd("class").startsWith("0x03")) return true;
+        if (rd("vendor") == "0x10de" && rd("class").startsWith("0x03")) return rd("power/runtime_status");
     }
-    return false;
+    return std::nullopt;
 }
+/// The GPU test is held back while an NVIDIA GPU is there but unusable; machines with only AMD / Intel GPUs are not held back.
+static bool nvidiaOnBus() { return nvidiaPower().has_value(); }
+static bool nvidiaAsleep() { return nvidiaPower() == QByteArray("suspended"); }
 
 static QString groupOf(const QString &kind) { return kind == QLatin1String("gpu_curve") ? QStringLiteral("gpu") : QStringLiteral("cpu"); }
 
@@ -187,38 +192,124 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     root->addLayout(row);
     tests->setIconSize(QSize(18, 18));
     if (!theme::experimentalEnabled()) root->addWidget(tests, 1);
-    auto *cpuPage = new LazyWidget([this] {
+    const auto cpuBox = [this]() -> QWidget * {
         cpuTest_ = new CpuStressBox;
         cpuTest_->setKernelLog(kernelLive_);
         connect(cpuTest_, &CpuStressBox::alert, this, &CurvePage::alert);
         return cpuTest_;
-    });
-    tests->addTab(cpuPage, experimentalui::navigationIcon(sysinfo::isIntel() ? "Intel Undervolt" : "Ryzen Curve"), CpuStressBox::tr("CPU Test"));
-    auto *gpuPage = new LazyWidget([this] {
+    };
+    const auto gpuBox = [this]() -> QWidget * {
         gpuTest_ = new GpuStressBox;
         gpuTest_->setKernelLog(kernelLive_);
         connect(gpuTest_, &GpuStressBox::alert, this, &CurvePage::alert);
+        connect(gpuTest_, &GpuStressBox::probeRequested, this, [this] { refreshGpuTest(true); });
         return gpuTest_;
-    });
-    tests->addTab(gpuPage, experimentalui::navigationIcon(nvidiaOnBus() ? "NVIDIA Curve" : "GPU"), GpuStressBox::tr("GPU Test"));
-    auto *memoryPage = new LazyWidget([this] {
+    };
+    const auto memoryBox = [this]() -> QWidget * {
         memTest_ = new MemTestBox;
         memTest_->setKernelLog(kernelLive_);
         connect(memTest_, &MemTestBox::alert, this, &CurvePage::alert);
         return memTest_;
-    });
-    tests->addTab(memoryPage, experimentalui::navigationIcon("Memory"), MemTestBox::tr("Memory Test"));
+    };
+    QWidget *cpuPage = nullptr;
+    LazyWidget *gpuPage = nullptr;  // where the GPU test is
+    if (theme::experimentalEnabled()) {
+        gpuPage = new LazyWidget([this, cpuBox, gpuBox, memoryBox] {
+            auto *cards = new experimentalui::ColumnBox(theme::GAP_S);
+            for (QWidget *box : {cpuBox(), gpuBox(), memoryBox()}) cards->addPart(box);
+            cpuTest_->setEnabled(!privileged::coSearchActive());
+            return testsPage(cards);
+        });
+        tests->addTab(gpuPage, tr("Stability Tests"));
+    } else {
+        cpuPage = new LazyWidget(cpuBox);
+        tests->addTab(cpuPage, experimentalui::navigationIcon(sysinfo::isIntel() ? "Intel Undervolt" : "Ryzen Curve"), CpuStressBox::tr("CPU Test"));
+        gpuPage = new LazyWidget(gpuBox);
+        tests->addTab(gpuPage, experimentalui::navigationIcon(nvidiaOnBus() ? "NVIDIA Curve" : "GPU"), GpuStressBox::tr("GPU Test"));
+        tests->addTab(new LazyWidget(memoryBox), experimentalui::navigationIcon("Memory"), MemTestBox::tr("Memory Test"));
+    }
     gpuPage->installEventFilter(this);
     auto syncSearch = [this, tests, cpuPage] {
         const bool searching = privileged::coSearchActive();
-        const int index = tests->indexOf(cpuPage);
-        tests->setTabEnabled(index, !searching);
-        tests->setTabToolTip(index, searching ? privileged::coSearchUnavailable() : QString());
+        const QString reason = searching ? privileged::coSearchUnavailable() : QString();
+        if (cpuPage) {
+            tests->setTabEnabled(tests->indexOf(cpuPage), !searching);
+            tests->setTabToolTip(tests->indexOf(cpuPage), reason);
+        } else if (cpuTest_) {
+            cpuTest_->setEnabled(!searching);
+            cpuTest_->setToolTip(reason);
+        }
         cpuReset_->setEnabled(!searching);
-        cpuReset_->setToolTip(searching ? privileged::coSearchUnavailable() : QString());
+        cpuReset_->setToolTip(reason);
     };
     connect(&operations::events(), &operations::Events::changed, this, syncSearch);
     syncSearch();
+}
+
+// Experimental: the three tests as equal cards over one table of all their results.
+QWidget *CurvePage::testsPage(QWidget *cards) {
+    auto *body = new QWidget;
+    auto *page = new QVBoxLayout(body);
+    page->setContentsMargins(0, 0, 0, 0);
+    page->setSpacing(theme::GAP_S);
+    page->addWidget(cards);
+    auto *group = new QGroupBox(tr("Test Results"));
+    auto *box = new QVBoxLayout(group);
+    testResults_ = new QTreeWidget;
+    testResults_->setAccessibleName(tr("Test Results"));
+    testResults_->setHeaderLabels({tr("Date"), tr("Part"), tr("Test"), tr("Duration"), tr("Errors"), tr("Result"),
+                                   tr("Curve or Timings in Effect")});
+    testResults_->setRootIsDecorated(false);
+    testResults_->setAlternatingRowColors(true);
+    testResults_->setMinimumHeight(fontMetrics().height() * 8);
+    testResults_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    box->addWidget(testResults_);
+    page->addWidget(group, 1);
+    connect(cpuTest_, &CpuStressBox::resultsChanged, this, &CurvePage::fillTests);
+    connect(gpuTest_, &GpuStressBox::resultsChanged, this, &CurvePage::fillTests);
+    connect(memTest_, &MemTestBox::resultsChanged, this, &CurvePage::fillTests);
+    fillTests();
+    auto *scroll = new QScrollArea;  // the cards stand one under the other in a narrow window
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(body);
+    return scroll;
+}
+
+void CurvePage::fillTests() {
+    // The columns of each test's own list that go into: duration, errors, result, curve. -1: it has none.
+    struct Source { const QTreeWidget *list; QString part; int columns[4]; };
+    const Source sources[] = {{cpuTest_->results(), tr("CPU"), {2, 3, 4, 6}},
+                              {gpuTest_->results(), tr("GPU"), {4, 6, 7, 8}},
+                              {memTest_->results(), tr("Memory"), {3, -1, 4, 5}}};
+    QList<QTreeWidgetItem *> rows;
+    for (const Source &source : sources) {
+        for (int i = 0; source.list && i < source.list->topLevelItemCount(); ++i) {
+            const QTreeWidgetItem *from = source.list->topLevelItem(i);
+            QStringList test{from->text(1)};
+            QString tip = from->toolTip(1);
+            if (source.list == cpuTest_->results()) {
+                if (from->text(5) != QLatin1String("-")) { test << from->text(5); tip += QLatin1Char('\n') + from->toolTip(5); }
+            } else if (source.list == gpuTest_->results()) {
+                if (from->text(3) != QLatin1String("-")) test << from->text(3);
+                test << tr("%1 passes").arg(from->text(5)) << from->text(2);
+            } else {
+                test << from->text(2);
+            }
+            auto *row = new QTreeWidgetItem({from->text(0), source.part, test.join(QStringLiteral(" · "))});
+            row->setToolTip(2, tip.trimmed());
+            for (int c = 0; c < 4; ++c) {
+                const int column = source.columns[c];
+                row->setText(3 + c, column < 0 ? QStringLiteral("-") : from->text(column));
+                if (column >= 0) row->setToolTip(3 + c, from->toolTip(column));
+            }
+            row->setForeground(5, from->foreground(source.columns[2]));
+            rows.append(row);
+        }
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const auto *a, const auto *b) { return a->text(0) > b->text(0); });
+    testResults_->clear();
+    testResults_->addTopLevelItems(rows);
 }
 
 void CurvePage::showEvent(QShowEvent *e) {
@@ -228,10 +319,14 @@ void CurvePage::showEvent(QShowEvent *e) {
 
 bool CurvePage::eventFilter(QObject *watched, QEvent *event) {
     if (event->type() == QEvent::Show) {
-        auto *page = static_cast<LazyWidget *>(watched);  // only the GPU placeholder is watched
-        static_cast<GpuStressBox *>(page->content())->refresh(nvidiaOnBus() && !nvidiaUsable());
+        static_cast<LazyWidget *>(watched)->content();  // only the GPU test's placeholder is watched
+        refreshGpuTest(!theme::experimentalEnabled());  // Classic: a page of its own, opened for the GPU
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void CurvePage::refreshGpuTest(bool wake) {
+    gpuTest_->refresh(nvidiaOnBus() && !nvidiaUsable(), !wake && nvidiaAsleep());
 }
 
 namespace {

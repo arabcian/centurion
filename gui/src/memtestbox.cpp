@@ -4,6 +4,7 @@
 #include "consolelog.h"
 
 #include "systools.h"
+#include "testcard.h"
 #include "theme.h"
 #include "userhelper.h"
 #include "privileged.h"
@@ -49,7 +50,8 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     auto *frame = new QGroupBox(tr("Memory Test"));
-    frame->setObjectName(QStringLiteral("box_purple"));
+    const bool card = theme::experimentalEnabled();  // one of three equal cards (testcard.h)
+    frame->setObjectName(card ? QStringLiteral("box_grey") : QStringLiteral("box_purple"));
     outer->addWidget(frame);
     auto *root = new QVBoxLayout(frame);
 
@@ -73,6 +75,8 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
             .arg(memtest::toolName(tool_)).toHtmlEscaped()));
     intro->setWordWrap(true);
     root->addWidget(intro);
+    if (card) testcard::head(root, QStringLiteral("memory"), intro,
+                             tr("Writes and reads back free memory, for BIOS memory timings. The machine is slow while it runs."));
     if (tool_ == memtest::Tool::Builtin) {
         auto *limit = new QLabel(tr("Built-in patterns alternate single and parallel workers and flush cache lines where supported. They use at most 8 GiB and half of available memory. Pages may be swapped."));
         limit->setWordWrap(true);
@@ -86,6 +90,10 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     root->addWidget(klogNote_);
 
     auto *row = new QHBoxLayout;
+    if (card) {
+        row->addWidget(new QLabel(tr("Tool")));
+        row->addWidget(new QLabel(memtest::toolName(tool_)));
+    }
     row->addWidget(new QLabel(tr("Free Memory to Test")));
     percent_ = new QSpinBox;
     percent_->setRange(10, 90);
@@ -119,6 +127,7 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     results_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     results_->setMaximumHeight(160);
     root->addWidget(results_);
+    if (card) testcard::form(root, row, status_);
 
     ticker_ = new QTimer(this);  // only while a test runs
     ticker_->setInterval(1000);
@@ -356,5 +365,6 @@ void MemTestBox::fill() {
         }
         results_->addTopLevelItem(it);
     }
-    results_->setVisible(!all.isEmpty());
+    results_->setVisible(!theme::experimentalEnabled() && !all.isEmpty());  // Experimental: CurvePage's joint table
+    Q_EMIT resultsChanged();
 }

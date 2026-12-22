@@ -431,13 +431,13 @@ int main(int argc, char **argv) {
     one.findChild<QPushButton *>("btnAccent")->click();
     CHECK(calls.last()["op"] == "advanced_trial" && calls.last()["params"].toObject()["target"].toObject().size() == 2);
     answer({{"ok", true}, {"verification", "verified"}, {"state", "original"}});
-    // Curve Shaper refused by the SMU: its grid gives way to the reason, the limits stay usable.
+    // Curve Shaper refused by the SMU: its grid stays, greyed out, over the reason; the limits stay usable.
     one.findChild<QPushButton *>("readAdvancedLive")->click();
     answer(limits);
     answer(row("igpu", -2));
     std::exchange(pending, {})({{"ok", false}}, "SMU rejected operation (0xfd)");
     app.processEvents();
-    CHECK(!all15->isVisible() && pptOne->isEnabled());
+    CHECK(all15->isVisible() && !all15->isEnabled() && pptOne->isEnabled());
     bool reason = false;
     for (auto *l : one.findChildren<QLabel *>()) reason |= l->isVisible() && l->text().contains("0xfd");
     CHECK(reason);
