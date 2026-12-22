@@ -49,6 +49,10 @@
 //!                               Health → Advanced → Testing: discover the current values and
 //!                               ranges of the supported editors. Applies no settings.
 //!
+//! stdin:  {"op": "limit_sources"}
+//!                               Health → Advanced → Testing: each firmware power limit as sysfs reports it
+//!                               and, where supported, as the firmware method answers. Read-only.
+//!
 //! stdin:  {"op": "disk_latency", "target": "0000:01:00.0/l1_aspm"?}
 //!                               Health → Advanced → Testing: the time of single 4 KiB reads after idle gaps, for every
 //!                               NVMe drive or those behind a Testing row. Returns times, never data. At most ~30 s.
@@ -107,6 +111,10 @@ fn main() {
     if req["op"].as_str() == Some("hotkeys") {
         centurion_helpers::watchdog(30);
         std::process::exit(centurion_helpers::finish(centurion_helpers::testing_hotkeys::run()));
+    }
+    if req["op"].as_str() == Some("limit_sources") {
+        centurion_helpers::watchdog(25);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_knobs::describe_limit_sources()));
     }
     if req["op"].as_str() == Some("nvme_thermal") {
         centurion_helpers::watchdog(105);

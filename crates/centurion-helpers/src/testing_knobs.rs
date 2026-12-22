@@ -382,6 +382,43 @@ pub fn describe(section: &str) -> Value {
     }
 }
 
+/// Every firmware limit the Testing page samples, as sysfs reports it, next to the firmware method's own
+/// answer where that is supported. Read-only. A 0/0 range means "not reported", never "the value is 0".
+fn limit_sources(root: &Path, wmae: impl Fn(&str) -> Result<i64, &'static str>) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut devices: Vec<_> = fs::read_dir(root.join("sys/class/firmware-attributes")).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("lenovo-wmi-other-")).collect();
+    devices.sort();
+    for device in devices {
+        for key in FIRMWARE_FIELDS.iter().chain(&["cpu_temp", "gpu_temp"]) {
+            let base = root.join("sys/class/firmware-attributes").join(&device).join("attributes").join(key);
+            if !base.is_dir() { continue; }
+            let mut row = json!({"id": format!("{device}/{key}"), "sysfs": number(&base.join("current_value")),
+                                 "default": number(&base.join("default_value"))});
+            let range = (number(&base.join("min_value")), number(&base.join("max_value")));
+            if let (Some(min), Some(max)) = range {
+                if !crate::legion_wmi::zero_firmware_range(min, max) {
+                    row["min"] = json!(min);
+                    row["max"] = json!(max);
+                    row["step"] = json!(number(&base.join("scalar_increment")));
+                }
+            }
+            match wmae(key) {
+                Ok(v) => row["wmae"] = json!(v),
+                Err("not_applicable") => {}
+                Err(code) => row["wmae_status"] = json!(code),
+            }
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+pub fn describe_limit_sources() -> Value {
+    json!({"ok": true, "limits": limit_sources(Path::new("/"), crate::legion_wmi::testing_gpu_read),
+           "charger_weak": crate::legion_wmi::charger_weak()})
+}
+
 fn integers<const N: usize>(val: &Value) -> Result<[i64; N], String> {
     let arr = val.as_array().filter(|a| a.len() == N).ok_or("Unexpected number of setting values")?;
     let mut values = [0; N];
@@ -705,6 +742,36 @@ mod tests {
         assert_eq!(pcie_change_outcome(Ok(()), Some(1), 1), (String::new(), None));
         assert!(!pcie_change_outcome(Ok(()), Some(4), 1).0.is_empty());
         assert!(!pcie_change_outcome(Ok(()), None, 1).0.is_empty());
+    }
+
+    #[test]
+    fn limit_sources_keep_both_readings_and_never_invent_a_range() {
+        let root = std::env::temp_dir().join(format!("centurion-limit-sources-{}", std::process::id()));
+        let put = |key: &str, files: &[(&str, &str)]| {
+            let dir = root.join("sys/class/firmware-attributes/lenovo-wmi-other-0/attributes").join(key);
+            fs::create_dir_all(&dir).unwrap();
+            for (name, value) in files { fs::write(dir.join(name), value).unwrap(); }
+        };
+        put("gpu_nv_ctgp", &[("current_value", "99"), ("default_value", "80"), ("min_value", "0"), ("max_value", "0"), ("scalar_increment", "0")]);
+        put("gpu_nv_ppab", &[("current_value", "1")]);
+        put("gpu_nv_ac_offset", &[("current_value", "100"), ("min_value", "10"), ("max_value", "130"), ("scalar_increment", "1")]);
+        put("cpu_temp", &[("min_value", "60")]);
+        let rows = limit_sources(&root, |key| match key {
+            "gpu_nv_ctgp" => Ok(125),
+            "gpu_nv_ppab" => Err("unsupported"),
+            _ => Err("not_applicable"),
+        });
+        fs::remove_dir_all(&root).unwrap();
+        let row = |key: &str| rows.iter().find(|r| r["id"] == format!("lenovo-wmi-other-0/{key}")).unwrap();
+        // A mismatch keeps both values; the 0/0 range is left out instead of shown as a limit of zero.
+        assert_eq!((&row("gpu_nv_ctgp")["sysfs"], &row("gpu_nv_ctgp")["wmae"]), (&json!(99), &json!(125)));
+        assert!(row("gpu_nv_ctgp").get("max").is_none());
+        assert_eq!(row("gpu_nv_ppab")["wmae_status"], "unsupported");
+        assert!(row("gpu_nv_ppab").get("wmae").is_none());
+        assert_eq!(row("gpu_nv_ac_offset")["max"], 130);
+        assert!(row("gpu_nv_ac_offset").get("wmae_status").is_none());
+        assert!(row("cpu_temp")["sysfs"].is_null() && row("cpu_temp").get("min").is_none());
+        assert_eq!(rows.len(), 4);
     }
 
     #[test]
