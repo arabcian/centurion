@@ -587,6 +587,29 @@ static void gardenTests(const LampLayout &board) {
     }
 }
 
+// E-10: 120 beats per minute with a snare on 2 and 4 lands on the right rows and steps, and turns gold.
+static void weaveTests(const LampLayout &board) {
+    AudioLevels levels;
+    levels.fresh = 1600;
+    levels.seconds = 1.0 / 30;
+    const auto song = [](int i) {
+        if (i < 0) return 0.0;
+        const int beat = i / (AudioRate / 2), since = i % (AudioRate / 2);
+        return 0.6 * std::exp(-since / 2600.0) * sine(50, since) + (beat % 2 ? 0.2 * std::exp(-since / 3000.0) * sine(1800, since) : 0);
+    };
+    QByteArray shown;
+    for (int frame = 1; frame <= 12 * 30; ++frame)
+        shown = audioFrame(board, history(frame * 1600, song), nullptr, &levels, LiveMode::RhythmWeave);
+    const auto recent = [&](int row, int index) { return levels.clock - levels.steps[row][index].at < 45; };
+    int snares = 0;
+    for (int index = 0; index < 16; ++index) {
+        check(recent(0, index) == (index % 4 == 0), "kicks sit on the four beats");
+        if (recent(1, index)) check(index % 4 == 0, "snares sit on beats"), ++snares;
+    }
+    check(snares == 2 && (recent(1, 0) == recent(1, 8)) && (recent(1, 4) == recent(1, 12)), "the snare plays every second beat");
+    check(levels.steps[0][0].repeats >= 4, "a repeated step is counted");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -961,6 +984,7 @@ int main() {
     spiralTests(board);
     loomTests();
     gardenTests(board);
+    weaveTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

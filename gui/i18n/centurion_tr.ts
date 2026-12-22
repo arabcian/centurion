@@ -38576,8 +38576,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Her nota çiçekli bir sap büyütür; şeritler akorun kök notasını gösterir.</translation>
     </message>
     <message>
-        <source>One measure of beats repeats across the keys.</source>
-        <translation>Bir ölçülük ritim tuşlarda tekrar eder.</translation>
+        <source>A step sequencer: bass, snare and treble light their rows; repeated steps turn gold.</source>
+        <translation>Adım sıralayıcı: bas, trampet ve tiz kendi sıralarını yakar; tekrar eden adımlar altın rengine döner.</translation>
     </message>
     <message>
         <source>The keys take the colors of the picture.</source>

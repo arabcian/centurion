@@ -72,7 +72,7 @@ QString description(lighting::LiveMode mode) {
     case Mode::VinylGroove: return ReactiveLighting::tr("A record turns with the beat; its needle circles the keyboard once a measure.");
     case Mode::Pendulum: return ReactiveLighting::tr("A pendulum of light turns on every beat.");
     case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows a stem with a blossom; the strips show the root of the chord.");
-    case Mode::RhythmWeave: return ReactiveLighting::tr("One measure of beats repeats across the keys.");
+    case Mode::RhythmWeave: return ReactiveLighting::tr("A step sequencer: bass, snare and treble light their rows; repeated steps turn gold.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
     case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows, rises like fire and cools to breathing coals.");
     case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");

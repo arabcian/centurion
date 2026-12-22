@@ -93,7 +93,10 @@ struct AudioLevels {
     /// Chord garden: the chord's root note, the hue that follows it, and how much of a chord sounds (0..1).
     int root = 0;
     double rootHue = 0, chord = 0;
-    std::array<double, 16> measure{}, previousMeasure{};
+    /// Rhythm weave: the sixteen steps of a measure for bass, snare and treble: when each was last struck, how hard,
+    /// and in how many measures in a row.
+    struct Step { double at = -1000, power = 0; int repeats = 0; };
+    std::array<std::array<Step, 16>, 3> steps{};
     /// The kick detector: the bass amplitude a hit rises from, and the recent strongest rise.
     double bassFloor = 0, bassRise = 0;
     double period = 10;
