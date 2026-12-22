@@ -31,14 +31,54 @@ diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
 QJsonObject nvidiaSnapshot(const QString &root = {});
 diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now);
 
+/// One reading of the Power Limit Drift observation. A source that did not read stays empty, never zero.
 struct LimitSample {
     PowerSample power;
-    QMap<QString, QString> limits;
+    QMap<QString, QString> limits;      // "<firmware device>/<attribute>" → W, or °C for the two temperature targets
     QMap<QString, QString> actors;
-    qint64 elapsedMs = -1;
+    qint64 elapsedMs = -1;              // monotonic, when the read began
+    qint64 suspendNs = -1;              // CLOCK_BOOTTIME - CLOCK_MONOTONIC: a jump means the machine slept
+    QMap<QString, QString> conditions;  // scene, scene_state, games, x3d, epp, governor, boost, charge_type, battery_status
+    std::optional<double> cpuWatts, cpuCelsius;
+    QString cpuSource;
+    struct Gpu {
+        QString address, runtime;       // the NVIDIA display controller and its runtime PM state (reading it wakes nothing)
+        std::optional<double> watts, limitWatts, celsius, usage;
+        std::optional<QString> reasons; // empty text = nothing limits the clocks
+    } gpu;
+    bool adapterOnline = false;         // confirmed, not inferred from the battery status
+    int batteryPct = -1;
+    double batteryWh = -1;
 };
-LimitSample limitSample();
-diag::Report firmwareLimits(const QList<LimitSample> &samples);
+/// CPU package power from zenpower's RAPL channel, or nothing.
+std::optional<double> zenpowerPackage(const QString &root = {});
+/// scaling_governor, EPP, boost and the X3D mode; policies that differ are all named.
+QMap<QString, QString> cpuConditions(const QString &root = {});
+QMap<QString, QString> powerActors();
+
+struct LimitChange {
+    enum Kind { Confirmed, Spike, Unconfirmed };
+    QString key;
+    Kind kind = Unconfirmed;
+    qsizetype sample = 0;         // the first sample that showed the new value
+    double from = 0, to = 0;
+    qint64 heldMs = 0;            // observed at the new value without a gap
+    qint64 returnedMs = -1;       // when the old value was confirmed again
+    bool sameContext = false;     // profile, power source, scene and CPU policy did not change around it
+};
+QList<LimitChange> limitChanges(const QList<LimitSample> &samples);
+
+struct LimitRun {
+    enum End { Completed, Stopped, Interrupted };
+    struct Mark { qint64 ms; bool loadStarted; };
+    QList<LimitSample> samples;
+    QList<Mark> marks;
+    End end = Completed;
+    QString id;
+    // health-reader "limit_sources" at both ends of the run.
+    struct Sources { QJsonObject reply; QString error; qint64 ms = -1; } first, last;
+};
+diag::Report firmwareLimits(const LimitRun &run);
 
 struct WmiEvent {
     QString deviceClass, busId;

@@ -37570,8 +37570,21 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. Keep this page open during the observation; hiding it ends the run early.</source><translation>CPU veya GPU güç limitleri beklenmedik şekilde değiştiğinde bu testi kullanın. Önce şarj durumu ve profil sabitken gözlemleyin. Ardından bunlardan birini değiştirerek hangi limitlerin buna bağlı olduğunu inceleyin. Gözlem boyunca bu sayfayı açık tutun. Sayfa gizlenirse gözlem erken biter.</translation></message>
+        <message><source>Observation length</source><translation>Gözlem süresi</translation></message>
+        <message><source>60 seconds</source><translation>60 saniye</translation></message>
+        <message><source>5 minutes</source><translation>5 dakika</translation></message>
+        <message><source>15 minutes</source><translation>15 dakika</translation></message>
+        <message><source>Live GPU readings</source><translation>Canlı GPU ölçümü</translation></message>
+        <message><source>Reads GPU power, the driver's limit, load and temperature through NVML every 2 seconds, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: only its sleep state is read.</source><translation>GPU gücünü, sürücü limitini, kullanımı ve sıcaklığı 2 saniyede bir NVML üzerinden okur. Yalnızca GPU zaten uyanıkken sorgular. Ölçüm sürerken GPU uykuya geçemez. Kapalıyken yalnızca uyku durumu okunur.</translation></message>
+        <message><source>Start observation</source><translation>Gözlemi başlat</translation></message>
+        <message><source>Mark load start</source><translation>Yük başladı</translation></message>
+        <message><source>Adapter history (HC18)</source><translation>Adaptör geçmişi (HC18)</translation></message>
+        <message><source>Mark load end</source><translation>Yük bitti</translation></message>
+        <message><source>Observation complete · %1 samples</source><translation>Gözlem tamamlandı · %1 örnek</translation></message>
+        <message><source>Stopped · %1 samples</source><translation>Durduruldu · %1 örnek</translation></message>
+        <message><source>Partial observation, ended early · %1 samples</source><translation>Kısmi gözlem, erken bitti · %1 örnek</translation></message>
         <message><source>Unlock Centurion with your PIN to use Testing.</source><translation>Test sayfasını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
-        <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it.</source><translation>CPU veya GPU güç limitleri beklenmedik şekilde değiştiğinde bu testi kullanın. Önce şarj durumu ve profil sabitken gözlemleyin. Ardından bunlardan birini değiştirerek hangi limitlerin buna bağlı olduğunu inceleyin.</translation></message>
         <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları ve varsa profil değişimini karşılaştırın.</translation></message>
         <message><source>Experimental</source><translation>Deneysel</translation></message>
         <message><source>Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Deneyler salt okunur modda başlar. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
@@ -37600,7 +37613,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>A local NVIDIA baseline is saved.</source><translation>Yerel bir NVIDIA referansı kayıtlı.</translation></message>
         <message><source>Power Limit Drift</source><translation>Güç Limiti Değişimi</translation></message>
         <message><source>Sample firmware limits for one minute with the profile and charger steady. Repeat while deliberately changing the profile or charger to see expected transitions separately from unexplained drift.</source><translation>Profil ve şarj durumu sabitken firmware limitlerini bir dakika izleyin. Beklenen geçişleri görmek için profili veya şarj durumunu bilerek değiştirirken ölçümü tekrarlayın.</translation></message>
-        <message><source>Start 60-second observation</source><translation>60 saniyelik gözlemi başlat</translation></message>
         <message><source>WMI Events</source><translation>WMI Olayları</translation></message>
         <message><source>Capture a quiet window first. Then trigger the selected action once per window, in at least two separate windows. Candidates must recur in each action window and be absent from the quiet window.</source><translation>Önce sessiz bir kayıt alın. Sonra seçilen işlemi en az iki ayrı kayıtta, kayıt başına bir kez yapın. Aday olay her işlem kaydında görülmeli ve sessiz kayıtta bulunmamalıdır.</translation></message>
         <message><source>Action to correlate</source><translation>Eşleştirilecek işlem</translation></message>
@@ -37619,7 +37631,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>PCIe state read complete.</source><translation>PCIe durumu okundu.</translation></message>
         <message><source>Capture A complete.</source><translation>A ölçümü tamamlandı.</translation></message>
         <message><source>Capture B complete.</source><translation>B ölçümü tamamlandı.</translation></message>
-        <message><source>Observation ended · %1 samples</source><translation>Gözlem bitti · %1 örnek</translation></message>
         <message><source>Capture stopped. Previous results are available.</source><translation>Ölçüm durduruldu. Önceki sonuçlar görüntülenebilir.</translation></message>
         <message><source>Reading controller capabilities and current thresholds…</source><translation>Denetleyici yetenekleri ve etkin eşikler okunuyor…</translation></message>
         <message><source>Read complete. The next reading will compare SMART counters.</source><translation>Okuma tamamlandı. Sonraki okumada SMART sayaçları karşılaştırılacak.</translation></message>
@@ -37685,10 +37696,103 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>GPU limit reported by the driver</source><translation>Sürücünün bildirdiği GPU limiti</translation></message>
+        <message><source>%1 W</source><translation>%1 W</translation></message>
+        <message><source>Partly applied</source><translation>Kısmen uygulandı</translation></message>
+        <message><source>Applied</source><translation>Uygulandı</translation></message>
+        <message><source>None</source><translation>Yok</translation></message>
+        <message><source>Scene</source><translation>Sahne</translation></message>
+        <message><source>Scene result</source><translation>Sahne sonucu</translation></message>
+        <message><source>Game sessions</source><translation>Oyun oturumları</translation></message>
+        <message><source>X3D mode</source><translation>X3D modu</translation></message>
+        <message><source>CPU energy preference (EPP)</source><translation>CPU enerji tercihi (EPP)</translation></message>
+        <message><source>CPU governor</source><translation>CPU governor</translation></message>
+        <message><source>CPU boost</source><translation>CPU boost</translation></message>
+        <message><source>Charge type</source><translation>Şarj türü</translation></message>
+        <message><source>Battery status</source><translation>Pil durumu</translation></message>
+        <message><source>Limit Sources at Start and End</source><translation>Başlangıç ve Bitişte Limit Kaynakları</translation></message>
+        <message><source>Kernel (sysfs)</source><translation>Çekirdek (sysfs)</translation></message>
+        <message><source>Firmware method (WMAE)</source><translation>Firmware yöntemi (WMAE)</translation></message>
+        <message><source>Firmware default</source><translation>Firmware varsayılanı</translation></message>
+        <message><source>Step</source><translation>Adım</translation></message>
+        <message><source>Read at %1 and %2. These two readings say nothing about the time between them. A default is what the firmware reports, not a verified value to restore.</source><translation>%1 ve %2 anında okundu. Bu iki okuma aradaki süre hakkında bilgi vermez. Varsayılan değer firmware’in bildirdiği değerdir, doğrulanmış bir geri alma değeri değildir.</translation></message>
+        <message><source>The two sources differ</source><translation>İki kaynak farklı</translation></message>
+        <message><source>Both sources agree</source><translation>İki kaynak aynı</translation></message>
+        <message><source>Kernel value only: acpi_call is not loaded</source><translation>Yalnızca çekirdek değeri: acpi_call yüklü değil</translation></message>
+        <message><source>Kernel value only: the GPU is not available</source><translation>Yalnızca çekirdek değeri: GPU kullanılamıyor</translation></message>
+        <message><source>Kernel value only: firmware support was not verified</source><translation>Yalnızca çekirdek değeri: firmware desteği doğrulanamadı</translation></message>
+        <message><source>Kernel value only: the firmware method did not answer</source><translation>Yalnızca çekirdek değeri: firmware yöntemi yanıt vermedi</translation></message>
+        <message><source>Kernel value only</source><translation>Yalnızca çekirdek değeri</translation></message>
+        <message><source>Not reported</source><translation>Bildirilmiyor</translation></message>
+        <message><source>Events During the Observation</source><translation>Gözlem Sırasındaki Olaylar</translation></message>
+        <message><source>Time</source><translation>Zaman</translation></message>
+        <message><source>Event</source><translation>Olay</translation></message>
+        <message><source>Change</source><translation>Değişim</translation></message>
+        <message><source>A range means the change happened between those two readings. Events close together in time are not proof that one caused the other.</source><translation>Aralık, değişimin o iki okuma arasında olduğunu gösterir. Olayların zaman olarak yakın olması, birinin diğerine yol açtığını kanıtlamaz.</translation></message>
+        <message><source>Load start marked</source><translation>Yük başlangıcı işaretlendi</translation></message>
+        <message><source>Load end marked</source><translation>Yük bitişi işaretlendi</translation></message>
+        <message><source>Readings missing or the machine slept</source><translation>Ölçüm eksik veya sistem uyudu</translation></message>
+        <message><source>Segments by Scene and Profile</source><translation>Sahne ve Profile Göre Bölümler</translation></message>
+        <message><source>GPU draw, median (W)</source><translation>GPU tüketimi, medyan (W)</translation></message>
+        <message><source>CPU package, median (W)</source><translation>CPU paketi, medyan (W)</translation></message>
+        <message><source>Battery</source><translation>Pil</translation></message>
+        <message><source>%1%</source><translation>%%1</translation></message>
+        <message><source>Battery Loss on the Adapter</source><translation>Adaptör Bağlıyken Pil Kaybı</translation></message>
+        <message><source>Percentage points</source><translation>Yüzde puan</translation></message>
+        <message><source>Energy (Wh)</source><translation>Enerji (Wh)</translation></message>
+        <message><source>Ended by</source><translation>Bitiş nedeni</translation></message>
+        <message><source>Adapter disconnected or not confirmed</source><translation>Adaptör çıkarıldı veya doğrulanamadı</translation></message>
+        <message><source>Battery reading lost</source><translation>Pil okunamadı</translation></message>
+        <message><source>Battery charging</source><translation>Pil şarj oluyor</translation></message>
+        <message><source>End of the observation</source><translation>Gözlemin sonu</translation></message>
+        <message><source>%1 percentage points</source><translation>%1 yüzde puan</translation></message>
+        <message><source>%1 Wh</source><translation>%1 Wh</translation></message>
+        <message><source>The battery lost %1 while the adapter was connected.</source><translation>Adaptör bağlıyken pil kaybı: %1.</translation></message>
+        <message><source>Only loss inside this observation is counted. This alone does not show that the adapter is too weak or faulty.</source><translation>Yalnızca bu gözlem sırasındaki kayıp sayılır. Bu sonuç tek başına adaptörün yetersiz veya arızalı olduğunu göstermez.</translation></message>
+        <message><source>No battery loss was observed while the adapter was connected.</source><translation>Adaptör bağlıyken pil kaybı gözlenmedi.</translation></message>
+        <message><source>First</source><translation>İlk</translation></message>
+        <message><source>Last</source><translation>Son</translation></message>
+        <message><source>Min / max</source><translation>En düşük / en yüksek</translation></message>
+        <message><source>Limit Changes</source><translation>Limit Değişimleri</translation></message>
+        <message><source>Previous</source><translation>Önceki</translation></message>
+        <message><source>New</source><translation>Yeni</translation></message>
+        <message><source>Result</source><translation>Sonuç</translation></message>
+        <message><source>Observed at the new value</source><translation>Yeni değerde gözlenen süre</translation></message>
+        <message><source>Returned</source><translation>Eski değere dönüş</translation></message>
+        <message><source>Confirmed by a second sample</source><translation>İkinci örnekle doğrulandı</translation></message>
+        <message><source>Single-sample spike</source><translation>Tek örneklik sıçrama</translation></message>
+        <message><source>Not confirmed</source><translation>Doğrulanmadı</translation></message>
+        <message><source>Partial observation: the page was hidden, locked or switched before the end.</source><translation>Kısmi gözlem: sayfa bitişten önce gizlendi, kilitlendi veya değiştirildi.</translation></message>
+        <message><source>The observation was stopped by the user after %1.</source><translation>Gözlem %1 sonra kullanıcı tarafından durduruldu.</translation></message>
+        <message><source>%1 brief or unconfirmed changes</source><translation>%1 kısa veya doğrulanmamış değişim</translation></message>
+        <message><source>These values appeared in one sample only and are not counted as a change.</source><translation>Bu değerler yalnızca tek örnekte görüldü ve değişim sayılmadı.</translation></message>
+        <message><source>The GPU limit reported by the driver rose by %1 W at %2.</source><translation>Sürücünün bildirdiği GPU limiti %1 W yükseldi (zaman: %2).</translation></message>
+        <message><source>The GPU limit reported by the driver fell by %1 W at %2.</source><translation>Sürücünün bildirdiği GPU limiti %1 W düştü (zaman: %2).</translation></message>
+        <message><source>A firmware limit also changed; compare the times in the table.</source><translation>Bir firmware limiti de değişti. Tablodaki zamanları karşılaştırın.</translation></message>
+        <message><source>The firmware limits that could be read stayed the same.</source><translation>Okunabilen firmware limitleri sabit kaldı.</translation></message>
+        <message><source>The component that changed the limit could not be identified.</source><translation>Limiti değiştiren bileşen belirlenemedi.</translation></message>
+        <message><source>GPU draw rose from %1 W to %2 W without a confirmed limit change.</source><translation>Doğrulanmış limit değişimi olmadan GPU tüketimi %1 W değerinden %2 W değerine çıktı.</translation></message>
+        <message><source>Only consumption changed. A heavier load explains this without a change of settings.</source><translation>Yalnızca tüketim değişti. Artan yük, ayar değişmeden bunu açıklayabilir.</translation></message>
+        <message><source>The driver did not report its limit, so a change there cannot be ruled out.</source><translation>Sürücü kendi limitini bildirmedi. Bu nedenle orada bir değişim olmadığı söylenemez.</translation></message>
+        <message><source>The kernel and the firmware method report different values for a limit.</source><translation>Çekirdek ve firmware yöntemi bir limit için farklı değerler bildiriyor.</translation></message>
+        <message><source>Both are listed. The kernel's copy of a GPU limit without a range can be out of date.</source><translation>İkisi de listelenir. Aralığı bildirilmeyen bir GPU limitinin çekirdekteki kopyası güncel olmayabilir.</translation></message>
+        <message><source>Limit sources could not be compared.</source><translation>Limit kaynakları karşılaştırılamadı.</translation></message>
+        <message><source>The firmware rates the connected adapter below the machine's full power budget.</source><translation>Firmware, bağlı adaptörü sistemin tam güç bütçesi için yetersiz değerlendiriyor.</translation></message>
+        <message><source>This is the firmware's own judgement and is separate from the measured battery loss.</source><translation>Bu, firmware’in kendi değerlendirmesidir ve ölçülen pil kaybından ayrıdır.</translation></message>
+        <message><source>Firmware cTGP (W)</source><translation>Firmware cTGP (W)</translation></message>
+        <message><source>Driver GPU limit (W)</source><translation>Sürücü GPU limiti (W)</translation></message>
+        <message><source>GPU draw (W)</source><translation>GPU tüketimi (W)</translation></message>
+        <message><source>GPU load (%)</source><translation>GPU kullanımı (%)</translation></message>
+        <message><source>GPU (°C)</source><translation>GPU (°C)</translation></message>
+        <message><source>GPU limited by</source><translation>GPU’yu kısıtlayan</translation></message>
+        <message><source>GPU state</source><translation>GPU durumu</translation></message>
+        <message><source>CPU package (W)</source><translation>CPU paketi (W)</translation></message>
+        <message><source>CPU (°C)</source><translation>CPU (°C)</translation></message>
+        <message><source>A dash means the value was not read. It does not mean zero.</source><translation>Çizgi, değerin okunmadığını gösterir. Sıfır anlamına gelmez.</translation></message>
+        <message><source>Nothing</source><translation>Kısıtlama yok</translation></message>
+        <message><source>CPU package power comes from %1.</source><translation>CPU paket gücünün kaynağı: %1.</translation></message>
+        <message><source>Values are read every 2 seconds. A change shorter than that can be missed.</source><translation>Değerler 2 saniyede bir okunur. Daha kısa süren bir değişim kaçırılabilir.</translation></message>
         <message><source>Firmware Limit Coverage</source><translation>Ölçülen Firmware Limitleri</translation></message>
-        <message><source>First (W)</source><translation>İlk ölçüm (W)</translation></message>
-        <message><source>Last (W)</source><translation>Son ölçüm (W)</translation></message>
-        <message><source>Min / max (W)</source><translation>En düşük / en yüksek (W)</translation></message>
         <message><source>Readable samples</source><translation>Okunabilen örnekler</translation></message>
         <message><source>Power Context Timeline</source><translation>Güç Profili ve Kaynak Zaman Çizelgesi</translation></message>
         <message><source>Elapsed</source><translation>Geçen süre</translation></message>
@@ -37810,10 +37914,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Visible Power Policy Interfaces</source><translation>Görünen Güç Politikası Arayüzleri</translation></message>
         <message><source>Interface</source><translation>Arayüz</translation></message>
         <message><source>Last reading</source><translation>Son ölçüm</translation></message>
-        <message><source>Changes That Persisted in a Second Sample</source><translation>İkinci Örnekte de Görülen Değişimler</translation></message>
-        <message><source>Sample</source><translation>Örnek</translation></message>
-        <message><source>Previous (W)</source><translation>Önceki (W)</translation></message>
-        <message><source>New (W)</source><translation>Yeni (W)</translation></message>
         <message><source>Context</source><translation>Koşullar</translation></message>
         <message><source>Same profile and power source</source><translation>Aynı profil ve güç kaynağı</translation></message>
         <message><source>Profile or power source changed or is unknown</source><translation>Profil veya güç kaynağı değişti ya da bilinmiyor</translation></message>

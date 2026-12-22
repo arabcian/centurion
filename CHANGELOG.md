@@ -22,6 +22,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### GUI
 - Health → This boot saves the report filter once typing pauses instead of on every key, and says when it cannot be saved.
 - The Autotune report's source, objective, table and score labels follow the interface language (Turkish added).
+- Health → Testing → Power Limit Drift runs for 60 seconds, 5 or 15 minutes and separates firmware limits, the limit the
+  NVIDIA driver reports, GPU draw and CPU package power. It tells confirmed changes from single-sample spikes, shows
+  scene, profile, adapter and power-service changes on the same timeline, counts battery lost while the adapter is
+  connected, and compares the kernel's limits with the firmware method at the start and end. Read-only; live GPU
+  readings are optional and never wake the GPU. **Not tested on Legion hardware yet**.
 
 ### Recommended sysctl settings
 - *Configuration files* → sysctl: **Recommended settings…** offers general performance and latency values (swap, writeback,

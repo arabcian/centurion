@@ -1,5 +1,6 @@
 #include "testingpage.h"
 #include "testingknobdialog.h"
+#include "testingsampler.h"
 #include "unlock.h"
 
 #include "acpievents.h"
@@ -25,6 +26,7 @@
 #include <QTabWidget>
 #include <QThreadPool>
 #include <QTimer>
+#include <QUuid>
 #include <QVBoxLayout>
 #include <chrono>
 #include <utility>
@@ -32,7 +34,6 @@
 namespace {
 constexpr int SampleIntervalMs = 2000;
 constexpr int PcieSamples = 6;
-constexpr int LimitDurationMs = 60000;
 constexpr int WmiWindowMs = 5000;
 
 template <typename Work, typename Complete>
@@ -134,9 +135,20 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     if (!nvidiaBaseline_.isEmpty()) nvidia.status->setText(tr("A local NVIDIA baseline is saved."));
 
     auto &limits = addTab(Limits, tr("Power Limit Drift"),
-        tr("Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it."));
-    limitsStart_ = addButton(limits, tr("Start 60-second observation"), [this] { capture(Capture::Limits); });
-    limitsStop_ = addButton(limits, tr("Stop"), [this] { cancelSampling(); });
+        tr("Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. Keep this page open during the observation; hiding it ends the run early."));
+    limitsDuration_ = new QComboBox(limits.widget);
+    limitsDuration_->setAccessibleName(tr("Observation length"));
+    limitsDuration_->addItem(tr("60 seconds"), 60000);
+    limitsDuration_->addItem(tr("5 minutes"), 300000);
+    limitsDuration_->addItem(tr("15 minutes"), 900000);
+    limits.controls->insertWidget(0, limitsDuration_);
+    limitsGpu_ = new QCheckBox(tr("Live GPU readings"), limits.widget);
+    limitsGpu_->setToolTip(tr("Reads GPU power, the driver's limit, load and temperature through NVML every 2 seconds, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: only its sleep state is read."));
+    limits.controls->insertWidget(1, limitsGpu_);
+    limitsStart_ = addButton(limits, tr("Start observation"), [this] { capture(Capture::Limits); });
+    limitsStop_ = addButton(limits, tr("Stop"), [this] { cancelSampling(healthtesting::LimitRun::Stopped); });
+    limitsMark_ = addButton(limits, tr("Mark load start"), [this] { markLoad(); });
+    addButton(limits, tr("Adapter history (HC18)"), [this] { Q_EMIT openAdapterHistory(); });
 
     for (const auto &[index, section] : QList<QPair<Index, QString>>{
             {Pcie, QStringLiteral("pcie")}, {Nvme, QStringLiteral("nvme")},
@@ -230,13 +242,17 @@ void TestingPage::setUnlocked(bool unlocked) {
 
 void TestingPage::updateControls() {
     const bool sampling = mode_ != Capture::Idle || samplingWorker_;
-    for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !sampling && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
+    for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !sampling && !limitSourceReads_ && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
     linkRead_->setEnabled(!sampling);
     linkA_->setEnabled(!sampling);
     linkB_->setEnabled(!sampling);
     for (int i = 0; i < 2; ++i) linkLatency_[i]->setEnabled(!sampling && linkRuns_[i].captureOrder != 0);
     linkStop_->setEnabled(mode_ == Capture::LinkA || mode_ == Capture::LinkB || mode_ == Capture::LinkRegisters);
-    limitsStart_->setEnabled(!sampling);
+    limitsStart_->setEnabled(!sampling && !limitSourceReads_);
+    limitsDuration_->setEnabled(mode_ != Capture::Limits);
+    limitsGpu_->setEnabled(mode_ != Capture::Limits);
+    limitsMark_->setEnabled(mode_ == Capture::Limits);
+    limitsMark_->setText(!limits_.marks.isEmpty() && limits_.marks.last().loadStarted ? tr("Mark load end") : tr("Mark load start"));
     limitsStop_->setEnabled(mode_ == Capture::Limits);
     nvmeRead_->setEnabled(!nvmeBusy_);
     nvidiaRead_->setEnabled(!nvidiaBusy_);
@@ -249,7 +265,7 @@ void TestingPage::updateControls() {
 
 void TestingPage::openKnobs(const QString &section) {
     if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
-    if (!enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return;
+    if (!enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_ || limitSourceReads_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return;
     auto *dialog = new TestingKnobDialog(section, knobUndo_, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     connect(enableWrites_, &QCheckBox::toggled, dialog, [dialog](bool unlocked) {
@@ -259,7 +275,7 @@ void TestingPage::openKnobs(const QString &section) {
 }
 
 bool TestingPage::operationActive() const {
-    if (mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return true;
+    if (mode_ != Capture::Idle || samplingWorker_ || limitSourceReads_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return true;
     for (auto *dialog : findChildren<TestingKnobDialog *>())
         if (dialog->operationActive()) return true;
     return false;
@@ -267,7 +283,7 @@ bool TestingPage::operationActive() const {
 
 void TestingPage::capture(Capture mode) {
     if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
-    if (mode_ != Capture::Idle || samplingWorker_) return;
+    if (mode_ != Capture::Idle || samplingWorker_ || (mode == Capture::Limits && limitSourceReads_)) return;
     if (mode != Capture::Limits) {
         power_.clear();
         readLink(mode, true);
@@ -276,8 +292,11 @@ void TestingPage::capture(Capture mode) {
     mode_ = mode;
     ++samplingGeneration_;
     clock_.start();
-    limits_.clear();
+    limits_ = {};
+    limits_.id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+    limitSampler_ = std::make_shared<LimitSampler>();
     panes_[Limits].status->setText(tr("Observing firmware limits…"));
+    readLimitSources(false);
     updateControls();
     timer_->start();
     tick();
@@ -285,8 +304,8 @@ void TestingPage::capture(Capture mode) {
 
 void TestingPage::tick() {
     if (mode_ == Capture::Idle || mode_ == Capture::LinkRegisters) return;
-    if (mode_ == Capture::Limits && clock_.elapsed() >= LimitDurationMs) {
-        cancelSampling();
+    if (mode_ == Capture::Limits && clock_.elapsed() >= limitsDuration_->currentData().toLongLong()) {
+        cancelSampling(healthtesting::LimitRun::Completed);
         return;
     }
     if (mode_ != Capture::Limits && clock_.elapsed() >= 25000) {
@@ -298,12 +317,16 @@ void TestingPage::tick() {
     samplingWorker_ = true;
     const auto seq = samplingGeneration_;
     if (mode_ == Capture::Limits) {
-        readInBackground(this, healthtesting::limitSample, [this, seq](healthtesting::LimitSample sample) {
+        readInBackground(this, [sampler = limitSampler_, clock = clock_, gpu = limitsGpu_->isChecked()] {
+            const qint64 at = clock.elapsed();
+            auto sample = sampler->sample(gpu);
+            sample.elapsedMs = at;
+            return sample;
+        }, [this, seq](healthtesting::LimitSample sample) {
             samplingWorker_ = false;
             if (seq == samplingGeneration_) {
-                sample.elapsedMs = clock_.elapsed();
-                limits_.append(std::move(sample));
-                panes_[Limits].status->setText(tr("%1 s elapsed · %2 samples").arg(clock_.elapsed() / 1000).arg(limits_.size()));
+                limits_.samples.append(std::move(sample));
+                panes_[Limits].status->setText(tr("%1 s elapsed · %2 samples").arg(clock_.elapsed() / 1000).arg(limits_.samples.size()));
             }
             updateControls();
         });
@@ -384,14 +407,45 @@ void TestingPage::readLink(Capture mode, bool start) {
     }, 25000);
 }
 
-void TestingPage::cancelSampling() {
+/// The kernel's and the firmware method's value of each limit, at one end of the run. Read-only.
+void TestingPage::readLimitSources(bool atEnd) {
+    ++limitSourceReads_;
+    const auto epoch = lockEpoch_;
+    const qint64 at = clock_.elapsed();
+    privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "limit_sources"}}, this,
+                    [this, atEnd, epoch, at, id = limits_.id](const privileged::Result &result) {
+        --limitSourceReads_;
+        if (epoch == lockEpoch_ && id == limits_.id) {
+            auto &end = atEnd ? limits_.last : limits_.first;
+            end = {result.ok() ? result.json : QJsonObject{}, result.ok() ? QString() : result.message(), at};
+            if (mode_ != Capture::Limits && !limits_.samples.isEmpty()) showReport(Limits, healthtesting::firmwareLimits(limits_));
+        }
+        updateControls();
+    }, 30000);
+}
+
+void TestingPage::markLoad() {
+    if (mode_ != Capture::Limits) return;
+    limits_.marks.append({clock_.elapsed(), limits_.marks.isEmpty() || !limits_.marks.last().loadStarted});
+    updateControls();
+}
+
+void TestingPage::cancelSampling(healthtesting::LimitRun::End end) {
     if (mode_ == Capture::Idle) return;
     timer_->stop();
     const auto mode = std::exchange(mode_, Capture::Idle);
     ++samplingGeneration_;
     if (mode == Capture::Limits) {
-        if (!limits_.isEmpty()) showReport(Limits, healthtesting::firmwareLimits(limits_));
-        panes_[Limits].status->setText(tr("Observation ended · %1 samples").arg(limits_.size()));
+        limits_.end = end;
+        // Closing the driver session can take a moment; the last reference goes away on a worker.
+        QThreadPool::globalInstance()->start([sampler = std::exchange(limitSampler_, nullptr)]() mutable { sampler.reset(); });
+        if (!limits_.samples.isEmpty()) showReport(Limits, healthtesting::firmwareLimits(limits_));
+        const auto count = limits_.samples.size();
+        panes_[Limits].status->setText(end == healthtesting::LimitRun::Completed ? tr("Observation complete · %1 samples").arg(count)
+            : end == healthtesting::LimitRun::Stopped ? tr("Stopped · %1 samples").arg(count)
+                                                      : tr("Partial observation, ended early · %1 samples").arg(count));
+        // An interrupted run has no closing read: the page may be hidden or locked now.
+        if (end != healthtesting::LimitRun::Interrupted && !limits_.samples.isEmpty()) readLimitSources(true);
     } else {
         panes_[Pcie].status->setText(tr("Capture stopped. Previous results are available."));
     }

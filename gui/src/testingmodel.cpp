@@ -1,5 +1,6 @@
 #include "testingmodel.h"
 
+#include "acdrain.h"
 #include "diagsources.h"
 
 #include <QCoreApplication>
@@ -543,27 +544,15 @@ diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now) {
     return out;
 }
 
-LimitSample limitSample() {
-    LimitSample out;
-    out.power = powerSample();
-    const QString base = QStringLiteral("/sys/class/firmware-attributes/");
-    for (const auto &id : diagsrc::dir(base, {QStringLiteral("lenovo-wmi-other-*")}, 8)) {
-        for (const auto *key : {"ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt", "ppt_cpu_cl",
-                                "gpu_nv_ctgp", "gpu_nv_ppab", "gpu_nv_cpu_boost", "gpu_nv_ac_offset"}) {
-            const QString path = base + id + QStringLiteral("/attributes/") + QLatin1String(key) + QStringLiteral("/current_value");
-            bool ok = false;
-            const auto watts = diagsrc::read(path, 80).toInt(&ok);
-            if (ok && watts >= 0) out.limits.insert(id + QLatin1Char('/') + QLatin1String(key), QString::number(watts));
-        }
-    }
-    if (!samePower(out.power, powerSample())) out.power.supply.clear();
+QMap<QString, QString> powerActors() {
+    QMap<QString, QString> out;
     const QString pmf = QStringLiteral("/sys/bus/platform/drivers/amd-pmf");
     const auto devices = diagsrc::dir(pmf, {QStringLiteral("AMDI*")}, 16);
-    out.actors.insert(QStringLiteral("AMD PMF"), devices.join(QStringLiteral(", ")));
-    out.actors.insert(QStringLiteral("amd_pmf"), QFileInfo::exists(QStringLiteral("/sys/module/amd_pmf")) ? Text::tr("Module present") : QString());
+    out.insert(QStringLiteral("AMD PMF"), devices.join(QStringLiteral(", ")));
+    out.insert(QStringLiteral("amd_pmf"), QFileInfo::exists(QStringLiteral("/sys/module/amd_pmf")) ? Text::tr("Module present") : QString());
     for (const char *key : {"smart_pc_support", "pb_actions_ms", "metrics_table_loop_ms"}) {
         const auto value = scalar(diagsrc::read(QStringLiteral("/sys/module/amd_pmf/parameters/") + QLatin1String(key), 80));
-        out.actors.insert(QStringLiteral("amd_pmf/") + QLatin1String(key), value);
+        out.insert(QStringLiteral("amd_pmf/") + QLatin1String(key), value);
     }
     const auto bus = QDBusConnection::systemBus();
     const auto request = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
@@ -572,78 +561,441 @@ LimitSample limitSample() {
     const auto names = reply.value();
     const bool ppd = names.contains(QStringLiteral("org.freedesktop.UPower.PowerProfiles")) ||
                      names.contains(QStringLiteral("net.hadess.PowerProfiles"));
-    out.actors.insert(QStringLiteral("power-profiles-daemon"), reply.isValid() ? (ppd ? Text::tr("D-Bus service present") : Text::tr("D-Bus service absent")) : QString());
-    out.actors.insert(QStringLiteral("tuned"), reply.isValid() ? (names.contains(QStringLiteral("com.redhat.tuned")) ? Text::tr("D-Bus service present") : Text::tr("D-Bus service absent")) : QString());
+    out.insert(QStringLiteral("power-profiles-daemon"), reply.isValid() ? (ppd ? Text::tr("D-Bus service present") : Text::tr("D-Bus service absent")) : QString());
+    out.insert(QStringLiteral("tuned"), reply.isValid() ? (names.contains(QStringLiteral("com.redhat.tuned")) ? Text::tr("D-Bus service present") : Text::tr("D-Bus service absent")) : QString());
     return out;
 }
 
-diag::Report firmwareLimits(const QList<LimitSample> &samples) {
+std::optional<double> zenpowerPackage(const QString &root) {
+    const QString base = QStringLiteral("/sys/class/hwmon/");
+    for (const auto &chip : diagsrc::dir(root + base, {QStringLiteral("hwmon*")}, 64)) {
+        if (rd(root, base + chip + QStringLiteral("/name")) != QLatin1String("zenpower")) continue;
+        for (const auto &label : diagsrc::dir(root + base + chip, {QStringLiteral("power*_label")}, 16)) {
+            if (rd(root, base + chip + QLatin1Char('/') + label) != QLatin1String("RAPL_P_Package")) continue;
+            bool ok = false;
+            const double uw = rd(root, base + chip + QLatin1Char('/') + QString(label).replace(QLatin1String("_label"), QLatin1String("_input"))).toDouble(&ok);
+            if (ok && uw > 0) return uw / 1e6;
+        }
+    }
+    return {};
+}
+
+QMap<QString, QString> cpuConditions(const QString &root) {
+    QMap<QString, QString> out;
+    const QString base = QStringLiteral("/sys/devices/system/cpu/cpufreq/");
+    const auto policies = diagsrc::dir(root + base, {QStringLiteral("policy*")}, 512);
+    const auto distinct = [&](const QString &file) {
+        QStringList values;
+        for (const auto &policy : policies) {
+            const auto v = rd(root, base + policy + QLatin1Char('/') + file);
+            if (!v.isEmpty() && !values.contains(v)) values << v;
+        }
+        values.sort();
+        return values.join(QStringLiteral(", "));
+    };
+    out.insert(QStringLiteral("governor"), distinct(QStringLiteral("scaling_governor")));
+    out.insert(QStringLiteral("epp"), distinct(QStringLiteral("energy_performance_preference")));
+    out.insert(QStringLiteral("boost"), rd(root, base + QStringLiteral("boost")));
+    const QString x3d = QStringLiteral("/sys/bus/platform/drivers/amd_x3d_vcache/");
+    for (const auto &device : diagsrc::dir(root + x3d, {QStringLiteral("AMDI*")}, 4))
+        out.insert(QStringLiteral("x3d"), rd(root, x3d + device + QStringLiteral("/amd_x3d_mode")));
+    return out;
+}
+
+namespace {
+constexpr qint64 MaxStepMs = 5000;   // two missed 2-second readings: the value in between is unknown
+const QString DriverLimit = QStringLiteral("nvidia");
+
+/// Nothing was missed between two neighbouring samples: same boot, no sleep, no long pause.
+bool continuous(const LimitSample &a, const LimitSample &b) {
+    if (a.power.boot.isEmpty() || a.power.boot != b.power.boot) return false;
+    if (std::abs(a.suspendNs - b.suspendNs) > 10000000) return false;
+    return a.elapsedMs < 0 || b.elapsedMs < 0 || b.elapsedMs - a.elapsedMs <= MaxStepMs;
+}
+
+bool samePolicy(const LimitSample &a, const LimitSample &b) {
+    static const QStringList keys{QStringLiteral("scene"), QStringLiteral("scene_state"), QStringLiteral("x3d"),
+                                  QStringLiteral("epp"), QStringLiteral("governor"), QStringLiteral("boost")};
+    return std::all_of(keys.cbegin(), keys.cend(), [&](const QString &k) { return a.conditions.value(k) == b.conditions.value(k); });
+}
+
+QString seconds(qint64 ms) { return ms < 0 ? Text::tr("Unknown") : Text::tr("%1 s").arg(ms / 1000., 0, 'f', 1); }
+
+QString limitName(const QString &key) {
+    return key.startsWith(DriverLimit) ? Text::tr("GPU limit reported by the driver") : key;
+}
+QString limitValue(const QString &key, double v) {
+    const bool celsius = key.endsWith(QLatin1String("/cpu_temp")) || key.endsWith(QLatin1String("/gpu_temp"));
+    return (celsius ? Text::tr("%1 °C") : Text::tr("%1 W")).arg(v, 0, 'f', 0);
+}
+QString measured(const std::optional<double> &v, int digits = 0) { return v ? QString::number(*v, 'f', digits) : QStringLiteral("—"); }
+
+/// Every limit as one series, one entry per sample. The driver's limit is a source of its own, and another
+/// GPU address is another series, so a change of source never looks like a change of value.
+QMap<QString, QList<std::optional<double>>> limitSeries(const QList<LimitSample> &samples) {
+    QMap<QString, QList<std::optional<double>>> out;
+    for (qsizetype i = 0; i < samples.size(); ++i) {
+        const auto put = [&](const QString &key, double v) {
+            auto &series = out[key];
+            series.resize(samples.size());
+            series[i] = v;
+        };
+        for (auto it = samples.at(i).limits.cbegin(); it != samples.at(i).limits.cend(); ++it) {
+            bool ok = false;
+            const int v = it.value().toInt(&ok);
+            if (ok) put(it.key(), v);
+        }
+        if (const auto &gpu = samples.at(i).gpu; gpu.limitWatts) put(DriverLimit + QLatin1Char('/') + gpu.address, *gpu.limitWatts);
+    }
+    return out;
+}
+
+std::optional<double> median(QList<double> v) {
+    if (v.isEmpty()) return {};
+    std::sort(v.begin(), v.end());
+    return (v.at(v.size() / 2) + v.at((v.size() - 1) / 2)) / 2;
+}
+
+QString conditionLabel(const QString &key) {
+    static const QMap<QString, const char *> labels{
+        {QStringLiteral("scene"), QT_TRANSLATE_NOOP("HealthTesting", "Scene")},
+        {QStringLiteral("scene_state"), QT_TRANSLATE_NOOP("HealthTesting", "Scene result")},
+        {QStringLiteral("games"), QT_TRANSLATE_NOOP("HealthTesting", "Game sessions")},
+        {QStringLiteral("x3d"), QT_TRANSLATE_NOOP("HealthTesting", "X3D mode")},
+        {QStringLiteral("epp"), QT_TRANSLATE_NOOP("HealthTesting", "CPU energy preference (EPP)")},
+        {QStringLiteral("governor"), QT_TRANSLATE_NOOP("HealthTesting", "CPU governor")},
+        {QStringLiteral("boost"), QT_TRANSLATE_NOOP("HealthTesting", "CPU boost")},
+        {QStringLiteral("charge_type"), QT_TRANSLATE_NOOP("HealthTesting", "Charge type")},
+        {QStringLiteral("battery_status"), QT_TRANSLATE_NOOP("HealthTesting", "Battery status")},
+    };
+    return labels.contains(key) ? Text::tr(labels.value(key)) : key;
+}
+
+QString conditionText(const QString &key, const QString &value) {
+    if (key == QLatin1String("scene_state") && !value.isEmpty()) return value == QLatin1String("partial") ? Text::tr("Partly applied") : Text::tr("Applied");
+    return value.isEmpty() && key.startsWith(QLatin1String("scene")) ? Text::tr("None") : shown(value);
+}
+
+diag::Table sourceTable(const LimitRun &run) {
+    diag::Table t;
+    t.title = Text::tr("Limit Sources at Start and End");
+    t.headers = {Text::tr("Limit"), Text::tr("Kernel (sysfs)"), Text::tr("Firmware method (WMAE)"), Text::tr("Firmware default"),
+                 Text::tr("Allowed range"), Text::tr("Step"), Text::tr("Assessment")};
+    t.note = Text::tr("Read at %1 and %2. These two readings say nothing about the time between them. A default is what the firmware reports, not a verified value to restore.")
+        .arg(seconds(run.first.ms), seconds(run.last.ms));
+    QMap<QString, QPair<QJsonObject, QJsonObject>> rows;
+    for (const auto &v : run.first.reply.value(QStringLiteral("limits")).toArray()) rows[v.toObject().value(QStringLiteral("id")).toString()].first = v.toObject();
+    for (const auto &v : run.last.reply.value(QStringLiteral("limits")).toArray()) rows[v.toObject().value(QStringLiteral("id")).toString()].second = v.toObject();
+    for (auto it = rows.cbegin(); it != rows.cend(); ++it) {
+        const auto &[a, b] = it.value();
+        const auto shownAt = [&](const QJsonObject &o, const char *key) {
+            const auto v = number(o.value(QLatin1String(key)));
+            return v ? limitValue(it.key(), *v) : QStringLiteral("—");
+        };
+        const auto both = [&](const char *key) {
+            const QString x = shownAt(a, key), y = shownAt(b, key);
+            return x == y ? x : QStringLiteral("%1 → %2").arg(x, y);
+        };
+        const auto &any = b.isEmpty() ? a : b;
+        const auto differ = [](const QJsonObject &o) {
+            const auto x = number(o.value(QStringLiteral("sysfs"))), y = number(o.value(QStringLiteral("wmae")));
+            return x && y && *x != *y;
+        };
+        const auto code = any.value(QStringLiteral("wmae_status")).toString();
+        const bool compared = number(any.value(QStringLiteral("wmae"))) && number(any.value(QStringLiteral("sysfs")));
+        const QString verdict = differ(a) || differ(b) ? Text::tr("The two sources differ")
+            : compared ? Text::tr("Both sources agree")
+            : code == QLatin1String("acpi_call_missing") ? Text::tr("Kernel value only: acpi_call is not loaded")
+            : code == QLatin1String("gpu_unavailable") ? Text::tr("Kernel value only: the GPU is not available")
+            : code == QLatin1String("unsupported") ? Text::tr("Kernel value only: firmware support was not verified")
+            : code == QLatin1String("read_failed") ? Text::tr("Kernel value only: the firmware method did not answer")
+            : Text::tr("Kernel value only");
+        const bool ranged = number(any.value(QStringLiteral("max"))).has_value();
+        const auto step = number(any.value(QStringLiteral("step")));
+        t.add({it.key(), both("sysfs"), both("wmae"), shownAt(any, "default"),
+               ranged ? QStringLiteral("%1 – %2").arg(shownAt(any, "min"), shownAt(any, "max")) : Text::tr("Not reported"),
+               step ? QString::number(*step) : QStringLiteral("—"), verdict},
+              differ(a) || differ(b) ? diag::Level::Review : diag::Level::Info);
+    }
+    return t;
+}
+
+/// Profile, power source, scene, CPU policy and service changes, and the user's load marks, in time order.
+diag::Table eventTable(const LimitRun &run) {
+    diag::Table t;
+    t.title = Text::tr("Events During the Observation");
+    t.headers = {Text::tr("Time"), Text::tr("Event"), Text::tr("Change")};
+    t.note = Text::tr("A range means the change happened between those two readings. Events close together in time are not proof that one caused the other.");
+    QList<QPair<qint64, QStringList>> rows;
+    for (const auto &mark : run.marks)
+        rows.append({mark.ms, {seconds(mark.ms), mark.loadStarted ? Text::tr("Load start marked") : Text::tr("Load end marked"), QStringLiteral("—")}});
+    for (qsizetype i = 1; i < run.samples.size(); ++i) {
+        const auto &a = run.samples.at(i - 1), &b = run.samples.at(i);
+        const QString when = QStringLiteral("%1 – %2").arg(seconds(a.elapsedMs), seconds(b.elapsedMs));
+        const auto add = [&](const QString &what, const QString &x, const QString &y) {
+            rows.append({b.elapsedMs, {when, what, QStringLiteral("%1 → %2").arg(x, y)}});
+        };
+        if (!continuous(a, b)) rows.append({b.elapsedMs, {when, Text::tr("Readings missing or the machine slept"), QStringLiteral("—")}});
+        if (a.power.profile != b.power.profile) add(Text::tr("Profile"), shown(a.power.profile), shown(b.power.profile));
+        if (a.power.supply != b.power.supply) add(Text::tr("Power source"), shown(a.power.supply), shown(b.power.supply));
+        for (const auto &map : {&LimitSample::conditions, &LimitSample::actors}) {
+            auto keys = (a.*map).keys();
+            for (const auto &k : (b.*map).keys()) if (!keys.contains(k)) keys << k;
+            for (const auto &k : std::as_const(keys))
+                if ((a.*map).value(k) != (b.*map).value(k)) add(conditionLabel(k), conditionText(k, (a.*map).value(k)), conditionText(k, (b.*map).value(k)));
+        }
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    for (const auto &row : std::as_const(rows)) t.add(row.second);
+    return t;
+}
+
+/// One row per stretch with the same profile, power source, scene and CPU policy.
+diag::Table segmentTable(const QList<LimitSample> &samples) {
+    diag::Table t;
+    t.title = Text::tr("Segments by Scene and Profile");
+    t.headers = {Text::tr("Time"), Text::tr("Scene"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("GPU draw, median (W)"),
+                 Text::tr("CPU package, median (W)"), Text::tr("Battery")};
+    for (qsizetype from = 0; from < samples.size();) {
+        qsizetype to = from;
+        while (to + 1 < samples.size() && continuous(samples.at(to), samples.at(to + 1)) && samples.at(to).power.profile == samples.at(to + 1).power.profile
+               && samples.at(to).power.supply == samples.at(to + 1).power.supply && samePolicy(samples.at(to), samples.at(to + 1))) ++to;
+        QList<double> gpu, cpu;
+        for (qsizetype i = from; i <= to; ++i) {
+            if (samples.at(i).gpu.watts) gpu << *samples.at(i).gpu.watts;
+            if (samples.at(i).cpuWatts) cpu << *samples.at(i).cpuWatts;
+        }
+        const auto &a = samples.at(from), &b = samples.at(to);
+        const auto charge = [](const LimitSample &s) { return s.batteryPct < 0 ? QStringLiteral("—") : Text::tr("%1%").arg(s.batteryPct); };
+        t.add({QStringLiteral("%1 – %2").arg(seconds(a.elapsedMs), seconds(b.elapsedMs)), conditionText(QStringLiteral("scene"), a.conditions.value(QStringLiteral("scene"))),
+               shown(a.power.profile), shown(a.power.supply), measured(median(gpu)), measured(median(cpu)),
+               charge(a) == charge(b) ? charge(a) : QStringLiteral("%1 → %2").arg(charge(a), charge(b))});
+        from = to + 1;
+    }
+    return t;
+}
+
+/// Battery lost with a confirmed charger, counted from this observation's own first reading.
+void adapterDrain(const QList<LimitSample> &samples, diag::Report &out) {
+    diag::Table t;
+    t.title = Text::tr("Battery Loss on the Adapter");
+    t.headers = {Text::tr("Time"), Text::tr("Percentage points"), Text::tr("Energy (Wh)"), Text::tr("First seen"), Text::tr("Charge type"),
+                 Text::tr("Battery status"), Text::tr("Ended by")};
+    acdrain::Stretch stretch;
+    qint64 began = -1, seen = -1;
+    int points = 0;
+    double energy = 0;
+    bool readable = false;
+    const auto close = [&](qsizetype last, const QString &why) {
+        if (stretch.recorded) {
+            const auto &s = samples.at(last);
+            t.add({QStringLiteral("%1 – %2").arg(seconds(began), seconds(s.elapsedMs)), stretch.pct > 0 ? QString::number(stretch.pct) : QStringLiteral("—"),
+                   stretch.wh > 0 ? QString::number(stretch.wh, 'f', 2) : QStringLiteral("—"), seconds(seen),
+                   shown(s.conditions.value(QStringLiteral("charge_type"))), shown(s.conditions.value(QStringLiteral("battery_status"))), why}, diag::Level::Review);
+            points += stretch.pct;
+            energy += stretch.wh;
+        }
+        stretch = {};
+    };
+    for (qsizetype i = 0; i < samples.size(); ++i) {
+        const auto &s = samples.at(i);
+        if (!s.adapterOnline) {
+            if (i > 0) close(i - 1, Text::tr("Adapter disconnected or not confirmed"));
+            continue;
+        }
+        const bool steady = i > 0 && continuous(samples.at(i - 1), s);
+        const auto step = stretch.advance(s.batteryPct, s.batteryWh, steady);
+        if (step == acdrain::Stretch::Step::Grew && seen < 0) seen = s.elapsedMs;
+        if (step != acdrain::Stretch::Step::Ended) continue;
+        if (i > 0) close(i - 1, !steady ? Text::tr("Readings missing or the machine slept") : s.batteryPct < 0 && s.batteryWh < 0
+                                ? Text::tr("Battery reading lost") : Text::tr("Battery charging"));
+        stretch.begin(s.batteryPct, s.batteryWh);
+        readable |= stretch.open;
+        began = s.elapsedMs;
+        seen = -1;
+    }
+    if (!samples.isEmpty()) close(samples.size() - 1, Text::tr("End of the observation"));
+    if (!t.rows.isEmpty()) {
+        QStringList loss;
+        if (points > 0) loss << Text::tr("%1 percentage points").arg(points);
+        if (energy > 0) loss << Text::tr("%1 Wh").arg(energy, 0, 'f', 2);
+        out.add(diag::Level::Review, Text::tr("The battery lost %1 while the adapter was connected.").arg(loss.join(QStringLiteral(" · "))),
+                Text::tr("Only loss inside this observation is counted. This alone does not show that the adapter is too weak or faulty."));
+        out.tables << t;
+    } else if (readable) {
+        out.add(diag::Level::Info, Text::tr("No battery loss was observed while the adapter was connected."));
+    }
+}
+}
+
+QList<LimitChange> limitChanges(const QList<LimitSample> &samples) {
+    QList<LimitChange> out;
+    const auto all = limitSeries(samples);
+    for (auto it = all.cbegin(); it != all.cend(); ++it) {
+        const auto &v = it.value();
+        // Dynamic Boost moves the driver's limit by fractions of a watt all the time.
+        const double tolerance = it.key().startsWith(DriverLimit) ? 2 : 0;
+        const auto same = [&](double a, double b) { return std::abs(a - b) <= tolerance; };
+        const auto linked = [&](qsizetype i) { return i > 0 && i < v.size() && v.at(i) && v.at(i - 1) && continuous(samples.at(i - 1), samples.at(i)); };
+        double level = 0;
+        qsizetype open = -1;  // the confirmed change whose value still holds
+        const qsizetype first = out.size();
+        for (qsizetype i = 0; i < v.size(); ++i) {
+            if (!v.at(i)) { open = -1; continue; }
+            const double now = *v.at(i);
+            if (!linked(i)) { level = now; open = -1; continue; }  // a gap: whatever happened in it was not observed
+            if (same(now, level)) {
+                if (open >= 0) out[open].heldMs = samples.at(i).elapsedMs - samples.at(out.at(open).sample).elapsedMs;
+                continue;
+            }
+            LimitChange change{it.key(), LimitChange::Unconfirmed, i, level, now};
+            change.sameContext = samePower(samples.at(i - 1).power, samples.at(i).power) && samePolicy(samples.at(i - 1), samples.at(i));
+            if (linked(i + 1)) {
+                const double next = *v.at(i + 1);
+                change.sameContext &= samePower(samples.at(i).power, samples.at(i + 1).power) && samePolicy(samples.at(i), samples.at(i + 1));
+                if (same(next, now)) {
+                    change.kind = LimitChange::Confirmed;
+                    for (qsizetype old = out.size() - 1; old >= first; --old)
+                        if (out.at(old).kind == LimitChange::Confirmed && out.at(old).returnedMs < 0 && same(out.at(old).from, now)) {
+                            out[old].returnedMs = samples.at(i).elapsedMs;
+                            break;
+                        }
+                    level = now;
+                    open = out.size();
+                } else if (same(next, level)) change.kind = LimitChange::Spike;
+            }
+            out.append(change);
+        }
+    }
+    return out;
+}
+
+diag::Report firmwareLimits(const LimitRun &run) {
+    const auto &samples = run.samples;
     auto out = report(QStringLiteral("limits"), Text::tr("Firmware Limit Drift"));
     if (samples.isEmpty()) return out;
-    diag::Table actors, changes, limits, timeline;
+
+    diag::Table changes, limits, timeline, actors;
     limits.title = Text::tr("Firmware Limit Coverage");
-    limits.headers = {Text::tr("Limit"), Text::tr("First (W)"), Text::tr("Last (W)"), Text::tr("Min / max (W)"), Text::tr("Readable samples")};
-    timeline.title = Text::tr("Power Context Timeline");
-    timeline.headers = {Text::tr("Elapsed"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("Readable limits")};
-    struct Range { int first, last, low, high, count; };
-    QMap<QString, Range> range;
-    for (const auto &sample : samples) {
-        timeline.add({sample.elapsedMs < 0 ? Text::tr("Unknown") : Text::tr("%1 s").arg(sample.elapsedMs / 1000., 0, 'f', 1),
-                      shown(sample.power.profile), shown(sample.power.supply), QString::number(sample.limits.size())});
-        for (auto it = sample.limits.cbegin(); it != sample.limits.cend(); ++it) {
-            bool valid = false;
-            const int watts = it.value().toInt(&valid);
-            if (!valid) continue;
-            if (!range.contains(it.key())) range.insert(it.key(), {watts, watts, watts, watts, 1});
-            else {
-                auto &r = range[it.key()];
-                r.last = watts;
-                r.low = qMin(r.low, watts);
-                r.high = qMax(r.high, watts);
-                ++r.count;
-            }
-        }
+    limits.headers = {Text::tr("Limit"), Text::tr("First"), Text::tr("Last"), Text::tr("Min / max"), Text::tr("Readable samples")};
+    const auto series = limitSeries(samples);
+    int bestCoverage = 0;
+    for (auto it = series.cbegin(); it != series.cend(); ++it) {
+        QList<double> values;
+        for (const auto &v : it.value()) if (v) values << *v;
+        const auto [low, high] = std::minmax_element(values.cbegin(), values.cend());
+        bestCoverage = std::max(bestCoverage, int(values.size()));
+        limits.add({limitName(it.key()), limitValue(it.key(), values.first()), limitValue(it.key(), values.last()),
+                    QStringLiteral("%1 / %2").arg(*low, 0, 'f', 0).arg(limitValue(it.key(), *high)), QStringLiteral("%1 / %2").arg(values.size()).arg(samples.size())});
     }
-    for (auto it = range.cbegin(); it != range.cend(); ++it) {
-        const auto &r = it.value();
-        limits.add({it.key(), QString::number(r.first), QString::number(r.last),
-                    QStringLiteral("%1 / %2").arg(r.low).arg(r.high), QStringLiteral("%1 / %2").arg(r.count).arg(samples.size())});
+
+    changes.title = Text::tr("Limit Changes");
+    changes.headers = {Text::tr("First seen"), Text::tr("Limit"), Text::tr("Previous"), Text::tr("New"), Text::tr("Result"),
+                       Text::tr("Observed at the new value"), Text::tr("Returned"), Text::tr("Context")};
+    int stable = 0, confirmed = 0, brief = 0;
+    const LimitChange *driver = nullptr;
+    const auto found = limitChanges(samples);
+    bool firmwareChanged = false;
+    for (const auto &c : found) {
+        const bool persists = c.kind == LimitChange::Confirmed;
+        confirmed += int(persists);
+        brief += int(!persists);
+        stable += int(persists && c.sameContext);
+        if (c.key.startsWith(DriverLimit)) { if (persists && !driver) driver = &c; }
+        else firmwareChanged |= persists;
+        const auto at = samples.at(c.sample).elapsedMs;
+        changes.add({at < 0 ? QString::number(c.sample + 1) : seconds(at), limitName(c.key), limitValue(c.key, c.from), limitValue(c.key, c.to),
+                     persists ? Text::tr("Confirmed by a second sample") : c.kind == LimitChange::Spike ? Text::tr("Single-sample spike") : Text::tr("Not confirmed"),
+                     persists ? seconds(c.heldMs) : QStringLiteral("—"), c.returnedMs >= 0 ? seconds(c.returnedMs) : QStringLiteral("—"),
+                     !persists ? QStringLiteral("—") : c.sameContext ? Text::tr("Same profile and power source")
+                                                                    : Text::tr("Profile or power source changed or is unknown")},
+                    persists && c.sameContext ? diag::Level::Review : diag::Level::Info);
     }
-    actors.title = Text::tr("Visible Power Policy Interfaces");
-    actors.headers = {Text::tr("Interface"), Text::tr("Last reading")};
-    const auto &last = samples.last();
-    for (auto it = last.actors.cbegin(); it != last.actors.cend(); ++it) actors.add({it.key(), shown(it.value())});
-    changes.title = Text::tr("Changes That Persisted in a Second Sample");
-    changes.headers = {Text::tr("Sample"), Text::tr("Limit"), Text::tr("Previous (W)"), Text::tr("New (W)"), Text::tr("Context")};
-    int stableChanges = 0;
-    for (qsizetype i = 1; i + 1 < samples.size(); ++i) {
-        const auto &a = samples.at(i - 1), &b = samples.at(i), &c = samples.at(i + 1);
-        if (b.power.boot.isEmpty() || b.power.boot != a.power.boot || b.power.boot != c.power.boot) continue;
-        for (auto it = b.limits.cbegin(); it != b.limits.cend(); ++it) {
-            const QString prev = a.limits.value(it.key());
-            if (prev.isEmpty() || prev == it.value() || c.limits.value(it.key()) != it.value()) continue;
-            const bool stable = samePower(a.power, b.power) && samePower(b.power, c.power);
-            stableChanges += int(stable);
-            changes.add({b.elapsedMs < 0 ? QString::number(i + 1) : Text::tr("%1 s").arg(b.elapsedMs / 1000., 0, 'f', 1), it.key(), prev, it.value(),
-                         stable ? Text::tr("Same profile and power source") : Text::tr("Profile or power source changed or is unknown")},
-                        stable ? diag::Level::Review : diag::Level::Info);
-        }
-    }
-    if (!changes.rows.isEmpty()) {
-        out.tables << changes;
-        out.add(stableChanges ? diag::Level::Review : diag::Level::Info,
-                Text::tr("%1 persistent changes with the same profile and power source").arg(stableChanges),
+
+    if (run.end == LimitRun::Interrupted)
+        out.add(diag::Level::Unknown, Text::tr("Partial observation: the page was hidden, locked or switched before the end."));
+    else if (run.end == LimitRun::Stopped)
+        out.add(diag::Level::Info, Text::tr("The observation was stopped by the user after %1.").arg(seconds(samples.last().elapsedMs)));
+
+    if (confirmed)
+        out.add(stable ? diag::Level::Review : diag::Level::Info,
+                Text::tr("%1 persistent changes with the same profile and power source").arg(stable),
                 Text::tr("Compare the timestamps with the profile timeline. Repeat under the same workload to check whether the changes recur."));
-    } else if (std::none_of(range.cbegin(), range.cend(), [](const Range &r) { return r.count >= 3; })) {
+    else if (bestCoverage < 3)
         out.add(diag::Level::Unknown, Text::tr("Not enough readable samples."),
                 Text::tr("A limit needs at least three readable samples. Check firmware support and keep the power source steady."));
-    } else {
+    else
         out.add(diag::Level::Info, Text::tr("No persistent limit change observed."),
                 Text::tr("Check the min and max columns for brief changes. Observed limits are firmware settings; measure CPU or GPU power separately."));
+    if (brief) out.add(diag::Level::Info, Text::tr("%1 brief or unconfirmed changes").arg(brief),
+                       Text::tr("These values appeared in one sample only and are not counted as a change."));
+
+    // What the driver applies and what the GPU draws are separate from the firmware's settings.
+    std::optional<double> firstDraw, highDraw;
+    for (const auto &s : samples) if (s.gpu.watts) {
+        if (!firstDraw) firstDraw = s.gpu.watts;
+        highDraw = std::max(highDraw.value_or(0), *s.gpu.watts);
     }
+    if (driver) {
+        const auto at = samples.at(driver->sample).elapsedMs;
+        out.add(diag::Level::Info, (driver->to > driver->from ? Text::tr("The GPU limit reported by the driver rose by %1 W at %2.")
+                                                              : Text::tr("The GPU limit reported by the driver fell by %1 W at %2."))
+                    .arg(std::abs(driver->to - driver->from), 0, 'f', 0).arg(seconds(at)),
+                (firmwareChanged ? Text::tr("A firmware limit also changed; compare the times in the table.") : Text::tr("The firmware limits that could be read stayed the same."))
+                    + QLatin1Char(' ') + Text::tr("The component that changed the limit could not be identified."));
+    } else if (firstDraw && *highDraw - *firstDraw >= 20 && !firmwareChanged) {
+        const bool driverRead = std::any_of(series.keyBegin(), series.keyEnd(), [](const QString &k) { return k.startsWith(DriverLimit); });
+        out.add(diag::Level::Info, Text::tr("GPU draw rose from %1 W to %2 W without a confirmed limit change.").arg(*firstDraw, 0, 'f', 0).arg(*highDraw, 0, 'f', 0),
+                driverRead ? Text::tr("Only consumption changed. A heavier load explains this without a change of settings.")
+                           : Text::tr("The driver did not report its limit, so a change there cannot be ruled out."));
+    }
+
+    const bool asked = run.first.ms >= 0 || run.last.ms >= 0;
+    auto sources = asked ? sourceTable(run) : diag::Table{};
+    if (std::any_of(sources.levels.cbegin(), sources.levels.cend(), [](diag::Level l) { return l == diag::Level::Review; }))
+        out.add(diag::Level::Review, Text::tr("The kernel and the firmware method report different values for a limit."),
+                Text::tr("Both are listed. The kernel's copy of a GPU limit without a range can be out of date."));
+    for (const auto *end : {&run.first, &run.last})
+        if (!end->error.isEmpty()) { out.add(diag::Level::Unknown, Text::tr("Limit sources could not be compared."), end->error); break; }
+    adapterDrain(samples, out);
+    if (run.first.reply.value(QStringLiteral("charger_weak")).toBool() || run.last.reply.value(QStringLiteral("charger_weak")).toBool())
+        out.add(diag::Level::Review, Text::tr("The firmware rates the connected adapter below the machine's full power budget."),
+                Text::tr("This is the firmware's own judgement and is separate from the measured battery loss."));
+
+    if (!changes.rows.isEmpty()) out.tables.prepend(changes);
+    if (auto events = eventTable(run); !events.rows.isEmpty()) out.tables << events;
+    out.tables << segmentTable(samples);
+    if (!sources.rows.isEmpty()) out.tables << sources;
     if (!limits.rows.isEmpty()) out.tables << limits;
+
+    timeline.title = Text::tr("Power Context Timeline");
+    timeline.headers = {Text::tr("Elapsed"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("Firmware cTGP (W)"), Text::tr("Driver GPU limit (W)"),
+                        Text::tr("GPU draw (W)"), Text::tr("GPU load (%)"), Text::tr("GPU (°C)"), Text::tr("GPU limited by"), Text::tr("GPU state"),
+                        Text::tr("CPU package (W)"), Text::tr("CPU (°C)"), Text::tr("Battery"), Text::tr("Readable limits")};
+    timeline.note = Text::tr("A dash means the value was not read. It does not mean zero.");
+    QString cpuSource;
+    for (const auto &s : samples) {
+        QString ctgp = QStringLiteral("—");
+        for (auto it = s.limits.cbegin(); it != s.limits.cend(); ++it) if (it.key().endsWith(QLatin1String("/gpu_nv_ctgp"))) ctgp = it.value();
+        if (!s.cpuSource.isEmpty()) cpuSource = s.cpuSource;
+        QStringList battery;
+        if (s.batteryPct >= 0) battery << Text::tr("%1%").arg(s.batteryPct);
+        if (s.batteryWh >= 0) battery << Text::tr("%1 Wh").arg(s.batteryWh, 0, 'f', 2);
+        timeline.add({seconds(s.elapsedMs), shown(s.power.profile), shown(s.power.supply), ctgp, measured(s.gpu.limitWatts), measured(s.gpu.watts),
+                      measured(s.gpu.usage), measured(s.gpu.celsius), !s.gpu.reasons ? QStringLiteral("—") : s.gpu.reasons->isEmpty() ? Text::tr("Nothing") : *s.gpu.reasons,
+                      s.gpu.runtime.isEmpty() ? QStringLiteral("—") : s.gpu.runtime, measured(s.cpuWatts), measured(s.cpuCelsius),
+                      battery.isEmpty() ? QStringLiteral("—") : battery.join(QStringLiteral(" · ")), QString::number(s.limits.size())});
+    }
+    if (!cpuSource.isEmpty()) timeline.note += QLatin1Char('\n') + Text::tr("CPU package power comes from %1.").arg(cpuSource);
+    actors.title = Text::tr("Visible Power Policy Interfaces");
+    actors.headers = {Text::tr("Interface"), Text::tr("Last reading")};
+    for (auto it = samples.last().actors.cbegin(); it != samples.last().actors.cend(); ++it) actors.add({it.key(), shown(it.value())});
     out.tables << timeline << actors;
-    out.limits << Text::tr("Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.");
+    out.limits << Text::tr("Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.")
+               << Text::tr("Values are read every 2 seconds. A change shorter than that can be missed.");
+    if (!run.id.isEmpty())
+        out.raw = QStringLiteral("run=%1 boot=%2 gpu=%3 samples=%4 end=%5").arg(run.id, samples.first().power.boot.left(8), samples.last().gpu.address).arg(samples.size())
+            .arg(run.end == LimitRun::Completed ? QStringLiteral("completed") : run.end == LimitRun::Stopped ? QStringLiteral("stopped") : QStringLiteral("interrupted"));
     return out;
 }
 

@@ -1,0 +1,20 @@
+#pragma once
+// One reading for Testing → Power Limit Drift. Call from a worker thread, one call at a time.
+#include "testingmodel.h"
+#include <memory>
+
+class Nvml;
+
+class LimitSampler {
+public:
+    LimitSampler();
+    ~LimitSampler();
+    /// `liveGpu`: also ask the NVIDIA driver, but only while the GPU is already awake. The open driver session
+    /// keeps the GPU from suspending, so without it only its runtime state is read.
+    healthtesting::LimitSample sample(bool liveGpu);
+
+private:
+    void readGpu(healthtesting::LimitSample::Gpu &gpu, bool live);
+    std::unique_ptr<Nvml> nvml_;
+    QString address_;
+};

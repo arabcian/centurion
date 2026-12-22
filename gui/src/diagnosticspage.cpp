@@ -70,6 +70,10 @@ void DiagnosticsPage::startTriage(const QString &category) {
     static_cast<AdvancedHealthPage *>(findings_->content())->startTriage(category);
 }
 
+void DiagnosticsPage::showAdapterStability() {
+    static_cast<AdvancedHealthPage *>(findings_->content())->showCheck(healthcenter::Section::PowerSleep, QStringLiteral("HC18"));
+}
+
 void DiagnosticsPage::showTab(Tab tab) { tabs_->setCurrentIndex(tab); }
 
 int DiagnosticsPage::tabForKey(const QString &key) {
