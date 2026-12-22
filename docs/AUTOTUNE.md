@@ -268,8 +268,17 @@ progressive sessions on (and in deep/max sessions; `--heat` / `--no-heat` force 
 is a design factor: a run with the pseudo-knob `ctx.heat = hot` is preceded by a 15 s heat
 soak (every CPU busy; consecutive hot runs only top it up), balanced against every knob
 like a knob, so the model learns which knob effects change with heat (knob × heat pairs).
-Hot runs of a batch go last; a cool run after them waits for the die. Decisions mix the
-cool and hot context by the goal's **heat** weight; the optima the calibration confirms are
+Hot runs of a batch go last by default. With `CENTURION_HEAT_BLOCK_AB=1`, the
+initial space-filling and subsequent uncertainty-driven stages share one alternating
+mixed-block order (cool first, then hot first); single-state blocks do not consume
+an orientation. A cool run after heat waits through the existing bounded gate.
+Candidates, reference frequency and time-budget checks are unchanged. The phase's
+quality record describes observed reference-bracketed mixed segments and their
+hot-minus-cool mean position, measured end-time and start-temperature differences.
+Missing timestamps/temperatures are excluded from the corresponding summaries.
+These are descriptive, not causal estimates: omitted probes, unequal block sizes,
+measurement durations or workload differences can still confound order and heat.
+Decisions mix the cool and hot context by the goal's **heat** weight; the optima the calibration confirms are
 the cool ones. The doubt-driven runs no longer get their heat state by a coin flip (30 % hot):
 every candidate is offered both cool and heat-soaked, and the value per second of run time
 (below) decides - a hot run pays its soak.

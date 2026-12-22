@@ -1724,13 +1724,59 @@ fn calibrate_flag(name: &str) -> bool {
     matches!(std::env::var(name).as_deref(), Ok("1" | "true" | "yes"))
 }
 
-/// Alternating thermal blocks are opt-in: the established cool-first sequence
-/// remains the fallback. Thermal gates still run before every individual probe.
-fn thermal_block(v: Vec<Cfg>, batch: usize) -> Vec<Cfg> {
-    if !calibrate_flag("CENTURION_HEAT_BLOCK_AB") || batch % 2 == 0 { return cool_first(v); }
-    let (mut hot, cool): (Vec<Cfg>, Vec<Cfg>) = v.into_iter().partition(|c| is_hot(c));
-    hot.extend(cool);
-    hot
+/// The same alternation state spans both design stages. Only mixed blocks
+/// consume an orientation; a cool-only or hot-only block cannot balance order.
+fn thermal_block(v: Vec<Cfg>, alternate: bool, hot_first: &mut bool) -> Vec<Cfg> {
+    if !alternate { return cool_first(v); }
+    let (mut cool, mut hot): (Vec<Cfg>, Vec<Cfg>) = v.into_iter().partition(|c| !is_hot(c));
+    if !cool.is_empty() && !hot.is_empty() {
+        let reverse = *hot_first;
+        *hot_first = !*hot_first;
+        if reverse { hot.extend(cool); return hot; }
+    }
+    cool.extend(hot);
+    cool
+}
+
+/// Descriptive balance of observed mixed segments bracketed by references.
+/// An unfinished trailing segment is not counted. This is not a causal heat
+/// contrast: candidates may differ, and refused/dropped probes may be absent.
+fn thermal_order_summary(runs: &[Run]) -> Option<Value> {
+    let (mut start, mut hot_first, mut cool_first, mut position_delta) = (None, 0usize, 0usize, 0.0);
+    let (mut timed, mut time_delta, mut sensed, mut temp_delta) = (0usize, 0.0, 0usize, 0.0);
+    for (end, _) in runs.iter().enumerate().filter(|(_, r)| r.cfg.is_empty()) {
+        if let Some(from) = start {
+            let block = &runs[from + 1..end];
+            let mut sides = [(0usize, 0usize); 2];
+            for (pos, run) in block.iter().enumerate() {
+                let side = &mut sides[usize::from(is_hot(&run.cfg))];
+                side.0 += 1; side.1 += pos;
+            }
+            if sides.iter().all(|(n, _)| *n > 0) {
+                if is_hot(&block[0].cfg) { hot_first += 1; } else { cool_first += 1; }
+                let mean_pos = |(n, sum): (usize, usize)| sum as f64 / n as f64;
+                position_delta += mean_pos(sides[1]) - mean_pos(sides[0]);
+                // Run::t is the measured wall-clock end time; a clock jump or missing
+                // timestamp must not become a zero duration. Temperature is the start reading.
+                if block[0].t > 0 && block.windows(2).all(|w| w[0].t <= w[1].t) {
+                    let mean_time = |hot: bool| block.iter().filter(|r| is_hot(&r.cfg) == hot)
+                        .map(|r| (r.t - block[0].t) as f64).sum::<f64>() / sides[usize::from(hot)].0 as f64;
+                    time_delta += mean_time(true) - mean_time(false); timed += 1;
+                }
+                if block.iter().all(|r| r.temp.is_some_and(f64::is_finite)) {
+                    let mean_temp = |hot: bool| block.iter().filter(|r| is_hot(&r.cfg) == hot)
+                        .filter_map(|r| r.temp).sum::<f64>() / sides[usize::from(hot)].0 as f64;
+                    temp_delta += mean_temp(true) - mean_temp(false); sensed += 1;
+                }
+            }
+        }
+        start = Some(end);
+    }
+    let mixed = hot_first + cool_first;
+    (mixed > 0).then(|| json!({"observed_mixed_segments": mixed, "hot_first": hot_first, "cool_first": cool_first,
+                              "mean_hot_minus_cool_position": round3(position_delta / mixed as f64),
+                              "timed_segments": timed, "mean_hot_minus_cool_end_s": (timed > 0).then(|| round3(time_delta / timed as f64)),
+                              "temperature_segments": sensed, "mean_hot_minus_cool_start_c": (sensed > 0).then(|| round3(temp_delta / sensed as f64))}))
 }
 
 /// Previous sessions' measured cost; bounded to prevent one interrupted session
@@ -2108,11 +2154,13 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     }
 
     // 1. Space-filling: balanced over knobs, values and knob pairs, crowded runs with the depth.
+    let alternate_heat = heat && calibrate_flag("CENTURION_HEAT_BLOCK_AB");
+    let mut hot_first = false;
     d.exec(cal, rn, &none, false)?;
     let mut n = 0;
     let init: Vec<Cfg> = model::design(&design_factors(&factors, &rn.unwritable), n_init, &mut rng, &dp.mix, &prior).into_iter().filter(|c| !cal.avoid_cfg(c)).collect();
     'init: for chunk in init.chunks(6) {
-        for cfg in cool_first(chunk.to_vec()) {
+        for cfg in thermal_block(chunk.to_vec(), alternate_heat, &mut hot_first) {
             if d.secs.is_finite() && d.t0.elapsed().as_secs_f64() > d.secs * (n_init as f64 / n_total as f64 + 0.1) { break 'init; }
             d.exec(cal, rn, &cfg, false)?;
             if ref_due(n) { d.exec(cal, rn, &none, false)?; }
@@ -2158,7 +2206,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             with_coverage(an.picks, dp.batch, &open, &dp.mix, seen, &mut rng)
         };
         let mut attempted = false;
-        for cfg in thermal_block(picks, batches) {
+        for cfg in thermal_block(picks, alternate_heat, &mut hot_first) {
             if cal.avoid_cfg(&cfg) || rn.refused(&cfg) { continue; }
             attempted = true;
             d.exec(cal, rn, &cfg, decision_picks.contains(&cfg))?;
@@ -2423,6 +2471,7 @@ fn session_quality(rows: &[Row], d: &Design, rn: &Runner) -> Value {
            "preflight_retries": rn.preflight_retries, "preflight_skips": rn.preflight_skips, "preflight_secs": round3(rn.preflight_secs), "seed": d.seed,
            "oom_uncertain": rn.oom_uncertain.get(b.oom_uncertain..).unwrap_or_default()});
     quality["run_telemetry"] = rn.run_history[d.phase.idx()].report();
+    if let Some(order) = thermal_order_summary(&d.runs) { quality["thermal_order"] = order; }
     d.record_completion(&mut quality, rn);
     quality
 }
@@ -2456,6 +2505,11 @@ fn quality_line(q: &Value) -> String {
             else if let Some(khz) = last["endpoint_khz"].as_f64() { s.push_str(&format!("; last endpoint clock {:.0} MHz (low confidence)",khz/1000.0)); }
             if let Some(w) = last["package_w"].as_f64() { s.push_str(&format!("; last package {w:.1} W")); }
             if let Some(b) = last["budget_start"].as_f64() {s.push_str(&format!("; start budget {:.0}% ({})",b*100.0,last["budget_source"].as_str().unwrap_or("?")));}
+        }
+    }
+    if let Some(o) = q.get("thermal_order") {
+        if let (Some(h), Some(c), Some(delta)) = (o["hot_first"].as_u64(), o["cool_first"].as_u64(), o["mean_hot_minus_cool_position"].as_f64()) {
+            s.push_str(&format!("; observed mixed thermal segments: {h} hot-first, {c} cool-first, hot-minus-cool mean position {delta:+.2}"));
         }
     }
     if q["ended_early"] == true { s.push_str("; ended early: the power source did not come back"); }
@@ -5285,6 +5339,101 @@ mod sim {
         // No suite runs during preflight: foreign disk traffic is a disturbance, the storage phase included.
         let disk = bench::Activity { disk_mb_s: bench::DISK_MB_S * 2.0, ..quiet };
         assert!(!preflight_quiet(0.0, &disk));
+    }
+
+    #[test]
+    fn thermal_mixed_blocks_alternate_across_stages_and_skip_single_states() {
+        let cool = vec![("vm.a".into(), "1".into())];
+        let hot = vec![("vm.a".into(), "1".into()), ("ctx.heat".into(), "hot".into())];
+        let input = vec![hot.clone(), cool.clone()];
+        let mut next_hot = false;
+        assert_eq!(thermal_block(input.clone(), false, &mut next_hot), vec![cool.clone(), hot.clone()]);
+        assert!(!next_hot);
+        assert_eq!(thermal_block(input.clone(), true, &mut next_hot), vec![cool.clone(), hot.clone()]);
+        assert!(next_hot);
+        assert_eq!(thermal_block(vec![cool.clone()], true, &mut next_hot), vec![cool.clone()]);
+        assert_eq!(thermal_block(vec![hot.clone()], true, &mut next_hot), vec![hot.clone()]);
+        assert!(next_hot, "single-state blocks cannot consume the opposite orientation");
+        assert_eq!(thermal_block(input, true, &mut next_hot), vec![hot, cool]);
+        assert!(!next_hot);
+    }
+
+    #[test]
+    fn thermal_order_summary_counts_only_bracketed_mixed_segments() {
+        let cool = vec![("vm.a".into(), "1".into())];
+        let hot = vec![("vm.a".into(), "1".into()), ("ctx.heat".into(), "hot".into())];
+        let cfgs = [Vec::new(), cool.clone(), hot.clone(), Vec::new(), hot.clone(), cool.clone(),
+                    Vec::new(), cool.clone(), Vec::new(), hot, cool];
+        let runs: Vec<_> = cfgs.into_iter().enumerate().map(|(i, cfg)| Run {
+            cfg, s: Sample::new(), order: i, t: i as u64, w: 1.0, temp: None, budget: None, full: true
+        }).collect();
+        let q = thermal_order_summary(&runs).unwrap();
+        assert_eq!(q["observed_mixed_segments"], json!(2));
+        assert_eq!(q["hot_first"], json!(1));
+        assert_eq!(q["cool_first"], json!(1));
+        assert_eq!(q["mean_hot_minus_cool_position"], json!(0.0));
+        assert_eq!(q["timed_segments"], json!(2));
+        assert_eq!(q["mean_hot_minus_cool_end_s"], json!(0.0));
+        assert!(q["mean_hot_minus_cool_start_c"].is_null());
+        assert!(thermal_order_summary(&runs[..3]).is_none(), "no trailing reference");
+    }
+
+    /// Prespecified synthetic acceptance: equal configurations in both thermal states,
+    /// linear order drift, per-block offsets and bounded independent noise. Every two
+    /// opposite blocks form ONE contrast for the existing paired t interval.
+    #[test]
+    fn thermal_order_bias_acceptance() {
+        const TRUTH: f64 = 0.02;
+        const SEEDS: u64 = 64;
+        const PAIRS: usize = 8;
+        const NOISE: f64 = 0.0005;
+        for drift in [-0.003, 0.0, 0.003] {
+            let mut covered = 0;
+            let mut bias = [0.0; 2];
+            for seed in 1..=SEEDS {
+                for (mode, alternate) in [false, true].into_iter().enumerate() {
+                    let mut rng = Rng::new(seed);
+                    let mut hot_first = false;
+                    let mut contrasts = Vec::new();
+                    for _ in 0..PAIRS {
+                        let mut pair = 0.0;
+                        for _ in 0..2 {
+                            let mut configs: Vec<Cfg> = ["1", "2"].into_iter().flat_map(|v| {
+                                let cool = vec![("vm.a".into(), v.into())];
+                                let mut hot = cool.clone(); hot.push(("ctx.heat".into(), "hot".into()));
+                                [cool, hot]
+                            }).collect();
+                            rng.shuffle(&mut configs);
+                            let offset = (rng.unit() - 0.5) * 0.1;
+                            let mut means = [0.0; 2];
+                            for (pos, cfg) in thermal_block(configs, alternate, &mut hot_first).iter().enumerate() {
+                                let hot = is_hot(cfg);
+                                let effect = if cfg[0].1 == "1" { -0.04 } else { 0.04 };
+                                let y = effect + if hot { TRUTH } else { 0.0 };
+                                means[usize::from(hot)] += (y + offset + drift * pos as f64 + (rng.unit() - 0.5) * NOISE) / 2.0;
+                            }
+                            pair += (means[1] - means[0]) / 2.0;
+                        }
+                        contrasts.push(pair);
+                    }
+                    let p = paired_stats(&contrasts).unwrap();
+                    assert_eq!(p.n, PAIRS);
+                    let err = (p.mean - TRUTH).abs();
+                    bias[mode] += err / SEEDS as f64;
+                    if alternate {
+                        assert!(err <= NOISE + 1e-12, "seed {seed}, drift {drift}: {err}");
+                        covered += usize::from(p.lo <= TRUTH && TRUTH <= p.hi);
+                    } else if drift != 0.0 {
+                        assert!(err >= 2.0 * drift.abs() - NOISE - 1e-12);
+                    }
+                }
+            }
+            let cover = covered as f64 / SEEDS as f64;
+            eprintln!("thermal order drift {drift:+.3}: fixed/alternating mean absolute bias {bias:?}, alternating 95% CI coverage {cover:.3}");
+            // Fixed before execution; no threshold tune to fit realized seeds.
+            assert!(cover >= 0.85, "95% CI coverage fell below 0.85 at drift {drift}: {cover}");
+            if drift != 0.0 { assert!(bias[1] < bias[0]); }
+        }
     }
 
     #[test]
