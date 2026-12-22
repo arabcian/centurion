@@ -172,3 +172,9 @@ Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60,
 - Doğrulama: gerçek rapor penceresi ekransız açıldı; sekiz satırda riskli, cezalı, kullanılamayan, okunamayan, önbellekli, zaten
   etkin, sahipli ve normal ayar denendi; eski geri okuma ayrıca, İngilizce ve Türkçe. Kalıcı test eklenmedi.
 - Kalan: gerçek kalibrasyon verisi olan makinede raporun gözle kontrolü.
+
+## CAL-K01 — Hızlı eleme, belirsizde tam ölçüm
+
+- Karar: **yazma onayı verilmedi**; kullanıcı kalan bütün maddeleri başka modele devretti.
+- Durum: **incelendi, kodlanmadı**. Simülasyonda iki aşamalı akış bugünkü bayraktan iyi, varsayılan tam ölçümden iyi değil.
+- Ölçüm tablosu, seçenekler ve kalan maddelerin tümü: `KALAN_ISLER_DEVIR_RAPORU_2026-12-22_TR.md`.
