@@ -39142,7 +39142,7 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Reading PCIe settings and state…</source><translation>PCIe ayarları ve durumu okunuyor…</translation></message>
         <message><source>PCIe state read complete.</source><translation>PCIe durumu okundu.</translation></message>
         <message><source>Capture %1 complete. New battery readings: %2.</source><translation>%1 ölçümü tamamlandı. Yeni pil okuması: %2.</translation></message>
-        <message><source>Observation ended · %1 samples</source><translation>Gözlem bitti · %1 örnek</translation></message>
+        <message><source>%1 · %2 samples</source><translation>%1 · %2 örnek</translation></message>
         <message><source>Capture stopped. Previous results are available.</source><translation>Ölçüm durduruldu. Önceki sonuçlar görüntülenebilir.</translation></message>
         <message><source>Reading controller capabilities and current thresholds…</source><translation>Denetleyici yetenekleri ve etkin eşikler okunuyor…</translation></message>
         <message><source>Reading loaded module values…</source><translation>Yüklü modülün değerleri okunuyor…</translation></message>
@@ -39329,6 +39329,8 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <name>LimitWatch</name>
         <message><source>ryzen_smu is not loaded.</source><translation>ryzen_smu yüklü değil.</translation></message>
         <message><source>Suspend and resume</source><translation>Uyku ve uyanma</translation></message>
+        <message><source>Planned length reached</source><translation>Planlanan süre doldu</translation></message>
+        <message><source>Stopped before the planned length</source><translation>Planlanan süreden önce durduruldu</translation></message>
     </context>
     <context>
         <name>NvmeLoad</name>
@@ -39885,8 +39887,8 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
             <translation>Dynamic Boost bu limiti yüke göre değiştirebilir. Limiti değiştiren bileşen belirlenemedi.</translation>
         </message>
         <message>
-            <source>GPU power rose from %1 W to %2 W without a lasting limit change.</source>
-            <translation>GPU gücü, kalıcı bir limit değişikliği olmadan %1 W'tan %2 W'a çıktı.</translation>
+            <source>GPU power rose from %1 W to %2 W without a lasting change of a GPU limit.</source>
+            <translation>GPU gücü, kalıcı bir GPU limiti değişikliği olmadan %1 W'tan %2 W'a çıktı.</translation>
         </message>
         <message>
             <source>Only consumption changed. A heavier load explains this without a change of settings.</source>
@@ -40196,6 +40198,18 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>A state changed without a notification in %1 of %2 action windows.</source><translation>%2 işlem kaydının %1 tanesinde durum, bildirim gelmeden değişti.</translation></message>
         <message><source>Something else can have changed it, or the firmware does not report it.</source><translation>Başka bir şey değiştirmiş olabilir ya da firmware bunu bildirmiyordur.</translation></message>
         <message><source>Keyboard backlight: not observed. The kernel reports no level for it.</source><translation>Klavye aydınlatması: gözlenmedi. Çekirdek bunun için bir düzey bildirmiyor.</translation></message>
+        <message><source>driver limit %1 W</source><translation>sürücü limiti %1 W</translation></message>
+        <message><source>GPU clocks held back by: %1</source><translation>GPU hızını sınırlayan: %1</translation></message>
+        <message><source>battery %1%</source><translation>pil %%1</translation></message>
+        <message><source>%1 %2 → %3 in one reading only</source><translation>%1 %2 → %3, yalnızca tek okumada</translation></message>
+        <message><source>Battery loss on the adapter first seen</source><translation>Şarj aleti bağlıyken pil kaybı ilk kez görüldü</translation></message>
+        <message><source>Observation started</source><translation>Gözlem başladı</translation></message>
+        <message><source>Timeline</source><translation>Zaman Çizelgesi</translation></message>
+        <message><source>Readings at that time</source><translation>O andaki okumalar</translation></message>
+        <message><source>Two times mean that it happened between two readings. Events close together need not have caused each other.</source><translation>İki saat yazıyorsa olay iki okumanın arasında olmuştur. Yakın zamanlı olaylar birbirinin nedeni olmayabilir.</translation></message>
+        <message><source>Only the first %1 of %2 events are listed.</source><translation>%2 olaydan yalnızca ilk %1 tanesi listelendi.</translation></message>
+        <message><source>Conditions</source><translation>Koşullar</translation></message>
+        <message><source>Condition</source><translation>Koşul</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

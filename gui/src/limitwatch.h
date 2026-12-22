@@ -15,7 +15,7 @@ public:
     LimitWatch(Sampler sampler, int lengthMs, int intervalMs, QObject *parent);
     /// `launcher` starts the helper for the CPU's effective limits; empty = firmware limits only.
     void start(const QString &launcher);
-    void stop();
+    void stop(bool complete = false);
     const healthtesting::LimitLog &log() const { return log_; }
     healthtesting::LimitLog &log() { return log_; }
     qint64 elapsedMs() const { return clock_.elapsed(); }

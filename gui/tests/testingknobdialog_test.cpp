@@ -170,12 +170,13 @@ static void watches() {
     watch.stop();
     watch.stop();
     CHECK(*count == 1 && !watch.log().report().toText().contains("effective limits were not read"));
+    CHECK(watch.log().ended == "Stopped before the planned length");
 
     // Without ryzen_smu it still watches, says so, and ends by itself.
     LimitWatch firmware(sampler, 300, 50, nullptr);
     const auto over = finished(firmware);
     firmware.start({});
-    CHECK(waitFor([&] { return *over == 1; }) && firmware.log().samples() >= 3);
+    CHECK(waitFor([&] { return *over == 1; }) && firmware.log().samples() >= 3 && firmware.log().ended == "Planned length reached");
     CHECK(firmware.log().report().toText().contains("effective limits were not read. ryzen_smu is not loaded."));
 }
 

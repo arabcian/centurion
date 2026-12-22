@@ -189,23 +189,25 @@ QMap<QString, QString> cpuConditions(const QString &root = {});
 /// The limits over an observation (LimitWatch): each change that a second sample confirms, and the events near it.
 class LimitLog {
 public:
-    void event(const QDateTime &at, const QString &text);
+    /// `since`: the last reading before a change that only the samples show. Invalid = the time is exact.
+    void event(const QDateTime &at, const QString &text, const QDateTime &since = {});
     void setLoad(const QDateTime &at, Load load);
     void add(const LimitSample &sample, const QDateTime &at);
     /// CPU package and GPU power of one sample, W. `gap`: a sleep or missed samples before it.
-    struct PowerPoint { QDateTime at; Load load = Load::None; std::optional<double> cpu, gpu; bool gap = false; };
+    struct PowerPoint { QDateTime at; Load load = Load::None; std::optional<double> cpu, gpu; bool gap = false; QString readings; };
     const QList<PowerPoint> &power() const { return power_; }
     /// Profile and power source of the first sample; empty = not readable.
     QPair<QString, QString> startConditions() const { return contexts_.isEmpty() ? QPair<QString, QString>{} : QPair{contexts_.first().profile, contexts_.first().supply}; }
     int samples() const { return samples_; }
     int changes() const { return int(changes_.size()); }
     diag::Report report() const;
+    QString ended;          // why the observation ended; empty = still running
     QString effectiveError; // why the CPU's effective limits are missing; empty = read
     /// health-reader "limit_sources" at both ends of the observation. An invalid time = not asked.
     struct Sources { QDateTime at; QJsonObject reply; QString error; } first, last;
 
 private:
-    struct Event { QDateTime at; QString text; };
+    struct Event { QDateTime at; QString text; QDateTime since; };
     struct Pending { QDateTime since, at; double value = 0; };
     /// `held` is the last reading of the new value; `seen` the last of the limit, whatever its value.
     enum class End { Open, Changed, Interrupted };
@@ -223,6 +225,7 @@ private:
     void trackBattery(const LimitSample &sample, const QDateTime &at);
     Loss currentLoss(const QString &end) const;
     void addLoss(diag::Report &out) const;
+    void addTimeline(diag::Report &out) const;
     void addSources(diag::Report &out) const;
     struct Phase {
         QDateTime at;
@@ -255,7 +258,7 @@ private:
     QMap<QString, Range> ranges_, measured_;
     QMap<QString, double> stable_;
     QMap<QString, Pending> pending_;
-    QMap<QString, QString> actors_, conditions_;
+    QMap<QString, QString> actors_, conditions_, firstConditions_;
     QString cpuSource_;
     acdrain::Stretch drain_;
     QList<Loss> losses_;

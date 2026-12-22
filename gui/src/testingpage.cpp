@@ -715,7 +715,7 @@ void TestingPage::startWatch() {
     watch_ = new LimitWatch([this, gpu = limitsGpu_->isChecked()](auto done) {
         readInBackground(this, [sampler = limitSampler_, gpu] { return sampler->sample(gpu); }, std::move(done));
     },
-                            minutes * 60000, minutes == 1 ? 2000 : 5000, this);
+                            minutes * 60000, minutes <= 15 ? 2000 : 5000, this);
     watchChanges_ = 0;
     connect(watch_, &LimitWatch::sampled, this, [this, minutes] {
         const auto &log = watch_->log();
@@ -739,7 +739,7 @@ void TestingPage::startWatch() {
                 log.last = std::move(sources);
                 if (!watch_) showReport(Limits, log.report());
             });
-        panes_[Limits].status->setText(tr("Observation ended · %1 samples").arg(log.samples()));
+        panes_[Limits].status->setText(tr("%1 · %2 samples").arg(log.ended).arg(log.samples()));
         std::exchange(watch_, nullptr)->deleteLater();
         updateControls();
     });
@@ -761,8 +761,8 @@ void TestingPage::showPower() {
         const auto label = QStringLiteral("%1 · %2").arg(point.at.toString(QStringLiteral("HH:mm:ss")), healthtesting::loadName(point.load));
         cutCpu |= point.gap || !point.cpu;
         cutGpu |= point.gap || !point.gpu;
-        if (point.cpu) cpu.append({x, *point.cpu, label, std::exchange(cutCpu, false)});
-        if (point.gpu) gpu.append({x, *point.gpu, label, std::exchange(cutGpu, false)});
+        if (point.cpu) cpu.append({x, *point.cpu, label, std::exchange(cutCpu, false), point.readings});
+        if (point.gpu) gpu.append({x, *point.gpu, label, std::exchange(cutGpu, false), point.readings});
     }
     limitsCpu_->setPoints(cpu, QStringLiteral(" W"), QStringLiteral("watts"));
     limitsGpuPower_->setPoints(gpu, QStringLiteral(" W"), QStringLiteral("watts"));
