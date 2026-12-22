@@ -10,6 +10,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
   an installed 2.0.0.
 
+### Intel Undervolt
+- A trial revert that fails (cancelled password prompt, failed reset) counts down and tries again until the offsets are
+  reset or kept, as in the NVIDIA tab.
+
 ### NVIDIA Curve Optimizer
 - A trial revert that fails (cancelled password prompt, failed reset) counts down and tries again until the curve is reset
   or kept. Before, the tested curve stayed active without protection.

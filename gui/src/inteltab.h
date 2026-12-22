@@ -39,6 +39,7 @@ protected:
     void hideEvent(QHideEvent *e) override;
 
 private:
+    friend struct IntelTabTestAccess;  // gui/tests/inteltrial_test.cpp
     void showTransitions();
     struct Row { QString key; QCheckBox *on; QDoubleSpinBox *val; QLabel *cur; };
     struct PlRow { QCheckBox *on; QDoubleSpinBox *w, *s; QLabel *cur; };
@@ -143,4 +144,5 @@ private:
     TrialBar *trial_ = nullptr;
     void revertTrial(quint64 id);  // "Trial apply": auto-revert unless kept
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
+    bool trialRevert_ = false;  // the next runOp is a trial's revert
 };

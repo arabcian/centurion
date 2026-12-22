@@ -12737,7 +12737,8 @@ Bunu yalnızca daha önce sınadığınız değerlerle yapın.</translation></me
         <message><source>%1 failed</source><translation>%1 başarısız oldu</translation></message>
         <message><source>%1 failed: %2</source><translation>%1 başarısız oldu: %2</translation></message>
         <message><source>Values read from the CPU.</source><translation>Değerler CPU'dan okundu.</translation></message>
-        <message><source>Trial over: voltage offsets back to 0 mV.</source><translation>Deneme süresi bitti: voltaj ofsetleri 0 mV'a döndü.</translation></message>
+        <message><source>Trial over: resetting the voltage offsets to 0 mV.</source><translation>Deneme süresi bitti: voltaj ofsetleri 0 mV'a sıfırlanıyor.</translation></message>
+        <message><source>Trial revert failed: the tested offsets may still be active. Trying again unless you keep them.</source><translation>Deneme geri alınamadı: denenen ofsetler hâlâ etkin olabilir. Korumayı seçmezseniz yeniden denenecek.</translation></message>
         <message><source>Save Profile</source><translation>Profili kaydet</translation></message>
         <message><source>Profile name:</source><translation>Profil adı:</translation></message>
         <message><source>Invalid Name</source><translation>Geçersiz ad</translation></message>

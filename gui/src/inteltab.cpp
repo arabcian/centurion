@@ -1326,8 +1326,14 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
     const QString op = req.value("op").toString();
     if (op != "status") log(tr("Sending '%1' via pkexec…").arg(op), "cmd");
     setBusy(true);
-    privileged::run(helperPath(), req, this, [this, op, then](const privileged::Result &r) {
+    const bool revert = std::exchange(trialRevert_, false);
+    privileged::run(helperPath(), req, this, [this, op, then, revert](const privileged::Result &r) {
         setBusy(false);
+        // The tested offsets may still be active: count down again and retry, until they are reset or kept.
+        if (revert && !r.ok()) {
+            log(tr("Trial revert failed: the tested offsets may still be active. Trying again unless you keep them."), "err");
+            trial_->arm([this, id = trialId_] { revertTrial(id); });
+        }
         if (!r.reached) { log(r.error, "err"); return; }
         const QJsonObject j = r.json;
         if (j.contains("boot_profile"))
@@ -1557,7 +1563,8 @@ bool IntelTab::trialActive() const { return trial_ && trial_->running(); }
 void IntelTab::revertTrial(quint64 id) {
     if (id != trialId_) { log(tr("Trial revert dropped: a newer write replaced that trial."), "cmd"); return; }
     if (busy_) { QTimer::singleShot(1500, this, [this, id] { revertTrial(id); }); return; }
-    log(tr("Trial over: voltage offsets back to 0 mV."), "cmd");
+    log(tr("Trial over: resetting the voltage offsets to 0 mV."), "cmd");
+    trialRevert_ = true;
     applyReset();
 }
 

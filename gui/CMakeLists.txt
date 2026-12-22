@@ -689,6 +689,17 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME gpucurve-minimal-nvml COMMAND centurion-gpucurve-test --minimal)
     set_tests_properties(gpucurve-minimal-nvml PROPERTIES TIMEOUT 30 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml-minimal")
+    # Trial revert on the real IntelTab: privileged:: stand-ins, no writes.
+    add_executable(centurion-inteltrial-test tests/inteltrial_test.cpp
+        src/inteltab.cpp src/inteltab.h src/trialbar.cpp src/trialbar.h src/unlock.cpp src/unlock.h
+        src/theme.cpp src/theme.h src/charts.cpp src/charts.h src/consolelog.cpp src/consolelog.h
+        src/userhelper.cpp src/userhelper.h
+        src/diagsources.cpp src/diagsources.h src/operationevents.h src/diagreportview.h)
+    target_link_libraries(centurion-inteltrial-test PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
+    target_compile_definitions(centurion-inteltrial-test PRIVATE QT_NO_KEYWORDS
+        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
+    add_test(NAME inteltrial COMMAND centurion-inteltrial-test)
+    set_tests_properties(inteltrial PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-ryzenadvanced-test tests/ryzenadvanced_test.cpp src/ryzenadvanced.cpp src/ryzenadvanced.h)
     target_link_libraries(centurion-ryzenadvanced-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-ryzenadvanced-test PRIVATE QT_NO_KEYWORDS)
