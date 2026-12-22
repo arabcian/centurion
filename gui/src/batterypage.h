@@ -12,6 +12,7 @@
 //   "ac_drain": newest 100 loss intervals on confirmed AC. t is localizable epoch ms,
 //               sec is sampled time, wh and pct (percentage points) are optional.
 // Minute samples exclude sleep (see the Sleep page). Advice rules live in batteryadvice.h.
+#include "acdrain.h"
 #include "sensorincarnation.h"
 #include "historywriter.h"
 #include <QElapsedTimer>
@@ -50,11 +51,9 @@ private:
     // An online baseline. Once sec > 0 the last ac_drain row tracks this run.
     // One uninterrupted stretch on a confirmed charger (same battery, scene, day, awake, same channels).
     // Net losses are measured from its start, so several sub-threshold steps add up.
-    struct Drain {
-        bool open = false, recorded = false;
+    struct Drain : acdrain::Stretch {
         qint64 start = 0;      // wall clock, ms
-        double sec = 0, wh = 0, prevWh = -1, baseWh = -1;
-        int pct = 0, prevPct = -1, basePct = -1;
+        double sec = 0;
         QString scene;
     };
 

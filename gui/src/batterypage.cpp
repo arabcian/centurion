@@ -492,61 +492,33 @@ void BatteryPage::trackDrain(const HistorySample &sample, bool steady, qint64 el
     const auto &b = sample.battery;
     const int pct = b.capacity >= 0 && b.capacity <= 100 ? b.capacity : -1;
     const double wh = !b.energyUsesLiveVoltage && std::isfinite(b.energyWh) ? b.energyWh : -1;
-    constexpr double NOISE_WH = 0.01;
-    // Each channel is compared with its own value at the start of the stretch. A channel that stops
-    // reading drops out of the stretch (what it lost so far stays); the stretch ends when no channel
-    // from its start is left, after a suspend or gap (steady) and on a recharge.
-    const bool pctOk = pct >= 0 && drain_.basePct >= 0, whOk = wh >= 0 && drain_.baseWh >= 0;
-    // A recharge ends the stretch: a rise since the previous reading (percent, or energy beyond noise),
-    // or back above the start.
-    const bool recharge = (pctOk && (pct > drain_.basePct || (drain_.prevPct >= 0 && pct > drain_.prevPct)))
-        || (whOk && (wh > drain_.baseWh + NOISE_WH || (drain_.prevWh >= 0 && wh > drain_.prevWh + NOISE_WH)));
-    const bool counts = drain_.open && steady && (pctOk || whOk) && !recharge;
-    if (counts) {
-        drain_.sec += elapsedMs / 1000.0;
-        if (!pctOk) drain_.basePct = -1;
-        if (!whOk) drain_.baseWh = -1;
-        double netWh = whOk ? drain_.baseWh - wh : 0;
-        // A small rise is noise: offset it against the start before anything is recorded.
-        if (whOk && netWh < 0) { if (!drain_.recorded) drain_.baseWh = wh; netWh = 0; }
-        // Percent and energy are judged separately. A percent drop that the energy counter contradicts
-        // (no net energy loss) is only a suspect reading: it counts once the next reading still shows it.
-        const bool energyAgrees = !whOk || netWh > 0;
-        const int seen = energyAgrees || drain_.prevPct < 0 ? pct : std::max(pct, drain_.prevPct);
-        const int netPct = pctOk ? std::max(0, drain_.basePct - seen) : 0;
-        const bool whLoss = std::round(netWh * 1e6) >= NOISE_WH * 1e6;
+    const bool recorded = drain_.recorded;
+    const auto step = drain_.advance(pct, wh, steady);
+    const bool counts = step != acdrain::Stretch::Step::Ended;
+    if (counts) drain_.sec += elapsedMs / 1000.0;
+    if (step == acdrain::Stretch::Step::Grew) {
         // Recorded (or updated) only when the loss of the stretch grows: one row per stretch.
-        const bool grew = netPct > drain_.pct || (whLoss && std::round(netWh * 100) > std::round(drain_.wh * 100));
-        if (grew && netPct < 50 && netWh < 50) {
-            auto rows = data_.value("ac_drain").toArray();
-            if (drain_.recorded && !rows.isEmpty()) rows.removeLast();
-            drain_.wh = std::max(drain_.wh, whLoss ? netWh : 0.0);
-            drain_.pct = std::max(drain_.pct, netPct);
-            QJsonObject row{{"t", drain_.start}, {"sec", std::round(drain_.sec)}, {"scene", drain_.scene}};
-            if (drain_.wh >= 0.005) row["wh"] = std::round(drain_.wh * 100) / 100;
-            if (drain_.pct > 0) row["pct"] = drain_.pct;
-            rows.append(row);
-            while (rows.size() > MAX_DRAINS) rows.removeFirst();
-            data_["ac_drain"] = rows;
-            drain_.recorded = true;
-            // HC18 reads the file even while the game is still running.
-            save();
-            if (isVisible()) refreshDrains();
-        }
+        auto rows = data_.value("ac_drain").toArray();
+        if (recorded && !rows.isEmpty()) rows.removeLast();
+        QJsonObject row{{"t", drain_.start}, {"sec", std::round(drain_.sec)}, {"scene", drain_.scene}};
+        if (drain_.wh >= 0.005) row["wh"] = std::round(drain_.wh * 100) / 100;
+        if (drain_.pct > 0) row["pct"] = drain_.pct;
+        rows.append(row);
+        while (rows.size() > MAX_DRAINS) rows.removeFirst();
+        data_["ac_drain"] = rows;
+        // HC18 reads the file even while the game is still running.
+        save();
+        if (isVisible()) refreshDrains();
     }
     // The scene at the start owns the preceding stretch. Split at a scene or day change, and start over
     // after anything that interrupted it.
     if (!counts || drain_.scene != sample.scene ||
         QDateTime::fromMSecsSinceEpoch(drain_.start).date() != QDateTime::fromMSecsSinceEpoch(sample.wall).date()) {
         drain_ = {};
-        drain_.open = wh >= 0 || pct >= 0;
+        drain_.begin(pct, wh);
         drain_.start = sample.wall;
         drain_.scene = sample.scene;
-        drain_.baseWh = wh;
-        drain_.basePct = pct;
     }
-    drain_.prevWh = wh;
-    drain_.prevPct = pct;
 }
 
 static batteryadvice::ChargeModes readChargeModes(const QString &file) {
