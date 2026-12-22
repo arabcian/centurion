@@ -1,5 +1,7 @@
 # Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04, CAL-K10, SC-PREVIEW, PERF-02, CAL-K09, CAL-S05
 
+**Tarihsel devir:** Kullanıcı son turda tüm testleri Claude'a devretti. Güncel toplu kapsam ve CAL-A03 için [CLAUDE_TEST_DEVIR_2026-12-22_TR.md](CLAUDE_TEST_DEVIR_2026-12-22_TR.md) belgesine geç. Bu dosya önceki talimatların tarihsel kaydıdır.
+
 22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · önceki kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` · CAL-K10: `332ca127` · SC-PREVIEW: `d49e45ba` · PERF-02: `9b51ce6b9d7c8704750f31977d5eb3d9a1cc58de` · CAL-K09: `2c1f7af265c100d31931443f6c6fda5ac8eb85db` · CAL-S05: bu belgeyi kodla birlikte değiştiren commit
 
 ## 1. Devralacak ChatGPT modeline

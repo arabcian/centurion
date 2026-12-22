@@ -46,8 +46,11 @@ private:
     void tick();
     void fill();
     void fillDurations();
+    void loadChanged();
     void setIdle(bool idle);
     void note(const QString &text, const char *color);
+    static QString loadName(const QString &load);
+    static QString loadTip(const QString &load);
     QString cpuName(int cpu) const;
     QString cpuList(const QList<int> &cpus) const;
     int totalSeconds() const;
@@ -71,6 +74,7 @@ private:
     QJsonObject curveRecord_;  // CurvePage::currentCurve at the start: fingerprint and values of the curve under test
     QHash<int, std::pair<int, int>> coreOf_;  // AMD: logical CPU -> (CCD, core slot), the keys of the Curve Optimizer values
     qint64 id_ = 0;
+    int durationKind_ = -1;  // which list duration_ holds: 0 whole run, 1 per core
     int seconds_ = 0, cycles_n_ = 1, faults_ = 0;
     QList<int> faultCpus_;
     bool releasingPreset_ = false;

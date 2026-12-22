@@ -74,7 +74,7 @@ use centurion_helpers::calib::{self, Benches, Calibration, Metric, Objective, Ph
 use centurion_helpers::model::{self, Cfg, Factor, Joint, Mix, Model, Problem, Rng};
 use centurion_helpers::tune;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
@@ -1594,7 +1594,7 @@ fn oom_cull(cal: &mut Calibration, run: &mut dyn FnMut(&Cfg) -> Result<Option<Do
     Ok(())
 }
 
-struct Analysis { risk: f64, doubt_pairs: usize, optima: Vec<(Goal, Cfg, f64, f64)>, picks: Vec<Cfg>, r2: f64, cover: f64 }
+struct Analysis { risk: f64, doubt_pairs: usize, optima: Vec<(Goal, Cfg, f64, f64)>, picks: Vec<Cfg>, r2: f64, cover: f64, local: LocalScreen }
 
 /// A goal's objective weights in one phase: the IO phase's objectives count with the storage
 /// weight, exactly as autotune weighs them, so the margin means the same in both.
@@ -1615,7 +1615,50 @@ fn goal_models(space: &Arc<model::Space>, fits: &[Option<Arc<model::Fit>>; 4], p
 
 /// How one candidate run is chosen: its expected cost in seconds (`cost`), and whether the design varies
 /// heat (`heat`: every candidate also enters heat-soaked, and the choice decides which state is run).
-struct Choice<'a> { cost: &'a dyn Fn(&Cfg) -> f64, heat: bool }
+struct Choice<'a> { cost: &'a dyn Fn(&Cfg) -> f64, heat: bool, local_sensitivity: bool }
+
+#[derive(Default)]
+struct LocalScreen { checks: usize, screened: usize }
+
+/// Only one real key may differ (including a return to reference); heat
+/// and all other context dimensions must match exactly.
+fn local_neighbours(a: &Cfg, b: &Cfg) -> bool {
+    let same_ctx = |a: &Cfg, b: &Cfg| a.iter().filter(|(k, _)| model::is_ctx(k)).all(|kv| b.contains(kv));
+    if !same_ctx(a, b) || !same_ctx(b, a) { return false; }
+    let changed = a.iter().filter(|(k, v)| !model::is_ctx(k) && !b.iter().any(|(bk, bv)| bk == k && bv == v)).count();
+    let added = b.iter().filter(|(k, _)| !model::is_ctx(k) && !a.iter().any(|(ak, _)| ak == k)).count();
+    changed + added == 1
+}
+
+/// Keep the original acquisition order and diversity penalty. Optional
+/// screening may skip at most two random candidates, each with a previously
+/// picked local neighbour in this batch and enough remaining positive picks
+/// to fill the requested batch. No persistent exclusions or new measurements.
+fn select_acquisitions(pool: &[Cfg], mut score: Vec<f64>, protected: &BTreeSet<Cfg>, want: usize, enabled: bool,
+                       mut negligible: impl FnMut(&Cfg, &Cfg) -> bool) -> (Vec<Cfg>, LocalScreen) {
+    let mut picks: Vec<Cfg> = Vec::new();
+    let mut stats = LocalScreen::default();
+    while picks.len() < want {
+        let Some((bi, &bv)) = score.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)) else { break };
+        if bv <= 0.0 { break; }
+        let c = &pool[bi];
+        if enabled && bv.is_finite() && stats.screened < 2 && stats.checks < 24 && !protected.contains(c)
+            && score.iter().filter(|s| s.is_finite() && **s > 0.0).count() > want - picks.len() {
+            if let Some(neighbour) = picks.iter().find(|p| local_neighbours(c, p)) {
+                stats.checks += 1;
+                if negligible(c, neighbour) {
+                    score[bi] = -1.0;
+                    stats.screened += 1;
+                    continue;
+                }
+            }
+        }
+        for (i, p) in pool.iter().enumerate() { let sh = p.iter().filter(|kv| c.contains(kv)).count(); if sh > 0 { score[i] *= 0.5f64.powi(sh as i32); } }
+        score[bi] = -1.0;
+        picks.push(c.clone());
+    }
+    (picks, stats)
+}
 
 /// Per goal: the best combination, how much doubt is left in its decisions (and, with
 /// `pair_k`, in the interactions among the knobs that matter), and which experiments would
@@ -1655,6 +1698,8 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
         p
     }).collect();
     let (mut risk, mut doubt_pairs, mut optima, mut targets, mut pool) = (0.0, 0, Vec::new(), Vec::new(), Vec::<Cfg>::new());
+    let screen = want > 0 && ch.local_sensitivity && matches!(phase, Phase::Idle | Phase::Load);
+    let mut protected = BTreeSet::new();
     for ((g, _, cool), p) in joints.iter().zip(&probs) {
         let mut sel = p.optimize(&vec![0; keys.len()], rng, 6);
         p.prune(&mut sel, model::RISK_Z, MARGIN);
@@ -1664,7 +1709,8 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
         risk += 0.5 * pt.iter().map(|t| t.pwrong).sum::<f64>();
         doubt_pairs += pt.iter().filter(|t| t.pwrong > 0.2).count();
         t.extend(pt);
-        pool.extend(p.pool(&sel, &t, 40, rng));
+        if screen { pool.extend(p.pool_protected(&sel, &t, 40, rng, &mut protected)); }
+        else { pool.extend(p.pool(&sel, &t, 40, rng)); }
         let cfg = p.cfg(&sel);
         let (mu, var) = cool.eval(&cfg);
         optima.push((*g, cfg, mu, var.sqrt()));
@@ -1672,25 +1718,33 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
     }
     // Keep the optimizer's seeded pool draws above identical across callers. Reports,
     // dose refinement and confirmation need the optima but never consume acquisition scores.
-    if want == 0 { return Some(Analysis { risk, doubt_pairs, optima, picks: Vec::new(), r2, cover }); }
+    if want == 0 { return Some(Analysis { risk, doubt_pairs, optima, picks: Vec::new(), r2, cover, local: LocalScreen::default() }); }
     pool.retain(|c| !c.is_empty());
     // Heat as a design factor: every candidate is also offered heat-soaked; the value per second
     // decides the state (it used to be a coin flip, 30 % of the picks heated).
-    if ch.heat { let hot: Vec<Cfg> = pool.iter().filter(|c| !is_hot(c)).map(|c| { let mut h = c.clone(); h.push(("ctx.heat".into(), "hot".into())); h }).collect(); pool.extend(hot); }
+    if ch.heat {
+        let hot: Vec<Cfg> = pool.iter().filter(|c| !is_hot(c)).map(|c| {
+            let mut h = c.clone(); h.push(("ctx.heat".into(), "hot".into()));
+            if screen && protected.contains(c) { protected.insert(h.clone()); }
+            h
+        }).collect();
+        pool.extend(hot);
+    }
     pool.sort(); pool.dedup();
     let mut score = vec![0.0; pool.len()];
     for (p, t) in probs.iter().zip(&targets) { for (i, a) in p.acquisition(t, &pool).into_iter().enumerate() { score[i] += a; } }
     for (s, c) in score.iter_mut().zip(&pool) { *s /= (ch.cost)(c).max(0.1); }
-    let mut picks = Vec::new();
-    for _ in 0..want {
-        let Some((bi, &bv)) = score.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)) else { break };
-        if bv <= 0.0 { break; }
-        let c = pool[bi].clone();
-        for (i, p) in pool.iter().enumerate() { let sh = p.iter().filter(|kv| c.contains(kv)).count(); if sh > 0 { score[i] *= 0.5f64.powi(sh as i32); } }
-        score[bi] = -1.0;
-        picks.push(c);
-    }
-    Some(Analysis { risk, doubt_pairs, optima, picks, r2, cover })
+    let (picks, local) = select_acquisitions(&pool, score, &protected, want, screen, |a, b| {
+        let Some(m) = joints.first().and_then(|(_, j, _)| j.model(phase.idx())) else { return false };
+        // A run observes the actual context/heat state, not the goal mixture.
+        let with_context = |c: &Cfg| {
+            let mut out = c.clone();
+            for kv in base { if !out.iter().any(|(k, _)| k == &kv.0) { out.push(kv.clone()); } }
+            out
+        };
+        m.local_sensitivity_negligible(&with_context(a), &with_context(b), MARGIN)
+    });
+    Some(Analysis { risk, doubt_pairs, optima, picks, r2, cover, local })
 }
 
 /// Two fifths of a sequential batch go to the knobs and values measured least so far. Doubt alone
@@ -1910,7 +1964,7 @@ struct Design<'a> { phase: Phase, bs: Benches, fast_scan: bool, sess: u64, n_tot
                     /// The seed of the design's random stream (`design_seed`), kept in its quality record.
                     seed: u64,
                     /// What the runs cost, for the phase's deadline (`Design::may_start`).
-                    clock: Clock, retune: Retune, dependency: DependencyChecks }
+                    clock: Clock, retune: Retune, dependency: DependencyChecks, local: LocalScreen }
 
 /// Opt-in diagnostic classification, not a new model feature or Verify/Apply path.
 const DEPENDENCY_LIMIT: usize = 3;
@@ -2168,6 +2222,9 @@ impl Design<'_> {
         quality["overrun_s"] = json!(round3((-self.left_s()).max(0.0)));
         quality["restore_s"] = json!(round3(rn.restore_s - self.q0.restore_s));
         self.retune.record_quality(quality);
+        if calibrate_flag("CENTURION_LOCAL_SENSITIVITY") && matches!(self.phase, Phase::Idle | Phase::Load) {
+            quality["local_sensitivity"] = json!({"checks": self.local.checks, "screened": self.local.screened});
+        }
         if self.dependency.enabled {
             quality["dependency_control"] = json!({"limit": DEPENDENCY_LIMIT, "stale": self.dependency.stale, "checks": self.dependency.records});
         }
@@ -2240,7 +2297,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let cost = run_cost_hint(cal, phase, &rn.c.cx, est_secs(phase, bs, rn.c.scale).max(1.0));
     let heat_secs = rn.c.heat_secs;
     let run_cost = move |c: &Cfg| cost + if is_hot(c) { heat_secs } else { 0.0 };
-    let ch = Choice { cost: &run_cost, heat };
+    let ch = Choice { cost: &run_cost, heat, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY") };
     let n_total = ((budget / cost) as usize).clamp(12, dp.cap);
     let prior: Vec<Cfg> = cal.rows.iter().filter(|r| covers(r, phase, &rn.c.cx, rn.c.battery)).map(|r| r.cfg.clone()).collect();
     let n_init = initial_design_count(n_total, dp.init, &factors, &prior);
@@ -2252,7 +2309,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                          meta: Meta::new(cal, if phase == Phase::Dev || rn.c.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, rn.c.cx.clone()),
                          strategy: dp.name, tries: 0, checked: false, soak0: rn.soak_s, q0: QualityBase::of(rn), seed,
                          clock: Clock { hint: cost, heat_s: heat_secs, ..Default::default() }, retune: Retune::default(),
-                         dependency: DependencyChecks { enabled: phase == Phase::Idle && calibrate_flag("CENTURION_DEPENDENCY_CHECK"), ..Default::default() } };
+                         dependency: DependencyChecks { enabled: phase == Phase::Idle && calibrate_flag("CENTURION_DEPENDENCY_CHECK"), ..Default::default() }, local: LocalScreen::default() };
     rn.disp0 = None;
     rn.barren = 0;
     // Quality metadata belongs to this phase rather than previous phases.
@@ -2301,7 +2358,21 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let (mut batches, mut exploring) = (0, false);
     let mut last_retune_rows = d.runs.len();
     while d.runs.len() + dp.batch + 1 + reserve <= dp.cap && d.left() >= dp.batch + 1 + reserve {
-        let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, dp.batch, &mut rng, &rn.c.cx, &rn.bad(cal), &ch) else { break };
+        // No reuse across contexts: require current-protocol, same-source,
+        // clean full evidence in this context and turn screening off on
+        // observed reference/power instability. Normal acquisition remains.
+        let local_enabled = ch.local_sensitivity && matches!(phase, Phase::Idle | Phase::Load) && !d.dependency.stale
+            && rn.power_waits == d.q0.power_waits && !rn.shifted
+            && !cal.quality.iter().rev().find(|q| q["sess"] == json!(sess) && q["phase"] == name).is_some_and(|q| q.get("baseline_shift").is_some())
+            && {
+                let bv = calib::bench_version(phase);
+                cal.rows.iter().filter(|r| r.phase == phase && r.cx == rn.c.cx && r.bv == bv
+                    && r.src == d.meta.src && r.kernel == d.kernel && !cal.env.is_empty()
+                    && cal.sess_env.get(&r.sess) == Some(&cal.env) && !r.field && r.w.is_finite() && r.w >= 0.999
+                    && r.y.iter().all(|y| y.is_finite())).take(16).count() == 16
+            };
+        let batch_choice = Choice { cost: ch.cost, heat: ch.heat, local_sensitivity: local_enabled };
+        let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, dp.batch, &mut rng, &rn.c.cx, &rn.bad(cal), &batch_choice) else { break };
         if confirm {
             confirm_runs = confirmation_reserve(&an.optima, dp.reps);
             reserve = confirm_runs + refinement_cost(dp.ladder);
@@ -2318,6 +2389,11 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
         // Coverage picks that also occur in this set are conservatively measured in full.
         let decision_picks = if d.fast_scan && !settled { an.picks.clone() } else { Vec::new() };
         let coverage_only = settled || an.picks.is_empty();
+        if !coverage_only {
+            d.local.checks += an.local.checks;
+            d.local.screened += an.local.screened;
+            if an.local.screened > 0 { eprintln!("{name}: locally screened {} optional acquisition candidate(s)", an.local.screened); }
+        }
         let mut picks = if coverage_only {
             if settled && !exploring { eprintln!("{name}: decisions are settled; the rest of the session fills gaps ({})", dp.name); exploring = true; }
             model::design(&open, dp.batch, &mut rng, &dp.mix, &seen).into_iter().filter(|c| !cal.avoid_cfg(c)).collect()
@@ -2647,6 +2723,7 @@ fn session_quality(rows: &[Row], d: &Design, rn: &Runner) -> Value {
         "cold_cache": std::env::var_os("CENTURION_COLD_CACHE").as_deref() == Some(std::ffi::OsStr::new("1")),
         "heat_block_ab": calibrate_flag("CENTURION_HEAT_BLOCK_AB"),
         "dependency_check": calibrate_flag("CENTURION_DEPENDENCY_CHECK"),
+        "local_sensitivity": calibrate_flag("CENTURION_LOCAL_SENSITIVITY"),
         "preflight": calibrate_flag("CENTURION_PREFLIGHT"),
         "preflight_strict": calibrate_flag("CENTURION_PREFLIGHT_STRICT"),
         "adaptive_budget": calibrate_flag("CENTURION_ADAPTIVE_BUDGET"),
@@ -2834,7 +2911,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
         let Some(pf) = cal.phase_fit(ph) else { continue };
         let factors: Vec<Factor> = its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect();
         let Some(an) = analyse(goal_models(&pf.set.space, &pf.fits, ph), ph, &factors, &cal.unsafe_sets, 0, dp.pairs, dp.crowd, &mut Rng::new(seed), &cal.ctx_cfg(ph, &ctx.cx),
-                               &Choice { cost: &|_| 1.0, heat: false }) else { continue };
+                               &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: false }) else { continue };
         println!("{}: {} run(s), model R² {:.2}, 90 % interval coverage {:.0} %, decision doubt {:.2}, interactions up to {}", ph.name(),
                  pf.set.nrows(), an.r2, an.cover * 100.0, an.risk, if pf.set.space.order >= 3 { "triples" } else { "pairs" });
         for (g, cfg, mu, sd) in &an.optima { println!("  {:<30} {} change(s), predicted {:+.3} ± {:.3}", g.label(), cfg.len(), mu, sd); }
@@ -4745,16 +4822,16 @@ mod tests {
         let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
         let an = |ch: &Choice| analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, &fs, &[], 6, 4, 3, &mut Rng::new(1), &Vec::new(), ch).unwrap();
         let report = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, &fs, &[], 0, 4, 3, &mut Rng::new(1), &Vec::new(),
-                             &Choice { cost: &|_| panic!("report requested acquisition scoring"), heat: true }).unwrap();
+                             &Choice { cost: &|_| panic!("report requested acquisition scoring"), heat: true, local_sensitivity: false }).unwrap();
         let hot = |a: &Analysis| a.picks.iter().filter(|c| is_hot(c)).count();
-        let cheap = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 6.0 } else { 5.0 }, heat: true });
+        let cheap = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 6.0 } else { 5.0 }, heat: true, local_sensitivity: false });
         assert_eq!(report.optima, cheap.optima);
         assert_eq!(report.risk, cheap.risk);
         assert!(report.picks.is_empty());
         assert!(hot(&cheap) >= 1, "a cheap soak is worth it here: {:?}", cheap.picks);
-        let dear = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 1e4 } else { 5.0 }, heat: true });
+        let dear = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 1e4 } else { 5.0 }, heat: true, local_sensitivity: false });
         assert_eq!(hot(&dear), 0, "{:?}", dear.picks);
-        assert_eq!(hot(&an(&Choice { cost: &|_| 5.0, heat: false })), 0);
+        assert_eq!(hot(&an(&Choice { cost: &|_| 5.0, heat: false, local_sensitivity: false })), 0);
     }
     #[test]
     fn race_options_and_order() {
@@ -4913,6 +4990,41 @@ mod tests {
     fn run(cfg: Cfg, s: &[(Metric, f64)]) -> Run { Run { cfg, s: s.iter().copied().collect(), order: 0, t: 0, w: 1.0, temp: None, budget: None, full: true } }
 
     #[test]
+    fn local_sensitivity_screening_protects_targets_and_budget() {
+        let a = vec![("cpu.a".into(), "1".into())];
+        let b = vec![("cpu.a".into(), "2".into())];
+        let c = vec![("cpu.b".into(), "1".into())];
+        let d = vec![("cpu.c".into(), "1".into())];
+        let mut hot = b.clone(); hot.push(("ctx.heat".into(), "hot".into()));
+        assert!(local_neighbours(&a, &b));
+        assert!(!local_neighbours(&a, &c));
+        assert!(!local_neighbours(&a, &hot));
+        assert!(local_neighbours(&a, &vec![]));
+        let pool = vec![a.clone(), b.clone(), c.clone(), d.clone()];
+        let scores = vec![4.0, 3.0, 2.0, 1.0];
+        let (off, log) = select_acquisitions(&pool, scores.clone(), &BTreeSet::new(), 2, false, |_, _| panic!("disabled"));
+        assert_eq!(off, vec![a.clone(), b.clone()]);
+        assert_eq!(log.checks, 0);
+        let (on, log) = select_acquisitions(&pool, scores.clone(), &BTreeSet::new(), 2, true, |_, _| true);
+        assert_eq!(on, vec![a.clone(), c]);
+        assert_eq!(log.screened, 1);
+        let protected = BTreeSet::from([b.clone()]);
+        let (kept, log) = select_acquisitions(&pool, scores.clone(), &protected, 2, true, |_, _| panic!("protected"));
+        assert_eq!(kept, off);
+        assert_eq!(log.screened, 0);
+        let (wide, log) = select_acquisitions(&pool, scores.clone(), &BTreeSet::new(), 2, true, |_, _| false);
+        assert_eq!(wide, off);
+        assert_eq!(log.checks, 1);
+        let (full, log) = select_acquisitions(&pool, scores, &BTreeSet::new(), 4, true, |_, _| panic!("no spare candidate"));
+        assert_eq!(full.len(), 4);
+        assert_eq!(log.screened, 0);
+        let pool: Vec<Cfg> = (1..=7).map(|i| vec![("cpu.a".into(), i.to_string())]).collect();
+        let (bounded, log) = select_acquisitions(&pool, vec![7., 6., 5., 4., 3., 2., 1.], &BTreeSet::new(), 3, true, |_, _| true);
+        assert_eq!(bounded.len(), 3);
+        assert_eq!(log.screened, 2);
+    }
+
+    #[test]
     fn dependency_control_repeats_only_strong_singleton_effects() {
         let meta = Meta { src: calib::PowerSrc::Rapl, cx: "test".into(), sd: std::array::from_fn(|_| BTreeMap::new()) };
         let cfg = vec![("test.knob".into(), "1".into())];
@@ -5043,7 +5155,7 @@ mod tests {
         let refs = BTreeMap::new();
         let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::default(),
-                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default() };
+                             seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
         let mut cal = Calibration::default();
         // Too few runs to make rows: nothing to keep, and no empty session record either.
         d.runs.push(run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]));
@@ -5070,7 +5182,7 @@ mod tests {
         let refs = BTreeMap::new();
         let d = Design { phase: Phase::Load, bs: Benches::default(), fast_scan: false, sess: 8, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                          t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::of(&rn),
-                         seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default() };
+                         seed: 0, clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
         // The second phase: 2 thrown away, one more refusal, one IRQ storm, one disk one.
         rn.dropped += 2;
         rn.unwritable.push(("vm.b".into(), "1".into()));
@@ -5662,7 +5774,7 @@ mod sim {
         let an_of = |runs: &[(Cfg, f64)], want: usize, rng: &mut Rng| -> Option<Analysis> {
             let ps = PhaseSet::build(fs.to_vec(), rows(runs))?;
             let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
-            analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false })
+            analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY") })
         };
         let mut last: Option<Cfg> = None;
         while runs.len() + 6 <= budget {

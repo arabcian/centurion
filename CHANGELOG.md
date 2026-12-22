@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [0.9.0] - 2026-12-21
 
 ### Calibration
+- Opt-in `CENTURION_LOCAL_SENSITIVITY` screens a bounded number of optional idle/load experiment candidates against an already picked local neighbour, only with identified, tight per-objective contrasts and matching context evidence. Keep target-derived probes, coverage, defaults and safety/confirmation gates; validation pending.
 - Opt-in `CENTURION_HEAT_BLOCK_AB` now alternates mixed thermal blocks across initial and sequential designs, skipping single-state blocks when advancing the orientation. Report observed order, elapsed-time and measured temperature balance; add prespecified synthetic order-bias acceptance. Default routing and thermal gates are unchanged.
 - Reject under-sampled or strongly serially dependent latency tails instead of treating them as measured objectives. Preserve medians and other available metrics; keep existing probe duration caps.
 - Opt-in `CENTURION_FAST_SCAN` now uses full idle probes for decision-uncertainty candidates, while keeping periodic full coverage, reference and confirmation probes. The default full-measurement path is unchanged. Quality and hardware acceptance are pending.
@@ -59,6 +60,9 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   repeated confirmation shows how long it has been error-free. A search interrupted in that mode can be resumed again:
   its journal was refused as inconsistent, and the crashed offset was not kept.
 - CPU test: *FFT in RAM*, larger than the L3 cache (`centurion-cpustress --load fftram`).
+- CPU test: ZenSMU's six stress workloads (transient, mixed, integer, floating point, cache, memory), checked against
+  a reference from two other cores instead of a second run on the same core. The loads of CO Search can be chosen here
+  too: CO cycle, core switching and power limit. Every load says what it does on hover.
 - Optimizations → Devices: NPU power mode, with firmware, clocks, power and load on hover. Only where `amdxdna` runs.
 
 ### Intel Undervolt
