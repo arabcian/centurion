@@ -285,13 +285,20 @@ int main(int argc, char **argv) {
     auto trialReport = sleepReport(trials);
     CHECK(trialReport.tables.at(1).title == "Sleep Trials" && trialReport.tables.at(2).title == "Sleep Trials by Condition");
     CHECK(trialReport.tables.at(2).rows.size() == 2); // S3 and s2idle are never one row
-    CHECK(trialReport.tables.at(1).rows.at(1).value(3) == "50 %" && trialReport.tables.at(1).rows.at(0).value(3) == "—");
+    CHECK(trialReport.tables.at(1).rows.at(1).value(4) == "50 %" && trialReport.tables.at(1).rows.at(0).value(4) == "—");
+    CHECK(trialReport.tables.at(1).rows.at(1).value(1) == "s2idle" && trialReport.tables.at(1).rows.at(1).value(2) == "Unknown"); // an old log line
     CHECK(contains(trialReport, "Not answered") && contains(trialReport, "S0ixThreshold=256") && contains(trialReport, "S0ixThreshold=not applicable"));
     // No hardware counter and no saved event log are unknown, not zero and not "no events".
     SleepEvidence bare{{slept(t0 + 60, "s2idle")}, {}, {}, bootA, {}, false, {}};
     trialReport = sleepReport(sleepResolve({mark(t0)}, bare));
-    CHECK(trialReport.tables.at(1).rows.first().value(3) == "Unknown" && trialReport.tables.at(1).rows.first().value(6) == "Unknown");
+    CHECK(trialReport.tables.at(1).rows.first().value(4) == "Unknown" && trialReport.tables.at(1).rows.first().value(7) == "Unknown");
     CHECK(trialReport.tables.at(2).rows.first().value(8) == "Unknown" && trialReport.tables.at(2).rows.first().value(9) == "Unknown");
+    // Selected and entered are two columns, and the entered one decides the group.
+    auto other = slept(t0 + 60, "s2idle", "300000000");
+    other.insert("entered", "deep");
+    trialReport = sleepReport(sleepResolve({mark(t0)}, SleepEvidence{{other}, {}, {}, bootA, {}, true, {}}));
+    CHECK((trialReport.tables.at(1).rows.first().mid(1, 2) == QStringList{"s2idle", "S3 (deep)"}) && trialReport.tables.at(1).rows.first().value(4) == "—");
+    CHECK(trialReport.tables.at(2).rows.first().first() == "S3 (deep)" && contains(trialReport, "S0ixThreshold=not applicable"));
     // S0ix off: different thresholds are the same condition.
     bare.sleeps << slept(t0 + 2000, "s2idle");
     CHECK(sleepReport(sleepResolve({mark(t0, "0", "256"), mark(t0 + 1000, "0", "1024")}, bare)).tables.at(2).rows.size() == 1);

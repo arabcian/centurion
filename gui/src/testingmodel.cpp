@@ -1200,7 +1200,7 @@ QJsonArray sleepResolve(const QJsonArray &trials, const SleepEvidence &evidence)
             bool then = false, now = false;
             const int failsThen = trial.value(QStringLiteral("fail")).toString().toInt(&then), failsNow = sleep->value(QStringLiteral("fail_total")).toString().toInt(&now);
             trial.insert(QStringLiteral("state"), then && now && failsNow > failsThen ? QStringLiteral("refused") : QStringLiteral("resumed"));
-            for (const auto *key : {"start", "end", "kind", "mode", "hw_sleep_us", "dgpu_before", "dgpu_after"}) trial.insert(QLatin1String(key), sleep->value(QLatin1String(key)));
+            for (const auto *key : {"start", "end", "kind", "mode", "entered", "hw_sleep_us", "dgpu_before", "dgpu_after"}) trial.insert(QLatin1String(key), sleep->value(QLatin1String(key)));
             QStringList events;
             for (const auto &seen : trial.value(QStringLiteral("events")).toArray()) events << seen.toString();
             for (const auto &line : evidence.events) {
@@ -1229,11 +1229,18 @@ QJsonArray sleepResolve(const QJsonArray &trials, const SleepEvidence &evidence)
 }
 
 namespace {
-/// s2idle, S3 and hibernation are different tests. The mode is the one selected when the sleep began.
+/// The state the kernel entered; when its log did not say, the one selected when the sleep began.
+QString sleepState(const QJsonObject &trial) {
+    const QString entered = trial.value(QStringLiteral("entered")).toString();
+    return entered.isEmpty() ? trial.value(QStringLiteral("mode")).toString() : entered;
+}
+
+QString stateName(const QString &state) { return state == QLatin1String("deep") ? QStringLiteral("S3 (deep)") : shown(state); }
+
+/// s2idle, S3 and hibernation are different tests.
 QString sleepMode(const QJsonObject &trial) {
-    const QString kind = trial.value(QStringLiteral("kind")).toString(), mode = trial.value(QStringLiteral("mode")).toString();
-    if (!kind.isEmpty() && kind != QLatin1String("suspend")) return kind;
-    return mode == QLatin1String("deep") ? QStringLiteral("S3 (deep)") : shown(mode);
+    const QString kind = trial.value(QStringLiteral("kind")).toString();
+    return !kind.isEmpty() && kind != QLatin1String("suspend") ? kind : stateName(sleepState(trial));
 }
 
 QString trialOptions(const QJsonObject &trial) {
@@ -1241,7 +1248,7 @@ QString trialOptions(const QJsonObject &trial) {
     const auto value = [&](const char *key) { const auto v = scalar(options.value(QLatin1String(key)).toString()); return v.isEmpty() ? QStringLiteral("?") : v; };
     // The threshold does something only in an s2idle sleep with S0ix on, so it must not split or explain other trials.
     const bool threshold = value("EnableS0ixPowerManagement") == QLatin1String("1") && trial.value(QStringLiteral("kind")) == QLatin1String("suspend")
-        && trial.value(QStringLiteral("mode")) == QLatin1String("s2idle");
+        && sleepState(trial) == QLatin1String("s2idle");
     return QStringLiteral("S0ix=%1 · S0ixThreshold=%2 · PreserveVram=%3 · SuspendNotifiers=%4 · DynamicPM=%5")
         .arg(value("EnableS0ixPowerManagement"), threshold ? value("S0ixPowerManagementVideoMemoryThreshold") : Text::tr("not applicable"),
              value("PreserveVideoMemoryAllocations"), value("UseKernelSuspendNotifiers"), value("DynamicPowerManagement"));
@@ -1258,13 +1265,13 @@ void sleepTrials(const QJsonArray &trials, diag::Report &out) {
     if (trials.isEmpty()) return;
     diag::Table runs, groups;
     runs.title = Text::tr("Sleep Trials");
-    runs.headers = {Text::tr("Sleep started"), Text::tr("Mode"), Text::tr("Duration"), Text::tr("Hardware sleep"), Text::tr("Resume"), Text::tr("GPU state"),
+    runs.headers = {Text::tr("Sleep started"), Text::tr("Selected mode"), Text::tr("Entered mode"), Text::tr("Duration"), Text::tr("Hardware sleep"), Text::tr("Resume"), Text::tr("GPU state"),
                     Text::tr("Xid / GSP events"), Text::tr("Display"), Text::tr("Differences after the wake")};
-    runs.note = Text::tr("Mode is the setting selected when the sleep began. Hardware sleep is the measured share of the time; it stays unknown when nothing reports it. Events are searched until 5 minutes after the wake and need Centurion's saved event log.");
+    runs.note = Text::tr("The selected mode is the setting when the sleep began, the entered mode is what the kernel logged. Hardware sleep is the measured share of the time; it stays unknown when nothing reports it. Events are searched until 5 minutes after the wake and need Centurion's saved event log.");
     groups.title = Text::tr("Sleep Trials by Condition");
     groups.headers = {Text::tr("Mode"), Text::tr("Driver"), Text::tr("Kernel"), Text::tr("GPU mode"), Text::tr("VRAM in use"), Text::tr("Options"),
                       Text::tr("Trials"), Text::tr("Resumed"), Text::tr("With GPU events"), Text::tr("Display returned")};
-    groups.note = Text::tr("Each result is counted out of the trials where it is known. Compare two rows only when one condition differs. A few trials do not prove a difference. VRAM in use was read when the sleep was marked.");
+    groups.note = Text::tr("Mode is the entered one, or the selected one when the kernel's log did not show it. Each result is counted out of the trials where it is known. Compare two rows only when one condition differs. A few trials do not prove a difference. VRAM in use was read when the sleep was marked.");
     struct Count { int trials = 0, resumed = 0, events = 0, eventsKnown = 0, display = 0, answered = 0; };
     QMap<QStringList, Count> counts;
     for (qsizetype i = trials.size() - 1; i >= 0; --i) {
@@ -1277,8 +1284,10 @@ void sleepTrials(const QJsonArray &trials, diag::Report &out) {
         const bool eventsKnown = resumed && (!events.isEmpty() || t.value(QStringLiteral("events_read")).toBool());
         bool measured = false;
         const double hardware = t.value(QStringLiteral("hw_sleep_us")).toString().toDouble(&measured) / 1e6;
-        const bool s2idle = t.value(QStringLiteral("kind")) == QLatin1String("suspend") && t.value(QStringLiteral("mode")) == QLatin1String("s2idle");
-        runs.add({diagsrc::when(start), slept ? sleepMode(t) : QStringLiteral("—"), resumed ? diagsrc::duration(length) : QStringLiteral("—"),
+        const bool s2idle = t.value(QStringLiteral("kind")) == QLatin1String("suspend") && sleepState(t) == QLatin1String("s2idle");
+        const bool suspend = t.value(QStringLiteral("kind")) == QLatin1String("suspend");
+        runs.add({diagsrc::when(start), !slept ? QStringLiteral("—") : suspend ? stateName(t.value(QStringLiteral("mode")).toString()) : sleepMode(t),
+                  !slept || !suspend ? QStringLiteral("—") : stateName(t.value(QStringLiteral("entered")).toString()), resumed ? diagsrc::duration(length) : QStringLiteral("—"),
                   // The counter also reads 0 when no platform driver fills it.
                   !resumed || !s2idle ? QStringLiteral("—") : measured && hardware > 0 && length > 0 ? QStringLiteral("%1 %").arg(std::min(100.0, 100 * hardware / double(length)), 0, 'f', 0) : Text::tr("Unknown"),
                   resumed ? Text::tr("Resumed") : state == QLatin1String("lost") ? Text::tr("Never resumed")
