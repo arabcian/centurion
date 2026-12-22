@@ -42,7 +42,7 @@ struct Style {
 struct Indicator {
     QString id;
     int low = 0, high = 100;
-    QList<int> keys;  // lampcanvas key ids
+    QList<int> keys;  // lampcanvas key ids, and those of the light strips
     Style style{};
     bool operator==(const Indicator &) const = default;
 };
@@ -64,6 +64,9 @@ Indicator indicator(const QString &id);
 
 /// `keys` in fill order: rows from the bottom up, left to right within a row. Unknown ids are skipped.
 QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<int> &keys);
+/// Adds the light strips among `keys` to a fill order. Each shows the whole gauge from left to right: beside keys it is
+/// divided into as many parts as there are keys, on its own it fills lamp by lamp.
+void addStrips(QList<QVector<int>> &order, const lighting::LampLayout &layout, const QList<int> &keys);
 /// p = clamp((value - low) / (high - low), 0, 1).
 double level(double value, int low, int high);
 /// The colour of a filled key: green, yellow, orange and red from empty to full. The battery reverses it.

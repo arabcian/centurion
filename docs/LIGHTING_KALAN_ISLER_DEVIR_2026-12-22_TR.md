@@ -21,15 +21,15 @@ Kullanıcı gerçek lamba yerleşimini gönderdi ve kalan maddelerin tamamlanmas
 | N-01 Rain glass, K-5 | Yapıldı; galeride 10 ses ve 10 ekran kutusu var |
 | R-01, R-02 | Yapıldı. Pil göstergesi nefes almaz: dolu pil uyarı değildir |
 | *Rotate colors* | Ses (açık) ve ekran (kapalı) için ayrı. Eskiden kaydedilmiş seçim ikisinde de korunur |
+| R-03 | Yapıldı (kullanıcı onayladı). Arka ve ön şerit ayrı ayrı bir göstergeye verilebilir; varsayılan ve kayıtlı ayarlar değişmedi |
 | K-1, K-2, K-4 | Yapıldı. Klavye çiziminde kaydırma artık Ctrl+ok tuşları |
-| Bölüm 3 (`main`) | `main` bu dala alındı; bu dal `main`'e birleştirilmedi |
+| Bölüm 3 (`main`) | `main` bu dala alındı; kullanıcının onayıyla `main` ve `experimental`'a birleştirildi |
 
 **Açık kalanlar**
 
 | Madde | Durum |
 |---|---|
 | T-04 "renk farkı en az iki kat" | **Tutmadı.** Gerçek yerleşimde Cross echo–Vinyl 48,0 → 55,2; Cross echo–Pendulum 53,5 → 50,3; Vinyl–Pendulum 34,0 → 37,2. Efektler artık şekil ve hareketle ayrışıyor, ortalama renkle değil |
-| R-03 | Yapılmadı. Kullanıcının "şeritler seçilemez" kararını değiştirir; ayrıca sorulmalı |
 | K-3 | Yalnız ölçüldü. Xvfb'de kare başına 1920x1080 için 20 ms, 2560x1600 için 32 ms (sanal ekran, kaba değer). Gerçek X11'de ölçülüp ayrı iş parçacığına alınması düşünülmeli |
 | D-1 … D-6 | Klavyede hiçbir şey denenmedi |
 

@@ -20,6 +20,8 @@ namespace lampcanvas {
 /// (rank counts those places top to bottom, left to right). Lamps with the same usage at the same
 /// place are one key. Lamps off the keys (usage 0) get id 0. Saved key choices use these ids.
 QVector<int> keyIds(const lighting::LampLayout &layout);
+/// The ids of the two light strips, each chosen as a whole. No key has them: their usage part is 0.
+inline constexpr int RearStrip = 0x100, FrontStrip = 0x200;
 /// The colour that tells indicator `index` apart from its neighbours (outlines, badges, swatches).
 QColor identity(int index);
 /// A short legend for a HID keyboard usage on a US keyboard ("Esc", "F5", "Q", "Num").
@@ -36,7 +38,8 @@ struct Key {
 /// keyboard at the ends of a row), and half way to the keys above and below it, so wide keys (space,
 /// shifts) and tall keys (numpad Enter, +) come out about the size they are.
 QList<Key> keys(const lighting::LampLayout &layout);
-/// The lamps off the keys (the light strips) as thin bars at their places, id 0; empty when no lamp is on a key.
+/// The lamps off the keys (the light strips) as thin bars at their places; empty when no lamp is on a key.
+/// Lamps of the rear and the front strip carry its id, others id 0.
 QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys);
 
 } // namespace lampcanvas
@@ -93,6 +96,7 @@ private:
 
     lighting::LampLayout layout_;
     QList<lampcanvas::Key> keys_, strips_;
+    QList<lampcanvas::Key> targets_;  // what can be picked: the keys, then each light strip as one
     QHash<int, QString> legends_;
     QRectF bounds_;
     QVector<QRgb> colors_;

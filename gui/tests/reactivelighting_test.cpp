@@ -281,7 +281,7 @@ static void editorTests() {
     check(QFile::remove(testDirectory + "/effects"), "reset the stored profile");
 }
 
-// The live keyboard drawing: the strips are drawn at their places but cannot be picked, and legends follow the layout.
+// The live keyboard drawing: the strips are drawn at their places and picked as a whole, and legends follow the layout.
 static void lampCanvasTests() {
     lighting::LampLayout board;
     board.aspect = 2.6;
@@ -316,7 +316,7 @@ static void lampCanvasTests() {
     };
     for (int y = 0; y < image.height(); ++y)
         if (image.pixel(image.width() / 2, y) == qRgb(255, 0, 0)) click(QPointF(image.width() / 2, y));
-    check(picked == 0, "a strip is not a key to pick");
+    check(picked == 0, "lamps that are not known to be a strip cannot be picked");
     click(QPointF(image.width() / 2, image.height() / 2));
     check(picked == 1, "a key is still picked");
 
@@ -346,6 +346,23 @@ static void lampCanvasTests() {
 
     // The real keyboard: its strips lie far from the keys, and 19 lamps between them.
     const auto real = lighting::streamLayout(lamps319());
+    {
+        LampCanvas strips;
+        strips.resize(900, 420);
+        strips.setLampLayout(real);
+        strips.setInteractive(true);
+        QList<int> seen;  // from the rear to the front
+        QObject::connect(&strips, &LampCanvas::keyPressed, &strips, [&](int id) { if (!seen.contains(id)) seen.append(id); });
+        for (int y = 0; y < strips.height(); ++y) {
+            QMouseEvent press(QEvent::MouseButtonPress, QPointF(300, y), QPointF(300, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(&strips, &press);
+        }
+        check(seen.size() > 5 && seen.first() == lampcanvas::RearStrip && seen.last() == lampcanvas::FrontStrip
+                  && seen.count(lampcanvas::RearStrip) == 1, "each light strip is picked as one");
+        seen.clear();
+        for (int key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_Space}) type(strips, key);
+        check(seen == QList<int>{lampcanvas::RearStrip}, "the arrows reach the strips too");
+    }
     const auto realCaps = lampcanvas::keys(real), realBars = lampcanvas::strips(real, realCaps);
     check(realCaps.size() == 102 && realBars.size() == 217, "every lamp of the real keyboard is drawn");
     QRectF keysArea, allArea;

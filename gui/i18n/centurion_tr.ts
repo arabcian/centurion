@@ -41063,6 +41063,24 @@ Etkin CPU eğrisi: </translation>
             <numerusform>%n tuş</numerusform>
         </translation>
     </message>
+    <message>
+        <source>Rear strip</source>
+        <translation>Arka şerit</translation>
+    </message>
+    <message>
+        <source>Front strip</source>
+        <translation>Ön şerit</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n strip(s)</source>
+        <translation>
+            <numerusform>%n şerit</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Show the selected indicator on this light strip, or take the strip away. The strip shows the whole gauge from left to right.</source>
+        <translation>Seçili göstergeyi bu ışık şeridinde gösterir ya da şeridi geri alır. Şerit, göstergenin tamamını soldan sağa gösterir.</translation>
+    </message>
 </context>
 <context>
     <name>QuickPanel</name>
@@ -46970,4 +46988,15 @@ A scene that uses the preset can be approved the same way: apply it once from th
             <translation>Bir daha gösterme</translation>
         </message>
     </context>
+<context>
+    <name>LampCanvas</name>
+    <message>
+        <source>Rear light strip</source>
+        <translation>Arka ışık şeridi</translation>
+    </message>
+    <message>
+        <source>Front light strip</source>
+        <translation>Ön ışık şeridi</translation>
+    </message>
+</context>
 </TS>

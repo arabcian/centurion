@@ -55,6 +55,7 @@ a keyboard.
 - Switching effects fades for 0.3 s. A flash of the whole keyboard rises over several frames, at most three times a second.
 - **Rotate colors** is kept separately for sound effects (on) and screen effects (off). A choice saved earlier stays for both.
 - Resource Reactive: *Smooth* rises in 0.4 s and falls in 1.2 s. A gauge over the end of its range breathes slowly.
+  The rear and the front light strip can each show an indicator.
 - The keyboard drawing shows distant light strips beside the keys. Arrow keys and Space choose keys; Ctrl+arrow keys pan.
 
 ### Lighting page (LT-01 … LT-19)

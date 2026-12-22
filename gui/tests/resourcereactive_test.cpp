@@ -18,6 +18,7 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QTranslator>
+#include "lamplayout319.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMutex>
@@ -251,6 +252,34 @@ int main(int argc, char **argv) {
     check(fillOrder(caps, {Two, One, W, Q}) == QList<QVector<int>>{{4}, {5}, {0}, {1}},
           "gauges fill the bottom row first, left to right");
     check(fillOrder(caps, {0x99}).isEmpty(), "unknown keys are skipped");
+
+    {
+        // The light strips: each a choice of its own, showing the whole gauge from left to right.
+        const int Rear = lampcanvas::RearStrip, Front = lampcanvas::FrontStrip;
+        const auto real = lighting::streamLayout(lamps319());
+        const auto realCaps = lampcanvas::keys(real);
+        check(std::none_of(realCaps.cbegin(), realCaps.cend(), [&](const auto &c) { return c.id == Rear || c.id == Front; }),
+              "no key has the id of a strip");
+        QList<QVector<int>> alone;
+        addStrips(alone, real, {Rear});
+        check(alone.size() == 142 && real.role(alone[0].first()) == lighting::LampRole::Rear, "a strip on its own fills lamp by lamp");
+        for (int i = 1; i < alone.size(); ++i)
+            check(alone[i].size() == 1 && real.lamps[alone[i - 1].first()].x() <= real.lamps[alone[i].first()].x(), "from left to right");
+        auto both = fillOrder(realCaps, {One, Two, Three, Q});
+        addStrips(both, real, {One, Two, Three, Q, Front});
+        int front = 0;
+        for (const auto &part : both)
+            for (int lamp : part) front += real.role(lamp) == lighting::LampRole::Front;
+        check(both.size() == 4 && front == 56, "beside keys a strip is divided by them");
+        QList<QVector<int>> none;
+        addStrips(none, layout, {Rear, Front});
+        check(none.isEmpty(), "a keyboard without strips ignores them");
+        const auto shared = fromJson(QJsonDocument::fromJson(
+            R"({"indicators":[{"id":"cpu/usage","keys":[256,30]},{"id":"memory/usage","keys":[256,512,768]}]})").object());
+        check(shared.indicators[0].keys == QList<int>{Rear, One} && shared.indicators[1].keys == QList<int>{Front},
+              "strips are saved, each with one indicator");
+        check(fromJson(toJson(shared)) == shared, "and read back");
+    }
 
     const QRgb white = qRgb(255, 255, 255), idle = idleColor(lampcanvas::identity(0).rgb());
     auto colors = paint(layout, {{{4}, {5}, {0}, {1}}}, {2.5}, {false}, white);
@@ -547,6 +576,32 @@ int main(int argc, char **argv) {
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         check(rr->config().indicators.size() == 1 && page->findChildren<QFrame *>(QStringLiteral("rrIndicator")).size() == 1,
               "removing an indicator removes its card");
+    }
+
+    // The strips on the page: buttons only where the keyboard has them, chosen on the drawing or by button.
+    {
+        const Config before = rr->config();
+        QWidget host;
+        auto *page = rr->page(&host, new QWidget);
+        host.resize(1400, 700);
+        host.show();
+        QCoreApplication::processEvents();
+        auto *rear = page->findChild<QPushButton *>(QStringLiteral("rrRearStrip"));
+        auto *front = page->findChild<QPushButton *>(QStringLiteral("rrFrontStrip"));
+        check(rear->isHidden() && front->isHidden(), "no strip buttons on a keyboard without strips");
+        rr->setLayout(lighting::streamLayout(lamps319()));
+        QCoreApplication::processEvents();
+        check(!rear->isHidden() && !front->isHidden(), "strip buttons on a keyboard with strips");
+        rear->click();
+        check(rr->config().indicators[0].keys.contains(lampcanvas::RearStrip), "the button gives the strip to the selected indicator");
+        Q_EMIT page->findChild<LampCanvas *>(QStringLiteral("rrCanvas"))->keyPressed(lampcanvas::FrontStrip);
+        const auto *count = page->findChild<QLabel *>(QStringLiteral("count"));
+        check(count->text().contains(QStringLiteral("2 strip")) && count->toolTip().contains(QStringLiteral("Rear strip")),
+              "the card names the strips");
+        rear->click();
+        front->click();
+        check(rr->config() == before, "and takes them away again");
+        rr->setLayout(lighting::streamLayout(keyboard()));
     }
 
     // ── the Colours and fill dialog ──
