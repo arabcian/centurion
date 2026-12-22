@@ -90,6 +90,8 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   a reference from two other cores instead of a second run on the same core. The loads of CO Search can be chosen here
   too: CO cycle, core switching and power limit. Every load says what it does on hover.
 - Optimizations → Devices: NPU power mode, with firmware, clocks, power and load on hover. Only where `amdxdna` runs.
+- Memory dialog and BIOS timing editor: a running tWrWrSd above 15 is no longer cut to its low 4 bits, which also lowered
+  its safe minimum.
 
 ### Intel Undervolt
 - A trial revert that fails (cancelled password prompt, failed reset) counts down and tries again until the offsets are

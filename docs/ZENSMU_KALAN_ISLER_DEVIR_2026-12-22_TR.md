@@ -10,11 +10,12 @@
 | Kısa çekirdek başına test artık "uzun doğrulama" sayılmıyor: toplam süre test edilen CPU sayısına bölünüyor. Eski kayıtlar da düzelir; CPU listesi olmayan kayıt toplamda 20 dakikaya ulaşıyorsa "length unknown" | `db2a403` |
 | Ryzen Curve rozetinin ipucu yükün tam adını yazıyor; yinelenen "Recently used" çevirisi silindi | `d6329ec` |
 | `fftram` / `mem` yanlış sonuç verir ve makine denetimi hatası ya da kilitlenme olmazsa rozet sarı "⚠ RAM veya çekirdek" | `e60b4c9` |
-| tMRD / tMOD sırası `irusanov/ZenStates-Core` kaynağıyla doğrulandı (aşağıya bakın); değer değişmedi, kod yorumu güncellendi | bu notla aynı commit |
+| tMRD / tMOD sırası `irusanov/ZenStates-Core` kaynağıyla doğrulandı (aşağıya bakın); değer değişmedi, kod yorumu güncellendi | `64ce709` |
+| tWrWrSd artık 6 bit okunuyor (`0x224`, 13:8; önceden 4 bit). 15'in üstündeki değer kırpılmıyor, `safe_floor()` da düşmüyor. Testi: `twrwrsd_above_15_is_not_cut` | bu satırla aynı commit |
 
 **tMRD / tMOD:** ZenStates-Core `Dictionaries/DDR5Dictionary.cs`, `0x50234`: MRD 5:0, MOD 13:8, MRDPDA 21:16, MODPDA 29:24.
 `memory_spd.rs` içindeki sırayla aynı. Kaynak, kullanıcının verdiği `ZenStates-Core-master.zip` dosyasıdır (sürümü zip'te yazmıyor).
-Aynı karşılaştırmada çıkan farklar bölüm 3'tedir ve kodda **değiştirilmedi**.
+Aynı karşılaştırmada çıkan farklardan yalnız tWrWrSd düzeltildi; kalanlar bölüm 3'tedir ve kodda **değiştirilmedi**.
 
 ## 2. Gerçek donanımda kabul
 
@@ -41,12 +42,12 @@ bir kaydın `verdict` alanını `fail`, `load` alanını `mem`, `faults` alanın
 
 ## 3. Açık kod kararları: ZenStates-Core ile farklar
 
-Hepsi `crates/centurion-helpers/src/memory_spd.rs` içinde. Eldeki 9955HX3D okumasında sonuç değiştirmezler (A–C) ya da o
+Hepsi `crates/centurion-helpers/src/memory_spd.rs` içinde. Eldeki 9955HX3D okumasında sonuç değiştirmezler (B–C), tWrWrSd 12 olduğu için A da görülmez ya da o
 okumada ilgili kayıt yoktur (D–F). Fark tek kaynağa dayanır; hangisinin doğru olduğu donanımda görülmedi.
 
 | # | Alan | Centurion | ZenStates-Core | Etki |
 |---|---|---|---|---|
-| A | tWrWrSd (`0x224`) | 11:8 | 13:8 | Değer 16 veya üstüyse kırpılır. `safe_floor()` bu değeri kullandığı için BIOS düzenleyicisinin güvenli tabanı olması gerekenden **düşük** çıkar ve ek onay sorulmayabilir. **Önce bu**; düzeltme genişliği 4'ten 6'ya çıkarmaktır |
+| A | BIOS düzenleyicisinde tWrWrSd üst sınırı (`AOD_FIELDS`) | 15 | Yazmaç 6 bit (en çok 63) | Kayıtlı değer 15'in üstündeyse `memorydialog.cpp` kutusu onu 15'e indirir ve başka bir alan değiştirilip uygulanınca 15 de yazılmak istenir. Çalışan değer 15'in üstündeyse artık ek onay sorulur. Sınırı yükseltmek EFI'ye yazılabilen aralığı genişletir; kullanıcı kararı |
 | B | tPHYWRD (`0x258`) | 31:24 | 26:24 (29:28 = PARINL) | PARINL sıfır değilse yanlış gösterilir; yalnız gösterim |
 | C | tSTAG (`0x250`) | 23:16 | 26:16 | 256 ve üstü kırpılır; yalnız gösterim |
 | D | tRFC1 / tRFC2 | Yalnız `0x260` (CS0) | İlk etkin CS'nin yazmacı (`0x260 + 4 × CS`) | CS0 boşsa yanlış değer. `controller_modes` içindeki "as tRFC1/tRFC2 above" yorumu da bu yüzden doğru değil |
