@@ -37087,6 +37087,26 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Number of sleeps</source><translation>Uyku sayısı</translation></message>
+        <message><source>Sleep</source><translation>Uyku</translation></message>
+        <message><source>Sleep %1 of %2 is over.</source><translation>%2 uykudan %1. bitti.</translation></message>
+        <message><source>Sleep Test</source><translation>Uyku Testi</translation></message>
+        <message><source>Sleep test ended.</source><translation>Uyku testi bitti.</translation></message>
+        <message><source>Sleeps: %1</source><translation>Uyku: %1</translation></message>
+        <message><source>Start sleep test…</source><translation>Uyku testini başlat…</translation></message>
+        <message><source>Starting the sleep test…</source><translation>Uyku testi başlatılıyor…</translation></message>
+        <message><source>Stopping. If the machine is already on its way to sleep, it still wakes itself.</source><translation>Durduruluyor. Bilgisayar uykuya geçmeye başladıysa yine kendi kendine uyanır.</translation></message>
+        <message><source>The machine goes to sleep and wakes itself %1 times. This takes about %2 minutes.
+
+Save your work first. If the machine does not wake, you have to hold the power button to switch it off, and unsaved work is lost.
+
+Leave the lid open and the machine alone until the test ends. Start now?</source><translation>Bilgisayar %1 kez uyuyup kendi kendine uyanır. Bu yaklaşık %2 dakika sürer.
+
+Önce çalışmanızı kaydedin. Bilgisayar uyanmazsa güç düğmesini basılı tutarak kapatmanız gerekir ve kaydedilmemiş çalışmalar kaybolur.
+
+Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi başlatılsın mı?</translation></message>
+        <message><source>The machine goes to sleep now and wakes itself.</source><translation>Bilgisayar şimdi uyuyor ve kendi kendine uyanacak.</translation></message>
+        <message><source>Use this test when something is missing or behaves differently after sleep, or after changing a PCIe, NVMe or NVIDIA setting. The machine sleeps for about 40 seconds and wakes itself, as often as you choose. Every device and setting is compared with its state before the first sleep.</source><translation>Uykudan sonra bir şey kayboluyorsa veya farklı davranıyorsa ya da bir PCIe, NVMe veya NVIDIA ayarını değiştirdiyseniz bu testi kullanın. Bilgisayar seçtiğiniz sayıda, her seferinde yaklaşık 40 saniye uyuyup kendi kendine uyanır. Bütün aygıtlar ve ayarlar ilk uykudan önceki hâlleriyle karşılaştırılır.</translation></message>
         <message><source>Preparing the capture…</source><translation>Kayıt hazırlanıyor…</translation></message>
         <message><source>%1 min</source><translation>%1 dk</translation></message>
         <message><source>Length of the observation</source><translation>Gözlem süresi</translation></message>
@@ -37289,6 +37309,48 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>%1 of %2 sleeps failed.</source><translation>%2 uykudan %1 tanesi başarısız oldu.</translation></message>
+        <message><source>%1 settings had another value after waking.</source><translation>Uyanınca %1 ayarın değeri farklıydı.</translation></message>
+        <message><source>%1 sleeps ended before the alarm.</source><translation>%1 uyku alarmdan önce bitti.</translation></message>
+        <message><source>A charger or profile change during the test can also be the reason.</source><translation>Test sırasında şarj aletinin veya profilin değişmesi de buna yol açabilir.</translation></message>
+        <message><source>Asleep</source><translation>Uyuduğu süre</translation></message>
+        <message><source>Deep sleep</source><translation>Derin uyku</translation></message>
+        <message><source>Devices off in</source><translation>Aygıtlar kapandı</translation></message>
+        <message><source>Devices on in</source><translation>Aygıtlar açıldı</translation></message>
+        <message><source>Did not sleep: %1</source><translation>Uyumadı: %1</translation></message>
+        <message><source>Event</source><translation>Olay</translation></message>
+        <message><source>Message</source><translation>İleti</translation></message>
+        <message><source>Result</source><translation>Sonuç</translation></message>
+        <message><source>Sleep</source><translation>Uyku</translation></message>
+        <message><source>Sleeps</source><translation>Uykular</translation></message>
+        <message><source>Woken by</source><translation>Uyandıran</translation></message>
+        <message><source>Every device and setting came back after %1 sleeps.</source><translation>%1 uykunun ardından bütün aygıtlar ve ayarlar geri geldi.</translation></message>
+        <message><source>Everything came back</source><translation>Her şey geri geldi</translation></message>
+        <message><source>Hardware Events in the Kernel Log</source><translation>Çekirdek Günlüğündeki Donanım Olayları</translation></message>
+        <message><source>Health → Sleep &amp; wake lists the devices that may wake the machine.</source><translation>Bilgisayarı uyandırabilen aygıtlar Sağlık → Uyku ve uyanma sayfasında listelenir.</translation></message>
+        <message><source>Health → Sleep &amp; wake shows what keeps the hardware awake.</source><translation>Donanımı neyin uyanık tuttuğunu Sağlık → Uyku ve uyanma sayfası gösterir.</translation></message>
+        <message><source>If the machine never woke, Health → Investigations → Sleep / Resume Failure Matrix lists that sleep after the restart.</source><translation>Bilgisayar hiç uyanmadıysa, yeniden başlattıktan sonra o uykuyu Sağlık → İncelemeler → Uyku / Uyanma Hata Matrisi listeler.</translation></message>
+        <message><source>It slept on until something else woke it, such as the power button.</source><translation>Güç düğmesi gibi başka bir şey uyandırana kadar uyumaya devam etti.</translation></message>
+        <message><source>Last failure: %1</source><translation>Son hata: %1</translation></message>
+        <message><source>Missing after sleep %1: %2.</source><translation>%1. uykudan sonra kayıp: %2.</translation></message>
+        <message><source>Missing: %1</source><translation>Kayıp: %1</translation></message>
+        <message><source>Only %1% of the sleep was deep.</source><translation>Uykunun yalnızca %%1 kadarı derindi.</translation></message>
+        <message><source>Restart to get them back. If it happens again, repeat the test without the settings changed in Testing.</source><translation>Geri gelmeleri için bilgisayarı yeniden başlatın. Tekrar olursa testi, Deneysel sayfasında değiştirilen ayarlar olmadan yineleyin.</translation></message>
+        <message><source>Settings Changed by Sleep</source><translation>Uykuyla Değişen Ayarlar</translation></message>
+        <message><source>Settings changed</source><translation>Ayarlar değişti</translation></message>
+        <message><source>Sleep Cycles</source><translation>Uyku Döngüsü</translation></message>
+        <message><source>Sleep mode: %1. The kernel gives the share of deep sleep only for s2idle.</source><translation>Uyku kipi: %1. Çekirdek derin uyku oranını yalnızca s2idle için verir.</translation></message>
+        <message><source>Stopped after %1 of %2 sleeps.</source><translation>%2 uykudan %1 tanesi bittikten sonra durduruldu.</translation></message>
+        <message><source>The alarm</source><translation>Alarm</translation></message>
+        <message><source>The alarm did not wake the machine from %1 sleeps.</source><translation>Alarm bilgisayarı %1 uykudan uyandırmadı.</translation></message>
+        <message><source>The first name is the device whose driver refused.</source><translation>İlk ad, sürücüsü uykuyu reddeden aygıttır.</translation></message>
+        <message><source>The kernel logged %1 hardware events during the sleeps.</source><translation>Uykular sırasında çekirdek %1 donanım olayı kaydetti.</translation></message>
+        <message><source>The rest of the time the processor stayed partly awake, which costs battery.</source><translation>Kalan sürede işlemci kısmen uyanık kaldı; bu da pil harcar.</translation></message>
+        <message><source>The test ended after %1 of %2 sleeps.</source><translation>Test %2 uykudan %1 tanesi bittikten sonra sona erdi.</translation></message>
+        <message><source>They had not come back 15 seconds after waking, so the test ended there.</source><translation>Uyandıktan 15 saniye sonra hâlâ geri gelmemişlerdi, bu yüzden test orada bitti.</translation></message>
+        <message><source>They were logged while the machine went to sleep, slept or woke.</source><translation>Bilgisayar uykuya geçerken, uyurken veya uyanırken kaydedildiler.</translation></message>
+        <message><source>Values that no file shows, such as Curve Optimizer offsets, are not compared.</source><translation>Curve Optimizer değerleri gibi hiçbir dosyada görünmeyen değerler karşılaştırılmaz.</translation></message>
+        <message><source>Woken by IRQ %1.</source><translation>Uyandıran IRQ: %1.</translation></message>
         <message><source>Meaning</source><translation>Anlamı</translation></message>
         <message><source>Key and Switch Events</source><translation>Tuş ve Anahtar Olayları</translation></message>
         <message><source>Input device</source><translation>Giriş aygıtı</translation></message>

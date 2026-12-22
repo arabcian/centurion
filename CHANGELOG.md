@@ -42,6 +42,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   change, an ACPI event, a suspend or a run of one of Centurion's own helpers.
 - With `ryzen_smu` loaded, it also reads the limits the CPU applies (PPT, TDC, EDC, temperature), not only the firmware's settings.
 
+### Testing: sleep and wake cycles
+- The new Sleep tab puts the machine to sleep and wakes it with the clock's alarm, 1 to 20 times. After every wake it lists missing
+  devices, settings with another value, new hardware errors, how long the devices took, the share of deep sleep and what woke the
+  machine. The test ends at the first missing device or after two failed sleeps in a row.
+- It asks first, because a machine that does not wake has to be switched off. It does not start under 20% battery without the
+  charger, while a program blocks sleep, or when another program has set the wake-up alarm.
+
 ### Testing: what a WMI code means
 - The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo
   hotkey and more. On the Legion Pro 7 16AFR10H it also says which action was seen to send a code (Fn+Q, Fn+Space, charger). The

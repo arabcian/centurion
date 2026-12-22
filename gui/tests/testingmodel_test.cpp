@@ -215,6 +215,33 @@ int main(int argc, char **argv) {
     // A profile that could not be read once did not change.
     CHECK(!contains(watch(step, [](LimitLog &, int i, LimitSample &sample) { if (i == 4) sample.power.profile.clear(); }).report(), "Profile balanced"));
 
+    // Sleep cycles.
+    const auto sleeps = [&](QJsonArray runs, const QJsonObject &more = {}) {
+        QJsonObject run{{"cycles", 3}, {"mode", "s2idle"}, {"ok", true}, {"stopped", "done"}};
+        for (qsizetype i = 0; i < runs.size(); ++i) { auto o = runs.at(i).toObject(); o.insert("cycle", i + 1); runs[i] = o; }
+        run.insert("runs", runs);
+        for (auto it = more.begin(); it != more.end(); ++it) run.insert(it.key(), it.value());
+        return sleepReport(run);
+    };
+    const QJsonObject good{{"ok", true}, {"asleep_ms", 40000}, {"hw_sleep_ms", 38000}, {"wake", "alarm"}, {"irq", "8 rtc0"}, {"suspend_ms", 900.5},
+                           {"resume_ms", 1480}, {"missing", QJsonArray{}}, {"settings", QJsonArray{}}, {"events", QJsonArray{}}};
+    const auto with = [&](const QJsonObject &change) { auto o = good; for (auto it = change.begin(); it != change.end(); ++it) o.insert(it.key(), it.value()); return o; };
+    auto night = sleeps({good, good, good});
+    CHECK(night.findings.size() == 1 && night.findings.first().level == diag::Level::Ok && contains(night, "came back after 3 sleeps"));
+    CHECK((night.tables.first().rows.first() == QStringList{"1", "40.0 s", "95%", "0.9 s", "1.5 s", "The alarm", "Everything came back"}));
+    night = sleeps({good, with({{"missing", QJsonArray{"NVMe nvme1", "USB 1-2"}}, {"events", QJsonArray{QJsonObject{{"level", "critical"}, {"title", "NVMe controller is down"}, {"text", "nvme nvme1: controller is down"}}}}})}, {{"stopped", "devices"}});
+    CHECK(night.findings.first().level == diag::Level::Attention && contains(night, "Missing after sleep 2: NVMe nvme1, USB 1-2."));
+    CHECK(contains(night, "logged 1 hardware events") && !contains(night, "Every device and setting came back"));
+    night = sleeps({with({{"hw_sleep_ms", 4000}, {"settings", QJsonArray{QJsonObject{{"name", "a/current_value"}, {"from", "70"}, {"to", "55"}}}}}),
+                    with({{"wake", "early"}, {"irq", "9 acpi"}, {"hw_sleep_ms", 2000}}), with({{"wake", "late"}, {"hw_sleep_ms", 0}})});
+    CHECK(contains(night, "1 settings had another value") && contains(night, "Woken by IRQ 9 acpi.") && contains(night, "did not wake the machine from 1 sleeps"));
+    CHECK(contains(night, "Only 5% of the sleep was deep.") && night.tables.at(1).rows.first().at(2) == "70");
+    night = sleeps({QJsonObject{{"ok", false}, {"asleep_ms", 0}, {"last_failed_dev", "0000:01:00.0"}, {"last_failed_step", "suspend"}, {"last_failed_errno", "-16"}}, good}, {{"stopped", "stopped"}});
+    CHECK(contains(night, "1 of 2 sleeps failed.") && contains(night, "0000:01:00.0 · suspend · -16") && contains(night, "Stopped after 2 of 3 sleeps."));
+    night = sleeps({}, {{"ok", false}, {"error", "The battery is under 20%."}});
+    CHECK(contains(night, "The test ended after 0 of 3 sleeps.") && contains(night, "under 20%") && night.tables.isEmpty());
+    CHECK(!contains(sleeps({with({{"hw_sleep_ms", 0}})}, {{"mode", "deep"}}), "of the sleep was deep"));
+
     const QString guid = QStringLiteral("12345678-90AB-CDEF-1234-567890ABCDEF");
     put(root, QStringLiteral("/sys/bus/wmi/devices/") + guid + QStringLiteral("/notify_id"), "E3");
     const auto inventory = wmiInventory(root);

@@ -102,6 +102,9 @@ private:
     int samples_ = 0;
 };
 
+/// A run of `sysadmin-helper sleep_cycles`: {"cycles", "mode", "runs": [one line per sleep], "stopped", "error"}.
+diag::Report sleepReport(const QJsonObject &run);
+
 struct WmiEvent {
     QString deviceClass, busId;
     uint type = 0;

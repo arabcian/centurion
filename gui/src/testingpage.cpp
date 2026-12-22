@@ -215,6 +215,18 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         actionWindows_.clear();
         showWmi();
     });
+    auto &sleep = addTab(Sleep, tr("Sleep"),
+        tr("Use this test when something is missing or behaves differently after sleep, or after changing a PCIe, NVMe or NVIDIA setting. The machine sleeps for about 40 seconds and wakes itself, as often as you choose. Every device and setting is compared with its state before the first sleep."));
+    sleepCount_ = new QComboBox(sleep.widget);
+    sleepCount_->setAccessibleName(tr("Number of sleeps"));
+    for (int count : {1, 3, 10, 20}) sleepCount_->addItem(tr("Sleeps: %1").arg(count), count);
+    sleep.controls->insertWidget(0, sleepCount_);
+    sleepStart_ = addButton(sleep, tr("Start sleep test…"), [this] { startSleep(); });
+    sleepStop_ = addButton(sleep, tr("Stop"), [this] {
+        sleep_->stop();
+        sleepStop_->setEnabled(false);
+        panes_[Sleep].status->setText(tr("Stopping. If the machine is already on its way to sleep, it still wakes itself."));
+    });
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) {
         cancelSampling();
         if (receiver_) stopWmi(false);
@@ -324,7 +336,7 @@ void TestingPage::setUnlocked(bool unlocked) {
 }
 
 void TestingPage::updateControls() {
-    const bool sampling = mode_ != Capture::Idle || samplingWorker_;
+    const bool sampling = mode_ != Capture::Idle || samplingWorker_ || sleep_;
     restoreAll_->setEnabled(!changes_.active.isEmpty() && !sampling && !restoring_);
     for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !restoring_ && !sampling && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
     linkRead_->setEnabled(!sampling);
@@ -343,8 +355,11 @@ void TestingPage::updateControls() {
     nvmeLoadStop_->setEnabled(mode_ == Capture::NvmeLoad);
     nvidiaRead_->setEnabled(!nvidiaBusy_);
     nvidiaBaselineButton_->setEnabled(!nvidiaBusy_);
-    wmiIdleButton_->setEnabled(!receiver_);
-    wmiActionButton_->setEnabled(!receiver_ && idleWindow_.complete);
+    sleepCount_->setEnabled(!sleep_);
+    sleepStart_->setEnabled(!operationActive());
+    sleepStop_->setEnabled(sleep_);
+    wmiIdleButton_->setEnabled(!receiver_ && !sleep_);
+    wmiActionButton_->setEnabled(!receiver_ && !sleep_ && idleWindow_.complete);
     wmiStop_->setEnabled(receiver_);
     wmiAction_->setEnabled(!receiver_);
 }
@@ -363,7 +378,7 @@ void TestingPage::openKnobs(const QString &section) {
 }
 
 bool TestingPage::operationActive() const {
-    if (mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_ || restoring_) return true;
+    if (mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_ || restoring_ || sleep_) return true;
     for (auto *dialog : findChildren<TestingKnobDialog *>())
         if (dialog->operationActive()) return true;
     return false;
@@ -550,6 +565,42 @@ void TestingPage::startWatch() {
     panes_[Limits].status->setText(tr("Observing power limits…"));
     updateControls();
     watch_->start(QFileInfo::exists(QStringLiteral("/sys/kernel/ryzen_smu_drv")) ? privileged::pkexecPath() : QString());
+}
+
+// Goes on when the PIN lock closes: nobody touches the machine during the test. Closing the app ends it.
+void TestingPage::startSleep() {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled() || operationActive()) return;
+    const int count = sleepCount_->currentData().toInt();
+    if (QMessageBox::warning(this, tr("Sleep Test"),
+            tr("The machine goes to sleep and wakes itself %1 times. This takes about %2 minutes.\n\nSave your work first. If the machine does not wake, you have to hold the power button to switch it off, and unsaved work is lost.\n\nLeave the lid open and the machine alone until the test ends. Start now?")
+                .arg(count).arg(qRound(count * 1.3 + 0.2)),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes || operationActive()) return;
+    sleepRun_ = {{"cycles", count}, {"runs", QJsonArray{}}};
+    sleep_ = new HelperStream(this);
+    connect(sleep_, &HelperStream::line, this, [this, count](const QJsonObject &line) {
+        if (line.contains(QStringLiteral("cycle"))) {
+            auto runs = sleepRun_.value(QStringLiteral("runs")).toArray();
+            runs.append(line);
+            sleepRun_.insert(QStringLiteral("runs"), runs);
+            showReport(Sleep, healthtesting::sleepReport(sleepRun_));
+            if (sleepStop_->isEnabled() || !isEnabled()) panes_[Sleep].status->setText(tr("Sleep %1 of %2 is over.").arg(runs.size()).arg(count));
+        } else {
+            for (auto it = line.begin(); it != line.end(); ++it) sleepRun_.insert(it.key(), it.value());
+            if (line.contains(QStringLiteral("mode"))) panes_[Sleep].status->setText(tr("The machine goes to sleep now and wakes itself."));
+        }
+    });
+    connect(sleep_, &HelperStream::ended, this, &TestingPage::endSleep);
+    panes_[Sleep].status->setText(tr("Starting the sleep test…"));
+    updateControls();
+    sleep_->start(privileged::pkexecPath(), QStringLiteral("sysadmin-helper"), {{"op", "sleep_cycles"}, {"cycles", count}});
+}
+
+void TestingPage::endSleep(const QString &error) {
+    if (!sleepRun_.contains(QStringLiteral("ok"))) sleepRun_.insert(QStringLiteral("error"), error);
+    showReport(Sleep, healthtesting::sleepReport(sleepRun_));
+    panes_[Sleep].status->setText(tr("Sleep test ended."));
+    std::exchange(sleep_, nullptr)->deleteLater();
+    updateControls();
 }
 
 void TestingPage::readDrives() {

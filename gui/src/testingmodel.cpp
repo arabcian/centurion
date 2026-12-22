@@ -1149,6 +1149,107 @@ diag::Report LimitLog::report() const {
     return out;
 }
 
+diag::Report sleepReport(const QJsonObject &run) {
+    using diag::Level;
+    auto out = report(QStringLiteral("sleep"), Text::tr("Sleep Cycles"));
+    const auto runs = run.value("runs").toArray();
+    const auto seconds = [](const QJsonValue &ms) { return ms.isDouble() ? Text::tr("%1 s").arg(ms.toDouble() / 1000., 0, 'f', 1) : Text::tr("Unknown"); };
+    const auto strings = [](const QJsonValue &list) { return list.toVariant().toStringList().join(QStringLiteral(", ")); };
+    diag::Table sleeps, settings, events;
+    sleeps.title = Text::tr("Sleeps");
+    sleeps.headers = {Text::tr("Sleep"), Text::tr("Asleep"), Text::tr("Deep sleep"), Text::tr("Devices off in"), Text::tr("Devices on in"), Text::tr("Woken by"), Text::tr("Result")};
+    settings.title = Text::tr("Settings Changed by Sleep");
+    settings.headers = {Text::tr("Sleep"), Text::tr("Setting"), Text::tr("Before"), Text::tr("After")};
+    events.title = Text::tr("Hardware Events in the Kernel Log");
+    events.headers = {Text::tr("Sleep"), Text::tr("Event"), Text::tr("Message")};
+    int slept = 0, failed = 0, early = 0, late = 0;
+    double asleep = 0, deep = 0;
+    bool severe = false;
+    QString missing, failure;
+    QStringList earlyBy;
+    QSet<QString> changed;
+    for (const auto &value : runs) {
+        const auto sleep = value.toObject();
+        const auto number = QString::number(sleep.value("cycle").toInt());
+        const auto lost = strings(sleep.value("missing"));
+        const auto wake = sleep.value("wake").toString(), irq = sleep.value("irq").toString();
+        const bool ok = sleep.value("ok").toBool();
+        QString result = Text::tr("Everything came back"), share = Text::tr("Unknown");
+        auto level = Level::Ok;
+        if (ok) {
+            ++slept;
+            early += wake == QLatin1String("early");
+            late += wake == QLatin1String("late");
+            if (wake == QLatin1String("early") && !irq.isEmpty() && !earlyBy.contains(irq)) earlyBy << irq;
+            if (const auto hw = sleep.value("hw_sleep_ms"); hw.isDouble() && sleep.value("asleep_ms").toDouble() > 0) {
+                asleep += sleep.value("asleep_ms").toDouble();
+                deep += hw.toDouble();
+                share = QStringLiteral("%1%").arg(std::min(100., 100 * hw.toDouble() / sleep.value("asleep_ms").toDouble()), 0, 'f', 0);
+            }
+        } else {
+            ++failed;
+            failure = QStringList{sleep.value("last_failed_dev").toString(), sleep.value("last_failed_step").toString(), sleep.value("last_failed_errno").toString()}
+                          .join(QStringLiteral(" · "));
+            result = Text::tr("Did not sleep: %1").arg(failure);
+            level = Level::Review;
+        }
+        for (const auto &item : sleep.value("settings").toArray()) {
+            const auto setting = item.toObject();
+            const auto name = setting.value("name").toString();
+            changed << name;
+            settings.add({number, name, shown(setting.value("from").toString()), shown(setting.value("to").toString())}, Level::Review);
+            if (ok) { result = Text::tr("Settings changed"); level = Level::Review; }
+        }
+        for (const auto &item : sleep.value("events").toArray()) {
+            const auto event = item.toObject();
+            const bool warning = event.value("level").toString() == QLatin1String("warn");
+            severe |= !warning;
+            events.add({number, event.value("title").toString(), event.value("text").toString()}, warning ? Level::Review : Level::Attention);
+        }
+        if (!lost.isEmpty()) {
+            missing = lost;
+            result = Text::tr("Missing: %1").arg(lost);
+            level = Level::Attention;
+        }
+        sleeps.add({number, seconds(sleep.value("asleep_ms")), run.value("mode").toString() == QLatin1String("s2idle") ? share : QStringLiteral("—"),
+                    seconds(sleep.value("suspend_ms")), seconds(sleep.value("resume_ms")),
+                    !ok ? QStringLiteral("—") : wake == QLatin1String("alarm") ? Text::tr("The alarm") : irq.isEmpty() ? Text::tr("Unknown") : QStringLiteral("IRQ %1").arg(irq),
+                    result}, level);
+    }
+    if (!missing.isEmpty())
+        out.add(Level::Attention, Text::tr("Missing after sleep %1: %2.").arg(runs.size()).arg(missing),
+                Text::tr("They had not come back 15 seconds after waking, so the test ended there."),
+                Text::tr("Restart to get them back. If it happens again, repeat the test without the settings changed in Testing."));
+    if (!events.rows.isEmpty())
+        out.add(severe ? Level::Attention : Level::Review, Text::tr("The kernel logged %1 hardware events during the sleeps.").arg(events.rows.size()),
+                Text::tr("They were logged while the machine went to sleep, slept or woke."));
+    if (failed)
+        out.add(Level::Review, Text::tr("%1 of %2 sleeps failed.").arg(failed).arg(runs.size()), Text::tr("Last failure: %1").arg(failure),
+                Text::tr("The first name is the device whose driver refused."));
+    if (!changed.isEmpty())
+        out.add(Level::Review, Text::tr("%1 settings had another value after waking.").arg(changed.size()),
+                Text::tr("A charger or profile change during the test can also be the reason."));
+    if (late)
+        out.add(Level::Review, Text::tr("The alarm did not wake the machine from %1 sleeps.").arg(late), Text::tr("It slept on until something else woke it, such as the power button."));
+    if (early)
+        out.add(Level::Review, Text::tr("%1 sleeps ended before the alarm.").arg(early),
+                earlyBy.isEmpty() ? QString() : Text::tr("Woken by IRQ %1.").arg(earlyBy.join(QStringLiteral(", "))), Text::tr("Health → Sleep & wake lists the devices that may wake the machine."));
+    if (run.value("mode").toString() == QLatin1String("s2idle") && asleep > 0 && deep < asleep / 2)
+        out.add(Level::Review, Text::tr("Only %1% of the sleep was deep.").arg(100 * deep / asleep, 0, 'f', 0),
+                Text::tr("The rest of the time the processor stayed partly awake, which costs battery."), Text::tr("Health → Sleep & wake shows what keeps the hardware awake."));
+    if (slept && slept == runs.size() && out.findings.isEmpty())
+        out.add(Level::Ok, Text::tr("Every device and setting came back after %1 sleeps.").arg(slept));
+    if (const auto error = run.value("error").toString(); !error.isEmpty())
+        out.add(Level::Unknown, Text::tr("The test ended after %1 of %2 sleeps.").arg(runs.size()).arg(run.value("cycles").toInt()), error);
+    else if (run.value("stopped").toString() == QLatin1String("stopped"))
+        out.add(Level::Info, Text::tr("Stopped after %1 of %2 sleeps.").arg(runs.size()).arg(run.value("cycles").toInt()));
+    for (const auto &table : {sleeps, settings, events}) if (!table.rows.isEmpty()) out.tables << table;
+    out.limits << Text::tr("Sleep mode: %1. The kernel gives the share of deep sleep only for s2idle.").arg(shown(run.value("mode").toString()))
+               << Text::tr("Values that no file shows, such as Curve Optimizer offsets, are not compared.")
+               << Text::tr("If the machine never woke, Health → Investigations → Sleep / Resume Failure Matrix lists that sleep after the restart.");
+    return out;
+}
+
 bool WmiEvent::operator<(const WmiEvent &other) const {
     return std::tie(deviceClass, busId, type) < std::tie(other.deviceClass, other.busId, other.type);
 }

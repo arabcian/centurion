@@ -35,6 +35,7 @@ pub mod testing_hotkeys;
 pub mod testing_knobs;
 pub mod testing_latency;
 pub mod testing_nvme_load;
+pub mod testing_sleep;
 mod testing_nvme;
 mod testing_pcie_trace;
 pub mod aod_inventory;

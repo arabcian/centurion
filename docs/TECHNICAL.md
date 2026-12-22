@@ -128,7 +128,10 @@ second, at most 180 s, ended by stdin EOF or the drive's warning temperature (80
 observation (`gui/src/limitwatch.cpp`) reads the firmware's limits every 5 s (2 s in the one-minute run) and, when `ryzen_smu` is loaded, the PM table's
 through `ryzen-co-helper {"op":"monitor_stream"}`. A change counts once a second reading confirms it. The WMI Events
 capture adds `health-reader {"op":"hotkeys"}` (`testing_hotkeys.rs`): key presses and switch changes of input devices without letters,
-digits, keypad or pointer axes, until stdin EOF, at most 30 s. `testing_revert` and `testing_restore` (one setting or all) also take
+digits, keypad or pointer axes, until stdin EOF, at most 30 s. The sleep test
+is `sysadmin-helper {"op":"sleep_cycles"}` (`testing_sleep.rs`), which asks for the password: it arms the RTC alarm 45 s ahead, pushes it
+until the machine is asleep, suspends through logind and compares devices and settings with those before the first sleep; stdin EOF ends
+it after the current cycle. `testing_revert` and `testing_restore` (one setting or all) also take
 their values from that file only. None of the three asks for a password; all need the unlock PIN. A value changed
 by something else is never overwritten. A restart resets everything except the saved NVIDIA overrides.
 

@@ -26,7 +26,9 @@ pub(crate) fn main() {
     }
     // fstrim over every filesystem may take minutes; everything else returns in seconds.
     watchdog(1000);
-    let reply = match read_request(MAX_STDIN_BYTES) {
+    // A runtime action may keep stdin open while it streams (sleep_cycles), so its request is one line.
+    let request = if config_role() { read_request(MAX_STDIN_BYTES) } else { stream::read_request_line(MAX_STDIN_BYTES) };
+    let reply = match request {
         Ok(req) => {
             let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
             let config_op = sysadmin::CONFIG_OPS.contains(&op);

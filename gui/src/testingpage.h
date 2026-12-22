@@ -37,7 +37,7 @@ private:
         QString guide;
         DiagReportView *view = nullptr;
     };
-    enum Index { Pcie, Nvme, Nvidia, Limits, Wmi, TabCount };
+    enum Index { Pcie, Nvme, Nvidia, Limits, Wmi, Sleep, TabCount };
     enum class Capture { Idle, LinkA, LinkB, LinkRegisters, LinkState, Experiment, NvmeLoad };
     Pane &addTab(Index index, const QString &name, const QString &guide);
     void showReport(Index index, diag::Report report);
@@ -64,6 +64,8 @@ private:
     void startLoad();
     void showLoad();
     void startWatch();
+    void startSleep();
+    void endSleep(const QString &error);
 
     Pane panes_[TabCount];
     QTabWidget *tabs_;
@@ -98,6 +100,10 @@ private:
     std::chrono::steady_clock::time_point linkStartedAt_;
     LimitWatch *watch_ = nullptr;
     int watchChanges_ = 0;
+    QComboBox *sleepCount_;
+    QPushButton *sleepStart_, *sleepStop_;
+    HelperStream *sleep_ = nullptr;
+    QJsonObject sleepRun_;
     healthtesting::LinkRun linkRuns_[2];
     QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_;
     QMap<uint, QStringList> wmiInventory_;
