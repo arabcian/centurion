@@ -13,8 +13,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   hold more of the calibrated knobs. Chosen and checked on simulated machines, not on hardware: compare a new preset with
   `centurion-calibrate --verify`.
 - Interpolated doses are no longer offered for a knob that is part of an unsafe combination.
+- The predicted gain is worked out from the final plan. It counted settings this machine lacks or that a safety check had
+  taken back, and left out THP and dirty writeback.
+- Confidence is kept per objective and phase: noisy data of an objective without weight no longer holds back a measured one.
+  A poorly measured THP value is blended with the rule instead of replacing it.
+- A measured value counts as measured also for settings that have a rule, and the reason names the measurement and the
+  stability cost separately. Past boots keep the reference they ran with.
+- *Save As* keeps a preset's goal and weights, so the question before applying a risky preset is no longer skipped and
+  *Verify* judges it by its own goal. Without a recorded goal it asks.
+- Verification skips a setting it must not touch only when it would really change it. An approval holds for the goal and
+  weights it was measured with. The result names the phases that ran and the settings it says nothing about.
+- The report separates proposed settings from those that differ from the boot value, from the live value, and from what the
+  editor filled in, and an effect that was measured and is too small from one that was never measured. It also lists what the
+  joint search dropped and why.
+- A boot snapshot taken after TLP or Centurion says so, with the reason. TLP's udev rule can run before any service.
+- Two goals tuned at the same time no longer overwrite each other's record.
+- A/B game launches can record their frame times with MangoHud (*Game Launch*, off by default). *Measured Game Sessions*
+  compares both sides per game, with a 95% interval. Not tried with a real game yet.
 
 ### Calibration
+- Why a run counts less (busy machine, display, power limit …) is kept and shown.
+- Weak or old runs no longer count as full coverage: the first session on a new kernel measures every value there again.
+- The accuracy in another session is shown per phase and objective, with a note where a phase should be measured again.
+- *Calibrate now* can also plan runs for your own Autotune weights (`--own-weights`).
 - Opt-in `CENTURION_LOCAL_SENSITIVITY` screens a bounded number of optional idle/load experiment candidates against an already picked local neighbour, only with identified, tight per-objective contrasts and matching context evidence. Keep target-derived probes, coverage, defaults and safety/confirmation gates; validation pending.
 - Opt-in `CENTURION_HEAT_BLOCK_AB` now alternates mixed thermal blocks across initial and sequential designs, skipping single-state blocks when advancing the orientation. Report observed order, elapsed-time and measured temperature balance; add prespecified synthetic order-bias acceptance. Default routing and thermal gates are unchanged.
 - Reject under-sampled or strongly serially dependent latency tails instead of treating them as measured objectives. Preserve medians and other available metrics; keep existing probe duration caps.

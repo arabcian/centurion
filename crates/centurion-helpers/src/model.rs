@@ -3127,4 +3127,35 @@ mod tests {
                       ps.space.order, t2 - t1, t3 - t2, t4.elapsed() - t5);
         }
     }
+
+    /// Where a phase fit's time goes, and what a cache or a worker pool could save at most.
+    #[test]
+    #[ignore]
+    fn perf_shares() {
+        let factors: Vec<Factor> = (0..46).map(|i| fac(&format!("{}.k{i}", if i % 2 == 0 { "vm" } else { "cpu" }), "a", &["b", "c"])).collect();
+        for n in [240, 600, 1000] {
+            let mut rng = Rng::new(9);
+            let rows: Vec<Row> = design(&factors, n, &mut rng, &Mix::lean(), &[]).into_iter().enumerate().map(|(i, cfg)| Row { cfg,
+                y: std::array::from_fn(|_| rng.unit() * 0.1), w: 1.0, sess: (i * 8 / n) as u64, pos: 0.5, t: i as f64 * 6.0, tc: 0.0, budget: 0.0 }).collect();
+            let ps = PhaseSet::build(factors.clone(), rows).unwrap();
+            let obs = ps.obs(Some(0));
+            // The best of three: what the step costs, not what else the machine did.
+            let best = |f: &dyn Fn()| (0..3).map(|_| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1e3 }).fold(f64::MAX, f64::min);
+            let full = ps.fit_obj(0, None, 1).unwrap();
+            let t_full = best(&|| { ps.fit_obj(0, None, 1); });
+            let t_known = best(&|| { fit_core(ps.space.clone(), &obs, None, 0, Some(&full.meta())); });
+            let t_kernel = best(&|| { kernel_parts_in(&ps.space, &obs, None); });
+            let mut k = vec![0.0; obs.len() * obs.len()];
+            for i in 0..obs.len() { for j in 0..=i { k[i * obs.len() + j] = full.l[lower_offset(i) + j]; } }
+            let alpha: Vec<f64> = obs.iter().map(|o| o.y).collect();
+            let t_loso = best(&|| { loso(&k, obs.len(), &alpha, &obs, 0.0); });
+            // A positive definite matrix of the same size, factorised from scratch.
+            let spd: Vec<f64> = (0..k.len()).map(|q| { let (i, j) = (q / obs.len(), q % obs.len()); if i == j { 2.0 } else { 1.0 / (1.0 + i.abs_diff(j) as f64) } }).collect();
+            let t_chol = best(&|| { assert!(chol(&mut spd.clone(), obs.len())); });
+            eprintln!("rows {n}: full fit {t_full:.1} ms (kernels {t_kernel:.1}, one factorisation {t_chol:.1}, left-out sessions {t_loso:.1}), kept hyperparameters {t_known:.1} ms");
+        }
+        let t = std::time::Instant::now();
+        for _ in 0..1000 { crate::par::map(crate::par::threads(), |i| i); }
+        eprintln!("an empty parallel section on {} threads: {:.0} us", crate::par::threads(), t.elapsed().as_secs_f64() * 1e3);
+    }
 }

@@ -254,42 +254,73 @@ fn fit(fs: &[Factor], rows: &[model::Row]) -> Option<(PhaseSet, [Option<Arc<mode
     Some((ps, fits))
 }
 
+/// How the simulated session chooses its runs: the margin and modesty of the search, and the opt-in
+/// flags `CENTURION_LOCAL_SENSITIVITY`, `CENTURION_FAST_SCAN` and `CENTURION_DEPENDENCY_CHECK`.
+#[derive(Clone, Copy)]
+struct Search { at: (f64, f64), local: bool, fast: bool, dependency: bool }
+const PLAIN: Search = Search { at: SEARCH_AT, local: false, fast: false, dependency: false };
+
 fn analysis(fs: &[Factor], rows: &[model::Row], want: usize, rng: &mut Rng) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
-    analysis_at(fs, rows, want, rng, SEARCH_AT)
+    analysis_with(fs, rows, want, rng, PLAIN)
 }
-fn analysis_at(fs: &[Factor], rows: &[model::Row], want: usize, rng: &mut Rng, at: (f64, f64)) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
+fn analysis_with(fs: &[Factor], rows: &[model::Row], want: usize, rng: &mut Rng, how: Search) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
     let (ps, fits) = fit(fs, rows)?;
-    let an = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY"), at, own: None })?;
+    let an = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: how.local, at: how.at, own: None })?;
     Some((an, ps, fits))
 }
 
 /// One calibration: per session reference runs (one every 6), a space-filling start in the first
 /// session, doubt-driven picks after; then the final decisions.
-fn calibrate(sc: &Scenario, seed: u64) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> { calibrate_at(sc, seed, SEARCH_AT) }
-fn calibrate_at(sc: &Scenario, seed: u64, at: (f64, f64)) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
+fn calibrate(sc: &Scenario, seed: u64) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> { calibrate_with(sc, seed, PLAIN) }
+/// The budget is time in units of a full run: a fast run costs its share of one (`est_secs` of the idle
+/// suite). A dependency check repeats a single-knob run of the session in a coverage slot, on the
+/// runner's schedule; it always finds one here, so its cost is an upper bound.
+fn calibrate_with(sc: &Scenario, seed: u64, how: Search) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
+    let suite = |cpu_mem: bool| est_secs(Phase::Idle, Benches { idle: true, cpu: true, cpu_mem, settle: true, ..Benches::default() }, 1.0);
+    let fast_cost = suite(false) / suite(true);
     let mut b = Bench::new(sc, seed);
     let mut rng = Rng::new(seed ^ 0xD5);
     let per = sc.budget / sc.sessions;
+    let mut spent = 0.0;
+    let mut tries = 0;
+    let mut design_run = |b: &mut Bench, c: &Cfg, decision: bool| {
+        tries += 1;
+        let full = full_design_probe(how.fast, false, decision, tries);
+        b.run(c);
+        if !full { for (o, y) in b.rows.last_mut().expect("just measured").y.iter_mut().enumerate() { if o != 2 { *y = f64::NAN; } } }
+        if full { 1.0 } else { fast_cost }
+    };
     for s in 0..sc.sessions {
         b.session();
+        let first = b.rows.len();
         b.run(&Vec::new());
-        let end = b.n + per - 1;
+        spent += 1.0;
+        let end = spent + (per - 1) as f64;
         if s == 0 {
             for (i, c) in model::initial_design(&sc.factors, (per as f64 * 0.8) as usize, &mut rng).into_iter().enumerate() {
-                b.run(&c);
-                if ref_due(i) { b.run(&Vec::new()); }
+                spent += design_run(&mut b, &c, false);
+                if ref_due(i) { b.run(&Vec::new()); spent += 1.0; }
             }
         }
-        while b.n + 6 <= end {
-            let Some((an, _, _)) = analysis_at(&sc.factors, &b.rows, 5, &mut rng, at) else { break };
-            let picks = if an.picks.is_empty() { model::initial_design(&sc.factors, 5, &mut rng) } else {
+        let (mut batches, mut used): (usize, Vec<Cfg>) = (0, Vec::new());
+        while spent + 6.0 <= end {
+            let Some((an, _, _)) = analysis_with(&sc.factors, &b.rows, 5, &mut rng, how) else { break };
+            let decision = an.picks.clone();
+            let mut picks = if an.picks.is_empty() { model::initial_design(&sc.factors, 5, &mut rng) } else {
                 with_coverage(an.picks, 5, &sc.factors, &Mix::lean(), b.rows.iter().map(|r| r.cfg.clone()).collect(), &mut rng)
             };
-            for c in picks { b.run(&c); }
+            let mut repeat = None;
+            if dependency_due(how.dependency, false, used.len(), batches, picks.len() == 5) {
+                repeat = b.rows[first..].iter().map(|r| &r.cfg).find(|c| c.len() == 1 && !used.contains(c)).cloned();
+                if let Some(c) = &repeat { used.push(c.clone()); *picks.last_mut().expect("a full batch") = c.clone(); }
+            }
+            for c in picks { spent += design_run(&mut b, &c, decision.contains(&c) || repeat.as_ref() == Some(&c)); }
             b.run(&Vec::new());
+            spent += 1.0;
+            batches += 1;
         }
     }
-    analysis_at(&sc.factors, &b.rows, 0, &mut rng, at)
+    analysis_with(&sc.factors, &b.rows, 0, &mut rng, how)
 }
 
 /// Per goal: wrong-decision rate over the knobs and regret; overall: 90 % interval coverage of the
@@ -629,28 +660,123 @@ fn joint_thresholds() {
 #[test]
 #[ignore]
 fn search_thresholds() {
-    let machines: Vec<u64> = match std::env::var("CENTURION_SIM_MACHINE") { Ok(m) => vec![m.parse().unwrap()], _ => vec![19, 43, 211, 307] };
+    compare_searches(&[19, 43, 211, 307], |m| vec![m * 10 + 3, m * 10 + 4, m * 10 + 5],
+                     &[("search's own", PLAIN), ("the decision's", Search { at: (JOINT_MARGIN, JOINT_MODESTY), ..PLAIN })]);
+}
+
+/// The opt-in search flags against the default search in equal time (CAL-A03, CAL-K01, CAL-K09), on the
+/// development machines and seeds set for it. The load-phase weights stand in for the idle phase, where
+/// two of the flags work.
+#[test]
+#[ignore]
+fn search_flags() {
+    compare_searches(&[7, 19, 43], |_| (201..=206).collect(), &[("default", PLAIN), ("local", Search { local: true, ..PLAIN }),
+                     ("fast", Search { fast: true, ..PLAIN }), ("dependency", Search { dependency: true, ..PLAIN })]);
+}
+
+/// Every variant's runs decided the way autotune decides: number of changes, those that make the truth
+/// worse, summed true gain. Fails when the first variant changes anything on a machine without effects.
+fn compare_searches(machines: &[u64], seeds: impl Fn(u64) -> Vec<u64>, variants: &[(&str, Search)]) {
+    let machines: Vec<u64> = match std::env::var("CENTURION_SIM_MACHINE") { Ok(m) => vec![m.parse().unwrap()], _ => machines.to_vec() };
     let mut invented = Vec::new();
     for mach in machines {
         for (kind, sc) in [("noise", Scenario::noise(mach)), ("small", Scenario::realistic(mach).scaled(0.4)), ("realistic", Scenario::realistic(mach))] {
             let gain = |g: Goal, c: &Cfg| sc.net(g, c) - sc.modesty(c);
-            let (mut n, mut harm, mut sum) = ([0usize; 2], [0usize; 2], [0.0; 2]);
-            for seed in [mach * 10 + 3, mach * 10 + 4, mach * 10 + 5] {
-                for (i, at) in [SEARCH_AT, (JOINT_MARGIN, JOINT_MODESTY)].into_iter().enumerate() {
-                    let (_, ps, fits) = calibrate_at(&sc, seed, at).unwrap();
+            for (i, (name, how)) in variants.iter().enumerate() {
+                let (mut n, mut harm, mut sum) = (0usize, 0usize, 0.0);
+                for seed in seeds(mach) {
+                    let (_, ps, fits) = calibrate_with(&sc, seed, *how).unwrap();
                     for g in Goal::ALL {
                         let c = decide_like_autotune(&sc, &ps, &fits, g, &Vec::new(), 0.0, &mut Rng::new(seed));
-                        n[i] += c.len();
-                        harm[i] += c.iter().filter(|kv| { let mut o = c.clone(); o.retain(|x| x != *kv); gain(g, &c) < gain(g, &o) - 1e-12 }).count();
-                        sum[i] += gain(g, &c);
+                        n += c.len();
+                        harm += c.iter().filter(|kv| { let mut o = c.clone(); o.retain(|x| x != *kv); gain(g, &c) < gain(g, &o) - 1e-12 }).count();
+                        sum += gain(g, &c);
                     }
                 }
+                eprintln!("SEARCH {mach} {kind} {name}: changes {n}, harmful {harm}, gain {sum:.4}");
+                if i == 0 && kind == "noise" && n > 0 { invented.push((mach, n)); }
             }
-            eprintln!("SEARCH {mach} {kind}: changes {n:?}, harmful {harm:?}, gain [{:.4}, {:.4}]", sum[0], sum[1]);
-            if kind == "noise" && n[0] > 0 { invented.push((mach, n)); }
         }
     }
     assert!(invented.is_empty(), "changes out of pure noise {invented:?}");
+}
+
+/// CAL-A03: how often the local screening calls two configurations one knob apart alike although an
+/// objective truly differs by the margin or more.
+#[test]
+#[ignore]
+fn local_screening_errors() {
+    let machines: Vec<u64> = match std::env::var("CENTURION_SIM_MACHINE") { Ok(m) => vec![m.parse().unwrap()], _ => vec![7, 19, 43] };
+    for mach in machines {
+        let sc = Scenario::realistic(mach);
+        let (mut asked, mut alike, mut wrong) = (0, 0, 0);
+        for seed in [201, 202] {
+            let (_, ps, fits) = calibrate(&sc, seed).unwrap();
+            let m = Model::new(ps.space.clone(), fits, [1.0; 4]).unwrap();
+            let mut rng = Rng::new(seed);
+            for _ in 0..400 {
+                let mut a = ps.rows()[rng.below(ps.rows().len())].cfg.clone();
+                if a.is_empty() { continue; }
+                let i = rng.below(a.len());
+                let b = a.clone();
+                let f = sc.factors.iter().find(|f| f.key == a[i].0).unwrap();
+                match f.values.iter().filter(|v| **v != a[i].1).next() { Some(v) => a[i].1 = v.clone(), None => { a.remove(i); } }
+                asked += 1;
+                if !m.local_sensitivity_negligible(&a, &b, MARGIN) { continue; }
+                alike += 1;
+                let (x, y) = (sc.visible(&a), sc.visible(&b));
+                wrong += usize::from((0..4).any(|o| (x[o] - y[o]).abs() >= MARGIN));
+            }
+        }
+        eprintln!("LOCAL {mach}: {asked} pairs, {alike} called alike, {wrong} of them wrongly");
+        assert!(wrong * 20 <= alike, "{mach}: more than 5 % of the screened pairs differ");
+    }
+}
+
+/// S04-2: cool-first against alternating thermal blocks with what the unit test leaves out - a drift that
+/// levels off, hot runs that take longer, runs lost at random and session offsets: the error of the heat
+/// effect the model learns, and of the knobs' effects.
+#[test]
+#[ignore]
+fn heat_order_in_the_model() {
+    let mut factors: Vec<Factor> = (0..8).map(|i| fac(&format!("vm.h{i}"), "0", &["1"])).collect();
+    let heat = kv("ctx.heat", "hot");
+    factors.push(fac("ctx.heat", "cool", &["hot"]));
+    let truth = |c: &Cfg| c.iter().map(|(k, _)| if k == "ctx.heat" { -0.03 } else if k == "vm.h0" || k == "vm.h1" { 0.05 } else { 0.0 }).sum::<f64>();
+    for amp in [-0.04, 0.04] {
+        // [cool first, alternating]: bias and rms error of the heat effect, rms error of the knobs' effects.
+        let mut out = [[0.0; 3]; 2];
+        const SEEDS: u64 = 24;
+        for seed in 1..=SEEDS {
+            for (mode, alternate) in [false, true].into_iter().enumerate() {
+                let mut rng = Rng::new(seed);
+                let (mut rows, mut hot_first) = (Vec::new(), false);
+                for sess in 0..2u64 {
+                    let off = 0.03 * normal(&mut rng);
+                    let mut t = 0.0;
+                    let runs = model::design(&factors, 60, &mut rng, &Mix::lean(), &[]);
+                    for block in runs.chunks(6) {
+                        for c in std::iter::once(Vec::new()).chain(thermal_block(block.to_vec(), alternate, &mut hot_first)) {
+                            let hot = is_hot(&c);
+                            let y = truth(&c) + off + amp * (1.0 - (-t / 150.0_f64).exp()) + 0.02 * t3(&mut rng);
+                            let lost = rng.unit() < 0.1;
+                            if !lost { rows.push(model::Row { cfg: c, y: [y, f64::NAN, f64::NAN, f64::NAN], w: 1.0, sess, pos: t / 900.0, t, tc: 0.0, budget: 0.0 }); }
+                            t += if hot { 18.0 } else { 9.0 };
+                        }
+                    }
+                }
+                let (ps, fits) = fit(&factors, &rows).unwrap();
+                let j = Joint::new(None, Model::new(ps.space.clone(), fits, [1.0, 0.0, 0.0, 0.0]), None, 1.0);
+                let e = j.mean(&vec![heat.clone()]) + 0.03;
+                out[mode][0] += e / SEEDS as f64;
+                out[mode][1] += e * e / SEEDS as f64;
+                out[mode][2] += (0..8).map(|i| { let c = vec![kv(&format!("vm.h{i}"), "1")]; (j.mean(&c) - truth(&c)).powi(2) }).sum::<f64>() / 8.0 / SEEDS as f64;
+            }
+        }
+        for (name, o) in ["cool first", "alternating"].iter().zip(out) {
+            eprintln!("HEAT drift {amp:+.2} {name}: heat effect bias {:+.4}, rms error {:.4}; knob effects rms error {:.4}", o[0], o[1].sqrt(), o[2].sqrt());
+        }
+    }
 }
 
 /// B4: ten consecutive sessions on the same machine, a decision after each from session 2 on:

@@ -255,6 +255,9 @@ whose files were all skipped measured the reference under the candidate's label 
 **Session quality.** Every design session keeps a quality record (`--show`, last 64): runs and
 reference runs, the reference runs' scatter per objective, runs that counted less (busy machine,
 forced idle, display or drive state), refused values, runs thrown away, power-source waits.
+Why a run counts less is kept beside its row (`row_why`: busy CPU, IRQ/disk/network/GPU traffic, power
+or thermal limit, power budget, SLC cache, display) and shown per phase; rows from before this was
+recorded say "unknown cause".
 Eight runs thrown away in a row (a machine that stays busy, a drive that stays at its warning
 temperature, firmware power capping) end the phase with what it measured. The storage phase is not
 planned at all on a drive whose temperature cannot be read (NVMe hwmon, or the `drivetemp` module
@@ -381,6 +384,12 @@ the game preset (A) and applying it (B). Set `CENTURION_GAME_WORKLOAD` in the la
 the same label when repeating the same game build, test route, resolution and graphics
 settings. Use a new label when any of those change.
 
+*Record their frame times (MangoHud)* lets MangoHud log these launches by itself: every frame for ten
+minutes, from 30 s after the start, into `~/.local/state/centurion/frametimes` (the newest 40 files are
+kept). `centurion-gamemode` WRAP and RUN extend `MANGOHUD_CONFIG`; without one, your config file is read as before
+and the overlay stays hidden unless you already use it. If your settings already log, they are left alone. Vulkan
+games load MangoHud by themselves; an OpenGL game needs `mangohud` in its launch options.
+
 Import the original frame-time files after the launches end using *Import game telemetry*
 or `sudo centurion-calibrate --field LOG...`. The importer supports FLM CSV (`interval_ns`),
 MangoHud CSV (`frametime`) and one frame time in milliseconds per line. It uses the file's
@@ -392,7 +401,9 @@ settings are needed for a comparison. A busy or unconfirmed launch, an ambiguous
 or a legacy record appears under *Unmatched*. The matched results give the median, tail
 and pacing reductions relative to the median of the reference launches. A prior Gaming
 load verification with the same preset and recorded conditions can supply the synthetic
-model prediction. The prediction uses model units and game measurements use frame times
+model prediction. *Per game* compares all launches of both sides under the same recorded conditions:
+their number and the reduction of the median, the worst 1 % and the pacing with a 95 % interval
+(Welch's t on the logarithms; no interval below two launches of each). The prediction uses model units and game measurements use frame times
 or percentage reductions. Imported frames are retained as observations.
 
 ## Field stability
@@ -518,7 +529,9 @@ The machine's own boot state is the reference, not a constant: `centurion-boot-g
 snapshots every tunable after the kernel, the distro and your `sysctl.conf`
 have run, but before TLP and before any preset
 (`/var/lib/centurion/defaults.json`; `clean` = no TLP/Centurion yet;
-a clean snapshot of a kernel is never replaced by a dirty one). Enable it once:
+a clean snapshot of a kernel is never replaced by a dirty one). TLP's udev rule can start it while the
+hardware is still being found, before any service; the snapshot then says so (`unclean`) and only the
+settings TLP manages are in doubt. Enable it once:
 `rc-update add centurion-boot-guard boot` / `systemctl enable centurion-boot-guard`.
 Without it the centurion-tune boot op takes the snapshot, else the kernel defaults are the reference.
 The radio switches (`rf.wlan`, `rf.bluetooth`, `rf.wwan`) are never in the snapshot: early in boot
@@ -607,7 +620,7 @@ calibration:
 
 | stage | until | what the session does |
 |---|---|---|
-| base | every value of every knob was in ≥ 6 runs | lean space-filling (knobs that are new — new kernel, new tunable — first) |
+| base | every value of every knob was in ≥ 6 runs, counted by what the model gives them: a disturbed or old run is part of one, and runs of another kernel bring a value at most half way | lean space-filling (knobs that are new — new kernel, new tunable — first) |
 | pairs | 90 % of knob pairs changed together in ≥ 2 runs | space-filling aimed at the pairs never seen together, interaction doubt |
 | crowd | max(24, knobs) runs with ≥ 8 changes | half of the runs change 8–14 knobs at once |
 | refine | one refinement session ran | doubt-driven runs, dose midpoints around the optima, 3× confirmation |
@@ -904,7 +917,9 @@ process per objective (Bayesian regression in kernel form):
 - the power objective keeps separate prior scales for battery and RAPL rows (`idle2b` / `idle2`):
   the battery's coarse reading scatters several times more, and a battery-fitted power model used
   to run on RAPL's noise level;
-- diagnostics: leave-one-out R² and the share of 90 % intervals that hold;
+- diagnostics: leave-one-out R² and the share of 90 % intervals that hold; the same for a whole
+  session left out, per phase **and objective** (their average hid objectives the model cannot
+  predict: an R² of zero or less is named with "measure this phase again");
   the strongest credible interactions — pairs and triples, per objective, as
   **synergy** (more together), **overlap** (both help, less together) or
   **conflict** (together credibly worse than the better one alone) — are
@@ -929,6 +944,10 @@ process per objective (Bayesian regression in kernel form):
   margin (0.02) that every change must pay by itself. Modesty counts half here
   (0.05 × deviation): these are measured values, not estimates, and with 0.03 and
   0.10 a knob needed a gain of about 6 %, so many small gains were lost one by one.
+  The calibration still chooses its runs with
+  0.03 and 0.10: with the decision's own values it was simulated at equal time, made changes on
+  one machine where nothing had an effect and gained less where effects were small
+  (`calsim.rs`, `search_thresholds`).
   On eight simulated machines that were not used to choose the values (`calsim.rs`,
   `joint_thresholds`) this took 233 changes instead of 132 and 42 % more true gain, and
   still none where no knob had an effect; with effects 0.4 times as large, 21 instead of
@@ -1015,6 +1034,7 @@ All options:
 | `--thorough` | every measurement window ×1.6 and a 512 MiB I/O file (less noise, slower runs; `--oat`: two rounds per knob) |
 | `--dir PATH` | directory for the storage suite's temporary files, on the disk to measure (default: first of `/var/tmp`, `/var/cache`, `/home`, `/` on a local disk) |
 | `--seed N` | another random design (default fixed, so a session is reproducible) |
+| `--goal G --own-weights JSON` | plan the runs for these Autotune weights too, besides the four goals (*Calibrate now* offers it when the goal's weights are changed) |
 | `--no-confirm` | skip the confirmation runs of the predicted optima |
 | `--oat` | legacy one-knob-at-a-time flow (no interactions, no IO phase) |
 | `--list` | the plan: knobs and values, excluded keys and why, depth or progressive stage per phase, runs and time, rows logged (no root needed) |

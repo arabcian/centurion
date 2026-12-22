@@ -16,7 +16,7 @@ assert restore.index("match write(entry)") < restore.index("!confirm(entry)") < 
 assert "Ok(()) => self.entries.clear()" in restore and "else if let Err(e) = persist(self)" in restore
 assert 'duplicate journal path' in c and 'write_scoped_storage(t, path, data' in c
 assert c.index('Some(calibration_lock()') < c.index('Calibration::load_checked()')
-assert 'calibration_recovery_pending()' in t and 'abverify::authorize(name, values)' in t
+assert 'calibration_recovery_pending()' in t and 'abverify::authorize(name, values, &req["verified_for"])' in t
 assert 'coverage_confirmed && context_confirmed' in c and 'per-device workload binding is not implemented' in c
 assert 'records.iter().rev().find' in a and 'baseline(values)? != record["baseline"]' in a
 assert 'if !out.status.success()' in s and 'scene original or target value unavailable; no write' in s
