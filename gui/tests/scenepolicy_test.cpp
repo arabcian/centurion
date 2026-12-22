@@ -27,6 +27,11 @@ static void deferredGpu() {
 static void gpuPrerequisites() {
     CHECK(!blocksDeferredGpu("Optimizations", "partial", true));
     CHECK(!blocksDeferredGpu("Fan curve", "skipped", true));
+    CHECK(!blocksDeferredGpu("AMD GPU", "skipped", true));      // another GPU
+    CHECK(blocksDeferredGpu("AMD GPU", "failed", false));
+    // With the NVIDIA GPU off, the CPU limits of the same WMI helper are still sent.
+    CHECK((withoutGpuLimits({{"pl1", 55}, {"ctgp", 100}, {"boost_up", 15}, {"boost_down", 5}}) == QJsonObject{{"pl1", 55}}));
+    CHECK(withoutGpuLimits({{"ctgp", 100}}).isEmpty());
     CHECK(!blocksDeferredGpu("Power profile", "verified", true));
     CHECK(blocksDeferredGpu("Optimizations", "failed", false));
     CHECK(blocksDeferredGpu("Optimizations", "skipped", true)); // game-owned preset

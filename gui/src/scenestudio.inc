@@ -44,15 +44,18 @@ void SceneEngine::launchCommand(const QString &cmd, QJsonObject req, bool gameBl
 
 void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
     if (cmd.trimmed().isEmpty()) return;
-    addStep("Hook · " + phase, [this, cmd, phase](Done done) {
+    // Only "before" prepares the hardware steps; the other hooks must not undo a scene that is in effect.
+    Step step = [this, cmd, phase](Done done) {
         const bool failed = !ok_ || incomplete_ || lightingFailed_ || lightingIncomplete_;
         if ((phase == "failure" && !failed) || ((phase == "after" || phase == "restore") && failed)) {
+            stepDisposition_ = QStringLiteral("not_needed");
             done(true, "condition not met");
             return;
         }
         // An outgoing scene cannot acquire a fresh approval by switching to another one.
-        launchCommand(cmd, {{"approve", approveSteps_ && phase != "exit"}}, true, std::move(done));
-    });
+        launchCommand(cmd, {{"approve", approveSteps_ && phase != "exit"}}, autoApply_ || trackedDone_, std::move(done));
+    };
+    steps_.append({"Hook · " + phase, std::move(step), phase == "before"});
 }
 
 void SceneEngine::enqueueChecks(const Scene &s, QString before) {
@@ -283,6 +286,15 @@ void SceneEngine::popScene() {
         || readObject(stateFile()).value("scene_generation").toString() != stackGeneration_) {
         Q_EMIT finished({},false,{"No owned temporary scene to restore"}); return;
     }
+    while (!stack_.isEmpty() && !scenes::load(stack_.last())) {
+        Q_EMIT finished({}, false, {tr("Scene '%1' no longer exists; skipped").arg(stack_.last())});
+        stack_.removeLast();
+    }
+    if (stack_.isEmpty() && !workloadBase_.isEmpty() && !scenes::load(workloadBase_)) {
+        Q_EMIT finished({}, false, {tr("Scene '%1' no longer exists; skipped").arg(workloadBase_)});
+        workloadBase_.clear();
+    }
+    if (stack_.isEmpty() && workloadBase_.isEmpty()) return;
     // The manual stack first; with none, the automatic workload return point (kept after a switch that did not complete).
     if (stack_.isEmpty()) applyScene(workloadBase_, "workload restore", stackGeneration_);
     else applyScene(stack_.last(),"stack restore",stackGeneration_);
@@ -295,6 +307,13 @@ bool SceneEngine::policyAllowed() const {
         && loginGuardReason().isEmpty() && !gameSessions() && !gameStarting() && !gameSceneActive()
         && onAc().value_or(false) && !activeScenePartial()
         && readObject(stateFile()).value("scene_generation").toString() == activeGeneration_;
+}
+
+bool scenes::gpuLoadReadable() {
+    const QDir drm("/sys/class/drm");
+    for (const auto &card : drm.entryList({"card[0-9]*"}, QDir::Dirs))
+        if (!card.contains('-') && QFileInfo::exists(drm.filePath(card + "/device/gpu_busy_percent"))) return true;
+    return false;
 }
 
 // Never start nvidia-smi or query a suspended adapter for workload rules.

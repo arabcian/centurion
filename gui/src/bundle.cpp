@@ -11,6 +11,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMessageBox>
@@ -51,6 +52,12 @@ static bool safeName(const QString &n) {
     return re.match(n).hasMatch() && !n.contains(QLatin1String(".."));
 }
 
+/// The name rule of the page that owns the item: a file it would not list is not written.
+static bool validItem(const Cat &c, const QString &n) {
+    if (c.root) return safeName(n);
+    return QLatin1String(c.key) == QLatin1String("tune_presets") ? OptimizeTab::validPresetName(n) : scenes::validName(n);
+}
+
 static QJsonObject readObj(const QString &path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly) || f.size() > MAX_ITEM) return {};
@@ -77,7 +84,7 @@ QString exportTo(const QString &path, QString *err) {
         for (QString f : QDir(c.dir).entryList({"*.json"}, QDir::Files | QDir::Readable, QDir::Name)) {
             const QJsonObject o = readObj(c.dir + '/' + f);
             f.chop(5);
-            if (!o.isEmpty() && safeName(f)) items[f] = o;
+            if (!o.isEmpty() && validItem(c, f)) items[f] = o;
         }
         if (!items.isEmpty()) { b[QLatin1String(c.key)] = items; parts << QStringLiteral("%1 %2").arg(items.size()).arg(c.label); }
     }
@@ -115,7 +122,7 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         int n = 0;
         for (auto it = items.begin(); it != items.end(); ++it) {
             const QJsonDocument doc(it.value().toObject());
-            if (!safeName(it.key()) || !it.value().isObject() || doc.toJson(QJsonDocument::Compact).size() > MAX_ITEM) { ++rejected; continue; }
+            if (!validItem(c, it.key()) || !it.value().isObject() || doc.toJson(QJsonDocument::Compact).size() > MAX_ITEM) { ++rejected; continue; }
             const bool ex = QFile::exists(c.dir + '/' + it.key() + ".json");
             conflicts += ex;
             entries.append({c, it.key(), it.value().toObject(), ex});
@@ -222,6 +229,25 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         keepCaptures = cb.clickedButton() == withCapture;
     }
 
+    // Switching with the charger or a process starts acting as soon as it is loaded: another machine's choice
+    // is imported switched off unless the user turns it on here.
+    for (auto &[file, o] : singleWrites) {
+        if (file != configDir() + "/scenes.json" || !o.value("auto").toBool() || (!replace && QFile::exists(file))) continue;
+        QMessageBox cb(QMessageBox::Question, QCoreApplication::translate("ScenesTab", "Import settings"),
+                       QCoreApplication::translate("ScenesTab", "This bundle switches scenes automatically (AC: %1, battery: %2, app rules: %3). Turn automatic switching on here?")
+                           .arg(o.value("on_ac").toString(QStringLiteral("—")).left(64), o.value("on_battery").toString(QStringLiteral("—")).left(64))
+                           .arg(o.value("rules").toArray().size()),
+                       QMessageBox::NoButton, parent);
+        cb.setTextFormat(Qt::PlainText);
+        QPushButton *off = cb.addButton(QCoreApplication::translate("ScenesTab", "Import switched off"), QMessageBox::AcceptRole);
+        QPushButton *on = cb.addButton(QCoreApplication::translate("ScenesTab", "Import and turn on"), QMessageBox::DestructiveRole);
+        cb.addButton(QMessageBox::Cancel);
+        cb.setDefaultButton(off);
+        cb.exec();
+        if (cb.clickedButton() != off && cb.clickedButton() != on) { done({}); return; }
+        if (cb.clickedButton() == off) o["auto"] = false;
+    }
+
     if (!unlock::Manager::instance().canWrite(session)) { done("Import failed: the window was locked."); return; }
 
     int written = 0, skipped = 0, failed = 0;
@@ -231,6 +257,7 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         if (e.cat.root) { nvidia.append(e); continue; }
         QJsonObject obj = e.obj;
         if (QLatin1String(e.cat.key) == QLatin1String("scenes")) {
+            scenes::dropStaleLock(e.name);
             if (scenes::locked(e.name)) { ++skipped; continue; }
             auto studio = obj.value("studio").toObject();
             // Imported automatic actions require local opt-in.

@@ -53,7 +53,7 @@ def f05_released_vram_lock_is_cleared_from_the_draft():
 
 
 def f13_a_waiting_automatic_request_is_evaluated_again():
-    wait = body(scenes, 'if (!lockWait_.isValid()) lockWait_.start();', 'if (writeLock->fd >= 0)')
+    wait = body(scenes, 'if (!lockWait_.isValid()) {', 'if (writeLock->fd >= 0)')
     assert 'LOCK_WAIT_MAX_MS' in wait and 'runQueued()' in wait
     automatic = body(wait, 'if (automatic) {', 'nextAuto_ = automatic;')
     assert 'auto_.paused' in automatic and '!pending_.isEmpty() && !pendingAuto_' in automatic

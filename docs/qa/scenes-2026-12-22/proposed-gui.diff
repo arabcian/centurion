@@ -1,0 +1,149 @@
+--- a/gui/src/scenes.cpp
++++ b/gui/src/scenes.cpp
+@@ -272,6 +272,19 @@
+         path.insert(s.name);
+         QJsonObject result;
+         auto overlay = [&](QJsonObject obj) {
++            // One panel choice: the nearer scene's rate replaces an inherited mode, and the other way round.
++            auto drop = [&result](const QString &group, const QString &key) {
++                auto sub = result.value(group).toObject();
++                sub.remove(key);
++                result.insert(group, sub);
++            };
++            if (obj.value("studio").toObject().contains("mode")) drop("display", "refresh");
++            else if (obj.value("display").toObject().contains("refresh")) drop("studio", "mode");
++            // Firmware limits exist only in Custom: another profile chosen here ends their inheritance.
++            if (const auto p = obj.value("platform_profile").toString(); !p.isEmpty() && p != "custom") {
++                result.remove("firmware");
++                result.remove("fan_table");
++            }
+             for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+                 if (it.key() == "command" || it.key() == "shortcut") continue;
+                 if (it.key() == "display" || it.key() == "lighting" || it.key() == "firmware" || it.key() == "studio") {
+@@ -1133,7 +1146,9 @@
+     if (const auto now = onAc()) {
+         if (!ac_ || *now != *ac_) { ac_ = now; candidate_.reset(); debounce_->stop(); Q_EMIT powerSourceChanged(*ac_); }
+     }
+-    if (ac_) applyForSource(*ac_, QStringLiteral("resume from sleep"));
++    const bool ruleHolds = !ruleOwner_.isEmpty() && ac_.value_or(false)
++        && pp::currentProfile(pp::primaryHandler()) == ruleProfile_;
++    if (ac_ && !ruleHolds) applyForSource(*ac_, QStringLiteral("resume from sleep"));
+     if (resumePassesLeft_ > 0) resumePass_->start(RESUME_REPASS_MS);
+ }
+ 
+@@ -1212,6 +1227,18 @@
+         workloadBase_.clear();
+         adaptiveProfile_.clear();
+         stack_.clear();
++        // The outside runner finished this scene completely: its automatic options continue here. No hook runs.
++        const auto draft = load(now);
++        const auto scene = draft ? resolve(*draft) : std::nullopt;
++        if (scene && !partial && state.value("external_pending").toString().isEmpty()
++            && state.value("game_scene").toString().isEmpty()) {
++            policy_ = activeStudio_ = scene->studio;
++            baseProfile_ = scene->platformProfile;
++            workloadTarget_ = policy_.value("workload").toString();
++            current_ = now;
++            activeGeneration_ = stackGeneration_ = state.value("scene_generation").toString();
++            if (policy_.value("adaptive").toBool() || !workloadTarget_.isEmpty()) policyTimer_->start();
++        }
+         // External OSD is emitted on the terminal receipt below, never on the
+         // intermediate game ownership publication.
+     }
+@@ -1918,9 +1945,16 @@
+                 if (lockWait_.hasExpired(LOCK_WAIT_MAX_MS)) {
+                     // Another writer keeps the lock: give up instead of keeping the page busy forever.
+                     lockWait_.invalidate();
++                    const auto tracked = std::exchange(trackedDone_, {});
++                    trackedCpuLease_ = 0;
++                    const QString reason = tr("Scene '%1' not applied: another scene writer kept the lock for %2 s").arg(s.name).arg(LOCK_WAIT_MAX_MS / 1000);
++                    if (tracked || expectedGeneration.isNull()) {
++                        lastOutcome_ = QStringLiteral("rejected");
++                        Q_EMIT transactionState(QUuid::createUuid().toString(QUuid::WithoutBraces), s.name, {}, lastOutcome_, reason);
++                        Q_EMIT finished(s.name, false, {reason});
++                    }
+                     operations::notifyChanged();
+-                    if (expectedGeneration.isNull())
+-                        Q_EMIT finished(s.name, false, {tr("Scene '%1' not applied: another scene writer kept the lock for %2 s").arg(s.name).arg(LOCK_WAIT_MAX_MS / 1000)});
++                    if (tracked) { tracked(QStringLiteral("failed"), false); return; }
+                     runQueued();
+                     return;
+                 }
+@@ -2560,6 +2594,8 @@
+     operations::notifyChanged();
+     if (stateTimer_) stateTimer_->start(0);
+     if (gameOwns) {
++        if (!pending_.isEmpty() && !pendingAuto_)
++            Q_EMIT finished(pending_, false, {tr("Scene '%1' not applied: a game started. Apply it again if you still want it.").arg(pending_)});
+         pending_.clear();
+         pendingTrigger_.clear();
+         pendingAuto_ = false;
+--- a/gui/src/scenestab.cpp
++++ b/gui/src/scenestab.cpp
+@@ -1245,7 +1245,10 @@
+     for (double r : rates_) refresh_->addItem(QStringLiteral("%1 Hz").arg(r, 0, 'f', r == std::floor(r) ? 0 : 2), r);
+     int i = 0;
+     if (keep > 0) {
+-        for (int k = 1; k < refresh_->count(); ++k) if (std::abs(refresh_->itemData(k).toDouble() - keep) < 0.5) i = k;
++        double best = 0.5;
++        for (int k = 1; k < refresh_->count(); ++k)
++            if (const double d = std::abs(refresh_->itemData(k).toDouble() - keep); d < best) { best = d; i = k; }
++        if (i > 0) refresh_->setItemData(i, keep);  // the stored value: opening a scene does not change it
+         if (i == 0) { refresh_->addItem(QStringLiteral("%1 Hz  (not offered now)").arg(keep, 0, 'f', 0), keep); i = refresh_->count() - 1; }
+     }
+     refresh_->setCurrentIndex(i);
+@@ -1698,6 +1701,7 @@
+         c->clear();
+         c->addItem(QStringLiteral("— leave as is"), QString());
+         for (const QString &n : names) c->addItem(presetstorage::label(n), n);
++        if (!sel.isEmpty() && c->findData(sel) < 0) c->addItem(tr("%1 (missing)").arg(sel), sel);
+         c->setCurrentIndex(std::max(0, c->findData(sel)));
+     }
+     auto_->setChecked(a.enabled);
+--- a/gui/src/scenestudio.inc
++++ b/gui/src/scenestudio.inc
+@@ -44,15 +44,18 @@
+ 
+ void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
+     if (cmd.trimmed().isEmpty()) return;
+-    addStep("Hook · " + phase, [this, cmd, phase](Done done) {
++    // Only "before" prepares the hardware steps; the other hooks must not undo a scene that is in effect.
++    Step step = [this, cmd, phase](Done done) {
+         const bool failed = !ok_ || incomplete_ || lightingFailed_ || lightingIncomplete_;
+         if ((phase == "failure" && !failed) || ((phase == "after" || phase == "restore") && failed)) {
++            stepDisposition_ = QStringLiteral("not_needed");
+             done(true, "condition not met");
+             return;
+         }
+         // An outgoing scene cannot acquire a fresh approval by switching to another one.
+-        launchCommand(cmd, {{"approve", approveSteps_ && phase != "exit"}}, true, std::move(done));
+-    });
++        launchCommand(cmd, {{"approve", approveSteps_ && phase != "exit"}}, autoApply_ || trackedDone_, std::move(done));
++    };
++    steps_.append({"Hook · " + phase, std::move(step), phase == "before"});
+ }
+ 
+ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
+@@ -283,6 +286,11 @@
+         || readObject(stateFile()).value("scene_generation").toString() != stackGeneration_) {
+         Q_EMIT finished({},false,{"No owned temporary scene to restore"}); return;
+     }
++    while (!stack_.isEmpty() && !scenes::load(stack_.last())) {
++        Q_EMIT finished({}, false, {tr("Scene '%1' no longer exists; skipped").arg(stack_.last())});
++        stack_.removeLast();
++    }
++    if (stack_.isEmpty() && workloadBase_.isEmpty()) return;
+     // The manual stack first; with none, the automatic workload return point (kept after a switch that did not complete).
+     if (stack_.isEmpty()) applyScene(workloadBase_, "workload restore", stackGeneration_);
+     else applyScene(stack_.last(),"stack restore",stackGeneration_);
+--- a/gui/src/scenepolicy.h
++++ b/gui/src/scenepolicy.h
+@@ -36,7 +36,7 @@
+ inline bool blocksDeferredGpu(const QString &step, const QString &state, bool ok) {
+     if (!ok) return true;
+     if (state == QLatin1String("partial")) return step != QLatin1String("Optimizations");
+-    if (state == QLatin1String("skipped")) return step != QLatin1String("Fan curve");
++    if (state == QLatin1String("skipped")) return step != QLatin1String("Fan curve") && step != QLatin1String("AMD GPU");
+     return false;
+ }
+ 

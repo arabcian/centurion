@@ -2370,7 +2370,12 @@ static void optimizeLazyTest() {
     qunsetenv("CENTURION_TUNE_FAKE");
 }
 
+int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp
+int sceneEngineTest(int argc, char **argv);
+
 int main(int argc, char **argv) {
+    if (argc > 1 && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return sceneTestHelper(argc, argv);
+    if (argc > 1 && QByteArray(argv[1]) == "--scenes") return sceneEngineTest(argc, argv);
     QApplication app(argc, argv);
     if (app.arguments().contains("--setup-wizard")) setupWizardTest();
     else if (app.arguments().contains("--optimize-lazy")) optimizeLazyTest();

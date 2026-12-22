@@ -1,0 +1,83 @@
+== lock (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT prior scene A outcome returned_unverified ok true profile balanced partial false 
+    Power profile=verified (Balanced) | Live verification=verified (confirmed: balanced)
+AUDIT tracked started true
+AUDIT   finished B false Scene 'B' not applied: another scene writer kept the lock for 30 s
+AUDIT after 33s: busy false callback calls 1 trackedDone_ still set false lease false lastOutcome rejected
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT later unrelated manual apply -> callback calls 1 failed
+== lockmanual (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT prior scene A outcome returned_unverified ok true profile balanced partial false 
+    Power profile=verified (Balanced) | Live verification=verified (confirmed: balanced)
+AUDIT   finished B false Scene 'B' not applied: another scene writer kept the lock for 30 s
+AUDIT timeout: started signals 0 lastOutcome rejected components Power profile=verified (Balanced) | Live verification=verified (confirmed: balanced)
+== exit (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT A(auto) scene A outcome returned_unverified ok true profile balanced partial false 
+    Power profile=verified (Balanced) | Live verification=verified (confirmed: balanced)
+AUDIT   finished B false ✗ Hook · exit: command not approved: not approved // Power profile: Performance // GPU curve: 'UV' in 20 s, in the background // Live verification: confirmed: performance // Power recovery
+AUDIT B(manual) scene B outcome partial ok false profile performance partial true 
+    Hook · exit=approval_required (command not approved: not approved) | Power profile=verified (Performance) | GPU curve=deferred_pending ('UV' in 20 s, in the background) | Live verification=verified (confirmed: performance) | Power recovery=not_needed
+== after (exit 0)
+AUDIT   finished B false Power profile: Performance // GPU curve: 'UV' in 20 s, in the background // Live verification: confirmed: performance // ✗ Hook · after: user command launch // Power recovery
+AUDIT B after-hook fails scene B outcome partial ok false profile performance partial true 
+    Power profile=verified (Performance) | GPU curve=deferred_pending ('UV' in 20 s, in the background) | Live verification=verified (confirmed: performance) | Hook · after=failed (user command launch) | Power recovery=not_needed
+== cond (exit 0)
+AUDIT   finished B true Approve · failure: approved without launching // Power profile: Performance // Live verification: confirmed: performance // Hook · failure: condition not met
+AUDIT failure hook on success scene B outcome returned_unverified ok true profile performance partial false 
+    Approve · failure=returned_ok (approved without launching) | Power profile=verified (Performance) | Live verification=verified (confirmed: performance) | Hook · failure=not_needed (condition not met)
+== gamehook (exit 0)
+AUDIT   finished B true Hook · before: user command launch // Power profile: Performance // GPU curve: 'UV' in 20 s, in the background // Command: user command launch // Live verification: confirmed: performance
+AUDIT manual during game scene B outcome deferred_pending ok true profile performance partial false 
+    Hook · before=returned_ok (user command launch) | Power profile=verified (Performance) | GPU curve=deferred_pending ('UV' in 20 s, in the background) | Command=returned_ok (user command launch) | Live verification=verified (confirmed: performance)
+== amd (exit 0)
+AUDIT   finished B true Power profile: Performance // GPU curve: 'UV' in 20 s, in the background // AMD GPU: skipped · AMD trial requires manual Apply in unlocked window // Live verification: confirmed: performance
+AUDIT tray amd scene B outcome partial ok true profile performance partial true 
+    Power profile=verified (Performance) | GPU curve=deferred_pending ('UV' in 20 s, in the background) | AMD GPU=skipped (skipped · AMD trial requires manual Apply in unlocked window) | Live verification=verified (confirmed: performance)
+== policy (exit 0)
+AUDIT   finished B true Power profile: Performance // Live verification: confirmed: performance
+AUDIT adaptive scene B outcome returned_unverified ok true profile performance partial false 
+    Power profile=verified (Performance) | Live verification=verified (confirmed: performance)
+AUDIT policy timer after GUI apply true allowed true
+AUDIT back in B after game: active B policy timer true activeStudio empty false
+== restart (exit 0)
+AUDIT fresh engine: active B policy timer false studio empty true
+== pending (exit 0)
+AUDIT queued A auto false
+AUDIT   finished B true Power profile: Performance // A game started; the game owns further changes; remaining steps skipped
+AUDIT   finished A false Scene 'A' not applied: a game started. Apply it again if you still want it.
+AUDIT pending after game takeover  outcome interrupted active 
+AUDIT later active 
+== rule (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT   finished B true Power profile: Performance
+AUDIT rule active: owner true performance
+AUDIT after resume pass: active B performance owner set true
+== pop (exit 0)
+AUDIT   finished A true Power profile: Balanced // Live verification: confirmed: balanced
+AUDIT   finished B true Power profile: Performance // Live verification: confirmed: performance
+AUDIT stack A
+AUDIT   finished  false Scene 'A' no longer exists; skipped
+AUDIT stack after pop  active B
+AUDIT   finished  false No owned temporary scene to restore
+AUDIT stack after 2nd pop 
+== refresh (exit 0)
+AUDIT stored 59.94 editor 59.94 dirty false title ✓  C
+AUDIT order 60,59.94 stored 60 -> editor 60 dirty false
+AUDIT locked true
+AUDIT   finished C false Power profile: Balanced // ✗ Display: helper is not installed // Live verification: confirmed: balanced // ✗ Display readback: display unavailable
+AUDIT locked apply -> active C status C — Partial or skipped changes. See Execution Log.
+== autosave (exit 0)
+AUDIT before: battery Gone combo text Gone (missing) rules 1
+AUDIT after toggling unrelated checkbox: battery [Gone] { "auto": true, "on_ac": "A", "on_battery": "Gone", "on_resume": false, "paused": false, "rules": [ { "gamemode": false, "process": "foo", "scene": "B" } ] }
+== layers (exit 0)
+AUDIT resolved refresh 60 mode  profile balanced fw 0
+AUDIT    Power profile | balanced | balanced | Readback at execution
+AUDIT    Display | Read at execution / unknown | set-refresh 60.00 | Desktop helper
+AUDIT   finished K false Power profile: Balanced // ✗ Display: helper is not installed // Live verification: confirmed: balanced // ✗ Display readback: display unavailable
+AUDIT K scene K outcome partial ok false profile balanced partial true 
+    Power profile=verified (Balanced) | Display=failed (helper is not installed) | Live verification=verified (confirmed: balanced) | Display readback=failed (display unavailable)
+== names (exit 0)
+AUDIT visible A,B

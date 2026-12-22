@@ -1,0 +1,89 @@
+--- a/crates/centurion-helpers/src/bin/centurion-gamemode.rs
++++ b/crates/centurion-helpers/src/bin/centurion-gamemode.rs
+@@ -1036,14 +1036,46 @@
+     apply_scene_traced(name, parts, entering_game, restore_generation, &mut Vec::new())
+ }
+ 
++/// Same inheritance as scenes::resolve() in the GUI: parent, then layers, then the scene itself.
++/// Command and shortcut stay local; of the Studio options only these are inherited.
++fn resolve_scene(name: &str, path: &mut Vec<String>) -> Result<Value, String> {
++    const INHERITED: [&str; 6] = ["amd", "effect", "mode", "scale", "hdr", "colorProfile"];
++    if path.len() >= 16 || path.iter().any(|n| n == name) { return Err(format!("circular or oversized scene graph at {name}")); }
++    let own = valid_name(name).then(|| read_json(&scenes_dir().join(format!("{name}.json")))).flatten()
++        .filter(Value::is_object).ok_or_else(|| format!("missing scene: {name}"))?;
++    path.push(name.to_owned());
++    let studio = &own["studio"];
++    let refs = studio["parent"].as_str().filter(|p| !p.is_empty()).into_iter()
++        .chain(studio["layers"].as_array().into_iter().flatten().filter_map(Value::as_str));
++    let mut out = json!({});
++    for item in refs.map(|r| resolve_scene(r, path)).collect::<Result<Vec<_>, _>>()?.iter().chain([&own]) {
++        for (key, value) in item.as_object().into_iter().flatten() {
++            match key.as_str() {
++                "command" | "shortcut" => {}
++                "display" | "lighting" | "firmware" | "studio" => for (k, v) in value.as_object().into_iter().flatten() {
++                    if key != "studio" || INHERITED.contains(&k.as_str()) { out[key][k] = v.clone(); }
++                },
++                _ => out[key] = value.clone(),
++            }
++        }
++    }
++    path.pop();
++    for key in ["command", "shortcut"] { if !own[key].is_null() { out[key] = own[key].clone(); } }
++    for (k, v) in studio.as_object().into_iter().flatten() { out["studio"][k] = v.clone(); }
++    Ok(out)
++}
++
+ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restore_generation: Option<&str>,
+                       steps: &mut Vec<Value>) -> bool {
+     let Some(_tuning_guard) = tuning_allowed() else { return false };
+     if !valid_name(name) { log!("centurion-gamemode: invalid scene name '{name}'"); return false; }
+-    let Some(s) = read_json(&scenes_dir().join(format!("{name}.json"))).filter(Value::is_object) else {
+-        steps.push(json!({"step":"Scene", "ok":false, "detail":"scene missing or unreadable"}));
+-        log!("centurion-gamemode: scene \"{name}\" not found ({})", scenes_dir().display());
+-        return false;
++    let s = match resolve_scene(name, &mut Vec::new()) {
++        Ok(s) => s,
++        Err(e) => {
++            steps.push(json!({"step":"Scene", "ok":false, "detail":e}));
++            log!("centurion-gamemode: scene \"{name}\": {e} ({})", scenes_dir().display());
++            return false;
++        }
+     };
+     static NEXT_SCENE: AtomicU64 = AtomicU64::new(0);
+     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+@@ -1362,12 +1394,33 @@
+     }
+ 
+     if superseded() { return false; }
+-    // 6d. internal panel refresh rate — as the user, through the desktop's own tool.
+-    if let Some(hz) = s["display"]["refresh"].as_f64().filter(|h| *h > 0.0) {
++    // 6d. internal panel — as the user, through the desktop's own tool. A mode includes the refresh rate.
++    let studio = &s["studio"];
++    if let Some(mode) = studio["mode"].as_str().filter(|m| !m.is_empty()) {
++        let parsed = mode.split_once('x').and_then(|(w, r)| r.split_once('@').map(|(h, z)| (w, h, z)))
++            .and_then(|(w, h, z)| Some((w.parse().ok()?, h.parse().ok()?, z.parse().ok()?)));
++        line("display mode", parsed.ok_or_else(|| "invalid display mode".to_owned())
++            .and_then(|(w, h, z)| centurion_helpers::display::set_mode(w, h, z)));
++    } else if let Some(hz) = s["display"]["refresh"].as_f64().filter(|h| *h > 0.0) {
+         line("display", centurion_helpers::display::set_refresh(hz));
+     }
+ 
+     if superseded() { return false; }
++    if let Some(scale) = studio["scale"].as_f64().filter(|v| (0.5..=4.0).contains(v)) {
++        line("display scale", centurion_helpers::display::set_scale(scale));
++    }
++    if let Some(hdr) = studio["hdr"].as_str().filter(|v| matches!(*v, "on" | "off")) {
++        line("HDR", centurion_helpers::display::set_color(centurion_helpers::display::ColorSetting::Hdr, hdr == "on"));
++    }
++    if let Some(source) = studio["colorProfile"].as_str().filter(|v| matches!(*v, "edid" | "srgb")) {
++        line("color profile", centurion_helpers::display::set_color(centurion_helpers::display::ColorSetting::PanelColorProfile, source == "edid"));
++    }
++    let window_only: Vec<_> = ["amd", "effect", "before", "after", "failure", "exit", "restore"].into_iter()
++        .filter(|k| studio[*k].as_str().is_some_and(|v| !v.is_empty())).collect();
++    if !window_only.is_empty() {
++        line("Scene Studio", Err(format!("only the Centurion window applies: {}", window_only.join(", "))));
++    }
++    if superseded() { return false; }
+     // 7. user command — as the user, no shell, detached
+     if let Some(cmd) = s["command"].as_str().map(str::trim).filter(|c| !c.is_empty()) {
+         // Same quoting rules as the GUI (QProcess::splitCommand).
