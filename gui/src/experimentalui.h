@@ -3,7 +3,9 @@ struct HomeTabTest;
 // Experimental UI primitives. Presentation only: no hardware access and no polling.
 // Classic mode never instantiates these widgets.
 #include "theme.h"
+#include <QEvent>
 #include <QFrame>
+#include <QGridLayout>
 #include <QElapsedTimer>
 #include <QFontMetrics>
 #include <QHBoxLayout>
@@ -25,6 +27,7 @@ struct HomeTabTest;
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 
 namespace experimentalui {
 // Purpose-drawn navigation symbols: consistent 18 px line icons in all
@@ -406,5 +409,87 @@ private:
     QElapsedTimer clock_;
     QWidget *const rangeControl_;
     int rangeMinutes_ = 5;
+};
+
+// Columns side by side while they fit, one under the other in a narrower page.
+// One line of text cut to the width it is given, for explanations that may be long (the tooltip has all of it).
+class ElidedLabel final : public QLabel {
+public:
+    using QLabel::QLabel;
+    QSize minimumSizeHint() const override { return {0, fontMetrics().height()}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        style()->drawItemText(&p, contentsRect(), int(alignment()), palette(), isEnabled(),
+                              fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width()), foregroundRole());
+    }
+};
+
+class ColumnBox final : public QWidget {
+public:
+    explicit ColumnBox(int spacing = theme::GAP_XL) : row_(new QBoxLayout(QBoxLayout::LeftToRight, this)) {
+        row_->setContentsMargins(0, 0, 0, 0);
+        row_->setSpacing(spacing);
+        // The layout's own minimum would keep the box as wide as all columns together.
+        row_->setSizeConstraint(QLayout::SetNoConstraint);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    }
+    void addPart(QWidget *part, int stretch = 1) {
+        row_->addWidget(part, stretch);
+        columns_.append(part);
+    }
+    // A titled column of caption | control rows.
+    QGridLayout *addColumn(const QString &title) {
+        auto *host = new QWidget;
+        auto *column = new QVBoxLayout(host);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(theme::GAP_S);
+        auto *head = new QLabel(title);
+        head->setProperty("role", "groupTitle");
+        column->addWidget(head);
+        auto *grid = new QGridLayout;
+        grid->setHorizontalSpacing(theme::GAP_S);
+        grid->setVerticalSpacing(6);
+        grid->setColumnStretch(1, 1);
+        column->addLayout(grid);
+        column->addStretch(1);
+        addPart(host);
+        return grid;
+    }
+    // A machine without fans or switches has no use for the empty column.
+    void dropEmpty() {
+        for (qsizetype i = columns_.size() - 1; i >= 0; --i)
+            if (!static_cast<QVBoxLayout *>(columns_[i]->layout())->itemAt(1)->layout()->count()) delete columns_.takeAt(i);
+    }
+    QSize minimumSizeHint() const override {
+        int width = 0, height = 0;
+        const bool across = row_->direction() == QBoxLayout::LeftToRight;
+        for (const QWidget *c : columns_) {
+            if (c->isHidden()) continue;
+            const QSize need = c->minimumSizeHint();
+            width = std::max(width, need.width());
+            height = across ? std::max(height, need.height()) : height + need.height() + (height ? row_->spacing() : 0);
+        }
+        return {width, height};
+    }
+    QSize sizeHint() const override { return minimumSizeHint(); }
+
+protected:
+    bool event(QEvent *e) override {
+        // A page not shown yet has no real width to decide on.
+        if (isVisible() && (e->type() == QEvent::Show || e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest)) {
+            int all = -row_->spacing();
+            for (const QWidget *c : std::as_const(columns_))
+                if (!c->isHidden()) all += c->minimumSizeHint().width() + row_->spacing();
+            const auto want = width() >= all ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+            if (row_->direction() != want) { row_->setDirection(want); updateGeometry(); }
+        }
+        return QWidget::event(e);
+    }
+
+private:
+    QBoxLayout *row_;
+    QList<QWidget *> columns_;
 };
 }

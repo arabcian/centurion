@@ -19,6 +19,7 @@ class QGroupBox;
 class QFrame;
 class QLabel;
 class QProcess;
+class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QStackedWidget;
@@ -26,7 +27,7 @@ class QTimer;
 
 class SceneEngine;
 namespace experimentalui { class TemperaturePlot; }
-namespace livetiles { class Sparkline; }
+namespace livetiles { class Sparkline; class SensorCard; }
 
 class HomeTab : public QWidget {
     Q_OBJECT
@@ -160,14 +161,25 @@ private:
     QHash<QString, QPushButton *> buttons_;
     QButtonGroup *group_ = nullptr;
     QGridLayout *grid_ = nullptr;
+    bool profilesAcross_ = false;  // the profile card spans the page: its keys stand side by side
     QLabel *description_ = nullptr;
     QLabel *status_ = nullptr;
     QTimer *statusTimer_ = nullptr;
     bool applying_ = false;
 
     struct LiveRow { QLabel *key; QLabel *value; std::function<std::optional<QString>()> getter; std::optional<sysinfo::PresentationMetric> metric;
-                    livetiles::Sparkline *spark; QString unit; bool largest; };
+                    livetiles::Sparkline *spark; QString unit; bool largest;
+                    QLabel *detail = nullptr;                      // big number in `value`, the rest here
+                    std::function<void(const QString &)> show; };  // draws the reading itself (Experimental cards)
     QList<LiveRow> liveRows_;
+    void showReading(const LiveRow &live, const QString &text);
+    // Experimental: the two processors as cards with a crest dial, beside the power profiles.
+    livetiles::SensorCard *cpuCard_ = nullptr, *gpuCard_ = nullptr;
+    void buildProcessorCards();
+    QLabel *gpuLiveDetail_ = nullptr, *sceneStatus_ = nullptr;
+    struct CcdRow { QLabel *name, *temp, *detail; };
+    QMap<QString, CcdRow> ccdRows_;                // "CCD0" → its row in the CPU card
+    CcdRow &ccdRow(const QString &name);
     std::optional<sysinfo::PresentationReading> batteryDisplay_;
     QGroupBox *livePanel_ = nullptr;
     bool gpuRuntimeActive_ = false;
@@ -223,7 +235,7 @@ private:
     bool fnLockInverted_ = false;        // IdeaPad Gaming: the EC bit is "F-keys primary"
     QString kbdLed_;                     // white keyboard backlight LED directory
     QComboBox *kbdBl_ = nullptr;
-    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; };
+    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; QProgressBar *bar = nullptr; };
     QList<FanRow> fans_;
     // EC "Full Speed" flag: separate from fanN_target and persistent across
     // reboots (e.g. switched on in Windows). fullSpeedFile_ is empty when the

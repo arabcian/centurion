@@ -963,8 +963,20 @@ QGroupBox QGroupBox::title { left: 0; top: 6px; color: @FG_DIM; border-left: 0; 
 QLabel[role="title"] { color: @FG; font-size: 13pt; font-weight: 700; }
 /* Live readings are the page's headline: the number first, its caption quiet above it. */
 QFrame#telemetryReading { background: @WELL; border: 1px solid @BORDER_SOFT; border-radius: 9px; }
+QLabel[role="telemetryValue"] { font-size: 14pt; }
 QWidget#liveTiles QLabel[role="telemetryValue"] { font-size: 12pt; font-weight: 700; }
 QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
+/* One number per tile, read from across the desk; card and group titles; the reading beside a name. */
+QLabel[role="tileValue"] { color: @FG; font-size: 16pt; font-weight: 700; }
+QLabel#healthCardFigure { font-size: 20pt; }
+QLabel[role="dialValue"] { color: @FG; font-size: 24pt; font-weight: 700; }
+QLabel[role="rowValue"] { color: @FG; font-weight: 700; }
+QLabel[role="cardTitle"] { color: @FG; font-size: 10pt; font-weight: 700; }
+QLabel[role="groupTitle"] { color: @FG_DIM; font-weight: 600; }
+QGroupBox#homeTiles { background: transparent; border: 0; padding: 0; }
+QGroupBox QFrame#trialBar { background: transparent; border: 0; }
+QProgressBar#meterBar { background: @WELL; border: 0; border-radius: 3px; min-height: 6px; max-height: 6px; }
+QProgressBar#meterBar::chunk { background: @ACCENT; border-radius: 3px; }
 
 /* ── Controls: one height on every row (buttons, line edits, combos, spin boxes). ── */
 QPushButton { background: @BTN_BG; border: 1px solid @BORDER; border-radius: 8px;
