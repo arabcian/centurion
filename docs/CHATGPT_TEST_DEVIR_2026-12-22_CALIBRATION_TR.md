@@ -1,10 +1,10 @@
-# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04, CAL-K10, SC-PREVIEW, PERF-02, CAL-K09
+# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04, CAL-K10, SC-PREVIEW, PERF-02, CAL-K09, CAL-S05
 
-22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · önceki kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` · CAL-K10: `332ca127` · SC-PREVIEW: `d49e45ba` · PERF-02: `9b51ce6b9d7c8704750f31977d5eb3d9a1cc58de` · CAL-K09: bu belgeyi kodla birlikte değiştiren commit
+22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · önceki kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` · CAL-K10: `332ca127` · SC-PREVIEW: `d49e45ba` · PERF-02: `9b51ce6b9d7c8704750f31977d5eb3d9a1cc58de` · CAL-K09: `2c1f7af265c100d31931443f6c6fda5ac8eb85db` · CAL-S05: bu belgeyi kodla birlikte değiştiren commit
 
 ## 1. Devralacak ChatGPT modeline
 
-Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. CAL-K10, SC-PREVIEW ve PERF-02 ölçüm altyapısı eklendi. PERF-02 ölçüm/kabulü hâlâ açıktır. CAL-K09 bağımlılık kontrolü de eklendi; testi açık.
+Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. CAL-K10, SC-PREVIEW ve PERF-02 ölçüm altyapısı eklendi. PERF-02 ölçüm/kabulü hâlâ açıktır. CAL-K09 ve CAL-S05 de eklendi; testleri açık.
 
 Kullanıcının CLAUDE.md ilkeleri: varsayımları açıkla, önce sorunu doğrula, minimum kodla çöz, yalnız ilgili çağrı zincirine dokun, başarıyı testle doğrula. İlgisiz ölü kod varsa bildir; silme. Test işini artık Claude değil ChatGPT modeli yürütür. Önceki karar dosyasındaki Claude atıfları bu tur için geçersizdir.
 
@@ -22,7 +22,8 @@ Kaynaklar:
 | CAL-K10 | P2 | 1 — yaz | `332ca12726284cf992abe46233fa29d8d9de4533` | Kodlandı; kabul açık |
 | SC-PREVIEW | P2 | 1 — yaz | `d49e45ba3dceb63c6ec55fff09a08b3292bc04b4` | Kodlandı; kabul açık |
 | PERF-02 | P2 | 1 — ölçüm altyapısı | `9b51ce6b9d7c8704750f31977d5eb3d9a1cc58de` | Ölçüm altyapısı kodlandı; ölçüm ve lazy-load kararı açık |
-| CAL-K09 | P2 | 1 — yaz | bu belgeyi CAL-K09 koduyla değiştiren commit | Kodlandı; kabul açık |
+| CAL-K09 | P2 | 1 — yaz | `2c1f7af265c100d31931443f6c6fda5ac8eb85db` | Kodlandı; kabul açık |
+| CAL-S05 | P2 | 1 — yaz | bu belgeyi CAL-S05 koduyla değiştiren commit | Kodlandı; kabul açık |
 
 Kodlayan modelin yaptığı doğrulamalar: uzak dosyaların blob SHA eşliği, lokal statik diff ve çağrı zinciri kontrolü, commit parent/ilerleme kontrolü. **Cargo, CTest, simülasyon veya gerçek donanım testleri çalıştırılmadı.** Önceki raporların PASS sonuçları bu SHA'ya taşınamaz. Handoff belgesi kod ucunun üzerine yalnız doküman commit'i olarak eklenecektir; test edilen gerçek HEAD'i ve kod ucunu ayrı kaydet.
 
@@ -189,7 +190,7 @@ Tray için `--window` kullanma. Probe dosyası yalnız kullanıcıya ait ve benz
   - Alan ayırıcı TAB, visit=0 eşzamanlı span, >=1 görünürlük olayları. Show→first_parent_paint parent event dispatch aralığıdır, compositor veya tamamlanmış alt widget çizimi değil. Paint yoksa süre yok. Synchronous dispatch span helper'ın uçtan uca süresi değildir; worker ayrı scope'ta, child CPU ölçülmez. Yeni ölçümün process CPU/RSS'si diğer işlerle örtüşebilir; probe overhead ve background noise raporlanmalı.
 - Örnek sayıları, gerçek SHA, süre/bellek/CPU ve visibility/alert/no-wake kanıtlarıyla PASS/FAIL/NOT RUN/BLOCKED raporla. Ondan sonra da Health olay toplama/alarmları, sampler ve D-Bus'ı gizliyken koruyacak, salt UI kurulumunu geciktirebilecek tasarımı ve tahmini faydayı öner. Ölçüm yeterli değilse lazy-load kodlama. Yeni refactor için ayrı onay gerekli.
 
-Kalan kod adayları arasında CAL-S05, CAL-A03, CAL-A04 profili, CAL-M06, CAL-K11 ve P3 işleri var; PERF-02 ölçüm/kabulü açık. Bu devir yeni kod veya push izni değildir.
+Kalan kod adayları arasında CAL-A03, CAL-A04 profili, CAL-M06, CAL-K11 ve P3 işleri var; PERF-02 ölçüm/kabulü açık. Bu devir yeni kod veya push izni değildir.
 
 
 ## 12. CAL-K09 — bütçeli dependency kontrolü (NOT RUN)
@@ -206,3 +207,21 @@ cargo test --locked -p centurion-helpers --lib
 - Scheduler fixture: flag kapalı/idle dışı eski davranış; cap ve deadline çok dar, reserve korunuyor, coverage yok, aday yok, her ikinci batch, en çok 3 farklı anahtar, settled ve progressive dalı. FAST_SCAN açık/kapalı, HEAT_BLOCK_AB açık/kapalı; kontrol ve referans full. Karar adaylarını değiştirme; kendi hedefini üretme veya ek slot/ref ekleme. Test için gerçek scheduler akışı/mocked Runner veya çağrı izi gerekli; mevcut calsim doğrudan yeni politikayı çalıştırmıyorsa sırf eski calsim PASS'ını K09 kabul etme.
 - Aynı sabit seed'ler, aynı başlangıç geçmişi ve eş bütçeli flag-off/on: known synthetic effects, null, değişen referans, drift, bağımlı gürültü, farklı sıcaklık başlangıçları; yanlış reproduced/changed oranı, metrik kapsamı, reference_shift duyarlılığı/yanlış alarm, model regret, run slotları, sysfs yazım/restore sayısı, geçen süre ve deadline overruns. Ölçüm esnasında güç bekleme, STOP, refused, unsafe/brake ve kapanış referansının düşmesi; incomplete tanısı ve mevcut strict/rollback korunmalı. Yeni log sınıflaması Apply/Verify makbuzu veya model filtresi üretmemeli.
 - Önce mock/izole; fiziksel cihazda yalnız açık kullanıcı izniyle, mevcut güvenlik ve geri yükleme koşullarıyla. Donanım kanıtı yoksa NOT RUN. Kalibrasyon seed/holdout/baseline, AT-A3 tolerans ve başarısızlık kaydı değiştirilmez. Kabulden önce yeni varsayılan veya çok ayarlı etkileşim çıkarımı yok.
+
+
+## 13. CAL-S05 — protokol uyumluluğu ve bayrak geri dönüşü (NOT RUN)
+
+Kod SHA: `git log -1 --format=%H --grep='Isolate calibration feature protocols'`. Testler yazıldı, çalıştırılmadı.
+
+```bash
+cargo test --locked -p centurion-helpers --lib feature_protocol_ -- --nocapture
+cargo test --locked -p centurion-helpers --lib calib::tests
+cargo test --locked -p centurion-helpers --bin centurion-calibrate
+cargo test --locked -p centurion-helpers --lib
+```
+
+- Fixture: standard → adaptive → standard; IO global/scoped/global; idle cold-cache request 22/23 (yalnız mock), load/dev etkilenmemeli. Aynı phase/sess/context/source ama farklı bv; eski satırların aktif modele, power seçimine, ctx coding, coverage veya drift/hint hesaplarına girmemesi; legacy pre-current yalnız standard, bilinmeyen 255/bozuk bv dışarıda. JSON save/load ve normal retention, unsafe listesi, imza yedeği, field source, eski OAT ve yeni tagged OAT fallback. Önceki `bv` etiketi yok ama surviving rows tek protokol ise inference; çelişki/orphan ise karşılaştırma yok. Farklı protokolde Verify model tahmini yok, actual ABBA ve authorization aynı.
+- GUI env ile root env farklı: read-only `--show --json` içindeki model protokolü newest valid recorded design olmalı; plan producer flag'ini yansıtmalı. Bayrak kapalı + yeni standard measurement ardından uyumlu eski satırlar yeniden kullanılmalı. Aynı protokol altında feature_flags/fast_runs, incompatible rows, baseline bv ve verify alanlarını JSON'da ve eski GUI okuyucusunda kontrol et. Kayıtlar retention dışında silinmemeli. Fit cache hash, kept screening/hyper scale, mixed state reload ve GP shared flag on/off ayrı izlenmeli.
+- A/B/A kabul: her bayrak için ayrı izole signature/cache kopyaları, aynı seed, bağlam, source, benchmark sözlüğü, bütçe, hedef ve test makineleri. Diğer bayraklar sabit/kapalı, flags manifestini sakla. Testler before-on/after-off ile eski güvenlik ve restore kanıtını da içermeli. Mevcut `calsim` baseline dosyasını, AT-A3 holdout, seed, risk/marj ve toleransları değiştirme. Bilinen AT-A3 FAIL ayrı görünür kalmalı. Sentetik baseline'daki mevcut ±0,03 toleransı yalnız zaten kapsanan kalite metriklerinde kullan, yeni metriklere geçme garantisi olarak taşımama.
+- Bayrak başına önceden belirlenmiş kabul: GP_SHARED_KERNEL aynı girdilerde exact/prediction equality (fark varsa FAIL); GP_COARSE/FIT_CORESET/FIT_ROW_CAP mevcut holdout eşikleri, regret/coverage/false_seen düşüşü ve süre/bellek; FAST_SCAN K01'in sabit kapsam ve eş-bütçe koşulları; ADAPTIVE_PROBES K02 tail sufficiency ve en fazla 6 pencere; HEAT_BLOCK_AB K07/S04 sabit bias/coverage; DEPENDENCY_CHECK K09 cap/reference/restore; PREFLIGHT/STRICT eski safety gates ve skip/failure açıklığı; ADAPTIVE_BUDGET aynı toplam tavan; RETUNE_ALWAYS aynı veri/kalite ile search sayısı/süre; PAR_MIN_ITEMS aynı sonuç sırası ve değerler. IO_SCOPED_CACHE yalnız mock/izinli test diski, günlük IO write ledger ve global cache etkisi; COLD_CACHE gerçek sistem çapında sync/drop/compact yapabildiği için canlı test ayrı açık izin gerektirir. Accept yalnız yeni regresyon yoksa ve önceden tanımlı bayrak kriterleri gerçekleşirse. Ölçülmeyen flag NOT RUN/ BLOCKED; eski calsim'in politika schedulerlarını çalıştırmadığı yerde ayrı mocked trace gerekir.
+- Gerçek cihaz testi açık izinle, tek bayrak, standart→deneysel→standart, aynı kısıtlar ve ayrı güvenli imza/yedek. Normal flag kapalı varsayılanını değiştirme. Yeni tag'i eski binary'ye downgrade ile güvenli kabul etme; daha önce etiketsiz OAT/cold cache verisini geriye dönük kesin uyumlu diye raporlama (legacy standard fallback ayrı). Her bayrağın süre, bellek, yazım/restore sayısı, karar ve ölçüm coverage/regret farklarını ham sayılarla raporla.

@@ -744,7 +744,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         }
     }
     // Least measured first; phases stay together (one ballast for the whole load phase).
-    items.sort_by_key(|i| (i.phase.idx(), cal.coverage(&i.key, i.phase)));
+    items.sort_by_key(|i| (i.phase.idx(), cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase))));
     (items, skipped)
 }
 
@@ -806,7 +806,9 @@ impl Stage {
 /// Share of the phase's recent confirmation checks (the last `SURPRISE_SESSIONS` sessions that ran
 /// any) whose measurement missed the prediction (SURPRISE). None with fewer than 3 checks.
 fn surprise_rate(cal: &Calibration, phase: Phase) -> Option<f64> {
-    let recent: Vec<&Value> = cal.quality.iter().rev().filter(|q| q["phase"] == json!(phase.name()) && q["checks"].as_u64().unwrap_or(0) > 0)
+    let bv = calib::bench_version(phase);
+    let recent: Vec<&Value> = cal.quality.iter().rev().filter(|q| q["phase"] == json!(phase.name())
+        && cal.record_bench_version(q) == Some(bv) && q["checks"].as_u64().unwrap_or(0) > 0)
         .take(SURPRISE_SESSIONS).collect();
     let checks: u64 = recent.iter().map(|q| q["checks"].as_u64().unwrap_or(0)).sum();
     let hits: u64 = recent.iter().map(|q| q["surprises"].as_u64().unwrap_or(0)).sum();
@@ -844,6 +846,10 @@ fn refused_last(cal: &Calibration, phase: Phase) -> Vec<(String, String)> {
 /// again: no pairs, no crowding, no heat, no dose refinement. A knob left without any measurable
 /// value is out of the pair count for the same reason.
 fn progress(cal: &Calibration, phase: Phase, factors: &[Factor]) -> Progress {
+    progress_for(cal, phase, factors, calib::bench_version(phase))
+}
+
+fn progress_for(cal: &Calibration, phase: Phase, factors: &[Factor], bv: u8) -> Progress {
     let refused = refused_last(cal, phase);
     let factors: Vec<Factor> = factors.iter().filter_map(|f| {
         let values: Vec<String> = f.values.iter().filter(|v| {
@@ -859,7 +865,7 @@ fn progress(cal: &Calibration, phase: Phase, factors: &[Factor]) -> Progress {
     let (mut co, mut refined, mut sess) = (vec![0usize; nf * nf], vec![false; nf], std::collections::BTreeSet::new());
     let (mut runs, mut crowded) = (0, 0);
     let big = 8.min(nf.saturating_sub(1)).max(2);
-    for r in cal.rows.iter().filter(|r| r.phase == phase) {
+    for r in cal.rows.iter().filter(|r| r.phase == phase && !r.field && r.bv == bv) {
         runs += 1;
         sess.insert(r.sess);
         let ids: Vec<usize> = r.cfg.iter().filter_map(|(k, v)| {
@@ -877,8 +883,8 @@ fn progress(cal: &Calibration, phase: Phase, factors: &[Factor]) -> Progress {
         pairs2: if total == 0 { 1.0 } else { seen2 as f64 / total as f64 }, crowded,
         crowd_need: if nf < 10 { 0 } else { 24.max(nf) }, refined: refined.iter().filter(|x| **x).count(),
         numeric: factors.iter().filter(|f| is_numeric(f)).count(),
-        refine_done: cal.strategies_of(phase).iter().any(|s| matches!(s.as_str(), "lean/refine" | "lean/polish-refine" | "deep" | "max")),
-        polish: ["lean/polish-doubt", "lean/polish-crowd", "lean/polish-refine"].map(|n| cal.strategies_of(phase).iter().filter(|s| *s == n).count()),
+        refine_done: cal.strategies_for(phase, bv).iter().any(|s| matches!(s.as_str(), "lean/refine" | "lean/polish-refine" | "deep" | "max")),
+        polish: ["lean/polish-doubt", "lean/polish-crowd", "lean/polish-refine"].map(|n| cal.strategies_for(phase, bv).iter().filter(|s| *s == n).count()),
     }
 }
 
@@ -1087,7 +1093,7 @@ fn baseline(runs: &[Run], phase: Phase, sess: u64, meta: &Meta) -> Value {
         let Some(med) = calib::median(&mut v.clone()) else { continue };
         m.insert(metric.name().into(), json!([round3(med), robust_sd(&v).map(round3)]));
     }
-    json!({"t": now(), "sess": sess, "phase": phase.name(), "cx": meta.cx, "src": meta.src.name(), "m": m})
+    json!({"t": now(), "sess": sess, "phase": phase.name(), "cx": meta.cx, "src": meta.src.name(), "bv": calib::bench_version(phase), "m": m})
 }
 
 /// A finished run: sample, OOM kill, evidence weight (a busy machine counts less), time, start temperature.
@@ -1784,7 +1790,9 @@ fn thermal_order_summary(runs: &[Run]) -> Option<Value> {
 /// Previous sessions' measured cost; bounded to prevent one interrupted session
 /// or a thermal spike from distorting acquisition and time allocation.
 fn run_cost_hint(cal: &Calibration, phase: Phase, cx: &str, fallback: f64) -> f64 {
-    let observed = cal.quality.iter().rev().find(|q| q["phase"] == phase.name() && q["cx"] == cx && q["runs"].as_u64().unwrap_or(0) >= 4)
+    let bv = calib::bench_version(phase);
+    let observed = cal.quality.iter().rev().find(|q| q["phase"] == phase.name() && q["cx"] == cx && q["runs"].as_u64().unwrap_or(0) >= 4
+        && cal.record_bench_version(q) == Some(bv))
         .and_then(|q| q["run_secs"].as_f64()).filter(|t| t.is_finite() && *t > 0.0);
     observed.map_or(fallback, |t| 0.5 * fallback + 0.5 * t.clamp(fallback * 0.5, fallback * 2.0))
 }
@@ -2629,6 +2637,27 @@ fn session_quality(rows: &[Row], d: &Design, rn: &Runner) -> Value {
            "power_waits": rn.power_waits.saturating_sub(b.power_waits), "ended_early": rn.power_lost, "cx": d.meta.cx, "parasites": parasites,
            "preflight_retries": rn.preflight_retries, "preflight_skips": rn.preflight_skips, "preflight_secs": round3(rn.preflight_secs), "seed": d.seed,
            "oom_uncertain": rn.oom_uncertain.get(b.oom_uncertain..).unwrap_or_default()});
+    quality["bv"] = json!(calib::bench_version(d.phase));
+    // Record effective flag requests, not the GUI environment or a hardware
+    // success claim. No paths, arbitrary environment strings or user data.
+    quality["feature_flags"] = json!({
+        "fast_scan": calibrate_flag("CENTURION_FAST_SCAN"),
+        "adaptive_probes": calibrate_flag("CENTURION_ADAPTIVE_PROBES"),
+        "io_scoped_cache": calib::scoped_io_enabled(),
+        "cold_cache": std::env::var_os("CENTURION_COLD_CACHE").as_deref() == Some(std::ffi::OsStr::new("1")),
+        "heat_block_ab": calibrate_flag("CENTURION_HEAT_BLOCK_AB"),
+        "dependency_check": calibrate_flag("CENTURION_DEPENDENCY_CHECK"),
+        "preflight": calibrate_flag("CENTURION_PREFLIGHT"),
+        "preflight_strict": calibrate_flag("CENTURION_PREFLIGHT_STRICT"),
+        "adaptive_budget": calibrate_flag("CENTURION_ADAPTIVE_BUDGET"),
+        "retune_always": calibrate_flag("CENTURION_RETUNE_ALWAYS"),
+        "gp_shared_kernel": calibrate_flag("CENTURION_GP_SHARED_KERNEL"),
+        "gp_coarse": calibrate_flag("CENTURION_GP_COARSE"),
+        "fit_coreset": calibrate_flag("CENTURION_FIT_CORESET"),
+        "fit_row_cap_request": std::env::var("CENTURION_FIT_ROW_CAP").ok().and_then(|v| v.parse::<usize>().ok()),
+        "par_min_items_request": std::env::var("CENTURION_PAR_MIN_ITEMS").ok().and_then(|v| v.parse::<usize>().ok()),
+    });
+    quality["fast_runs"] = json!(d.runs.iter().filter(|r| !r.full).count());
     quality["run_telemetry"] = rn.run_history[d.phase.idx()].report();
     if let Some(order) = thermal_order_summary(&d.runs) { quality["thermal_order"] = order; }
     d.record_completion(&mut quality, rn);
@@ -3012,7 +3041,7 @@ fn main() {
         }
         for i in &items {
             println!("  {:<5} {:<30} ref {:<20} try {:<40} ~{:>4.0} s  measured {}x", i.phase.name(),
-                     i.key, i.reference, i.values.join(","), i.secs, cal.coverage(&i.key, i.phase));
+                     i.key, i.reference, i.values.join(","), i.secs, cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)));
         }
         if flag("--oat") {
             println!("\n{} measurements, ~{:.0} min in total; not tested:", items.len(), total_secs / 60.0);
@@ -3340,7 +3369,7 @@ fn main() {
     if !restore_errors.is_empty() { drop(td); die(&format!("restoration incomplete: {}", restore_errors.join("; "))); }
     if STOP.load(Ordering::SeqCst) { println!("interrupted: measured knobs are saved, everything is restored"); }
     let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &disk, battery_now);
-    let uncovered = left.iter().filter(|i| i.phase != Phase::Io && cal.coverage(&i.key, i.phase) == 0).count();
+    let uncovered = left.iter().filter(|i| i.phase != Phase::Io && cal.coverage_for(&i.key, i.phase, calib::bench_version(i.phase)) == 0).count();
     println!("signature: {} key(s) measured; {uncovered} measurement(s) never run yet. `centurion-calibrate --show` for details; run again to extend/refine it.",
              cal.keys.len());
     println!("autotune uses it on its next run (GUI Autotune or centurion-autotune <goal>).");
@@ -4044,7 +4073,9 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     // Predict before these verification rows enter the design log.
     // What the model predicts for the calibrated part of the preset (main phase, the session's context).
     cal.set_target(vec![(1.0, cal.ctx_cfg(main, &ctx.cx))]);
-    let pred = cal.phase_model(main, phase_weights(weights, main)).map(|m| {
+    let prediction_benchmark_match = cal.model_bench_version(main) == calib::bench_version(main);
+    if !prediction_benchmark_match { eprintln!("verify: model benchmark differs from the measurement protocol; no prediction comparison"); }
+    let pred = prediction_benchmark_match.then(|| cal.phase_model(main, phase_weights(weights, main))).flatten().map(|m| {
         let keys: Vec<(String, String)> = cfg.iter().filter(|(k, _)| m.space.has(k)).cloned().collect();
         let mut j = Joint::new(Some(m), None, None, 0.5);
         j.ctxs = cal.target.borrow().clone();
@@ -4116,6 +4147,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     else if !drifted.is_empty() { println!("  the runs stay out of the design log: {} differ(s) from the calibration's reference now", drifted.join(", ")); }
     cal.verify.push(json!({"t": now(), "preset": name, "goal": goal.key(), "changes": cfg.len(), "rounds": blocks, "paired": true, "objectives": objectives,
                            "objective_intervals": objective_intervals, "prediction_check": prediction_check,
+                           "prediction_benchmark_match": prediction_benchmark_match, "bv": calib::bench_version(main),
                            "run_id": centurion_helpers::caljob::run_id(),
                            "gain": [round3(um), round3(use_)], "ci95": gain.as_ref().map(|g| json!([round3(g.lo), round3(g.hi)])),
                            "phase": main.name(), "verification_v": centurion_helpers::abverify::VERSION, "weight_overrides": overrides, "weights": weights.to_json(), "verified_values": preset_values,
@@ -5500,8 +5532,8 @@ mod tests {
     fn surprises_send_progressive_sessions_after_doubt() {
         let mut cal = Calibration::default();
         assert_eq!(surprise_rate(&cal, Phase::Idle), None);
-        for s in 1..=3u64 { cal.note_quality(json!({"sess": s, "phase": "idle", "runs": 40})); note_surprises(&mut cal, s, Phase::Idle, 2, if s == 3 { 2 } else { 0 }); }
-        cal.note_quality(json!({"sess": 9, "phase": "load", "runs": 40}));
+        for s in 1..=3u64 { cal.note_quality(json!({"sess": s, "phase": "idle", "bv": calib::bench_version(Phase::Idle), "runs": 40})); note_surprises(&mut cal, s, Phase::Idle, 2, if s == 3 { 2 } else { 0 }); }
+        cal.note_quality(json!({"sess": 9, "phase": "load", "bv": calib::bench_version(Phase::Load), "runs": 40}));
         note_surprises(&mut cal, 9, Phase::Load, 4, 4);
         let r = surprise_rate(&cal, Phase::Idle).unwrap();
         assert!((r - 2.0 / 6.0).abs() < 1e-12, "{r}");
