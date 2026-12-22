@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [0.9.0] - 2026-12-21
 
 ### Calibration
+- Opt-in `CENTURION_LOCAL_SENSITIVITY` screens a bounded number of optional idle/load experiment candidates against an already picked local neighbour, only with identified, tight per-objective contrasts and matching context evidence. Keep target-derived probes, coverage, defaults and safety/confirmation gates; validation pending.
 - Opt-in `CENTURION_HEAT_BLOCK_AB` now alternates mixed thermal blocks across initial and sequential designs, skipping single-state blocks when advancing the orientation. Report observed order, elapsed-time and measured temperature balance; add prespecified synthetic order-bias acceptance. Default routing and thermal gates are unchanged.
 - Reject under-sampled or strongly serially dependent latency tails instead of treating them as measured objectives. Preserve medians and other available metrics; keep existing probe duration caps.
 - Opt-in `CENTURION_FAST_SCAN` now uses full idle probes for decision-uncertainty candidates, while keeping periodic full coverage, reference and confirmation probes. The default full-measurement path is unchanged. Quality and hardware acceptance are pending.

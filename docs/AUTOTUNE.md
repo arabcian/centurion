@@ -1181,6 +1181,26 @@ helper until its Rust/Qt tests and a paired hardware baseline comparison pass.
   causal multi-knob interactions; the ordinary measured rows still go through
   existing processing. Historical baseline checks, strict mode, model fitting
   and safety rules are unchanged. Default off; hardware acceptance is pending.
+* `CENTURION_LOCAL_SENSITIVITY=1`: optional idle/load sequential experiment
+  screening, not an autotune decision or safety filter. Only random pool
+  candidates can be skipped, and only against a previously picked candidate
+  differing in one real key/level in the same actual context/heat state.
+  Optima and all target-derived experiments (including interaction corners
+  and their generated companions) are protected. The phase must have at
+  least 16 undisturbed full rows in the same context, source, benchmark, kernel and recorded environment;
+  observed reference drift or power waits fall back to ordinary acquisition.
+  Each fitted objective must have at least 16 observations, finite LOSO
+  coverage >= 0.8, a known exact configuration, and a contrast with at least
+  half the prior variance resolved. The evidence-corrected absolute effect
+  plus three corrected SDs must be below the existing margin on every
+  objective separately (no cancellation). This conservative rule is not a
+  simultaneous confidence interval. At most 24 comparisons and two skips
+  per acquisition batch; a skip needs enough remaining positive candidates
+  to supply the requested batch. No stored exclusions: recompute on every
+  analysis and leave coverage, references, confirmation, refinement, unsafe
+  checks and default execution intact. Quality JSON counts comparisons and
+  skipped optional acquisition candidates, not measured time or writes saved.
+  Hardware and equal-budget simulation acceptance remain pending.
 * `CENTURION_ADAPTIVE_PROBES=1`: try confidence-based stopping of the timer
   wake-up probe only after at least 4 independent windows (the full established
   duration) and 600 observed wake-ups; cap at 6 windows, so the probe is never
