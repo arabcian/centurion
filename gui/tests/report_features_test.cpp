@@ -137,6 +137,22 @@ int main(int argc, char **argv) {
     CHECK(stresscoverage::kind(obj(R"({"mode":"percore","seconds":24,"cycles":3})")) == stresscoverage::Kind::ShortScan);
     CHECK(stresscoverage::kind(obj(R"({"mode":"percore","seconds":600,"cycles":2})")) == stresscoverage::Kind::LongVerification);
     CHECK(stresscoverage::kind(obj("{}")) == stresscoverage::Kind::Unknown);
+    // A finished run stores the elapsed time of the whole test: 16 cores x 3 min gave each core 3 min.
+    const auto finishedRun = [](const char *mode, qint64 seconds, int cycles, int cpus) {
+        QJsonArray list;
+        for (int c = 0; c < cpus; ++c) list.append(c);
+        QJsonObject o{{"mode", mode}, {"load", "sse"}, {"verdict", "pass"}, {"seconds", seconds}, {"cycles", cycles}, {"chunks", 100}};
+        if (cpus) o["cpus"] = list;
+        return o;
+    };
+    CHECK(stresscoverage::kind(finishedRun("percore", 2880, 1, 16)) == stresscoverage::Kind::ShortScan);
+    CHECK(stresscoverage::describe(finishedRun("percore", 2880, 1, 16)).endsWith(QStringLiteral("180 s per CPU, 2880 s in total · short scan")));
+    CHECK(stresscoverage::kind(finishedRun("percore", 16 * 600 * 2, 2, 16)) == stresscoverage::Kind::LongVerification);  // 2 cycles are in the total
+    CHECK(stresscoverage::kind(finishedRun("percore", 16 * 300 * 2, 2, 16)) == stresscoverage::Kind::ShortScan);
+    CHECK(stresscoverage::kind(finishedRun("allcore", 1800, 1, 32)) == stresscoverage::Kind::LongVerification);
+    // Without the CPU list the time of one core is only known to be at most the total.
+    CHECK(stresscoverage::kind(finishedRun("percore", 2880, 1, 0)) == stresscoverage::Kind::Unknown);
+    CHECK(stresscoverage::kind(finishedRun("percore", 600, 1, 0)) == stresscoverage::Kind::ShortScan);
     CHECK(stresscoverage::describe(obj(R"({"load":"sse","seconds":60})")).contains(QLatin1String("temperature: unknown")));
 
     // ── Evidence Lab incident focus ──

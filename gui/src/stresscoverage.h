@@ -13,11 +13,21 @@ constexpr qint64 LONG_SECONDS = 20 * 60;  // a run at least this long (all cycle
 
 enum class Kind { ShortScan, LongVerification, Unknown };
 
+/// A per-core run that ended: `seconds` is the elapsed time of the whole test, shared by its CPUs, cycles included.
+/// Until then (a crash leaves it so) it is the time planned for each core in one cycle. Only an ended run has "chunks".
+inline bool sharedTotal(const QJsonObject &r) {
+    return r.value("mode").toString() == QLatin1String("percore") && r.contains("chunks");
+}
+
 inline Kind kind(const QJsonObject &r) {
     const qint64 s = r.value("seconds").toInteger(-1), cycles = std::max<qint64>(1, r.value("cycles").toInteger(1));
     if (s <= 0) return Kind::Unknown;
-    // Per-core: each core gets `seconds`, so a long per-core run still gives each core only that much.
-    const qint64 perCpu = r.value("mode").toString() == QLatin1String("percore") ? s * cycles : s;
+    qint64 perCpu = s;
+    if (sharedTotal(r)) {
+        const qsizetype cpus = r.value("cpus").toArray().size();
+        if (cpus == 0 && s >= LONG_SECONDS) return Kind::Unknown;  // one core got at most `s`
+        perCpu = s / std::max<qsizetype>(1, cpus);
+    } else if (r.value("mode").toString() == QLatin1String("percore")) perCpu = s * cycles;
     return perCpu >= LONG_SECONDS ? Kind::LongVerification : Kind::ShortScan;
 }
 
@@ -45,7 +55,9 @@ inline QString describe(const QJsonObject &r) {
         p << QStringLiteral("%1–%2 °C").arg(r.value("temp_min").toDouble(), 0, 'f', 0).arg(r.value("temp_max").toDouble(), 0, 'f', 0);
     else p << QStringLiteral("temperature: unknown");
     const qint64 s = r.value("seconds").toInteger(-1);
-    p << (s > 0 ? QStringLiteral("%1 s × %2 cycle(s)").arg(s).arg(std::max<qint64>(1, r.value("cycles").toInteger(1))) : QStringLiteral("duration unknown"));
+    if (s > 0 && sharedTotal(r))
+        p << (cpus.isEmpty() ? QStringLiteral("%1 s in total").arg(s) : QStringLiteral("%1 s per CPU, %2 s in total").arg(s / cpus.size()).arg(s));
+    else p << (s > 0 ? QStringLiteral("%1 s × %2 cycle(s)").arg(s).arg(std::max<qint64>(1, r.value("cycles").toInteger(1))) : QStringLiteral("duration unknown"));
     const Kind k = kind(r);
     p << (k == Kind::LongVerification ? QStringLiteral("long verification") : k == Kind::ShortScan ? QStringLiteral("short scan") : QStringLiteral("length unknown"));
     return p.join(QStringLiteral(" · "));
