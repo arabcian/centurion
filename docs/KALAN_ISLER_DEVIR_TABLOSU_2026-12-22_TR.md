@@ -28,7 +28,7 @@ Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde top
 
 | No | Karar | Neden önemli | Öneri |
 |---|---|---|---|
-| Q-1 | Çekirdek 7.4 üzerinde yeni kalibrasyon (sıcak Load dahil) | Eski satırlar 7.2/7.3'ten; çekirdek, yaş ve protokol indirimiyle çok az ağırlık taşıyor | **Yap.** Autotune'un aynı presetleri üretmesine karşı en etkili adım |
+| Q-1 | Çekirdek 7.4 üzerinde yeni kalibrasyon (sıcak Load dahil) | Eski satırlar 7.2/7.3'ten; çekirdek, yaş ve protokol indirimiyle çok az ağırlık taşıyor | Önce yeni preseti `--verify` ile ölç. Beklenen yarar yaş değil ölçüm kalitesi ve sıcak Load kapsamı; aynı presetlerin tek çözümü değil |
 | Q-2 | Sabit kuralların ölçüme açılması | Gaming'de 60 satırın 43'ü ağırlıklarla hiç değişmiyor | Q-1'in sonucunu gördükten sonra karar ver |
 | Q-3 | `sim-baseline.json` yenilensin mi | A-1'deki `false_seen` artışı AT-A3 değişikliğiyle (`2c5e0e7`) geldi; yenilemek açık hatayı gizler | Önce A-1 |
 | Q-4 | `HealthTab` sayfalarının ilk açılışta kurulması | Büyük refactor; kazancı ölçülmedi | Önce `CENTURION_PERF_HEALTH=1` ile ölç |
@@ -38,6 +38,7 @@ Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde top
 
 ### Autotune ve kalibrasyon
 
+**Ayrıntılı ve daha güncel rapor: `AUTOTUNE_KALAN_ISLER_DEVIR_2026-12-22_TR.md`.** Çelişkide o geçerlidir.
 AT numaraları kullanıcının "Deep Autotune incelemesi" raporundandır (depoda yok).
 
 | No | Öncelik | Eksik | Nereden başlanır | Kanıt |
