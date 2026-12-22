@@ -8,7 +8,7 @@ Bu rapor işi devralan modele yazıldı ve önceki konuşmayı görmediğini var
 
 - T06, T07, T08 ve T17–T20 kodlandı. T09–T16 `main`'de kısmen var; eksikleri Bölüm 4'te.
 - **Hiçbir madde gerçek Legion / NVIDIA donanımında denenmedi.** Hiçbirine "tamamlandı" deme.
-- İncelemede bir hata doğrulandı (E1, düzeltildi) ve bir gizlilik eksiği bulundu (E2, açık). İkisi de `main`'de önceden vardı.
+- İncelemede bir hata doğrulandı (E1, düzeltildi) ve bir gizlilik eksiği bulundu (E2, düzeltildi). İkisi de `main`'de önceden vardı.
 - T01–T05 plana karşı sistemli denetlenmedi. Görülen farklar Bölüm 5'te.
 
 | Commit | İçerik |
@@ -50,7 +50,7 @@ Efor: K küçük, O orta, B büyük.
 | Sıra | İş | Efor | Neden bu sırada |
 |---|---|---|---|
 | – | E1 uyku ve kayıp doğrulama zinciri | K | Düzeltildi |
-| 2 | E2 sahne adı | K | Gizlilik kuralı; karar 5'i sor |
+| – | E2 sahne adı | K | Düzeltildi |
 | 3 | T11 tutarsızlık ve çift farkları | K | Veri zaten var, yalnızca rapor değişir |
 | 4 | T16 geri alma sonucu | O | NVIDIA mesajı bugün yanıltabiliyor |
 | 5 | T09, ardından T10 | O | T10, T09'un olay dizisine dayanır |
@@ -74,7 +74,9 @@ Donanım kabulü (Bölüm 7) bunlardan bağımsızdır ve hemen yapılabilir. T1
 - **Dikkat:** Uykudan sonraki ilk okuma yeni bir bekleyen değer olmalı, değişim kaybolmamalı. Tek okuma olarak kalan eski değer `brief_` listesine düşmemeli.
 - **Test:** Yukarıdaki senaryo değişim üretmez; uykudan sonra iki kez 75 W okunursa bir değişim üretir. 12 saniyeyi aşan boşluk için aynısı.
 
-### E2 · Sahne adları rapora giriyor · gizlilik
+### E2 · Sahne adları rapora giriyor · düzeltildi
+
+**Bu satırı ekleyen commit'te düzeltildi.** Ekranda ad tırnak içinde görünür. Dışa aktarma ve yerel geçmiş `Report::privateNames` ile "Sahne 1", "Sahne 2" yazar; numara yalnızca o rapor içinde geçerlidir. Aşağısı önceki durumu anlatır.
 
 - **Bugün:** `conditionText()` sahne adını olduğu gibi döndürüyor. Ad, "Profile, Power Source and Scene" tablosunda ve "Scene A → B" olaylarında görünüyor. `diag::redactPrivateText()` (`gui/src/diagreport.cpp:108`) içinde sahne adı için kural yok. Sonuç kod okumasına dayanıyor, dışa aktarma ekranında denenmedi.
 - **Yapılacak:** Ekranda ad kalsın, paylaşılan metinde "Scene 1", "Scene 2" gibi sıra adı kullanılsın. Ortak dışa aktarmaya dokunmadan önce yaklaşımı kullanıcıya sor.
@@ -212,7 +214,6 @@ Sistemli denetim değil, yalnızca çalışırken görülenler:
 - T03: Süreler 1 / 30 / 60 dakika, planda 1 / 5 / 15.
 - T03: Yeni değerde geçen süre ve eski değere dönüş ayrı alan olarak gösterilmiyor. Dönüş yalnızca ikinci bir değişim satırı olarak görünür.
 - T02 ve T17: Seriler çizelge değil, tablo ve özet.
-- Kural: E2.
 
 T01, T02, T04 ve T05 için kabul ölçütleri tek tek karşılaştırılmalı.
 
@@ -290,5 +291,4 @@ cargo test --locked -p centurion-helpers --lib testing
 2. T11'de otomatik süreli yazma yeterli mi, elle adım adım akış da isteniyor mu?
 3. T20 Güç Limiti Değişimi sekmesinde kalsın mı? Plan PCIe diyor.
 4. T17 için tablo yeterli mi, zaman çizelgesi isteniyor mu?
-5. E2'de sahne adları paylaşılan raporda nasıl gizlensin?
-6. T15'in ilk sürümü yalnızca Power Limit Drift ile sınırlı olsun mu?
+5. T15'in ilk sürümü yalnızca Power Limit Drift ile sınırlı olsun mu?

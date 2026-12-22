@@ -1473,7 +1473,9 @@ QString conditionLabel(const QString &key) {
 
 QString conditionText(const QString &key, const QString &value) {
     if (key == QLatin1String("scene_state") && !value.isEmpty()) return value == QLatin1String("partial") ? Text::tr("Partly applied") : Text::tr("Applied");
-    return value.isEmpty() && key.startsWith(QLatin1String("scene")) ? Text::tr("None") : shown(value);
+    if (key == QLatin1String("scene")) // quoted, so that a shared copy can replace the name and nothing else
+        return value.isEmpty() ? Text::tr("None") : QStringLiteral("“%1”").arg(value);
+    return value.isEmpty() && key == QLatin1String("scene_state") ? Text::tr("None") : shown(value);
 }
 
 QString measuredLabel(const QString &key) {
@@ -2005,9 +2007,11 @@ diag::Report LimitLog::report() const {
     contexts.headers = {Text::tr("Since"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("Scene"), Text::tr("GPU power, median (W)"),
                         Text::tr("CPU package, median (W)"), Text::tr("Battery")};
     for (const auto &context : contexts_) {
+        const auto scene = conditionText(QStringLiteral("scene"), context.scene);
+        if (!context.scene.isEmpty() && !out.privateNames.contains(scene)) out.privateNames.insert(scene, Text::tr("Scene %1").arg(out.privateNames.size() + 1));
         const auto typical = [&](const QList<double> &watts) { const auto m = median(watts); return m ? number(*m) : QStringLiteral("—"); };
         const auto percent = [](int pct) { return Text::tr("%1%").arg(pct); };
-        contexts.add({time(context.at), shown(context.profile), shown(context.supply), conditionText(QStringLiteral("scene"), context.scene),
+        contexts.add({time(context.at), shown(context.profile), shown(context.supply), scene,
                       typical(context.gpuWatts), typical(context.cpuWatts), context.firstPct < 0 ? QStringLiteral("—")
                       : context.firstPct == context.lastPct ? percent(context.lastPct) : QStringLiteral("%1 → %2").arg(percent(context.firstPct), percent(context.lastPct))});
     }

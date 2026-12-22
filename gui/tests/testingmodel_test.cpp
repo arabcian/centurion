@@ -403,8 +403,17 @@ int main(int argc, char **argv) {
         sample.conditions = {{"scene", i < 4 ? "" : "Game"}, {"epp", i == 2 ? "" : "power"}};
         sample.measured.insert(MeasuredCpuPower, i < 4 ? 20 : 50);
     }).report();
-    CHECK(drift.tables.first().rows.first().last() == "Scene None → Game");
-    CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().at(3) == "Game" && drift.tables.at(2).rows.last().at(5) == "50");
+    CHECK(drift.tables.first().rows.first().last() == "Scene None → “Game”");
+    CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().at(3) == "“Game”" && drift.tables.at(2).rows.last().at(5) == "50");
+
+    // A shared copy numbers the scenes; a scene named like a profile takes nothing else with it.
+    drift = watch({60, 60, 75, 75, 75, 60, 60, 60}, [](LimitLog &, int i, LimitSample &sample) {
+        sample.conditions = {{"scene", i < 2 ? "" : i < 5 ? "balanced" : "Scene 1"}};
+    }).report();
+    CHECK(contains(drift, "“balanced” → “Scene 1”"));
+    diag::redactPrivateFields(drift);
+    CHECK(!contains(drift, "“") && contains(drift, "Scene None → Scene 1") && contains(drift, "Scene Scene 1 → Scene 2"));
+    CHECK(drift.tables.at(2).rows.last().at(1) == "balanced" && drift.tables.at(2).rows.last().at(3) == "Scene 2");
 
     // Loads the user marked: less CPU power next to the GPU is no changed setting, and lower demand is named.
     const auto loads = [&](double load, double cross = 70) {
