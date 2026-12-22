@@ -1844,6 +1844,9 @@ fn match_park_record(v: &serde_json::Value, offline: &[usize]) -> Option<(String
     Some((role, label, cpus))
 }
 
+/// Whether a CCD is parked now.
+pub fn ccd_parked() -> bool { parked_record().is_some() }
+
 /// Called by tune-helper (root) after a successful park.
 pub fn record_ccd_park(role: &str, label: Option<&str>, cpus: &[usize]) -> Result<(), String> {
     if role == "none" {

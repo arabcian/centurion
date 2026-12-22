@@ -161,6 +161,8 @@ static void powerdPreview() {
         CHECK(requestsOffline(QJsonObject{{"cpu.ccd_park",QString::fromLatin1(role)}}));
     for (const auto *role : {"ccd","ccdfoo","ccd-1","ccd999999999999999999999999999999","none",""})
         CHECK(!requestsOffline(QJsonObject{{"cpu.ccd_park",QString::fromLatin1(role)}}));
+    CHECK(!scenepowerd::requestsPark(QJsonObject{{"cpu.smt","off"},{"cpu.ccd_park","none"}}));
+    CHECK(scenepowerd::requestsPark(QJsonObject{{"cpu.ccd_park","ccd1"}}));
     CHECK(!requestsOffline(QJsonObject{{"cpu.smt",false},{"cpu.ccd_park",1}}));
     CHECK(!requestsOffline(QJsonObject{{"cpu.x3d_mode","cache"},{"irq.affinity","ecore"}}));
     QTemporaryDir tmp;

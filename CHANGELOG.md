@@ -19,6 +19,9 @@ Findings and checks: `docs/RYZEN_CURVE_DENETIM_DEVIR_2026-12-22_TR.md`. Tested a
 - Texts say what happens to slots that are not sent (disabled, empty, *CCD0 only*): their offset returns to 0.
 - *Apply Per-Core* is off while a CCD is parked, and the per-core table is monitoring-only on Strix Point, Krackan and
   Strix Halo; the reason is shown.
+- A scene that brings a parked CCD back applies its Optimizations preset before the Ryzen curve, so the per-core curve
+  is no longer refused. Every other scene, also one that parks a CCD, keeps the curve first. Same rule in the preview and
+  in `centurion-gamemode`.
 - A CCD with missing or offline cores shows "–" for MHz, V, W and CPPC instead of another core's values.
 - A telemetry recording can be stopped while the page is locked. A refused *Keep* leaves the trial buttons in place.
   Rollback conflicts are logged. Out-of-range offsets are not saved. A deleted profile's name is no longer attached to

@@ -6,7 +6,8 @@
 
 - Kararlarda raporun önerileri uygulandı: RC-01 kaydederken sorar; RC-03'te ofset 0'a döner, metinler düzeldi; RC-12'de
   yalnızca ipucu ve el kitabı düzeldi.
-- **Açık karar:** RC-04'te sahne sırası değişmedi. CCD'yi parktan çıkaran sahne aynı geçişte per-core eğriyi uygulayamaz.
+- RC-04 sahne sırası (kullanıcı kararı): CCD parktayken onu geri getiren sahnede Optimizations adımı Ryzen eğrisinden önce
+  çalışır. CCD'yi park eden sahnede ve diğerlerinde sıra aynıdır. Aynı kural `centurion-gamemode` içinde de var.
 - RC-06'da SMT kapalıyken telemetri korunur, çünkü 8 çekirdeği de görünen CCD'de kayma olmaz.
 - `run.sh` artık geçti/kaldı denetimidir; önceki çıktı `output.txt`, yeni çıktı `output-after.txt` içinde.
 - Gerçek donanımda denenmedi. Bölüm 6'daki 9955HX3D kabulü hâlâ gerekli.
