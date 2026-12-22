@@ -12,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QSet>
 #include <functional>
+#include <optional>
 #include <QWidget>
 
 class QCheckBox;
@@ -35,6 +36,8 @@ public:
     void setPreview(const QHash<int, QColor> &colors, const QSet<int> &animated);
     const QSet<int> &selection() const { return sel_; }
     void setSelection(const QSet<int> &s);
+    /// Where each key is drawn (its centre), 0..1 across and down the keyboard.
+    QHash<int, QPointF> positions() const;
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
     bool hasHeightForWidth() const override { return true; }
@@ -72,7 +75,7 @@ private:
     QHash<int, QColor> colors_;
     QSet<int> animated_, sel_;
     canvasviewport::View viewport_;
-    QPointF panStart_;
+    QPointF panStart_, dragFrom_;
     bool panning_=false;
     bool dragging_ = false, dragAdd_ = true;
     int lastCode_ = 0;
@@ -121,6 +124,9 @@ private:
     /// The user's brightness choice is not on the keyboard yet (dragging, being written or queued):
     /// device replies must not move the slider away from it.
     bool brightnessPending() const;
+    void setLogo(bool on);
+    /// The same for the logo: being written or queued.
+    bool logoPending() const { return logoInFlight_ || queuedLogo_.has_value(); }
     void writePartial(int profile, const QList<lighting::Effect> &sent, const QString &error);
     void write();
     void factoryReset();
@@ -144,6 +150,8 @@ private:
     void removeEffect();
     void shiftEffect(int delta);
     void editCurrent(const std::function<void(lighting::Effect &)> &f);
+    /// Asks for a colour and hands it to `f` with the current effect, unless that effect changed while the dialog was open.
+    void pickEffectColor(const QColor &initial, const std::function<void(lighting::Effect &, const QColor &)> &f);
     void rebuildColorChips();
     int current() const;
     QSet<int> zoneKeys(lighting::Zone z) const;
@@ -159,6 +167,8 @@ private:
     int pendingSets_ = 0;
     bool brightnessInFlight_ = false;
     int queuedBrightness_ = -1;  // newest choice made while one was being written
+    bool logoInFlight_ = false;
+    std::optional<bool> queuedLogo_;
     QPushButton *undo_ = nullptr, *redo_ = nullptr;
     int active_ = 0, editProfile_ = 0, brightness_ = 0, lastOn_ = 5;
     bool logo_ = false, ready_ = false, busy_ = false, filling_ = false;

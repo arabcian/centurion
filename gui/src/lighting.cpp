@@ -137,20 +137,20 @@ bool lampArrayPresent() {
 QString typeName(int t) {
     switch (t) {
     case ScrewRainbow: return QCoreApplication::translate("ReactiveLighting", "Spiral rainbow");
-    case RainbowWave: return QStringLiteral("Rainbow wave");
-    case ColorChange: return QStringLiteral("Colour change");
-    case ColorPulse: return QStringLiteral("Colour pulse");
-    case ColorWave: return QStringLiteral("Colour wave");
-    case Smooth: return QStringLiteral("Smooth");
-    case Rain: return QStringLiteral("Rain");
-    case Ripple: return QStringLiteral("Ripple");
-    case AudioBounce: return QStringLiteral("Audio bounce");
-    case AudioRipple: return QStringLiteral("Audio ripple");
-    case Static: return QStringLiteral("Static");
-    case TypeLighting: return QStringLiteral("Type lighting");
-    case AuroraSync: return QStringLiteral("Aurora sync");
+    case RainbowWave: return QCoreApplication::translate("LightingTab", "Rainbow wave");
+    case ColorChange: return QCoreApplication::translate("LightingTab", "Colour change");
+    case ColorPulse: return QCoreApplication::translate("LightingTab", "Colour pulse");
+    case ColorWave: return QCoreApplication::translate("LightingTab", "Colour wave");
+    case Smooth: return QCoreApplication::translate("LightingTab", "Smooth");
+    case Rain: return QCoreApplication::translate("LightingTab", "Rain");
+    case Ripple: return QCoreApplication::translate("LightingTab", "Ripple");
+    case AudioBounce: return QCoreApplication::translate("LightingTab", "Audio bounce");
+    case AudioRipple: return QCoreApplication::translate("LightingTab", "Audio ripple");
+    case Static: return QCoreApplication::translate("LightingTab", "Static");
+    case TypeLighting: return QCoreApplication::translate("LightingTab", "Type lighting");
+    case AuroraSync: return QCoreApplication::translate("LightingTab", "Aurora sync");
     }
-    return QStringLiteral("Unknown (%1)").arg(t);
+    return QCoreApplication::translate("LightingTab", "Unknown (%1)").arg(t);
 }
 
 bool needsHost(int t) { return t == AudioBounce || t == AudioRipple || t == AuroraSync || t < 1 || t > AuroraSync; }
@@ -286,14 +286,14 @@ static void runRequest(const QJsonObject &req, QObject *ctx, privileged::Callbac
         QTimer::singleShot(0, ctx, [cb, r] { cb(r); });
     };
     if (simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN"))
-        return fail(QStringLiteral("lighting helper disabled during simulation or training"));
+        return fail(QCoreApplication::translate("LightingAccess", "lighting helper disabled during simulation or training"));
     const QString helper = privileged::helperPath(QStringLiteral("lighting-helper"));
-    if (!QFileInfo(helper).isFile()) return fail(QStringLiteral("helper not found: ") + helper);
+    if (!QFileInfo(helper).isFile()) return fail(QCoreApplication::translate("LightingAccess", "helper not found: %1").arg(helper));
     const bool elevated = access != nullptr;
     const auto session = access ? access->session() : 0;
     if (elevated && !session) return fail(lockedMessage());
     const auto program = elevated ? privileged::pkexecPath() : helper;
-    if (program.isEmpty()) return fail(QStringLiteral("pkexec was not found"));
+    if (program.isEmpty()) return fail(QCoreApplication::translate("LightingAccess", "pkexec was not found"));
     const QByteArray payload = QJsonDocument(req).toJson(QJsonDocument::Compact);
 
     // Keep the transaction busy until the actual process exit, even when a
@@ -331,7 +331,7 @@ static void runRequest(const QJsonObject &req, QObject *ctx, privileged::Callbac
         if (!state->failure.isEmpty()) return;
         constexpr qsizetype limit = 4 * 1024 * 1024;
         if (chunk.size() > limit - state->out.size()) {
-            state->failure = QStringLiteral("lighting-helper exceeded the reply size limit");
+            state->failure = QCoreApplication::translate("LightingAccess", "lighting-helper exceeded the reply size limit");
             state->out.clear(); proc->kill();
             return;
         }
@@ -349,19 +349,19 @@ static void runRequest(const QJsonObject &req, QObject *ctx, privileged::Callbac
     QObject::connect(proc, &QProcess::readyReadStandardOutput, proc, drain);
     QObject::connect(proc, &QProcess::readyReadStandardError, proc, drain);
     QObject::connect(timer, &QTimer::timeout, proc, [=] {
-        if (state->failure.isEmpty()) state->failure = QStringLiteral("lighting-helper timed out; result unknown");
+        if (state->failure.isEmpty()) state->failure = QCoreApplication::translate("LightingAccess", "lighting-helper timed out; result unknown");
         proc->kill();
     });
     QObject::connect(proc, &QProcess::errorOccurred, proc, [=](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
-        privileged::Result r; r.error = QStringLiteral("could not start lighting-helper: ") + proc->errorString();
+        privileged::Result r; r.error = QCoreApplication::translate("LightingAccess", "could not start lighting-helper: %1").arg(proc->errorString());
         proc->deleteLater(); finish(r);
     });
     QObject::connect(proc, &QProcess::finished, proc, [=](int code, QProcess::ExitStatus status) {
         drain(); proc->deleteLater();
         privileged::Result r;
         if (!state->failure.isEmpty()) r.error = state->failure;
-        else if (status != QProcess::NormalExit) r.error = QStringLiteral("lighting-helper crashed; result unknown");
+        else if (status != QProcess::NormalExit) r.error = QCoreApplication::translate("LightingAccess", "lighting-helper crashed; result unknown");
         else if (elevated && !state->sent && (code == 126 || code == 127)) {
             r.error = QCoreApplication::translate("LightingAccess", "Keyboard lighting authorization was cancelled or denied.");
         } else {
@@ -370,7 +370,7 @@ static void runRequest(const QJsonObject &req, QObject *ctx, privileged::Callbac
             const auto reply = doc.object();
             if (reply.value("ok").isBool() && (state->sent || !reply.value("ok").toBool())
                 && (code == 0 || !reply.value("ok").toBool())) { r.reached = true; r.json = reply; }
-            else r.error = QStringLiteral("lighting-helper invalid reply or unsuccessful exit (%1)").arg(code);
+            else r.error = QCoreApplication::translate("LightingAccess", "lighting-helper invalid reply or unsuccessful exit (%1)").arg(code);
         }
         finish(r);
     });

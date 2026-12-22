@@ -31,6 +31,7 @@
 // Administrator authorization always succeeds here; Resource Reactive never reaches a helper itself.
 namespace privileged {
 QString helperPath(const QString &name) { return name; }
+QString pkexecPath() { return QStringLiteral("pkexec"); }
 QString Result::message() const { return error; }
 void runUntilExit(const QString &, const QJsonObject &, QObject *context, Callback callback, int,
                   std::function<void()>, std::uint64_t) {
@@ -215,14 +216,15 @@ int main(int argc, char **argv) {
           "an integrated GPU with a driver, nouveau or no GPU: not dGPU mode");
 
     const auto parsed = fromJson(QJsonDocument::fromJson(R"({"preset":"instant","background":"#102030","indicators":[
-        {"id":"cpu/usage","low":10,"high":90,"keys":[30,31,31,0,-4]},
+        {"id":"cpu/usage","low":10,"high":90,"keys":[30,31,31,0,-4,-2000]},
         {"id":"memory/usage","low":50,"high":20,"keys":[31,20]},
         {"id":"cpu/usage","keys":[40]},
         {"id":"","keys":[41]},
         {"id":"pci/k10temp/temp1","low":30,"high":95,"keys":[]}]})").object());
     check(!parsed.smooth && parsed.background == qRgb(0x10, 0x20, 0x30), "preset and background load");
     check(parsed.indicators.size() == 3, "a repeated or unnamed source is dropped");
-    check(parsed.indicators[0] == Indicator{"cpu/usage", 10, 90, {30, 31}}, "keys are deduplicated, invalid ones dropped");
+    check(parsed.indicators[0] == Indicator{"cpu/usage", 10, 90, {30, 31, -4}},
+          "keys are deduplicated, invalid ones dropped; a lamp of a keyboard without key usages stays");
     check(parsed.indicators[1] == Indicator{"memory/usage", 0, 100, {20}},
           "an inverted range falls back to the default; a shared key stays with the first indicator");
     check(parsed.indicators[2] == Indicator{"pci/k10temp/temp1", 30, 95, {}}, "temperatures keep their range");
@@ -491,6 +493,27 @@ int main(int argc, char **argv) {
         auto *canvas = page->findChild<LampCanvas *>(QStringLiteral("rrCanvas"));
         check(canvas && canvas->hasLayout() && canvas->keyCaps().size() == 8, "the keyboard is drawn from the layout");
         check(page->findChildren<QFrame *>(QStringLiteral("rrIndicator")).size() == 2, "one card per indicator");
+        // LT-13: a minimized window reads no sensors; opened again it is up to date within a second.
+        const auto wait = [](int ms) {
+            QElapsedTimer timer;
+            timer.start();
+            while (timer.elapsed() < ms) {
+                QCoreApplication::processEvents();
+                QThread::msleep(10);
+            }
+        };
+        const auto readAt = [&] {
+            const auto reading = sources.reading(QStringLiteral("cpu/usage"));
+            return reading ? reading->at : qint64(-1);
+        };
+        host.showMinimized();
+        wait(1700);  // a demand lasts one second, and a sample may be under way
+        const qint64 minimized = readAt();
+        wait(1200);
+        check(readAt() == minimized, "a minimized window does not keep the sensors sampling");
+        host.showNormal();
+        wait(1000);
+        check(readAt() > minimized, "the page is up to date again within a second of being opened");
         Q_EMIT canvas->keyPressed(W);
         check(rr->config().indicators[1].keys == QList<int>{Q, W}, "clicking a key gives it to the selected indicator");
         Q_EMIT canvas->keyPressed(Q);
