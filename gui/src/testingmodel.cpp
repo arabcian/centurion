@@ -2553,6 +2553,17 @@ bool WmiEvent::operator<(const WmiEvent &other) const {
     return std::tie(deviceClass, busId, type) < std::tie(other.deviceClass, other.busId, other.type);
 }
 
+void WmiWindow::add(qint64 ms, const WmiEvent &event) {
+    if (sequence.size() >= 500 || (counts.size() >= 128 && !counts.contains(event))) {
+        ++gaps;
+        return;
+    }
+    sequence.append({ms, event});
+    if (++counts[event] == 1) firstMs.insert(event, ms);
+}
+
+QString keyboardBacklight(const QString &root) { return rd(root, QStringLiteral("/sys/class/leds/platform::kbd_backlight/brightness")); }
+
 QMap<uint, QStringList> wmiInventory(const QString &root) {
     const QString base = QStringLiteral("/sys/bus/wmi/devices/");
     const QRegularExpression guid(QStringLiteral(R"(^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$)"));
@@ -2624,10 +2635,23 @@ QString keyName(const QJsonObject &line) {
 }
 
 diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,
-                       const QList<WmiWindow> &actions, const QString &action, const QString &root) {
+                       const QList<WmiWindow> &windows, const QString &action, const QString &root) {
+    QList<WmiWindow> actions;
+    QMap<WmiEvent, QStringList> elsewhere; // the other actions that send it too
+    for (const auto &window : windows) {
+        if (window.action == action) { actions << window; continue; }
+        if (!window.complete || window.gaps) continue;
+        for (const auto &key : window.counts.keys()) if (!elsewhere.value(key).contains(window.action)) elsewhere[key] << window.action;
+    }
     auto out = report(QStringLiteral("wmi"), Text::tr("WMI Event Correlation"));
     const auto meaning = [&](uint code) { return shown(wmiMeaning(code, inventory.value(code), root)); };
-    diag::Table summary, events, advertised, occurrences, keys;
+    diag::Table summary, events, advertised, occurrences, keys, sequence, delays;
+    sequence.title = Text::tr("Notification Sequence");
+    sequence.headers = {Text::tr("Window"), Text::tr("Codes in order"), Text::tr("Times")};
+    delays.title = Text::tr("From Notification to State Change");
+    delays.headers = {Text::tr("Window"), Text::tr("First notification"), Text::tr("State"), Text::tr("Change"), Text::tr("Time after the notification")};
+    delays.note = Text::tr("The state is read about five times a second, so a change is known only between two readings. The time from opening the window to the first notification depends on when you pressed and is no key latency. A notification close to a change does not prove that it caused it.");
+    int silent = 0, unannounced = 0, observedStates = 0, backlight = 0;
     keys.title = Text::tr("Key and Switch Events");
     keys.headers = {Text::tr("Window"), Text::tr("Input device"), Text::tr("Key"), Text::tr("Count"), Text::tr("First seen")};
     keys.note = Text::tr("This is what the desktop receives. Keyboards that can type are never read, so keys they report, such as the brightness keys, can be missing here.");
@@ -2644,8 +2668,14 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
     };
     auto append = [&](const QString &label, const WmiWindow &window) {
         summary.add({label, QString::number(window.counts.size()), QString::number(window.gaps), window.complete ? Text::tr("Yes") : Text::tr("No"),
-                     seconds(window.elapsedMs), transition(window.before.profile, window.after.profile),
-                     transition(window.before.supply, window.after.supply)});
+                     seconds(window.elapsedMs), transition(window.states.value(0).power.profile, window.states.isEmpty() ? QString() : window.states.last().power.profile),
+                     transition(window.states.value(0).power.supply, window.states.isEmpty() ? QString() : window.states.last().power.supply)});
+        if (!window.sequence.isEmpty()) {
+            QStringList codes, times;
+            for (const auto &[ms, event] : window.sequence) { codes << hex(event.type); times << QString::number(double(ms) / 1000, 'f', 2); }
+            if (codes.size() > 20) { codes = codes.first(20) << QStringLiteral("…"); times = times.first(20) << QStringLiteral("…"); }
+            sequence.add({label, codes.join(QStringLiteral(" → ")), Text::tr("%1 s").arg(times.join(QStringLiteral(" · ")))});
+        }
         for (auto it = window.counts.cbegin(); it != window.counts.cend(); ++it)
             occurrences.add({label, it.key().deviceClass + QStringLiteral(" / ") + it.key().busId, hex(it.key().type), meaning(it.key().type),
                              QString::number(it.value()), seconds(window.firstMs.value(it.key(), -1))});
@@ -2653,11 +2683,49 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
             keys.add({label, it.key().first, it.key().second, QString::number(it->count), seconds(it->firstMs)});
     };
     append(Text::tr("Idle"), idle);
+    /// What changed in the window, and how long after its first notification that does not also come while idle.
+    const auto changes = [&](const QString &label, const WmiWindow &window) {
+        std::optional<QPair<qint64, WmiEvent>> first;
+        for (const auto &entry : window.sequence) if (!first && !idle.counts.contains(entry.second)) first = entry;
+        const auto notified = first ? Text::tr("%1 at %2").arg(hex(first->second.type), seconds(first->first)) : Text::tr("None");
+        struct Source { QString name; std::function<QString(const WmiState &)> value; };
+        bool changed = false, readable = false;
+        for (const auto &source : {Source{Text::tr("Profile"), [](const WmiState &s) { return s.power.profile; }}, Source{Text::tr("Power source"), [](const WmiState &s) { return s.power.supply; }},
+                                   Source{Text::tr("Keyboard backlight"), [](const WmiState &s) { return s.backlight; }}}) {
+            const WmiState *old = nullptr;
+            for (const auto &state : window.states) {
+                const auto value = source.value(state);
+                if (value.isEmpty()) continue;
+                readable = true;
+                if (old && source.value(*old) != value) {
+                    changed = true;
+                    QString time;
+                    const auto exact = [](qint64 ms) { return QString::number(double(ms) / 1000, 'f', 2); };
+                    if (window.gaps) time = Text::tr("Not certain, notifications were lost");
+                    else if (!first) time = Text::tr("Change without a notification");
+                    else if (state.to < first->first) time = Text::tr("Before the notification");
+                    else if (old->from < first->first) time = Text::tr("Up to %1 s after it, or just before").arg(exact(state.to - first->first));
+                    else time = Text::tr("%1 to %2 s").arg(exact(old->from - first->first), exact(state.to - first->first));
+                    delays.add({label, notified, source.name, QStringLiteral("%1 → %2").arg(source.value(*old), value), time});
+                }
+                old = &state;
+            }
+        }
+        for (const auto &state : window.states) if (!state.backlight.isEmpty()) { ++backlight; break; }
+        observedStates += readable;
+        if (window.gaps || !window.complete) return;
+        if (first && readable && !changed) {
+            ++silent;
+            delays.add({label, notified, QStringLiteral("—"), QStringLiteral("—"), Text::tr("Notification, no change seen")});
+        }
+        unannounced += !first && changed;
+    };
     QMap<WmiEvent, int> observed;
     bool valid = idle.complete && idle.gaps == 0 && actions.size() >= 2;
     for (qsizetype i = 0; i < actions.size(); ++i) {
         const auto &window = actions.at(i);
         append(Text::tr("%1 · %2").arg(action).arg(i + 1), window);
+        changes(Text::tr("%1 · %2").arg(action).arg(i + 1), window);
         valid &= window.complete && window.gaps == 0;
         for (auto it = window.counts.cbegin(); it != window.counts.cend(); ++it) ++observed[it.key()];
     }
@@ -2674,10 +2742,11 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
         const auto &key = it.key();
         const int background = idle.counts.value(key);
         const auto guids = inventory.value(key.type);
-        const bool candidate = valid && !guids.isEmpty() && it.value() == actions.size() && background == 0;
+        const bool candidate = valid && !guids.isEmpty() && it.value() == actions.size() && background == 0 && !elsewhere.contains(key);
         candidates += int(candidate);
         QStringList evidence;
         if (background > 0) evidence << Text::tr("Also seen while idle");
+        if (elsewhere.contains(key)) evidence << Text::tr("Shared with %1").arg(elsewhere.value(key).join(QStringLiteral(", ")));
         if (it.value() != actions.size()) evidence << Text::tr("Absent from some action windows");
         if (guids.isEmpty()) evidence << Text::tr("No firmware GUID for this code");
         if (!valid) evidence << Text::tr("Capture criteria unmet");
@@ -2690,6 +2759,8 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
     for (auto it = inventory.cbegin(); it != inventory.cend(); ++it) advertised.add({hex(it.key()), meaning(it.key()), it.value().join(QStringLiteral(", "))});
     out.tables << summary;
     if (!events.rows.isEmpty()) out.tables << events;
+    if (!sequence.rows.isEmpty()) out.tables << sequence;
+    if (!delays.rows.isEmpty()) out.tables << delays;
     if (!keys.rows.isEmpty()) out.tables << keys;
     if (!occurrences.rows.isEmpty()) out.tables << occurrences;
     if (!advertised.rows.isEmpty()) out.tables << advertised;
@@ -2699,11 +2770,16 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
                                          Text::tr("Check the reported profile change and whether the action works. A driver can handle a hotkey without a visible ACPI notification."));
     else out.add(diag::Level::Info, candidates ? Text::tr("Repeatable candidates: %1").arg(candidates) : Text::tr("No repeatable GUID candidate was isolated."),
                  Text::tr("Use the assessment and per-window counts to see which notifications also occur in the background."));
+    if (silent) out.add(diag::Level::Info, Text::tr("A notification came, but no observed state changed, in %1 of %2 action windows.").arg(silent).arg(actions.size()),
+                        Text::tr("The action may do nothing here, or change something that is not read."));
+    if (unannounced) out.add(diag::Level::Info, Text::tr("A state changed without a notification in %1 of %2 action windows.").arg(unannounced).arg(actions.size()),
+                             Text::tr("Something else can have changed it, or the firmware does not report it."));
     if (!steadyKeys.isEmpty())
         out.add(diag::Level::Info, Text::tr("%1 reaches the desktop as %2.").arg(action, steadyKeys.join(QStringLiteral(", "))),
                 Text::tr("A desktop shortcut can use a key that arrives this way."));
     const auto &keyError = actions.isEmpty() ? idle.keyError : actions.last().keyError;
     if (!keyError.isEmpty()) out.limits << Text::tr("Key events were not read. %1").arg(keyError);
+    if (observedStates && !backlight) out.limits << Text::tr("Keyboard backlight: not observed. The kernel reports no level for it.");
     out.limits << Text::tr("A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.");
     return out;
 }

@@ -238,10 +238,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     wmiIdleButton_ = addButton(wmi, tr("Capture quiet window"), [this] { startWmi(true); });
     wmiActionButton_ = addButton(wmi, tr("Capture action window"), [this] { startWmi(false); });
     wmiStop_ = addButton(wmi, tr("Stop"), [this] { stopWmi(false); });
-    connect(wmiAction_, &QComboBox::currentIndexChanged, this, [this] {
-        actionWindows_.clear();
-        showWmi();
-    });
+    connect(wmiAction_, &QComboBox::currentIndexChanged, this, &TestingPage::showWmi);
     auto &sleep = addTab(Sleep, tr("Sleep"),
         tr("Use this test when something is missing or behaves differently after sleep, or after changing a PCIe, NVMe or NVIDIA setting. The machine sleeps for about 40 seconds and wakes itself, as often as you choose. Every device and setting is compared with its state before the first sleep."));
     sleepCount_ = new QComboBox(sleep.widget);
@@ -1114,16 +1111,11 @@ void TestingPage::startWmi(bool idle) {
     }
     capturingIdle_ = idle;
     currentWindow_ = {};
+    if (!idle) currentWindow_.action = wmiAction_->currentText();
     connect(receiver_, &AcpiEvents::captureGap, this, [this] { if (wmiTimer_->isActive()) ++currentWindow_.gaps; });
     connect(receiver_, &AcpiEvents::notification, this, [this](const QString &cls, const QString &id, uint type, uint, uint) {
         if (!wmiTimer_->isActive() || !healthtesting::wmiNotification(cls, id)) return;
-        const healthtesting::WmiEvent key{cls, id, type};
-        if (currentWindow_.counts.size() >= 128 && !currentWindow_.counts.contains(key)) {
-            ++currentWindow_.gaps;
-            return;
-        }
-        if (++currentWindow_.counts[key] == 1)
-            currentWindow_.firstMs.insert(key, wmiClock_.elapsed());
+        currentWindow_.add(wmiClock_.elapsed(), {cls, id, type});
     });
     // The window opens when the key reader has answered, with its device list or with why there are no keys.
     hotkeys_ = new HelperStream(this);
@@ -1140,35 +1132,68 @@ void TestingPage::startWmi(bool idle) {
     });
     connect(hotkeys_, &HelperStream::ended, this, [this](const QString &error) {
         if (currentWindow_.keyError.isEmpty()) currentWindow_.keyError = error;
-        if (!wmiTimer_->isActive()) beginWmiWindow();
+        beginWmiWindow();
     });
     panes_[Wmi].status->setText(tr("Preparing the capture…"));
     updateControls();
     hotkeys_->start(privileged::pkexecPath(), QStringLiteral("health-reader"), {{"op", "hotkeys"}});
 }
 
+/// The window opens with the first reading of the states it watches.
 void TestingPage::beginWmiWindow() {
-    currentWindow_.before = healthtesting::powerSample();
-    wmiClock_.start();
-    wmiTimer_->start(WmiWindowMs);
-    panes_[Wmi].status->setText(capturingIdle_ ? tr("Keep the machine quiet for five seconds.")
-                                             : tr("Trigger %1 once in the next five seconds.").arg(wmiAction_->currentText()));
+    if (wmiTimer_->isActive() || wmiReading_) return;
+    wmiReading_ = true;
+    readWmiState([this] {
+        wmiClock_.start();
+        wmiTimer_->start(WmiWindowMs);
+        panes_[Wmi].status->setText(capturingIdle_ ? tr("Keep the machine quiet for five seconds.")
+                                                 : tr("Trigger %1 once in the next five seconds.").arg(wmiAction_->currentText()));
+    });
+}
+
+/// Reads the states again and again until the window ends. `opened` runs once, after the first reading.
+void TestingPage::readWmiState(std::function<void()> opened) {
+    readInBackground(this, [start = std::chrono::steady_clock::now()] {
+        healthtesting::WmiState state;
+        const auto ms = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count(); };
+        state.from = ms();
+        state.power = healthtesting::powerSample();
+        state.backlight = healthtesting::keyboardBacklight();
+        state.to = ms();
+        return state;
+    }, [this, opened = std::move(opened), generation = wmiGeneration_, asked = wmiTimer_->isActive() ? wmiClock_.elapsed() : 0](healthtesting::WmiState state) {
+        if (generation != wmiGeneration_ || !receiver_) return;
+        if (opened) {
+            opened();
+            state.from = state.to = 0; // before the window
+        } else {
+            state.from += asked;
+            state.to += asked;
+        }
+        currentWindow_.states << state;
+        QTimer::singleShot(200, this, [this, generation] { if (generation == wmiGeneration_ && wmiTimer_->isActive()) readWmiState({}); });
+    });
 }
 
 void TestingPage::stopWmi(bool complete) {
     if (!receiver_) return;
     wmiTimer_->stop();
+    ++wmiGeneration_;
+    wmiReading_ = false;
     delete std::exchange(receiver_, nullptr);
     delete std::exchange(hotkeys_, nullptr);
     if (complete) {
         currentWindow_.complete = true;
         currentWindow_.elapsedMs = wmiClock_.elapsed();
-        currentWindow_.after = healthtesting::powerSample();
+        currentWindow_.states << healthtesting::WmiState{currentWindow_.elapsedMs, 0, healthtesting::powerSample(), healthtesting::keyboardBacklight()};
+        currentWindow_.states.last().to = wmiClock_.elapsed();
         if (capturingIdle_) {
             idleWindow_ = std::move(currentWindow_);
             actionWindows_.clear();
         } else {
-            if (actionWindows_.size() == 6) actionWindows_.removeFirst();
+            const auto same = [&](const healthtesting::WmiWindow &window) { return window.action == currentWindow_.action; };
+            if (std::count_if(actionWindows_.cbegin(), actionWindows_.cend(), same) == 6) // six of each action
+                actionWindows_.erase(std::find_if(actionWindows_.cbegin(), actionWindows_.cend(), same));
             actionWindows_.append(std::move(currentWindow_));
         }
     }

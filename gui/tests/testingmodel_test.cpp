@@ -779,13 +779,72 @@ int main(int argc, char **argv) {
     quiet.complete = trial.complete = true;
     trial.counts.insert(event, 2);
     trial.firstMs.insert(event, 750);
-    trial.before = power;
-    trial.after = power;
-    trial.after.profile = "performance";
+    trial.action = "Fn+Q";
+    trial.states = {{0, 5, power, {}}, {4900, 4905, power, {}}};
+    trial.states.last().power.profile = "performance";
     const auto timeline = wmiReport(inventory, quiet, {trial, trial}, "Fn+Q");
     CHECK(contains(timeline, "Notifications by Window") && contains(timeline, "0.75 s"));
     CHECK(contains(timeline, "balanced → performance"));
     CHECK(contains(wmiReport(inventory, trial, {trial, trial}, "Fn+Q"), "Also seen while idle"));
+    // Fn+Q sends E3 and E7, the charger E5, E7 and E9: E7 tells neither apart. Another action does not clear the windows.
+    const auto sent = [&](const QString &name, const QList<uint> &codes) {
+        WmiWindow w;
+        w.action = name;
+        w.complete = true;
+        qint64 ms = 500;
+        for (uint code : codes) w.add(ms += 100, {"wmi", "PNP0C14:00", code});
+        return w;
+    };
+    const QMap<uint, QStringList> codes{{0xe3, {guid}}, {0xe5, {guid}}, {0xe7, {guid}}, {0xe9, {guid}}};
+    WmiWindow still;
+    still.complete = true;
+    QList<WmiWindow> every{sent("Fn+Q", {0xe3, 0xe7, 0xe3}), sent("Fn+Q", {0xe3, 0xe7}), sent("Charger", {0xe5, 0xe7, 0xe9}), sent("Charger", {0xe5, 0xe7, 0xe9})};
+    const auto verdicts = [&](const QString &action) {
+        QMap<QString, QString> out;
+        for (const auto &table : wmiReport(codes, still, every, action).tables)
+            if (table.title == "Action Notifications") for (const auto &row : table.rows) out.insert(row.at(1), row.last());
+        return out;
+    };
+    CHECK((verdicts("Fn+Q") == QMap<QString, QString>{{"0xE3", "Repeatable candidate"}, {"0xE7", "Shared with Charger"}}));
+    CHECK((verdicts("Charger") == QMap<QString, QString>{{"0xE5", "Repeatable candidate"}, {"0xE7", "Shared with Fn+Q"}, {"0xE9", "Repeatable candidate"}}));
+    CHECK(contains(wmiReport(codes, still, every, "Fn+Q"), "0xE3 → 0xE7 → 0xE3") && !contains(wmiReport(codes, still, every, "Fn+Q"), "0xE5 →"));
+    every[2].gaps = every[3].gaps = 1; // windows with lost notifications decide nothing
+    CHECK(verdicts("Fn+Q").value("0xE7") == "Repeatable candidate" && verdicts("Charger").value("0xE5").contains("Capture criteria unmet"));
+    WmiWindow flood;
+    for (int i = 0; i < 501; ++i) flood.add(i, {"wmi", "PNP0C14:00", 0xe3});
+    CHECK(flood.sequence.size() == 500 && flood.gaps == 1);
+
+    // From the first notification at 0.6 s to the change of a state, known between two readings.
+    const auto timed2 = [&](QList<uint> events, qint64 changeAt, qint64 step = 200) {
+        auto w = sent("Fn+Q", events);
+        for (qint64 ms = 0; ms < 2000; ms += step) {
+            w.states << WmiState{ms, ms + 10, power, {}};
+            if (ms >= changeAt) w.states.last().power.profile = "performance";
+        }
+        return w;
+    };
+    const auto delay = [&](const WmiWindow &w) {
+        for (const auto &table : wmiReport(codes, still, {w}, "Fn+Q").tables) if (table.title == "From Notification to State Change") return table.rows.first();
+        return QStringList{};
+    };
+    CHECK((delay(timed2({0xe3}, 1000)) == QStringList{"Fn+Q · 1", "0xE3 at 0.60 s", "Profile", "balanced → performance", "0.20 to 0.41 s"}));
+    CHECK(delay(timed2({0xe3}, 400)).last() == "Before the notification" && delay(timed2({0xe3}, 650, 50)).last() == "0.00 to 0.06 s");
+    CHECK(delay(timed2({0xe3}, 700, 350)).last() == "Up to 0.11 s after it, or just before");
+    CHECK(delay(timed2({0xe3}, 9000)).last() == "Notification, no change seen" && delay(timed2({}, 1000)).last() == "Change without a notification");
+    CHECK(contains(wmiReport(codes, still, {timed2({0xe3}, 9000)}, "Fn+Q"), "no observed state changed, in 1 of 1") && contains(wmiReport(codes, still, {timed2({}, 1000)}, "Fn+Q"), "changed without a notification in 1 of 1"));
+    CHECK(delay(timed2({}, 9000)).isEmpty() && contains(wmiReport(codes, still, {timed2({}, 9000)}, "Fn+Q"), "Keyboard backlight: not observed"));
+    auto uncertain = timed2({0xe3}, 1000);
+    uncertain.gaps = 1;
+    CHECK(delay(uncertain).last().contains("Not certain"));
+    uncertain = timed2({}, 9000);                    // unreadable for a moment is no change
+    uncertain.states[4].power.profile.clear();
+    CHECK(delay(uncertain).isEmpty() && keyboardBacklight(root).isEmpty());
+    put(root, "/sys/class/leds/platform::kbd_backlight/brightness", "2");
+    CHECK(keyboardBacklight(root) == "2");
+    uncertain.states.last().backlight = "2";
+    uncertain.states.first().backlight = "1";
+    CHECK(delay(uncertain).at(2) == "Keyboard backlight" && !contains(wmiReport(codes, still, {uncertain}, "Fn+Q"), "not observed"));
+
     // Codes are named by their GUIDs everywhere, by the observed actions only on the model they were observed on.
     const QStringList power611{"D320289E-8FEA-41E0-86F9-611d83151b5f"};
     CHECK(wmiMeaning(0xE3, power611, root) == "Power mode changed" && wmiMeaning(0xE3, {guid}, root).isEmpty());

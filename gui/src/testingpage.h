@@ -68,6 +68,7 @@ private:
     void trackNvidia(const QString &name, const QString &old, const QString &saved);
     void startWmi(bool idle);
     void beginWmiWindow();
+    void readWmiState(std::function<void()> opened);
     void stopWmi(bool complete);
     void showWmi();
     void setUnlocked(bool unlocked);
@@ -141,5 +142,6 @@ private:
     QMap<uint, QStringList> wmiInventory_;
     healthtesting::WmiWindow idleWindow_, currentWindow_;
     QList<healthtesting::WmiWindow> actionWindows_;
-    bool capturingIdle_ = false;
+    bool capturingIdle_ = false, wmiReading_ = false;
+    quint64 wmiGeneration_ = 0;
 };

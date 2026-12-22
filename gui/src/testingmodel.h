@@ -277,16 +277,27 @@ struct KeySeen {
     int count = 0;
     qint64 firstMs = -1;
 };
+/// Profile, power source and keyboard backlight; read between `from` and `to`, ms since the window opened. Empty = not readable.
+struct WmiState {
+    qint64 from = 0, to = 0;
+    PowerSample power;
+    QString backlight;
+};
 struct WmiWindow {
+    QString action; // empty = quiet window
     QMap<WmiEvent, int> counts;
+    QList<QPair<qint64, WmiEvent>> sequence; // every notification in order, ms
+    QList<WmiState> states;
+    void add(qint64 ms, const WmiEvent &event); // past the limits it counts as a gap
     QMap<QPair<QString, QString>, KeySeen> keys; // {input device, keyName()}
     QString keyError; // why keys were not read
     bool complete = false;
     int gaps = 0;
     QMap<WmiEvent, qint64> firstMs;
     qint64 elapsedMs = -1;
-    PowerSample before, after;
 };
+/// The kernel's keyboard backlight level, where a driver reports one.
+QString keyboardBacklight(const QString &root = {});
 QMap<uint, QStringList> wmiInventory(const QString &root = {});
 bool wmiNotification(const QString &deviceClass, const QString &busId);
 /// What a notification code stands for: the names of its GUIDs and, on the model it was observed on, the actions that
@@ -294,6 +305,7 @@ bool wmiNotification(const QString &deviceClass, const QString &busId);
 QString wmiMeaning(uint code, const QStringList &guids, const QString &root = {});
 /// The key or switch in one line of `health-reader hotkeys`, empty for any other line.
 QString keyName(const QJsonObject &line);
+/// `windows` holds those of every action; the report is about `action`.
 diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,
-                       const QList<WmiWindow> &actions, const QString &action, const QString &root = {});
+                       const QList<WmiWindow> &windows, const QString &action, const QString &root = {});
 }
