@@ -71,7 +71,7 @@ QList<int> parseKeys(const QJsonValue &value) {
     for (const auto &item : value.toArray()) {
         const int key = item.toInt();
         // Negative ids are lamps of a keyboard that reports no key usages (lampcanvas::keys()).
-        const bool valid = key > 0 ? key <= 0x400ff && (key & 0xff) : key < 0 && key >= -lighting::MaxLamps;
+        const bool valid = key == lampcanvas::RearStrip || key == lampcanvas::FrontStrip ? true : key > 0 ? key <= 0x400ff && (key & 0xff) : key < 0 && key >= -lighting::MaxLamps;
         if (valid && !keys.contains(key)) keys.append(key);
     }
     return keys;
@@ -194,6 +194,16 @@ QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<in
         start = end;
     }
     return out;
+}
+
+void addStrips(QList<QVector<int>> &order, const lighting::LampLayout &layout, const QList<int> &keys) {
+    for (int id : {lampcanvas::RearStrip, lampcanvas::FrontStrip}) {
+        if (!keys.contains(id)) continue;
+        auto lamps = id == lampcanvas::RearStrip ? lighting::rearStripLamps(layout) : lighting::frontStripLamps(layout);
+        std::stable_sort(lamps.begin(), lamps.end(), [&](int a, int b) { return layout.lamps[a].x() < layout.lamps[b].x(); });
+        if (order.isEmpty()) order.resize(lamps.size());
+        for (qsizetype i = 0; i < lamps.size(); ++i) order[i * order.size() / lamps.size()].append(lamps[i]);
+    }
 }
 
 double level(double value, int low, int high) {
@@ -412,6 +422,7 @@ void ResourceReactive::rebuild() {
     orders_.clear();
     for (const Indicator &i : config_.indicators) {
         auto order = fillOrder(caps_, i.keys);
+        addStrips(order, layout_, i.keys);
         if (i.style.reverse) std::reverse(order.begin(), order.end());
         orders_.append(order);
     }
@@ -842,6 +853,16 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
             toggleKeys(keys);
         });
     }
+    // Only on keyboards that have them.
+    auto *rearStrip = new QPushButton(tr("Rear strip"), right), *frontStrip = new QPushButton(tr("Front strip"), right);
+    rearStrip->setObjectName(QStringLiteral("rrRearStrip"));
+    frontStrip->setObjectName(QStringLiteral("rrFrontStrip"));
+    for (auto *button : {rearStrip, frontStrip}) {
+        button->setToolTip(tr("Show the selected indicator on this light strip, or take the strip away. The strip shows the whole gauge from left to right."));
+        tools->addWidget(button, 1);
+        groupButtons.append(button);
+        connect(button, &QPushButton::clicked, this, [this, id = button == rearStrip ? lampcanvas::RearStrip : lampcanvas::FrontStrip] { toggleKeys({id}); });
+    }
     auto *clear = new QPushButton(tr("Clear"), right);
     clear->setObjectName(QStringLiteral("rrClear"));
     clear->setToolTip(tr("Take every key away from the selected indicator."));
@@ -903,11 +924,14 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     // being edited keeps its focus.
     auto structure = std::make_shared<QString>();
     const auto refresh = [this, page, instant, smooth, background, add, cards, cardList, empty, editing, canvas, groupButtons,
-                          clear, structure] {
+                          clear, rearStrip, frontStrip, structure] {
         const bool granted = access_.granted();
         for (QWidget *w : std::initializer_list<QWidget *>{instant, smooth, background, add, cards, clear}) w->setEnabled(granted);
         for (auto *b : groupButtons) b->setEnabled(granted && !config_.indicators.isEmpty() && !caps_.isEmpty());
         clear->setEnabled(granted && !config_.indicators.isEmpty());
+        const bool hasRear = !lighting::rearStripLamps(layout_).isEmpty(), hasFront = !lighting::frontStripLamps(layout_).isEmpty();
+        rearStrip->setVisible(hasRear);
+        frontStrip->setVisible(hasFront);
         {
             const QSignalBlocker a(instant), b(smooth);
             instant->setChecked(!config_.smooth);
@@ -1039,9 +1063,16 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 if (low->value() != i.low) low->setValue(i.low);
                 if (high->value() != i.high) high->setValue(i.high);
             }
-            const auto placed = n < orders_.size() ? orders_[n].size() : 0;
-            card->findChild<QLabel *>(QStringLiteral("count"))
-                ->setText(i.keys.isEmpty() ? tr("No keys yet") : tr("%n key(s)", nullptr, int(caps_.isEmpty() ? i.keys.size() : placed)));
+            const bool rear = hasRear && i.keys.contains(lampcanvas::RearStrip), front = hasFront && i.keys.contains(lampcanvas::FrontStrip);
+            const auto placed = caps_.isEmpty() ? i.keys.size()
+                : std::count_if(caps_.cbegin(), caps_.cend(), [&](const auto &cap) { return i.keys.contains(cap.id); });
+            QStringList owned;
+            if (placed || !(rear || front)) owned << (i.keys.isEmpty() ? tr("No keys yet") : tr("%n key(s)", nullptr, int(placed)));
+            if (rear) owned << tr("Rear strip");
+            if (front) owned << tr("Front strip");
+            auto *count = card->findChild<QLabel *>(QStringLiteral("count"));
+            count->setText(rear + front + (placed > 0) > 1 ? QString::number(placed) + QStringLiteral(" + ") + tr("%n strip(s)", nullptr, rear + front) : owned.first());
+            count->setToolTip(owned.join(QStringLiteral(" · ")));
         }
 
         // The keyboard: the frame it shows (or would show), every gauge outlined in its colour; the selected
@@ -1060,9 +1091,13 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
             for (int k = 0; k < orders_[n].size(); ++k) {
                 if (orders_[n][k].isEmpty()) continue;
                 const int key = keyOfLamp.value(orders_[n][k].first());
+                if (!key) continue;  // a strip on its own has no numbers
                 marks.insert(key, {color, n == selected_ ? QString::number(k + 1) : QString(), n == selected_});
             }
         }
+        for (int n = 0; n < config_.indicators.size(); ++n)
+            for (int strip : {lampcanvas::RearStrip, lampcanvas::FrontStrip})
+                if (config_.indicators[n].keys.contains(strip)) marks.insert(strip, {lampcanvas::identity(n), {}, n == selected_});
         canvas->setMarks(marks);
         if (config_.indicators.isEmpty()) {
             editing->setText(tr("No indicators yet. Use <b>Add source…</b> on the left."));

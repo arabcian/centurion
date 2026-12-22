@@ -186,6 +186,7 @@ QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys) {
         // They hug the keys here, and lights that lie between them (a logo) go above the rear strip.
         if (!layout.roles.isEmpty()) {
             const lighting::LampRole role = layout.role(out[i].lamps.first());
+            out[i].id = role == lighting::LampRole::Rear ? RearStrip : role == lighting::LampRole::Front ? FrontStrip : 0;
             at[i].setY(role == lighting::LampRole::Rear ? above - 0.4 * unit : role == lighting::LampRole::Front ? below + 0.4 * unit : above - 0.9 * unit);
         }
         out[i].rect = QRectF(at[i] - QPointF(size.width() / 2, size.height() / 2), size);
@@ -221,6 +222,13 @@ void LampCanvas::setLampLayout(const lighting::LampLayout &layout) {
     layout_ = layout;
     keys_ = keys(layout_);
     strips_ = strips(layout_, keys_);
+    targets_ = keys_;
+    for (int id : {RearStrip, FrontStrip}) {
+        Key strip{id, 0, {}, {}};
+        for (const Key &k : strips_)
+            if (k.id == id) strip.lamps += k.lamps, strip.rect |= k.rect;
+        if (!strip.lamps.isEmpty()) targets_.append(strip);
+    }
     bounds_ = {};
     for (const Key &k : keys_ + strips_) bounds_ = bounds_.isNull() ? k.rect : bounds_.united(k.rect);
     hover_ = dragLast_ = 0;
@@ -288,8 +296,11 @@ QRectF LampCanvas::place(const QRectF &units) const {
 }
 
 int LampCanvas::keyAt(const QPointF &p) const {
-    for (const Key &k : keys_)
-        if (place(k.rect).contains(p)) return k.id;
+    for (const Key &k : targets_) {
+        // A strip is thin: a few pixels beside it count too (keys come first).
+        const double slack = k.usage || k.id < 0 ? 0 : 5;
+        if (place(k.rect).adjusted(0, -slack, 0, slack).contains(p)) return k.id;
+    }
     return 0;
 }
 
@@ -392,6 +403,19 @@ void LampCanvas::paintEvent(QPaintEvent *) {
     }
     painter.setRenderHint(QPainter::Antialiasing, false);  // the bars of a strip join without seams
     for (const Key &k : strips_) painter.fillRect(place(k.rect), color(k).value_or(themed(theme::BG3)));
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setBrush(Qt::NoBrush);
+    for (const Key &strip : targets_.mid(keys_.size())) {
+        const QRectF bar = place(strip.rect);
+        if (const auto mark = marks_.constFind(strip.id); mark != marks_.cend()) {
+            painter.setPen(QPen(mark->color, mark->strong ? 3 : 1.6));
+            painter.drawRoundedRect(bar.adjusted(-3, -3, 3, 3), 3, 3);
+        }
+        if (strip.id == hover_ && interactive_ && isEnabled()) {
+            painter.setPen(QPen(themed(theme::ACCENT), 2));
+            painter.drawRoundedRect(bar.adjusted(-1, -1, 1, 1), 2, 2);
+        }
+    }
 }
 
 void LampCanvas::mousePressEvent(QMouseEvent *e) {
@@ -421,7 +445,8 @@ void LampCanvas::mouseMoveEvent(QMouseEvent *e) {
     if (id != hover_) {
         hover_ = id;
         const auto key = std::find_if(keys_.cbegin(), keys_.cend(), [id](const Key &k) { return k.id == id; });
-        setToolTip(key != keys_.cend() && key->usage ? label(key->usage) : QString());
+        setToolTip(id == RearStrip ? tr("Rear light strip") : id == FrontStrip ? tr("Front light strip")
+                   : key != keys_.cend() && key->usage ? label(key->usage) : QString());
         update();
     }
     if (!dragging_ || !(e->buttons() & Qt::LeftButton)) return;
@@ -458,15 +483,15 @@ void LampCanvas::wheelEvent(QWheelEvent *e) {
 void LampCanvas::keyPressEvent(QKeyEvent *e) {
     const int dx = (e->key() == Qt::Key_Right) - (e->key() == Qt::Key_Left), dy = (e->key() == Qt::Key_Down) - (e->key() == Qt::Key_Up);
     if (!interactive_ || keys_.isEmpty() || (!dx && !dy && e->key() != Qt::Key_Space)) return QWidget::keyPressEvent(e);
-    const auto at = std::find_if(keys_.cbegin(), keys_.cend(), [this](const Key &k) { return k.id == hover_; });
+    const auto at = std::find_if(targets_.cbegin(), targets_.cend(), [this](const Key &k) { return k.id == hover_; });
     if (!dx && !dy) {
-        if (at != keys_.cend()) Q_EMIT keyPressed(hover_);
-    } else if (at == keys_.cend()) {
+        if (at != targets_.cend()) Q_EMIT keyPressed(hover_);
+    } else if (at == targets_.cend()) {
         hover_ = keys_.first().id;
     } else {
         QList<QRectF> rects;
-        for (const Key &k : keys_) rects.append(k.rect);
-        hover_ = keys_[canvasviewport::neighbour(rects, int(at - keys_.cbegin()), dx, dy)].id;
+        for (const Key &k : targets_) rects.append(k.rect);
+        hover_ = targets_[canvasviewport::neighbour(rects, int(at - targets_.cbegin()), dx, dy)].id;
     }
     update();
     e->accept();
