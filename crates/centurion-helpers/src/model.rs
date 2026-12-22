@@ -1627,6 +1627,12 @@ impl Joint {
         v.sort(); v.dedup();
         v
     }
+    /// Whether `value` was measured and every model of `key` can place it (a model that cannot would
+    /// silently read it as its reference).
+    pub fn holds(&self, key: &str, value: &str) -> bool {
+        self.values(key).iter().any(|v| v == value)
+            && self.models().all(|m| m.space.fidx(key).map_or(true, |f| m.space.level(f, value).is_some()))
+    }
     /// Values of a context pseudo-knob some model knows (for reports).
     pub fn ctx_values(&self, key: &str) -> Vec<String> { self.values(key) }
     /// The configuration as a functional of one phase's model, without context: terms made only of
@@ -1778,6 +1784,9 @@ pub struct Problem<'a> {
     /// allowed, but a configuration that contains one pays `soft_cost` (<= 0) once.
     pub soft: Vec<Cfg>,
     pub soft_cost: f64,
+    /// Knobs whose index 0 is another measured value than the model's reference (the machine boots
+    /// with it): index 0 is then named in every configuration. Set by `anchor`.
+    anchored: Vec<bool>,
     pairs: Vec<(usize, usize)>,
     /// `joint.ctx_bases()`, fixed for the problem's lifetime.
     ctx_bases: [Vec<Func>; 4],
@@ -1841,18 +1850,25 @@ impl<'a> Problem<'a> {
         scored.sort_by(|x, y| y.0.total_cmp(&x.0));
         scored.truncate(60);
         let pairs = scored.into_iter().map(|(_, a, b)| (a, b)).collect();
-        Problem { joint, keys, cands, fixed, kappa, margin, bad, crowd: 6, obs_ctx: Vec::new(), soft: Vec::new(), soft_cost: 0.0, pairs, ctx_bases: joint.ctx_bases() }
+        let anchored = vec![false; keys.len()];
+        Problem { joint, keys, cands, fixed, kappa, margin, bad, crowd: 6, obs_ctx: Vec::new(), soft: Vec::new(), soft_cost: 0.0, anchored, pairs, ctx_bases: joint.ctx_bases() }
+    }
+    /// Marks the knobs whose index 0 is not the model's reference (see `anchored`).
+    pub fn anchor(&mut self, anchored: Vec<bool>) { self.anchored = anchored; }
+    /// The anchored knobs at index 0: what gains are counted against (empty = the model's reference).
+    pub fn base(&self) -> Cfg {
+        self.anchored.iter().enumerate().filter(|(_, a)| **a).map(|(i, _)| (self.keys[i].clone(), self.cands[i][0].0.clone())).collect()
     }
     pub fn cfg(&self, sel: &[usize]) -> Cfg {
         let mut c = self.fixed.clone();
-        for (i, &s) in sel.iter().enumerate() { if s > 0 { c.push((self.keys[i].clone(), self.cands[i][s].0.clone())); } }
+        for (i, &s) in sel.iter().enumerate() { if s > 0 || self.anchored[i] { c.push((self.keys[i].clone(), self.cands[i][s].0.clone())); } }
         c
     }
     /// `cfg` borrowing the problem's keys and values (for scoring; the same pairs in the same order).
     fn cfg_ref(&self, sel: &[usize]) -> Vec<(&str, &str)> {
         let mut c: Vec<(&str, &str)> = Vec::with_capacity(self.fixed.len() + sel.len());
         c.extend(self.fixed.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        for (i, &s) in sel.iter().enumerate() { if s > 0 { c.push((&self.keys[i], &self.cands[i][s].0)); } }
+        for (i, &s) in sel.iter().enumerate() { if s > 0 || self.anchored[i] { c.push((&self.keys[i], &self.cands[i][s].0)); } }
         c
     }
     fn cost(&self, sel: &[usize]) -> f64 { sel.iter().enumerate().map(|(i, &s)| self.cands[i][s].1 - if s > 0 { self.margin } else { 0.0 }).sum() }
@@ -1866,7 +1882,10 @@ impl<'a> Problem<'a> {
     pub fn score(&self, sel: &[usize], kappa: f64) -> f64 {
         let cfg = self.cfg_ref(sel);
         if self.violates_kv(&cfg) { return f64::NEG_INFINITY; }
-        let (m, v) = if kappa == 0.0 { (self.joint.mean_in(&cfg, Some(&self.ctx_bases)), 0.0) } else { self.joint.eval_in(&cfg, Some(&self.ctx_bases)) };
+        let (m, v) = if kappa == 0.0 { (self.joint.mean_in(&cfg, Some(&self.ctx_bases)), 0.0) }
+            // The boot values' own uncertainty is no risk of a change.
+            else if self.anchored.contains(&true) { self.joint.eval_diff(&self.cfg(sel), &self.base()) }
+            else { self.joint.eval_in(&cfg, Some(&self.ctx_bases)) };
         m - kappa * v.sqrt() + self.cost(sel) + self.soft_kv(&cfg)
     }
     /// Best selection: coordinate ascent + joint moves of interacting pairs on the posterior mean (restarts),
@@ -1929,7 +1948,9 @@ impl<'a> Problem<'a> {
     pub fn prune(&self, sel: &mut [usize], z: f64, margin: f64) -> Vec<(usize, f64, f64)> {
         let mut dropped = Vec::new();
         loop {
-            let worst = self.marginals(sel).into_iter().filter(|(_, m, sd)| m - z * sd < margin)
+            // Back to a boot value can be the unsafe direction (`anchored`): such a change stays.
+            let unsafe_back = |i: usize| self.anchored[i] && { let mut t = sel.to_vec(); t[i] = 0; self.violates(&self.cfg(&t)) };
+            let worst = self.marginals(sel).into_iter().filter(|(i, m, sd)| m - z * sd < margin && !unsafe_back(*i))
                 .min_by(|a, b| (a.1 - z * a.2).total_cmp(&(b.1 - z * b.2)));
             let Some(w) = worst else { break };
             sel[w.0] = 0;

@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Autotune
+- A calibrated knob whose boot value differs from the one the calibration started from is weighed again, against the boot
+  value. It was left out of the joint pass, and its measured effects were ignored. Boot values that were never measured are
+  named in the notes.
+- Measured changes need a smaller gain (joint pass: margin 0.02 instead of 0.03, modesty 0.05 instead of 0.10), so presets
+  hold more of the calibrated knobs. Chosen and checked on simulated machines, not on hardware: compare a new preset with
+  `centurion-calibrate --verify`.
+- Interpolated doses are no longer offered for a knob that is part of an unsafe combination.
+
 ### Calibration
 - Opt-in `CENTURION_LOCAL_SENSITIVITY` screens a bounded number of optional idle/load experiment candidates against an already picked local neighbour, only with identified, tight per-objective contrasts and matching context evidence. Keep target-derived probes, coverage, defaults and safety/confirmation gates; validation pending.
 - Opt-in `CENTURION_HEAT_BLOCK_AB` now alternates mixed thermal blocks across initial and sequential designs, skipping single-state blocks when advancing the orientation. Report observed order, elapsed-time and measured temperature balance; add prespecified synthetic order-bias acceptance. Default routing and thermal gates are unchanged.

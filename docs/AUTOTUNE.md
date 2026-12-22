@@ -30,7 +30,8 @@ has an effect vector over five objectives relative to the reference
 | stability  | risk of hangs, resume failures, OOM kills (always a cost) |
 
 `U = Σ weight × effect − 0.10 × deviation`. A candidate is written only if it
-beats the reference by 0.03 — otherwise the setting is left alone. Effects are
+beats the reference by 0.03 — otherwise the setting is left alone. (The joint pass over
+calibrated knobs uses a modesty of 0.05 and a margin of 0.02, see *Decisions*.) Effects are
 ordinal estimates taken from kernel documentation plus this machine's evidence;
 a knob that fixes a problem the machine does not show earns nothing.
 
@@ -532,6 +533,11 @@ For every scored knob:
 - distance from it costs modesty (log2 for numbers), and a number may move at
   most **2×** away (up to 8× for evidence-driven knobs such as
   `watermark_scale_factor`, in proportion to the reclaim evidence);
+- a calibration that started from another value than this boot's (another kernel, distro or
+  `sysctl.conf`) still counts: when the boot value was measured too, effects are the difference
+  between the two values and the joint pass weighs the knob against the boot value. A boot value
+  that was never measured keeps the knob out of the joint pass; the notes name those knobs, and a
+  calibration from the present boot state measures them;
 - **0 is a mode, not a dose**: where 0 switches a feature off (writeback
   throttling, boosted reclaim, background compaction, NVMe APST, codec
   power-down, …) going to or from 0 costs like a choice. As a dose it sat ten or
@@ -920,7 +926,14 @@ process per objective (Bayesian regression in kernel form):
 - then a **joint pass** searches the best combination of all calibrated knobs
   together — coordinate ascent, joint moves of coupled pairs, restarts — on the
   posterior mean minus 0.5 sd, minus modesty and learned rollback risk, and a
-  margin (0.03) that every change must pay by itself. The per-knob choices are
+  margin (0.02) that every change must pay by itself. Modesty counts half here
+  (0.05 × deviation): these are measured values, not estimates, and with 0.03 and
+  0.10 a knob needed a gain of about 6 %, so many small gains were lost one by one.
+  On eight simulated machines that were not used to choose the values (`calsim.rs`,
+  `joint_thresholds`) this took 233 changes instead of 132 and 42 % more true gain, and
+  still none where no knob had an effect; with effects 0.4 times as large, 21 instead of
+  2. 3 of these 254 changes made things worse. Not checked on hardware: verify a preset
+  as a whole with `centurion-calibrate --verify`. The per-knob choices are
   the starting point, so the outcome is never worse under the model; a rule's
   choice among them is held unless the model credibly contradicts it (see
   *Rules and measurements*), and a rule's value that was never measured is left
@@ -929,6 +942,9 @@ process per objective (Bayesian regression in kernel form):
   minus the combination without that knob, lower bound `mean − 0.5·sd ≥ margin`,
   else the knob goes back to its reference (this is what drops a redundant
   second knob and keeps a pair that only pays together);
+- interpolated doses are not offered for a knob that is part of an unsafe
+  combination: they were never run, so nothing says that one next to the unsafe
+  value is safe;
 - kept: the boot-default trust region (2×, widened by one doubling for values
   the model has evidence for), unsafe values and unsafe sets, retired keys,
   the phase blend per goal (load share: throughput 70 %, gaming 60 %,
