@@ -33,7 +33,7 @@ Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde top
 | Q-3 | `sim-baseline.json` yenilensin mi | A-1'deki `false_seen` artışı AT-A3 değişikliğiyle (`2c5e0e7`) geldi; yenilemek açık hatayı gizler | Önce A-1 |
 | Q-4 | `HealthTab` sayfalarının ilk açılışta kurulması | Büyük refactor; kazancı ölçülmedi | Önce `CENTURION_PERF_HEALTH=1` ile ölç |
 | Q-5 | ZenSMU A–E kod kararları (`memory_spd.rs`) | Boş CS0'da tRFC1/2 yanlış; diğerleri yalnız gösterim | C'yi yaz, gerisini donanım sonucuna bırak |
-| Q-6 | Testing planı (`Centurion-Advanced-Testing-Plan-1e00bd7.md`) | T01, T02, T04, T05 ölçütleri yalnız o dosyada | Kullanıcı dosyayı versin |
+| Q-6 | Testing planı (`Centurion-Advanced-Testing-Plan-1e00bd7.md`) | **Kapandı.** Kullanıcı dosyayı verdi; ölçütler karşılaştırıldı, boşluklar kodlandı (`TESTING_KALAN…` bölüm 3.1) | Yok; donanım denemesi bekliyor |
 
 ## 3. Kod işleri
 
