@@ -250,7 +250,7 @@ fn fit(fs: &[Factor], rows: &[model::Row]) -> Option<(PhaseSet, [Option<Arc<mode
 
 fn analysis(fs: &[Factor], rows: &[model::Row], want: usize, rng: &mut Rng) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
     let (ps, fits) = fit(fs, rows)?;
-    let an = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false })?;
+    let an = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY") })?;
     Some((an, ps, fits))
 }
 

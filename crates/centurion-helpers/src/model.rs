@@ -37,7 +37,7 @@
 //! * Search: coordinate ascent with joint moves of the pairs that interact, restarts,
 //!   then pruning of changes whose in-context gain misses the margin.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
@@ -1454,6 +1454,26 @@ impl Model {
     /// Run-to-run noise of the utility.
     pub fn noise(&self) -> f64 { self.parts().map(|(_, w, m)| (w * m.sigma()).powi(2)).sum::<f64>().sqrt() }
     pub fn nobs(&self) -> usize { self.parts().map(|(_, _, m)| m.nobs).max().unwrap_or(0) }
+    /// Conservative local equivalence for experiment screening only. The
+    /// caller supplies two configurations in the actual measurement context.
+    /// A missing objective, unmeasured level or unreliable fit cannot justify
+    /// dropping an experiment. No goal weighting or cancellation across
+    /// objectives, and no change to the optimizer's decision risk.
+    pub fn local_sensitivity_negligible(&self, a: &Cfg, b: &Cfg, margin: f64) -> bool {
+        let exact = |cfg: &Cfg| cfg.iter().all(|(k, v)| self.space.fidx(k).is_some_and(|i| {
+            let f = &self.space.factors[i];
+            &f.reference == v || f.values.contains(v)
+        }));
+        if !exact(a) || !exact(b) { return false; }
+        let (Some(a), Some(b)) = (self.space.func(a, true), self.space.func(b, true)) else { return false };
+        let contrast = sub(&a, &b);
+        self.fits.iter().all(|f| {
+            let Some(f) = f else { return false };
+            if f.nobs < 16 || !f.loso_cover.is_finite() || f.loso_cover < 0.8 { return false; }
+            local_sensitivity_bound(f.mean(&contrast), f.var(&contrast), f.prior(&contrast, &contrast) * f.var_scale, margin)
+        })
+    }
+
     /// Interaction strength per knob pair (by key), weighted like the utility.
     pub fn pair_strength(&self) -> HashMap<(String, String), f64> {
         let mut out: HashMap<(String, String), f64> = HashMap::new();
@@ -1546,6 +1566,16 @@ impl Model {
 /// *in* that context: sum_c w_c (f(cfg + c) - f(c)). Empty = the reference context (as before).
 pub struct Joint { pub idle: Option<Model>, pub load: Option<Model>, pub io: Option<Model>, pub dev: Option<Model>, pub share: f64,
                    pub ctxs: Vec<(f64, Cfg)> }
+
+/// A tightly bounded contrast with at least half its prior variance resolved.
+/// Correct for shrinkage before testing the absolute effect envelope; this
+/// is a screening heuristic, not a simultaneous confidence interval.
+fn local_sensitivity_bound(mean: f64, post: f64, prior: f64, margin: f64) -> bool {
+    if !mean.is_finite() || !post.is_finite() || !prior.is_finite() || !margin.is_finite()
+        || post <= 0.0 || prior <= 0.0 || margin <= 0.0 { return false; }
+    let info = 1.0 - post / prior;
+    info >= 0.5 && mean.abs() / info + 3.0 * (post / info).sqrt() < margin
+}
 
 /// A measurement-context pseudo-knob (never a decision).
 pub fn is_ctx(key: &str) -> bool { key.starts_with("ctx.") }
@@ -2039,6 +2069,16 @@ impl<'a> Problem<'a> {
     /// corners of each doubtful interaction, random configurations of 2..=crowd changes, and the
     /// current optimum itself (a confirmation).
     pub fn pool(&self, sel: &[usize], targets: &[Target], n: usize, rng: &mut Rng) -> Vec<Cfg> {
+        self.pool_inner(sel, targets, n, rng, None)
+    }
+
+    /// Same candidate pool and random draws, retaining the exact identity of
+    /// optima and target-derived experiments before the optional random ones.
+    pub fn pool_protected(&self, sel: &[usize], targets: &[Target], n: usize, rng: &mut Rng, protected: &mut BTreeSet<Cfg>) -> Vec<Cfg> {
+        self.pool_inner(sel, targets, n, rng, Some(protected))
+    }
+
+    fn pool_inner(&self, sel: &[usize], targets: &[Target], n: usize, rng: &mut Rng, mut protected: Option<&mut BTreeSet<Cfg>>) -> Vec<Cfg> {
         let k = self.keys.len();
         if k == 0 { return Vec::new(); }
         let mut sels: Vec<Vec<usize>> = vec![sel.to_vec()];
@@ -2058,6 +2098,7 @@ impl<'a> Problem<'a> {
                 sels.push(s2);
             }
         }
+        let protected_len = sels.len();
         let hi = self.crowd.max(2).min(k.max(2));
         for _ in 0..n {
             let mut s = vec![0; k];
@@ -2065,7 +2106,13 @@ impl<'a> Problem<'a> {
             sels.push(s);
         }
         let mut seen: HashSet<Vec<usize>> = HashSet::new();
-        sels.into_iter().filter(|s| seen.insert(s.clone())).map(|s| self.cfg(&s)).filter(|c| !self.violates(c)).collect()
+        sels.into_iter().enumerate().filter_map(|(i, s)| {
+            if !seen.insert(s.clone()) { return None; }
+            let c = self.cfg(&s);
+            if self.violates(&c) { return None; }
+            if i < protected_len { if let Some(p) = protected.as_deref_mut() { p.insert(c.clone()); } }
+            Some(c)
+        }).collect()
     }
 }
 
@@ -2165,6 +2212,43 @@ pub fn initial_design(factors: &[Factor], n: usize, rng: &mut Rng) -> Vec<Cfg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_sensitivity_missing_objective_and_protected_pool_fall_back() {
+        let fs = vec![fac("vm.a", "0", &["1"]), fac("vm.b", "0", &["1"])];
+        let mut rng = Rng::new(9);
+        let mut d = design(&fs, 24, &mut rng, &Mix::lean(), &[]);
+        for _ in 0..8 { d.push(Vec::new()); }
+        let rows = rows_of(&d, |_| 0.0, &mut rng, 0.02);
+        let m = PhaseSet::build(fs, rows).unwrap().fit([1.0, 0.0, 0.0, 0.0]).unwrap();
+        assert!(!m.local_sensitivity_negligible(&vec![c("vm.a", "1")], &vec![], 0.03));
+        assert!(!m.local_sensitivity_negligible(&vec![c("vm.a", "9")], &vec![], 0.03));
+        let j = joint_of(m);
+        let p = Problem::new(&j, vec!["vm.a".into(), "vm.b".into()],
+            vec![vec![("0".into(), 0.0), ("1".into(), 0.0)]; 2], vec![], RISK_Z, 0.03, vec![]);
+        let sel = vec![1, 0];
+        let targets = p.targets(&sel, 0.03);
+        let (mut a, mut b) = (Rng::new(31), Rng::new(31));
+        let mut protected = BTreeSet::new();
+        let ordinary = p.pool(&sel, &targets, 40, &mut a);
+        let tagged = p.pool_protected(&sel, &targets, 40, &mut b, &mut protected);
+        assert_eq!(tagged, ordinary);
+        assert!(protected.contains(&p.cfg(&sel)));
+        assert!(protected.iter().all(|c| tagged.contains(c)));
+        assert_eq!(a.below(1000), b.below(1000));
+    }
+
+    #[test]
+    fn local_sensitivity_bound_needs_tight_identified_contrasts() {
+        assert!(local_sensitivity_bound(0.0, 0.000001, 0.01, 0.02));
+        assert!(local_sensitivity_bound(-0.002, 0.000001, 0.01, 0.02));
+        assert!(!local_sensitivity_bound(0.0, 0.000001, 0.0000011, 0.02), "prior-dominated");
+        assert!(!local_sensitivity_bound(0.0, 0.001, 0.01, 0.02), "wide interval");
+        assert!(!local_sensitivity_bound(0.05, 0.000001, 0.01, 0.02), "strong effect");
+        assert!(!local_sensitivity_bound(-0.05, 0.000001, 0.01, 0.02), "strong negative effect");
+        assert!(!local_sensitivity_bound(0.0, 0.0, 0.01, 0.02), "degenerate variance");
+        assert!(!local_sensitivity_bound(f64::NAN, 0.000001, 0.01, 0.02));
+    }
 
     #[test]
     fn seen_contrast_requires_information_and_keeps_the_calibrated_scale() {

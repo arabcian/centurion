@@ -167,7 +167,7 @@ pub(super) fn show_data(c: &Calibration, status: &str, reason: Option<&str>) -> 
            "migrated":c.migrated,"masked_battery_power_rows":c.masked_battery_power_rows,
            "phases":Phase::ALL.map(|ph|phase_report(c,ph)), "unsafe_sets":c.unsafe_sets,"soft_unsafe":c.soft_unsafe,
            "environment":{"sessions":c.sess_env.len(),"environments":c.envs.len(),"spread":c.env_spread().iter().map(|(w,n)|json!({"weight":w,"rows":n})).collect::<Vec<_>>()},
-           "quality":recent(&c.quality,&["t","sess","phase","bv","feature_flags","fast_runs","strategy","runs","refs","noise","weak","dropped","refused","ended_early","parasites","baseline_shift","preflight_retries","preflight_skips","restore_s","overrun_s"]),
+           "quality":recent(&c.quality,&["t","sess","phase","bv","feature_flags","fast_runs","local_sensitivity","strategy","runs","refs","noise","weak","dropped","refused","ended_early","parasites","baseline_shift","preflight_retries","preflight_skips","restore_s","overrun_s"]),
            "baselines":recent(&c.baselines,&["t","sess","phase","cx","src","bv","m"]),
            "verify":verify_history(c),
            "predcheck":recent(&c.predcheck,&["t","sess","src","phase","goal","mu","sd","obs"]),
