@@ -4,7 +4,7 @@
 
 Bu not denetimin kaydıdır; satır numaraları ve aşağıdaki "Yama" sütunu `4f7bee6` içindir.
 
-**Durum (22 Aralık 2026):** 34 bulgunun hepsi `claude/blissful-brown-nmyejv` dalında düzeltildi; gerçek donanımda denenmedi
+**Durum (22 Aralık 2026):** 34 bulgu için düzeltme yapıldı; kalan işler `SCENES_KALAN_ISLER_DEVIR_2026-12-22_TR.md` içinde. Gerçek donanımda denenmedi
 (bölüm 6 hâlâ geçerli). SC-01 kararı: yalnızca pencerenin çalıştırabildiği adımlar sahneyi "kısmi" yapar, GPU eğrisi iptal
 edilmez. Testler: `gui/tests/sceneengine_test.cpp`, `gui/tests/scenepolicy_test.cpp`, `gui/tests/scenes_audit_static_test.py`
 ve `centurion-gamemode` birim testleri. `run.sh` yalnızca `4f7bee6` içindir; yerine `ctest -R "^scenes-"` kullanılır.
