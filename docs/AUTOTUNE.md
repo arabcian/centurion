@@ -1198,8 +1198,8 @@ helper until its Rust/Qt tests and a paired hardware baseline comparison pass.
   throughput and memory objectives **missing**, not zero; power remains
   measured where the corresponding power metric was sampled. This policy adds no rejection rule
   based on partial rows. The default remains the full suite for
-  every candidate; quality, duration and energy gains of the new policy are not
-  yet validated.
+  every candidate. Simulated in equal time (`search_flags`) it lost 9-20 % of the true
+  gain on the realistic machines (mixed with small effects): leave it off.
 * `CENTURION_DEPENDENCY_CHECK=1`: opt-in idle-design diagnostic. Every second
   sequential batch can replace one of its coverage picks with a previously
   measured, still-allowed cool singleton, at most three distinct keys per phase.
@@ -1236,7 +1236,8 @@ helper until its Rust/Qt tests and a paired hardware baseline comparison pass.
   analysis and leave coverage, references, confirmation, refinement, unsafe
   checks and default execution intact. Quality JSON counts comparisons and
   skipped optional acquisition candidates, not measured time or writes saved.
-  Hardware and equal-budget simulation acceptance remain pending.
+  Simulated in equal time (`calsim.rs`, `search_flags`) it never screened anything: harmless, no gain.
+  Hardware acceptance remains pending.
 * `CENTURION_ADAPTIVE_PROBES=1`: try confidence-based stopping of the timer
   wake-up probe only after at least 4 independent windows (the full established
   duration) and 600 observed wake-ups; cap at 6 windows, so the probe is never

@@ -35,6 +35,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Why a run counts less (busy machine, display, power limit …) is kept and shown.
 - Weak or old runs no longer count as full coverage: the first session on a new kernel measures every value there again.
 - The accuracy in another session is shown per phase and objective, with a note where a phase should be measured again.
+- Simulated in equal time, `CENTURION_FAST_SCAN` costs 9–20 % of the true gain on realistic machines, `CENTURION_LOCAL_SENSITIVITY` never screens
+  anything and `CENTURION_HEAT_BLOCK_AB` changes nothing the model does not already correct. All stay off.
 - *Calibrate now* can also plan runs for your own Autotune weights (`--own-weights`).
 - Opt-in `CENTURION_LOCAL_SENSITIVITY` screens a bounded number of optional idle/load experiment candidates against an already picked local neighbour, only with identified, tight per-objective contrasts and matching context evidence. Keep target-derived probes, coverage, defaults and safety/confirmation gates; validation pending.
 - Opt-in `CENTURION_HEAT_BLOCK_AB` now alternates mixed thermal blocks across initial and sequential designs, skipping single-state blocks when advancing the orientation. Report observed order, elapsed-time and measured temperature balance; add prespecified synthetic order-bias acceptance. Default routing and thermal gates are unchanged.

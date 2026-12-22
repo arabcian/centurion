@@ -10,6 +10,72 @@ Diğer sayfalar: `KALAN_ISLER_DEVIR_TABLOSU_2026-12-22_TR.md`.
 - Satır numaraları `7321230` içindir. Kısaltmalar: `at` = `crates/centurion-helpers/src/autotune.rs`, `calib` = aynı dizinde
   `calib.rs`, `cal` = aynı dizinde `bin/centurion-calibrate.rs`, `opt` = `gui/src/optimizetab.cpp`.
 
+## 0. Kapanış durumu (aynı gün, sonraki oturum)
+
+Kullanıcı bütün kod maddelerinin yazılmasını onayladı. Aşağıdaki bölümler devir anındaki hâldir; güncel durum bu tablodur.
+**Hiçbiri gerçek Legion'da denenmedi.**
+
+| Madde | Durum |
+|---|---|
+| AT-01, 02, 05, 06, 07, 08, 09, 10, 14, 16, A-5 | Kodlandı, birim testli |
+| AT-03, 04, 11, 12, 13, 15, A-4 | Kodlandı, birim testli. Rapor penceresindeki akışlar gerçek pencerede elle denenmedi |
+| A-2 | Ölçüldü, **alınmadı** (aşağıda). Arama 0,03 / 0,10 ile kaldı (`SEARCH_AT`) |
+| AT-A3 | **Açık.** Üç test aynı sayılarla kalıyor. Eşik, tohum, tolerans ve baseline değiştirilmedi |
+| A-3 | Bekliyor: gerçek cihaz sonucu gerekli |
+| CAL-A04, M04, M05, M06, M07, M09 | Profil çıkarıldı, kazanç yok, kod yazılmadı (aşağıda) |
+| CAL-M10, K11 | Kod yazılmadı. M10: bellek bütçesi balast için zaten uygulanıyor, faz sırasını değiştirmek için ölçülmüş bir gerekçe yok. K11: örnekleme pilin güncelleme süresine zaten uyuyor; gerçek pil kabulü açık |
+| C5 | Kodlandı (MangoHud otomatik kayıt, oyun başına A/B özeti). Gerçek oyunda denenmedi |
+| A8 | Donanım ölçümü gerekli |
+| Bölüm 5 | Simülasyonla sınanabilenler koşuldu (aşağıda). Bütün bayraklar kapalı kaldı |
+| K-1, K-2, K-3 | Kullanıcı kararı. K-3: baseline yenilenmedi |
+
+**AT-08 nedeni.** TLP'nin udev kuralı (`85-tlp.rules`), güç kaynağı sürücüleri açılışta kaydolurken `tlp auto` çalıştırıyor. Bu,
+bütün servislerden önce olduğu için servis sırası kaydı temizlemez. TLP 1.6.1 paketinden okundu, kullanıcının makinesinde
+doğrulanmadı. Artık neden kaydediliyor ve yalnız TLP'nin yönettiği ayarlar şüpheli sayılıyor.
+
+**A-2 ölçümü** (`search_thresholds`, eşit bütçe, makine başına 3 tohum; eski arama → karar eşiğiyle arama):
+
+| Makine | Saf gürültüde değişiklik | Küçük etkide kazanç | Gerçekçi senaryoda kazanç |
+|---|---|---|---|
+| 19 | 0 → 0 | 0,329 → 0,236 | 3,881 → 4,162 |
+| 43 | 0 → **3** | koşulmadı | koşulmadı |
+| 211 | 0 → 0 | 0,638 → 0,331 | 3,510 → 3,467 |
+| 223 | 0 → 0 | 0,024 → 0,000 | 0,928 → 0,911 |
+| 307 | 0 → 0 | 0,100 → 0,049 | 4,515 → 5,065 |
+| 331 | 0 → 0 | 0,477 → 0,318 | 3,522 → 3,826 |
+
+Kabul şartı saf gürültüde sıfırdı. Büyük etkilerde üç makine kazandı, üçü ya kaybetti ya koşulmadı.
+
+**Hız profili** (`perf_shares`, 4 çekirdek; 1000 satırlık bir hedef 2361 ms):
+
+| Madde | Ölçüm |
+|---|---|
+| M06 oturum dışı hesap | 69 ms, yaklaşık %3 |
+| M04 ortak çekirdek verisi | 9 ms, %1'in altında |
+| M05 kalıcı faktör | Saklı hiperparametreyle yeniden kurma 91 ms; kazanılabilecek en fazla bu |
+| M09 rank-k güncelleme | Arama her adımda hiperparametreyi değiştirdiği için uygulanamaz; geriye aynı 91 ms kalıyor |
+| M07 işçi havuzu | Bir paralel bölümün kurulumu 0,12 ms. Bir fitte yaklaşık 25 değerlendirme var, toplam tahminen 10 ms |
+| A04 karar önbelleği | İsabet %97 (399 245 / 412 236), en yüksek bellek 125 MB |
+
+**Bölüm 5 simülasyonları** (`search_flags`; makineler 7/19/43, tohumlar 201–206, eşit süre, toplam gerçek kazanç):
+
+| Arama | Saf gürültüde | Küçük etki 7 / 19 / 43 | Gerçekçi 7 / 19 / 43 | Sonuç |
+|---|---|---|---|---|
+| Varsayılan | 0 | 0,406 / 0,677 / 1,057 | 8,342 / 7,574 / 5,630 | |
+| K01 `FAST_SCAN` | 0 | 0,433 / 0,421 / 1,109 | 6,705 / 6,897 / 5,112 | Gerçekçide kazanç %9–20 düşüyor, küçük etkide karışık: kapalı kalsın |
+| A03 `LOCAL_SENSITIVITY` | 0 | aynı | aynı | Hiç eleme yapmadı (1985 çiftte 0): zararsız ama etkisiz |
+| K09 `DEPENDENCY_CHECK` | 0 | 0,366 / 0,631 / 1,023 | 7,720 / 7,774 / 5,329 | Bedeli çoğunlukla küçük bir kayıp; karşılığı yalnız bilgi |
+
+- K07, S04 (`heat_order_in_the_model`; doyan kayma, eşit olmayan süre, %10 kayıp koşu, 24 tohum): dönüşümlü sıra ısı etkisinin
+  hatasını azaltmadı (0,0040 → 0,0040 ve 0,0043 → 0,0051). Model kaymayı zaten zamanla ayırıyor. Kapalı kalsın.
+- K02 (`tail_acceptance`, bulut sanal makinesi, 12 tur): altı kuyruk ölçümünün hiçbiri reddedilmedi. Legion'da koşulmadı.
+- S05, K10: birim testleri geçti. Gerçek cihazda bayrak aç/kapat ve `--verify-race` koşulmadı.
+
+**K-2 için bulgu.** CPU, zamanlayıcı, bellek ve depolama kurallarının yazdığı, bu makinede ölçülebilen ayarlar zaten kalibrasyon
+planında (`plan`, `calib::EXCLUDED` ve elle bırakılan donanım ayarları dışında). Kuralın değeri ölçüldüyse ortak arama onu tartıyor
+ve ancak güvenle daha kötüyse (`KEEP_Z`) bırakıyor. Yani K-2 artık "hangi ayar ölçülsün" değil, "kural değerine tanınan bu öncelik
+kalksın mı" sorusu. Simülatör kuralları (`decide_full`) çalıştırmadığı için simülasyonla sınanamıyor.
+
 ## 1. Kısa durum
 
 Kullanıcının şikâyeti: "Kalibrasyona onlarca ayar giriyor ama Autotune hep aynı presetleri üretiyor."

@@ -40,6 +40,8 @@ Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde top
 ### Autotune ve kalibrasyon
 
 **Ayrıntılı ve daha güncel rapor: `AUTOTUNE_KALAN_ISLER_DEVIR_2026-12-22_TR.md`.** Çelişkide o geçerlidir.
+**Bu tablodaki AT ve A maddelerinin çoğu yazıldı; güncel durum o raporun "Kapanış durumu" bölümündedir.** Kod işi olarak
+yalnız A-1 (AT-A3) açık; A-3 ve A8 donanım sonucunu bekliyor.
 AT numaraları kullanıcının "Deep Autotune incelemesi" raporundandır (depoda yok).
 
 | No | Öncelik | Eksik | Nereden başlanır | Kanıt |
