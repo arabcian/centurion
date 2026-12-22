@@ -83,6 +83,7 @@ QIcon appIcon(int size) {
 }
 
 Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(new QMenu), notifier_(new Notifier(this)) {
+    theme::bindPresentation(this, [this] { setIcon(appIcon()); });
     if (auto *reactive = win_->reactiveLighting())
         connect(reactive, &ReactiveLighting::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
     setToolTip("Centurion");

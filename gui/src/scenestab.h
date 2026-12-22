@@ -10,6 +10,7 @@ class QCheckBox;
 class QComboBox;
 class QGroupBox;
 class QLabel;
+class QTreeWidget;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
@@ -114,7 +115,8 @@ private:
     QComboBox *onAc_, *onBattery_;
     QLabel *power_, *status_, *empty_;
     QLabel *rulesNote_ = nullptr;
-    QLabel *lastApply_ = nullptr;
+    QTreeWidget *rulesView_ = nullptr;  // Experimental: the rules, readable without opening their dialog
+    QLabel *lastApply_ = nullptr, *noApply_ = nullptr;
 
     QJsonObject studio_;
     void editStudio();

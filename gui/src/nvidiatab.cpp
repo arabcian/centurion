@@ -12,6 +12,7 @@
 #include "trialbar.h"
 #include "privileged.h"
 #include "userhelper.h"
+#include "telemetryreadout.h"
 #include "theme.h"
 #include "experimentalui.h"
 #include "vfcurvewidget.h"
@@ -56,7 +57,6 @@
 #include <QSlider>
 #include <QSplitter>
 #include <QScrollArea>
-#include <QFontDatabase>
 #include <QGridLayout>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -289,11 +289,19 @@ static QLabel *lbl(const QString &t, const char *color, bool bold = false) {
     return l;
 }
 
+// "Temp: 56 °C": Classic names every reading in one line; in Experimental the tile's caption names it.
+static void setMetric(QLabel *label, const char *name, const QString &value) {
+    const QString text = theme::experimentalEnabled() ? value : QLatin1String(name) + QStringLiteral(": ") + value;
+    if (label->text() != text) label->setText(text);
+}
+
 // Dedicated metric hues remain distinguishable even in monochrome/custom
 // palettes. Choose the light/dark shade against the current card surface.
 static QLabel *metricLabel(const QString &text, const char *light, const char *dark, bool bold = true) {
     auto *label = new QLabel(text);
     theme::setLiveSheet(label, [light, dark, bold] {
+        // A tile's caption already tells the readings apart; eight colours in a row would shout over the curve.
+        if (theme::experimentalEnabled()) return QStringLiteral("color:%1;").arg(theme::FG);
         const QColor bg(theme::BG1);
         QColor a(light), b(dark);
         QColor color = theme::contrastRatio(a, bg) >= theme::contrastRatio(b, bg) ? a : b;
@@ -334,15 +342,16 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     }
     auto *root = new QVBoxLayout(workspace);
     trial_ = new TrialBar(QStringLiteral("nvidia/trial"));
-    root->addWidget(trial_);
+    if (!theme::experimentalEnabled()) root->addWidget(trial_);  // else at the end of the profile row
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(5);
 
     // Status + profiles
-    auto *status = new QGroupBox(tr("GPU Status"));
-    auto *sv = new QVBoxLayout(status);
-    auto *stats = new QHBoxLayout;
     const bool experimental = theme::experimentalEnabled();
+    QWidget *status = experimental ? new QWidget : new QGroupBox(tr("GPU Status"));
+    auto *sv = new QVBoxLayout(status);
+    if (experimental) { sv->setContentsMargins(0, 0, 0, 0); sv->setSpacing(theme::GAP_S); }
+    auto *stats = new QHBoxLayout;
     temp_ = metricLabel("Temp: -- °C", "#FFAE73", "#A64400");
     power_ = metricLabel("Power: -- W", "#F3CF65", "#896200");
     clock_ = metricLabel("Clock: -- MHz", "#83BFFF", "#145DA0");
@@ -350,37 +359,68 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     hotspot_ = metricLabel("Hotspot: -- °C", "#FF8794", "#AE233C");
     vram_ = metricLabel("VRAM: -- °C", "#C5A4FF", "#7042AA");
     throttle_ = lbl("Limit: --", theme::FG_DIM);
-    if (experimental) {
-        const QFont numeric = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        for (auto *value : {temp_, hotspot_, vram_, power_, clock_, memClock_})
-            value->setFont(numeric);
-    }
     throttle_->setToolTip(tr("Why the GPU is not boosting higher right now (NVML clock event reasons).\n"
                           "power = at the power limit · thermal = temperature limit · — = boosting freely.\n"
                           "While undervolting: 'power' at the same clocks with less power means the UV works."));
-    for (QLabel *l : {temp_, hotspot_, vram_, power_, clock_, memClock_, throttle_}) { stats->addWidget(l); stats->addSpacing(10); }
+    if (!experimental)
+        for (QLabel *l : {temp_, hotspot_, vram_, power_, clock_, memClock_, throttle_}) { stats->addWidget(l); stats->addSpacing(10); }
     usage_ = metricLabel("GPU — · MEM —", "#6CE0D2", "#006F65");
     usage_->setToolTip(tr("GPU busy time and memory read/write activity, in percent."));
     state_ = metricLabel("P—", "#F1A7D9", "#9B327A");
-    stats->addWidget(usage_);
-    stats->addSpacing(8);
-    stats->addWidget(state_);
-    stats->addStretch();
-    sv->addLayout(stats);
+    experimentalui::ColumnBox *tiles = nullptr;
+    if (experimental) {
+        // One tile per reading, like the CPU Curve page: the caption names it, the number is what you read.
+        tiles = new experimentalui::ColumnBox(theme::GAP_S);
+        QHBoxLayout *halves[] = {new QHBoxLayout, new QHBoxLayout};
+        int n = 0;
+        for (QHBoxLayout *half : halves) {
+            half->setSpacing(theme::GAP_S);
+            half->setContentsMargins(0, 0, 0, 0);
+            auto *host = new QWidget;
+            host->setLayout(half);
+            tiles->addPart(host);
+        }
+        for (const auto &[value, caption] : std::initializer_list<std::pair<QLabel *, QString>>{
+                 {temp_, tr("Temperature")}, {hotspot_, tr("Hotspot")}, {vram_, tr("Video memory")}, {power_, tr("Power")},
+                 {clock_, tr("Core clock")}, {memClock_, tr("Memory clock")}, {usage_, tr("Load")}, {throttle_, tr("Held back by")}}) {
+            telemetryui::addReading(halves[n++ / 4], caption, value->toolTip(), value);
+        }
+        // The performance state belongs to the clocks: in the core clock's caption row.
+        auto *clockCard = static_cast<QBoxLayout *>(clock_->parentWidget()->layout());
+        auto *head = new QHBoxLayout;
+        QWidget *caption = clockCard->itemAt(0)->widget();
+        clockCard->removeWidget(caption);
+        head->addWidget(caption, 1);
+        state_->setToolTip(tr("NVIDIA performance state: P0 is the fastest."));
+        head->addWidget(state_);
+        clockCard->insertLayout(0, head);
+    } else {
+        stats->addWidget(usage_);
+        stats->addSpacing(8);
+        stats->addWidget(state_);
+        stats->addStretch();
+        sv->addLayout(stats);
+    }
 
     auto *prow = new QHBoxLayout;
-    if (!theme::experimentalEnabled()) prow->addWidget(lbl("Profile:", theme::MUTED));
+    if (!experimental) {
+        prow->addWidget(lbl("Profile:", theme::MUTED));
+    } else {
+        auto *caption = new QLabel(tr("Profile"));
+        caption->setProperty("role", "groupTitle");
+        prow->addWidget(caption);
+    }
     auto *bSave = new QPushButton(tr("Save As…"));
     bSave->setObjectName("btnAccent");
     connect(bSave, &QPushButton::clicked, this, &NvidiaTab::saveProfileAs);
-    prow->addWidget(bSave);
+    if (!experimental) prow->addWidget(bSave);
     profiles_ = new QComboBox;
     navigationtargets::mark(profiles_, QStringLiteral("nv.profile"), QStringLiteral("Curve profile"), QStringLiteral("V/F profil"));
     profiles_->setMinimumWidth(150);
     profiles_->setToolTip(tr("✓ Saved profile"));
     connect(profiles_, &QComboBox::activated, this, &NvidiaTab::onProfileSelected);
-    prow->addWidget(profiles_, 1);
-    auto *bDef = new QPushButton("★ Default");
+    prow->addWidget(profiles_, experimental ? 2 : 1);
+    auto *bDef = new QPushButton(tr("★ Default"));
     bDef->setToolTip(tr("Toggle this profile as the boot-time auto-load profile"));
     connect(bDef, &QPushButton::clicked, this, &NvidiaTab::toggleDefault);
     auto *bApplyProf = new QPushButton(tr("Apply Profile"));
@@ -398,6 +438,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     bDrv->setToolTip(tr("nvidia / nvidia-drm module options (modprobe.d), applied at the next boot."));
     connect(bDrv, &QPushButton::clicked, this, [this] { NvRegDialog(this).exec(); });
     prow->addWidget(bApplyProf);
+    if (experimental) prow->addWidget(bSave);
     prow->addWidget(bDef);
     prow->addWidget(bDel);
     prow->addWidget(bDrv);
@@ -406,7 +447,19 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         profilediff::show(this, profileNames(), [this](const QString &name) { return profilediff::read(profilesDir_ + '/' + name + ".json"); }, {}, presetstorage::label);
     });
     prow->addWidget(compareProfiles);
-    sv->addLayout(prow);
+    if (experimental) {
+        auto *profileHost = new QWidget;
+        profileHost->setLayout(prow);
+        prow->setContentsMargins(0, 0, 0, 0);
+        auto *head = new experimentalui::ColumnBox(theme::GAP_M);
+        head->addPart(profileHost, 3);
+        head->addPart(trial_, 1);
+        sv->addWidget(head);
+        sv->addWidget(tiles);
+        delete stats;
+    } else {
+        sv->addLayout(prow);
+    }
     root->addWidget(status);
 
     // Point info
@@ -428,8 +481,9 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         recompute();
     });
     ih->addWidget(pointSpin_);
-    ih->addStretch();
-    ih->addWidget(lbl("Flatten after index:", theme::MUTED));
+    if (experimental) ih->addSpacing(theme::GAP_M);
+    else ih->addStretch();
+    ih->addWidget(lbl(experimental ? tr("Flatten after index:") : QStringLiteral("Flatten after index:"), theme::MUTED));
     flattenSpin_ = spin(-1, 127, "", 64);
     flattenSpin_->setSpecialValueText(" ");
     flattenSpin_->setValue(-1);
@@ -467,13 +521,31 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         log(QStringLiteral("Flatten applied from index %1").arg(s));
     });
     ih->addWidget(flattenSpin_);
+    if (experimental) ih->addStretch();
 
     // Curve
     auto *curve = new QGroupBox(tr("V/F Curve"));
     navigationtargets::mark(curve, QStringLiteral("nv.curve"), QStringLiteral("V/F Curve"), QStringLiteral("voltage frequency undervolt voltaj frekans eğrisi"));
     auto *cv = new QVBoxLayout(curve);
     cv->setSpacing(4);
-    cv->addLayout(ih);
+    // Experimental: what edits the curve in one row above it, what only changes the view in one row below.
+    // Either row folds in two where the page is too narrow.
+    const auto part = [](QLayout *row) {
+        auto *host = new QWidget;
+        row->setContentsMargins(0, 0, 0, 0);
+        host->setLayout(row);
+        return host;
+    };
+    experimentalui::ColumnBox *editRow = nullptr, *viewRow = nullptr;
+    auto *editTools = new QHBoxLayout;
+    if (experimental) {
+        editRow = new experimentalui::ColumnBox(theme::GAP_M);
+        viewRow = new experimentalui::ColumnBox(theme::GAP_M);
+        editRow->addPart(part(ih));
+        cv->addWidget(editRow);
+    } else {
+        cv->addLayout(ih);
+    }
     vf_ = new VfCurveWidget;
     vf_->setToolTip(tr("Click a point to select it, drag a selected point to move it.\n"
                     "Ctrl+click toggles a point, Shift+click selects a range, Ctrl/Shift+drag on empty space box-selects.\n"
@@ -514,7 +586,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     analysis->setToolTip(tr("Triangles flag unusual changes relative to the base. Hover a point for details."));
     connect(analysis, &QCheckBox::toggled, vf_, &VfCurveWidget::setAnalysis);
     layers->addWidget(analysis);
-    layers->addStretch();
+    if (!experimental) layers->addStretch();
     auto *tools = new QPushButton(tr("Curve tools"));
     auto *menu = new QMenu(tools);
     tools->setMenu(menu);
@@ -522,7 +594,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     menu->addAction(tr("Smart flatten…"), this, [this] { shapeCurve(1); });
     menu->addAction(tr("Smooth selection…"), this, [this] { shapeCurve(2); });
     menu->addAction(tr("Compare profile curves…"), this, &NvidiaTab::compareCurves);
-    layers->addWidget(tools);
+    (experimental ? editTools : layers)->addWidget(tools);
     auto *diff = new QPushButton(tr("Point comparison…"));
     navigationtargets::mark(diff, QStringLiteral("nv.points"), QStringLiteral("Point comparison"), QStringLiteral("readback delta nokta karşılaştırma"));
     connect(diff, &QPushButton::clicked, this, [this] {
@@ -550,10 +622,11 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
         layout->addWidget(bb); dlg.exec();
     });
-    layers->addWidget(diff);
+    (experimental ? editTools : layers)->addWidget(diff);
     auto *bTransactions = new QPushButton(tr("V/F History"));
     connect(bTransactions,&QPushButton::clicked,this,&NvidiaTab::showCurveTransactions);
-    layers->addWidget(bTransactions); cv->addLayout(layers);
+    (experimental ? editTools : layers)->addWidget(bTransactions);
+    if (!experimental) cv->addLayout(layers);
     // Compact zoom/pan bar (wheel = zoom at cursor, Shift+wheel = pan, +/−/0 keys).
     auto *gb = new QHBoxLayout;
     gb->setSpacing(6);
@@ -575,7 +648,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     bFit->setObjectName("btnMini");
     bFit->setToolTip(tr("Show the whole curve (key: 0)"));
     liveButton_ = new QPushButton(tr("Show live V/F"));
-    liveButton_->setObjectName("btnMini");
+    if (!experimental) liveButton_->setObjectName("btnMini");
     liveButton_->setCheckable(true);
     liveButton_->setToolTip(tr("Driver voltage when available. Otherwise rings show estimated matches on the last readback."));
     liveLabel_ = lbl(QString(), theme::OK, true);
@@ -602,7 +675,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         updateClock();
     });
     auto *historyButton = new QPushButton(tr("V/F coverage history"));
-    historyButton->setObjectName("btnMini");
+    if (!experimental) historyButton->setObjectName("btnMini");
     connect(historyButton, &QPushButton::clicked, this, &NvidiaTab::showCoverageHistory);
     auto *coverageBar = new QHBoxLayout;
     coverageBar->addWidget(liveButton_);
@@ -615,7 +688,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     connect(probeBtn_, &QPushButton::clicked, this, &NvidiaTab::probeClock);
     coverageBar->addWidget(probeResult_);
     coverageBar->addWidget(probeBtn_);
-    cv->addLayout(coverageBar);
+    if (!experimental) cv->addLayout(coverageBar);
     gb->addSpacing(4);
     gb->addWidget(lbl("Zoom", theme::MUTED));
     gb->addWidget(zoomSl);
@@ -636,23 +709,33 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         zoomLbl->setText(QStringLiteral("%1×").arg(vf_->zoom(), 0, 'f', 1));
     });
     panSl->setEnabled(false);
-    gb->addStretch();
+    if (!experimental) gb->addStretch();
     auto *bAll = new QPushButton(tr("Select All"));
     connect(bAll, &QPushButton::clicked, vf_, &VfCurveWidget::selectAll);
     auto *bRg = new QPushButton(tr("Reset Graph"));
     bRg->setToolTip(tr("Discard unapplied edits and show the last curve read from the GPU"));
     connect(bRg, &QPushButton::clicked, this, [this] { if (busy_) return; flatFrom_ = -1; profiles_->setCurrentIndex(-1); resetGraphToLastRead(); });
-    gb->addWidget(bAll);
-    gb->addWidget(bRg);
+    if (experimental) for (int i : {0, 1}) editTools->insertWidget(i, i ? bRg : bAll);
+    else { gb->addWidget(bAll); gb->addWidget(bRg); }
     undoCurveBtn_ = new QPushButton(tr("Undo curve"));
     redoCurveBtn_ = new QPushButton(tr("Redo curve"));
     undoCurveBtn_->setToolTip(tr("Undo an unapplied V/F edit; never writes to the GPU."));
     redoCurveBtn_->setToolTip(undoCurveBtn_->toolTip());
     connect(undoCurveBtn_, &QPushButton::clicked, this, [this] { restoreCurveDraft(false); });
     connect(redoCurveBtn_, &QPushButton::clicked, this, [this] { restoreCurveDraft(true); });
-    gb->addWidget(undoCurveBtn_); gb->addWidget(redoCurveBtn_);
+    if (experimental) {
+        editTools->insertWidget(2, undoCurveBtn_);
+        editTools->insertWidget(3, redoCurveBtn_);
+        editRow->addPart(part(editTools), 0);
+        viewRow->addPart(part(layers), 0);
+        viewRow->addPart(part(coverageBar));
+        viewRow->addPart(part(gb), 0);
+        cv->addWidget(viewRow);
+    } else {
+        gb->addWidget(undoCurveBtn_); gb->addWidget(redoCurveBtn_);
+        cv->addLayout(gb);
+    }
     updateCurveHistory();
-    cv->addLayout(gb);
     if (!theme::experimentalEnabled()) root->addWidget(curve, 1);
 
     // Controls
@@ -661,20 +744,38 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     cvl->setSpacing(4);
     auto *ch = new QHBoxLayout;
     auto *ch2 = new QHBoxLayout;
-    cvl->addLayout(ch);
-    cvl->addLayout(ch2);
-    ch->addWidget(lbl("Core:", theme::MUTED));
+    // Experimental: three equal groups, two rows each, instead of three ragged rows.
+    experimentalui::ColumnBox *groups = nullptr;
+    QGridLayout *offsets = nullptr, *limits = nullptr, *apply = nullptr;
+    if (experimental) {
+        cvl->addWidget(groups = new experimentalui::ColumnBox);
+        offsets = groups->addColumn(tr("Clock offsets"));
+        limits = groups->addColumn(tr("Clock limits"));
+        apply = groups->addColumn(tr("Power and write"));
+    } else {
+        cvl->addLayout(ch);
+        cvl->addLayout(ch2);
+    }
+    if (!experimental) ch->addWidget(lbl("Core:", theme::MUTED));
     coreSpin_ = spin(CORE_MIN, CORE_MAX, " MHz", 96);
     coreSpin_->setToolTip(tr("Core offset for the V/F curve. Like LACT's curve shift it is applied from 30 % of the curve up\n"
                           "(point 38 of 127): the idle / low-voltage points keep their stock clocks."));
     connect(coreSpin_, &QSpinBox::valueChanged, this, [this](int v) { if (busy_) return; rememberCurveEdit(); coreOffset_ = v; flatFrom_ = -1; recompute(); });
-    ch->addWidget(coreSpin_);
-    ch->addSpacing(8);
-    ch->addWidget(lbl("Memory:", theme::MUTED));
     memSpin_ = spin(-3000, 3000, " MHz", 96);
-    ch->addWidget(memSpin_);
-    ch->addSpacing(8);
-    ch->addWidget(lbl("VRAM lock:", theme::MUTED));
+    if (experimental) {
+        for (auto *wide : {coreSpin_, memSpin_}) wide->setMaximumWidth(QWIDGETSIZE_MAX);
+        offsets->addWidget(lbl(tr("Core"), theme::MUTED), 0, 0);
+        offsets->addWidget(coreSpin_, 0, 1);
+        offsets->addWidget(lbl(tr("Memory"), theme::MUTED), 1, 0);
+        offsets->addWidget(memSpin_, 1, 1);
+    } else {
+        ch->addWidget(coreSpin_);
+        ch->addSpacing(8);
+        ch->addWidget(lbl("Memory:", theme::MUTED));
+        ch->addWidget(memSpin_);
+        ch->addSpacing(8);
+        ch->addWidget(lbl("VRAM lock:", theme::MUTED));
+    }
     lockMinSpin_ = spin(0, 20000, " MHz", 92);
     navigationtargets::mark(lockMinSpin_, QStringLiteral("nv.vram.min"), QStringLiteral("VRAM lock minimum"), QStringLiteral("memory clock bellek frekans kilidi"));
     lockMinSpin_->setSpecialValueText("–");
@@ -693,12 +794,21 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     connect(bUnlock, &QPushButton::clicked, this, &NvidiaTab::vramUnlock);
     ch->addWidget(bLock);
     ch->addWidget(bUnlock);
-    ch->addStretch();
+    if (experimental) {
+        limits->addWidget(lbl(tr("Memory lock"), theme::MUTED), 0, 0);
+        limits->addLayout(ch, 0, 1);
+        for (QWidget *wide : {static_cast<QWidget *>(lockMinSpin_), static_cast<QWidget *>(lockMaxSpin_)}) {
+            wide->setMaximumWidth(QWIDGETSIZE_MAX);
+            ch->setStretchFactor(wide, 1);
+        }
+    } else {
+        ch->addStretch();
+    }
     // Core clock cap (NVML locked clocks). The driver will not take per-point
     // offsets below its floor, so a flatten can stop short of its target; a cap
     // at the flatten frequency makes the GPU use the lowest-voltage point that
     // reaches it — the flat top, whatever the points above it say.
-    ch2->addWidget(lbl("Core cap:", theme::MUTED));
+    if (!experimental) ch2->addWidget(lbl("Core cap:", theme::MUTED));
     coreCapSpin_ = spin(209, 4000, " MHz", 96);
     navigationtargets::mark(coreCapSpin_, QStringLiteral("nv.cap"), QStringLiteral("Core clock cap"), QStringLiteral("GPU frequency çekirdek frekans sınırı"));  // minimum (209) is 'off': the driver takes 210+ only
     coreCapSpin_->setSpecialValueText(QStringLiteral("off"));
@@ -749,8 +859,17 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     });
     ch2->addWidget(bCap);
     ch2->addWidget(bUncap);
-    ch2->addSpacing(8);
-    ch2->addWidget(lbl("PowerMizer:", theme::MUTED));
+    if (experimental) {
+        limits->addWidget(lbl(tr("Core cap"), theme::MUTED), 1, 0);
+        limits->addLayout(ch2, 1, 1);
+        for (QWidget *wide : {static_cast<QWidget *>(coreCapSpin_), static_cast<QWidget *>(capCompSpin_)}) {
+            wide->setMaximumWidth(QWIDGETSIZE_MAX);
+            ch2->setStretchFactor(wide, 1);
+        }
+    } else {
+        ch2->addSpacing(8);
+        ch2->addWidget(lbl("PowerMizer:", theme::MUTED));
+    }
     powerMizer_ = new QComboBox;
     navigationtargets::mark(powerMizer_, QStringLiteral("nv.powermizer"), QStringLiteral("PowerMizer"), QStringLiteral("performance power profile güç performans profili"));
     powerMizer_->setEnabled(false);
@@ -764,8 +883,13 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
                        "Could not set PowerMizer", [this](bool, const QJsonObject &) { syncPowerMizer(); }))
             syncPowerMizer();  // busy: the box must not keep showing a mode that was not set
     });
-    ch2->addWidget(powerMizer_);
-    ch2->addStretch();
+    if (experimental) {
+        apply->addWidget(lbl("PowerMizer", theme::MUTED), 0, 0);
+        apply->addWidget(powerMizer_, 0, 1);
+    } else {
+        ch2->addWidget(powerMizer_);
+        ch2->addStretch();
+    }
     readBtn_ = new QPushButton(tr("Read Curve"));
     connect(readBtn_, &QPushButton::clicked, this, &NvidiaTab::readCurve);
     auto *bApply = new QPushButton(tr("Apply Offsets"));
@@ -801,11 +925,10 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     if (experimental) {
         curveActions = new QHBoxLayout;
         curveActions->setSpacing(theme::GAP_XS);
-        curveActions->addStretch();
-        cvl->addLayout(curveActions);
+        apply->addLayout(curveActions, 1, 0, 1, 2);
     }
     for (auto *button : {readBtn_, bValidate, bApply}) curveActions->addWidget(button);
-    if (experimental) curveActions->addSpacing(theme::GAP_S);
+    if (experimental) curveActions->addStretch();
     curveActions->addWidget(resetBtn_);
     curveActions->addWidget(bResetAll);
 
@@ -940,11 +1063,11 @@ void NvidiaTab::hideEvent(QHideEvent *e) {
     clockMHz_ = 0;
     powerMizer_->clear();
     powerMizer_->setEnabled(false);
-    temp_->setText("Temp: — °C"); power_->setText("Power: — W");
-    clock_->setText("Clock: — MHz"); memClock_->setText("Mem Clock: — MHz");
-    hotspot_->setText("Hotspot: — °C"); vram_->setText("VRAM: — °C");
-    throttle_->setText("Limit: —");
-    theme::setLiveSheet(throttle_, [] { return QStringLiteral("color:%1;").arg(theme::FG_DIM); });
+    setMetric(temp_, "Temp", "— °C"); setMetric(power_, "Power", "— W");
+    setMetric(clock_, "Clock", "— MHz"); setMetric(memClock_, "Mem Clock", "— MHz");
+    setMetric(hotspot_, "Hotspot", "— °C"); setMetric(vram_, "VRAM", "— °C");
+    setMetric(throttle_, "Limit", QStringLiteral("—"));
+    theme::setLiveSheet(throttle_, [] { return QStringLiteral("color:%1;").arg(theme::experimentalEnabled() ? theme::FG : theme::FG_DIM); });
     // A quick hide/show queues close before the new generation's sample.
     // Never wait for driver cleanup on the UI thread.
     if (statusWorker_) {
@@ -980,24 +1103,24 @@ void NvidiaTab::applyStats(quint64 generation, const NvidiaStatusSample &s) {
     usage_->setText(s.usage ? QStringLiteral("GPU %1% · MEM %2%").arg(s.usage->gpu).arg(s.usage->memory)
                            : QStringLiteral("GPU — · MEM —"));
     state_->setText(s.state ? QStringLiteral("P%1").arg(*s.state) : QStringLiteral("P—"));
-    temp_->setText(s.temp ? QStringLiteral("Temp: %1 °C").arg(*s.temp) : QStringLiteral("Temp: — °C"));
-    power_->setText(s.power ? QStringLiteral("Power: %1 W").arg(*s.power / 1000.0, 0, 'f', 1) : QStringLiteral("Power: — W"));
+    setMetric(temp_, "Temp", s.temp ? QStringLiteral("%1 °C").arg(*s.temp) : QStringLiteral("— °C"));
+    setMetric(power_, "Power", s.power ? QStringLiteral("%1 W").arg(*s.power / 1000.0, 0, 'f', 1) : QStringLiteral("— W"));
     clockMHz_ = s.clock;
     updateClock();
-    memClock_->setText(s.memClock ? QStringLiteral("Mem Clock: %1 MHz").arg(*s.memClock) : QStringLiteral("Mem Clock: — MHz"));
+    setMetric(memClock_, "Mem Clock", s.memClock ? QStringLiteral("%1 MHz").arg(*s.memClock) : QStringLiteral("— MHz"));
     const QString t = s.reasons ? throttleText(*s.reasons) : QString();
-    const QString label = QStringLiteral("Limit: ") + (!s.reasons ? tr("N/A") : t.isEmpty() ? QStringLiteral("—") : t);
-    if (throttle_->text() != label) {
-        throttle_->setText(label);
-        theme::setLiveSheet(throttle_, [empty=t.isEmpty()] { return QStringLiteral("color:%1;").arg(empty ? theme::FG_DIM : theme::WARN); });
+    const QString before = throttle_->text();
+    setMetric(throttle_, "Limit", !s.reasons ? tr("N/A") : !t.isEmpty() ? t : theme::experimentalEnabled() ? tr("none") : QStringLiteral("—"));
+    if (throttle_->text() != before) {
+        theme::setLiveSheet(throttle_, [empty=t.isEmpty()] { return QStringLiteral("color:%1;").arg(!empty ? theme::WARN : theme::experimentalEnabled() ? theme::FG : theme::FG_DIM); });
     }
     if (s.available && !s.tempsAvailable)
         for (QLabel *l : {hotspot_, vram_})
             l->setToolTip(tr("NvAPI unavailable for this user — `sudo nvcurve sensors` reads it as root"));
     if (s.blackwell && !sensorStream_ && !streamFailed_) startSensorStream();
     if (s.tempsQueried && QDateTime::currentMSecsSinceEpoch() - streamAt_ >= 5000) {
-        hotspot_->setText(s.hotspot ? QStringLiteral("Hotspot: %1 °C").arg(*s.hotspot) : QStringLiteral("Hotspot: — °C"));
-        vram_->setText(s.vram ? QStringLiteral("VRAM: %1 °C").arg(*s.vram) : QStringLiteral("VRAM: — °C"));
+        setMetric(hotspot_, "Hotspot", s.hotspot ? QStringLiteral("%1 °C").arg(*s.hotspot) : QStringLiteral("— °C"));
+        setMetric(vram_, "VRAM", s.vram ? QStringLiteral("%1 °C").arg(*s.vram) : QStringLiteral("— °C"));
     }
     if (s.pmQueried) {
         static const std::pair<unsigned, const char *> MODES[] = {
@@ -1041,8 +1164,8 @@ void NvidiaTab::startSensorStream() {
         if (o.isEmpty() || o.contains("error")) return;
         streamAt_ = QDateTime::currentMSecsSinceEpoch();
         const QJsonValue h = o.value("hotspot_c"), v = o.value("vram_c");
-        hotspot_->setText(h.isDouble() ? QStringLiteral("Hotspot: %1 °C").arg(h.toInt()) : QStringLiteral("Hotspot: — °C"));
-        if (v.isDouble()) vram_->setText(QStringLiteral("VRAM: %1 °C").arg(v.toInt()));
+        setMetric(hotspot_, "Hotspot", h.isDouble() ? QStringLiteral("%1 °C").arg(h.toInt()) : QStringLiteral("— °C"));
+        if (v.isDouble()) setMetric(vram_, "VRAM", QStringLiteral("%1 °C").arg(v.toInt()));
         QStringList parts;
         for (const QJsonValue &x : o.value("vram_partitions").toArray())
             parts << QStringLiteral("%1 %2°").arg(x.toArray().at(0).toString()).arg(x.toArray().at(1).toInt());
@@ -1964,7 +2087,7 @@ void NvidiaTab::stopLive() {
 
 void NvidiaTab::updateClock(bool probe) {
     const unsigned clock = clockMHz_;
-    clock_->setText(clock ? QStringLiteral("Clock: %1 MHz").arg(clock) : QStringLiteral("Clock: — MHz"));
+    setMetric(clock_, "Clock", clock ? QStringLiteral("%1 MHz").arg(clock) : QStringLiteral("— MHz"));
     if (!liveButton_->isChecked()) return;
     if (probe && clock && voltageFailures_ < 2 && !voltageTool().isEmpty()) {
         readVoltage();
@@ -2107,7 +2230,7 @@ void NvidiaTab::finishVoltage(quint64 generation, quint64 token, unsigned mhz) {
     }
     voltageFailures_ = 0;
     clockMHz_ = mhz;
-    clock_->setText(QStringLiteral("Clock: %1 MHz").arg(mhz));
+    setMetric(clock_, "Clock", QStringLiteral("%1 MHz").arg(mhz));
     vf_->setLivePoints({QPointF(pendingVoltageMv_, mhz)});
     liveLabel_->setText(tr("%1 MHz · measured %2 mV").arg(mhz).arg(pendingVoltageMv_,0,'f',1));
 }

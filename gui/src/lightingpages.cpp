@@ -51,11 +51,12 @@ protected:
         p.setBrush(fill);
         p.drawRoundedRect(r, theme::RADIUS, theme::RADIUS);
         if (on) {
-            // The open section's accent: a bar along the bottom edge.
+            // The open section's accent: a bar on the bottom edge (Classic: all along it).
             QPainterPath clip;
             clip.addRoundedRect(r, theme::RADIUS, theme::RADIUS);
             p.setClipPath(clip);
-            p.fillRect(QRectF(r.left(), r.bottom() - 3, r.width(), 3), themed(theme::ACCENT));
+            const double bar = theme::experimentalEnabled() ? std::min(56.0, r.width()) : r.width();
+            p.fillRect(QRectF(r.center().x() - bar / 2, r.bottom() - 3, bar, 3), themed(theme::ACCENT));
             p.setClipping(false);
         }
         if (hasFocus() && keyboardFocus_) {

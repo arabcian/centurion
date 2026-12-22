@@ -384,6 +384,8 @@ static QLabel *muted(const QString &t) {
 }
 
 // The two action groups retain their order when the available row becomes narrow.
+constexpr int HINT_WIDTH = 1100;  // a settings page this wide shows each row's help beside its name
+
 class AdaptiveActionRows final : public QWidget {
 public:
     AdaptiveActionRows() : first(new QHBoxLayout), second(new QHBoxLayout),
@@ -503,15 +505,7 @@ void OptimizeTab::buildUi() {
         "Power management of Wi-Fi and Bluetooth chips (802.11 power save, PCIe ASPM, runtime PM, USB autosuspend) has been\n"
         "unreliable on Linux for many years, and several drivers and firmwares (notably some MediaTek adapters) misbehave when\n"
         "the radio or its link is put to sleep. The price is a little more idle power."));
-    if (theme::experimentalEnabled()) {
-        auto *wirelessRow = new QHBoxLayout;
-        wirelessRow->addWidget(wirelessLock_);
-        wirelessRow->addStretch(1);
-        wirelessRow->addWidget(sourceInspector);
-        root->addLayout(wirelessRow);
-    } else {
-        root->addWidget(wirelessLock_);
-    }
+    if (!theme::experimentalEnabled()) root->addWidget(wirelessLock_);  // else beside the search below
     connect(wirelessLock_, &QCheckBox::toggled, this, [this](bool on) {
         auto revert = [this, on] { const QSignalBlocker b(wirelessLock_); wirelessLock_->setChecked(!on); };
         if (busy_) { revert(); return; }
@@ -541,7 +535,7 @@ void OptimizeTab::buildUi() {
     });
 
     // Presets
-    auto *pbox = box("Preset", "box_purple");
+    auto *pbox = box(tr("Preset"), "box_purple");
     auto *pl = new QGridLayout(pbox);
     pl->setHorizontalSpacing(6);
     presetCombo_ = new QComboBox;
@@ -1164,10 +1158,11 @@ void OptimizeTab::buildUi() {
         presetLine->second->addWidget(bDel);
         presetPage->addWidget(presetLine);
         auto *presetInfo = new QHBoxLayout;
+        presetInfo->setSpacing(theme::GAP_M);
+        presetInfo->addWidget(presetApprovalCheck_);
         presetInfo->addWidget(summary, 1);
         presetInfo->addWidget(bootLabel_);
         presetPage->addLayout(presetInfo);
-        presetPage->addWidget(presetApprovalCheck_, 0, Qt::AlignLeft);
 
         auto *autoPage = new QWidget;
         auto *autoLayout = new QVBoxLayout(autoPage);
@@ -1219,10 +1214,10 @@ void OptimizeTab::buildUi() {
     // knobs. A search only changes the selected subtab/scroll position; the
     // existing Apply checked operation is the sole commit path.
     if (theme::experimentalEnabled()) {
-        auto *findRow = new QHBoxLayout;
-        findRow->setSpacing(7);
+        auto *findRow = new AdaptiveActionRows;
+        findRow->first->setSpacing(7);
         auto *caption = muted(tr("Find setting"));
-        findRow->addWidget(caption);
+        findRow->first->addWidget(caption);
         settingSearch_ = new QLineEdit;
         settingSearch_->setObjectName(QStringLiteral("optimizeSettingSearch"));
         settingSearch_->setPlaceholderText(tr("Search across CPU, memory, storage, network…  (Enter to locate)"));
@@ -1236,8 +1231,11 @@ void OptimizeTab::buildUi() {
         connect(settingSearch_, &QLineEdit::returnPressed, this, [this] {
             jumpToSetting(settingSearch_->text());
         });
-        findRow->addWidget(settingSearch_, 1);
-        root->addLayout(findRow);
+        findRow->first->addWidget(settingSearch_, 1);
+        findRow->second->setSpacing(theme::GAP_M);
+        findRow->second->addWidget(wirelessLock_, 1);
+        findRow->second->addWidget(sourceInspector);
+        root->addWidget(findRow);
     }
     groups_ = new QTabWidget;
     groups_->setDocumentMode(true);
@@ -1257,9 +1255,9 @@ void OptimizeTab::buildUi() {
         });
         return b;
     };
-    bar->addWidget(selector("Changed", "Check exactly the rows whose editor differs from the live value",
+    bar->addWidget(selector(tr("Changed"), tr("Check exactly the rows whose editor differs from the live value"),
                             [this](const Row &r) { return differs(r); }));
-    bar->addWidget(selector("None", "Uncheck every row", [](const Row &) { return false; }));
+    bar->addWidget(selector(tr("None"), tr("Uncheck every row"), [](const Row &) { return false; }));
     bar->addSpacing(12);
     status_ = new QLabel;
     status_->setWordWrap(true);
@@ -1721,6 +1719,11 @@ bool OptimizeTab::eventFilter(QObject *watched, QEvent *event) {
         const QVariant section = watched->property("optimizationSection");
         if (section.isValid() && section.toInt() < sections_.size() && sections_[section.toInt()].page == watched)
             buildSection(section.toInt());
+    }
+    if (event->type() == QEvent::Resize && watched->property("optimizationSection").isValid()) {
+        const bool wide = static_cast<QWidget *>(watched)->width() >= HINT_WIDTH;
+        for (const Row &r : std::as_const(rows_))
+            if (r.hint && r.hint->parent() == watched) r.hint->setVisible(wide && !r.name->isHidden());
     }
     if (event->type() == QEvent::Show || event->type() == QEvent::Hide) {
         for (QWidget *holder : std::as_const(homeHolders_)) {
@@ -2212,11 +2215,20 @@ void OptimizeTab::buildSection(int index) {
     filter->addItem(tr("Unavailable / unverified"), 5);
     filter->setToolTip(tr("Display filter only. Hidden checked rows remain selected for Apply and Save."));
     filter->setAccessibleName(tr("Setting filter"));
-    grid->addWidget(filter, 0, 0, 1, 3);
     auto *filterHint = new QLabel(tr("Filtering does not change selection."), page);
     filterHint->setWordWrap(true);
     filterHint->setProperty("role", "muted");
-    grid->addWidget(filterHint, 0, 3, 1, 5);
+    const bool experimental = theme::experimentalEnabled();
+    if (experimental) {
+        auto *filterRow = new QHBoxLayout;
+        filterRow->setContentsMargins(0, 0, 0, theme::GAP_XS);
+        filterRow->addWidget(filter);
+        filterRow->addWidget(filterHint, 1);
+        grid->addLayout(filterRow, 0, 0, 1, 8);
+    } else {
+        grid->addWidget(filter, 0, 0, 1, 3);
+        grid->addWidget(filterHint, 0, 3, 1, 5);
+    }
     connect(filter, &QComboBox::currentIndexChanged, this, [this, filter](int) {
         for (Row &r : rows_) if (r.filter == filter) updateRowPresentation(r);
     });
@@ -2257,7 +2269,7 @@ void OptimizeTab::buildSection(int index) {
         r.name->setToolTip(tip);
         r.name->setTextFormat(Qt::PlainText);
         r.cur = new QLabel(page);
-        r.cur->setMinimumWidth(72);
+        r.cur->setMinimumWidth(std::max(72, r.cur->fontMetrics().horizontalAdvance(tr("n/a")) + theme::GAP_XS));
         r.baseline = new QLabel(page);
         r.bootValue = new QLabel(page);
         r.viewState = new QLabel(page);
@@ -2321,7 +2333,23 @@ void OptimizeTab::buildSection(int index) {
         connect(r.revert, &QPushButton::clicked, this, [this, key] { revertRow(key); });
         connect(r.include, &QCheckBox::toggled, this, [this, key] { if (Row *x = row(key)) markRow(*x); applyShadows(); });
         grid->addWidget(r.include, line, 0);
-        grid->addWidget(r.name, line, 1);
+        if (experimental && !r.help.isEmpty()) {
+            // Name and explanation in the same proportions on every row, so the explanations line up.
+            r.hint = new experimentalui::ElidedLabel(QString(r.help).replace(QLatin1Char('\n'), QLatin1Char(' ')), page);
+            r.hint->setTextFormat(Qt::PlainText);
+            r.hint->setToolTip(tip);
+            r.hint->setProperty("role", "muted");
+            r.hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            r.hint->setVisible(page->width() >= HINT_WIDTH);
+            r.name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            auto *cell = new QHBoxLayout;
+            cell->setSpacing(theme::GAP_M);
+            cell->addWidget(r.name, 2);
+            cell->addWidget(r.hint, 5);
+            grid->addLayout(cell, line, 1);
+        } else {
+            grid->addWidget(r.name, line, 1);
+        }
         grid->addWidget(r.cur, line, 2);
         // One column width for every editor, so the value controls line up.
         editor->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -2385,8 +2413,9 @@ void OptimizeTab::buildSection(int index) {
         disc->setProperty("role", "muted");
         grid->addWidget(disc, line++, 0, 1, 8);
     }
-    grid->setColumnStretch(1, 2);
+    grid->setColumnStretch(1, experimental ? 6 : 2);
     grid->setColumnStretch(5, 2);
+    if (experimental) for (int c : {2, 3, 4, 6}) grid->setColumnStretch(c, 1);
     grid->setRowStretch(line, 1);
     // On a page that is showing already the new widgets would appear one event loop pass later.
     if (page->isVisible())
@@ -2653,6 +2682,7 @@ void OptimizeTab::updateRowPresentation(Row &r) {
             if (widget) widget->setVisible(visible);
         r.revert->setVisible(visible && state_.value("keys").toArray().contains(r.key));
         if (r.stripe) r.stripe->setVisible(visible);
+        if (r.hint) r.hint->setVisible(visible && r.grid->parentWidget()->width() >= HINT_WIDTH);
     }
 }
 

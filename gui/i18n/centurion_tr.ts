@@ -3218,6 +3218,18 @@ Kernel uptime: %2
     <context>
         <name>HomeTab</name>
         <message>
+            <source>Accent</source>
+            <translation>Vurgu</translation>
+        </message>
+        <message>
+            <source>Accent color, used with every theme. It is adjusted where it would be hard to read.</source>
+            <translation>Vurgu rengi; her temada kullanılır. Zor okunacağı temalarda tonu ayarlanır.</translation>
+        </message>
+        <message>
+            <source>Could not save the accent color.</source>
+            <translation>Vurgu rengi kaydedilemedi.</translation>
+        </message>
+        <message>
             <source>Logo light (firmware)</source>
             <translation>Logo ışığı (firmware)</translation>
         </message>
@@ -4656,6 +4668,26 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         <message>
             <source>Set up backups, scenes, game launch and health alerts.</source>
             <translation>Yedekleri, sahneleri, oyun başlatmayı ve sağlık uyarılarını ayarlayın.</translation>
+        </message>
+        <message>
+            <source>Computer</source>
+            <translation>Bilgisayar</translation>
+        </message>
+        <message>
+            <source>Processor and memory</source>
+            <translation>İşlemci ve bellek</translation>
+        </message>
+        <message>
+            <source>Processor</source>
+            <translation>İşlemci</translation>
+        </message>
+        <message>
+            <source>Graphics</source>
+            <translation>Grafik</translation>
+        </message>
+        <message>
+            <source>Battery and graphics</source>
+            <translation>Pil ve grafik</translation>
         </message>
 </context>
     <context>
@@ -7897,6 +7929,154 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
             <source>Not updated · result from %1</source>
             <translation>Güncellenmedi · sonuç: %1</translation>
         </message>
+        <message>
+            <source>Recent Events</source>
+            <translation>Son Olaylar</translation>
+        </message>
+        <message>
+            <source>No kernel or driver events recorded.</source>
+            <translation>Kayıtlı çekirdek veya sürücü olayı yok.</translation>
+        </message>
+        <message>
+            <source>What Was Checked</source>
+            <translation>Neler Denetlendi</translation>
+        </message>
+        <message>
+            <source>%1 in 24 h</source>
+            <translation>24 saatte %1</translation>
+        </message>
+        <message>
+            <source>%1 of %2 boots</source>
+            <translation>%2 açılışta %1</translation>
+        </message>
+        <message>
+            <source>Stable</source>
+            <translation>Kararlı</translation>
+        </message>
+        <message>
+            <source>Near the limit</source>
+            <translation>Sınıra yakın</translation>
+        </message>
+        <message>
+            <source>At the limit</source>
+            <translation>Sınırda</translation>
+        </message>
+        <message>
+            <source>Inconclusive</source>
+            <translation>Sonuç belirsiz</translation>
+        </message>
+        <message>
+            <source>%1 of %2 clean</source>
+            <translation>%2 diskten %1 tanesi temiz</translation>
+        </message>
+        <message>
+            <source>Today</source>
+            <translation>Bugün</translation>
+        </message>
+        <message>
+            <source>%1 day(s) ago</source>
+            <translation>%1 gün önce</translation>
+        </message>
+        <message>
+            <source>%1 % awake</source>
+            <translation>%1 % uyanık</translation>
+        </message>
+        <message>
+            <source>%1 % per hour</source>
+            <translation>Saatte %1 %</translation>
+        </message>
+        <message>
+            <source>%1 sleep(s)</source>
+            <translation>%1 uyku</translation>
+        </message>
+        <message>
+            <source>Critical, last 24 h</source>
+            <translation>Kritik, son 24 saat</translation>
+        </message>
+        <message>
+            <source>Errors, last 24 h</source>
+            <translation>Hata, son 24 saat</translation>
+        </message>
+        <message>
+            <source>Critical, last 7 days</source>
+            <translation>Kritik, son 7 gün</translation>
+        </message>
+        <message>
+            <source>Errors, last 7 days</source>
+            <translation>Hata, son 7 gün</translation>
+        </message>
+        <message>
+            <source>Boots checked</source>
+            <translation>Denetlenen açılış</translation>
+        </message>
+        <message>
+            <source>Ended unexpectedly</source>
+            <translation>Beklenmedik kapanma</translation>
+        </message>
+        <message>
+            <source>Marked reviewed</source>
+            <translation>İncelendi olarak işaretli</translation>
+        </message>
+        <message>
+            <source>Full charge</source>
+            <translation>Tam dolu kapasite</translation>
+        </message>
+        <message>
+            <source>Measured</source>
+            <translation>Ölçüm tarihi</translation>
+        </message>
+        <message>
+            <source>Last load test</source>
+            <translation>Son yük testi</translation>
+        </message>
+        <message>
+            <source>Drives</source>
+            <translation>Disk sayısı</translation>
+        </message>
+        <message>
+            <source>SMART warnings</source>
+            <translation>SMART uyarısı</translation>
+        </message>
+        <message>
+            <source>Wear or new media errors</source>
+            <translation>Aşınma veya yeni ortam hatası</translation>
+        </message>
+        <message>
+            <source>Checked</source>
+            <translation>Denetim tarihi</translation>
+        </message>
+        <message>
+            <source>Drive</source>
+            <translation>Disk</translation>
+        </message>
+        <message>
+            <source>Time on battery</source>
+            <translation>Pilde geçen süre</translation>
+        </message>
+        <message>
+            <source>Awake</source>
+            <translation>Uyanık</translation>
+        </message>
+        <message>
+            <source>Asleep</source>
+            <translation>Uykuda</translation>
+        </message>
+        <message>
+            <source>Sleeps, last 7 days</source>
+            <translation>Uyku, son 7 gün</translation>
+        </message>
+        <message>
+            <source>Drain on battery</source>
+            <translation>Pil kaybı</translation>
+        </message>
+        <message>
+            <source>Not measured</source>
+            <translation>Ölçülmedi</translation>
+        </message>
+        <message>
+            <source>dGPU errors on wake</source>
+            <translation>Uyanışta dGPU hatası</translation>
+        </message>
     </context>
     <context>
         <name>ReportPreview</name>
@@ -8788,7 +8968,7 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>Kullanılabilir açılış geçmişi yok. Kayıtlı oturumları inceleyin.</translation>
         </message>
         <message>
-            <source>Health &amp; conflicts…</source>
+            <source>Health &amp;&amp; conflicts…</source>
             <translation>Sağlık ve çakışmalar…</translation>
         </message>
         <message>
@@ -9074,6 +9254,26 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
         <message>
             <source>No known dependency or rule conflicts.</source>
             <translation>Bilinen bir bağımlılık veya kural çakışması yok.</translation>
+        </message>
+        <message>
+            <source>Performance</source>
+            <translation>Performans</translation>
+        </message>
+        <message>
+            <source>Light, display and shortcut</source>
+            <translation>Işık, ekran ve kısayol</translation>
+        </message>
+        <message>
+            <source>No rules yet</source>
+            <translation>Henüz kural yok</translation>
+        </message>
+        <message>
+            <source>Last Apply</source>
+            <translation>Son Uygulama</translation>
+        </message>
+        <message>
+            <source>Nothing has been applied since Centurion started. The result of each step appears here.</source>
+            <translation>Centurion açıldığından beri bir şey uygulanmadı. Her adımın sonucu burada görünür.</translation>
         </message>
     </context>
     <context>
@@ -13952,6 +14152,86 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <source>Trial revert dropped: a newer write replaced that trial.</source>
             <translation>Deneme geri alınması atlandı: daha yeni bir yazma o denemenin yerini aldı.</translation>
         </message>
+        <message>
+            <source>Temperature</source>
+            <translation>Sıcaklık</translation>
+        </message>
+        <message>
+            <source>Hotspot</source>
+            <translation>En sıcak nokta</translation>
+        </message>
+        <message>
+            <source>Video memory</source>
+            <translation>Ekran belleği</translation>
+        </message>
+        <message>
+            <source>Power</source>
+            <translation>Güç</translation>
+        </message>
+        <message>
+            <source>Core clock</source>
+            <translation>Çekirdek hızı</translation>
+        </message>
+        <message>
+            <source>Memory clock</source>
+            <translation>Bellek hızı</translation>
+        </message>
+        <message>
+            <source>Load</source>
+            <translation>Yük</translation>
+        </message>
+        <message>
+            <source>Held back by</source>
+            <translation>Sınırlayan</translation>
+        </message>
+        <message>
+            <source>NVIDIA performance state: P0 is the fastest.</source>
+            <translation>NVIDIA performans durumu: en hızlısı P0.</translation>
+        </message>
+        <message>
+            <source>Profile</source>
+            <translation>Profil</translation>
+        </message>
+        <message>
+            <source>★ Default</source>
+            <translation>★ Varsayılan</translation>
+        </message>
+        <message>
+            <source>Flatten after index:</source>
+            <translation>Şu noktadan sonrasını düzleştir:</translation>
+        </message>
+        <message>
+            <source>Clock offsets</source>
+            <translation>Saat hızı farkları</translation>
+        </message>
+        <message>
+            <source>Clock limits</source>
+            <translation>Saat hızı sınırları</translation>
+        </message>
+        <message>
+            <source>Power and write</source>
+            <translation>Güç ve yazma</translation>
+        </message>
+        <message>
+            <source>Core</source>
+            <translation>Çekirdek</translation>
+        </message>
+        <message>
+            <source>Memory</source>
+            <translation>Bellek</translation>
+        </message>
+        <message>
+            <source>Memory lock</source>
+            <translation>Bellek kilidi</translation>
+        </message>
+        <message>
+            <source>Core cap</source>
+            <translation>Çekirdek üst sınırı</translation>
+        </message>
+        <message>
+            <source>none</source>
+            <translation>yok</translation>
+        </message>
     </context>
     <context>
         <name>OptimizeTab</name>
@@ -16372,6 +16652,22 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Calibration: %1</source>
             <translation>Kalibrasyon: %1</translation>
         </message>
+        <message>
+            <source>Changed</source>
+            <translation>Değişenler</translation>
+        </message>
+        <message>
+            <source>Check exactly the rows whose editor differs from the live value</source>
+            <translation>Yalnızca düzenleyicideki değeri canlı değerden farklı olan satırları işaretler</translation>
+        </message>
+        <message>
+            <source>None</source>
+            <translation>Hiçbiri</translation>
+        </message>
+        <message>
+            <source>Uncheck every row</source>
+            <translation>Bütün satırların işaretini kaldırır</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -17311,6 +17607,18 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
 ↑ = live cache-mode value (the other CCD is not readable, e.g. parked).</source>
             <translation>
 ↑ = önbellek kipindeki canlı değer (diğer CCD okunamıyor, örn. park edilmiş).</translation>
+        </message>
+        <message>
+            <source>All-Core Offset</source>
+            <translation>Tüm Çekirdekler</translation>
+        </message>
+        <message>
+            <source>Per-Core Offsets</source>
+            <translation>Çekirdek Başına</translation>
+        </message>
+        <message>
+            <source>Fixed SMU slot layout: a slot number is the hardware&apos;s own, not the OS core number.</source>
+            <translation>Sabit SMU yuva düzeni: yuva numarası donanımın kendi numarasıdır, işletim sisteminin çekirdek numarası değildir.</translation>
         </message>
     </context>
     <context>
@@ -21280,6 +21588,18 @@ Düzen: %1 · harfler: %2</translation>
         <message>
             <source>A request can be deferred or rejected. RPM_SUSPENDED confirms a runtime suspension where the kernel exports status events.</source>
             <translation>Bir istek ertelenebilir veya reddedilebilir. Çekirdeğin durum olaylarını yayımladığı yerde RPM_SUSPENDED, çalışma zamanında askıya almayı doğrular.</translation>
+        </message>
+        <message>
+            <source>limit %1 °C</source>
+            <translation>sınır %1 °C</translation>
+        </message>
+        <message>
+            <source>peak %1 °C</source>
+            <translation>en yüksek %1 °C</translation>
+        </message>
+        <message>
+            <source>Temperature over the last 10 minutes</source>
+            <translation>Son 10 dakikanın sıcaklığı</translation>
         </message>
   </context>
     <context>
@@ -33530,6 +33850,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>No firmware-attributes device found.</source>
             <translation>Donanım yazılımı öznitelik aygıtı bulunamadı.</translation>
         </message>
+        <message>
+            <source>%1 to %2</source>
+            <translation>%1 – %2</translation>
+        </message>
+        <message>
+            <source>%1 to %2 · default %3</source>
+            <translation>%1 – %2 · varsayılan %3</translation>
+        </message>
     </context>
     <context>
         <name>FanCurveDialog</name>
@@ -34307,6 +34635,46 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
 </context>
     <context>
         <name>theme</name>
+        <message>
+            <source>Theme's own accent</source>
+            <translation>Temanın kendi vurgu rengi</translation>
+        </message>
+        <message>
+            <source>Ice</source>
+            <translation>Buz mavisi</translation>
+        </message>
+        <message>
+            <source>Teal</source>
+            <translation>Turkuaz</translation>
+        </message>
+        <message>
+            <source>Green</source>
+            <translation>Yeşil</translation>
+        </message>
+        <message>
+            <source>Gold</source>
+            <translation>Altın</translation>
+        </message>
+        <message>
+            <source>Orange</source>
+            <translation>Turuncu</translation>
+        </message>
+        <message>
+            <source>Red</source>
+            <translation>Kırmızı</translation>
+        </message>
+        <message>
+            <source>Pink</source>
+            <translation>Pembe</translation>
+        </message>
+        <message>
+            <source>Violet</source>
+            <translation>Mor</translation>
+        </message>
+        <message>
+            <source>Choose an accent color…</source>
+            <translation>Vurgu rengi seç…</translation>
+        </message>
         <message>
             <source>Follow KDE Plasma</source>
             <translation>KDE Plasma’yı izle</translation>
@@ -39060,6 +39428,42 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message>
             <source>%1 · EPP %2 · Boost %3 · cap %4</source>
             <translation>%1 · EPP %2 · Boost %3 · tavan %4</translation>
+        </message>
+        <message>
+            <source>%1 h %2 min</source>
+            <translation>%1 sa %2 dk</translation>
+        </message>
+        <message>
+            <source>%1 min</source>
+            <translation>%1 dk</translation>
+        </message>
+        <message>
+            <source>Charging</source>
+            <translation>Şarj oluyor</translation>
+        </message>
+        <message>
+            <source>Discharging</source>
+            <translation>Pilden çalışıyor</translation>
+        </message>
+        <message>
+            <source>Full</source>
+            <translation>Dolu</translation>
+        </message>
+        <message>
+            <source>Not charging</source>
+            <translation>Şarj olmuyor</translation>
+        </message>
+        <message>
+            <source>health %1%</source>
+            <translation>sağlık %1%</translation>
+        </message>
+        <message>
+            <source>full in ~%1</source>
+            <translation>~%1 sonra dolar</translation>
+        </message>
+        <message>
+            <source>~%1 left</source>
+            <translation>~%1 kaldı</translation>
         </message>
     </context>
     <context>

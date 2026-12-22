@@ -3,7 +3,7 @@
 #include "theme.h"
 
 #include <QEvent>
-#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLinearGradient>
@@ -19,8 +19,6 @@
 #include <utility>
 
 namespace livetiles {
-
-static constexpr int HISTORY = 60;  // 2 min at the Home poll interval
 
 QList<int> rowSizes(int count, int fit) {
     if (count <= 0) return {};
@@ -46,6 +44,16 @@ std::optional<double> number(const QString &text, const QString &unit, bool larg
     return out;
 }
 
+Headline headline(const QString &text, const QString &unit, bool largest) {
+    QStringList parts = text.split(QStringLiteral("  ·  "));
+    const auto wanted = unit.isEmpty() ? std::nullopt : number(text, unit, largest);
+    if (!largest || !wanted) return {parts.takeFirst(), parts.join(QStringLiteral("  ·  "))};
+    const QString big = QStringLiteral("%1 %2").arg(QString::number(*wanted), unit);
+    // The unit stands once, beside the big number.
+    for (QString &part : parts) part = part.replace(unit, unit == QLatin1String("°C") ? QStringLiteral("°") : QString()).trimmed();
+    return {big, parts.join(QStringLiteral("  ·  "))};
+}
+
 Sparkline::Sparkline(QWidget *parent)
     : QWidget(parent), warn_(std::numeric_limits<double>::infinity()), danger_(std::numeric_limits<double>::infinity()) {
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
@@ -63,7 +71,7 @@ void Sparkline::push(std::optional<double> value) {
     }
     if (isHidden() && parentWidget()) show();
     values_.append(*value);
-    while (values_.size() > HISTORY) values_.removeFirst();
+    while (values_.size() > history_) values_.removeFirst();
     update();
 }
 
@@ -72,13 +80,26 @@ void Sparkline::paintEvent(QPaintEvent *) {
     double lo = values_.first(), hi = lo;
     for (double v : std::as_const(values_)) { lo = std::min(lo, v); hi = std::max(hi, v); }
     // A flat reading draws a level line in the middle instead of noise blown up to full height.
-    const double span = std::max(hi - lo, std::max(1.0, std::abs(hi) * 0.05));
+    const double span = std::max(hi - lo, std::max(minSpan_, std::max(1.0, std::abs(hi) * 0.05)));
     const double mid = (hi + lo) / 2;
-    const QRectF r = QRectF(rect()).adjusted(3, 3, -3, -3);
-    if (r.isEmpty()) return;
+    QRectF r = QRectF(rect()).adjusted(3, 3, -3, -3);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    if (minSpan_ > 0) {
+        const QString top = QString::number(mid + span / 2, 'f', 0), bottom = QString::number(mid - span / 2, 'f', 0);
+        const int width = std::max(fontMetrics().horizontalAdvance(top), fontMetrics().horizontalAdvance(bottom));
+        const QRectF scale(r.right() - width, 0, width, height());
+        p.setPen(QColor(theme::MUTED));
+        p.drawText(scale, Qt::AlignRight | Qt::AlignTop, top);
+        if (height() >= 2 * fontMetrics().height()) p.drawText(scale, Qt::AlignRight | Qt::AlignBottom, bottom);
+        r.setRight(scale.left() - theme::GAP_S);
+        p.setPen(QPen(QColor(theme::BORDER_SOFT), 1));
+        for (const double y : {r.top(), r.center().y(), r.bottom()}) p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
+    }
+    if (r.width() <= 0 || r.height() <= 0) return;
     QPainterPath path;
     for (int i = 0; i < values_.size(); ++i) {
-        const double x = r.right() - r.width() * (values_.size() - 1 - i) / (HISTORY - 1);
+        const double x = r.right() - r.width() * (values_.size() - 1 - i) / (history_ - 1);
         const double y = r.center().y() - (values_.at(i) - mid) / span * r.height();
         if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
     }
@@ -87,8 +108,6 @@ void Sparkline::paintEvent(QPaintEvent *) {
     // always take priority and palette changes are picked up at paint time.
     const char *normal = series_ == Series::Cpu ? theme::INFO : series_ == Series::Gpu ? theme::OK : theme::ACCENT;
     const QColor ink(last >= danger_ ? theme::DANGER : last >= warn_ ? theme::WARN : normal);
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
     const QPointF end = path.currentPosition();
     if (values_.size() > 1) {
         QPainterPath area(path);
@@ -102,12 +121,153 @@ void Sparkline::paintEvent(QPaintEvent *) {
         tint.setAlpha(0);
         wash.setColorAt(1, tint);
         p.fillPath(area, wash);
-        p.setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
         p.drawPath(path);
     }
     p.setPen(Qt::NoPen);
     p.setBrush(ink);
     p.drawEllipse(end, 2.4, 2.4);
+}
+
+// ── crest dial ──────────────────────────────────────────────────────────────
+
+static constexpr double DIAL_LO = 30, DIAL_HI = 105;  // °C from the left end of the crest to the right end
+static constexpr int DIAL_TICKS = 61;
+
+CrestDial::CrestDial(Sparkline::Series series, QLabel *value, QWidget *parent)
+    : QWidget(parent), series_(series), value_(value), note_(new QLabel(this)) {
+    value->setParent(this);
+    value->setProperty("role", "dialValue");
+    note_->setProperty("role", "muted");
+    for (QLabel *l : {value_, note_}) l->setAlignment(Qt::AlignCenter);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+}
+
+QSize CrestDial::minimumSizeHint() const {
+    return {std::max(170, note_->sizeHint().width()), 74 + value_->sizeHint().height() / 2 + note_->sizeHint().height()};
+}
+
+void CrestDial::setReading(const QString &text) {
+    if (value_->text() != text) value_->setText(text);
+}
+
+void CrestDial::setValue(std::optional<double> celsius) {
+    now_ = celsius;
+    if (celsius && (!peak_ || *celsius > *peak_)) peak_ = celsius;
+    updateNote();
+}
+
+void CrestDial::setLimit(std::optional<double> celsius) {
+    if (limit_ == celsius) return;
+    limit_ = celsius;
+    updateNote();
+}
+
+void CrestDial::updateNote() {
+    QStringList note;
+    if (limit_) note << QObject::tr("limit %1 °C").arg(*limit_, 0, 'f', 0);
+    if (peak_) note << QObject::tr("peak %1 °C").arg(*peak_, 0, 'f', 0);
+    const QString text = note.join(QStringLiteral("  ·  "));
+    if (note_->text() != text) note_->setText(text);
+    update();
+}
+
+bool CrestDial::event(QEvent *e) {
+    const bool done = QWidget::event(e);
+    if (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest) arrange();
+    return done;
+}
+
+void CrestDial::arrange() {
+    const int number = value_->sizeHint().height(), note = note_->sizeHint().height();
+    // As large as the width allows, in the middle of what height is left over.
+    const int crest = std::min(width() / 2, height() - note - number / 2);
+    const int bottom = (height() + crest + number / 2 + note) / 2;
+    note_->setGeometry(0, bottom - note, width(), note);
+    value_->setGeometry(0, bottom - note - number, width(), number);
+}
+
+void CrestDial::paintEvent(QPaintEvent *) {
+    // The number stands inside the half circle, on its base line.
+    const QPointF c(width() / 2.0, value_->geometry().center().y() + value_->height() * 0.30);
+    const double outer = std::min(width() / 2.0 - 2, c.y() - 2);
+    if (outer < 40) return;
+    const double inner = outer * 0.73;
+    const double limit = limit_.value_or(DIAL_HI + 1);
+    const bool hot = now_ && limit_ && *now_ >= limit - 2;
+    const QColor live(hot ? theme::DANGER : now_ && *now_ >= limit - 8 ? theme::WARN
+                      : series_ == Sparkline::Series::Cpu ? theme::INFO : theme::OK);
+    QColor rest(theme::BORDER), over(theme::DANGER);
+    over.setAlphaF(0.55f);
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const auto draw = [&](double celsius, const QColor &color, double from, double to, double thick) {
+        const double at = std::clamp((celsius - DIAL_LO) / (DIAL_HI - DIAL_LO), 0.0, 1.0);
+        const double a = M_PI * (1 - at);
+        const QPointF dir(std::cos(a), -std::sin(a));
+        p.setPen(QPen(color, thick, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(c + dir * from, c + dir * to);
+    };
+    const double thick = std::max(2.0, outer * 0.022);
+    for (int i = 0; i < DIAL_TICKS; ++i) {
+        const double at = double(i) / (DIAL_TICKS - 1), t = DIAL_LO + at * (DIAL_HI - DIAL_LO);
+        // Longest at the top, like the hair of the crest.
+        const double tip = inner + (outer - inner) * (0.55 + 0.45 * std::sin(M_PI * at));
+        draw(t, now_ && t <= *now_ ? live : t >= limit ? over : rest, inner, tip, thick);
+    }
+    if (peak_) draw(*peak_, QColor(theme::FG), inner - 7, inner - 3, thick);
+}
+
+// ── processor card ──────────────────────────────────────────────────────────
+
+SensorCard::SensorCard(const QString &title, Sparkline::Series series, QLabel *value, QWidget *parent)
+    : QFrame(parent), dial_(new CrestDial(series, value)), trace_(new Sparkline), body_(new QBoxLayout(QBoxLayout::LeftToRight)),
+      rows_(new QGridLayout) {
+    setProperty("homeCard", true);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(theme::GAP_M, theme::GAP_XS, theme::GAP_M, theme::GAP_S);
+    outer->setSpacing(theme::GAP_S);
+    auto *head = new QLabel(title);
+    head->setProperty("role", "cardTitle");
+    outer->addWidget(head);
+    rows_->setHorizontalSpacing(theme::GAP_S);
+    rows_->setVerticalSpacing(1);
+    rows_->setColumnStretch(0, 1);
+    auto *side = new QVBoxLayout;
+    side->addStretch(1);
+    side->addLayout(rows_);
+    side->addStretch(1);
+    body_->setSpacing(theme::GAP_L);
+    body_->addWidget(dial_, 11);
+    body_->addLayout(side, 9);
+    outer->addLayout(body_, 1);
+    trace_->setSeries(series);
+    trace_->setScale(10);
+    trace_->setHistory(300);  // 10 min
+    trace_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    trace_->setMinimumHeight(44);
+    trace_->setToolTip(QObject::tr("Temperature over the last 10 minutes"));
+    trace_->setAttribute(Qt::WA_TransparentForMouseEvents, false);
+    outer->addWidget(trace_);
+}
+
+void SensorCard::addRow(QLabel *name, QLabel *value, QLabel *detail) {
+    const int row = rows_->rowCount();
+    name->setWordWrap(false);
+    value->setProperty("role", "rowValue");
+    value->setAlignment(Qt::AlignTrailing | Qt::AlignVCenter);
+    rows_->addWidget(name, row, 0);
+    rows_->addWidget(value, row, 1);
+    if (!detail) return;
+    detail->setProperty("role", "muted");
+    detail->setWordWrap(true);
+    detail->setContentsMargins(0, 0, 0, theme::GAP_S);
+    rows_->addWidget(detail, row + 1, 0, 1, 2);
+}
+
+void SensorCard::resizeEvent(QResizeEvent *event) {
+    QFrame::resizeEvent(event);
+    body_->setDirection(width() >= 380 ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
 }
 
 TileGrid::TileGrid(QWidget *parent) : QWidget(parent), rows_(new QVBoxLayout(this)) {
@@ -117,53 +277,94 @@ TileGrid::TileGrid(QWidget *parent) : QWidget(parent), rows_(new QVBoxLayout(thi
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 
-Sparkline *TileGrid::add(QLabel *caption, QLabel *value) {
-    auto *frame = new QFrame(this);
+namespace {
+// Caption, reading and trace on top of each other. Not a QLayout: every new reading would then mark all
+// layouts up to the page as changed and measure the whole page again, every two seconds. Here the page
+// only hears of a reading that needs a different height.
+class TileFrame final : public QFrame {
+public:
+    TileFrame(QWidget *parent, QLabel *caption, QLabel *value, QLabel *detail)
+        : QFrame(parent), caption_(caption), value_(value), detail_(detail), spark_(new Sparkline(this)) {
+        caption->setParent(this);
+        value->setParent(this);
+        if (detail) detail->setParent(this);
+        spark_->hide();
+    }
+    Sparkline *spark() const { return spark_; }
+
+protected:
+    bool event(QEvent *e) override {
+        const bool done = QFrame::event(e);
+        if (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show) arrange();
+        return done;
+    }
+
+private:
+    void arrange() {
+        const QRect r = contentsRect().adjusted(theme::GAP_S, theme::GAP_XS, -theme::GAP_S, -theme::GAP_XS);
+        if (r.width() <= 0) return;
+        constexpr int gap = 2;
+        const auto height = [&r](const QLabel *l) {
+            return l->hasHeightForWidth() ? l->heightForWidth(r.width()) : l->sizeHint().height();
+        };
+        const bool plot = !spark_->isHidden();
+        const int title = height(caption_);
+        if (detail_) {
+            // Two lines of scale fit beside the number.
+            const int reading = std::max(height(value_), 2 * fontMetrics().height());
+            // Caption, the big number with its trace beside it, the detail line under both.
+            const int below = height(detail_);
+            const int needed = title + gap + reading + gap + below + this->height() - r.height();
+            if (needed != minimumHeight()) setMinimumHeight(needed);
+            const int middle = std::max(reading, r.height() - title - below - 2 * gap);
+            const int number = std::min(value_->sizeHint().width(), r.width());
+            caption_->setGeometry(r.x(), r.y(), r.width(), title);
+            value_->setGeometry(r.x(), r.y() + title + gap, plot ? number : r.width(), middle);
+            detail_->setGeometry(r.x(), r.bottom() + 1 - below, r.width(), below);
+            if (plot) spark_->setGeometry(r.x() + number + theme::GAP_L, r.y() + title + gap,
+                                          std::max(0, r.width() - number - theme::GAP_L), middle);
+            return;
+        }
+        const int reading = height(value_);
+        const int plotTop = title + gap + reading + gap;
+        const int needed = plotTop - gap + (plot ? gap + spark_->minimumSizeHint().height() : 0)
+                         + this->height() - r.height();
+        // The enclosing tab stack can lose height-for-width information: a plain minimum always arrives.
+        if (needed != minimumHeight()) setMinimumHeight(needed);
+        caption_->setGeometry(r.x(), r.y(), r.width(), title);
+        // Without a trace the reading gets the spare height; it stays directly under the caption.
+        value_->setGeometry(r.x(), r.y() + title + gap, r.width(),
+                            plot ? reading : std::max(reading, r.height() - title - gap));
+        if (plot) spark_->setGeometry(r.x(), r.y() + plotTop, r.width(), std::max(0, r.height() - plotTop));
+    }
+    QLabel *caption_, *value_, *detail_;
+    Sparkline *spark_;
+};
+}
+
+Sparkline *TileGrid::add(QLabel *caption, QLabel *value, QLabel *detail) {
+    auto *frame = new TileFrame(this, caption, value, detail);
     frame->setObjectName(QStringLiteral("telemetryReading"));
     // Ignored: the row, not the text, decides the width, so every tile in a row is equally wide.
     frame->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    auto *v = new QVBoxLayout(frame);
-    v->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
-    v->setSpacing(2);
     value->setProperty("role", "telemetryValue");
-    value->setWordWrap(true);
-    auto valuePolicy = value->sizePolicy();
-    valuePolicy.setVerticalPolicy(QSizePolicy::Expanding);
-    value->setSizePolicy(valuePolicy);
-    // Without a trace the reading gets the spare height: keep it under the caption.
-    value->setAlignment(Qt::AlignLeading | Qt::AlignTop);
+    value->setWordWrap(!detail);  // a big number never wraps
+    value->setAlignment(Qt::AlignLeading | (detail ? Qt::AlignVCenter : Qt::AlignTop));
+    if (detail) {
+        value->setProperty("role", "tileValue");
+        detail->setProperty("role", "muted");
+        detail->setWordWrap(true);
+    }
     value->setAccessibleDescription(caption->text());
-    // Let both labels wrap at the full tile width. Only the plot gets the
-    // spare height. Text-only sensors never reserve a strip for an empty plot.
-    auto *spark = new Sparkline(frame);
-    spark->hide();
-    auto titlePolicy = caption->sizePolicy();
-    titlePolicy.setVerticalPolicy(QSizePolicy::Maximum);
-    caption->setSizePolicy(titlePolicy);
-    v->addWidget(caption);
-    v->addWidget(value);
-    v->addWidget(spark, 1);
-    frame->installEventFilter(this);
     frame->hide();  // placed by reflow()
     tiles_.append({frame, value});
     value->installEventFilter(this);
     scheduleReflow();
-    return spark;
+    return frame->spark();
 }
 
 bool TileGrid::eventFilter(QObject *watched, QEvent *event) {
-    if (event->type() == QEvent::ShowToParent || event->type() == QEvent::HideToParent) {
-        if (qobject_cast<QLabel *>(watched)) scheduleReflow();
-    }
-    // The enclosing tab stack can lose height-for-width information. Pass
-    // wrapped text + minimum plot height up to the dashboard scroll area.
-    if (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest) {
-        auto *frame = qobject_cast<QFrame *>(watched);
-        if (frame && frame->layout() && !frame->isHidden() && frame->width() > 0) {
-            const int needed = frame->layout()->totalHeightForWidth(frame->width());
-            if (needed > 0 && needed != frame->minimumHeight()) frame->setMinimumHeight(needed);
-        }
-    }
+    if (event->type() == QEvent::ShowToParent || event->type() == QEvent::HideToParent) scheduleReflow();
     return QWidget::eventFilter(watched, event);
 }
 

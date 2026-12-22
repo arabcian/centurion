@@ -5,6 +5,34 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Pages that use their space (Experimental)
+Classic keeps its layout. No setting, shortcut or page was removed, and nothing is read more often than before.
+- **Home** opens with three equal cards: Processor and Graphics, each with a temperature dial, its limit and peak and the last
+  ten minutes, and the power profiles between them. Fans, storage, memory and battery follow as large tiles. The device card
+  has titled columns, and each fan a bar of its speed.
+- **CPU Curve** and **GPU Curve** show their readings as one row of tiles, with a bar where the firmware states a limit. The
+  core rows fill the page and draw each core's clock and power. The GPU tools stand in three titled groups.
+- **Health** cards show their figure and every recorded value without a click. *Recent Events* and *What Was Checked* stand
+  below them.
+- **Scenes** splits the editor into two columns; *Automatic Switching*, with its app and game
+  rules, and *Last Apply* are visible side by side.
+- **Firmware** puts processor and graphics limits side by side. **Optimize** shows what a setting does beside its name.
+- All of these fold into fewer columns in a narrow window.
+- Fixed: the battery status on Home and some *Optimize* labels stayed English in the Turkish interface.
+
+### Interface polish and themes (Experimental)
+Plan and measurements: `docs/UI_POLISH_PLAN_2026-12-22_TR.md`.
+- One hairline and one flat fill for buttons, fields and tabs instead of a dark lower edge that looked cut off. The current
+  page has a rounded key with an accent bar and an accent icon. Live readings are larger, slider knobs are round, and the
+  active power profile is lit in its own colour.
+- Accent colour of your own, on top of any theme: eight presets or a free choice, adjusted until it is readable. Three new
+  themes: Praetorian, Carbon and Porcelain. The gallery shows every theme as a small window.
+- Fixed: rail, lock, brand and tray icons kept the old theme's colours after a live theme change; arrows and check marks
+  were hard to see on light themes; *Rosé Pine* was misspelt; the *Effects* panel on Lighting could open cut off; the CPU
+  Curve and Scenes pages did not line up with the others; *Health & conflicts* showed an underscore.
+- A Home refresh runs about 35 % fewer instructions: a new reading no longer measures the whole page again. The scene status
+  timer stops while Home is not on screen.
+
 ### Autotune
 - A calibrated knob whose boot value differs from the one the calibration started from is weighed again, against the boot
   value. It was left out of the joint pass, and its measured effects were ignored. Boot values that were never measured are

@@ -1,3 +1,4 @@
+#include "experimentalui.h"
 #include "insights.h"
 #include "healthtab.h"
 #include "uinavigator.h"
@@ -275,6 +276,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     navigation_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     navigation_->setFrameShape(QFrame::NoFrame);
     navigation_->setStyleSheet(QStringLiteral("QTreeWidget{background:transparent;border:0}QTreeWidget::item{padding:4px 6px}QTreeWidget::branch{background:transparent}"));
+    if (theme::experimentalEnabled()) navigation_->setItemDelegate(new experimentalui::PageMarkerDelegate(navigation_));
     railLayout->addWidget(navigation_, 1);
     split->addWidget(rail);
     auto *pageArea = new QWidget;
@@ -747,6 +749,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     list_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     list_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     list_->header()->setStretchLastSection(true);
+    overview_->setEvents(list_->model());
     auto *filterTimer = new QTimer(this);
     filterTimer->setSingleShot(true);
     connect(filterTimer, &QTimer::timeout, this, &HealthTab::applyDayFilter);

@@ -17,6 +17,21 @@ Six additional cool palettes are available in the gallery.
 | Sea Fog | Light blue-grey | Deep teal |
 | Lavender Snow | Light lavender | Iris |
 
+Three signature palettes were drawn for Centurion itself.
+
+| Theme | Surface | Accent |
+| --- | --- | --- |
+| Praetorian | Warm black with bronze edges | Gold |
+| Carbon | Neutral carbon grey | Ice blue |
+| Porcelain | Light, cool white | Deep cobalt |
+
+## Accent colour
+
+*Preferences* (Classic: *Appearance*) has a row of accent swatches: the theme's own accent, eight presets and a free
+choice. A chosen accent stays when you switch themes, including *Follow KDE Plasma* and a custom palette. Centurion
+darkens or lightens it on each theme until it reaches 4.5:1 on every surface, so the same gold looks deeper on a light
+theme. It is saved as `ui/accent` in `gui.ini` and does not change the palette itself, its export or the contrast audit.
+
 Ember pairs burnt orange with terracotta, Mocha uses caramel on coffee brown, Bordeaux uses raspberry on wine, and Olive uses citron on olive green.
 
 The 15 community presets are listed below.
@@ -73,9 +88,9 @@ light themes for contrast. Every new pastel palette passes static checks for tex
 secondary/muted labels, accent readability on the darkest/lightest control surface,
 surface ordering, correct light/dark classification, and hue diversity.
 
-**Total: 63 themes** (36 refreshed + 6 cool + 12 light pastels + 8 dark pastels + OLED Black). OLED Black uses a true black background and subdued, contrasting text; it is an appearance option, not a burn-in prevention feature.
+**Total: 66 themes** (36 refreshed + 6 cool + 3 signature + 12 light pastels + 8 dark pastels + OLED Black). OLED Black uses a true black background and subdued, contrasting text; it is an appearance option, not a burn-in prevention feature.
 
-The theme selector displays an inline three-colour swatch (background, text and accent) for each preset. A colour change does not change system power profiles, tuning data, or hardware settings.
+The theme selector displays an inline three-colour swatch (background, text and accent) for each preset. The gallery shows each one as a small Centurion window; double-click applies it. A colour change does not change system power profiles, tuning data, or hardware settings.
 
 **For developers:** palettes are defined centrally in `gui/src/theme.cpp`; each preset contains exactly 19 tokens used by the Qt application stylesheet. Light themes use contrast-aware active-selection text and hover surfaces. Run `python gui/tests/theme_palettes_static_test.py` to validate the palette table without building Qt. This is a *static* test, not a GUI rendering or compilation check.
 

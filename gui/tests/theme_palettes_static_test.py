@@ -12,7 +12,7 @@ ui = (root / 'gui/src/hometab.cpp').read_text()
 start = src.index('const Palette PALETTES[]')
 end = src.index('QString g_current')
 rows = re.findall(r'\{"([a-z0-9-]+)", "([^"]+)", \{([^{}]+)\}\}', src[start:end])
-assert len(rows) == 63, f'Expected 63 themes, got {len(rows)}'
+assert len(rows) == 66, f'Expected 66 themes, got {len(rows)}'
 ids = [row[0] for row in rows]
 assert len(ids) == len(set(ids)), 'Theme ids must be unique'
 assert ids[0] == 'graphite', 'Default theme changed'
@@ -95,7 +95,8 @@ for ident, display_name, values in rows:
         hue, _, _ = colorsys.rgb_to_hsv(*accent_rgb)
         accent_sectors.add(int(hue * 8) % 8)
 
-assert ids[56:-1] == ['fjord', 'iris-dusk', 'rainforest-mist', 'blue-hour', 'sea-fog', 'lavender-snow']
+assert ids[56:62] == ['fjord', 'iris-dusk', 'rainforest-mist', 'blue-hour', 'sea-fog', 'lavender-snow']
+assert ids[62:-1] == ['praetorian', 'carbon', 'porcelain']
 assert ids[-1] == 'oled-black'
 oled = re.findall(r'"(#[0-9a-fA-F]{6})"', rows[-1][2])
 assert oled[0] == '#000000' and oled[5] == '#000000'
@@ -139,4 +140,4 @@ assert 'if (!knownPalette(id)) return false;' in src
 assert 'textOnAccent()' in src and 'static bool lightTheme()' in src
 assert 'p.setColor(QPalette::HighlightedText, textOnAccent())' in src
 assert '@HILITE' in src and 'isLight ?' in src
-print(f'PASS {len(rows)} themes (36 refreshed + 6 cool + 20 pastel + OLED), 12 light / 8 dark; contrast, hue coverage, persistence, previews')
+print(f'PASS {len(rows)} themes (36 refreshed + 6 cool + 3 signature + 20 pastel + OLED), 12 light / 8 dark; contrast, hue coverage, persistence, previews')

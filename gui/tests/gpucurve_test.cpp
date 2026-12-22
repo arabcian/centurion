@@ -106,11 +106,15 @@ struct NvidiaTabTestAccess {
         return true;
     }
     bool pendingStats() const { return t.statsPending_; }
-    QSet<QString> metricStyles() const {
-        QSet<QString> styles;
-        for (auto *label : {t.temp_, t.hotspot_, t.vram_, t.power_, t.clock_, t.memClock_, t.usage_, t.state_})
-            styles.insert(label->styleSheet());
-        return styles;
+    // Each reading stands in a tile whose caption names it; the figures share one colour.
+    QSet<QString> metricCaptions() const {
+        QSet<QString> captions;
+        for (auto *label : {t.temp_, t.hotspot_, t.vram_, t.power_, t.clock_, t.memClock_, t.usage_, t.throttle_}) {
+            const auto texts = label->parentWidget()->findChildren<QLabel *>();
+            if (std::any_of(texts.cbegin(), texts.cend(), [label](const QLabel *l) { return l != label && l->text() == label->accessibleDescription(); }))
+                captions.insert(label->accessibleDescription());
+        }
+        return captions;
     }
     void stopTimer() { t.statsTimer_->stop(); }
     QString usage() { return t.usage_->text(); }
@@ -348,7 +352,7 @@ static int status(NvidiaTabTestAccess &a, bool minimal) {
     if (minimal) {
         CHECK(a.poll());
         CHECK(a.usage() == QStringLiteral("GPU — · MEM —") && a.state() == QStringLiteral("P—"));
-        CHECK(a.clock() == QStringLiteral("Clock: 2265 MHz"));
+        CHECK(a.clock() == QStringLiteral("2265 MHz"));
         return EXIT_SUCCESS;
     }
     CHECK(a.usageTip().contains("read/write"));
@@ -372,7 +376,7 @@ static int status(NvidiaTabTestAccess &a, bool minimal) {
     qputenv("CENTURION_FAKE_NVML_LOST", "1");
     CHECK(a.poll());
     CHECK(a.usage() == QStringLiteral("GPU — · MEM —") && a.state() == QStringLiteral("P—"));
-    CHECK(a.clock() == QStringLiteral("Clock: — MHz"));
+    CHECK(a.clock() == QStringLiteral("— MHz"));
     qunsetenv("CENTURION_FAKE_NVML_LOST");
     qunsetenv("CENTURION_FAKE_NVML_PSTATE");
     qunsetenv("CENTURION_FAKE_NVML_UTIL");
@@ -918,7 +922,7 @@ int main(int argc, char **argv) {
     CHECK(a.pendingStats());
     CHECK(a.poll());
     qunsetenv("CENTURION_FAKE_NVML_INIT_DELAY_MS");
-    CHECK(a.metricStyles().size() == 8);
+    CHECK(a.metricCaptions().size() == 8);
     if (int rc = status(a, minimal)) return rc;
     if (minimal) return EXIT_SUCCESS;
     a.load(readback(), QString::fromLatin1(UUID));

@@ -769,10 +769,8 @@ struct HomeTabTest {
         auto *host = home.findChild<QWidget *>("homeWorkspace");
         auto *details = home.findChild<QFrame *>("homeDetailCard");
         auto *tabs = home.findChild<QTabWidget *>("homeDetailTabs");
-        auto *power = home.findChild<QFrame *>("homePowerCard");
-        auto *powerTabs = home.findChild<QTabWidget *>("homePowerTabs");
-        CHECK(power && powerTabs && powerTabs->tabText(0) == HomeTab::tr("Power Profile"));
-        CHECK(powerTabs->currentWidget() == home.grid_->parentWidget());
+        auto *power = home.findChild<QGroupBox *>("homePowerCard");
+        CHECK(power && power->title() == HomeTab::tr("Power Profile") && power == home.grid_->parentWidget());
         auto *live = home.livePanel_;
         CHECK(host && details && tabs && live && live->parentWidget() == host);
         CHECK(tabs->count() == 2 && tabs->currentIndex() == 0);
@@ -785,31 +783,36 @@ struct HomeTabTest {
         home.live_->stop();
         settle();
         for (auto &sensor : home.liveRows_) {
-            sensor.value->setText("42");
-            sensor.value->show();
-            if (!sensor.unit.isEmpty()) sensor.spark->push(42.);
+            home.showReading(sensor, sensor.unit.isEmpty() ? QStringLiteral("42") : QStringLiteral("42") + sensor.unit);
+            if (sensor.spark) sensor.spark->push(42.);  // rows inside the processor cards have no trace
         }
         settle();
+        // Equal cards on top (processor | profile | graphics), then the tiles, then the device card, all full width.
+        const auto top = [&] {
+            QList<QWidget *> cards{home.cpuCard_, power, home.gpuCard_};
+            cards.removeAll(nullptr);
+            return cards;
+        };
+        CHECK(home.cpuCard_);
         const auto wide = [&] {
-            CHECK(live->isVisible() && live->width() == host->width() && live->y() == 0);
-            CHECK(power->x() == 0 && power->y() > live->geometry().bottom());
-            CHECK(power->y() == details->y() && power->height() == details->height());
-            auto header = [host](QTabWidget *t) { return t->tabBar()->mapTo(host, QPoint()).y(); };
-            CHECK(header(powerTabs) == header(tabs) && powerTabs->tabBar()->height() == tabs->tabBar()->height());
-            auto inset = [](QTabWidget *t, QWidget *card) {
-                auto *page = t->currentWidget();
-                return page->mapTo(card, page->layout()->contentsRect().topLeft());
-            };
-            CHECK(inset(powerTabs, power) == inset(tabs, details));
-            CHECK(std::abs(power->width() - details->width()) <= 1);
-            CHECK(details->geometry().right() == live->geometry().right());
-            CHECK(details->x() - power->geometry().right() == power->y() - live->geometry().bottom());
+            const auto cards = top();
+            for (int i = 0; i < cards.size(); ++i) {
+                CHECK(cards[i]->isVisible() && cards[i]->y() == 0 && cards[i]->height() == power->height());
+                CHECK(std::abs(cards[i]->width() - power->width()) <= 2);
+                if (i) CHECK(cards[i]->x() > cards[i - 1]->geometry().right());
+            }
+            CHECK(cards.first()->x() == 0 && cards.last()->geometry().right() == live->geometry().right());
+            CHECK(live->isVisible() && live->width() == host->width() && live->y() > power->geometry().bottom());
+            CHECK(details->width() == host->width() && details->y() > live->geometry().bottom());
+            CHECK(details->y() - live->geometry().bottom() == live->y() - power->geometry().bottom());
         };
         wide();
         CHECK(home.fans_.size() == 3 && home.fullSpeed_ && home.maxAllBtn_);
-        // Just above the two-column cutoff, switch modes without issuing any hardware command.
-        const int required = std::max(power->minimumSizeHint().width(), details->minimumSizeHint().width());
-        home.resize(home.width() - host->width() + 2 * required + 20, 960);
+        // Just above the one-row cutoff, switch modes without issuing any hardware command.
+        int required = 840;
+        for (auto *card : top())
+            if (card != power) required = std::max(required, int(top().size()) * (card->minimumSizeHint().width() + theme::GAP_S));
+        home.resize(home.width() - host->width() + required + 20, 960);
         settle();
         wide();
         auto checkModes = [&] {
@@ -852,8 +855,10 @@ struct HomeTabTest {
         wide();
         home.resize(660, 780);
         settle();
-        CHECK(live->width() == host->width() && power->width() == live->width());
-        CHECK(details->width() == power->width() && details->y() > power->geometry().bottom());
+        // Too narrow for three: the profile gets a row of its own under the sensor cards.
+        CHECK(live->width() == host->width() && power->width() == live->width() && details->width() == live->width());
+        CHECK(home.cpuCard_->y() == 0 && power->y() > home.cpuCard_->geometry().bottom());
+        CHECK(live->y() > power->geometry().bottom() && details->y() > live->geometry().bottom());
         tabs->setCurrentIndex(0);
         settle();
         checkModes();
@@ -873,7 +878,8 @@ struct HomeTabTest {
         sensors->trigger();
         hardware->trigger();
         settle();
-        CHECK(!live->isVisible() && power->y() == 0 && !tabs->isTabVisible(1));
+        CHECK(!live->isVisible() && !home.cpuCard_->isVisible() && !tabs->isTabVisible(1));
+        CHECK(power->y() == 0 && power->width() == host->width());
         reset->trigger();
         settle();
         CHECK(tabs->isTabVisible(1) && tabs->currentIndex() == 0);
@@ -891,7 +897,7 @@ struct HomeTabTest {
         });
         reorder->trigger();
         settle();
-        CHECK(details->x() == 0 && power->x() > 0 && live->width() == host->width());
+        CHECK(details->y() == 0 && power->y() > details->geometry().bottom() && live->y() > power->geometry().bottom());
         reset->trigger();
         settle();
         wide();

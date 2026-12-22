@@ -13,13 +13,13 @@ checks = {
     'System tools keep original toolPages, without a second tree': 'toolNavigation_' not in health and 'toolPages_->addWidget(page)' in health,
     'Intel has two task workspaces': all(x in intel for x in ['Voltage, safety && startup','Limits && throttling','root->addWidget(work, 1)']) and 'Startup && daemon' not in intel,
     'Intel Classic retains original scrolling form': 'mid->addLayout(left, 1)' in intel and 'mid->addLayout(right, 1)' in intel,
-    'Firmware groups stack at full width, no duplicate': 'pl->addWidget(box);' in fw and 'studioGrid' not in fw and 'rows_.append({a, slider, spin, apply, def, baselineNote})' in fw,
+    'Firmware groups stand in equal halves (Classic: full width), no duplicate': 'halves->addPart(box);' in fw and 'pl->addWidget(box);' in fw and 'studioGrid' not in fw and 'rows_.append({a, slider, spin, apply, def, baselineNote})' in fw,
     'Unavailable WMI baseline replaces the controls in the existing row': all(t in fw for t in [
         'g->addWidget(baselineNote, r, 1, 1, 2)', 'row.baselineNote->setVisible(!note.isEmpty())',
         'row.spin->setVisible(note.isEmpty())', 'row.slider->setVisible(note.isEmpty())',
         'connect(rescan_, &QPushButton::clicked, this, &FwattrTab::rebuild)']),
     'Firmware still locks non-Custom profile': 'refreshLockState()' in fw and 'setBusy(busy_)' in fw,
-    'Scenes automation is on-demand, still real widgets': 'experimentalui::disclosure' in scenes and 'right->addWidget(autoBox)' in scenes,
+    'Scenes automation is visible beside the last result, one real box': scenes.count('autoBox = new QGroupBox') == 1 and 'below->addPart(autoBox)' in scenes and 'right->addWidget(autoBox)' in scenes,
     'Home original controls and EC plot': 'homeWorkspace' in home and 'temperaturePlot_->append(cpu, gpu)' in home,
     'Ryzen original slot widgets and diagnostics': 'slots_.append({ccd, s, e, d, id, cppc, mhz, volt, watt})' in ryzen and 'ACTIVITY LOG' in ryzen,
     'NVIDIA real curve editor and on-demand logs': 'vf_ = new VfCurveWidget' in nvidia and 'ACTIVITY LOG' in nvidia,
@@ -31,8 +31,8 @@ checks = {
     'Firmware sits in the Tuning group': 'id == QLatin1String("Firmware")) return QStringLiteral("TUNING")' in main,
     'Home has no duplicate metric strip': 'expCpuValue_' not in home and 'experimentalui::strip' not in home,
     'Stability tests are separate framed runs': all('new QGroupBox(tr("%s"))' % t in (ROOT / f).read_text() for f, t in [('cpustressbox.cpp', 'CPU Test'), ('memtestbox.cpp', 'Memory Test'), ('gpustressbox.cpp', 'GPU Test')]),
-    'Home pins sensors above the power and device cards': all(t in home for t in [
-        'cells->addWidget(liveSensors, 0, 0, 1, 2)', 'cells->setColumnStretch(1,columns==2?1:0)',
+    'Home puts equal cards on top, then the tiles, then the device card': all(t in home for t in [
+        'cells->addWidget(top[i], row, i * 6 / int(top.size()), 1, 6 / int(top.size()))', 'cells->addWidget(liveSensors, row++, 0, 1, 6)',
         'detailTabs->addTab(dev, tr("Device"))', 'detailTabs->addTab(hardware, tr("Hardware && Firmware"))',
         '{QStringLiteral("devices"),detailCard}']) and 'QSplitter' not in home,
     'Disclosure does not apply any setting': 'QToolButton *disclosure' in ui and 'panel->setVisible(on)' in ui and 'QProcess' not in ui,

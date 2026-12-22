@@ -664,7 +664,7 @@ int BatteryState::minutesLeft() const {
 
 QString formatMinutes(int m) {
     if (m < 0) return QString();
-    return m >= 60 ? QStringLiteral("%1 h %2 min").arg(m / 60).arg(m % 60, 2, 10, QLatin1Char('0')) : QStringLiteral("%1 min").arg(m);
+    return m >= 60 ? QCoreApplication::translate("sysinfo", "%1 h %2 min").arg(m / 60).arg(m % 60, 2, 10, QLatin1Char('0')) : QCoreApplication::translate("sysinfo", "%1 min").arg(m);
 }
 
 static std::optional<PresentationReading> read_battery() {
@@ -674,14 +674,17 @@ static std::optional<PresentationReading> read_battery() {
     const BatteryState st = batteryStateAt(p);
     QStringList b;
     if (st.capacity >= 0) b << QString::number(st.capacity) + '%';
-    if (!st.status.isEmpty()) b << st.status;
-    if (st.fullWh >= 0 && st.designWh > 0) b << QStringLiteral("health %1%").arg(100.0 * st.fullWh / st.designWh, 0, 'f', 0);
+    if (!st.status.isEmpty())
+        b << (st.status == QLatin1String("Charging") ? QCoreApplication::translate("sysinfo", "Charging")
+              : st.status == QLatin1String("Discharging") ? QCoreApplication::translate("sysinfo", "Discharging")
+              : st.status == QLatin1String("Full") ? QCoreApplication::translate("sysinfo", "Full")
+              : st.status == QLatin1String("Not charging") ? QCoreApplication::translate("sysinfo", "Not charging") : st.status);
+    if (st.fullWh >= 0 && st.designWh > 0) b << QCoreApplication::translate("sysinfo", "health %1%").arg(100.0 * st.fullWh / st.designWh, 0, 'f', 0);
     // Draw and time left / to full at the current rate.
     if (st.powerW >= 0.1 && (st.status == QLatin1String("Discharging") || st.status == QLatin1String("Charging")))
         b << QStringLiteral("%1 W").arg(st.powerW, 0, 'f', 1);
     if (const int m = st.minutesLeft(); m >= 0 && m < 48 * 60)
-        b << (st.status == QLatin1String("Charging") ? QStringLiteral("full in ~") : QStringLiteral("~")) + formatMinutes(m)
-                 + (st.status == QLatin1String("Charging") ? QString() : QStringLiteral(" left"));
+        b << (st.status == QLatin1String("Charging") ? QCoreApplication::translate("sysinfo", "full in ~%1") : QCoreApplication::translate("sysinfo", "~%1 left")).arg(formatMinutes(m));
     else if (auto uv = rdInt(p + "/voltage_now")) b << QStringLiteral("%1V").arg(*uv / 1e6, 0, 'f', 2);
     QMap<QString, double> values;
     if (st.capacity >= 0) values.insert(QStringLiteral("battery_percent"), st.capacity);
