@@ -63,7 +63,7 @@ fn constants_match_doc() {
     let alpha = src_const(AUTOTUNE_RS, "SEEN_ALPHA");
     assert!(doc.contains(&format!("α = {alpha:.2}")), "SEEN_ALPHA {alpha} not in AUTOTUNE.md");
     let hyst = src_const(AUTOTUNE_RS, "SEEN_HYST");
-    assert!(doc.contains(&format!("down to {hyst} below the threshold")), "SEEN_HYST {hyst} not in AUTOTUNE.md");
+    assert!(doc.contains(&format!("up to {hyst} below the entry threshold")), "SEEN_HYST {hyst} not in AUTOTUNE.md");
     let keep = src_const(AUTOTUNE_RS, "KEEP_Z");
     assert!(doc.contains(&format!("(mean + {keep} sd < 0")), "KEEP_Z {keep} not in AUTOTUNE.md");
     let caps = CALIB_RS.lines().find(|l| l.contains("const PHASE_ROWS")).expect("PHASE_ROWS");

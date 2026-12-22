@@ -155,3 +155,5 @@ Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60,
   Yakalanmayan (`interface_status` içinden `wwid`/`subsysnqn` satırının çıkarılması) etkisiz: izin listesi yine reddediyor.
 - Dokuz test CI'daki `gui` işine eklendi.
 - Kalan: gerçek Gentoo'da `emerge` denenmedi.
+- Ek (kullanıcı onayıyla): `doc_consistency::constants_match_doc` de eskimiş testti; aradığı cümle `AUTOTUNE.md`'deki
+  "up to 0.3 below the entry threshold" ile eşitlendi. Değer ve belge değişmedi. CI'daki `rust` işini durduran test buydu.
