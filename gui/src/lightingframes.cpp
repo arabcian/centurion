@@ -895,8 +895,9 @@ static QPointF screenGradient(const QImage &pixels, int left, int right, int top
     return QPointF(dx, dy) / ((right - left) * (bottom - top));
 }
 
+// `held`: the pigment a glass pane shows (-1 = none): it stays unless another outweighs it by a quarter.
 static ScreenTile sampleTile(const QImage &pixels, const QImage &previous, LiveMode mode,
-                             int left, int right, int top, int bottom) {
+                             int left, int right, int top, int bottom, int *held) {
     int red = 0, green = 0, blue = 0, shares = 0, light = 0;
     int movement = 0;
     std::array<int, 12> pigments{};
@@ -924,7 +925,9 @@ static ScreenTile sampleTile(const QImage &pixels, const QImage &previous, LiveM
     QRgb color = vivid(qRgb(red / shares, green / shares, blue / shares));
     if (mode == LiveMode::StainedGlass) {
         // A pane locks to one jewel hue. Neutral panes use smoked blue glass.
-        const auto pigment = std::max_element(pigments.begin(), pigments.end());
+        auto pigment = std::max_element(pigments.begin(), pigments.end());
+        if (*held >= 0 && *pigment < 1.25 * pigments[*held]) pigment = pigments.begin() + *held;
+        *held = *pigment > count * 3 ? int(pigment - pigments.begin()) : -1;
         color = *pigment > count * 3
             ? hsv(double(pigment - pigments.begin()) / pigments.size(), 0.97, 0.64 + 0.36 * level)
             : hsv(0.61, 0.50, 0.016 + 0.28 * level * level);
@@ -1233,10 +1236,10 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     const bool fourZones = layout.lamps.size() == 4;
     // Embers and focus follow details a key wide; glass panes span a few keys.
     const bool fine = !fourZones && (mode == LiveMode::MotionEmbers || mode == LiveMode::DepthOfField);
-    const bool fabric = mode == LiveMode::StainedGlass || mode == LiveMode::SceneCurtain;
-    const int columns = fourZones ? 4 : (fine || mode == LiveMode::ScreenEdge) ? 16 : fabric ? 12 : 8;
+    const bool glass = mode == LiveMode::StainedGlass;
+    const int columns = fourZones ? 4 : (fine || mode == LiveMode::ScreenEdge) ? 16 : glass ? 13 : mode == LiveMode::SceneCurtain ? 12 : 8;
     const int rows = fourZones || mode == LiveMode::ScreenEdge || mode == LiveMode::SceneCurtain ? 1
-        : fine || mode == LiveMode::StainedGlass ? 6 : 4;
+        : fine || glass ? 6 : 4;
     MotionHistory transient;
     MotionHistory &state = motion ? *motion : transient;
     if (state.mode != mode) {
@@ -1248,7 +1251,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     if (mode == LiveMode::ScreenEdge) trackEdge(pixels, columns, state);
     else trackScreen(mode, pixels, columns, state);
     state.moving = mode == LiveMode::MotionEmbers || mode == LiveMode::PanCompass || mode == LiveMode::SceneCurtain
-        || mode == LiveMode::DepthOfField || (mode == LiveMode::ScreenEdge && state.edgeMoving);
+        || mode == LiveMode::DepthOfField || glass || (mode == LiveMode::ScreenEdge && state.edgeMoving);
     // Colours follow the picture softly, but a new shot is shown at once.
     const bool follow = mode == LiveMode::Screen && state.shown.size() == layout.lamps.size() && !sceneCut(pixels, state.previous);
     if (mode == LiveMode::Screen) {
@@ -1274,8 +1277,19 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     for (int y = 0; y < rows && !perKey; ++y) {
         for (int x = 0; x < columns; ++x) {
             auto &tile = tiles[y * columns + x];
-            tile = sampleTile(pixels, state.previous, mode, x * 64 / columns, (x + 1) * 64 / columns,
-                              y * 36 / rows, (y + 1) * 36 / rows);
+            // Glass panes are set like bricks: twelve to a row, every other row half a pane to the left.
+            const bool bricks = glass && !fourZones;
+            const int left = bricks ? std::clamp((2 * x - y % 2) * 64 / 24, 0, 59) : x * 64 / columns;
+            const int right = bricks ? std::clamp((2 * x - y % 2 + 2) * 64 / 24, left + 1, 64) : (x + 1) * 64 / columns;
+            if (glass && !state.glazed) state.pigment[y * columns + x] = -1;
+            tile = sampleTile(pixels, state.previous, mode, left, right, y * 36 / rows, (y + 1) * 36 / rows, &state.pigment[y * columns + x]);
+            if (glass) {
+                // A pane changes its colour within 250 ms.
+                Shade &pane = state.panes[y * columns + x];
+                if (!state.glazed) pane = shade(tile.color);
+                moveTowards(pane, shade(tile.color), 1 - std::exp(-ticks * EffectTick / 0.09));
+                tile.color = rounded(pane);
+            }
             level += tile.level / (rows * columns);
             const double detail = tile.gradient.manhattanLength();
             if (mode == LiveMode::DepthOfField && detail > sharpest) {
@@ -1296,6 +1310,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             }
         }
     }
+    state.glazed = glass;
     if (mode == LiveMode::MotionEmbers) {
         state.previous = pixels;
         state.kindle = std::max(0.0, state.kindle - ticks * EffectTick);
@@ -1343,6 +1358,19 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             else shown = target;
             if (distance(shown, target) > 0.5) state.moving = true;
             color = rounded(shown);
+            break;
+        }
+        case LiveMode::StainedGlass: {
+            if (fourZones) break;
+            // Keys on the joint between two panes are the lead; every 12 s a sunbeam crosses the window.
+            const double across = 12 * p.x() + 0.5 * (y % 2);
+            const double joint = std::abs(across - std::round(across));
+            float hue, saturation, value;
+            QColor(tiles[y * columns + std::min(int(across), columns - 1)].color).getHsvF(&hue, &saturation, &value);
+            const double beam = std::exp(-std::pow((p.x() + 0.2 * p.y() + 0.4 - 1.9 * std::fmod(state.clock / 12, 1.0)) / 0.13, 2));
+            double light = value;
+            if (joint < 0.11) light = std::max(0.45 * light, std::min(light, 0.25));
+            color = hsv(std::max(0.0f, hue), saturation * (1 - 0.25 * beam), std::min(1.0, light * (1 + 0.2 * beam)));
             break;
         }
         case LiveMode::ScreenEdge:

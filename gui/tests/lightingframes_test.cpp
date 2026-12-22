@@ -641,6 +641,39 @@ static void edgeWaveTests(const LampLayout &board) {
     }
 }
 
+// E-14: lead lines on 15-30 % of the keys, soft colour changes and a sunbeam on a still picture.
+static void glassTests(const LampLayout &board) {
+    QImage image(64, 36, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    MotionHistory glass;
+    glass.seconds = 1.0 / 30;
+    const auto first = frameColors(screenFrame(board, image, LiveMode::StainedGlass, &glass));
+    int brightest = 0, lead = 0;
+    for (int lamp = 0; lamp < 102; ++lamp) brightest = std::max(brightest, qRed(first[lamp]));
+    for (int lamp = 0; lamp < 102; ++lamp) {
+        lead += qRed(first[lamp]) < 0.85 * brightest;
+        check(qRed(first[lamp]) >= 64, "the letters on lead keys stay readable");
+    }
+    check(lead >= 15 && lead <= 31, "the lead takes 15-30 % of the keys");
+    check(glass.moving, "a still window keeps drawing for the sunbeam");
+    double change = 0;
+    const auto still = screenFrame(board, image, LiveMode::StainedGlass, &glass);
+    auto before = still;
+    for (int frame = 0; frame < 12 * 30; ++frame) {
+        const auto now = screenFrame(board, image, LiveMode::StainedGlass, &glass);
+        check(meanStep(before, now) <= 0.02, "the sunbeam moves softly");
+        change = std::max(change, meanStep(still, now));
+        before = now;
+    }
+    check(change > 0.01, "the sunbeam crosses the window");
+    image.fill(Qt::blue);
+    QVector<QRgb> last;
+    const auto start = frameColors(screenFrame(board, image, LiveMode::StainedGlass, &glass));
+    check(qRed(start[50]) > 90, "a pane does not change its colour at once");
+    for (int frame = 0; frame < 9; ++frame) last = frameColors(screenFrame(board, image, LiveMode::StainedGlass, &glass));
+    check(qBlue(last[50]) > 3 * qRed(last[50]), "a pane has its new colour after 0.3 s");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -1017,6 +1050,7 @@ int main() {
     gardenTests(board);
     weaveTests(board);
     edgeWaveTests(board);
+    glassTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

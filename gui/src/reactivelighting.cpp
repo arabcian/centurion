@@ -75,7 +75,7 @@ QString description(lighting::LiveMode mode) {
     case Mode::RhythmWeave: return ReactiveLighting::tr("A step sequencer: bass, snare and treble light their rows; repeated steps turn gold.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
     case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows, rises like fire and cools to breathing coals.");
-    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
+    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass between lead lines; a sunbeam crosses them.");
     case Mode::PanCompass: return ReactiveLighting::tr("The keys rest in the picture's colors; camera pans send colored bands across them.");
     case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");
     case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");

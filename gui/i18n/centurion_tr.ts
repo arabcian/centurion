@@ -38588,8 +38588,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Ekrandaki hareket köz gibi yanar, alev gibi yükselir ve nefes alan közlere soğur.</translation>
     </message>
     <message>
-        <source>Screen colors become panes of glass.</source>
-        <translation>Ekran renkleri vitray camlarına dönüşür.</translation>
+        <source>Screen colors become panes of glass between lead lines; a sunbeam crosses them.</source>
+        <translation>Ekran renkleri kurşun çizgili cam parçalarına dönüşür; üzerlerinden güneş huzmesi geçer.</translation>
     </message>
     <message>
         <source>The keys rest in the picture's colors; camera pans send colored bands across them.</source>

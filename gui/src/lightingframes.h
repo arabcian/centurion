@@ -145,6 +145,10 @@ struct MotionHistory {
     bool edgeReady = false, edgeMoving = false;
     /// The effect still changes without a new picture: the caller keeps drawing.
     bool moving = false;
+    /// Stained glass: what each pane shows, and the pigment it is locked to (-1 = none).
+    std::array<Shade, 96> panes{};
+    std::array<int, 96> pigment{};
+    bool glazed = false;
     /// Screen colour sync: what each lamp shows, following the picture within 120 ms.
     QVector<Shade> shown;
     bool curtainFromRight = false;
