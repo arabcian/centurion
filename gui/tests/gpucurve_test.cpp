@@ -348,7 +348,7 @@ static int status(NvidiaTabTestAccess &a, bool minimal) {
     if (minimal) {
         CHECK(a.poll());
         CHECK(a.usage() == QStringLiteral("GPU — · MEM —") && a.state() == QStringLiteral("P—"));
-        CHECK(a.clock() == QStringLiteral("Clock: 2265 MHz"));
+        CHECK(a.clock() == QStringLiteral("2265 MHz"));
         return EXIT_SUCCESS;
     }
     CHECK(a.usageTip().contains("read/write"));
@@ -372,7 +372,7 @@ static int status(NvidiaTabTestAccess &a, bool minimal) {
     qputenv("CENTURION_FAKE_NVML_LOST", "1");
     CHECK(a.poll());
     CHECK(a.usage() == QStringLiteral("GPU — · MEM —") && a.state() == QStringLiteral("P—"));
-    CHECK(a.clock() == QStringLiteral("Clock: — MHz"));
+    CHECK(a.clock() == QStringLiteral("— MHz"));
     qunsetenv("CENTURION_FAKE_NVML_LOST");
     qunsetenv("CENTURION_FAKE_NVML_PSTATE");
     qunsetenv("CENTURION_FAKE_NVML_UTIL");

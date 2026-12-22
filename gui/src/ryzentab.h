@@ -17,6 +17,8 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QProgressBar;
+class QTabWidget;
 class QPushButton;
 class QFile;
 class QScrollArea;
@@ -80,7 +82,9 @@ private:
     void fitCoreScroll();
     void fitOffsetRow();
     QWidget *curveControls_;
-    QBoxLayout *offsetRow_ = nullptr;
+    QBoxLayout *offsetRow_ = nullptr, *telemetryRows_ = nullptr;
+    QTabWidget *pages_ = nullptr;
+    QWidget *profileHost_ = nullptr, *offsetHint_ = nullptr;
     QScrollArea *coreScroll_ = nullptr;
     QWidget *coreGrid_ = nullptr;
     struct Slot {
@@ -172,6 +176,8 @@ private:
     QLabel *tctl_ = nullptr, *boost_ = nullptr, *peakClock_ = nullptr, *packagePower_ = nullptr;
     QLabel *monitorDetails_ = nullptr;
     QMap<QString, QLabel *> limitReadings_;
+    QMap<QString, QProgressBar *> limitBars_;  // Experimental: how much of each limit is in use
+    double peakMhz_ = 0, peakWatts_ = 0;       // highest core readings since the page was opened
     QMap<int, QLabel *> ccdTemps_, ccdPowers_;
     class QProcess *msrStream_ = nullptr;  // parented to qApp (root child: exits on stdin EOF)
     bool msrGotSample_ = false;
