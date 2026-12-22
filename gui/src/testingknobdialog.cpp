@@ -2,6 +2,7 @@
 
 #include "privileged.h"
 #include "operationevents.h"
+#include "testingmodel.h"
 #include "trialbar.h"
 
 #include <QCheckBox>
@@ -348,9 +349,12 @@ void TestingKnobDialog::control(const QString &op) {
                 Q_EMIT nvidiaSaved(selected_.value("id").toString(), selected_.value("values").toArray().at(0).toString(),
                                    selected_.value("original").toArray().at(0).toString());
             if (!allowed_) { reject(); return; }
-            refresh(token(selected_), !result.ok() ? result.message()
+            QStringList restored;
+            for (const auto &table : healthtesting::restoreReport(result.json.value("results").toArray()).tables)
+                for (const auto &row : table.rows)
+                    restored << tr("%1: original %2 · set in Testing %3 · now %4. %5").arg(row.at(0), row.at(1), row.at(2), row.at(3), row.at(4));
+            refresh(token(selected_), !restored.isEmpty() ? restored.join(QLatin1Char('\n')) : !result.ok() ? result.message()
                 : op == QLatin1String("testing_keep") ? tr("Kept. The original value can still be restored.")
-                : restore ? tr("The original value is back.")
                 : result.json.value("already_ended").toBool() ? tr("The trial has ended. The running value is shown.")
                 : tr("The previous value is back."));
         }, 65000, [this] {

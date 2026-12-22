@@ -32,6 +32,8 @@ struct ChangeLog {
     QList<QJsonObject> nvidia; // the saved driver overrides among them
 };
 ChangeLog changeLog(const QString &root = {});
+/// The "results" of tune-helper testing_restore: the original value, the one set in Testing and the one read afterwards.
+diag::Report restoreReport(const QJsonArray &results);
 
 struct LinkRun {
     quint64 captureOrder = 0;

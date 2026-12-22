@@ -56,6 +56,14 @@ int main(int argc, char **argv) {
     CHECK((changeLog(root).crashed == QStringList{"Link · l1_1_aspm 1 → 0", "Port · 4 → 1"}));
     CHECK(changeLog(root).crashedBoot == "old-boot");
 
+    // A restore lists every setting, also when one failed, and an NVIDIA option only as saved.
+    const auto back = restoreReport({QJsonObject{{"kind", "pcie"}, {"label", "Port"}, {"original", QJsonArray{4}}, {"applied", QJsonArray{1}}, {"live", QJsonArray{2}}, {"error", "Changed outside"}},
+        QJsonObject{{"kind", "pcie-l1"}, {"label", "Link"}, {"original", QJsonObject{{"l1_1_aspm", "1"}, {"l1_aspm", "1"}}}, {"applied", QJsonObject{{"l1_1_aspm", "0"}, {"l1_aspm", "1"}}}, {"live", QJsonValue()}},
+        QJsonObject{{"kind", "nvidia"}, {"label", "NVreg"}, {"original", QJsonArray{""}}, {"applied", QJsonArray{"1"}}, {"live", QJsonArray{""}}}}).tables.first().rows;
+    CHECK(back.size() == 4 && (back.at(0) == QStringList{"Port", "4", "1", "2", "Changed outside"}));
+    CHECK((back.at(1) == QStringList{"Link · l1_1_aspm", "1", "0", "Unknown", "Restored"}) && back.at(2).at(2) == "1");
+    CHECK(back.at(3).at(3) == QString::fromUtf8("— (saved)") && back.at(3).last().contains("until the driver is loaded again"));
+
     const auto link = [](const char *target, const char *aer, const char *identity) {
         return QJsonObject{{"links", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
             {"port", "0000:00:01.1"}, {"link", "8 GT/s ×16"}, {"target_speed", target}, {"aer", aer}}}}}};

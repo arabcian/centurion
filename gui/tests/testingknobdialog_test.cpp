@@ -66,7 +66,9 @@ static int helper() {
     if (req.value("section") == "nvidia" || req.value("kind") == "nvidia") {
         const QString id = "NVreg_EnablePCIeErrorRecovery";
         if (op == "testing_write") hw.insert("override", req.value("values").toArray().at(0));
-        else if (op == "testing_restore") hw.remove("override");
+        else if (op == "testing_restore")
+            reply.insert("results", QJsonArray{QJsonObject{{"kind", "nvidia"}, {"label", id}, {"original", QJsonArray{""}},
+                {"applied", QJsonArray{hw.take("override")}}, {"live", QJsonArray{""}}}});
         QJsonObject row{{"kind", "nvidia"}, {"id", id}, {"identity", ""}, {"label", id}, {"values", QJsonArray{hw.value("override").toString()}},
             {"fields", QJsonArray{QJsonObject{{"label", id}, {"text", true}, {"running", "0"}}}}};
         if (hw.contains("override")) row.insert("original", QJsonArray{""});
@@ -93,7 +95,10 @@ static int helper() {
         reply.insert("trial", trial);
     } else if (op == "testing_restore") {
         if (req.value("id") != "0000:00:01.1") return 1;
+        const auto set = hw.value("value");
         hw.insert("value", hw.take("original"));
+        reply.insert("results", QJsonArray{QJsonObject{{"kind", "pcie"}, {"label", "Port"}, {"original", QJsonArray{hw.value("value")}},
+            {"applied", QJsonArray{set}}, {"live", QJsonArray{hw.value("value")}}}});
     } else {
         if (req.value("trial") != "t") return 1;
         if (!hw.contains("trial")) reply.insert("already_ended", true);
@@ -284,6 +289,8 @@ int main(int argc, char **argv) {
     CHECK(idle() && hardware().value("value") == 3 && restore->isEnabled());
     restore->click();
     CHECK(idle() && hardware().value("value") == 4 && !restore->isEnabled());
+    const auto says = [](const QDialog &d, const QString &text) { for (auto *l : d.findChildren<QLabel *>()) if (l->text().contains(text)) return true; return false; };
+    CHECK(says(dialog, "Port: original 4 · set in Testing 3 · now 4. Restored"));
 
     // No answer in time.
     auto hw = hardware();
@@ -327,6 +334,8 @@ int main(int argc, char **argv) {
         CHECK(waitFor([&] { return saved.size() == 1; }) && ready("1"));
         button("Restore original value")->click();
         CHECK(waitFor([&] { return saved.size() == 2; }) && ready(""));
+        // The saved file is back, the running module is not claimed to be.
+        CHECK(says(other, "now — (saved). Saved value restored. The running module keeps its value"));
         CHECK(saved == QStringList({"NVreg_EnablePCIeErrorRecovery:>1", "NVreg_EnablePCIeErrorRecovery:1>"}));
     }
     hw = hardware();

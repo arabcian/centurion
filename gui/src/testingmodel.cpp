@@ -179,22 +179,50 @@ bool matchesDevice(const QJsonObject &first, const QJsonObject &last) {
 }
 }
 
+/// The values of one setting in root's journal.
+static QString settingText(const QJsonValue &values) {
+    QStringList out;
+    for (const auto &value : values.toArray()) out << value.toVariant().toString();
+    const auto text = out.join(QStringLiteral(", "));
+    return text.isEmpty() ? QStringLiteral("—") : text;
+}
+
 static QString changeText(const QJsonObject &change) {
     const auto before = change.value("original"), after = change.value("applied");
-    const auto joined = [](const QJsonArray &values) {
-        QStringList out;
-        for (const auto &value : values) out << value.toVariant().toString();
-        const auto text = out.join(QStringLiteral(", "));
-        return text.isEmpty() ? QStringLiteral("—") : text;
-    };
     QStringList parts;
     if (before.isObject()) { // the L1 states of a PCIe link, changed together
         const auto old = before.toObject(), now = after.toObject();
         for (auto it = old.begin(); it != old.end(); ++it)
             if (now.value(it.key()) != it.value())
                 parts << QStringLiteral("%1 %2 → %3").arg(it.key(), it.value().toString(), now.value(it.key()).toString());
-    } else parts << QStringLiteral("%1 → %2").arg(joined(before.toArray()), joined(after.toArray()));
+    } else parts << QStringLiteral("%1 → %2").arg(settingText(before), settingText(after));
     return change.value("label").toString() + QStringLiteral(" · ") + parts.join(QStringLiteral(", "));
+}
+
+diag::Report restoreReport(const QJsonArray &results) {
+    auto out = report(QStringLiteral("restore"), Text::tr("Restored Values"));
+    diag::Table table;
+    table.title = out.title;
+    table.headers = {Text::tr("Setting"), Text::tr("Original"), Text::tr("Set in Testing"), Text::tr("Now"), Text::tr("Result")};
+    table.note = Text::tr("Now was read after the restore. A value that something else has set since is left as it is.");
+    for (const auto &item : results) {
+        const auto row = item.toObject();
+        const auto label = row.value("label").toString(), error = row.value("error").toString();
+        const auto original = row.value("original"), applied = row.value("applied"), live = row.value("live");
+        const bool saved = row.value("kind") == QLatin1String("nvidia");
+        const auto result = !error.isEmpty() ? error
+            : saved ? Text::tr("Saved value restored. The running module keeps its value until the driver is loaded again.") : Text::tr("Restored");
+        const auto level = !error.isEmpty() ? diag::Level::Review : diag::Level::Info;
+        const auto now = [&](const QString &value) { return live.isNull() || value.isEmpty() ? Text::tr("Unknown") : saved ? Text::tr("%1 (saved)").arg(value) : value; };
+        if (original.isObject()) { // the L1 states of a PCIe link, restored together
+            const auto old = original.toObject(), set = applied.toObject();
+            for (auto it = old.begin(); it != old.end(); ++it)
+                table.add({QStringLiteral("%1 · %2").arg(label, it.key()), it.value().toString(), shown(set.value(it.key()).toString()),
+                           now(live.toObject().value(it.key()).toString()), result}, level);
+        } else table.add({label, settingText(original), settingText(applied), now(settingText(live)), result}, level);
+    }
+    if (!table.rows.isEmpty()) out.tables << table;
+    return out;
 }
 
 ChangeLog changeLog(const QString &root) {

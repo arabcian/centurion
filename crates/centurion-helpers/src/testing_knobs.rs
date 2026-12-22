@@ -699,7 +699,8 @@ pub fn apply_firmware(path: &str, value: &Value, write: impl FnOnce() -> Value) 
 
 /// tune-helper, behind the unlock PIN: every value written here comes from the journal, none from the request.
 ///   testing_keep / testing_revert  {"trial": id}
-///   testing_restore                {"kind", "id", "identity"} for one setting, {"all": true} for every change
+///   testing_restore                {"kind", "id", "identity"} for one setting, {"all": true} for every change;
+///                                  the reply's "results" has a row per setting (Journal::restore), also when one failed
 pub fn control(req: &Value) -> Value {
     let op = req["op"].as_str().unwrap_or("");
     if op == "testing_restore" { if let Some(reply) = crate::refuse_during_calibration() { return reply; } }
@@ -708,16 +709,21 @@ pub fn control(req: &Value) -> Value {
         let _lock = crate::helper_lock(LOCK)?;
         let mut journal = Journal::load();
         let running = journal.trial.as_ref().filter(|t| req["trial"] == t.id).map(|t| t.deadline_ms > journal::boot_ms());
-        let result = match (op, running) {
-            ("testing_keep", Some(true)) => { journal.trial = None; Ok(()) }
+        let reply = match (op, running) {
+            ("testing_keep", Some(true)) => { journal.trial = None; json!({"ok":true}) }
             ("testing_keep", _) => return Err("The trial has already ended".into()),
-            ("testing_revert", Some(_)) => journal.revert_trial(&Sysfs),
+            ("testing_revert", Some(_)) => journal.revert_trial(&Sysfs).map_or_else(failed, |()| json!({"ok":true})),
             ("testing_revert", None) => return Ok(json!({"ok":true,"already_ended":true})), // the timer was first
-            _ if req["all"] == true => journal.restore(&Sysfs, None),
-            _ => journal.restore(&Sysfs, Some(&target(req)?)),
+            _ => {
+                let one = if req["all"] == true { None } else { Some(target(req)?) };
+                let rows = journal.restore(&Sysfs, one.as_ref());
+                let mut reply = journal::restore_error(&rows).map_or_else(|| json!({"ok":true}), failed);
+                reply["results"] = json!(rows);
+                reply
+            }
         };
         journal.save()?;
-        result.map(|()| json!({"ok":true}))
+        Ok(reply)
     };
     run().unwrap_or_else(failed)
 }

@@ -18,6 +18,7 @@
 #include <QCheckBox>
 #include <QMessageBox>
 #include <QComboBox>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -341,7 +342,22 @@ void TestingPage::restoreAll() {
     privileged::runUntilExit(privileged::helperPath(QStringLiteral("tune-helper")),
         QJsonObject{{"op", "testing_restore"}, {"all", true}}, this, [this](const privileged::Result &result) {
             restoring_ = false;
-            notice_->setText(result.ok() ? tr("All original values are back.") : result.message());
+            const auto results = result.json.value("results").toArray();
+            const bool saved = std::any_of(results.cbegin(), results.cend(), [](const QJsonValue &row) { return row.toObject().value("kind") == QLatin1String("nvidia"); });
+            notice_->setText(!result.ok() ? result.message() : saved
+                ? tr("All original values are back. For NVIDIA options this is the saved value; the running module keeps its value until the driver is loaded again.")
+                : tr("All original values are back."));
+            if (!results.isEmpty()) {
+                auto *dialog = new QDialog(this);
+                dialog->setAttribute(Qt::WA_DeleteOnClose);
+                dialog->setWindowTitle(tr("Restored Values"));
+                dialog->resize(900, 420);
+                auto *view = new DiagReportView(dialog);
+                view->setCompact(true);
+                view->setReport(healthtesting::restoreReport(results));
+                (new QVBoxLayout(dialog))->addWidget(view);
+                dialog->open();
+            }
             const auto overrides = changes_.nvidia;
             readChanges();
             for (const auto &change : overrides)
