@@ -19,7 +19,7 @@ void exportRows(QWidget *parent,const QString &header,const QList<QStringList> &
 /// labels are printed under the axis.
 class LineChart : public QWidget {
 public:
-    struct Point { double x; double y; QString label; bool breakBefore = false; };
+    struct Point { double x; double y; QString label; bool breakBefore = false; QString detail = {}; }; // detail: hover only
     explicit LineChart(QWidget *parent = nullptr);
     // Optional CSV column name identifies a chart-specific display unit (default schema unchanged).
     void setPoints(const QVector<Point> &points, const QString &yUnit,

@@ -224,7 +224,9 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - Every lasting change is listed with its time, profile and power source, and with what else happened then: a profile or adapter
   change, an ACPI event, a suspend or a run of one of Centurion's own helpers.
 - Each change also shows how long the new value stayed and whether the old one came back. A sleep or missing readings end the count.
-- CPU and GPU power are drawn over time, side by side.
+- CPU and GPU power are drawn over time, side by side. Hover a point for the limits, load, temperatures and battery at that time.
+- **Timeline** lists scene, profile, charger, Fn+Q and CPU policy changes in order with the readings of that moment, also when no
+  limit changed. **Conditions** shows the CPU policy, scene result and charge type at the start and the end.
 - **Save setup** keeps the length, GPU choice, profile, power source and computer model of an observation. **Repeat…** names what is
   different now and starts only when you say so.
 - With `ryzen_smu` loaded, it also reads the limits the CPU applies (PPT, TDC, EDC, temperature), not only the firmware's settings.

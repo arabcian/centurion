@@ -1859,6 +1859,8 @@ QString conditionLabel(const QString &key) {
         {QStringLiteral("epp"), QT_TRANSLATE_NOOP("HealthTesting", "CPU energy preference (EPP)")},
         {QStringLiteral("governor"), QT_TRANSLATE_NOOP("HealthTesting", "CPU governor")},
         {QStringLiteral("boost"), QT_TRANSLATE_NOOP("HealthTesting", "CPU boost")},
+        {QStringLiteral("charge_type"), QT_TRANSLATE_NOOP("HealthTesting", "Charge type")},
+        {QStringLiteral("battery_status"), QT_TRANSLATE_NOOP("HealthTesting", "Battery status")},
     };
     return labels.contains(key) ? Text::tr(labels.value(key)) : key;
 }
@@ -1877,8 +1879,23 @@ QString measuredLabel(const QString &key) {
 }
 }
 
-void LimitLog::event(const QDateTime &at, const QString &text) {
-    if (events_.size() < 5000) events_.append({at, text});
+void LimitLog::event(const QDateTime &at, const QString &text, const QDateTime &since) {
+    if (events_.size() < 5000) events_.append({at, text, since});
+}
+
+/// What one sample read, in one line: the settings, the driver's limit and the consumption stay apart.
+static QString readingsText(const LimitSample &sample) {
+    QStringList out;
+    const auto whole = [](double v) { return QString::number(v, 'f', 0); };
+    for (auto it = sample.limits.cbegin(); it != sample.limits.cend(); ++it) {
+        if (it.key().endsWith(QLatin1String("/gpu_nv_ctgp (W)"))) out << QStringLiteral("cTGP %1 W").arg(whole(*it));
+        if (it.key().startsWith(DriverLimit)) out << Text::tr("driver limit %1 W").arg(whole(*it));
+    }
+    for (const auto &key : {MeasuredGpuPower, MeasuredGpuLoad, MeasuredGpuTemp, MeasuredCpuPower, MeasuredCpuLoad, MeasuredCpuTemp})
+        if (sample.measured.contains(key)) out << QStringLiteral("%1 %2").arg(measuredLabel(key), whole(sample.measured.value(key)));
+    if (!sample.gpuHeld.isEmpty()) out << Text::tr("GPU clocks held back by: %1").arg(sample.gpuHeld);
+    if (sample.batteryPct >= 0) out << Text::tr("battery %1%").arg(sample.batteryPct);
+    return out.join(QStringLiteral(" · "));
 }
 
 QString loadName(Load load) {
@@ -1934,19 +1951,21 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
     const bool steady = last_.isValid() && last_.msecsTo(at) <= MaxGapMs && std::abs(sample.suspendNs - lastSuspendNs_) <= 10000000;
     trackFans(sample, at, steady);
     const auto watts = [&sample](const QString &key) { return sample.measured.contains(key) ? std::optional(sample.measured.value(key)) : std::nullopt; };
-    power_.append({at, phase.load, watts(MeasuredCpuPower), watts(MeasuredGpuPower), samples_ > 1 && !steady});
+    power_.append({at, phase.load, watts(MeasuredCpuPower), watts(MeasuredGpuPower), samples_ > 1 && !steady, readingsText(sample)});
     // A value that could not be read once did not change. No active scene is a value of its own.
     const auto changes = [&](QMap<QString, QString> &known, const QMap<QString, QString> &now) {
         for (auto it = now.cbegin(); it != now.cend(); ++it) {
             if (it.value().isEmpty() && !it.key().startsWith(QLatin1String("scene"))) continue;
-            if (it.key() == QLatin1String("charge_type") || it.key() == QLatin1String("battery_status")) continue;
-            if (known.contains(it.key()) && known.value(it.key()) != it.value())
-                event(at, QStringLiteral("%1 %2 → %3").arg(conditionLabel(it.key()), conditionText(it.key(), known.value(it.key())), conditionText(it.key(), it.value())));
+            const bool charging = it.key() == QLatin1String("charge_type") || it.key() == QLatin1String("battery_status"); // no trigger of a limit
+            if (!charging && known.contains(it.key()) && known.value(it.key()) != it.value())
+                event(at, QStringLiteral("%1 %2 → %3").arg(conditionLabel(it.key()), conditionText(it.key(), known.value(it.key())), conditionText(it.key(), it.value())), last_);
             known.insert(it.key(), it.value());
         }
     };
     changes(actors_, sample.actors);
     changes(conditions_, sample.conditions);
+    for (auto it = conditions_.cbegin(); it != conditions_.cend(); ++it)
+        if (!firstConditions_.contains(it.key())) firstConditions_.insert(it.key(), *it);
     const auto scene = conditions_.value(QStringLiteral("scene"));
     const auto &profile = sample.power.profile, &supply = sample.power.supply;
     if (contexts_.isEmpty()) contexts_.append({at, profile, supply, scene, {}, {}});
@@ -1956,7 +1975,7 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
         const bool newScene = scene != now.scene;
         const auto changed = [&](QString &known, const QString &now, const QString &name) {
             if (now.isEmpty() || now == known) return false;
-            if (!known.isEmpty()) event(at, QStringLiteral("%1 %2 → %3").arg(name, known, now));
+            if (!known.isEmpty()) event(at, QStringLiteral("%1 %2 → %3").arg(name, known, now), last_);
             known = now;
             return true;
         };
@@ -2060,6 +2079,44 @@ void LimitLog::addLoss(diag::Report &out) const {
     out.add(diag::Level::Review, Text::tr("The battery lost %1 while the adapter was connected.").arg(lost.join(QStringLiteral(" · "))),
             Text::tr("Only loss inside this observation is counted. This alone does not show that the adapter is too weak or faulty."));
     out.tables << t;
+}
+
+/// Everything the observation saw, in order, also when no limit changed; and the conditions at both ends.
+void LimitLog::addTimeline(diag::Report &out) const {
+    if (power_.isEmpty()) return;
+    struct Row { QDateTime at, since; QString text; diag::Level level = diag::Level::Info; };
+    QList<Row> rows;
+    for (const auto &event : events_) rows.append({event.at, event.since, event.text});
+    const auto value = [](double v) { return QString::number(std::round(v * 10) / 10); };
+    for (const auto &c : changes_) rows.append({c.at, {}, QStringLiteral("%1 %2 → %3").arg(c.limit, value(c.from), value(c.to)), diag::Level::Review});
+    for (const auto &c : brief_) rows.append({c.at, {}, Text::tr("%1 %2 → %3 in one reading only").arg(c.limit, value(c.from), value(c.to))});
+    auto losses = losses_;
+    if (drain_.recorded) losses.append(currentLoss({}));
+    for (const auto &loss : std::as_const(losses)) rows.append({loss.seen, {}, Text::tr("Battery loss on the adapter first seen"), diag::Level::Review});
+    std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.at < b.at; });
+    rows.prepend({power_.first().at, {}, Text::tr("Observation started")});
+    constexpr qsizetype MaxRows = 500;
+    diag::Table t;
+    t.title = Text::tr("Timeline");
+    t.headers = {Text::tr("Time"), Text::tr("Event"), Text::tr("Readings at that time")};
+    t.note = Text::tr("Two times mean that it happened between two readings. Events close together need not have caused each other.");
+    if (rows.size() > MaxRows) {
+        t.note += QLatin1Char(' ') + Text::tr("Only the first %1 of %2 events are listed.").arg(MaxRows).arg(rows.size());
+        rows.resize(MaxRows);
+    }
+    if (!ended.isEmpty()) rows.append({power_.last().at, {}, ended});
+    for (const auto &row : std::as_const(rows)) {
+        const auto sample = std::find_if(power_.cbegin(), power_.cend(), [&row](const PowerPoint &p) { return p.at >= row.at; });
+        t.add({row.since.isValid() ? QStringLiteral("%1 – %2").arg(clockTime(row.since), clockTime(row.at)) : clockTime(row.at), row.text,
+               shown(sample == power_.cend() ? power_.last().readings : sample->readings)}, row.level);
+    }
+    out.tables << t;
+    diag::Table c;
+    c.title = Text::tr("Conditions");
+    c.headers = {Text::tr("Condition"), Text::tr("First"), Text::tr("Last")};
+    for (auto it = firstConditions_.cbegin(); it != firstConditions_.cend(); ++it)
+        c.add({conditionLabel(it.key()), conditionText(it.key(), *it), conditionText(it.key(), conditions_.value(it.key()))});
+    if (!c.rows.isEmpty()) out.tables << c;
 }
 
 /// Each firmware limit as the kernel and as the firmware method report it, at both ends of the observation.
@@ -2394,9 +2451,10 @@ diag::Report LimitLog::report() const {
                     .arg(number(ranges_.value(driverLimit).low), number(ranges_.value(driverLimit).high)),
                 (firmwareChanged ? Text::tr("A firmware limit also changed; compare the times in the table.") : Text::tr("The firmware limits that could be read stayed the same."))
                     + QLatin1Char(' ') + Text::tr("Dynamic Boost can move this limit with the load. The component that changed it could not be identified."));
-    else if (changes_.isEmpty() && gpu.high - gpu.first >= 20) {
+    else if (std::none_of(changes_.cbegin(), changes_.cend(), [](const Change &c) { return c.limit.contains(QLatin1String("/gpu_nv_")); })
+             && gpu.high - gpu.first >= 20) { // a CPU limit says nothing about the GPU
         const bool driverRead = std::any_of(ranges_.keyBegin(), ranges_.keyEnd(), [](const QString &key) { return key.startsWith(DriverLimit); });
-        out.add(diag::Level::Info, Text::tr("GPU power rose from %1 W to %2 W without a lasting limit change.").arg(gpu.first, 0, 'f', 0).arg(gpu.high, 0, 'f', 0),
+        out.add(diag::Level::Info, Text::tr("GPU power rose from %1 W to %2 W without a lasting change of a GPU limit.").arg(gpu.first, 0, 'f', 0).arg(gpu.high, 0, 'f', 0),
                 driverRead ? Text::tr("Only consumption changed. A heavier load explains this without a change of settings.")
                            : Text::tr("The driver did not report its limit, so a change there cannot be ruled out."));
     }
@@ -2436,6 +2494,7 @@ diag::Report LimitLog::report() const {
     actors.headers = {Text::tr("Interface"), Text::tr("Last reading")};
     for (auto it = actors_.cbegin(); it != actors_.cend(); ++it) actors.add({it.key(), shown(it.value())});
     for (const auto &table : {changes, limits, contexts, measured, brief}) if (!table.rows.isEmpty()) out.tables << table;
+    addTimeline(out);
     addPhases(out);
     addFans(out);
     addDimms(out);

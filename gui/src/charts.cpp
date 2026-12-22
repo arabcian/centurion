@@ -427,7 +427,8 @@ void LineChart::mouseMoveEvent(QMouseEvent *e) {
     if (best != hover_) { hover_=best; update(); }
     if (best >= 0) {
         const auto &pt=points_.at(plottedIndices_.at(best));
-        QToolTip::showText(e->globalPosition().toPoint(), QStringLiteral("%1\n%2%3").arg(pt.label.toHtmlEscaped()).arg(pt.y,0,'g',10).arg(unit_.toHtmlEscaped()), this);
+        QToolTip::showText(e->globalPosition().toPoint(), QStringLiteral("%1\n%2%3").arg(pt.label.toHtmlEscaped()).arg(pt.y,0,'g',10).arg(unit_.toHtmlEscaped())
+            + (pt.detail.isEmpty() ? QString() : QLatin1Char('\n') + pt.detail.toHtmlEscaped()), this);
     } else QToolTip::hideText();
 }
 void LineChart::leaveEvent(QEvent *e) {

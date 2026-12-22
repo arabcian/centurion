@@ -40,8 +40,9 @@ void LimitWatch::start(const QString &launcher) {
     tick();
 }
 
-void LimitWatch::stop() {
+void LimitWatch::stop(bool complete) {
     if (!timer_.isActive()) return;
+    log_.ended = complete ? tr("Planned length reached") : tr("Stopped before the planned length");
     timer_.stop();
     stream_.stop();
     Q_EMIT finished();
@@ -63,7 +64,7 @@ void LimitWatch::readEffective(const QJsonObject &line) {
 }
 
 void LimitWatch::tick() {
-    if (clock_.elapsed() >= lengthMs_) { stop(); return; }
+    if (clock_.elapsed() >= lengthMs_) { stop(true); return; }
     if (sampling_) return;
     sampling_ = true;
     sampler_([this, self = QPointer(this)](LimitSample sample) {
