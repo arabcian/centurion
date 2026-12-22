@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Calibration
+- Opt-in `CENTURION_FAST_SCAN` now uses full idle probes for decision-uncertainty candidates, while keeping periodic full coverage, reference and confirmation probes. The default full-measurement path is unchanged. Quality and hardware acceptance are pending.
+
 ### Version numbering
 - Versions are renumbered: this release is 0.9.0 and later ones continue from it. It contains 2.0.0 and every change
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over

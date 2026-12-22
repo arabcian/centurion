@@ -1108,12 +1108,15 @@ thermal protection, memory-pressure safeguards and IO write budgets. It is
 **not validated on physical hardware** and must not be used as a privileged
 helper until its Rust/Qt tests and a paired hardware baseline comparison pass.
 
-* `CENTURION_FAST_SCAN=1`: idle/load exploratory candidates run a shorter CPU
-  suite, with every third design candidate and every reference/confirmation
-  candidate using the established full suite. Partial rows keep latency,
+* `CENTURION_FAST_SCAN=1`: only in the idle phase with an available power sensor,
+  exploratory candidates may run a shorter suite. Candidates selected to resolve
+  decision uncertainty, every third attempted run, references, dose refinements
+  and confirmations use the established full suite. Partial rows keep latency,
   throughput and memory objectives **missing**, not zero; power remains
-  measured where the corresponding power metric was sampled. The default
-  is the original full suite for every candidate.
+  measured where the corresponding power metric was sampled. This policy adds no rejection rule
+  based on partial rows. The default remains the full suite for
+  every candidate; quality, duration and energy gains of the new policy are not
+  yet validated.
 * `CENTURION_ADAPTIVE_PROBES=1`: try confidence-based stopping of the timer
   wake-up probe only after at least 4 independent windows (the full established
   duration) and 600 observed wake-ups; cap at 6 windows, so the probe is never

@@ -178,3 +178,11 @@ Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60,
 - Karar: **yazma onayı verilmedi**; kullanıcı kalan bütün maddeleri başka modele devretti.
 - Durum: **incelendi, kodlanmadı**. Simülasyonda iki aşamalı akış bugünkü bayraktan iyi, varsayılan tam ölçümden iyi değil.
 - Ölçüm tablosu, seçenekler ve kalan maddelerin tümü: `KALAN_ISLER_DEVIR_RAPORU_2026-12-22_TR.md`.
+
+### CAL-K01 — 22 Aralık 2026 uygulama kararı
+
+- Kullanıcı kararı: **1 — Yaz**, yalnız mevcut `CENTURION_FAST_SCAN` bayrağı kapsamında.
+- Durum: **kodlandı; derleme, simülasyon ve gerçek donanım kabulü açık**. Temel: `58733eb`.
+- Mevcut acquisition seçimindeki belirsiz adaylar termal sıralamadan sonra kimlikleriyle tanınır ve tam ölçülür. Keşif/coverage adayları önceki periyodik tam ölçüm politikasını korur; eksik hedefler NaN kalır. Referans, OOM izolasyonu, dose refinement ve confirmation tamdır. Bayrak kapalıyken davranış aynıdır. Dokümantasyon Idle ile sınırlandırıldı.
+- Güvenlik: mevcut `may_start` / `Clock::fits`, termal kapılar, güç kaynağı, OOM ve rollback yolları korunuyor; yeni sistem yazımı veya eşik yok. Süre sınırı için tam ölçüm maliyeti kullanılır. Statik diff incelemesi; testler çalıştırılmadı.
+- Claude: `cargo test --locked -p centurion-helpers --bin centurion-calibrate fast_scan` ve `cargo test --locked -p centurion-helpers --bin centurion-calibrate fast_probe_keeps_unmeasured_objectives_missing`; ardından tüm calibrate unit testleri. Eşit süre bütçesinde (geliştirme makineleri ve sabit tohumlarla) eski bayrak / yeni bayrak / varsayılan full karşılaştırması: regret, coverage, yanlış eleme, gerçek süre ve enerji, full/partial sayıları. Termal sıra, düşük bütçe, sensör yokluğu, AC/pil geçişi ve OOM/rollback regresyonu; gerçek Legion kabulü ayrı. Holdout/AT-A3 eşiklerine veya baseline'a dokunma. Kanıt olmadan kalite veya süre kazanımı iddia etme.

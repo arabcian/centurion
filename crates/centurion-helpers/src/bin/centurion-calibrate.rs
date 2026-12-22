@@ -1899,12 +1899,17 @@ impl QualityBase {
 /// placement and random 5-7 blocks there: no gain over a fixed gap (classic coverage fell).
 fn ref_due(i: usize) -> bool { i % 6 == 5 }
 
-/// Whether a phase may shorten its design runs (`CENTURION_FAST_SCAN`: no heap/THP probes in two
-/// runs of three; such a run keeps only its power objective). Idle only: in the load phase the
+/// Whether a phase may shorten exploratory design runs (`CENTURION_FAST_SCAN`: a short run
+/// keeps only its power objective). Idle only: in the load phase the
 /// shorter workload took the memory work out of the package-power window, so the shortened run's
 /// power was not the full runs' power. Never without a power reading for the session's source: a
 /// shortened run would then carry no objective at all and still count as a run.
 fn fast_scan_ok(phase: Phase, enabled: bool, power_sensor: bool) -> bool { enabled && phase == Phase::Idle && power_sensor }
+
+/// Keep full measurements for decision-driven candidates, references and the periodic coverage floor.
+fn full_design_probe(fast_scan: bool, is_ref: bool, decision_probe: bool, next_try: usize) -> bool {
+    !fast_scan || is_ref || decision_probe || next_try % 3 == 0
+}
 
 /// Baseline shift once the session has exactly two reference runs (None before and after: the
 /// check runs once, as early as it can; `Design::commit` repeats it with every later reference).
@@ -1919,13 +1924,12 @@ impl Design<'_> {
     fn may_start(&self, cfg: &Cfg, full: bool) -> bool {
         self.clock.fits(self.left_s(), full, is_hot(cfg), cfg.is_empty())
     }
-    fn exec(&mut self, cal: &mut Calibration, rn: &mut Runner, cfg: &Cfg) -> Result<(), String> {
+    fn exec(&mut self, cal: &mut Calibration, rn: &mut Runner, cfg: &Cfg, decision_probe: bool) -> Result<(), String> {
         let t = Instant::now();
         let refused = rn.refused(cfg);
-        // Full references, OOM isolation, dose refinement, confirmation and every
-        // third design candidate retain the established benchmark. All others may
-        // skip expensive heap/THP child probes when explicitly enabled.
-        let full = !self.fast_scan || cfg.is_empty() || (self.tries + usize::from(!refused)) % 3 == 0;
+        // Decision-driven probes always measure every objective in the established suite;
+        // exploratory probes may be shortened, retaining the periodic full coverage.
+        let full = full_design_probe(self.fast_scan, cfg.is_empty(), decision_probe, self.tries + usize::from(!refused));
         // The phase's time is checked before every run, with that run's own cost: a design run
         // started near the end used to run on, and the closing reference after it, past the budget.
         if !refused && !self.may_start(cfg, full) { self.clock.late += 1; return Ok(()); }
@@ -2097,18 +2101,18 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     }
 
     // 1. Space-filling: balanced over knobs, values and knob pairs, crowded runs with the depth.
-    d.exec(cal, rn, &none)?;
+    d.exec(cal, rn, &none, false)?;
     let mut n = 0;
     let init: Vec<Cfg> = model::design(&design_factors(&factors, &rn.unwritable), n_init, &mut rng, &dp.mix, &prior).into_iter().filter(|c| !cal.avoid_cfg(c)).collect();
     'init: for chunk in init.chunks(6) {
         for cfg in cool_first(chunk.to_vec()) {
             if d.secs.is_finite() && d.t0.elapsed().as_secs_f64() > d.secs * (n_init as f64 / n_total as f64 + 0.1) { break 'init; }
-            d.exec(cal, rn, &cfg)?;
-            if ref_due(n) { d.exec(cal, rn, &none)?; }
+            d.exec(cal, rn, &cfg, false)?;
+            if ref_due(n) { d.exec(cal, rn, &none, false)?; }
             n += 1;
         }
     }
-    d.exec(cal, rn, &none)?;
+    d.exec(cal, rn, &none, false)?;
     d.commit(cal, rn);
     d.retune.run(cal, phase, 2);
     save(cal)?;
@@ -2136,6 +2140,9 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
         // Settled (progressive) or nothing to ask: the time goes to coverage the log still lacks.
         let seen: Vec<Cfg> = prior.iter().cloned().chain(d.runs.iter().map(|r| r.cfg.clone())).collect();
         let open = design_factors(&factors, &rn.unwritable);
+        // Preserve the identity of uncertainty-driven picks through thermal reordering.
+        // Coverage picks that also occur in this set are conservatively measured in full.
+        let decision_picks = if d.fast_scan && !settled { an.picks.clone() } else { Vec::new() };
         let picks = if settled || an.picks.is_empty() {
             if settled && !exploring { eprintln!("{name}: decisions are settled; the rest of the session fills gaps ({})", dp.name); exploring = true; }
             model::design(&open, dp.batch, &mut rng, &dp.mix, &seen).into_iter().filter(|c| !cal.avoid_cfg(c)).collect()
@@ -2147,10 +2154,10 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
         for cfg in thermal_block(picks, batches) {
             if cal.avoid_cfg(&cfg) || rn.refused(&cfg) { continue; }
             attempted = true;
-            d.exec(cal, rn, &cfg)?;
+            d.exec(cal, rn, &cfg, decision_picks.contains(&cfg))?;
         }
         if !attempted { break; }
-        d.exec(cal, rn, &none)?;
+        d.exec(cal, rn, &none, false)?;
         d.commit(cal, rn);
         batches += 1;
         if batches % 4 == 0 && (d.runs.len().saturating_sub(last_retune_rows) >= 8 || batches % 12 == 0) {
@@ -2171,11 +2178,11 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             if !tries.is_empty() {
                 eprintln!("\n{name}: refining {} dose(s) between measured levels", tries.len());
                 for (i, cfg) in tries.iter().enumerate() {
-                    d.exec(cal, rn, cfg)?;
-                    if dp.reps >= 3 { d.exec(cal, rn, cfg)?; }
-                    if i % 3 == 2 { d.exec(cal, rn, &none)?; }
+                    d.exec(cal, rn, cfg, false)?;
+                    if dp.reps >= 3 { d.exec(cal, rn, cfg, false)?; }
+                    if i % 3 == 2 { d.exec(cal, rn, &none, false)?; }
                 }
-                d.exec(cal, rn, &none)?;
+                d.exec(cal, rn, &none, false)?;
                 d.commit(cal, rn);
             }
         }
@@ -2196,12 +2203,12 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                 // The scale the model was trained on, frozen before the confirmation runs (`Scale`).
                 let scale = row_scale(&d.runs, phase, &d.meta);
                 let oom0 = rn.oom_uncertain.len();
-                d.exec(cal, rn, &none)?;
+                d.exec(cal, rn, &none, false)?;
                 for (r, ord) in confirm_order(uniq.len(), reps, seed).into_iter().enumerate() {
-                    for i in ord { d.exec(cal, rn, &uniq[i].0)?; }
-                    if r % 2 == 1 && r + 1 < reps { d.exec(cal, rn, &none)?; }
+                    for i in ord { d.exec(cal, rn, &uniq[i].0, false)?; }
+                    if r % 2 == 1 && r + 1 < reps { d.exec(cal, rn, &none, false)?; }
                 }
-                d.exec(cal, rn, &none)?;
+                d.exec(cal, rn, &none, false)?;
                 // Training: every run of the session on its own scale, as before. The check: the
                 // confirmation's runs on the frozen scale, against their own references.
                 let rows = compute_rows(&d.runs, phase, sess, kernel, n_total, &d.meta);
@@ -4464,10 +4471,10 @@ mod tests {
         let mut cal = Calibration::default();
         // Too few runs to make rows: nothing to keep, and no empty session record either.
         d.runs.push(run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]));
-        assert!(d.exec(&mut cal, &mut rn, &Vec::new()).is_err());
+        assert!(d.exec(&mut cal, &mut rn, &Vec::new(), false).is_err());
         assert!(cal.rows.is_empty() && cal.quality.is_empty());
         for i in 1..6 { d.runs.push(Run { order: i, ..run(if i % 3 == 0 { Vec::new() } else { vec![("vm.a".into(), "1".into())] }, &[(Metric::WakeP99Us, 100.0 + i as f64)]) }); }
-        assert!(d.exec(&mut cal, &mut rn, &Vec::new()).is_err());
+        assert!(d.exec(&mut cal, &mut rn, &Vec::new(), false).is_err());
         assert_eq!(cal.rows.iter().filter(|r| r.sess == 7 && r.phase == Phase::Idle).count(), 6, "the measured runs are in the signature");
         assert_eq!(cal.quality.len(), 1);
     }
@@ -4499,6 +4506,23 @@ mod tests {
         // What the kernel refuses is the kernel's state, not the phase's: the session's list stays whole
         // (progressive sessions read it to leave those values out of their designs).
         assert_eq!(q["refused_values"], json!([["vm.a", "9"], ["vm.b", "1"]]));
+    }
+
+    #[test]
+    fn fast_scan_full_probes_follow_decision_picks() {
+        for attempt in 1..=6 {
+            assert!(full_design_probe(false, false, false, attempt));
+            assert!(full_design_probe(true, true, false, attempt));
+            assert!(full_design_probe(true, false, true, attempt));
+            assert_eq!(full_design_probe(true, false, false, attempt), attempt % 3 == 0);
+        }
+        // Thermal ordering may move an uncertain hot candidate after a cool coverage probe.
+        let hot = vec![("ctx.heat".into(), "hot".into()), ("vm.a".into(), "1".into())];
+        let cool = vec![("vm.b".into(), "1".into())];
+        let decision_picks = [hot.clone()];
+        let ordered = cool_first(vec![hot, cool]);
+        assert!(!full_design_probe(true, false, decision_picks.contains(&ordered[0]), 1));
+        assert!(full_design_probe(true, false, decision_picks.contains(&ordered[1]), 2));
     }
 
     #[test]
