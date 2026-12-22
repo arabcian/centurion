@@ -10,8 +10,11 @@
 | Kısa çekirdek başına test artık "uzun doğrulama" sayılmıyor: toplam süre test edilen CPU sayısına bölünüyor. Eski kayıtlar da düzelir; CPU listesi olmayan kayıt toplamda 20 dakikaya ulaşıyorsa "length unknown" | `db2a403` |
 | Ryzen Curve rozetinin ipucu yükün tam adını yazıyor; yinelenen "Recently used" çevirisi silindi | `d6329ec` |
 | `fftram` / `mem` yanlış sonuç verir ve makine denetimi hatası ya da kilitlenme olmazsa rozet sarı "⚠ RAM veya çekirdek" | `e60b4c9` |
+| tMRD / tMOD sırası `irusanov/ZenStates-Core` kaynağıyla doğrulandı (aşağıya bakın); değer değişmedi, kod yorumu güncellendi | bu notla aynı commit |
 
-Bu listede açık kod işi kalmadı. Kalanların hepsi gerçek donanım veya dış kaynak ister.
+**tMRD / tMOD:** ZenStates-Core `Dictionaries/DDR5Dictionary.cs`, `0x50234`: MRD 5:0, MOD 13:8, MRDPDA 21:16, MODPDA 29:24.
+`memory_spd.rs` içindeki sırayla aynı. Kaynak, kullanıcının verdiği `ZenStates-Core-master.zip` dosyasıdır (sürümü zip'te yazmıyor).
+Aynı karşılaştırmada çıkan farklar bölüm 3'tedir ve kodda **değiştirilmedi**.
 
 ## 2. Gerçek donanımda kabul
 
@@ -20,8 +23,8 @@ izniyle, açık işler kaydedildikten sonra çalıştırılmalı.
 
 | # | Kontrol | Beklenen |
 |---|---|---|
-| 1 | Bellek penceresi: GDM, komut hızı, power-down, yenileme modu, AOD değerleri | BIOS'takiyle aynı |
-| 2 | tMRD ve tMOD (`crates/centurion-helpers/src/memory_spd.rs`) | Bölüm 3'e bakın |
+| 1 | Bellek penceresi: GDM, komut hızı, power-down, yenileme modu, AOD değerleri | BIOS'takiyle aynı. Power-down ve yenileme modu için bölüm 3'e bakın |
+| 2 | tMRD ve tMOD, ZenTimings ile karşılaştırma (isteğe bağlı; sıra kaynaktan doğrulandı) | Aynı değerler |
 | 3 | `cpu_uncap` | Sınır kalkar; boost, governor, EPP ve en düşük saat eski değerinde kalır |
 | 4 | CPU profili olan sahne uygulanır, bir şey değiştirilmez | SMU limit uyarısı **çıkmaz**. Limit dışarıdan değişirse çıkar, geri yazılmaz |
 | 5 | Sağlık → güç sınırları → "Bu Sınırları Neler Değiştirebilir" | Makinedeki `bios_limit`, `amd_pmf`, `nvidia-powerd` durumuyla aynı |
@@ -36,16 +39,31 @@ izniyle, açık işler kaydedildikten sonra çalıştırılmalı.
 Sarı rozet için gerçek hata üretmeyin. Metnin sığdığı, yedeği alınmış `~/.local/state/centurion/cpustress.json` içindeki
 bir kaydın `verdict` alanını `fail`, `load` alanını `mem`, `faults` alanını `0` yaparak görülebilir; sonra yedek geri konur.
 
-## 3. Doğrulanamayanlar
+## 3. Açık kod kararları: ZenStates-Core ile farklar
 
-- **tMRD / tMOD sırası:** ZenSMU'dan alındı. Eldeki okumada ikisi de 40, tMRDPDA ve tMODPDA da 32 olduğu için hangisinin
-  hangisi olduğu anlaşılamıyor. `irusanov/ZenStates-Core` deposuna erişim reddedildi. İki değerin farklı olduğu bir
-  okuma ya da bu depoya erişim gerekli.
-- **MCE birim adları:** ancak gerçek bir bellek denetleyicisi, Fabric veya SMU kaydıyla sınanabilir. Hata üretmeye çalışmayın.
+Hepsi `crates/centurion-helpers/src/memory_spd.rs` içinde. Eldeki 9955HX3D okumasında sonuç değiştirmezler (A–C) ya da o
+okumada ilgili kayıt yoktur (D–F). Fark tek kaynağa dayanır; hangisinin doğru olduğu donanımda görülmedi.
+
+| # | Alan | Centurion | ZenStates-Core | Etki |
+|---|---|---|---|---|
+| A | tWrWrSd (`0x224`) | 11:8 | 13:8 | Değer 16 veya üstüyse kırpılır. `safe_floor()` bu değeri kullandığı için BIOS düzenleyicisinin güvenli tabanı olması gerekenden **düşük** çıkar ve ek onay sorulmayabilir. **Önce bu**; düzeltme genişliği 4'ten 6'ya çıkarmaktır |
+| B | tPHYWRD (`0x258`) | 31:24 | 26:24 (29:28 = PARINL) | PARINL sıfır değilse yanlış gösterilir; yalnız gösterim |
+| C | tSTAG (`0x250`) | 23:16 | 26:16 | 256 ve üstü kırpılır; yalnız gösterim |
+| D | tRFC1 / tRFC2 | Yalnız `0x260` (CS0) | İlk etkin CS'nin yazmacı (`0x260 + 4 × CS`) | CS0 boşsa yanlış değer. `controller_modes` içindeki "as tRFC1/tRFC2 above" yorumu da bu yüzden doğru değil |
+| E | Power-down türü (`0x12C`, bit 29) | 0 active, 1 precharge | "0 = Full, 1 = Partial ?" (kaynak da emin değil) | Etiket yanlış olabilir; açık/kapalı bilgisi (bit 28) iki tarafta aynı |
+| F | Yenileme modu (`0x12C`) | Yalnız 18:16; 2 değeri "2x" sayılır | 18:16 ile bit 1 ve 19: Normal, FGR, Mixed, Per-Bank Only; 2 ayrılmış | Banka başına yenileme gösterilmiyor |
+
+ZenStates-Core ayrıca `0x200–0x2DF` yazmaçlarını etkin bellek P-state'ine göre (`0xD6C`, bit 2:0) okur; Centurion hep P-state 0'ı
+okur. Kaynak bunu APU'lar için gerekli görüyor; `read_umc()` family 0x19 ve üstü APU'larda da çalışır.
+
+## 4. Doğrulanamayanlar
+
+- **MCE birim adları:** ZenStates-Core'da MCE çözümü yok, oradan doğrulanamaz. Ancak gerçek bir bellek
+  denetleyicisi, Fabric veya SMU kaydıyla sınanabilir. Hata üretmeye çalışmayın.
 - **Varsayım:** ani yük değişimi ve çekirdekler arası geçiş, kararsız bir offset'i diğer yüklerden önce yakalar.
   Karşılaştırmak için bilinen kararsız bir offset gerekir.
 
-## 4. Bilinen sınırlar
+## 5. Bilinen sınırlar
 
 - Rozet yalnız profilin en son biten testini gösterir. Önce SSE, sonra `mem` hata verirse sarı görünür; SSE hatası
   geçmiş listesinde kalır.
@@ -53,7 +71,7 @@ bir kaydın `verdict` alanını `fail`, `load` alanını `mem`, `faults` alanın
   kadar çalıştığı bilinmez, ama etiket bu planlanan süreye göre verilir.
 - Durdurulan bir testte toplam süre bütün CPU'lara bölünür; sırası gelmeyen çekirdekler ayrıca belirtilmez.
 
-## 5. Verilmiş kararlar, yeniden açmayın
+## 6. Verilmiş kararlar, yeniden açmayın
 
 - UMC'ye doğrudan zamanlama yazılmaz; bellek salt okunur.
 - SMU limitleri otomatik geri yazılmaz, yalnız uyarı verilir.
@@ -64,7 +82,7 @@ bir kaydın `verdict` alanını `fail`, `load` alanını `mem`, `faults` alanın
 - RAM kullanan yüklerin hatası rozette sarıdır; makine denetimi hatası, kilitlenme ve çökme kırmızı kalır.
 - `experimental`, `main` ile aynı commit'te tutulur; `main` yalnız kullanıcının onayıyla ilerler.
 
-## 6. Doğrulama
+## 7. Doğrulama
 
 ```bash
 cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON && cmake --build build

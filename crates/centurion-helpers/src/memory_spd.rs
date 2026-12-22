@@ -277,7 +277,8 @@ const UMC_FIELDS: &[(&str, u32, u32, u32)] = &[
     ("tWrWrScl", 0x224, 24, 6), ("tWrWrSc", 0x224, 16, 4), ("tWrWrSd", 0x224, 8, 4), ("tWrWrDd", 0x224, 0, 4),
     ("tWrRd", 0x228, 0, 4), ("tRdWr", 0x228, 8, 6),
     ("tREFI", 0x230, 0, 16),
-    // Order from ZenSMU ops/memory/umc.rs. Our capture runs equal pairs (40/40, 32/32), so it cannot confirm which is which.
+    // Order from ZenSMU ops/memory/umc.rs and ZenStates-Core DDR5Dictionary.cs, which agree. Our capture runs equal
+    // pairs (40/40, 32/32), so it cannot confirm it by itself.
     ("tMRD", 0x234, 0, 6), ("tMOD", 0x234, 8, 6), ("tMRDPDA", 0x234, 16, 6), ("tMODPDA", 0x234, 24, 6),
     ("tSTAG", 0x250, 16, 8),
     ("tPHYWRL", 0x258, 8, 8), ("tPHYRDL", 0x258, 16, 8), ("tPHYWRD", 0x258, 24, 8),
