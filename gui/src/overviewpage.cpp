@@ -6,6 +6,7 @@
 #include "monitorstatus.h"
 #include "perfprobe.h"
 #include "dgpupage.h"
+#include "experimentalui.h"
 #include "reportpreview.h"
 #include "sysinfo.h"
 #include "telemetryservice.h"
@@ -25,10 +26,13 @@
 #include <QFrame>
 #include <QFutureWatcher>
 #include <QGridLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QResizeEvent>
@@ -40,6 +44,7 @@
 #include <QTime>
 #include <QTimer>
 #include <QToolButton>
+#include <QTreeView>
 #include <QPointer>
 #include <QPromise>
 #include <QThreadPool>
@@ -127,7 +132,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(scroll_);
     auto *content = new QWidget;
     auto *outer = new QVBoxLayout(content);
-    outer->setAlignment(Qt::AlignTop);
+    if (!theme::experimentalEnabled()) outer->setAlignment(Qt::AlignTop);  // else the panels below take the spare height
     outer->setContentsMargins(8, 6, 8, 6);
     outer->setSpacing(6);
 
@@ -152,6 +157,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     titleFont.setPointSize(titleFont.pointSize() + 5);
     titleFont.setBold(true);
     summary_->setFont(titleFont);
+    if (theme::experimentalEnabled()) summary_->setProperty("role", "tileValue");
     theme::bindPresentation(summary_, [this] {
         summary_->setStyleSheet(QStringLiteral("color:%1").arg(stale_ ? theme::WARN : levelColor(worst_)));
     });
@@ -159,17 +165,25 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     headline->addWidget(summary_, 1);
     refreshButton_ = new QPushButton(tr("Check now"));
     connect(refreshButton_, &QPushButton::clicked, this, &OverviewPage::refresh);
-    headline->addWidget(refreshButton_);
+    if (!theme::experimentalEnabled()) headline->addWidget(refreshButton_);
     heroLayout->addLayout(headline);
     counts_ = new QLabel;
     counts_->setWordWrap(true);
     counts_->setProperty("tone", "dim");
-    heroLayout->addWidget(counts_);
+    if (!theme::experimentalEnabled()) heroLayout->addWidget(counts_);
     status_ = new QLabel;
     status_->setTextFormat(Qt::PlainText);
     status_->setWordWrap(true);
     status_->setProperty("tone", "muted");
-    heroLayout->addWidget(status_);
+    if (theme::experimentalEnabled()) {
+        auto *line = new QHBoxLayout;  // counts at the left, the time of the check at the right
+        line->addWidget(counts_, 1);
+        line->addWidget(status_, 1);
+        status_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        heroLayout->addLayout(line);
+    } else {
+        heroLayout->addWidget(status_);
+    }
     sensorStatus_ = new QLabel;
     sensorStatus_->setTextFormat(Qt::PlainText); sensorStatus_->setWordWrap(true); sensorStatus_->setProperty("tone", "muted");
 
@@ -245,11 +259,20 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     triageButton->setMenu(menu);
     triageButton->setToolTip(tr("Nothing is changed and a sleeping dGPU is not woken."));
 
-    actions->addWidget(triageButton);
-    actions->addStretch();
-    actions->addWidget(details);
-    heroLayout->addLayout(actions);
-    heroLayout->addWidget(extra);
+    if (theme::experimentalEnabled()) {
+        // The actions stand beside the verdict: no row of their own.
+        headline->setSpacing(theme::GAP_S);
+        headline->addWidget(triageButton);
+        headline->addWidget(refreshButton_);
+        delete actions;
+        delete details;  // "What Was Checked" below shows them without a click
+    } else {
+        actions->addWidget(triageButton);
+        actions->addStretch();
+        actions->addWidget(details);
+        heroLayout->addLayout(actions);
+        heroLayout->addWidget(extra);
+    }
 
     auto *recommend = advice_ = new QFrame;
     recommend->hide();
@@ -291,6 +314,34 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     grid_ = new QGridLayout;
     grid_->setSpacing(8);
     outer->addLayout(grid_);
+    if (theme::experimentalEnabled()) {
+        // The cards are as tall as their facts; the rest of the page shows what happened and what was looked at.
+        events_ = new QTreeView;
+        events_->setObjectName(QStringLiteral("healthRecentEvents"));
+        events_->setAccessibleName(tr("Recent Events"));
+        events_->setRootIsDecorated(false);
+        events_->setAlternatingRowColors(true);
+        events_->setUniformRowHeights(true);
+        events_->setMinimumHeight(fontMetrics().height() * 5);
+        connect(events_, &QTreeView::activated, this, [this] { Q_EMIT openPage(QStringLiteral("monitor")); });
+        noEvents_ = new QLabel(tr("No kernel or driver events recorded."));
+        noEvents_->setProperty("tone", "dim");
+        noEvents_->setAlignment(Qt::AlignCenter);
+        noEvents_->setWordWrap(true);
+        auto *recent = new QGroupBox(tr("Recent Events"));
+        auto *recentLayout = new QVBoxLayout(recent);
+        recentLayout->addWidget(events_, 1);
+        recentLayout->addWidget(noEvents_, 1);
+        events_->hide();
+        auto *checked = new QGroupBox(tr("What Was Checked"));
+        auto *checkedLayout = new QVBoxLayout(checked);
+        checkedLayout->addWidget(extra);
+        extra->show();
+        auto *panels = new experimentalui::ColumnBox(theme::GAP_S);
+        panels->addPart(recent);
+        panels->addPart(checked);
+        outer->addWidget(panels, 1);
+    }
     scroll_->setWidget(content);
 
     auto *bottom = new QHBoxLayout;
@@ -299,6 +350,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
     more->addWidget(hint);
+    if (theme::experimentalEnabled()) more->addStretch(1);
     auto *bTools = new QPushButton(tr("Browse System Tools"));
     bTools->setToolTip(tr("Open the searchable tool directory without running any diagnostic."));
     connect(bTools, &QPushButton::clicked, this, [this] { Q_EMIT openPage(QStringLiteral("tools")); });
@@ -353,14 +405,23 @@ void OverviewPage::resizeEvent(QResizeEvent *e) {
 
 void OverviewPage::layoutCards() {
     if (!scroll_ || cards_.isEmpty()) return;
-    const int columns = scroll_->viewport()->width() >= 760 ? 2 : 1;
-    if (columns_ == columns) return;
-    columns_ = columns;
-    for (QFrame *card : cards_) grid_->removeWidget(card);
-    for (int i = 0; i < cards_.size(); ++i)
-        grid_->addWidget(cards_.at(i), i / columns, i % columns, Qt::AlignTop);
-    grid_->setColumnStretch(0, 1);
-    grid_->setColumnStretch(1, columns == 2 ? 1 : 0);
+    const int width = scroll_->viewport()->width();
+    const bool cardsFill = theme::experimentalEnabled();
+    const int columns = cardsFill && width >= 1100 ? 4 : width >= (cardsFill ? 560 : 760) ? 2 : 1;
+    if (columns_ != columns) {
+        columns_ = columns;
+        for (QFrame *card : cards_) grid_->removeWidget(card);
+        for (int i = 0; i < cards_.size(); ++i)
+            grid_->addWidget(cards_.at(i), i / columns, i % columns, cardsFill ? Qt::Alignment() : Qt::AlignTop);
+        for (int c = 0; c < std::max(4, grid_->columnCount()); ++c) grid_->setColumnStretch(c, c < columns ? 1 : 0);
+    }
+    if (!cardsFill) return;
+    // Every row as tall as the tallest card: mirrored rows, whatever each one lists.
+    const int rows = (int(cards_.size()) + columns - 1) / columns;
+    const int cardWidth = (width - 16 - (columns - 1) * grid_->horizontalSpacing()) / columns;
+    int tallest = 0;
+    for (const QFrame *card : std::as_const(cards_)) tallest = std::max(tallest, card->layout()->heightForWidth(cardWidth));
+    for (int r = 0; r < std::max(rows, grid_->rowCount()); ++r) grid_->setRowMinimumHeight(r, r < rows ? tallest : 0);
 }
 
 
@@ -479,6 +540,21 @@ void OverviewPage::onReply(const QJsonObject &r) {
     latestCards_ = incoming;
     status_->setText(tr("Last checked %1 · Only logged and available indicators are assessed").arg(checkedAt_));
     updateCards();
+}
+
+void OverviewPage::setEvents(QAbstractItemModel *events) {
+    if (!events_) return;  // Classic has no such panel
+    events_->setModel(events);
+    events_->setColumnHidden(2, true);  // the component: the sentence names it
+    for (int column : {0, 1}) events_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    const auto show = [this, events] {
+        events_->setVisible(events->rowCount() > 0);
+        noEvents_->setVisible(events->rowCount() == 0);
+    };
+    connect(events, &QAbstractItemModel::rowsInserted, this, show);
+    connect(events, &QAbstractItemModel::rowsRemoved, this, show);
+    connect(events, &QAbstractItemModel::modelReset, this, show);
+    show();
 }
 
 void OverviewPage::setKernelAvailable(bool available) {
@@ -661,9 +737,29 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         auto *detail = new QWidget;
         auto *detailLayout = new QVBoxLayout(detail);
         detailLayout->setContentsMargins(0, 0, 0, 0);
-        col->addWidget(detail);
+        col->addWidget(detail, theme::experimentalEnabled() ? 1 : 0);
+        if (theme::experimentalEnabled()) {
+            auto *figure = new QLabel(cardFigure(c));
+            figure->setObjectName(QStringLiteral("healthCardFigure"));
+            figure->setProperty("role", "tileValue");
+            figure->setTextFormat(Qt::PlainText);
+            figure->setWordWrap(true);
+            detailLayout->addWidget(figure);
+            // Battery and dGPU are shares of a whole: a bar says how much at a glance.
+            const QString share = id == QLatin1String("battery") ? QStringLiteral("health")
+                                : id == QLatin1String("dgpu") ? QStringLiteral("awake_pct") : QString();
+            if (level != kNoData && !share.isEmpty()) {
+                auto *bar = new QProgressBar;
+                bar->setObjectName(QStringLiteral("meterBar"));
+                bar->setTextVisible(false);
+                bar->setValue(std::clamp(qRound(c.value(share).toDouble()), 0, 100));
+                bar->setAccessibleName(cardTitle(id));
+                detailLayout->addWidget(bar);
+            }
+        }
         // Keep actionable findings open. The other rows still show their state in words.
-        if (acknowledged || level <= kOk) {
+        // Experimental has room for every card's facts: nothing to open.
+        if (!theme::experimentalEnabled() && (acknowledged || level <= kOk)) {
             auto *toggle = new QToolButton;
             toggle->setAutoRaise(true);
             toggle->setCheckable(true);
@@ -686,6 +782,26 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         body->setTextFormat(Qt::PlainText);
         body->setProperty("tone", "dim");
         detailLayout->addWidget(body);
+        if (theme::experimentalEnabled()) {
+            // The recorded values, one per line, in place of the sentence that lists them.
+            const auto facts = cardFacts(c);
+            detailLayout->setSpacing(theme::GAP_XS);
+            for (const auto &[name, value] : facts) {
+                auto *row = new QHBoxLayout;
+                auto *caption = new QLabel(name);
+                caption->setProperty("tone", "dim");
+                auto *reading = new QLabel(value);
+                reading->setProperty("role", "rowValue");
+                reading->setTextFormat(Qt::PlainText);
+                reading->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                row->addWidget(caption, 1);
+                row->addWidget(reading);
+                detailLayout->addLayout(row);
+            }
+            body->setVisible(facts.isEmpty());
+            if (!facts.isEmpty()) card->setToolTip(body->text());
+            detailLayout->addStretch(1);
+        }
         auto *buttons = new QHBoxLayout;
         buttons->addStretch(1);
         if (level > kOk && !acknowledged) {
@@ -832,6 +948,74 @@ QString OverviewPage::cardTitle(const QString &id) {
     if (id == QLatin1String("dgpu")) return tr("dGPU awake time today");
     if (id == QLatin1String("sleep")) return tr("Sleep drain");
     return id;
+}
+
+// The one number or word of a card; the body says it in full.
+QString OverviewPage::cardFigure(const QJsonObject &c) {
+    const QString id = c.value(QStringLiteral("id")).toString();
+    const auto count = [&c](const char *key) { return c.value(QLatin1String(key)).toInt(); };
+    if (c.value(QStringLiteral("level")).toInt(kNoData) == kNoData) return QStringLiteral("—");
+    if (id == QLatin1String("kernel")) return tr("%1 in 24 h").arg(count("crit24") + count("err24"));
+    if (id == QLatin1String("unclean")) return tr("%1 of %2 boots").arg(count("unclean")).arg(count("boots"));
+    if (id == QLatin1String("battery")) return QStringLiteral("%1 %").arg(c.value(QStringLiteral("health")).toDouble(), 0, 'f', 0);
+    if (id == QLatin1String("cooling")) {
+        const QString verdict = c.value(QStringLiteral("verdict")).toString();
+        return verdict == QLatin1String("ok") ? tr("Stable") : verdict == QLatin1String("watch") ? tr("Near the limit")
+             : verdict == QLatin1String("warn") ? tr("At the limit") : tr("Inconclusive");
+    }
+    if (id == QLatin1String("disk")) return tr("%1 of %2 clean").arg(count("disks") - count("faulty") - count("caution")).arg(count("disks"));
+    if (id == QLatin1String("backup")) {
+        const qint64 age = c.value(QStringLiteral("age_days")).toInteger(-1);
+        return age < 0 ? QStringLiteral("—") : age == 0 ? tr("Today") : tr("%1 day(s) ago").arg(age);
+    }
+    if (id == QLatin1String("dgpu")) return tr("%1 % awake").arg(c.value(QStringLiteral("awake_pct")).toDouble(), 0, 'f', 0);
+    if (id == QLatin1String("sleep")) {
+        const QJsonValue perHour = c.value(QStringLiteral("per_hour"));
+        return perHour.isDouble() ? tr("%1 % per hour").arg(perHour.toDouble(), 0, 'f', 1) : tr("%1 sleep(s)").arg(count("sleeps"));
+    }
+    return QStringLiteral("—");
+}
+
+// Name and value of everything the helper recorded for a card. Empty where only the sentence of cardBody() fits:
+// nothing recorded, or an archive whose verification needs explaining.
+QList<std::pair<QString, QString>> OverviewPage::cardFacts(const QJsonObject &c) {
+    const QString id = c.value(QStringLiteral("id")).toString();
+    if (c.value(QStringLiteral("level")).toInt(kNoData) == kNoData) return {};
+    const auto count = [&c](const char *key) { return QString::number(c.value(QLatin1String(key)).toInt()); };
+    const QDate sampled = QDate::fromString(c.value(QStringLiteral("date")).toString(), Qt::ISODate);
+    const QString date = sampled.isValid() ? sampled.toString(Qt::ISODate) : tr("Unknown");
+    if (id == QLatin1String("kernel"))
+        return {{tr("Critical, last 24 h"), count("crit24")}, {tr("Errors, last 24 h"), count("err24")},
+                {tr("Critical, last 7 days"), count("crit7")}, {tr("Errors, last 7 days"), count("err7")}};
+    if (id == QLatin1String("unclean"))
+        return {{tr("Boots checked"), count("boots")}, {tr("Ended unexpectedly"), count("unclean")}, {tr("Marked reviewed"), count("reviewed")}};
+    if (id == QLatin1String("battery"))
+        return {{tr("Full charge"), QStringLiteral("%1 Wh").arg(c.value(QStringLiteral("full_wh")).toDouble(), 0, 'f', 1)}, {tr("Measured"), date}};
+    if (id == QLatin1String("cooling")) {
+        const qint64 stamp = c.value(QStringLiteral("t")).toInteger();
+        return {{tr("Last load test"), stamp > 0 && stamp <= QDateTime::currentSecsSinceEpoch()
+                     ? QDateTime::fromSecsSinceEpoch(stamp).date().toString(Qt::ISODate) : tr("Unknown")}};
+    }
+    if (id == QLatin1String("disk")) {
+        QList<std::pair<QString, QString>> facts{{tr("Drives"), count("disks")}, {tr("SMART warnings"), count("faulty")},
+                                                 {tr("Wear or new media errors"), count("caution")}, {tr("Checked"), date}};
+        if (const QString name = c.value(QStringLiteral("name")).toString(); !name.isEmpty()) facts.append({tr("Drive"), name});
+        return facts;
+    }
+    if (id == QLatin1String("dgpu")) {
+        // "hours" is the battery time watched today; "awake_pct" the GPU's awake share of it.
+        const double hours = c.value(QStringLiteral("hours")).toDouble();
+        const double awake = hours * c.value(QStringLiteral("awake_pct")).toDouble() / 100;
+        const auto h = [](double v) { return QStringLiteral("%1 h").arg(v, 0, 'f', 1); };
+        return {{tr("Time on battery"), h(hours)}, {tr("Awake"), h(awake)}, {tr("Asleep"), h(hours - awake)}};
+    }
+    if (id == QLatin1String("sleep")) {
+        const QJsonValue perHour = c.value(QStringLiteral("per_hour"));
+        return {{tr("Sleeps, last 7 days"), count("sleeps")},
+                {tr("Drain on battery"), perHour.isDouble() ? tr("%1 % per hour").arg(perHour.toDouble(), 0, 'f', 1) : tr("Not measured")},
+                {tr("dGPU errors on wake"), count("dgpu_errors")}};
+    }
+    return {};
 }
 
 QString OverviewPage::cardBody(const QJsonObject &c) {

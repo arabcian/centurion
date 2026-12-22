@@ -10,6 +10,8 @@
 #include <memory>
 #include "sysinfo.h"
 
+class QAbstractItemModel;
+class QTreeView;
 class QComboBox;
 class QGridLayout;
 class QLabel;
@@ -27,6 +29,8 @@ public:
     explicit OverviewPage(QWidget *parent = nullptr);
     ~OverviewPage() override;
     void setKernelAvailable(bool available);
+    /// The event list of Events & Alerts (newest first): shown live under the cards, nothing is read twice.
+    void setEvents(QAbstractItemModel *events);
     void refresh();          // coalesce refresh requests while the helper is running
     void scheduleRefresh();  // a kernel fault arrived: refresh once the burst is over
     int worst() const { return worst_; }  // -1 no data, 0 ok, 1 watch, 2 attention
@@ -59,6 +63,8 @@ private:
     void showRecommendation(const QJsonArray &cards);
     static QString cardTitle(const QString &id);
     static QString cardBody(const QJsonObject &card);
+    static QString cardFigure(const QJsonObject &card);
+    static QList<std::pair<QString, QString>> cardFacts(const QJsonObject &card);
     static QString levelWord(int level);
     static QString targetFor(const QString &id);
 
@@ -81,6 +87,8 @@ private:
     QPushButton *recommendButton_ = nullptr;
 
     QScrollArea *scroll_ = nullptr;
+    QTreeView *events_ = nullptr;
+    QLabel *noEvents_ = nullptr;
     QList<QFrame *> cards_;
     QSet<QString> expanded_;
     QString recommendedTarget_;

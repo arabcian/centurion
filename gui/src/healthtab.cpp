@@ -749,6 +749,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     list_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     list_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     list_->header()->setStretchLastSection(true);
+    overview_->setEvents(list_->model());
     auto *filterTimer = new QTimer(this);
     filterTimer->setSingleShot(true);
     connect(filterTimer, &QTimer::timeout, this, &HealthTab::applyDayFilter);
