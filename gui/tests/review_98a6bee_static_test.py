@@ -37,7 +37,9 @@ def f03_a_stale_revert_never_resets_a_newer_write():
         assert '[this, id] { revertTrial(id); }' in revert
     # A reset keeps the trial until it is confirmed (a cancelled password prompt or a failure keeps the revert).
     reset = body(nvidia, 'void NvidiaTab::resetCurveImpl(bool fromTrial)', 'void NvidiaTab::vramLock()')
-    assert reset.index('if (!ok) return;') < reset.index('trial_->cancel()')
+    assert reset.index('if (!ok) {') < reset.index('trial_->cancel()')
+    failed = body(reset, 'if (!ok) {', '\n        }\n')
+    assert 'trial_->arm(' in failed and failed.rstrip().endswith('return;')
     run_op = body(intel, 'void IntelTab::runOp(', 'void IntelTab::readStatus()')
     assert 'if (op == QLatin1String("reset")) trial_->cancel();\n    setBusy(true);' not in run_op
     assert 'r.ok() && op == QLatin1String("reset")) { ++trialId_; trial_->cancel(); }' in run_op
