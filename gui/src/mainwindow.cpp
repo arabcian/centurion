@@ -323,7 +323,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     auto *sceneState = new SceneTabState(scenes_);
     tabs_->insertTab(scenesAt, new LazyWidget([this, sceneState] { return new ScenesTab(this, sceneState); }), tr("Scenes"));
     connect(scenes_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state) {
-        operationHistory_ << QStringLiteral("%1 · %2 · %3 · %4 · %5").arg(QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, scenes::outcomeLabel(state));
+        operationHistory_ << QStringLiteral("%1 · %2 · %3 · %4 · %5").arg(QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, scenes::stepLabel(step), scenes::outcomeLabel(state));
         while (operationHistory_.size() > 200) operationHistory_.removeFirst();
         Q_EMIT operationHistoryChanged();
     });

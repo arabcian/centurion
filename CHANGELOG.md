@@ -37,6 +37,13 @@ Findings: `docs/SCENES_HATA_DENETIMI_2026-12-22_TR.md`. Tested with a simulated 
   and recovery steps. The rules window can clear its AC scene and ignores empty rows.
 - Import skips names the page would not list, and asks before it turns automatic switching on (default: off).
 - Remaining page texts are translated.
+- Thermal control also continues after a game when the scene is partial only because it has steps the window alone can run.
+  It stays off when a step failed.
+- *Optimizations → Game Launch* says which options of the chosen game scene are not applied at game start.
+- Scene previews, step names, results and the import windows are translated, as are the remaining Tray and Firmware
+  Attributes texts. Step names in saved logs stay English.
+- A refresh rate that is not offered now keeps its decimals (59.94 Hz). The preview calls read-only firmware values
+  read-only; it counted them as missing.
 
 ### Ryzen Curve page (RC-01 … RC-15)
 Findings and checks: `docs/RYZEN_CURVE_DENETIM_DEVIR_2026-12-22_TR.md`. Tested against a simulated SMU, not on hardware.

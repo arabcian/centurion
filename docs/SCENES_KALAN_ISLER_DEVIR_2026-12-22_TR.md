@@ -4,6 +4,26 @@
 
 Kaynak denetim: `docs/SCENES_HATA_DENETIMI_2026-12-22_TR.md` (SC-01 – SC-34).
 
+> **Güncelleme, 22 Aralık 2026:** K-01, K-02, K-03, K-04, K-05, K-07 ve K-08 yapıldı (aşağıda "Durum"). Açık kalan tek iş
+> **K-06**, gerçek donanım denemesi. 1 – 5. bölümler işten önceki durumu anlatır.
+
+## Durum
+
+| No | Yapılan |
+|---|---|
+| K-01 | Seçenek (a). `scene.json` içindeki `partial_window_only`, sahne yalnızca pencereye ait adımlar yüzünden kısmiyse o uygulamanın `scene_generation` değerini taşır; başka uygulamaya geçmez. `external_result` yerine ayrı alan seçildi, çünkü sıcaklık adımı `external_result` kaydını siler. Test: `scenes-policy` ve Rust birim testi. |
+| K-02 | Not, seçim kutusunun altında. Liste `scenes::windowOnly()`; Rust listesiyle eşitliğini `scenes_audit_static_test.py` denetler. Test: `scenes-options`. |
+| K-03 | Önizleme, sonuç metinleri ve import pencereleri çevrildi. Adım adları kodda ve günlükte İngilizce kalır, `scenes::stepLabel()` ile gösterilir. Import sonucu başarı bilgisini ayrı taşır. `centurion-gamemode` ve root yardımcılarının ürettiği ayrıntı metinleri İngilizcedir. |
+| K-04 | Tam sayı olmayan hız iki ondalıkla yazılır. Test: `scenes-tab`. |
+| K-05 | Tablodaki bulguların hepsine davranış testi: `scenes-rules`, `-log`, `-limits`, `-light`, `-ryzen`, `-options`, `-translate`, `-tab`; SC-18 Rust'ta. SC-23 testi bir hata buldu: salt okunur firmware değeri önizlemede "bu makinede yok" sayılıyordu; düzeltildi. |
+| K-06 | **Açık.** Donanım gerekir. 2. adımdaki "K-01 dışında" notu artık geçerli değil: kontrol o sahnelerde de sürmeli. |
+| K-07 | Düzeneğin yanına `README.md` kondu; klasör duruyor. |
+| K-08 | 6 metin kataloğa eklendi. |
+
+Doğrulama: CTest 178 testin hepsi geçti; `scenes-*` ASan/UBSan ile de temiz. Rust testleri, clippy ve CI'daki Python testleri geçti.
+K-01, K-02, K-03, K-04, SC-17, SC-20, SC-21, SC-24 ve SC-25/26 düzeltmeleri bir kopyada geri alındı; ilgili senaryo her
+birinde başarısız oldu. SC-22, SC-27 – SC-31 testleri için bu deneme yapılmadı.
+
 ## 1. Özet
 
 34 bulgunun hepsi için düzeltme `main` ve `experimental` dallarında. Maddeler kodda yeniden tarandı: 32'si kod olarak

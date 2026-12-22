@@ -144,6 +144,7 @@ private:
     QLabel *driftText_ = nullptr;
     std::function<void()> driftReapply_;
     void updateLaunchPreview();
+    void updateGameSceneNote();
     void saveUndervolt();
     void draftWorkspace();
     void restoreStartupDraft();
@@ -281,6 +282,7 @@ private:
     QCheckBox *zramRecompress_ = nullptr;
     QCheckBox *autogroup_ = nullptr, *preciseTimers_ = nullptr, *uvCpu_ = nullptr, *uvGpu_ = nullptr, *wirelessLock_ = nullptr;
     QLabel *uvInfo_ = nullptr;
+    QLabel *gameSceneNote_ = nullptr;  // options of that scene the game launcher cannot apply
     QComboBox *gameScene_ = nullptr;   // scene the first game switches to (tune.json "game_scene")
     QComboBox *autoCtx_ = nullptr;     // power profile autotune decides for (a scene's, or the live one)
     QLabel *calLabel_ = nullptr;       // immediate / boot calibration status

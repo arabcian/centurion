@@ -2,9 +2,12 @@
 // (centurion-hometab-test --scenes NAME). Built with -fno-access-control: the scenarios read engine state directly.
 // The test binary is its own pkexec (CENTURION_PRIVILEGED_FIXTURE): started with a helper path it plays the helper.
 #include "../src/bundle.h"
+#include "../src/diagsources.h"
 #include "../src/mainwindow.h"
+#include "../src/optimizetab.h"
 #include "../src/platformprofile.h"
 #include "../src/privileged.h"
+#include "../src/ryzentab.h"
 #include "../src/scenes.h"
 #include "../src/scenestab.h"
 #include "../src/theme.h"
@@ -17,6 +20,7 @@
 
 namespace sysinfo { extern QString testPower; }
 namespace pp { extern QString testClassDir; }
+extern QString fwattrTestWmiDevices;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::fflush(nullptr); ::_exit(1); } } while (false)
 
 static QString root;
@@ -51,6 +55,34 @@ static int lockFile(const char *name) {
     return fd;
 }
 
+/// Requests the fake `helper` received so far, oldest first.
+static QList<QJsonObject> requests(const char *helper) {
+    QList<QJsonObject> out;
+    for (const auto &line : get(root + "/requests.jsonl").split('\n')) {
+        const auto o = QJsonDocument::fromJson(line).object();
+        if (o.value("helper").toString() == QLatin1String(helper)) out << o.value("request").toObject();
+    }
+    return out;
+}
+/// Calls `act` with every window that is modal while `open` runs, until `open` returns.
+template <class Open, class Act> static void withDialog(Open open, Act act) {
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, [&] {  // deferred: `act` may open a window of its own, which needs this timer again
+        QTimer::singleShot(0, &poll, [&] { if (auto *w = QApplication::activeModalWidget()) act(w); });
+    });
+    poll.start(20);
+    open();
+}
+template <class T> static T *child(QWidget *parent, const char *text) {
+    for (auto *w : parent->findChildren<T *>()) if (w->text() == QString::fromUtf8(text)) return w;
+    return nullptr;
+}
+/// Marks what went through tr(): the rest of a page cannot be translated.
+struct MarkTranslator : QTranslator {
+    bool isEmpty() const override { return false; }
+    QString translate(const char *, const char *source, const char *, int) const override { return QStringLiteral("¤") + QString::fromUtf8(source); }
+};
+
 int sceneTestHelper(int, char **argv) {
     const QString dir = qEnvironmentVariable("CENTURION_SCENE_TEST_ROOT");
     if (dir.isEmpty()) return 1;  // another mode of this test binary: no helper there
@@ -59,7 +91,15 @@ int sceneTestHelper(int, char **argv) {
     if (!in.open(stdin, QIODevice::ReadOnly)) return 1;
     const auto request = QJsonDocument::fromJson(in.readLine()).object();
     const QString helper = QFileInfo(QString::fromLocal8Bit(argv[1])).fileName();
+    QFile log(dir + "/requests.jsonl");
+    if (log.open(QIODevice::Append))
+        log.write(QJsonDocument(QJsonObject{{"helper", helper}, {"request", request}}).toJson(QJsonDocument::Compact) + '\n');
     QJsonObject reply{{"ok", true}};
+    if (request.value("device").toString() == "kbd_backlight") reply = {{"ok", false}, {"error", "no such light"}};
+    if (request.value("fan_table").toString() == "get") {
+        ::usleep(300000);
+        reply["levels"] = QJsonArray{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    }
     if (helper == "legion-profile-helper" && request.contains("profile")) {
         put(profileFile(), request.value("profile").toString().toUtf8());
         reply["effective"] = request.value("profile");
@@ -102,6 +142,19 @@ int sceneEngineTest(int argc, char **argv) {
     const QString automation = QFileInfo(scenes::dir()).path() + "/scenes.json";
     if (test == "rule" || test == "tab")
         put(automation, R"({"auto":true,"on_ac":"A","on_battery":"Gone","on_resume":true,"rules":[{"process":"foo","scene":"B","gamemode":false}]})");
+    if (test == "limits") {  // before the window: its pages look for the firmware attributes
+        // PL1 left sysfs and is written over WMI, as is the GPU's cTGP; dgpu_enable is never written.
+        const QString attributes = qEnvironmentVariable("CENTURION_FWATTR_BASE");
+        CHECK(!attributes.isEmpty() && !attributes.startsWith("/sys"));
+        for (const auto &[file, value] : {std::pair{"current_value", "1"}, {"default_value", "1"}, {"min_value", "0"}, {"max_value", "1"},
+                                          {"scalar_increment", "1"}, {"display_name", "dGPU"}})
+            put(attributes + "/lenovo-wmi-other-0/attributes/dgpu_enable/" + file, value);
+        fwattrTestWmiDevices = root + "/wmi";
+        QDir().mkpath(fwattrTestWmiDevices + "/DC2A8805-3A8C-41BA-A6F7-092E0089CD3B");
+        put(root + "/cache/centurion/fwattr-ranges.json", R"({"ppt_pl1_spl":{"wmae_verified":true,"min":15,"max":120,"default":55}})");
+    }
+    MarkTranslator mark;
+    if (test == "translate") QCoreApplication::installTranslator(&mark);
     MainWindow window;
     SceneEngine &e = *window.scenes();
     unlock::Manager::instance().unlocked_ = true;
@@ -198,6 +251,33 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(e.policyTimer_->isActive() && e.active() == "B" && e.activeStudio_.value("adaptive").toBool());
         SceneEngine restarted(&window);
         CHECK(restarted.policyTimer_->isActive() && restarted.activeStudio_.value("adaptive").toBool());
+        // K-01: a scene that is partial only because of window-only options keeps its thermal control ...
+        scene("B", R"({"platform_profile":"performance","studio":{"adaptive":true,"after":"/bin/true a"}})");
+        const auto partial = [&](const char *generation, const QJsonValue &windowOnly) {
+            auto o = state();
+            o["partial"] = true;
+            o["partial_window_only"] = windowOnly;
+            put(stateFile(), QJsonDocument(o).toJson());
+            external(generation, "B", true);
+        };
+        partial("failed", QJsonValue::Null);  // ... but not one with a failed step
+        CHECK(!e.policyTimer_->isActive() && !e.policyAllowed());
+        partial("window", "window");
+        CHECK(e.policyTimer_->isActive() && e.policyAllowed() && e.activeStudio_.value("adaptive").toBool());
+        partial("later", "window");  // the mark of an older apply does not count
+        CHECK(!e.policyTimer_->isActive() && !e.policyAllowed());
+        // A thermal step writes only the power profile: the scene stays partial, and its mark follows the new apply.
+        partial("again", "again");
+        scenes::Scene delta;
+        delta.name = "B";
+        delta.platformProfile = "balanced";
+        e.nextAuto_ = true;
+        e.nextTrigger_ = "thermal adjustment";
+        e.start(delta, "again");
+        idle(e);
+        CHECK(profile() == "balanced" && state().value("scene_generation").toString() != "again");
+        CHECK(state().value("partial").toBool() && state().value("partial_window_only") == state().value("scene_generation"));
+        CHECK(e.policyTimer_->isActive() && e.policyAllowed());
     } else if (test == "rule") {  // SC-10
         e.apply("A", "manual");
         idle(e);
@@ -248,12 +328,32 @@ int sceneEngineTest(int argc, char **argv) {
             tab.setEditor(*scenes::load("C"));
             CHECK(tab.fromEditor().refresh == stored && !tab.hasUnappliedChanges());
         }
-        const auto revision = tab.editorRevision_;
-        tab.captureDiscarded();
-        CHECK(tab.status_->text().contains("Capture again") && revision == tab.editorRevision_);
+        tab.rates_ = {60.0, 165.0};  // K-04
+        put(scenes::dir() + "/C.json", R"({"display":{"refresh":59.94}})");
+        tab.setEditor(*scenes::load("C"));
+        CHECK(tab.refresh_->currentText().startsWith("60 Hz"));  // within half a hertz: that panel mode
+        tab.rates_ = {165.0};
+        tab.setEditor(*scenes::load("C"));
+        CHECK(tab.refresh_->currentText().startsWith("59.94 Hz  (not offered"));
+        // SC-30: the editor is reloaded while the helper still reads the fan curve.
+        tab.captureFanTable({});
+        wait(1000);
+        CHECK(tab.fanTable_.size() == 10 && tab.status_->text().contains("Fan curve captured"));
+        tab.setEditor(*scenes::load("C"));
+        tab.captureFanTable({});
+        tab.setEditor(*scenes::load("C"));
+        wait(1000);
+        CHECK(tab.fanTable_.isEmpty() && tab.status_->text().contains("Capture again"));
+        // SC-28: Push with edits that cannot be saved says why, and applies nothing.
+        tab.command_->setText("/bin/true pushed");
         unlock::Manager::instance().unlocked_ = false;
-        CHECK(!tab.saveCurrent() && tab.status_->text().contains("Unlock"));
+        child<QPushButton>(&tab, "Push")->click();
+        CHECK(tab.status_->text().contains("Unlock") && !e.busy_ && e.stack_.isEmpty());
         unlock::Manager::instance().unlocked_ = true;
+        QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).setValue("locks/C", true);
+        child<QPushButton>(&tab, "Push")->click();
+        CHECK(tab.status_->text().contains("lock", Qt::CaseInsensitive) && !e.busy_ && e.stack_.isEmpty());
+        QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).remove("locks/C");
         // Deleted outside with unsaved edits: said on the page, and Save brings the scene back.
         tab.reloadList("C");
         tab.command_->setText("/bin/true edited");
@@ -286,13 +386,202 @@ int sceneEngineTest(int argc, char **argv) {
         });
         answer.start(20);
         QString result;
-        bundle::importFrom(root + "/import.json", &window, [&](const QString &r) { result = r; });
+        bundle::importFrom(root + "/import.json", &window, [&](const QString &r, bool ok) { result = ok ? r : QString(); });
         QElapsedTimer t;
         t.start();
         while (result.isEmpty() && t.elapsed() < 5000) wait(20);
         CHECK(asked && QFile::exists(scenes::dir() + "/A.json") && !QFile::exists(scenes::dir() + "/v1.2.json"));
         const auto imported = QJsonDocument::fromJson(get(automation)).object();
         CHECK(imported.value("on_ac").toString() == "A" && !imported.value("auto").toBool());
+    } else if (test == "rules") {  // SC-25, SC-26, SC-27
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        const auto edit = [&](auto fill) {
+            int warnings = 0;
+            withDialog([&] { tab.editRules(); }, [&](QWidget *w) {
+                if (auto *box = qobject_cast<QMessageBox *>(w)) { ++warnings; box->accept(); return; }
+                if (w->objectName() != "sceneAppRules") return;
+                if (warnings) { static_cast<QDialog *>(w)->reject(); return; }
+                fill(w);
+                w->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+            });
+            return warnings;
+        };
+        const auto baseline = [](QWidget *w) {
+            for (auto *combo : w->findChildren<QComboBox *>()) if (!w->findChild<QTableWidget *>()->isAncestorOf(combo)) return combo;
+            return static_cast<QComboBox *>(nullptr);
+        };
+        // The window opens with one empty rule row; it neither blocks Save nor becomes a rule.
+        CHECK(e.autoConfig().onAc.isEmpty());
+        CHECK(edit([&](QWidget *w) {
+            CHECK(w->findChild<QTableWidget *>()->rowCount() == 1);
+            baseline(w)->setCurrentIndex(baseline(w)->findData("B"));
+        }) == 0);
+        CHECK(e.autoConfig().onAc == "B" && e.autoConfig().rules.isEmpty() && scenes::loadAuto().onAc == "B");
+        // A row that was started is still checked.
+        CHECK(edit([&](QWidget *w) {
+            baseline(w)->setCurrentIndex(baseline(w)->findData("A"));
+            auto *table = w->findChild<QTableWidget *>();
+            static_cast<QComboBox *>(table->cellWidget(0, 0))->setCurrentIndex(1);
+            static_cast<QComboBox *>(table->cellWidget(0, 1))->setEditText("game");
+        }) == 1);
+        CHECK(e.autoConfig().onAc == "B");
+        // The Custom profile firmware limits need may come from the parent scene.
+        scene("P", R"({"platform_profile":"custom"})");
+        scene("K", R"({"firmware":{"ppt_pl1_spl":55},"studio":{"parent":"P"}})");
+        scene("N", R"({"firmware":{"ppt_pl1_spl":55}})");
+        tab.setEditor(*scenes::load("N"));
+        CHECK(tab.status_->text().contains("need the Custom power profile"));
+        tab.setStatus({});
+        tab.setEditor(*scenes::load("K"));
+        CHECK(!tab.status_->text().contains("need the Custom power profile"));
+    } else if (test == "log") {  // SC-20, SC-29
+        e.liveTransaction_ = "late";
+        e.liveScene_ = "B";
+        e.endLiveWatch("deferred_failed", "stream lost");
+        CHECK(messages.last().contains("stream lost"));
+        const auto saved = [] { return get(diagsrc::savedLogPath(diagsrc::SavedLog::SceneTransactions)); };
+        const auto record = QJsonDocument::fromJson(saved().trimmed()).object();
+        CHECK(record.value("transaction_id").toString() == "late" && record.value("outcome").toString() == "deferred_failed");
+        CHECK(record.value("components").toArray().first().toObject().value("detail").toString() == "stream lost");
+        // A transaction longer than the live list: its saved record is shown whole.
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        QJsonArray parts;
+        for (int i = 0; i < 210; ++i) parts.append(QJsonObject{{"step", QStringLiteral("S%1").arg(i)}, {"state", "failed"}, {"detail", "saved"}});
+        const QJsonObject whole{{"t", QDateTime::currentSecsSinceEpoch()}, {"scene", "B"}, {"transaction_id", "long"}, {"outcome", "partial"}, {"components", parts}};
+        CHECK(diagsrc::appendSavedLog(diagsrc::SavedLog::SceneTransactions, QJsonDocument(whole).toJson(QJsonDocument::Compact) + '\n', 512LL << 10));
+        Q_EMIT e.transactionState("long", "B", {}, "started", {});
+        for (int i = 0; i < 210; ++i) Q_EMIT e.transactionState("long", "B", QStringLiteral("S%1").arg(i), "failed", "live");
+        CHECK(tab.state_->history_.size() == 200);
+        QElapsedTimer t;
+        t.start();
+        int rows = 0;
+        withDialog([&] { child<QPushButton>(&tab, "Execution Log…")->click(); }, [&](QWidget *w) {
+            CHECK(w->objectName() == "sceneExecution" && t.elapsed() < 10000);
+            auto *tree = w->findChild<QTreeWidget *>();
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                auto *group = tree->topLevelItem(i);
+                if (group->toolTip(0) != "long") continue;
+                group->setExpanded(true);
+                if (!group->childCount() || group->child(0)->text(3) != "saved") return;  // the file is still being read
+                rows = group->childCount();
+                static_cast<QDialog *>(w)->reject();
+                return;
+            }
+        });
+        CHECK(rows == 210);
+    } else if (test == "limits") {  // SC-17, SC-23
+        scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55,"gpu_nv_ctgp":80},"studio":{"recover":true}})");
+        e.apply("B", "manual");
+        idle(e);
+        CHECK(profile() == "custom");
+        QList<QJsonObject> sent;
+        for (const auto &request : requests("legion-gpu-helper"))
+            if (request.value("op").toString() == "apply") sent << request.value("values").toObject();
+        CHECK(!sent.isEmpty() && sent.first() == QJsonObject({{"spl", 55}}));  // CPU limits alone, whatever the GPU does
+        if (QDir("/proc/driver/nvidia/gpus").isEmpty())
+            CHECK(sent.size() == 1 && step(e, "Firmware limits") == "partial" && messages.last().contains("1 GPU value(s) skipped"));
+        put(profileFile(), "balanced");
+        scene("B", R"({"platform_profile":"custom","firmware":{"dgpu_enable":0,"unknown_limit":1},"studio":{"recover":true},"display":{"brightness":50}})");
+        const auto preview = e.preview(*scenes::load("B")).join('\n');
+        CHECK(preview.contains("1 read-only value(s) will be skipped") && preview.contains("1 value(s) not present"));
+        CHECK(preview.contains("If a step fails: restore the power profile (Balanced)") && preview.contains("restore the previous screen brightness"));
+        QStringList steps;
+        for (const auto &row : e.orderedPreview(*scenes::load("B"))) steps << row.first();
+        CHECK(steps.contains("Power recovery") && steps.contains("Brightness recovery"));
+    } else if (test == "light") {  // SC-21
+        put(automation, R"({"auto":true,"on_ac":"B"})");
+        scene("B", R"({"platform_profile":"performance","kbd_backlight":2})");
+        e.nextAuto_ = true;
+        e.applyScene("B", "automatic");
+        idle(e);
+        CHECK(step(e, "Keyboard light") == "failed" && e.lastOutcome() == "partial");
+        CHECK(profile() == "performance" && e.verify_->isActive());  // the later power profile check still runs
+    } else if (test == "ryzen") {  // SC-24
+        if (!window.ryzen_) window.ryzen_ = new RyzenTab;
+        put(ryzen::profilesDir() + "/Deep.json", R"({"curve_optimizer_all":-40,"coall":-40})");
+        scene("B", R"({"cpu_curve":{"profile":"Deep"}})");
+        CHECK(ryzen::ExtremeThreshold > -40);
+        int asked = 0;
+        const auto apply = [&](QMessageBox::StandardButton answer) {
+            withDialog([&] { e.apply("B", "manual"); idle(e); }, [&](QWidget *w) {
+                auto *box = qobject_cast<QMessageBox *>(w);
+                CHECK(box && box->text().contains("-40"));
+                ++asked;
+                CHECK(!e.busy_);
+                ::close(lockFile("scene-write.lock"));  // other scene writers are not held back by the question
+                box->button(answer)->click();
+            });
+        };
+        apply(QMessageBox::No);
+        CHECK(asked == 1 && e.lastOutcome() == "rejected" && requests("ryzen-co-helper").isEmpty());
+        apply(QMessageBox::Yes);
+        CHECK(asked == 2 && step(e, "CPU curve") == "returned_ok");
+        const auto sent = requests("ryzen-co-helper").last().value("params").toObject();
+        CHECK(sent.value("value").toInt() == -40 && sent.value("allow_extreme").toBool());
+    } else if (test == "options") {  // SC-22, SC-31, K-02
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        tab.setEditor(*scenes::load("A"));
+        int warnings = 0;
+        withDialog([&] { tab.editStudio(); }, [&](QWidget *w) {
+            if (auto *box = qobject_cast<QMessageBox *>(w)) { ++warnings; box->accept(); return; }
+            auto *dialog = static_cast<QDialog *>(w);
+            if (warnings) { CHECK(dialog->isVisible()); dialog->reject(); return; }  // still open after the message
+            QWidget *workload = nullptr;
+            for (auto *form : dialog->findChildren<QFormLayout *>())
+                for (int row = 0; row < form->rowCount(); ++row) {
+                    auto *label = form->itemAt(row, QFormLayout::LabelRole);
+                    if (label && qobject_cast<QLabel *>(label->widget()) && static_cast<QLabel *>(label->widget())->text() == "High load scene")
+                        workload = form->itemAt(row, QFormLayout::FieldRole)->widget();
+                }
+            CHECK(workload && workload->isEnabledTo(dialog) == scenes::gpuLoadReadable());
+            bool explained = false;
+            for (auto *label : dialog->findChildren<QLabel *>()) explained |= label->text().startsWith("Not available here");
+            CHECK(explained != scenes::gpuLoadReadable());
+            tab.setEditor(*scenes::load("B"));
+            dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        CHECK(warnings == 1);
+        // The game scene's note names what the launcher leaves out: the inherited effect, but never the parent's command.
+        scene("P", R"({"platform_profile":"performance","studio":{"before":"/bin/true","effect":"fire"}})");
+        scene("K", R"({"studio":{"parent":"P","after":"/bin/true","adaptive":true}})");
+        CHECK(scenes::windowOnly(*scenes::resolve(*scenes::load("K"))) == QStringList({"effect", "after"}));
+        auto *optimize = window.optimize();
+        optimize->onDescribe(QJsonDocument::fromJson(R"({"ok":true,"state":{},"boot":{},"tunables":[
+            {"key":"vm.swappiness","group":"Memory","home":"","label":"Swappiness","kind":"int","available":true,"current":"60","min":0,"max":200}]})").object());
+        CHECK(optimize->gameScene_ && optimize->gameSceneNote_);
+        optimize->fillGameScenes();
+        const auto choose = [&](const char *name) {
+            optimize->gameScene_->setCurrentIndex(optimize->gameScene_->findData(name));
+            Q_EMIT optimize->gameScene_->activated(optimize->gameScene_->currentIndex());
+            return optimize->gameSceneNote_->text();
+        };
+        CHECK(choose("K").contains("window: live lighting effect, command after success.") && !optimize->gameSceneNote_->isHidden());
+        CHECK(choose("A").isEmpty() && optimize->gameSceneNote_->isHidden());
+    } else if (test == "translate") {  // SC-33, K-03
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        scene("B", R"({"platform_profile":"performance","studio":{"recover":true,"after":"/bin/true a"},"command":"/bin/true c"})");
+        QStringList plain;
+        const auto check = [&](const QString &text) {
+            if (text.contains(QRegularExpression("[A-Za-z]{3}")) && !text.contains(QStringLiteral("¤"))) plain << text;
+        };
+        for (auto *w : tab.findChildren<QWidget *>()) {
+            check(w->toolTip());
+            if (auto *label = qobject_cast<QLabel *>(w)) check(label->text());
+            if (auto *button = qobject_cast<QAbstractButton *>(w)) check(button->text());
+            if (auto *edit = qobject_cast<QLineEdit *>(w)) check(edit->placeholderText());
+        }
+        for (const auto &line : e.preview(*scenes::load("B"))) check(line);
+        e.apply("B", "manual");
+        idle(e);
+        for (const auto &line : std::as_const(e.log_)) check(line);
+        for (const auto &c : e.lastComponents().items()) check(scenes::stepLabel(QString::fromStdString(c.step)));
+        for (const auto &text : std::as_const(plain)) std::fprintf(stderr, "not translatable: %s\n", qPrintable(text));
+        CHECK(plain.isEmpty() && !e.log_.isEmpty());
+        CHECK(step(e, "Power profile") == "returned_ok" || step(e, "Power profile") == "verified");
     } else CHECK(false);
     std::puts("scenes: ok");
     std::fflush(nullptr);

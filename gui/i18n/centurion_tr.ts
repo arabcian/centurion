@@ -8025,6 +8025,47 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>scene(s)</source><translation>sahne</translation></message>
+        <message><source>Optimizations preset(s)</source><translation>Optimizasyonlar ön ayarı</translation></message>
+        <message><source>Ryzen CO profile(s)</source><translation>Ryzen CO profili</translation></message>
+        <message><source>Intel undervolt profile(s)</source><translation>Intel düşük voltaj profili</translation></message>
+        <message><source>NVIDIA curve profile(s)</source><translation>NVIDIA eğri profili</translation></message>
+        <message><source>nothing to export yet</source><translation>henüz dışa aktarılacak bir şey yok</translation></message>
+        <message><source>Exported %1.</source><translation>Dışa aktarıldı: %1.</translation></message>
+        <message><source>settings</source><translation>ayarlar</translation></message>
+        <message><source>Import failed: unlock Centurion first.</source><translation>İçe aktarılamadı: önce Centurion kilidini açın.</translation></message>
+        <message><source>Import failed: cannot read %1</source><translation>İçe aktarılamadı: %1 okunamıyor</translation></message>
+        <message><source>Import failed: not a Centurion bundle (or a newer version).</source><translation>İçe aktarılamadı: Centurion paketi değil (veya daha yeni bir sürüm).</translation></message>
+        <message><source>automatic switching</source><translation>otomatik geçiş</translation></message>
+        <message><source>game launch settings</source><translation>oyun başlatma ayarları</translation></message>
+        <message><source>Import: the bundle is empty.</source><translation>İçe aktarma: paket boş.</translation></message>
+        <message><source>Bundle from %1 (%2):
+
+• %3</source><translation>%1 paketi (%2):
+
+• %3</translation></message>
+        <message><source>unknown machine</source><translation>bilinmeyen makine</translation></message>
+        <message><source>%1 item(s) with invalid names were left out.</source><translation>Adı geçersiz %1 öğe dışarıda bırakıldı.</translation></message>
+        <message><source>⚠ Made on %1 / BIOS %2 — this machine is %3 / BIOS %4. Curve Optimizer offsets, undervolts and GPU curves are specific to one chip: check them before applying.</source><translation>⚠ %1 / BIOS %2 üzerinde yapılmış; bu makine %3 / BIOS %4. Curve Optimizer ofsetleri, düşük voltaj ayarları ve GPU eğrileri tek bir yongaya özgüdür: uygulamadan önce kontrol edin.</translation></message>
+        <message><source>%1 item(s) already exist here.</source><translation>%1 öğe burada zaten var.</translation></message>
+        <message><source>Overwrite existing</source><translation>Var olanların üzerine yaz</translation></message>
+        <message><source>Keep existing</source><translation>Var olanları koru</translation></message>
+        <message><source>Import</source><translation>İçe aktar</translation></message>
+        <message><source>%1 scene(s) in this bundle run a command when the scene is applied — automatically at login, on AC/battery changes or at game start:</source><translation>Bu paketteki %1 sahne uygulandığında bir komut çalıştırır; bu, oturum açılışında, priz/pil değişiminde veya oyun başlangıcında kendiliğinden olabilir:</translation></message>
+        <message><source>Only keep them if you know exactly what they do.</source><translation>Yalnızca tam olarak ne yaptıklarını biliyorsanız tutun.</translation></message>
+        <message><source>Import without commands</source><translation>Komutlar olmadan içe aktar</translation></message>
+        <message><source>Import with commands</source><translation>Komutlarla içe aktar</translation></message>
+        <message><source>captures the screen</source><translation>ekranı yakalar</translation></message>
+        <message><source>listens to system audio</source><translation>sistem sesini dinler</translation></message>
+        <message><source>%1 scene(s) in this bundle start a live lighting effect that captures the screen or listens to system audio when the scene is applied:</source><translation>Bu paketteki %1 sahne uygulandığında ekranı yakalayan veya sistem sesini dinleyen bir canlı aydınlatma efekti başlatır:</translation></message>
+        <message><source>Without them, these scenes leave live lighting as it is.</source><translation>Bunlar olmadan bu sahneler canlı ışığı olduğu gibi bırakır.</translation></message>
+        <message><source>Import without capture effects</source><translation>Yakalama efektleri olmadan içe aktar</translation></message>
+        <message><source>Import with capture effects</source><translation>Yakalama efektleriyle içe aktar</translation></message>
+        <message><source>Import failed: the window was locked.</source><translation>İçe aktarılamadı: pencere kilitlendi.</translation></message>
+        <message><source>Imported %1 item(s)</source><translation>%1 öğe içe aktarıldı</translation></message>
+        <message><source>, kept %1 existing</source><translation>, var olan %1 öğe korundu</translation></message>
+        <message><source>, %1 could not be written</source><translation>, %1 öğe yazılamadı</translation></message>
+        <message><source>import stopped because the window was locked</source><translation>pencere kilitlendiği için içe aktarma durdu</translation></message>
         <message><source>Applying '%1'…</source><translation>'%1' uygulanıyor…</translation></message>
         <message><source>Save scenes, Optimizations presets, game-launch settings and every CPU / GPU curve profile to one file</source><translation>Sahneleri, Optimizasyon ön ayarlarını, oyun başlatma ayarlarını ve tüm CPU / GPU eğri profillerini tek dosyaya kaydeder</translation></message>
         <message><source>Load a file made with Export… (backup, reinstall, another machine of the same model)</source><translation>Dışa aktar… ile oluşturulmuş bir dosyayı yükler (yedek, yeniden kurulum veya aynı modelden başka bir makine)</translation></message>
@@ -9343,6 +9384,9 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>Scene applied; GPU curve pending.</source><translation>Sahne uygulandı; GPU eğrisi bekliyor.</translation></message>
+        <message><source>Scene apply finished.</source><translation>Sahne uygulaması bitti.</translation></message>
+        <message><source>Scene incomplete.</source><translation>Sahne eksik kaldı.</translation></message>
         <message><source>Operation: %1</source><translation>İşlem: %1</translation></message>
         <message><source>Profile &apos;%1&apos; (%2)</source><translation>Profil &apos;%1&apos; (%2)</translation></message>
         <message><source>The live offsets did not match the requested curve.</source><translation>Canlı ofsetler istenen eğriyle eşleşmedi.</translation></message>
@@ -13911,6 +13955,11 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>AMD GPU trial</source><translation>AMD GPU denemesi</translation></message>
+        <message><source>live lighting effect</source><translation>canlı aydınlatma efekti</translation></message>
+        <message><source>command before apply</source><translation>uygulamadan önceki komut</translation></message>
+        <message><source>command after success</source><translation>başarıdan sonraki komut</translation></message>
+        <message><source>Not applied at game start, only from the Centurion window: %1. The scene is then shown as partly applied.</source><translation>Oyun başlarken uygulanmaz, yalnızca Centurion penceresinden uygulanır: %1. Sahne bu durumda kısmen uygulanmış görünür.</translation></message>
         <message><source>constraint: %1</source><translation>kısıt: %1</translation></message>
         <message><source>live %1: %2</source><translation>canlı %1: %2</translation></message>
         <message><source>Notes / Evidence (%1)</source><translation>Notlar / Kanıt (%1)</translation></message>
@@ -33171,6 +33220,9 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
     </context>
     <context>
         <name>FwattrTab</name>
+        <message><source>This parameter has no recoverable original value. Apply a single sysfs parameter separately; automatic or WMI batch writes are refused.</source><translation>Bu parametrenin geri yüklenebilir özgün değeri yok. Tek bir sysfs parametresini ayrı uygulayın; otomatik veya toplu WMI yazmaları reddedilir.</translation></message>
+        <message><source>Warning: %1 has no recoverable original value. If this write fails, rollback is not guaranteed.</source><translation>Uyarı: %1 için geri yüklenebilir özgün değer yok. Bu yazma başarısız olursa geri alma garanti edilmez.</translation></message>
+        <message><source>%1 has no recoverable original value. Use its individual Apply button and review the rollback warning. No batch was sent.</source><translation>%1 için geri yüklenebilir özgün değer yok. Kendi Uygula düğmesini kullanın ve geri alma uyarısını okuyun. Toplu yazma gönderilmedi.</translation></message>
         <message>
             <source>CPU overclocking switch</source>
             <translation>CPU hız aşırtma anahtarı</translation>
@@ -33981,6 +34033,178 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>SceneEngine</name>
+        <message><source>cannot create %1</source><translation>%1 oluşturulamıyor</translation></message>
+        <message><source>invalid scene name</source><translation>geçersiz sahne adı</translation></message>
+        <message><source>Unlock this scene before saving.</source><translation>Kaydetmeden önce bu sahnenin kilidini açın.</translation></message>
+        <message><source>Missing scene: %1</source><translation>Eksik sahne: %1</translation></message>
+        <message><source>before</source><translation>uygulamadan önce</translation></message>
+        <message><source>after success</source><translation>başarıdan sonra</translation></message>
+        <message><source>on failure</source><translation>hatada</translation></message>
+        <message><source>on exit</source><translation>çıkışta</translation></message>
+        <message><source>on restore</source><translation>geri yüklemede</translation></message>
+        <message><source>Reactive</source><translation>Canlı aydınlatma</translation></message>
+        <message><source>Display mode</source><translation>Ekran modu</translation></message>
+        <message><source>Capture brightness</source><translation>Parlaklığı kaydetme</translation></message>
+        <message><source>Live verification</source><translation>Canlı doğrulama</translation></message>
+        <message><source>Fan readback</source><translation>Fan geri okuması</translation></message>
+        <message><source>Display readback</source><translation>Ekran geri okuması</translation></message>
+        <message><source>Brightness readback</source><translation>Parlaklık geri okuması</translation></message>
+        <message><source>power profile</source><translation>güç profili</translation></message>
+        <message><source>firmware limits</source><translation>firmware sınırları</translation></message>
+        <message><source>lighting</source><translation>aydınlatma</translation></message>
+        <message><source>keyboard light</source><translation>klavye ışığı</translation></message>
+        <message><source>panel Over Drive</source><translation>panel tepki süresi hızlandırma</translation></message>
+        <message><source>display mode</source><translation>ekran modu</translation></message>
+        <message><source>display</source><translation>ekran</translation></message>
+        <message><source>display scale</source><translation>ekran ölçeği</translation></message>
+        <message><source>color profile</source><translation>renk profili</translation></message>
+        <message><source>command</source><translation>komut</translation></message>
+        <message><source>brightness</source><translation>parlaklık</translation></message>
+        <message><source>Scene</source><translation>Sahne</translation></message>
+        <message><source>Scene options</source><translation>Sahne seçenekleri</translation></message>
+        <message><source>Scene options (window)</source><translation>Sahne seçenekleri (pencere)</translation></message>
+        <message><source>Command %1</source><translation>Komut (%1)</translation></message>
+        <message><source>Approve command %1</source><translation>Komut onayı (%1)</translation></message>
+        <message><source>Circular or oversized scene graph at %1</source><translation>%1 sahnesinde döngüsel veya fazla büyük sahne zinciri</translation></message>
+        <message><source>boot presets are paused</source><translation>açılış ön ayarları duraklatıldı</translation></message>
+        <message><source>Advanced Ryzen trial pending verified rollback</source><translation>Gelişmiş Ryzen denemesi doğrulanmış geri almayı bekliyor</translation></message>
+        <message><source>the previous boot did not stay up after the presets were applied</source><translation>önceki açılış, ön ayarlar uygulandıktan sonra ayakta kalmadı</translation></message>
+        <message><source>login scenes are paused</source><translation>oturum açma sahneleri duraklatıldı</translation></message>
+        <message><source>power source is stable again — applying the scene for it</source><translation>güç kaynağı yeniden kararlı; ona ait sahne uygulanıyor</translation></message>
+        <message><source>a calibration holds the machine at its boot state — the login scene is applied when it ends</source><translation>bir kalibrasyon makineyi açılış durumunda tutuyor; oturum açma sahnesi bittiğinde uygulanacak</translation></message>
+        <message><source>automatic scene at login skipped — could not arm the login guard</source><translation>oturum açılışındaki otomatik sahne atlandı; oturum koruması kurulamadı</translation></message>
+        <message><source>automatic scene at login skipped — %1</source><translation>oturum açılışındaki otomatik sahne atlandı: %1</translation></message>
+        <message><source>scenes paused — no automatic scene changes until resumed</source><translation>sahneler duraklatıldı; sürdürülene kadar otomatik sahne değişikliği yapılmaz</translation></message>
+        <message><source>scenes resumed</source><translation>sahneler sürdürüldü</translation></message>
+        <message><source>automatic rule: AC baseline not restored on battery</source><translation>otomatik kural: pilde iken prizdeki temel sahne geri yüklenmedi</translation></message>
+        <message><source>automatic rule: baseline or active scene unavailable; manual recovery may be required</source><translation>otomatik kural: temel veya etkin sahne yok; elle geri yükleme gerekebilir</translation></message>
+        <message><source>automatic rule: baseline edited; manual recovery may be required</source><translation>otomatik kural: temel sahne düzenlendi; elle geri yükleme gerekebilir</translation></message>
+        <message><source>calibration finished — applying the scene for the power source</source><translation>kalibrasyon bitti; güç kaynağına ait sahne uygulanıyor</translation></message>
+        <message><source>power source switched %1 times in 2 minutes — staying on the battery scene until it is stable (check the charger and cable; a charger weaker than the AC scene&apos;s power limits can do this)</source><translation>güç kaynağı 2 dakikada %1 kez değişti; kararlı olana kadar pil sahnesinde kalınıyor (şarj aletini ve kabloyu kontrol edin; priz sahnesinin güç sınırlarından zayıf bir şarj aleti buna yol açabilir)</translation></message>
+        <message><source>Deferred scene recovery could not run</source><translation>Ertelenen sahne geri yüklemesi çalıştırılamadı</translation></message>
+        <message><source>a calibration is measuring — scene switch deferred until it ends</source><translation>bir kalibrasyon ölçüm yapıyor; sahne geçişi bitene kadar ertelendi</translation></message>
+        <message><source>power source changed — scene switch deferred until the game exits</source><translation>güç kaynağı değişti; sahne geçişi oyun kapanana kadar ertelendi</translation></message>
+        <message><source>✗ scene &apos;%1&apos; not found</source><translation>✗ &apos;%1&apos; sahnesi bulunamadı</translation></message>
+        <message><source>failed</source><translation>başarısız</translation></message>
+        <message><source>profile &apos;%1&apos; not found</source><translation>&apos;%1&apos; profili bulunamadı</translation></message>
+        <message><source>profile &apos;%1&apos; has no offsets</source><translation>&apos;%1&apos; profilinde ofset yok</translation></message>
+        <message><source>no CPU curve backend for this CPU</source><translation>bu işlemci için eğri desteği yok</translation></message>
+        <message><source>reset to stock</source><translation>fabrika değerine sıfırla</translation></message>
+        <message><source>profile &apos;%1&apos;</source><translation>&apos;%1&apos; profili</translation></message>
+        <message><source>Fan boost: turbo (EC full speed)</source><translation>Fan hızlandırma: turbo (EC tam hız)</translation></message>
+        <message><source>Fan boost: auto</source><translation>Fan hızlandırma: otomatik</translation></message>
+        <message><source>Power profile: already %1</source><translation>Güç profili: zaten %1</translation></message>
+        <message><source>Power profile: %1 → %2</source><translation>Güç profili: %1 → %2</translation></message>
+        <message><source>✗ Firmware limits: need the Custom power profile</source><translation>✗ Firmware sınırları: Özel güç profili gerekir</translation></message>
+        <message><source>Firmware limits: %1</source><translation>Firmware sınırları: %1</translation></message>
+        <message><source>no sysfs value changes</source><translation>sysfs değerlerinde değişiklik yok</translation></message>
+        <message><source>Firmware limits: %1 GPU value(s) via WMI</source><translation>Firmware sınırları: WMI ile %1 GPU değeri</translation></message>
+        <message><source>✗ Firmware limits: %1 GPU value(s) skipped (NVIDIA dGPU is off)</source><translation>✗ Firmware sınırları: %1 GPU değeri atlandı (NVIDIA GPU kapalı)</translation></message>
+        <message><source>✗ Firmware limits: %1 value(s) not present on this machine</source><translation>✗ Firmware sınırları: %1 değer bu makinede yok</translation></message>
+        <message><source>CPU curve: %1</source><translation>CPU eğrisi: %1</translation></message>
+        <message><source>CPU undervolt: %1</source><translation>CPU düşük voltaj ayarı: %1</translation></message>
+        <message><source>✗ CPU curve: no supported CPU tuning interface</source><translation>✗ CPU eğrisi: desteklenen işlemci ayar arayüzü yok</translation></message>
+        <message><source>GPU curve: %1</source><translation>GPU eğrisi: %1</translation></message>
+        <message><source>Optimizations: restore originals</source><translation>Optimizasyonlar: özgün değerleri geri yükle</translation></message>
+        <message><source>Optimizations: preset &apos;%1&apos;</source><translation>Optimizasyonlar: &apos;%1&apos; ön ayarı</translation></message>
+        <message><source>Fan curve: custom EC table</source><translation>Fan eğrisi: özel EC tablosu</translation></message>
+        <message><source>✗ Fan curve: needs the Custom power profile</source><translation>✗ Fan eğrisi: Özel güç profili gerekir</translation></message>
+        <message><source>Live effect brightness: %1/9 (stream only)</source><translation>Canlı efekt parlaklığı: %1/9 (yalnızca akış)</translation></message>
+        <message><source>Lighting: keyboard profile / brightness</source><translation>Aydınlatma: klavye profili / parlaklık</translation></message>
+        <message><source>✗ Lighting: no Spectrum keyboard here</source><translation>✗ Aydınlatma: burada Spectrum klavye yok</translation></message>
+        <message><source>✗ 4-zone lighting: no 4-zone keyboard here</source><translation>✗ 4 bölgeli aydınlatma: burada 4 bölgeli klavye yok</translation></message>
+        <message><source>Keyboard light: level %1</source><translation>Klavye ışığı: düzey %1</translation></message>
+        <message><source>Panel Over Drive: on</source><translation>Panel tepki süresi hızlandırma: açık</translation></message>
+        <message><source>Panel Over Drive: off</source><translation>Panel tepki süresi hızlandırma: kapalı</translation></message>
+        <message><source>Display: %1</source><translation>Ekran: %1</translation></message>
+        <message><source>✗ Invalid display mode</source><translation>✗ Geçersiz ekran modu</translation></message>
+        <message><source>AMD GPU trial: %1</source><translation>AMD GPU denemesi: %1</translation></message>
+        <message><source>✗ Missing AMD GPU profile: %1</source><translation>✗ AMD GPU profili yok: %1</translation></message>
+        <message><source>Reactive: %1</source><translation>Canlı aydınlatma: %1</translation></message>
+        <message><source>✗ Missing reactive effect: %1</source><translation>✗ Canlı aydınlatma efekti yok: %1</translation></message>
+        <message><source>⚠ Command: %1 (runs as you; cannot be undone or checked)</source><translation>⚠ Komut: %1 (sizin hesabınızla çalışır; geri alınamaz veya denetlenemez)</translation></message>
+        <message><source>Screen brightness: %1 %</source><translation>Ekran parlaklığı: %%1</translation></message>
+        <message><source>Nothing to change (every component is &apos;unchanged&apos;)</source><translation>Değişecek bir şey yok (her bileşen &apos;değiştirme&apos; durumunda)</translation></message>
+        <message><source>nothing to change (every component is &apos;unchanged&apos;)</source><translation>değişecek bir şey yok (her bileşen &apos;değiştirme&apos; durumunda)</translation></message>
+        <message><source>⚠ Other tools that may change the same settings afterwards: %1</source><translation>⚠ Aynı ayarları sonradan değiştirebilecek diğer araçlar: %1</translation></message>
+        <message><source>captured</source><translation>kaydedildi</translation></message>
+        <message><source>no restore point</source><translation>geri yükleme noktası yok</translation></message>
+        <message><source>approved without launching</source><translation>çalıştırılmadan onaylandı</translation></message>
+        <message><source>not approved</source><translation>onaylanmadı</translation></message>
+        <message><source>turbo</source><translation>turbo</translation></message>
+        <message><source>auto</source><translation>otomatik</translation></message>
+        <message><source>effective power profile could not be read</source><translation>geçerli güç profili okunamadı</translation></message>
+        <message><source>asked for %1 but the firmware is on %2 (that mode may not be available in this power state)</source><translation>%1 istendi ama firmware %2 modunda (o mod bu güç durumunda kullanılamıyor olabilir)</translation></message>
+        <message><source>could not verify fan boost after power profile: %1</source><translation>güç profilinden sonra fan hızlandırma doğrulanamadı: %1</translation></message>
+        <message><source>unchanged</source><translation>değişmedi</translation></message>
+        <message><source>re-applied after the profile change</source><translation>profil değişikliğinden sonra yeniden uygulandı</translation></message>
+        <message><source>needs the Custom power profile (set it in this scene)</source><translation>Özel güç profili gerekir (bu sahnede seçin)</translation></message>
+        <message><source> (%1 not present here)</source><translation> (%1 değer burada yok)</translation></message>
+        <message><source>%1 sysfs value(s)</source><translation>%1 sysfs değeri</translation></message>
+        <message><source>sysfs: %1</source><translation>sysfs: %1</translation></message>
+        <message><source> + %1 GPU (WMI)</source><translation> + %1 GPU (WMI)</translation></message>
+        <message><source>; GPU (WMI): %1</source><translation>; GPU (WMI): %1</translation></message>
+        <message><source>; CPU (WMI): %1</source><translation>; CPU (WMI): %1</translation></message>
+        <message><source> + %1 CPU (WMI)</source><translation> + %1 CPU (WMI)</translation></message>
+        <message><source>reset (0)</source><translation>sıfırlandı (0)</translation></message>
+        <message><source>reset (0 mV)</source><translation>sıfırlandı (0 mV)</translation></message>
+        <message><source>reset</source><translation>sıfırlandı</translation></message>
+        <message><source>&apos;%1&apos; in %2 s, in the background</source><translation>&apos;%1&apos;, %2 sn sonra arka planda</translation></message>
+        <message><source>skipped (scene ownership changed before GPU reset)</source><translation>atlandı (GPU sıfırlanmadan önce sahne sahipliği değişti)</translation></message>
+        <message><source>could not save deferred optimizations for this scene</source><translation>bu sahnenin ertelenen optimizasyonları kaydedilemedi</translation></message>
+        <message><source>skipped: a game is running and its game preset owns the optimizations; this scene&apos;s preset is applied when the last game closes</source><translation>atlandı: bir oyun çalışıyor ve optimizasyonlar onun oyun ön ayarında; bu sahnenin ön ayarı son oyun kapandığında uygulanır</translation></message>
+        <message><source>restore originals</source><translation>özgün değerler geri yüklendi</translation></message>
+        <message><source>IRQ steering not applied (not counted as a failure):</source><translation>IRQ yönlendirme uygulanmadı (hata sayılmaz):</translation></message>
+        <message><source>preset &apos;%1&apos; not found</source><translation>&apos;%1&apos; ön ayarı bulunamadı</translation></message>
+        <message><source>skipped (the EC uses its own curve outside the Custom power profile)</source><translation>atlandı (EC, Özel güç profili dışında kendi eğrisini kullanır)</translation></message>
+        <message><source>table written and verified</source><translation>tablo yazıldı ve doğrulandı</translation></message>
+        <message><source>no Spectrum keyboard here; skipped</source><translation>burada Spectrum klavye yok; atlandı</translation></message>
+        <message><source>profile %1 · brightness %2</source><translation>profil %1 · parlaklık %2</translation></message>
+        <message><source>no 4-zone keyboard here; skipped</source><translation>burada 4 bölgeli klavye yok; atlandı</translation></message>
+        <message><source>level %1</source><translation>düzey %1</translation></message>
+        <message><source>on</source><translation>açık</translation></message>
+        <message><source>off</source><translation>kapalı</translation></message>
+        <message><source>centurion-display failed</source><translation>centurion-display başarısız oldu</translation></message>
+        <message><source>skipped · AMD trial requires manual Apply in unlocked window</source><translation>atlandı · AMD denemesi, kilidi açık pencerede elle Uygula gerektirir</translation></message>
+        <message><source>invalid display mode</source><translation>geçersiz ekran modu</translation></message>
+        <message><source>Could not publish this scene as active</source><translation>Bu sahne etkin olarak kaydedilemedi</translation></message>
+        <message><source>automatic rule: profile not verified; manual recovery may be required</source><translation>otomatik kural: profil doğrulanmadı; elle geri yükleme gerekebilir</translation></message>
+        <message><source>applied</source><translation>uygulandı</translation></message>
+        <message><source>skipped (automatic scenes paused)</source><translation>atlandı (otomatik sahneler duraklatıldı)</translation></message>
+        <message><source>skipped (automatic switching disabled)</source><translation>atlandı (otomatik geçiş kapalı)</translation></message>
+        <message><source>dropped, a game started</source><translation>bırakıldı, bir oyun başladı</translation></message>
+        <message><source>power profile is Custom, not &apos;%1&apos;: treated as a manual choice, not overridden</source><translation>güç profili &apos;%1&apos; değil, Özel: elle yapılmış seçim sayıldı, değiştirilmedi</translation></message>
+        <message><source>TLP manages the platform profile and set %1 after the switch: not overridden</source><translation>platform profilini TLP yönetiyor ve geçişten sonra %1 seçti: değiştirilmedi</translation></message>
+        <message><source>the firmware changed the power profile to %1 after the switch — setting &apos;%2&apos; again</source><translation>firmware geçişten sonra güç profilini %1 yaptı; &apos;%2&apos; yeniden ayarlanıyor</translation></message>
+        <message><source>power profile re-apply not confirmed: %1</source><translation>güç profilinin yeniden uygulanması doğrulanamadı: %1</translation></message>
+        <message><source>readback differs or unavailable</source><translation>geri okuma farklı veya yok</translation></message>
+        <message><source>empty command</source><translation>boş komut</translation></message>
+        <message><source>command not approved: %1</source><translation>komut onaylanmadı: %1</translation></message>
+        <message><source>scene ownership changed before launch; command not started</source><translation>çalıştırmadan önce sahne sahipliği değişti; komut başlatılmadı</translation></message>
+        <message><source>user command launch</source><translation>kullanıcı komutu başlatma</translation></message>
+        <message><source>condition not met</source><translation>koşul sağlanmadı</translation></message>
+        <message><source>profile unreadable</source><translation>profil okunamıyor</translation></message>
+        <message><source>profile now %1</source><translation>profil şu anda %1</translation></message>
+        <message><source>%1 differs</source><translation>%1 farklı</translation></message>
+        <message><source>confirmed: %1</source><translation>doğrulandı: %1</translation></message>
+        <message><source>unverified: %1</source><translation>doğrulanmadı: %1</translation></message>
+        <message><source>confirmed</source><translation>doğrulandı</translation></message>
+        <message><source>different or unavailable</source><translation>farklı veya yok</translation></message>
+        <message><source>display unavailable</source><translation>ekran kullanılamıyor</translation></message>
+        <message><source>refresh</source><translation>yenileme hızı</translation></message>
+        <message><source>resolution</source><translation>çözünürlük</translation></message>
+        <message><source>scale</source><translation>ölçek</translation></message>
+        <message><source>HDR</source><translation>HDR</translation></message>
+        <message><source>color source</source><translation>renk kaynağı</translation></message>
+        <message><source>readable fields match</source><translation>okunabilen alanlar eşleşiyor</translation></message>
+        <message><source>different or unavailable: %1</source><translation>farklı veya yok: %1</translation></message>
+        <message><source> · color source unverified</source><translation> · renk kaynağı doğrulanmadı</translation></message>
+        <message><source>unavailable</source><translation>kullanılamıyor</translation></message>
+        <message><source>previous power profile restored</source><translation>önceki güç profili geri yüklendi</translation></message>
+        <message><source>restore unconfirmed</source><translation>geri yükleme doğrulanamadı</translation></message>
+        <message><source>restore request</source><translation>geri yükleme isteği</translation></message>
+        <message><source>Temporary scene needs an idle, different active scene (maximum depth 16)</source><translation>Geçici sahne için boşta ve farklı bir etkin sahne gerekir (en fazla 16 kat)</translation></message>
+        <message><source>No owned temporary scene to restore</source><translation>Geri yüklenecek geçici sahne yok</translation></message>
         <message><source>; WMI phase not sent because sysfs did not verify</source><translation>; sysfs doğrulanmadığı için WMI aşaması gönderilmedi</translation></message>
         <message><source>Another scene operation started meanwhile. Apply the scene again.</source><translation>Bu sırada başka bir sahne işlemi başladı. Sahneyi yeniden uygulayın.</translation></message>
         <message><source>Brightness recovery</source><translation>Parlaklığı geri yükleme</translation></message>
