@@ -19,7 +19,9 @@
 #include <QMessageBox>
 #include <QComboBox>
 #include <QDialog>
-#include <QDoubleSpinBox>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGraphicsOpacityEffect>
@@ -28,10 +30,10 @@
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QSettings>
-#include <QSignalBlocker>
 #include <QTabWidget>
 #include <QThreadPool>
 #include <QTimer>
@@ -147,23 +149,12 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     auto *latencyForm = new QFormLayout;
     auto *latencies = new QHBoxLayout;
     for (int i = 0; i < 2; ++i) {
-        const QString capture = i == 0 ? QStringLiteral("A") : QStringLiteral("B");
-        auto *input = new QDoubleSpinBox(pcie.widget);
-        linkLatency_[i] = input;
-        input->setRange(0, 60000);
-        input->setDecimals(3);
-        input->setSuffix(QStringLiteral(" ms"));
-        input->setSpecialValueText(tr("Not entered"));
-        input->setKeyboardTracking(false);
-        input->setAccessibleName(tr("Workload latency %1").arg(capture));
-        input->setToolTip(tr("Optional. After each capture, enter the same workload latency statistic, such as p95 read latency or p95 network RTT."));
-        latencies->addWidget(new QLabel(capture, pcie.widget));
-        latencies->addWidget(input);
-        connect(input, &QDoubleSpinBox::valueChanged, this, [this, i](double value) {
-            linkRuns_[i].latencyMs = value > 0 ? std::optional<double>(value) : std::nullopt;
-            showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
-        });
+        linkLatency_[i] = new QPushButton(pcie.widget);
+        linkLatency_[i]->setToolTip(tr("Optional. After each capture, enter the latencies another program measured during it: one number per line, pasted or from a file."));
+        latencies->addWidget(linkLatency_[i]);
+        connect(linkLatency_[i], &QPushButton::clicked, this, [this, i] { enterWorkload(i); });
     }
+    showWorkloads();
     latencies->addStretch(1);
     latencyForm->addRow(tr("Workload latency"), latencies);
     qobject_cast<QVBoxLayout *>(pcie.widget->layout())->insertLayout(1, latencyForm);
@@ -525,8 +516,7 @@ void TestingPage::readLink(Capture mode, bool start) {
                 run.windowMs = std::chrono::duration_cast<std::chrono::milliseconds>(capturedAt - linkStartedAt_).count();
                 const int index = mode == Capture::LinkA ? 0 : 1;
                 linkRuns_[index] = std::move(run);
-                const QSignalBlocker blocker(linkLatency_[index]);
-                linkLatency_[index]->setValue(0);
+                showWorkloads();
                 showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
                 panes_[Pcie].status->setText(tr("Capture %1 complete. New battery readings: %2.")
                     .arg(index == 0 ? QStringLiteral("A") : QStringLiteral("B")).arg(healthtesting::newReadings(power_).size()));
@@ -534,6 +524,69 @@ void TestingPage::readLink(Capture mode, bool start) {
         }
         updateControls();
     });
+}
+
+void TestingPage::showWorkloads() {
+    for (int i = 0; i < 2; ++i) {
+        const auto &workload = linkRuns_[i].workload;
+        const auto name = i == 0 ? QStringLiteral("A") : QStringLiteral("B");
+        linkLatency_[i]->setText(workload ? tr("%1 · %2, readings: %3").arg(name, healthtesting::workloadName(workload->kind)).arg(workload->values.size())
+                                          : tr("Enter latency for %1…").arg(name));
+    }
+}
+
+void TestingPage::enterWorkload(int index) {
+    using healthtesting::Workload;
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Workload Latency, Capture %1").arg(index == 0 ? QStringLiteral("A") : QStringLiteral("B")));
+    dialog->resize(520, 440);
+    auto *layout = new QVBoxLayout(dialog);
+    layout->addWidget(note(tr("Paste the latencies another program measured during this capture, one number per line. A point or a comma marks decimals. Use the same kind and unit for A and B."), dialog));
+    auto *kind = new QComboBox(dialog), *unit = new QComboBox(dialog);
+    for (const auto item : {Workload::Kind::Disk, Workload::Kind::Network, Workload::Kind::Frame, Workload::Kind::Other}) kind->addItem(healthtesting::workloadName(item), int(item));
+    unit->addItem(QStringLiteral("µs"), int(Workload::Unit::Us));
+    unit->addItem(QStringLiteral("ms"), int(Workload::Unit::Ms));
+    unit->addItem(tr("s"), int(Workload::Unit::S));
+    unit->setCurrentIndex(1);
+    auto *form = new QFormLayout;
+    form->addRow(tr("Measured"), kind);
+    form->addRow(tr("Unit"), unit);
+    layout->addLayout(form);
+    auto *numbers = new QPlainTextEdit(dialog);
+    numbers->setAccessibleName(tr("Latencies, one per line"));
+    layout->addWidget(numbers, 1);
+    auto *problem = note({}, dialog);
+    layout->addWidget(problem);
+    if (const auto &old = linkRuns_[index].workload ? linkRuns_[index].workload : linkRuns_[1 - index].workload) { // B starts with A's kind and unit
+        kind->setCurrentIndex(kind->findData(int(old->kind)));
+        unit->setCurrentIndex(unit->findData(int(old->unit)));
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
+    auto *open = buttons->addButton(tr("Open file…"), QDialogButtonBox::ActionRole);
+    layout->addWidget(buttons);
+    const auto tooLong = tr("Too long. At most 1 MiB and %1 lines are read.").arg(healthtesting::MaxWorkloadLines);
+    connect(open, &QPushButton::clicked, dialog, [this, dialog, numbers, problem, tooLong] {
+        const auto path = QFileDialog::getOpenFileName(dialog, tr("Open Latencies"));
+        if (path.isEmpty()) return;
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) { problem->setText(file.errorString()); return; }
+        const auto text = file.read((1 << 20) + 1);
+        problem->setText(text.size() > 1 << 20 ? tooLong : QString());
+        if (text.size() <= 1 << 20) numbers->setPlainText(QString::fromUtf8(text));
+    });
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, [this, dialog, index, order = linkRuns_[index].captureOrder, kind, unit, numbers, problem, tooLong] {
+        const auto read = healthtesting::workload(numbers->toPlainText(), Workload::Kind(kind->currentData().toInt()), Workload::Unit(unit->currentData().toInt()));
+        if (!read) { problem->setText(tooLong); return; }
+        if (read->values.isEmpty() && read->invalid) { problem->setText(tr("No line is a number.")); return; }
+        dialog->accept();
+        if (linkRuns_[index].captureOrder != order) return; // another capture has taken its place
+        linkRuns_[index].workload = read->values.isEmpty() ? std::nullopt : read;
+        showWorkloads();
+        showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
+    });
+    dialog->open();
 }
 
 void TestingPage::measureLatency() {

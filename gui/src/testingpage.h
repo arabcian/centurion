@@ -17,7 +17,6 @@ class NvmeLoad;
 class DiagReportView;
 class QComboBox;
 class QCheckBox;
-class QDoubleSpinBox;
 class QHBoxLayout;
 class QLabel;
 class QPushButton;
@@ -71,6 +70,8 @@ private:
     void openKnobs(const QString &section);
     void readChanges();
     void restoreAll();
+    void showWorkloads();
+    void enterWorkload(int index);
     void measureLatency();
     void showJournal();
     void readDrives();
@@ -90,7 +91,7 @@ private:
     healthtesting::ChangeLog changes_;
     bool restoring_ = false;
     QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *journal_, *nvmeRead_, *nvmeLoadStart_, *nvmeLoadStop_, *nvidiaRead_, *nvidiaBaselineButton_, *sleepMark_, *sleepOk_, *sleepProblem_;
-    QDoubleSpinBox *linkLatency_[2];
+    QPushButton *linkLatency_[2];
     QComboBox *nvmeDrive_;
     QWidget *nvmeCharts_;
     LineChart *nvmeTemperature_, *nvmeSpeed_;

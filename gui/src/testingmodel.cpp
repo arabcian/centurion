@@ -177,6 +177,98 @@ bool matchesDevice(const QJsonObject &first, const QJsonObject &last) {
     const auto identity = first.value("identity").toString();
     return !identity.isEmpty() && identity == last.value("identity").toString();
 }
+struct Latency {
+    double low = 0, median = 0, high = 0, p95 = 0; // low and high are the quartiles
+    int count = 0;
+    bool enough = false;
+};
+
+Latency latency(QList<double> times) {
+    if (times.isEmpty()) return {};
+    std::sort(times.begin(), times.end());
+    const auto rank = [&](double q) { return times.at(qsizetype(std::ceil(q * double(times.size()))) - 1); };
+    return {rank(0.25), rank(0.5), rank(0.75), rank(0.95), int(times.size()), times.size() >= 4};
+}
+
+/// µs
+Latency latency(const QJsonObject &disk, const QString &gap) {
+    QList<double> times;
+    for (const auto &value : disk.value(gap).toArray()) times << value.toDouble();
+    return latency(times);
+}
+
+QString duration(double us) {
+    return us < 1000 ? Text::tr("%1 µs").arg(us, 0, 'f', 0) : Text::tr("%1 ms").arg(us / 1000, 0, 'f', 2);
+}
+/// Under 20 readings the 95th percentile is the largest of them.
+QString fewReadings(const Latency &value) {
+    return value.count < 20 ? QStringLiteral(" ") + Text::tr("(only %1 readings)").arg(value.count) : QString();
+}
+QString shownLatency(const Latency &value) {
+    return value.enough ? QStringLiteral("%1 / %2").arg(duration(value.median), duration(value.p95)) + fewReadings(value) : Text::tr("Unknown");
+}
+/// -1 = B is sooner, 1 = B is slower. A and B differ only when their middle halves do not overlap.
+int latencyChange(const Latency &a, const Latency &b) { return b.low > a.high ? 1 : b.high < a.low ? -1 : 0; }
+
+QString unitName(Workload::Unit unit) {
+    return unit == Workload::Unit::Us ? QStringLiteral("µs") : unit == Workload::Unit::S ? Text::tr("s") : QStringLiteral("ms");
+}
+
+/// New PCIe errors of all devices in one capture; nothing when a counter could not be read at both ends. The root ports'
+/// totals count the same errors again and are left out.
+std::optional<qulonglong> newErrors(const LinkRun &run) {
+    const auto first = run.start.value("power_settings").toObject(), last = run.snapshot.value("power_settings").toObject();
+    qulonglong sum = 0;
+    bool any = false;
+    for (auto it = last.begin(); it != last.end(); ++it) {
+        const auto start = first.value(it.key()).toObject(), end = it.value().toObject();
+        if (end.value("root_aer").toBool() || (start.value("aer").toString().isEmpty() && end.value("aer").toString().isEmpty())) continue;
+        const auto from = start.value("aer").toString().split(QStringLiteral(" / ")), to = end.value("aer").toString().split(QStringLiteral(" / "));
+        if (!matchesDevice(start, end)) return {};
+        for (int i = 0; i < 3; ++i) {
+            const auto delta = counterIncrease(from.value(i), to.value(i));
+            if (!delta) return {};
+            sum += *delta;
+        }
+        any = true;
+    }
+    return any ? std::optional(sum) : std::nullopt;
+}
+
+/// For a B that used less power: more PCIe errors than A in the same time belong in the same sentence.
+void addErrorCost(const LinkRun &a, const LinkRun &b, diag::Report &out) {
+    const auto before = newErrors(a), after = newErrors(b);
+    if (!after.value_or(0)) return;
+    const double lengthA = double(std::max<qint64>(1, a.windowMs)), lengthB = double(std::max<qint64>(1, b.windowMs));
+    if (before && double(*after) / lengthB <= double(*before) / lengthA) return;
+    out.findings.prepend({diag::Level::Review, Text::tr("B used less power, but PCIe errors came with it: A %1 · B %2 new errors.")
+                              .arg(before ? QString::number(*before) : Text::tr("Unknown")).arg(*after),
+                          Text::tr("Errors are repeated transfers and can cost more than the setting saves."), Text::tr("Keep A unless a repeat shows no errors with B."), {}, {}, {}});
+}
+}
+
+QString workloadName(Workload::Kind kind) {
+    switch (kind) {
+    case Workload::Kind::Disk: return Text::tr("Disk read");
+    case Workload::Kind::Network: return Text::tr("Network round trip");
+    case Workload::Kind::Frame: return Text::tr("Frame time");
+    default: return Text::tr("Other");
+    }
+}
+
+std::optional<Workload> workload(const QString &text, Workload::Kind kind, Workload::Unit unit) {
+    Workload out{kind, unit, {}, 0};
+    const auto lines = QStringView(text).split(QLatin1Char('\n'));
+    if (text.size() > 1 << 20 || lines.size() > MaxWorkloadLines) return {};
+    for (const auto &line : lines) {
+        auto item = line.trimmed().toString();
+        if (item.isEmpty()) continue;
+        bool ok = false;
+        const double value = item.replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&ok); // two marks are no number
+        if (ok && std::isfinite(value) && value >= 0) out.values << value;
+        else ++out.invalid;
+    }
+    return out;
 }
 
 /// The values of one setting in root's journal.
@@ -480,17 +572,52 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b, bool judgePower)
     if (context && (incompleteSettings || targetDrift))
         out.add(diag::Level::Unknown, Text::tr("Some PCIe values changed during a capture, were unreadable or belonged to a different device."));
     if (errors) out.add(diag::Level::Review, Text::tr("One or more PCIe error counters increased in the observed interval."));
-    if (a.latencyMs && b.latencyMs) {
-        out.add(diag::Level::Info, Text::tr("Workload latency A %1 ms · B %2 ms · Δ %3 ms")
-                .arg(*a.latencyMs, 0, 'f', 3).arg(*b.latencyMs, 0, 'f', 3).arg(*b.latencyMs - *a.latencyMs, 0, 'f', 3),
-                Text::tr("Entered from an external workload measurement."));
-    } else if (a.latencyMs || b.latencyMs) {
+    if (!judgePower) return out;
+
+    diag::Table summary;
+    summary.title = Text::tr("A/B Summary");
+    summary.headers = {Text::tr("Capture"), Text::tr("Battery draw"), Text::tr("Workload latency, median"), Text::tr("Workload latency, p95"),
+                       Text::tr("Latency readings"), Text::tr("New PCIe errors"), Text::tr("Time suspended")};
+    summary.note = Text::tr("Errors are the sum of all devices without the root ports' totals. Time suspended belongs to the one device whose setting changed. Fewer than 20 latency readings: p95 is the largest of them.");
+    const auto device = changedSettings.size() == 1 ? changedSettings.first().endpoint : QString();
+    for (const auto *run : {&a, &b}) {
+        const auto errorCount = newErrors(*run);
+        const auto start = run->start.value("power_settings").toObject().value(device).toObject(), end = run->snapshot.value("power_settings").toObject().value(device).toObject();
+        const auto active = counterIncrease(start.value("active_ms"), end.value("active_ms")), suspended = counterIncrease(start.value("suspended_ms"), end.value("suspended_ms"));
+        const auto &power = run == &a ? valuesA : valuesB;
+        QStringList times{Text::tr("Not entered"), Text::tr("Not entered"), Text::tr("Not entered")};
+        if (run->workload) {
+            const auto stats = latency(run->workload->values);
+            const auto value = [&](double v) { return stats.count ? QStringLiteral("%1 %2").arg(QString::number(v, 'g', 6), unitName(run->workload->unit)) : Text::tr("Unknown"); };
+            times = {value(stats.median), value(stats.p95) + (stats.count ? fewReadings(stats) : QString()),
+                     QStringLiteral("%1 · %2").arg(workloadName(run->workload->kind)).arg(stats.count)
+                         + (run->workload->invalid ? QStringLiteral(" · ") + Text::tr("not numbers: %1").arg(run->workload->invalid) : QString())};
+        }
+        summary.add(QStringList{run == &a ? QStringLiteral("A") : QStringLiteral("B"), context && power ? Text::tr("%1 W").arg(power->median, 0, 'f', 2) : Text::tr("Unknown")} + times
+                    + QStringList{errorCount ? QString::number(*errorCount) : Text::tr("Unknown"),
+                                  active && suspended && *active + *suspended ? Text::tr("%1%").arg(100. * double(*suspended) / double(*active + *suspended), 0, 'f', 0) : Text::tr("Unknown")},
+                    errorCount.value_or(0) ? diag::Level::Review : diag::Level::Info);
+    }
+    out.tables.prepend(summary);
+    if (a.workload && b.workload) {
+        const auto first = latency(a.workload->values), second = latency(b.workload->values);
+        if (a.workload->kind != b.workload->kind || a.workload->unit != b.workload->unit)
+            out.add(diag::Level::Unknown, Text::tr("The two workload measurements are of different kinds or units and are not compared."));
+        else if (!first.enough || !second.enough)
+            out.add(diag::Level::Unknown, Text::tr("Each workload measurement needs at least four numbers to be compared."));
+        else {
+            const int change = latencyChange(first, second);
+            out.add(change > 0 ? diag::Level::Review : diag::Level::Info,
+                    change > 0 ? Text::tr("The workload took longer with B.") : change < 0 ? Text::tr("The workload was quicker with B.") : Text::tr("No clear difference in workload latency between A and B."),
+                    Text::tr("Measured outside Centurion. A and B count as different when their middle halves do not overlap."));
+        }
+    } else if (a.workload || b.workload) {
         out.add(diag::Level::Unknown, Text::tr("Enter workload latency for both captures to compare it."));
     }
-    if (!judgePower) return out;
     if (context && valuesA && valuesB) {
         const double delta = valuesB->median - valuesA->median;
         const double noise = std::max({0.5, valuesA->spread, valuesB->spread});
+        if (delta < -noise) addErrorCost(a, b, out);
         QString conclusion;
         if (changes != 1 || incompleteSettings || targetDrift || !sameLink)
             conclusion = Text::tr("Attribution requires one verified PCIe setting change.");
@@ -509,35 +636,12 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b, bool judgePower)
 }
 
 namespace {
-struct Latency {
-    double low = 0, median = 0, high = 0, p95 = 0; // µs; low and high are the quartiles
-    bool enough = false;
-};
-
-Latency latency(const QJsonObject &disk, const QString &gap) {
-    QList<double> times;
-    for (const auto &value : disk.value(gap).toArray()) times << value.toDouble();
-    if (times.size() < 4) return {};
-    std::sort(times.begin(), times.end());
-    const auto rank = [&](double q) { return times.at(qsizetype(std::ceil(q * double(times.size()))) - 1); };
-    return {rank(0.25), rank(0.5), rank(0.75), rank(0.95), true};
-}
-
-QString duration(double us) {
-    return us < 1000 ? Text::tr("%1 µs").arg(us, 0, 'f', 0) : Text::tr("%1 ms").arg(us / 1000, 0, 'f', 2);
-}
-QString shownLatency(const Latency &value) {
-    return value.enough ? QStringLiteral("%1 / %2").arg(duration(value.median), duration(value.p95)) : Text::tr("Unknown");
-}
 QString gapText(const QString &gap) { return gap == QLatin1String("long") ? Text::tr("3 s") : Text::tr("0.1 s"); }
 const QString latencyGaps[] = {QStringLiteral("long"), QStringLiteral("short")};
 
 QString latencyNote() {
-    return Text::tr("Median and 95th percentile of single 4 KiB reads, each after a pause in which nothing else used the drive.");
+    return Text::tr("Median and 95th percentile of single 4 KiB reads, each after a pause in which nothing else used the drive. Under 20 readings the 95th percentile is the largest of them.");
 }
-
-/// -1 = B is sooner, 1 = B is slower. A and B differ only when their middle halves do not overlap.
-int latencyChange(const Latency &a, const Latency &b) { return b.low > a.high ? 1 : b.high < a.low ? -1 : 0; }
 
 QJsonObject diskNamed(const QJsonArray &disks, const QJsonValue &name) {
     for (const auto &disk : disks) if (disk.toObject().value("name") == name) return disk.toObject();
@@ -610,12 +714,16 @@ diag::Report latencyReport(const QJsonArray &disks) {
 }
 
 namespace {
+QString signedWatts(double watts) { return Text::tr("%1 W").arg((watts > 0 ? QStringLiteral("+") : QString()) + QString::number(watts, 'f', 2)); }
+
 struct Block { double mean = 0, low = 0, high = 0, variance = 0; int fresh = 0; };
 struct AbPower {
     QList<Block> blocks;
     double a = 0, b = 0, noise = 0; // W
     bool enough = false;
     int change = 0; // -1 = B uses less, 1 = B uses more, 0 = within the noise
+    double pairs[2] = {0, 0}; // B - A of blocks 1 and 2, and of blocks 4 and 3
+    bool inconsistent = false; // the pairs point in opposite directions, each by more than the noise inside its blocks
 };
 
 AbPower abPower(const AbRun &run) {
@@ -649,6 +757,12 @@ AbPower abPower(const AbRun &run) {
     for (const auto &block : blocks) error += block.variance / block.fresh / 4;
     out.noise = std::max({std::abs(blocks[0].mean - blocks[3].mean), std::abs(blocks[1].mean - blocks[2].mean), 2 * std::sqrt(error)});
     if (std::abs(out.b - out.a) > out.noise) out.change = out.b < out.a ? -1 : 1;
+    const auto clear = [&](int pair, const Block &a, const Block &b) {
+        out.pairs[pair] = b.mean - a.mean;
+        return std::abs(out.pairs[pair]) > 2 * std::sqrt(a.variance / a.fresh + b.variance / b.fresh);
+    };
+    const bool first = clear(0, blocks[0], blocks[1]), second = clear(1, blocks[3], blocks[2]);
+    out.inconsistent = !out.change && first && second && out.pairs[0] * out.pairs[1] < 0;
     return out;
 }
 }
@@ -670,14 +784,15 @@ diag::Report abReport(const AbRun &run) {
 
     diag::Table table;
     table.title = Text::tr("Battery Draw in A-B-B-A Order");
-    table.headers = {Text::tr("Step"), run.setting, Text::tr("Average"), Text::tr("Lowest to highest"), Text::tr("New battery readings")};
-    table.note = Text::tr("Measuring A before and after B cancels a steady drift, such as a machine that is cooling down.");
+    table.headers = {Text::tr("Step"), run.setting, Text::tr("Average"), Text::tr("Lowest to highest"), Text::tr("New battery readings"), Text::tr("B − A of the pair")};
+    table.note = Text::tr("Measuring A before and after B cancels a steady drift, such as a machine that is cooling down. The average is used because the battery repeats each value until it has a new one: every value counts for as long as it was reported. The journal keeps the same averages.");
     for (int i = 0; i < 4; ++i) {
         const bool second = i == 1 || i == 2;
         const auto &block = blocks.at(i);
         table.add({QStringLiteral("%1 · %2").arg(i + 1).arg(second ? QLatin1Char('B') : QLatin1Char('A')), second ? run.valueB : run.valueA,
                    Text::tr("%1 W").arg(block.mean, 0, 'f', 2),
-                   Text::tr("%1 to %2 W").arg(block.low, 0, 'f', 2).arg(block.high, 0, 'f', 2), QString::number(block.fresh)});
+                   Text::tr("%1 to %2 W").arg(block.low, 0, 'f', 2).arg(block.high, 0, 'f', 2), QString::number(block.fresh),
+                   !second ? QString() : measured.enough ? signedWatts(measured.pairs[i - 1]) : Text::tr("Unknown")});
     }
     out.tables.prepend(table);
 
@@ -693,8 +808,16 @@ diag::Report abReport(const AbRun &run) {
             : measured.change < 0 ? Text::tr("B used %1 less than A.").arg(amount) : Text::tr("B used %1 more than A.").arg(amount);
         power.detail = Text::tr("Measured difference %1 W. Repeats of the same value varied by up to %2 W.")
             .arg(delta, 0, 'f', 2).arg(measured.noise, 0, 'f', 2);
-        if (!measured.change) power.action = Text::tr("If you expect a small effect, close background programs and run it again.");
+        if (measured.inconsistent) {
+            const auto mean = [&](int i) { return blocks.at(i).mean; };
+            power.level = diag::Level::Review;
+            power.title = Text::tr("The two pairs disagree: B − A was %1 in the first and %2 in the second.").arg(signedWatts(measured.pairs[0]), signedWatts(measured.pairs[1]));
+            if ((mean(0) < mean(1)) == (mean(1) < mean(2)) && (mean(1) < mean(2)) == (mean(2) < mean(3)))
+                power.detail += QLatin1Char(' ') + Text::tr("The draw moved one way through all four steps. A steady drift, such as cooling down, looks like this without any effect of B.");
+            power.action = Text::tr("Let the machine settle, keep the workload and screen brightness the same and run it again.");
+        } else if (!measured.change) power.action = Text::tr("If you expect a small effect, close background programs and run it again.");
     }
+    if (measured.change < 0) addErrorCost(a, b, out);
     out.findings.prepend(power);
     return out;
 }
@@ -711,7 +834,6 @@ QString stableTarget(const QString &id, const QString &root) {
     return QStringLiteral("%1 %2:%3 %4").arg(address, rd(root, pci + QLatin1String("vendor")), rd(root, pci + QLatin1String("device")), setting);
 }
 
-QString signedWatts(double watts) { return Text::tr("%1 W").arg((watts > 0 ? QStringLiteral("+") : QString()) + QString::number(watts, 'f', 2)); }
 }
 
 QJsonObject abRecord(const AbRun &run, const QJsonObject &write, const QString &root) {
@@ -731,7 +853,7 @@ QJsonObject abRecord(const AbRun &run, const QJsonObject &write, const QString &
     return {{"key", QStringList{write.value("kind").toString(), stableTarget(write.value("id").toString(), root), QString::fromUtf8(values), profile}
                         .join(QLatin1Char('|'))},
             {"time", QDateTime::currentSecsSinceEpoch()}, {"setting", run.setting}, {"a", run.valueA}, {"b", run.valueB},
-            {"enough", power.enough}, {"a_w", power.a}, {"b_w", power.b}, {"change", power.change}, {"latency", latencies},
+            {"enough", power.enough}, {"a_w", power.a}, {"b_w", power.b}, {"change", power.change}, {"inconsistent", power.inconsistent}, {"latency", latencies},
             {"profile", profile}, {"kernel", rd(root, QStringLiteral("/proc/sys/kernel/osrelease"))},
             {"bios", rd(root, QStringLiteral("/sys/class/dmi/id/bios_version"))},
             {"nvidia", rd(root, QStringLiteral("/sys/module/nvidia/version"))}};
@@ -836,7 +958,8 @@ diag::Report runJournal(const QJsonArray &runs, bool readable) {
         }
         table.add({diagsrc::when(run.value("time").toInteger()), run.value("setting").toString(), run.value("a").toString(), run.value("b").toString(),
                    enough ? Text::tr("%1 W").arg(a, 0, 'f', 2) : Text::tr("Unknown"), enough ? Text::tr("%1 W").arg(b, 0, 'f', 2) : Text::tr("Unknown"),
-                   !enough ? Text::tr("Unknown") : run.value("change").toInt() ? signedWatts(b - a) : Text::tr("Not clear"),
+                   !enough ? Text::tr("Unknown") : run.value("change").toInt() ? signedWatts(b - a)
+                       : run.value("inconsistent").toBool() ? Text::tr("Inconsistent") : Text::tr("Not clear"),
                    entries.isEmpty() ? Text::tr("Not measured") : changed.isEmpty() ? Text::tr("Not clear") : changed.join(QStringLiteral("; ")),
                    shown(run.value("profile").toString()), shown(run.value("kernel").toString()), shown(run.value("bios").toString()),
                    run.value("nvidia").toString().isEmpty() ? Text::tr("Not loaded") : run.value("nvidia").toString()});

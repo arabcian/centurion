@@ -35,6 +35,18 @@ ChangeLog changeLog(const QString &root = {});
 /// The "results" of tune-helper testing_restore: the original value, the one set in Testing and the one read afterwards.
 diag::Report restoreReport(const QJsonArray &results);
 
+/// Latencies the user measured with another program, one number per line.
+struct Workload {
+    enum class Kind { Disk, Network, Frame, Other } kind = Kind::Disk;
+    enum class Unit { Us, Ms, S } unit = Unit::Ms;
+    QList<double> values;
+    int invalid = 0; // lines that are no number
+};
+constexpr int MaxWorkloadLines = 10000;
+QString workloadName(Workload::Kind kind);
+/// Nothing = more than 1 MiB or MaxWorkloadLines lines.
+std::optional<Workload> workload(const QString &text, Workload::Kind kind, Workload::Unit unit);
+
 struct LinkRun {
     quint64 captureOrder = 0;
     QList<PowerSample> power;
@@ -43,7 +55,7 @@ struct LinkRun {
     QJsonObject start;
     QJsonObject snapshot;
     QString targetsError;
-    std::optional<double> latencyMs;
+    std::optional<Workload> workload;
     qint64 windowMs = 0;
 };
 

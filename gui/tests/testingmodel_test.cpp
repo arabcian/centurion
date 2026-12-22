@@ -78,7 +78,14 @@ int main(int argc, char **argv) {
     CHECK(contains(abReport(ab), "B used 2.05 W (20.3%) less than A"));
     // A steady fall over the run is no effect of B.
     ab.blocks = {block(12, 7), block(11, 7), block(10, 7), block(9, 7)};
-    CHECK(contains(abReport(ab), "No clear difference"));
+    CHECK(contains(abReport(ab), "The two pairs disagree: B − A was -1.00 W in the first and +1.00 W in the second."));
+    CHECK(contains(abReport(ab), "moved one way through all four steps") && !contains(abReport(ab), "less than A"));
+    CHECK(abRecord(ab, {}).value("inconsistent").toBool());
+    // Pairs that disagree by less than the noise in their blocks say nothing; pairs that agree keep their result.
+    ab.blocks = {block(10, 7), block(10.1, 7), block(10, 7), block(10.1, 7)};
+    CHECK(contains(abReport(ab), "No clear difference") && !contains(abReport(ab), "disagree") && !abRecord(ab, {}).value("inconsistent").toBool());
+    ab.blocks = {block(10, 7), block(8, 7), block(12, 7), block(10, 7)};
+    CHECK(contains(abReport(ab), "pairs disagree") && !contains(abReport(ab), "moved one way"));
     // Matching repeats do not hide the noise inside the blocks.
     ab.blocks = {block(10, 7), block(10.1, 7), block(10.1, 7), block(10, 7)};
     CHECK(contains(abReport(ab), "No clear difference"));
@@ -102,7 +109,12 @@ int main(int argc, char **argv) {
     CHECK(contains(abReport(ab), "could not be compared completely"));
     ab.latencyB = {};
     CHECK(contains(abReport(ab), "could not be compared completely"));
-    CHECK(contains(latencyReport(disk(fast, late)), "2.10 ms / 2.30 ms"));
+    CHECK(contains(latencyReport(disk(fast, late)), "2.10 ms / 2.30 ms (only 4 readings)"));
+    QJsonArray many;
+    while (many.size() < 19) many << 100;
+    CHECK(contains(latencyReport(disk(many, many)), "(only 19 readings)"));
+    many << 100;
+    CHECK(!contains(latencyReport(disk(many, many)), "(only"));
     CHECK(contains(latencyReport(disk(fast, {})), "in use too often"));
     CHECK(contains(latencyReport({}), "No NVMe drive was found"));
     CHECK(contains(latencyReport({QJsonObject{{"name", "nvme1n1"}, {"error", "gone"}}}), "nvme1n1 could not be read"));
@@ -147,12 +159,35 @@ int main(int argc, char **argv) {
     a.snapshot = withPower("0", "on", "13 / 1 / 0");
     b.start = withPower("1", "on", "17 / 1 / 0");
     b.snapshot = withPower("1", "on", "22 / 2 / 0");
-    a.latencyMs = .75;
-    b.latencyMs = .9;
+    using W = Workload;
+    const auto list = [](const QString &text, W::Kind kind = W::Kind::Disk, W::Unit unit = W::Unit::Ms) { return workload(text, kind, unit); };
+    CHECK((list("0,75\n 0.8 \r\n\nfast\n1.2.3\n-1\nnan\n5")->values == QList<double>{.75, .8, 5}) && list("0,75\nfast\n1.2.3\n-1\nnan\n")->invalid == 4);
+    CHECK(list(QString("1\n").repeated(9999)) && !list(QString("1\n").repeated(10000)));
+    a.workload = list("0.7\n0.75\n0.8\n0.75\nx");
+    b.workload = list("0.9\n0.95\n0.9\n1");
     const auto aspm = pcieComparison(a, b);
     CHECK(contains(aspm, "ASPM L1.1") && contains(aspm, "Disabled") && contains(aspm, "Enabled"));
     CHECK(contains(aspm, "2 / 0 / 0") && contains(aspm, "5 / 1 / 0"));
-    CHECK(contains(aspm, "Δ 0.150 ms") && contains(aspm, "D3cold allowed"));
+    CHECK(contains(aspm, "The workload took longer with B") && contains(aspm, "D3cold allowed"));
+    const auto &sum = aspm.tables.first();
+    CHECK(sum.title == "A/B Summary" && (sum.rows.first() == QStringList{"A", "12.00 W", "0.75 ms", "0.8 ms (only 4 readings)", "Disk read · 4 · not numbers: 1", "2", "Unknown"}));
+    CHECK((sum.rows.last() == QStringList{"B", "9.00 W", "0.9 ms", "1 ms (only 4 readings)", "Disk read · 4", "6", "Unknown"}));
+    CHECK(contains(aspm, "B used less power, but PCIe errors came with it: A 2 · B 6 new errors"));
+    b.workload->kind = W::Kind::Network;
+    CHECK(contains(pcieComparison(a, b), "different kinds or units") && !contains(pcieComparison(a, b), "took longer"));
+    b.workload = list("0.9\n1", W::Kind::Disk, W::Unit::Ms);
+    CHECK(contains(pcieComparison(a, b), "at least four numbers"));
+    b.workload.reset();
+    CHECK(contains(pcieComparison(a, b), "Enter workload latency for both"));
+    // The same cost in the automatic run.
+    auto costly = ab;
+    costly.blocks = {block(10, 7), block(8, 7), block(8, 7), block(10, 7)};
+    costly.a = a;
+    costly.b = b;
+    CHECK(contains(abReport(costly), "A 2 · B 6 new errors"));
+    costly.a = b;
+    costly.b = a;
+    CHECK(!contains(abReport(costly), "came with it"));
     CHECK(!contains(aspm, "Attribution requires one") && !contains(aspm, "No PCIe setting change"));
 
     b.start = b.snapshot = withPower("0", "auto", "22 / 2 / 0");
@@ -182,6 +217,12 @@ int main(int argc, char **argv) {
     addCounters(b.snapshot, "611", "420", "2"); // Counter reset in B.
     const auto evidence = pcieComparison(a, b);
     CHECK(contains(evidence, "Runtime PM Time per Capture") && contains(evidence, "300 / 0") && contains(evidence, "11 / 220"));
+    CHECK(contains(evidence, "Time suspended"));
+    auto sleepy = b;
+    sleepy.start = sleepy.snapshot = withPower("1", "on", "22 / 2 / 0");
+    addCounters(sleepy.start, "600", "200", "5");
+    addCounters(sleepy.snapshot, "650", "350", "5");
+    CHECK(pcieComparison(a, sleepy).tables.first().rows.last().last() == "75%" && pcieComparison(a, sleepy).tables.first().rows.first().last() == "0%");
     CHECK(contains(evidence, "AER Error Types per Capture") && contains(evidence, "correctable/RxErr"));
 
     const auto drive = [](const char *boot, int count) {
