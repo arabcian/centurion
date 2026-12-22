@@ -68,7 +68,9 @@ QList<int> parseKeys(const QJsonValue &value) {
     QList<int> keys;
     for (const auto &item : value.toArray()) {
         const int key = item.toInt();
-        if (key > 0 && key <= 0x400ff && (key & 0xff) && !keys.contains(key)) keys.append(key);
+        // Negative ids are lamps of a keyboard that reports no key usages (lampcanvas::keys()).
+        const bool valid = key > 0 ? key <= 0x400ff && (key & 0xff) : key < 0 && key >= -lighting::MaxLamps;
+        if (valid && !keys.contains(key)) keys.append(key);
     }
     return keys;
 }

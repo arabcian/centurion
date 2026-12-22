@@ -13,10 +13,9 @@
 namespace lighting {
 
 LampLayout streamLayout(const QJsonObject &status) {
-    constexpr int maxLamps = 1024;
     const int lamps = status.value("lamps").toInt();
     const auto map = status.value("layout").toArray();
-    if (lamps <= 0 || lamps > maxLamps || map.size() != lamps) return {};
+    if (lamps <= 0 || lamps > MaxLamps || map.size() != lamps) return {};
     QVector<QPointF> points(lamps, QPointF(-1, -1));
     QVector<int> keys;
     QPointF low(4294967295.0, 4294967295.0), high;

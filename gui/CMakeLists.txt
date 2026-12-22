@@ -656,11 +656,16 @@ if(CENTURION_BUILD_TESTS)
     if(TARGET Qt6::Multimedia)
         target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)
     endif()
+    if(CENTURION_XKB AND XKBCOMMON_FOUND)
+        target_link_libraries(centurion-reactivelighting-test PRIVATE PkgConfig::XKBCOMMON)
+        target_compile_definitions(centurion-reactivelighting-test PRIVATE CENTURION_HAVE_XKB)
+    endif()
     add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
     set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-resourcereactive-test tests/resourcereactive_test.cpp
         src/resourcereactive.cpp src/resourcereactive.h src/lightingsources.cpp src/lightingsources.h
         src/lampcanvas.cpp src/lampcanvas.h src/lightingframes.cpp src/lightingaccess.cpp src/lightingaccess.h
+        src/kblayout.cpp src/kblayout.h src/lighting.cpp src/lighting.h src/consolelog.cpp src/consolelog.h
         src/theme.cpp src/theme.h)
     target_link_libraries(centurion-resourcereactive-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-resourcereactive-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")

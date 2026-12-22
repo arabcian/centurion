@@ -18,6 +18,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QMouseEvent>
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
@@ -262,11 +263,64 @@ static void editorTests() {
     check(QFile::remove(testDirectory + "/effects"), "reset the stored profile");
 }
 
+// The live keyboard drawing: the strips are drawn at their places but cannot be picked, and legends follow the layout.
+static void lampCanvasTests() {
+    lighting::LampLayout board;
+    board.aspect = 2.6;
+    for (int i = 0; i < 102; ++i) board.lamps << QPointF(0.03 + 0.94 * (i % 17) / 16, 0.2 + 0.12 * (i / 17)), board.keys << 0x04 + i;
+    for (int i = 0; i < 108; ++i) board.lamps << QPointF(i / 107.0, 0), board.keys << 0;
+    for (int i = 0; i < 109; ++i) board.lamps << QPointF(i / 108.0, 1), board.keys << 0;
+    const auto caps = lampcanvas::keys(board);
+    const auto bars = lampcanvas::strips(board, caps);
+    check(caps.size() == 102 && bars.size() == 217, "102 keys and the 217 lamps of the strips are drawn");
+    for (const auto &bar : bars)
+        for (const auto &cap : caps) check(!bar.rect.intersects(cap.rect), "the strips stay clear of the keys");
+
+    LampCanvas canvas;
+    canvas.resize(900, 420);
+    canvas.setLampLayout(board);
+    canvas.setInteractive(true);
+    QVector<QRgb> colors(319, qRgb(0, 0, 0));
+    for (int lamp = 102; lamp < 319; ++lamp) colors[lamp] = lamp < 210 ? qRgb(255, 0, 0) : qRgb(0, 255, 0);
+    canvas.setColors(colors);
+    const QImage image = canvas.grab().toImage();
+    int rear = 0, front = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        rear += image.pixel(image.width() / 2, y) == qRgb(255, 0, 0);
+        front += image.pixel(image.width() / 2, y) == qRgb(0, 255, 0);
+    }
+    check(rear >= 3 && front >= 3 && rear < 30 && front < 30, "each strip shows its own colour as a thin bar");
+    int picked = 0;
+    QObject::connect(&canvas, &LampCanvas::keyPressed, &canvas, [&](int) { ++picked; });
+    const auto click = [&](QPointF at) {
+        QMouseEvent press(QEvent::MouseButtonPress, at, at, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&canvas, &press);
+    };
+    for (int y = 0; y < image.height(); ++y)
+        if (image.pixel(image.width() / 2, y) == qRgb(255, 0, 0)) click(QPointF(image.width() / 2, y));
+    check(picked == 0, "a strip is not a key to pick");
+    click(QPointF(image.width() / 2, image.height() / 2));
+    check(picked == 1, "a key is still picked");
+
+    board.keys.fill(0);
+    const auto lamps = lampcanvas::keys(board);
+    check(lamps.size() == 319 && lampcanvas::strips(board, lamps).isEmpty(), "a keyboard that reports no key usages is drawn lamp by lamp");
+
+#ifdef CENTURION_HAVE_XKB
+    const auto turkish = lampcanvas::localLegends();
+    check(turkish.value(0x2f) == QStringLiteral("Ğ") && turkish.value(0x30) == QStringLiteral("Ü") && turkish.value(0x33) == QStringLiteral("Ş")
+              && turkish.value(0x34) == QStringLiteral("İ") && turkish.value(0x36) == QStringLiteral("Ö") && turkish.value(0x37) == QStringLiteral("Ç"),
+          "the live keyboard shows the letters of the active layout");
+#endif
+}
+
 int main(int argc, char **argv) {
+    qputenv("CENTURION_XKB_LAYOUT", "tr");
     QApplication app(argc, argv);
     fitTests();
     keyGroupTests();
     previewTests();
+    lampCanvasTests();
     QTemporaryDir temp;
     check(temp.isValid(), "create fixture directory");
     testDirectory = temp.path();

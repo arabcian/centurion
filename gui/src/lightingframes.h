@@ -23,6 +23,9 @@ inline constexpr int AudioHistoryBytes = AudioRate / 10 * AudioSampleBytes;
 
 inline constexpr int AudioBands = 16;
 
+/// The largest keyboard streamLayout() accepts.
+inline constexpr int MaxLamps = 1024;
+
 /// The backdrop level for audio effects and screen colour sync. A key the effect leaves dark glows at this
 /// level in a contrasting colour instead of going black (about a fifth of full drive once the LED
 /// curve has lifted it), so the keyboard stays readable and lit keys stand out against it.
