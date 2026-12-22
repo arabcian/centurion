@@ -38223,24 +38223,8 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
             <translation>Her örnekte GPU gücünü, sürücü limitini, yükü ve sıcaklığı NVML ile okur; yalnızca GPU zaten uyanıkken. Bu açıkken GPU uykuya geçemez. Kapalı: GPU'ya dokunulmaz.</translation>
         </message>
         <message>
-            <source>Mark load start</source>
-            <translation>Yük başladı</translation>
-        </message>
-        <message>
             <source>Adapter history (HC18)</source>
             <translation>Adaptör geçmişi (HC18)</translation>
-        </message>
-        <message>
-            <source>Mark load end</source>
-            <translation>Yük bitti</translation>
-        </message>
-        <message>
-            <source>Load start marked</source>
-            <translation>Yük başlangıcı işaretlendi</translation>
-        </message>
-        <message>
-            <source>Load end marked</source>
-            <translation>Yük bitişi işaretlendi</translation>
         </message>
         <message><source>Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücü güncellemesinden önce bir referans kaydedin. Buradaki düzenleyicide kaydedilen değişiklik, bir sonraki referansa kadar izlenir. Yeniden açılıştan sonra tekrar okuyun, her deneyde tek bir değişkeni değiştirin ve ilgili uyanma davranışını, profil aracı erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
         <message><source>Tracked driver option changes: %1. Read the running values to see whether they were loaded.</source><translation>İzlenen sürücü seçeneği değişiklikleri: %1. Yüklenip yüklenmediklerini görmek için etkin değerleri okuyun.</translation></message>
@@ -38253,6 +38237,8 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Cancel sleep mark</source><translation>Uyku işaretini kaldır</translation></message>
         <message><source>The sleep trials could not be saved.</source><translation>Uyku denemeleri kaydedilemedi.</translation></message>
         <message><source>Sleep mark removed.</source><translation>Uyku işareti kaldırıldı.</translation></message>
+        <message><source>What is running now</source><translation>Şu anda çalışan yük</translation></message>
+        <message><source>Choose this when you start or stop a load yourself. The report compares the readings under each load.</source><translation>Yükü kendiniz başlattığınızda veya durdurduğunuzda bunu seçin. Rapor her yükteki ölçümleri karşılaştırır.</translation></message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -39040,6 +39026,24 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Log lines</source><translation>Günlük satırı</translation></message>
         <message><source>%1 (%2 per hour)</source><translation>%1 (saatte %2)</translation></message>
         <message><source>Each reading here extends the period of the running boot. Compare the rates per hour of GPU active time, not the counts, and only under a similar load. Lines less than five minutes apart are one event. Saved events can be missing for the time Centurion was not running.</source><translation>Buradaki her okuma, çalışan açılışın dönemini uzatır. Sayıları değil, GPU'nun etkin olduğu saat başına oranları ve yalnızca benzer yükte karşılaştırın. Aralarında beş dakikadan az olan satırlar tek olaydır. Centurion çalışmazken oluşan olaylar kayıtta olmayabilir.</translation></message>
+        <message><source>CPU load (%)</source><translation>CPU yükü (%)</translation></message>
+        <message><source>CPU load</source><translation>CPU yükü</translation></message>
+        <message><source>CPU and GPU load</source><translation>CPU ve GPU yükü</translation></message>
+        <message><source>No load</source><translation>Yük yok</translation></message>
+        <message><source>Load marked: %1</source><translation>Yük işaretlendi: %1</translation></message>
+        <message><source>Marked Loads</source><translation>İşaretlenen Yükler</translation></message>
+        <message><source>Load</source><translation>Yük</translation></message>
+        <message><source>CPU load, median (%)</source><translation>CPU yükü, medyan (%)</translation></message>
+        <message><source>GPU load, median (%)</source><translation>GPU yükü, medyan (%)</translation></message>
+        <message><source>CPU / GPU peak (°C)</source><translation>CPU / GPU en yüksek (°C)</translation></message>
+        <message><source>GPU clocks held back by</source><translation>GPU hızını sınırlayan</translation></message>
+        <message><source>The number after a reason is how many readings showed it.</source><translation>Nedenin yanındaki sayı, kaç okumada görüldüğünü belirtir.</translation></message>
+        <message><source>A limit changed after the CPU load began; see Limit Changes.</source><translation>CPU yükü başladıktan sonra bir limit değişti; Limit Değişiklikleri tablosuna bakın.</translation></message>
+        <message><source>No limit setting was seen to change.</source><translation>Hiçbir limit ayarının değiştiği görülmedi.</translation></message>
+        <message><source>The firmware sets %1 W for the CPU alone and %2 W for CPU and GPU together.</source><translation>Firmware tek başına CPU için %1 W, CPU ve GPU birlikteyken %2 W belirliyor.</translation></message>
+        <message><source>CPU load also fell from %1% to %2%, so lower demand can explain it.</source><translation>CPU yükü de %%1 değerinden %%2 değerine düştü; daha düşük talep bunu açıklayabilir.</translation></message>
+        <message><source>The CPU used %1 W less with the GPU under load (%2 W → %3 W).</source><translation>GPU yük altındayken CPU %1 W daha az kullandı (%2 W → %3 W).</translation></message>
+        <message><source>GPU state</source><translation>GPU durumu</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

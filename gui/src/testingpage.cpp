@@ -221,7 +221,14 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     limits.controls->insertWidget(1, limitsGpu_);
     limitsStart_ = addButton(limits, tr("Start observation"), [this] { startWatch(); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { watch_->stop(); });
-    limitsMark_ = addButton(limits, tr("Mark load start"), [this] { markLoad(); });
+    limitsLoad_ = new QComboBox(limits.widget);
+    limitsLoad_->setAccessibleName(tr("What is running now"));
+    limitsLoad_->setToolTip(tr("Choose this when you start or stop a load yourself. The report compares the readings under each load."));
+    for (const auto load : {healthtesting::Load::None, healthtesting::Load::Cpu, healthtesting::Load::Combined}) limitsLoad_->addItem(healthtesting::loadName(load));
+    limits.controls->insertWidget(limits.controls->count() - 1, limitsLoad_);
+    connect(limitsLoad_, &QComboBox::activated, this, [this](int load) {
+        if (watch_) watch_->log().setLoad(QDateTime::currentDateTime(), healthtesting::Load(load));
+    });
     addButton(limits, tr("Adapter history (HC18)"), [this] { Q_EMIT openAdapterHistory(); });
 
     for (const auto &[index, section] : QList<QPair<Index, QString>>{
@@ -387,8 +394,7 @@ void TestingPage::updateControls() {
     limitsStart_->setEnabled(!watch_);
     limitsStop_->setEnabled(watch_);
     limitsGpu_->setEnabled(!watch_);
-    limitsMark_->setEnabled(watch_);
-    limitsMark_->setText(watch_ && loadMarked_ ? tr("Mark load end") : tr("Mark load start"));
+    limitsLoad_->setEnabled(watch_);
     nvmeRead_->setEnabled(!nvmeBusy_ && !sampling);
     nvmeDrive_->setEnabled(!sampling);
     nvmeLoadStart_->setEnabled(!sampling && !nvmeBusy_ && nvmeDrive_->count() > 0);
@@ -603,7 +609,7 @@ void TestingPage::startWatch() {
     if (!unlock::Manager::instance().unlocked() || !isEnabled() || watch_) return;
     const int minutes = limitsLength_->currentData().toInt();
     limitSampler_ = std::make_shared<LimitSampler>();
-    loadMarked_ = false;
+    limitsLoad_->setCurrentIndex(0);
     watch_ = new LimitWatch([this, gpu = limitsGpu_->isChecked()](auto done) {
         readInBackground(this, [sampler = limitSampler_, gpu] { return sampler->sample(gpu); }, std::move(done));
     },
@@ -644,13 +650,6 @@ void TestingPage::readLimitSources(std::function<void(healthtesting::LimitLog::S
                     [at = QDateTime::currentDateTime(), done = std::move(done)](const privileged::Result &result) {
         done({at, result.ok() ? result.json : QJsonObject{}, result.ok() ? QString() : result.message()});
     }, 30000);
-}
-
-void TestingPage::markLoad() {
-    if (!watch_) return;
-    loadMarked_ = !loadMarked_;
-    watch_->log().event(QDateTime::currentDateTime(), loadMarked_ ? tr("Load start marked") : tr("Load end marked"));
-    updateControls();
 }
 
 // Goes on when the PIN lock closes: nobody touches the machine during the test. Closing the app ends it.
@@ -803,9 +802,9 @@ void TestingPage::readNvidia(bool baseline) {
             if (const auto resolved = healthtesting::sleepResolve(sleepTrials_, sleep); resolved != sleepTrials_) {
                 sleepTrials_ = resolved;
                 saveSleepTrials();
+            }
             nvidiaErrors_ = healthtesting::errorPeriods(nvidiaErrors_, errors);
             saveObject(NvidiaErrors, QJsonObject{{"periods", nvidiaErrors_}});
-            }
             showNvidia();
             updateControls();
         });
@@ -813,8 +812,8 @@ void TestingPage::readNvidia(bool baseline) {
 }
 
 void TestingPage::showNvidia() {
-    healthtesting::errorRates(nvidiaErrors_, report);
     auto report = healthtesting::nvidiaOptions(nvidiaBaseline_, nvidiaNow_, nvidiaConfig_, nvidiaRecords_);
+    healthtesting::errorRates(nvidiaErrors_, report);
     healthtesting::sleepTrials(sleepTrials_, report);
     showReport(Nvidia, report);
 }

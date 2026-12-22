@@ -78,7 +78,6 @@ private:
     void showLoad();
     void startWatch();
     void readLimitSources(std::function<void(healthtesting::LimitLog::Sources)> done);
-    void markLoad();
     void startSleep();
     void endSleep(const QString &error);
 
@@ -97,9 +96,9 @@ private:
     LineChart *nvmeTemperature_, *nvmeSpeed_;
     NvmeLoad *load_ = nullptr;
     QJsonArray loads_;
-    QComboBox *limitsLength_;
+    QComboBox *limitsLength_, *limitsLoad_;
     QCheckBox *limitsGpu_;
-    QPushButton *limitsStart_, *limitsStop_, *limitsMark_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
+    QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;
     AcpiEvents *receiver_ = nullptr;
@@ -116,7 +115,6 @@ private:
     std::chrono::steady_clock::time_point linkStartedAt_;
     LimitWatch *watch_ = nullptr;
     std::shared_ptr<LimitSampler> limitSampler_; // exists while an observation runs
-    bool loadMarked_ = false;
     int watchChanges_ = 0;
     QComboBox *sleepCount_;
     QPushButton *sleepStart_, *sleepStop_;

@@ -133,7 +133,9 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - The report also lists values seen in one reading only, scene and CPU policy changes, measured CPU package power, and battery
   lost while the adapter is connected. It compares the kernel's limits with the firmware method's at the start and end.
 - **Live GPU readings** (off by default) adds the limit the NVIDIA driver enforces and GPU power, load and temperature. It never
-  wakes the GPU, but keeps an awake one from sleeping. **Mark load start** notes when you start and stop a load.
+  wakes the GPU, but keeps an awake one from sleeping.
+- Say when a CPU load or a CPU and GPU load is running, and the report compares power, load, temperatures and what holds the
+  GPU back under each. Less CPU power next to a busy GPU is not reported as a changed setting.
 - **Not tested on Legion hardware yet.**
 
 ### Testing: sleep and wake cycles

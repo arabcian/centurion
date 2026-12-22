@@ -1477,13 +1477,22 @@ QString conditionText(const QString &key, const QString &value) {
 
 QString measuredLabel(const QString &key) {
     return key == MeasuredGpuPower ? Text::tr("GPU power (W)") : key == MeasuredGpuLoad ? Text::tr("GPU load (%)")
-         : key == MeasuredGpuTemp ? Text::tr("GPU temperature (°C)") : key == MeasuredCpuPower ? Text::tr("CPU package power (W)")
+         : key == MeasuredCpuLoad ? Text::tr("CPU load (%)") : key == MeasuredGpuTemp ? Text::tr("GPU temperature (°C)") : key == MeasuredCpuPower ? Text::tr("CPU package power (W)")
          : Text::tr("CPU temperature (°C)");
 }
 }
 
 void LimitLog::event(const QDateTime &at, const QString &text) {
     if (events_.size() < 5000) events_.append({at, text});
+}
+
+QString loadName(Load load) {
+    return load == Load::Cpu ? Text::tr("CPU load") : load == Load::Combined ? Text::tr("CPU and GPU load") : Text::tr("No load");
+}
+
+void LimitLog::setLoad(const QDateTime &at, Load load) {
+    event(at, Text::tr("Load marked: %1").arg(loadName(load)));
+    phases_.append({at, load, {}, {}});
 }
 
 void LimitLog::count(Range &range, double value) {
@@ -1495,6 +1504,10 @@ void LimitLog::count(Range &range, double value) {
 
 void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
     ++samples_;
+    if (phases_.isEmpty()) phases_.append({at, Load::None, {}, {}});
+    auto &phase = phases_.last();
+    for (auto it = sample.measured.cbegin(); it != sample.measured.cend(); ++it) phase.measured[it.key()] << it.value();
+    if (!sample.gpuHeld.isEmpty()) ++phase.held[sample.gpuHeld];
     // A value that could not be read once did not change. No active scene is a value of its own.
     const auto changes = [&](QMap<QString, QString> &known, const QMap<QString, QString> &now) {
         for (auto it = now.cbegin(); it != now.cend(); ++it) {
@@ -1662,6 +1675,51 @@ void LimitLog::addSources(diag::Report &out) const {
     if (!t.rows.isEmpty()) out.tables << t;
 }
 
+/// CPU and GPU under the loads the user marked. A lower CPU power is no changed setting by itself.
+void LimitLog::addPhases(diag::Report &out) const {
+    if (phases_.size() < 2) return;
+    const auto typical = [](const Phase &phase, const QString &key) { return median(phase.measured.value(key)); };
+    const auto text = [](const std::optional<double> &v) { return v ? QString::number(*v, 'f', 0) : QStringLiteral("—"); };
+    diag::Table t;
+    t.title = Text::tr("Marked Loads");
+    t.headers = {Text::tr("Since"), Text::tr("Load"), Text::tr("CPU package, median (W)"), Text::tr("GPU power, median (W)"), Text::tr("CPU load, median (%)"),
+                 Text::tr("GPU load, median (%)"), Text::tr("CPU / GPU peak (°C)"), Text::tr("GPU clocks held back by")};
+    const Phase *cpu = nullptr, *combined = nullptr;
+    for (const auto &phase : phases_) {
+        const auto peak = [&](const QString &key) {
+            const auto v = phase.measured.value(key);
+            return text(v.isEmpty() ? std::nullopt : std::optional(*std::max_element(v.cbegin(), v.cend())));
+        };
+        QStringList held;
+        for (auto it = phase.held.cbegin(); it != phase.held.cend(); ++it) held << QStringLiteral("%1 (%2)").arg(it.key()).arg(it.value());
+        t.add({clockTime(phase.at), loadName(phase.load), text(typical(phase, MeasuredCpuPower)), text(typical(phase, MeasuredGpuPower)),
+               text(typical(phase, MeasuredCpuLoad)), text(typical(phase, MeasuredGpuLoad)),
+               QStringLiteral("%1 / %2").arg(peak(MeasuredCpuTemp), peak(MeasuredGpuTemp)), held.isEmpty() ? QStringLiteral("—") : held.join(QStringLiteral(" · "))});
+        if (phase.measured.value(MeasuredCpuPower).size() < 3) continue;
+        if (phase.load == Load::Cpu) { cpu = &phase; combined = nullptr; }
+        if (phase.load == Load::Combined && cpu && !combined) combined = &phase;
+    }
+    t.note = Text::tr("The number after a reason is how many readings showed it.");
+    out.tables.insert(std::min<qsizetype>(1, out.tables.size()), t);
+    if (!combined) return;
+    const double alone = *typical(*cpu, MeasuredCpuPower), together = *typical(*combined, MeasuredCpuPower);
+    if (alone - together < 5) return;
+    QStringList why;
+    const bool changed = std::any_of(changes_.cbegin(), changes_.cend(), [&](const Change &c) { return !c.limit.startsWith(DriverLimit) && c.at >= cpu->at; });
+    why << (changed ? Text::tr("A limit changed after the CPU load began; see Limit Changes.") : Text::tr("No limit setting was seen to change."));
+    const auto limit = [this](const char *name) {
+        for (auto it = ranges_.cbegin(); it != ranges_.cend(); ++it)
+            if (it.key().endsWith(QLatin1Char('/') + QLatin1String(name) + QStringLiteral(" (W)"))) return QString::number(it->last);
+        return QString();
+    };
+    if (const auto sustained = limit("ppt_pl1_spl"), cross = limit("ppt_cpu_cl"); !sustained.isEmpty() && !cross.isEmpty())
+        why << Text::tr("The firmware sets %1 W for the CPU alone and %2 W for CPU and GPU together.").arg(sustained, cross);
+    const auto before = typical(*cpu, MeasuredCpuLoad), after = typical(*combined, MeasuredCpuLoad);
+    if (before && after && *before - *after >= 15) why << Text::tr("CPU load also fell from %1% to %2%, so lower demand can explain it.").arg(*before, 0, 'f', 0).arg(*after, 0, 'f', 0);
+    out.add(diag::Level::Info, Text::tr("The CPU used %1 W less with the GPU under load (%2 W → %3 W).").arg(alone - together, 0, 'f', 0).arg(alone, 0, 'f', 0).arg(together, 0, 'f', 0),
+            why.join(QLatin1Char(' ')));
+}
+
 diag::Report LimitLog::report() const {
     auto out = healthtesting::report(QStringLiteral("limits"), Text::tr("Power Limit Changes"));
     const auto time = clockTime;
@@ -1751,6 +1809,7 @@ diag::Report LimitLog::report() const {
     actors.headers = {Text::tr("Interface"), Text::tr("Last reading")};
     for (auto it = actors_.cbegin(); it != actors_.cend(); ++it) actors.add({it.key(), shown(it.value())});
     for (const auto &table : {changes, limits, contexts, measured, brief}) if (!table.rows.isEmpty()) out.tables << table;
+    addPhases(out);
     addLoss(out);
     addSources(out);
     if (!actors.rows.isEmpty()) out.tables << actors;

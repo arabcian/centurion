@@ -1,5 +1,6 @@
 #pragma once
 // Live readings for Testing (Power Limit Drift, NVIDIA sleep trials). Call from a worker thread, one call at a time.
+#include "lightingsources.h"
 #include "testingmodel.h"
 #include <memory>
 
@@ -17,6 +18,7 @@ private:
     void readGpu(healthtesting::LimitSample &sample);
     std::unique_ptr<Nvml> nvml_;
     QString address_;
+    lightingsources::CpuTicks ticks_;
 };
 
 /// The conditions a sleep trial starts from: driver, kernel, GPU mode, options, and the video memory in use when

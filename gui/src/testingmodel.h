@@ -109,13 +109,17 @@ struct LimitSample {
     QMap<QString, double> measured;    // consumption, load and temperature by Measured* name; not read = absent, never 0
     QString cpuSource;
     qint64 suspendNs = -1;             // CLOCK_BOOTTIME - CLOCK_MONOTONIC: a jump means the machine slept
+    QString gpuHeld;                   // the driver's reasons for lower GPU clocks; empty = none or not read
     bool adapterOnline = false;        // confirmed, not inferred from the battery status
     int batteryPct = -1;
     double batteryWh = -1;
 };
 inline const QString MeasuredGpuPower = QStringLiteral("gpu_power"), MeasuredGpuLoad = QStringLiteral("gpu_load"),
                      MeasuredGpuTemp = QStringLiteral("gpu_temp"), MeasuredCpuPower = QStringLiteral("cpu_power"),
-                     MeasuredCpuTemp = QStringLiteral("cpu_temp");
+                     MeasuredCpuTemp = QStringLiteral("cpu_temp"), MeasuredCpuLoad = QStringLiteral("cpu_load");
+/// What the user says is running. An observation starts in None.
+enum class Load { None, Cpu, Combined };
+QString loadName(Load load);
 /// Prefix of the limit the NVIDIA driver enforces, followed by the GPU's address and " (W)".
 inline const QString DriverLimit = QStringLiteral("NVIDIA driver ");
 /// Firmware limits, power context and visible policy interfaces. LimitSampler adds the rest.
@@ -129,6 +133,7 @@ QMap<QString, QString> cpuConditions(const QString &root = {});
 class LimitLog {
 public:
     void event(const QDateTime &at, const QString &text);
+    void setLoad(const QDateTime &at, Load load);
     void add(const LimitSample &sample, const QDateTime &at);
     int samples() const { return samples_; }
     int changes() const { return int(changes_.size()); }
@@ -154,6 +159,14 @@ private:
     Loss currentLoss(const QString &end) const;
     void addLoss(diag::Report &out) const;
     void addSources(diag::Report &out) const;
+    struct Phase {
+        QDateTime at;
+        Load load = Load::None;
+        QMap<QString, QList<double>> measured;
+        QMap<QString, int> held; // samples by reason
+    };
+    void addPhases(diag::Report &out) const;
+    QList<Phase> phases_;
     QList<Event> events_;
     QList<Change> changes_, brief_; // brief_: a value seen in one reading only
     QList<Context> contexts_;

@@ -388,6 +388,23 @@ int main(int argc, char **argv) {
     CHECK(drift.tables.first().rows.first().last() == "Scene None → Game");
     CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().at(3) == "Game" && drift.tables.at(2).rows.last().at(5) == "50");
 
+    // Loads the user marked: less CPU power next to the GPU is no changed setting, and lower demand is named.
+    const auto loads = [&](double load, double cross = 70) {
+        return watch(QList<double>(9, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+            if (i == 3) log.setLoad(begin.addSecs(5 * i - 1), Load::Cpu);
+            if (i == 6) log.setLoad(begin.addSecs(5 * i - 1), Load::Combined);
+            sample.limits = {{"x/ppt_pl1_spl (W)", 120}, {"x/ppt_cpu_cl (W)", i < 7 ? 70 : cross}};
+            sample.measured = {{MeasuredCpuPower, i < 3 ? 20 : i < 6 ? 118 : 69}, {MeasuredCpuLoad, i < 6 ? 95 : load}};
+            if (i > 6) sample.gpuHeld = "power";
+        }).report();
+    };
+    drift = loads(95);
+    CHECK(contains(drift, "used 49 W less with the GPU under load (118 W → 69 W)") && contains(drift, "120 W for the CPU alone and 70 W"));
+    CHECK(contains(drift, "No limit setting was seen to change") && !contains(drift, "lower demand") && drift.count(diag::Level::Review) == 0);
+    CHECK(drift.tables.at(1).title == "Marked Loads" && drift.tables.at(1).rows.size() == 3 && drift.tables.at(1).rows.last().last() == "power (2)");
+    CHECK(contains(loads(40), "fell from 95% to 40%") && contains(loads(95, 60), "A limit changed after the CPU load began"));
+    CHECK(!contains(watch(step).report(), "Marked Loads"));
+
     // Battery loss while the adapter stays connected, whatever the status text says.
     struct Charge { int pct; double wh = -1; bool online = true; qint64 suspendNs = 0; };
     const auto battery = [&](const QList<Charge> &charges) {

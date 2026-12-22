@@ -45,6 +45,7 @@ void LimitSampler::readGpu(LimitSample &sample) {
     if (const auto mw = nvml_->enforcedLimitMw()) sample.limits.insert(DriverLimit + address + QStringLiteral(" (W)"), *mw / 1000.0);
     if (const auto mw = nvml_->powerMw()) sample.measured.insert(MeasuredGpuPower, *mw / 1000.0);
     if (const auto usage = nvml_->usage()) sample.measured.insert(MeasuredGpuLoad, usage->gpu);
+    if (const auto reasons = nvml_->eventReasons()) sample.gpuHeld = throttleText(*reasons);
     if (const auto celsius = nvml_->temp()) sample.measured.insert(MeasuredGpuTemp, *celsius);
 }
 
@@ -69,6 +70,8 @@ LimitSample LimitSampler::sample(bool liveGpu) {
         }
     }
     if (const auto celsius = sysinfo::cpuTempC()) out.measured.insert(MeasuredCpuTemp, *celsius);
+    const auto ticks = lightingsources::cpuTicks(diagsrc::read(QStringLiteral("/proc/stat"), 4096).toLatin1());
+    if (const auto busy = lightingsources::cpuPercent(std::exchange(ticks_, ticks), ticks)) out.measured.insert(MeasuredCpuLoad, *busy);
     if (liveGpu) readGpu(out);
 
     scenes::onAc(false, &out.adapterOnline);
@@ -107,9 +110,6 @@ QJsonObject sleepTrialStart() {
     return out;
 }
 
-healthtesting::SleepEvidence sleepEvidence() {
-    healthtesting::SleepEvidence out;
-    const auto in = advanceddiagnostics::sleepInputsFromSystem();
 /// The saved Xid and GSP events; false when there is no readable saved log.
 static bool gpuEvents(QList<diagsrc::LogLine> &out) {
     const auto log = diagsrc::savedLog(diagsrc::SavedLog::Health, 3000);
@@ -118,6 +118,9 @@ static bool gpuEvents(QList<diagsrc::LogLine> &out) {
     return log.files[1].state == diagsrc::LogFileState::Read;
 }
 
+healthtesting::SleepEvidence sleepEvidence() {
+    healthtesting::SleepEvidence out;
+    const auto in = advanceddiagnostics::sleepInputsFromSystem();
     out.sleeps = in.sleeps;
     out.died = in.died;
     out.inflight = in.inflight;
