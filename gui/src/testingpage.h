@@ -43,6 +43,7 @@ private:
     void showReport(Index index, diag::Report report);
     void capture(Capture mode);
     void tick();
+    void showReadings();
     void readLink(Capture mode, bool start);
     void snapshotLink(bool power, std::function<void(healthtesting::LinkRun, std::chrono::steady_clock::time_point)> done);
     void startExperiment(const QJsonObject &write, const QString &setting, const QString &valueA, const QString &valueB);

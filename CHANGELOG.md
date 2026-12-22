@@ -49,6 +49,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - It asks first, because a machine that does not wake has to be switched off. It does not start under 20% battery without the
   charger, while a program blocks sleep, or when another program has set the wake-up alarm.
 
+### Testing: captures wait for new battery readings
+- **Capture A** and **Capture B** on the PCIe tab last until the battery has reported enough new values, 12 to 45 seconds, instead
+  of taking six readings two seconds apart. A battery that updates slowly repeated the same value, and the comparison counted every
+  repeat; the first readings could still be from before the capture. With too few new values, the report says so and gives no
+  difference.
+
 ### Testing: what a WMI code means
 - The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo
   hotkey and more. On the Legion Pro 7 16AFR10H it also says which action was seen to send a code (Fn+Q, Fn+Space, charger). The

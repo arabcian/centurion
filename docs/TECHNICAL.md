@@ -121,6 +121,8 @@ a hang it names what was being tried. A live PCIe or NVMe change is a 15-second 
 `tune-helper {"op":"testing_keep"}` arrives. `testing_write` takes `"trial_s"` (15 to 180) for the automatic A-B-B-A
 experiment (`gui/src/testingexperiment.cpp`), which measures B during such a trial and ends it with `testing_revert`. Its latency part is
 `health-reader {"op":"disk_latency"}` (`testing_latency.rs`): `O_DIRECT` reads of random 4 KiB blocks after idle gaps, times only.
+A manual capture A or B reads the battery every 0.5 s and counts only values that differ from the one before, without the first
+new one (`newReadings` in `gui/src/testingmodel.cpp`); it ends after 12 s with five of them, or after 45 s.
 Finished experiments are saved in `~/.local/share/centurion/testing-experiments.json` (owner-only, newest 200; delete the file to
 start over). Repeats are matched by setting, PCI address and vendor:device, both values and profile. The NVMe load
 test is `health-reader {"op":"nvme_load"}` (`testing_nvme_load.rs`): eight readers of random 1 MiB `O_DIRECT` blocks, SMART once a

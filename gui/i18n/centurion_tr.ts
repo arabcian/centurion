@@ -37157,7 +37157,7 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Capture A</source><translation>A ölçümünü al</translation></message>
         <message><source>Capture B</source><translation>B ölçümünü al</translation></message>
         <message><source>Stop</source><translation>Durdur</translation></message>
-        <message><source>Take six battery readings and read PCIe settings and AER counters at both ends of the sample.</source><translation>Altı pil ölçümü alır. Ölçümün başında ve sonunda PCIe ayarlarını ve AER sayaçlarını okur.</translation></message>
+        <message><source>Read the battery until it has reported enough new values, 12 to 45 seconds, and read PCIe settings and AER counters at both ends.</source><translation>Pil yeterince yeni değer bildirene kadar 12 ile 45 saniye arasında ölçer. Ölçümün başında ve sonunda PCIe ayarlarını ve AER sayaçlarını okur.</translation></message>
         <message><source>Not entered</source><translation>Girilmedi</translation></message>
         <message><source>Optional. After each capture, enter the same workload latency statistic, such as p95 read latency or p95 network RTT.</source><translation>İsteğe bağlı. Her ölçümden sonra aynı iş yükü gecikme istatistiğini girin. Örneğin p95 okuma gecikmesini veya p95 ağ gidiş dönüş süresini kullanın.</translation></message>
         <message><source>Workload latency</source><translation>İş yükü gecikmesi</translation></message>
@@ -37183,11 +37183,10 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Ready to capture.</source><translation>Ölçüme hazır.</translation></message>
         <message><source>Experimental evidence. Readings require confirmation before the feature is promoted.</source><translation>Deneysel bulgular. Özellik kalıcı bölüme taşınmadan önce ölçümler doğrulanmalıdır.</translation></message>
         <message><source>Battery sampling timed out.</source><translation>Pil ölçümü zaman aşımına uğradı.</translation></message>
-        <message><source>Battery readings %1 / %2</source><translation>Pil ölçümleri %1 / %2</translation></message>
+        <message><source>Measuring, %1 s. New battery readings: %2, at least %3 needed.</source><translation>Ölçülüyor, %1 sn. Yeni pil okuması: %2, en az %3 gerekli.</translation></message>
         <message><source>Reading PCIe settings and state…</source><translation>PCIe ayarları ve durumu okunuyor…</translation></message>
         <message><source>PCIe state read complete.</source><translation>PCIe durumu okundu.</translation></message>
-        <message><source>Capture A complete.</source><translation>A ölçümü tamamlandı.</translation></message>
-        <message><source>Capture B complete.</source><translation>B ölçümü tamamlandı.</translation></message>
+        <message><source>Capture %1 complete. New battery readings: %2.</source><translation>%1 ölçümü tamamlandı. Yeni pil okuması: %2.</translation></message>
         <message><source>Observation ended · %1 samples</source><translation>Gözlem bitti · %1 örnek</translation></message>
         <message><source>Capture stopped. Previous results are available.</source><translation>Ölçüm durduruldu. Önceki sonuçlar görüntülenebilir.</translation></message>
         <message><source>Reading controller capabilities and current thresholds…</source><translation>Denetleyici yetenekleri ve etkin eşikler okunuyor…</translation></message>
@@ -37309,6 +37308,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>New battery readings: A %1 · B %2. Each capture needs %3.</source><translation>Yeni pil okuması: A %1 · B %2. Her ölçüm için %3 gerekli.</translation></message>
         <message><source>%1 of %2 sleeps failed.</source><translation>%2 uykudan %1 tanesi başarısız oldu.</translation></message>
         <message><source>%1 settings had another value after waking.</source><translation>Uyanınca %1 ayarın değeri farklıydı.</translation></message>
         <message><source>%1 sleeps ended before the alarm.</source><translation>%1 uyku alarmdan önce bitti.</translation></message>

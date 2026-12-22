@@ -16,6 +16,10 @@ struct PowerSample {
 /// Same boot, power source and profile, all of them known.
 bool samePower(const PowerSample &a, const PowerSample &b);
 PowerSample powerSample(const QString &root = {});
+/// The battery repeats a reading (W) until its controller has a new one. These are the new ones, without the first: it
+/// may average over what came before the capture. A capture needs MinReadings of them.
+QList<double> newReadings(const QList<PowerSample> &samples);
+constexpr int MinReadings = 5;
 
 /// What Testing changed, from root's journal (centurion_helpers::testing_journal). Newest change first.
 struct ChangeLog {

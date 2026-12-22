@@ -22,6 +22,14 @@ bool samePower(const PowerSample &a, const PowerSample &b) {
         && !a.profile.isEmpty() && a.profile == b.profile;
 }
 
+QList<double> newReadings(const QList<PowerSample> &samples) {
+    QList<double> out;
+    for (qsizetype i = 1; i < samples.size(); ++i)
+        if (samples[i].watts && samples[i - 1].watts && *samples[i].watts != *samples[i - 1].watts) out << *samples[i].watts;
+    if (!out.isEmpty()) out.removeFirst();
+    return out;
+}
+
 namespace {
 class Text { Q_DECLARE_TR_FUNCTIONS(HealthTesting) };
 
@@ -50,12 +58,11 @@ struct Draw {
     double median = 0, spread = 0;
 };
 std::optional<Draw> draw(const QList<PowerSample> &samples) {
-    if (samples.size() < 5 || samples.first().supply != QLatin1String("battery")) return {};
-    QList<double> watts;
-    for (const auto &sample : samples) {
+    if (samples.isEmpty() || samples.first().supply != QLatin1String("battery")) return {};
+    for (const auto &sample : samples)
         if (!samePower(samples.first(), sample) || !sample.watts || !std::isfinite(*sample.watts)) return {};
-        watts.append(*sample.watts);
-    }
+    auto watts = newReadings(samples);
+    if (watts.size() < MinReadings) return {};
     std::sort(watts.begin(), watts.end());
     const qsizetype mid = watts.size() / 2;
     return Draw{(watts.at(mid) + watts.at((watts.size() - 1) / 2)) / 2, watts.last() - watts.first()};
@@ -459,7 +466,12 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b, bool judgePower)
         else conclusion = Text::tr("The difference is within the observed variation or 0.5 W.");
         out.add(diag::Level::Info, Text::tr("Battery draw A %1 W · B %2 W · Δ %3 W")
             .arg(valuesA->median, 0, 'f', 1).arg(valuesB->median, 0, 'f', 1).arg(delta, 0, 'f', 1), conclusion);
-    } else out.add(diag::Level::Unknown, Text::tr("Comparable battery draw was unavailable."));
+    } else {
+        const auto readingsA = newReadings(a.power).size(), readingsB = newReadings(b.power).size();
+        out.add(diag::Level::Unknown, Text::tr("Comparable battery draw was unavailable."),
+                context && a.power.first().supply == QLatin1String("battery") && std::min(readingsA, readingsB) < MinReadings
+                    ? Text::tr("New battery readings: A %1 · B %2. Each capture needs %3.").arg(readingsA).arg(readingsB).arg(MinReadings) : QString());
+    }
     return out;
 }
 

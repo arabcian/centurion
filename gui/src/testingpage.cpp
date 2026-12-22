@@ -37,8 +37,9 @@
 #include <utility>
 
 namespace {
-constexpr int SampleIntervalMs = 2000;
-constexpr int PcieSamples = 6;
+// A capture ends with enough new battery readings: they come every second on some machines, every few seconds on others.
+constexpr int SampleIntervalMs = 500;
+constexpr int CaptureMinMs = 12000, CaptureMaxMs = 45000;
 constexpr int WmiWindowMs = 5000;
 
 template <typename Work, typename Complete>
@@ -123,7 +124,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     latency_ = addButton(pcie, tr("Measure drive latency"), [this] { measureLatency(); });
     latency_->setToolTip(tr("Time small reads after short and long pauses on every NVMe drive. Takes up to 30 seconds and writes nothing."));
     linkStop_ = addButton(pcie, tr("Stop"), [this] { cancelSampling(); });
-    linkA_->setToolTip(tr("Take six battery readings and read PCIe settings and AER counters at both ends of the sample."));
+    linkA_->setToolTip(tr("Read the battery until it has reported enough new values, 12 to 45 seconds, and read PCIe settings and AER counters at both ends."));
     linkB_->setToolTip(linkA_->toolTip());
     auto *latencyForm = new QFormLayout;
     auto *latencies = new QHBoxLayout;
@@ -393,23 +394,31 @@ void TestingPage::capture(Capture mode) {
 
 void TestingPage::tick() {
     if (mode_ == Capture::Idle || mode_ == Capture::LinkRegisters) return;
-    if (clock_.elapsed() >= 25000) {
+    if (samplingWorker_) {
+        if (clock_.elapsed() < CaptureMaxMs) return;
         cancelSampling();
         panes_[Pcie].status->setText(tr("Battery sampling timed out."));
         return;
     }
-    if (samplingWorker_) return;
     samplingWorker_ = true;
     const auto seq = samplingGeneration_;
     readInBackground(this, [] { return healthtesting::powerSample(); }, [this, seq](healthtesting::PowerSample sample) {
         samplingWorker_ = false;
         if (seq == samplingGeneration_) {
+            const bool discharging = sample.watts.has_value();
             power_.append(std::move(sample));
-            panes_[Pcie].status->setText(tr("Battery readings %1 / %2").arg(power_.size()).arg(PcieSamples));
-            if (power_.size() == PcieSamples) readLink(mode_, false);
+            const auto readings = healthtesting::newReadings(power_).size();
+            showReadings();
+            if (clock_.elapsed() >= CaptureMaxMs || (clock_.elapsed() >= CaptureMinMs && (!discharging || readings >= healthtesting::MinReadings)))
+                readLink(mode_, false);
         }
         updateControls();
     });
+}
+
+void TestingPage::showReadings() {
+    panes_[Pcie].status->setText(tr("Measuring, %1 s. New battery readings: %2, at least %3 needed.")
+        .arg(clock_.elapsed() / 1000).arg(healthtesting::newReadings(power_).size()).arg(healthtesting::MinReadings));
 }
 
 void TestingPage::readLink(Capture mode, bool start) {
@@ -436,13 +445,13 @@ void TestingPage::readLink(Capture mode, bool start) {
                 mode_ = mode;
                 clock_.start();
                 timer_->start();
-                panes_[Pcie].status->setText(tr("Battery readings %1 / %2").arg(power_.size()).arg(PcieSamples));
+                showReadings();
             } else {
                 run.captureOrder = seq;
                 run.start = std::move(linkStart_);
                 if (run.targetsError.isEmpty()) run.targetsError = std::move(linkStartError_);
-                // The boundary reading confirms power context without adding
-                // a seventh watt sample outside the fixed six-sample series.
+                // Reading the links may have woken devices: the closing sample
+                // confirms the power context only.
                 run.closingPower = std::move(run.power.first());
                 run.power = power_;
                 run.windowMs = std::chrono::duration_cast<std::chrono::milliseconds>(capturedAt - linkStartedAt_).count();
@@ -451,7 +460,8 @@ void TestingPage::readLink(Capture mode, bool start) {
                 const QSignalBlocker blocker(linkLatency_[index]);
                 linkLatency_[index]->setValue(0);
                 showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
-                panes_[Pcie].status->setText(mode == Capture::LinkA ? tr("Capture A complete.") : tr("Capture B complete."));
+                panes_[Pcie].status->setText(tr("Capture %1 complete. New battery readings: %2.")
+                    .arg(index == 0 ? QStringLiteral("A") : QStringLiteral("B")).arg(healthtesting::newReadings(power_).size()));
             }
         }
         updateControls();

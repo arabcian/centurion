@@ -98,10 +98,18 @@ int main(int argc, char **argv) {
     CHECK(contains(latencyReport({}), "No NVMe drive was found"));
     CHECK(contains(latencyReport({QJsonObject{{"name", "nvme1n1"}, {"error", "gone"}}}), "nvme1n1 could not be read"));
 
+    // Every value is read four times; the first value and the first new one can be from before the capture.
+    const auto readings = [&](const QList<double> &values) {
+        QList<PowerSample> out;
+        for (double watts : values) for (int i = 0; i < 4; ++i) { out << power; out.last().watts = watts; }
+        return out;
+    };
+    CHECK((newReadings(readings({40, 30, 12, 13, 12})) == QList<double>{12, 13, 12}));
+    CHECK(newReadings(readings({12})).isEmpty() && newReadings({}).isEmpty());
+
     LinkRun a, b;
-    a.power = QList<PowerSample>(6, power);
-    b.power = a.power;
-    for (auto &sample : b.power) sample.watts = 9.0;
+    a.power = readings({40, 30, 12, 12.1, 12, 11.9, 12});
+    b.power = readings({40, 30, 9, 9.1, 9, 8.9, 9});
     a.start = a.snapshot = link("32 GT/s", "1 / 9 / 0", "identical");
     b.start = b.snapshot = link("8 GT/s", "3 / 5 / 0", "identical");
     const auto links = pcieComparison(a, b);
@@ -111,8 +119,12 @@ int main(int argc, char **argv) {
     a.captureOrder = 2;
     b.captureOrder = 1;
     CHECK(contains(pcieComparison(a, b), "Unknown / 4 / 0"));
+    auto few = b;
+    few.power = readings({9, 9.1, 9, 8.9});
+    CHECK(contains(pcieComparison(a, few), "New battery readings: A 5 · B 2. Each capture needs 5."));
+    CHECK(!contains(pcieComparison(a, few), "W · B"));
     b.power[3].profile = "performance";
-    CHECK(contains(pcieComparison(a, b), "Comparable battery draw was unavailable"));
+    CHECK(contains(pcieComparison(a, b), "Comparable battery draw was unavailable") && !contains(pcieComparison(a, b), "New battery readings"));
 
     const auto withPower = [&](const char *aspm, const char *runtime, const char *aer, const char *identity = "identical") {
         auto snapshot = link("8 GT/s", aer, identity);
