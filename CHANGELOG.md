@@ -157,6 +157,9 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   sleep and your answer about the display stay separate. Trials are counted by sleep mode, driver, kernel, GPU mode, VRAM in
   use and options; S3 and s2idle are never mixed. The automatic cycles of the Sleep tab do not count as the marked sleep.
   Centurion starts no sleep here and changes no setting. **Not tested on NVIDIA hardware yet**.
+- NVIDIA Options also counts AER errors on the GPU's link and saved Xid / GSP events per hour of GPU active time, for each
+  setting of PCIe error recovery and firmware logs. Lines of one failure count once, and there is no rate when the active
+  time is unknown. **Not tested on NVIDIA hardware yet**.
 
 ### Testing: what a WMI code means
 - The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo

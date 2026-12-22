@@ -71,7 +71,7 @@ bool saveObject(const char *key, const QJsonObject &value) {
     return settings.status() == QSettings::NoError;
 }
 constexpr char NvidiaBaseline[] = "healthTesting/nvidiaBaseline", NvidiaChanges[] = "healthTesting/nvidiaChanges",
-               NvidiaSleep[] = "healthTesting/nvidiaSleep";
+               NvidiaSleep[] = "healthTesting/nvidiaSleep", NvidiaErrors[] = "healthTesting/nvidiaErrors";
 constexpr int MaxSleepTrials = 20;
 
 QLabel *note(const QString &text, QWidget *parent) {
@@ -203,6 +203,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     sleepProblem_ = addButton(nvidia, tr("Display problem"), [this] { answerDisplay(QStringLiteral("problem")); });
     nvidiaBaseline_ = savedObject(NvidiaBaseline);
     nvidiaRecords_ = savedObject(NvidiaChanges);
+    nvidiaErrors_ = savedObject(NvidiaErrors).value(QStringLiteral("periods")).toArray();
     sleepTrials_ = savedObject(NvidiaSleep).value(QStringLiteral("trials")).toArray();
     if (!sleepTrials_.isEmpty() && sleepTrials_.last().toObject().value(QStringLiteral("state")).toString().isEmpty())
         nvidia.status->setText(tr("A sleep is marked. Read the running values after the computer wakes."));
@@ -774,11 +775,12 @@ void TestingPage::readNvidia(bool baseline) {
     updateControls();
     const auto epoch = lockEpoch_;
     readInBackground(this, [sleep = !sleepTrials_.isEmpty()] {
-        return std::make_pair(healthtesting::nvidiaSnapshot(), sleep ? sleepEvidence() : healthtesting::SleepEvidence{});
+        const auto snapshot = healthtesting::nvidiaSnapshot();
+        return std::make_tuple(snapshot, sleep ? sleepEvidence() : healthtesting::SleepEvidence{}, errorReading(snapshot));
     }, [this, baseline, epoch](auto read) {
         // The configured values: every modprobe.d file and the kernel command line. Read as the user.
         userhelper::runProgram(privileged::helperPath(QStringLiteral("tune-helper")), {}, QJsonObject{{"op", "nvreg_describe"}}, this,
-                               [this, baseline, epoch, snapshot = std::move(read.first), sleep = std::move(read.second)](const QJsonObject &config) {
+                               [this, baseline, epoch, snapshot = std::get<0>(read), sleep = std::get<1>(read), errors = std::get<2>(read)](const QJsonObject &config) {
             nvidiaBusy_ = false;
             if (epoch != lockEpoch_) { updateControls(); return; }
             nvidiaNow_ = snapshot;
@@ -801,6 +803,8 @@ void TestingPage::readNvidia(bool baseline) {
             if (const auto resolved = healthtesting::sleepResolve(sleepTrials_, sleep); resolved != sleepTrials_) {
                 sleepTrials_ = resolved;
                 saveSleepTrials();
+            nvidiaErrors_ = healthtesting::errorPeriods(nvidiaErrors_, errors);
+            saveObject(NvidiaErrors, QJsonObject{{"periods", nvidiaErrors_}});
             }
             showNvidia();
             updateControls();
@@ -809,6 +813,7 @@ void TestingPage::readNvidia(bool baseline) {
 }
 
 void TestingPage::showNvidia() {
+    healthtesting::errorRates(nvidiaErrors_, report);
     auto report = healthtesting::nvidiaOptions(nvidiaBaseline_, nvidiaNow_, nvidiaConfig_, nvidiaRecords_);
     healthtesting::sleepTrials(sleepTrials_, report);
     showReport(Nvidia, report);

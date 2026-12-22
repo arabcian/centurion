@@ -124,7 +124,7 @@ private:
     QJsonObject sleepRun_;
     healthtesting::LinkRun linkRuns_[2];
     QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_, nvidiaConfig_;
-    QJsonArray sleepTrials_;
+    QJsonArray sleepTrials_, nvidiaErrors_;
     QMap<uint, QStringList> wmiInventory_;
     healthtesting::WmiWindow idleWindow_, currentWindow_;
     QList<healthtesting::WmiWindow> actionWindows_;

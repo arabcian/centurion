@@ -39032,6 +39032,14 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>GPU events were saved around the last marked sleep.</source><translation>Son işaretlenen uyku çevresinde GPU olayları kaydedildi.</translation></message>
         <message><source>The last marked sleep resumed.</source><translation>Son işaretlenen uykudan uyanıldı.</translation></message>
         <message><source>Say whether the display returned. A resume record alone does not show that.</source><translation>Ekranın geri gelip gelmediğini belirtin. Uyanma kaydı tek başına bunu göstermez.</translation></message>
+        <message><source>GPU Errors by Driver Option</source><translation>Sürücü Seçeneğine Göre GPU Hataları</translation></message>
+        <message><source>Periods</source><translation>Dönem</translation></message>
+        <message><source>GPU active</source><translation>GPU etkin süresi</translation></message>
+        <message><source>AER correctable</source><translation>AER düzeltilebilir</translation></message>
+        <message><source>AER uncorrectable</source><translation>AER düzeltilemez</translation></message>
+        <message><source>Log lines</source><translation>Günlük satırı</translation></message>
+        <message><source>%1 (%2 per hour)</source><translation>%1 (saatte %2)</translation></message>
+        <message><source>Each reading here extends the period of the running boot. Compare the rates per hour of GPU active time, not the counts, and only under a similar load. Lines less than five minutes apart are one event. Saved events can be missing for the time Centurion was not running.</source><translation>Buradaki her okuma, çalışan açılışın dönemini uzatır. Sayıları değil, GPU'nun etkin olduğu saat başına oranları ve yalnızca benzer yükte karşılaştırın. Aralarında beş dakikadan az olan satırlar tek olaydır. Centurion çalışmazken oluşan olaylar kayıtta olmayabilir.</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

@@ -24,3 +24,5 @@ private:
 QJsonObject sleepTrialStart();
 /// The sleep log, saved GPU events and before / after sleep differences.
 healthtesting::SleepEvidence sleepEvidence();
+/// One reading for healthtesting::errorPeriods. Reads sysfs and the saved event log only, so it never wakes the GPU.
+QJsonObject errorReading(const QJsonObject &nvidiaSnapshot);

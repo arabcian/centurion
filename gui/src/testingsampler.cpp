@@ -8,6 +8,7 @@
 #include "sysinfo.h"
 
 #include <QDateTime>
+#include <QFileInfo>
 #include <cmath>
 
 using namespace healthtesting;
@@ -109,17 +110,65 @@ QJsonObject sleepTrialStart() {
 healthtesting::SleepEvidence sleepEvidence() {
     healthtesting::SleepEvidence out;
     const auto in = advanceddiagnostics::sleepInputsFromSystem();
+/// The saved Xid and GSP events; false when there is no readable saved log.
+static bool gpuEvents(QList<diagsrc::LogLine> &out) {
+    const auto log = diagsrc::savedLog(diagsrc::SavedLog::Health, 3000);
+    for (const auto &line : log.lines)
+        if (line.kind == QLatin1String("xid") || line.kind == QLatin1String("gsp")) out << line;
+    return log.files[1].state == diagsrc::LogFileState::Read;
+}
+
     out.sleeps = in.sleeps;
     out.died = in.died;
     out.inflight = in.inflight;
     out.boot = in.currentBoot;
-    const auto log = diagsrc::savedLog(diagsrc::SavedLog::Health, 3000);
-    out.eventsRead = log.files[1].state == diagsrc::LogFileState::Read;
-    for (const auto &line : log.lines)
-        if (line.kind == QLatin1String("xid") || line.kind == QLatin1String("gsp")) out.events << line;
+    out.eventsRead = gpuEvents(out.events);
     for (const auto &item : healthcenter::loadStore(QStringLiteral("sleep-diffs")).value(QStringLiteral("items")).toArray()) {
         const auto before = item.toObject().value(QStringLiteral("before")).toObject(), after = item.toObject().value(QStringLiteral("after")).toObject();
         out.differences.append({before.value(QStringLiteral("t")).toInteger(), after.value(QStringLiteral("t")).toInteger(), healthcenter::sleepDiff(before, after)});
+    }
+    return out;
+}
+
+QJsonObject errorReading(const QJsonObject &nvidiaSnapshot) {
+    const auto options = nvidiaSnapshot.value(QStringLiteral("options")).toObject();
+    const auto option = [&](const char *key) { return options.value(QLatin1String(key)).toObject().value(QStringLiteral("value")); };
+    const QString boot = nvidiaSnapshot.value(QStringLiteral("boot")).toString();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    QJsonObject out{{"t", now}, {"boot", boot}, {"driver", nvidiaSnapshot.value(QStringLiteral("version"))},
+                    {"kernel", diagsrc::read(QStringLiteral("/proc/sys/kernel/osrelease"), 200)},
+                    {"recovery", option("EnablePCIeErrorRecovery")}, {"logs", option("EnableGpuFirmwareLogs")}};
+    out.insert(QStringLiteral("boot_t"), now - qint64(diagsrc::read(QStringLiteral("/proc/uptime"), 64).section(QLatin1Char(' '), 0, 0).toDouble()));
+    if (const auto gpu = findGpu(); !gpu.isEmpty()) {
+        const QString device = QStringLiteral("/sys/bus/pci/devices/") + gpu;
+        bool ok = false;
+        const auto active = diagsrc::read(device + QStringLiteral("/power/runtime_active_time"), 32).toLongLong(&ok);
+        if (ok) out.insert(QStringLiteral("active_ms"), double(active));
+        // Both ends of the GPU's link. Its audio function shares that link and is left out.
+        const QString port = QFileInfo(QFileInfo(device).canonicalFilePath()).path();
+        const auto total = [&](const QString &end, const QString &file, const QString &name) -> std::optional<double> {
+            for (const auto &line : diagsrc::read(end + QLatin1Char('/') + file, 4096).split(QLatin1Char('\n'))) {
+                bool number = false;
+                const auto value = line.section(QLatin1Char(' '), -1).toULongLong(&number);
+                if (number && line.startsWith(name + QLatin1Char(' '))) return double(value);
+            }
+            return {};
+        };
+        const auto cor = total(device, QStringLiteral("aer_dev_correctable"), QStringLiteral("TOTAL_ERR_COR"));
+        const auto nonfatal = total(device, QStringLiteral("aer_dev_nonfatal"), QStringLiteral("TOTAL_ERR_NONFATAL")), fatal = total(device, QStringLiteral("aer_dev_fatal"), QStringLiteral("TOTAL_ERR_FATAL"));
+        if (cor) out.insert(QStringLiteral("cor"), *cor + total(port, QStringLiteral("aer_dev_correctable"), QStringLiteral("TOTAL_ERR_COR")).value_or(0));
+        if (nonfatal && fatal)
+            out.insert(QStringLiteral("unc"), *nonfatal + *fatal + total(port, QStringLiteral("aer_dev_nonfatal"), QStringLiteral("TOTAL_ERR_NONFATAL")).value_or(0)
+                                                  + total(port, QStringLiteral("aer_dev_fatal"), QStringLiteral("TOTAL_ERR_FATAL")).value_or(0));
+    }
+    QList<diagsrc::LogLine> lines;
+    if (gpuEvents(lines)) {
+        QJsonArray times;
+        for (const auto &line : lines) {
+            const auto at = QDateTime::fromString(line.time, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+            if (line.boot.size() >= 8 && boot.startsWith(line.boot, Qt::CaseInsensitive) && at.isValid()) times << at.toSecsSinceEpoch();
+        }
+        out.insert(QStringLiteral("events"), times);
     }
     return out;
 }

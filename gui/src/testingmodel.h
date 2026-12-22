@@ -95,6 +95,12 @@ struct SleepEvidence {
 QJsonArray sleepResolve(const QJsonArray &trials, const SleepEvidence &evidence);
 void sleepTrials(const QJsonArray &trials, diag::Report &out);
 
+/// GPU errors against GPU active time, one period per boot and set of driver options (T08). `now` is one reading: {t, boot,
+/// boot_t, driver, kernel, recovery, logs, active_ms, cor, unc: totals since boot, absent when unreadable; events: times (s) of
+/// this boot's saved Xid / GSP lines, absent when the log was not read}. The first reading of a boot counts from its start.
+QJsonArray errorPeriods(QJsonArray periods, const QJsonObject &now);
+void errorRates(const QJsonArray &periods, diag::Report &out);
+
 struct LimitSample {
     PowerSample power;
     QMap<QString, double> limits; // the name ends with the unit

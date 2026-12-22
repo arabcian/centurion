@@ -298,6 +298,41 @@ int main(int argc, char **argv) {
     CHECK(stateAt(sleepResolve({mark(t0)}, SleepEvidence{{slept(t0 + 5, "deep", "", "1")}, {}, {}, bootA, {}, true, {}}), 0) == "refused");
     }
 
+    // ── GPU errors per hour of GPU active time, before and after a driver option ──
+    {
+    const auto reading = [](const QString &boot, qint64 t, const QString &recovery, QJsonValue hours, int cor, const QJsonValue &events = QJsonArray{}) {
+        QJsonObject o{{"t", t}, {"boot", boot}, {"boot_t", 1000}, {"driver", "620"}, {"kernel", "7.4"}, {"recovery", recovery}, {"logs", "2"}, {"cor", cor}, {"unc", 0}};
+        if (hours.isDouble()) o.insert("active_ms", hours.toDouble() * 3.6e6);
+        if (events.isArray()) o.insert("events", events);
+        return o;
+    };
+    const auto table = [](const QJsonArray &periods) {
+        diag::Report r;
+        errorRates(periods, r);
+        return r.tables.isEmpty() ? diag::Table{} : r.tables.first();
+    };
+    // Two readings of one boot are one period from its start; a burst of lines is one event.
+    auto periods = errorPeriods(errorPeriods({}, reading("a", 2000, "0", 0.5, 1)), reading("a", 9000, "0", 2, 4, QJsonArray{3000, 3001, 3200, 8000}));
+    CHECK(periods.size() == 1 && periods.first().toObject().value("from") == 1000);
+    auto line = table(periods).rows.first();
+    CHECK(line.at(4) == "1" && line.at(6) == "4 (2 per hour)" && line.at(8) == "2 (1 per hour)" && line.at(9) == "4");
+    // The log rotated: the count stays.
+    CHECK(table(errorPeriods(periods, reading("a", 9500, "0", 2, 4))).rows.first().at(8) == "2 (1 per hour)");
+    // Ten minutes with one error next to two hours with four: the rate shows it, and the option separates them.
+    periods = errorPeriods(periods, reading("b", 2000, "1", 1 / 6.0, 1));
+    CHECK(table(periods).rows.size() == 2 && table(periods).rows.last().at(6) == "1 (6 per hour)");
+    // The driver was loaded again with another value: what came before belongs to the old one.
+    periods = errorPeriods(periods, reading("b", 5000, "0", 1, 5));
+    periods = errorPeriods(periods, reading("b", 6000, "0", 2, 6, QJsonArray{4000, 5500}));
+    CHECK(periods.size() == 3 && periods.last().toObject().value("events") == 1);
+    CHECK(table(periods).rows.first().at(4) == "2" && table(periods).rows.first().at(6) == "5 (1.7 per hour)");
+    // Counters that start over do, and unknown time or an unread log gives no rate and no zero.
+    CHECK(errorPeriods(periods, reading("b", 7000, "0", 2.5, 0)).size() == 4);
+    line = table(errorPeriods({}, reading("c", 2000, "0", {}, 3, {}))).rows.first();
+    CHECK(line.at(5) == "Unknown" && line.at(6) == "3" && line.at(8) == "Unknown" && line.at(9) == "Unknown");
+    CHECK(errorPeriods({}, reading({}, 2000, "0", 1, 1)).isEmpty() && table({}).rows.isEmpty());
+    }
+
     // Limits every 5 s; PL1 changes at 20 s.
     const QDateTime begin(QDate(2026, 12, 21), QTime(12, 0));
     const auto watch = [&](const QList<double> &values, const std::function<void(LimitLog &, int, LimitSample &)> &during = {}) {

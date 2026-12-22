@@ -1289,6 +1289,87 @@ void sleepTrials(const QJsonArray &trials, diag::Report &out) {
     if (!runs.rows.isEmpty()) out.tables.insert(1, runs);
 }
 
+QJsonArray errorPeriods(QJsonArray periods, const QJsonObject &now) {
+    constexpr int MaxPeriods = 40;
+    constexpr qint64 SameEvent = 300; // s, as in HC12: one failure logs a burst of lines
+    const auto last = periods.isEmpty() ? QJsonObject{} : periods.last().toObject();
+    if (now.value(QStringLiteral("boot")).toString().isEmpty() || now.value(QStringLiteral("driver")).toString().isEmpty()) return periods;
+    const bool sameBoot = last.value(QStringLiteral("boot")) == now.value(QStringLiteral("boot"));
+    bool goesOn = sameBoot;
+    for (const auto *key : {"driver", "recovery", "logs"}) goesOn &= last.value(QLatin1String(key)) == now.value(QLatin1String(key));
+    const char *const counters[] = {"active_ms", "cor", "unc"};
+    for (const auto *key : counters) { // a lower total means the device was set up again
+        const auto before = number(last.value(QLatin1String(key))), after = number(now.value(QLatin1String(key)));
+        goesOn &= !before || !after || *after >= *before;
+    }
+    auto period = goesOn ? last : now;
+    if (!goesOn) {
+        period.insert(QStringLiteral("from"), sameBoot ? now.value(QStringLiteral("t")) : now.value(QStringLiteral("boot_t")));
+        for (const auto *key : counters) period.insert(QStringLiteral("from_") + QLatin1String(key), sameBoot ? now.value(QLatin1String(key)) : QJsonValue(0));
+        period.remove(QStringLiteral("boot_t"));
+        period.remove(QStringLiteral("events"));
+    }
+    period.insert(QStringLiteral("t"), now.value(QStringLiteral("t")));
+    for (const auto *key : counters) period.insert(QLatin1String(key), now.value(QLatin1String(key)));
+    if (const auto times = now.value(QStringLiteral("events")); times.isArray()) {
+        int lines = 0, events = 0;
+        qint64 previous = 0;
+        for (const auto &time : times.toArray()) {
+            const qint64 at = time.toInteger();
+            if (at < period.value(QStringLiteral("from")).toInteger()) continue;
+            if (!lines++ || at - previous > SameEvent) ++events;
+            previous = at;
+        }
+        // The saved log rotates: what was counted once stays counted.
+        period.insert(QStringLiteral("lines"), std::max(lines, period.value(QStringLiteral("lines")).toInt()));
+        period.insert(QStringLiteral("events"), std::max(events, period.value(QStringLiteral("events")).toInt()));
+    }
+    if (goesOn) periods.removeLast();
+    periods.append(period);
+    while (periods.size() > MaxPeriods) periods.removeFirst();
+    return periods;
+}
+
+void errorRates(const QJsonArray &periods, diag::Report &out) {
+    if (periods.isEmpty()) return;
+    struct Sum {
+        std::optional<double> value = 0;
+        void add(const std::optional<double> &v) { value = value && v ? std::optional(*value + *v) : std::nullopt; }
+    };
+    struct Row { int periods = 0; Sum activeMs, cor, unc, events, lines; };
+    QMap<QStringList, Row> rows;
+    for (const auto &item : periods) {
+        const auto period = item.toObject();
+        const auto text = [&](const char *key) { return shown(period.value(QLatin1String(key)).toString()); };
+        const auto increase = [&](const QString &key) -> std::optional<double> {
+            const auto from = number(period.value(QStringLiteral("from_") + key)), to = number(period.value(key));
+            return from && to ? std::optional(*to - *from) : std::nullopt;
+        };
+        auto &row = rows[{text("recovery"), text("logs"), text("driver"), text("kernel")}];
+        ++row.periods;
+        row.activeMs.add(increase(QStringLiteral("active_ms")));
+        row.cor.add(increase(QStringLiteral("cor")));
+        row.unc.add(increase(QStringLiteral("unc")));
+        row.events.add(number(period.value(QStringLiteral("events"))));
+        row.lines.add(number(period.value(QStringLiteral("lines"))));
+    }
+    diag::Table t;
+    t.title = Text::tr("GPU Errors by Driver Option");
+    t.headers = {QStringLiteral("EnablePCIeErrorRecovery"), QStringLiteral("EnableGpuFirmwareLogs"), Text::tr("Driver"), Text::tr("Kernel"), Text::tr("Periods"),
+                 Text::tr("GPU active"), Text::tr("AER correctable"), Text::tr("AER uncorrectable"), Text::tr("Xid / GSP events"), Text::tr("Log lines")};
+    t.note = Text::tr("Each reading here extends the period of the running boot. Compare the rates per hour of GPU active time, not the counts, and only under a similar load. Lines less than five minutes apart are one event. Saved events can be missing for the time Centurion was not running.");
+    for (auto it = rows.cbegin(); it != rows.cend(); ++it) {
+        const auto count = [](const std::optional<double> &n) { return n ? QString::number(*n, 'f', 0) : Text::tr("Unknown"); };
+        const auto rate = [&](const std::optional<double> &n) {
+            return n && it->activeMs.value.value_or(0) > 0 ? Text::tr("%1 (%2 per hour)").arg(*n, 0, 'f', 0).arg(*n * 3.6e6 / *it->activeMs.value, 0, 'g', 2) : count(n);
+        };
+        t.add(it.key() + QStringList{QString::number(it->periods), it->activeMs.value ? diagsrc::duration(qint64(*it->activeMs.value / 1000)) : Text::tr("Unknown"),
+              rate(it->cor.value), rate(it->unc.value), rate(it->events.value), count(it->lines.value)},
+              it->unc.value.value_or(0) > 0 || it->events.value.value_or(0) > 0 ? diag::Level::Review : diag::Level::Info);
+    }
+    out.tables.insert(std::min<qsizetype>(1, out.tables.size()), t);
+}
+
 LimitSample limitSample() {
     LimitSample out;
     out.power = powerSample();
