@@ -479,6 +479,38 @@ static void easeTests() {
     check(rises.size() >= 6, "flashes are spread, not swallowed");
 }
 
+// E-01: a cap falls faster and faster, lands within a second and never mixes with the bar under it.
+static void capTests(const LampLayout &board) {
+    QByteArray pcm(AudioBlockBytes, '\0');
+    tone(pcm, 128, 28000);
+    AudioLevels levels;
+    levels.seconds = 1.0 / 30;
+    const auto full = audioFrame(board, pcm, nullptr, &levels);
+    int top = -1, below = -1;
+    for (int lamp = 0; lamp < 102; ++lamp) {
+        if (int(board.place(lamp).x() * AudioBands) != 13) continue;
+        const double y = board.place(lamp).y();
+        if (top < 0 || y < board.place(top).y()) top = lamp;
+        if (y > 0.35 && (below < 0 || y < board.place(below).y())) below = lamp;
+    }
+    const QColor cap(lampColor(full, top)), bar(lampColor(full, below));
+    check(std::max({std::abs(cap.red() - bar.red()), std::abs(cap.green() - bar.green()), std::abs(cap.blue() - bar.blue())}) >= 60,
+          "the cap keeps its own colour over the bar");
+    double last = levels.peaks[13], step = 0;
+    int frames = 0;
+    while (levels.peaks[13] > 0 && frames < 60) {
+        audioFrame(board, QByteArray(AudioBlockBytes, '\0'), nullptr, &levels);
+        if (levels.peaks[13] > levels.bands[13] + 0.02) {
+            check(last - levels.peaks[13] >= step - 1e-9, "the cap accelerates");
+            step = last - levels.peaks[13];
+        }
+        if (levels.peaks[13] < 0.05) break;
+        last = levels.peaks[13];
+        ++frames;
+    }
+    check(frames >= 15 && frames <= 30, "the cap lands within a second");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -848,6 +880,7 @@ int main() {
     wingTests(board);
     emberTests(board);
     compassTests(board);
+    capTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);

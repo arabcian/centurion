@@ -68,7 +68,7 @@ struct AudioLevels {
     /// How many samples at the end of the playback data are new since the previous frame; the caller sets it too.
     int fresh = 0;
     std::array<double, AudioBands> bands{};
-    std::array<double, AudioBands> peaks{};
+    std::array<double, AudioBands> peaks{}, peakSpeed{};
     /// Sound loom rows: bass, mids, treble and the hue they were woven with. A row is one tick.
     std::array<std::array<double, 4>, 16> history{};
     double loomTicks = 0;

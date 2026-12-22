@@ -532,15 +532,24 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             brightness[column] = levels->bands[column] = std::max(brightness[column], levels->bands[column] * decay(0.8, ticks));
         }
     }
-    // A peak cap falls a little each tick, slower than the bar it sits on.
-    for (int column = 0; column < columns; ++column)
-        state.peaks[column] = std::max(brightness[column], state.peaks[column] - 0.035 * ticks);
+    // A peak cap falls with gravity (0.8 s from the top); a bar that catches it throws it up a little, less so near the top.
+    constexpr double gravity = 2.2;
+    const double seconds = ticks * EffectTick;
+    for (int column = 0; column < columns; ++column) {
+        double &peak = state.peaks[column], &speed = state.peakSpeed[column];
+        peak -= speed * seconds + 0.5 * gravity * seconds * seconds;
+        speed += gravity * seconds;
+        if (brightness[column] >= peak) {
+            peak = brightness[column];
+            speed = 0.7 * peak - 0.35;
+        }
+    }
+    std::array<double, 4> group{}, raw{};
+    for (int band = 0; band < AudioBands; ++band) group[band / 4] += bands[band];
+    for (size_t i = 0; i < raw.size(); ++i) raw[i] = lit(group[i]);
+    const auto oldSlot = state.measureSlot;
+    updateRhythm(state, raw, std::sqrt(group[0]) * 6.0 / AudioSamples, pitches, ticks);
     if (rhythmMode(mode)) {
-        std::array<double, 4> raw{};
-        for (size_t i = 0; i < raw.size(); ++i)
-            raw[i] = lit(energy[i]);
-        const auto oldSlot = state.measureSlot;
-        updateRhythm(state, raw, std::sqrt(energy[0]) * 6.0 / AudioSamples, pitches, ticks);
         state.presence = std::lerp(state.presence, loudest > 0 ? 1.0 : 0.0, 1 - std::exp(-ticks * EffectTick / (loudest > 0 ? 0.25 : 0.8)));
         const bool sure = state.confidence > 0;
         state.swing += ticks / (sure ? state.period : 1 / EffectTick);
@@ -671,11 +680,21 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             color = hsv(hue, 1.0 - 0.4 * glow * glow, glow > 0 ? std::pow(glow, 0.75) : 0.0);  // unlit: black, without the pow
             if (sparkle(lamp, unsigned(state.clock)) < 0.35 * brightness[3]) color = add(color, hsv(hue + 0.5, 0.35, brightness[3]));
         } else {
-            // A rainbow runs across the bars and turns with the music.
+            // A rainbow runs across the bars and turns with the music. The rear strip mirrors all bands softly; on the
+            // front strip a kick runs from the middle to both ends.
             const int column = std::min(int(point.x() * columns), columns - 1);
             const double height = brightness[column];
             hue = state.hue + 0.8 * column / (columns - 1);
-            if (zoned) {
+            if (layout.role(lamp) == LampRole::Rear) {
+                const double at = std::clamp(point.x() * columns - 0.5, 0.0, columns - 1.0);
+                const int left = std::min(int(at), columns - 2);
+                hue = state.hue + 0.8 * at / (columns - 1) + 0.3;
+                color = hsv(hue, 0.9, 0.9 * std::lerp(brightness[left], brightness[left + 1], at - left));
+            } else if (layout.role(lamp) == LampRole::Front) {
+                const double age = state.clock - state.lastBeat, front = std::abs(2 * point.x() - 1) - age / 8;
+                hue = state.hue + 0.8 * std::abs(2 * point.x() - 1);
+                color = hsv(hue, 0.9, std::max(0.35 * height, std::min(1.0, 1.3 * state.beatPower) * std::exp(-front * front / 0.02) * (age < 12)));
+            } else if (zoned) {
                 // A zone shows its whole level and flashes towards white on loud hits.
                 color = hsv(hue, 1.0 - 0.4 * height * height, height);
             } else {
@@ -686,12 +705,12 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                 constexpr double soft = 0.25;
                 const double fill = std::clamp((height * (1 + soft) - rise) / soft, 0.0, 1.0);
                 const double peak = state.peaks[column];
-                const double cap = peak > 0.05 ? std::clamp(1.0 - std::abs(rise - peak) / 0.15, 0.0, 1.0) : 0.0;
+                const double cap = peak > 0.05 ? std::clamp(1.7 - std::abs(rise - peak) / 0.1, 0.0, 1.0) : 0.0;
                 hue += 0.3 * rise;
                 // Grade the body by band energy and height so sustained mid-level bars
                 // retain a darker base beneath the bright crest.
                 const double body = fill * (0.48 + 0.32 * height + 0.20 * rise);
-                color = add(hsv(hue, 1.0 - 0.18 * height * rise, body), hsv(hue + 0.5, 0.75, cap));
+                color = mix(hsv(hue, 1.0 - 0.18 * height * rise, body), hsv(hue + 0.5, 0.75, 1), cap);
             }
         }
         to = writeRgb(to, paletteColor(overAmbient(color, contrast(hue)), point, paletteTurns));

@@ -38540,8 +38540,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <translation>Bilinmeyen canlı efekt: %1</translation>
         </message>
     <message>
-        <source>Sixteen bars rise with the music.</source>
-        <translation>On altı çubuk müzikle yükselir.</translation>
+        <source>Sixteen bars rise with the music under falling caps; kicks run along the front strip.</source>
+        <translation>On altı çubuk müzikle yükselir, tepeleri düşer; davul vuruşları ön şeritte koşar.</translation>
     </message>
     <message>
         <source>Bass opens light from the center; treble adds sparks.</source>

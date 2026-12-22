@@ -63,7 +63,7 @@ bool usesScreen(lighting::LiveMode mode) {
 QString description(lighting::LiveMode mode) {
     using Mode = lighting::LiveMode;
     switch (mode) {
-    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music.");
+    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music under falling caps; kicks run along the front strip.");
     case Mode::BassBloom: return ReactiveLighting::tr("Bass opens light from the center; treble adds sparks.");
     case Mode::SpiralRainbow: return ReactiveLighting::tr("A rainbow spiral turns with the sound.");
     case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads.");
