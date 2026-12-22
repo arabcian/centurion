@@ -54,7 +54,7 @@ QSettings testingSettings() {
 
 QJsonObject savedObject(const char *key) {
     const QByteArray saved = testingSettings().value(QLatin1String(key)).toByteArray();
-    return saved.size() <= 8192 ? QJsonDocument::fromJson(saved).object() : QJsonObject{};
+    return saved.size() <= 65536 ? QJsonDocument::fromJson(saved).object() : QJsonObject{};
 }
 
 bool saveObject(const char *key, const QJsonObject &value) {
@@ -63,7 +63,9 @@ bool saveObject(const char *key, const QJsonObject &value) {
     settings.sync();
     return settings.status() == QSettings::NoError;
 }
-constexpr char NvidiaBaseline[] = "healthTesting/nvidiaBaseline", NvidiaChanges[] = "healthTesting/nvidiaChanges";
+constexpr char NvidiaBaseline[] = "healthTesting/nvidiaBaseline", NvidiaChanges[] = "healthTesting/nvidiaChanges",
+               NvidiaSleep[] = "healthTesting/nvidiaSleep";
+constexpr int MaxSleepTrials = 20;
 
 QLabel *note(const QString &text, QWidget *parent) {
     auto *label = new QLabel(text, parent);
@@ -144,9 +146,16 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         tr("Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events."));
     nvidiaRead_ = addButton(nvidia, tr("Read running values"), [this] { readNvidia(false); });
     nvidiaBaselineButton_ = addButton(nvidia, tr("Save baseline"), [this] { readNvidia(true); });
+    sleepMark_ = addButton(nvidia, tr("Mark next sleep"), [this] { markSleep(); });
+    sleepMark_->setToolTip(tr("Notes the driver, kernel, GPU mode, options and video memory in use now, and matches them with the next time you put the computer to sleep. Starts no sleep and changes no setting."));
+    sleepOk_ = addButton(nvidia, tr("Display returned"), [this] { answerDisplay(QStringLiteral("ok")); });
+    sleepProblem_ = addButton(nvidia, tr("Display problem"), [this] { answerDisplay(QStringLiteral("problem")); });
     nvidiaBaseline_ = savedObject(NvidiaBaseline);
     nvidiaRecords_ = savedObject(NvidiaChanges);
-    if (!nvidiaRecords_.isEmpty()) nvidia.status->setText(tr("Tracked driver option changes: %1. Read the running values to see whether they were loaded.").arg(QStringList(nvidiaRecords_.keys()).join(QStringLiteral(", "))));
+    sleepTrials_ = savedObject(NvidiaSleep).value(QStringLiteral("trials")).toArray();
+    if (!sleepTrials_.isEmpty() && sleepTrials_.last().toObject().value(QStringLiteral("state")).toString().isEmpty())
+        nvidia.status->setText(tr("A sleep is marked. Read the running values after the computer wakes."));
+    else if (!nvidiaRecords_.isEmpty()) nvidia.status->setText(tr("Tracked driver option changes: %1. Read the running values to see whether they were loaded.").arg(QStringList(nvidiaRecords_.keys()).join(QStringLiteral(", "))));
     else if (!nvidiaBaseline_.isEmpty()) nvidia.status->setText(tr("A local NVIDIA baseline is saved."));
 
     auto &limits = addTab(Limits, tr("Power Limit Drift"),
@@ -272,6 +281,12 @@ void TestingPage::updateControls() {
     nvmeRead_->setEnabled(!nvmeBusy_);
     nvidiaRead_->setEnabled(!nvidiaBusy_);
     nvidiaBaselineButton_->setEnabled(!nvidiaBusy_);
+    const auto trial = sleepTrials_.isEmpty() ? QJsonObject{} : sleepTrials_.last().toObject();
+    const QString state = trial.value(QStringLiteral("state")).toString(), display = trial.value(QStringLiteral("display")).toString();
+    sleepMark_->setText(!trial.isEmpty() && state.isEmpty() ? tr("Cancel sleep mark") : tr("Mark next sleep"));
+    sleepMark_->setEnabled(!nvidiaBusy_);
+    sleepOk_->setEnabled(!nvidiaBusy_ && state == QLatin1String("resumed") && display != QLatin1String("ok"));
+    sleepProblem_->setEnabled(!nvidiaBusy_ && state == QLatin1String("resumed") && display != QLatin1String("problem"));
     wmiIdleButton_->setEnabled(!receiver_);
     wmiActionButton_->setEnabled(!receiver_ && idleWindow_.complete);
     wmiStop_->setEnabled(receiver_);
@@ -495,13 +510,16 @@ void TestingPage::readNvidia(bool baseline) {
     panes_[Nvidia].status->setText(tr("Reading loaded module values…"));
     updateControls();
     const auto epoch = lockEpoch_;
-    readInBackground(this, [] { return healthtesting::nvidiaSnapshot(); }, [this, baseline, epoch](QJsonObject snapshot) {
+    readInBackground(this, [sleep = !sleepTrials_.isEmpty()] {
+        return std::make_pair(healthtesting::nvidiaSnapshot(), sleep ? sleepEvidence() : healthtesting::SleepEvidence{});
+    }, [this, baseline, epoch](auto read) {
         // The configured values: every modprobe.d file and the kernel command line. Read as the user.
         userhelper::runProgram(privileged::helperPath(QStringLiteral("tune-helper")), {}, QJsonObject{{"op", "nvreg_describe"}}, this,
-                               [this, baseline, epoch, snapshot = std::move(snapshot)](const QJsonObject &config) {
+                               [this, baseline, epoch, snapshot = std::move(read.first), sleep = std::move(read.second)](const QJsonObject &config) {
             nvidiaBusy_ = false;
             if (epoch != lockEpoch_) { updateControls(); return; }
             nvidiaNow_ = snapshot;
+            nvidiaConfig_ = config;
             if (baseline) {
                 bool readable = false;
                 const auto fields = nvidiaNow_.value(QStringLiteral("options")).toObject();
@@ -517,10 +535,58 @@ void TestingPage::readNvidia(bool baseline) {
                     } else panes_[Nvidia].status->setText(tr("Could not save the local baseline."));
                 } else panes_[Nvidia].status->setText(tr("No readable options to save."));
             } else panes_[Nvidia].status->setText(tr("Read complete."));
-            showReport(Nvidia, healthtesting::nvidiaOptions(nvidiaBaseline_, nvidiaNow_, config, nvidiaRecords_));
+            if (const auto resolved = healthtesting::sleepResolve(sleepTrials_, sleep); resolved != sleepTrials_) {
+                sleepTrials_ = resolved;
+                saveSleepTrials();
+            }
+            showNvidia();
             updateControls();
         });
     });
+}
+
+void TestingPage::showNvidia() {
+    auto report = healthtesting::nvidiaOptions(nvidiaBaseline_, nvidiaNow_, nvidiaConfig_, nvidiaRecords_);
+    healthtesting::sleepTrials(sleepTrials_, report);
+    showReport(Nvidia, report);
+}
+
+bool TestingPage::saveSleepTrials() {
+    while (sleepTrials_.size() > MaxSleepTrials) sleepTrials_.removeFirst();
+    if (saveObject(NvidiaSleep, QJsonObject{{"trials", sleepTrials_}})) return true;
+    panes_[Nvidia].status->setText(tr("The sleep trials could not be saved."));
+    return false;
+}
+
+/// Leaves a mark for the user's next sleep, or takes a waiting one back. Never starts a sleep.
+void TestingPage::markSleep() {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled() || nvidiaBusy_) return;
+    if (!sleepTrials_.isEmpty() && sleepTrials_.last().toObject().value(QStringLiteral("state")).toString().isEmpty()) {
+        sleepTrials_.removeLast();
+        panes_[Nvidia].status->setText(tr("Sleep mark removed."));
+        saveSleepTrials();
+        if (!nvidiaNow_.isEmpty()) showNvidia();
+        updateControls();
+        return;
+    }
+    nvidiaBusy_ = true;
+    updateControls();
+    readInBackground(this, sleepTrialStart, [this, epoch = lockEpoch_](QJsonObject trial) {
+        nvidiaBusy_ = false;
+        if (epoch != lockEpoch_) { updateControls(); return; }
+        sleepTrials_.append(trial);
+        if (saveSleepTrials()) readNvidia(false);
+        else updateControls();
+    });
+}
+
+void TestingPage::answerDisplay(const QString &answer) {
+    auto trial = sleepTrials_.last().toObject();
+    trial.insert(QStringLiteral("display"), answer);
+    sleepTrials_.replace(sleepTrials_.size() - 1, trial);
+    saveSleepTrials();
+    if (!nvidiaNow_.isEmpty()) showNvidia();
+    updateControls();
 }
 
 void TestingPage::trackNvidia(const QString &name, const QString &old, const QString &saved) {

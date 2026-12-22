@@ -27,6 +27,11 @@ public:
     /// The limit the driver enforces now (the lowest of every source it knows), not a firmware setting.
     std::optional<unsigned> enforcedLimitMw() { unsigned v; return limit_ && limit_(dev_, &v) == 0 ? std::optional(v) : std::nullopt; }
     std::optional<unsigned> clock(unsigned type) { unsigned v; return clock_ && clock_(dev_, type, &v) == 0 ? std::optional(v) : std::nullopt; }
+    /// Bytes of video memory in use, by every process.
+    std::optional<unsigned long long> memoryUsed() {
+        unsigned long long m[3]{};  // nvmlMemory_t: total, free, used
+        return memory_ && memory_(dev_, m) == 0 ? std::optional(m[2]) : std::nullopt;
+    }
     struct Usage { unsigned gpu, memory; };
     std::optional<Usage> usage() {
         Usage u{};
@@ -57,6 +62,7 @@ private:
         power_ = reinterpret_cast<int (*)(void *, unsigned *)>(sym("nvmlDeviceGetPowerUsage"));
         limit_ = reinterpret_cast<int (*)(void *, unsigned *)>(sym("nvmlDeviceGetEnforcedPowerLimit"));
         clock_ = reinterpret_cast<int (*)(void *, unsigned, unsigned *)>(sym("nvmlDeviceGetClockInfo"));
+        memory_ = reinterpret_cast<int (*)(void *, unsigned long long *)>(sym("nvmlDeviceGetMemoryInfo"));
         usage_ = reinterpret_cast<decltype(usage_)>(sym("nvmlDeviceGetUtilizationRates"));
         state_ = reinterpret_cast<decltype(state_)>(sym("nvmlDeviceGetPerformanceState"));
         const auto getUuid = reinterpret_cast<int (*)(void *, char *, unsigned)>(sym("nvmlDeviceGetUUID"));
@@ -78,6 +84,7 @@ private:
     int (*power_)(void *, unsigned *) = nullptr;
     int (*limit_)(void *, unsigned *) = nullptr;
     int (*clock_)(void *, unsigned, unsigned *) = nullptr;
+    int (*memory_)(void *, unsigned long long *) = nullptr;
     int (*usage_)(void *, Usage *) = nullptr;
     int (*state_)(void *, unsigned *) = nullptr;
     QString uuid_;

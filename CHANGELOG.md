@@ -30,6 +30,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Health → Testing → NVIDIA Options tracks a driver option saved in its editor across restarts: the value before the
   change, Centurion's saved value, the running value and every other source on one row. A saved value counts as loaded
   only when the running value matches. **Not tested on NVIDIA hardware yet**.
+- Health → Testing → NVIDIA Options can mark your next sleep and match it with the sleep log. It lists the resume, saved
+  Xid / GSP events, measured hardware sleep and your own answer on whether the display returned in separate columns, and
+  groups the trials by sleep mode, driver, kernel, GPU mode, options and video memory in use. S3 and s2idle are never
+  counted together, a missing record is not a failure, and the S0ix threshold is left out while it has no effect.
+  Centurion starts no sleep and writes no setting. **Not tested on NVIDIA hardware yet**.
 
 ### Recommended sysctl settings
 - *Configuration files* → sysctl: **Recommended settings…** offers general performance and latency values (swap, writeback,

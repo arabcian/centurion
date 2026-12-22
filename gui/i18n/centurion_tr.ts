@@ -37570,6 +37570,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Mark next sleep</source><translation>Sonraki uykuyu işaretle</translation></message>
+        <message><source>Notes the driver, kernel, GPU mode, options and video memory in use now, and matches them with the next time you put the computer to sleep. Starts no sleep and changes no setting.</source><translation>Şu anki sürücüyü, çekirdeği, GPU kipini, seçenekleri ve kullanılan görüntü belleğini kaydeder; bunları bilgisayarı bir sonraki uyutmanızla eşleştirir. Uyku başlatmaz ve ayar değiştirmez.</translation></message>
+        <message><source>Display returned</source><translation>Ekran geri geldi</translation></message>
+        <message><source>Display problem</source><translation>Ekran sorunu</translation></message>
+        <message><source>A sleep is marked. Read the running values after the computer wakes.</source><translation>Bir uyku işaretlendi. Bilgisayar uyandıktan sonra etkin değerleri okuyun.</translation></message>
+        <message><source>Cancel sleep mark</source><translation>Uyku işaretini kaldır</translation></message>
+        <message><source>The sleep trials could not be saved.</source><translation>Uyku denemeleri kaydedilemedi.</translation></message>
+        <message><source>Sleep mark removed.</source><translation>Uyku işareti kaldırıldı.</translation></message>
         <message><source>Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücü güncellemesinden önce bir referans kaydedin. Buradaki düzenleyicide kaydedilen değişiklik, bir sonraki referansa kadar izlenir. Yeniden açılıştan sonra tekrar okuyun, her deneyde tek bir değişkeni değiştirin ve ilgili uyanma davranışını, profil aracı erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
         <message><source>Tracked driver option changes: %1. Read the running values to see whether they were loaded.</source><translation>İzlenen sürücü seçeneği değişiklikleri: %1. Yüklenip yüklenmediklerini görmek için etkin değerleri okuyun.</translation></message>
         <message><source>The change was saved, but it cannot be tracked after a restart.</source><translation>Değişiklik kaydedildi, ancak yeniden açılıştan sonra izlenemeyecek.</translation></message>
@@ -37698,6 +37706,51 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>Came back</source><translation>Geri geldi</translation></message>
+        <message><source>not applicable</source><translation>uygulanmaz</translation></message>
+        <message><source>Sleep Trials</source><translation>Uyku Denemeleri</translation></message>
+        <message><source>Sleep started</source><translation>Uyku başlangıcı</translation></message>
+        <message><source>Mode</source><translation>Kip</translation></message>
+        <message><source>Duration</source><translation>Süre</translation></message>
+        <message><source>Hardware sleep</source><translation>Donanım uykusu</translation></message>
+        <message><source>Resume</source><translation>Uyanma</translation></message>
+        <message><source>Xid / GSP events</source><translation>Xid / GSP olayları</translation></message>
+        <message><source>Display</source><translation>Ekran</translation></message>
+        <message><source>Differences after the wake</source><translation>Uyanma sonrası farklar</translation></message>
+        <message><source>Mode is the setting selected when the sleep began. Hardware sleep is the measured share of the time; it stays unknown when nothing reports it. Events are searched until 5 minutes after the wake and need Centurion&apos;s saved event log.</source><translation>Kip, uyku başladığında seçili olan ayardır. Donanım uykusu, sürenin ölçülen payıdır; hiçbir kaynak bildirmezse bilinmiyor olarak kalır. Olaylar uyanmadan 5 dakika sonrasına kadar aranır ve Centurion&apos;ın kayıtlı olay günlüğü gerekir.</translation></message>
+        <message><source>Sleep Trials by Condition</source><translation>Koşula Göre Uyku Denemeleri</translation></message>
+        <message><source>Driver</source><translation>Sürücü</translation></message>
+        <message><source>Kernel</source><translation>Çekirdek</translation></message>
+        <message><source>GPU mode</source><translation>GPU kipi</translation></message>
+        <message><source>VRAM in use</source><translation>Kullanılan VRAM</translation></message>
+        <message><source>Options</source><translation>Seçenekler</translation></message>
+        <message><source>Trials</source><translation>Deneme</translation></message>
+        <message><source>Resumed</source><translation>Uyandı</translation></message>
+        <message><source>With GPU events</source><translation>GPU olaylı</translation></message>
+        <message><source>Display returned</source><translation>Ekran geri geldi</translation></message>
+        <message><source>Each result is counted out of the trials where it is known. Compare two rows only when one condition differs. A few trials do not prove a difference. VRAM in use was read when the sleep was marked.</source><translation>Her sonuç, bilindiği denemeler içinden sayılır. İki satırı yalnızca tek bir koşul farklıysa karşılaştırın. Birkaç deneme farkı kanıtlamaz. Kullanılan VRAM, uyku işaretlendiğinde okunmuştur.</translation></message>
+        <message><source>Never resumed</source><translation>Hiç uyanmadı</translation></message>
+        <message><source>Sleep attempt failed</source><translation>Uyku girişimi başarısız</translation></message>
+        <message><source>No sleep recorded</source><translation>Kayıtlı uyku yok</translation></message>
+        <message><source>None saved</source><translation>Kayıtlı olay yok</translation></message>
+        <message><source>Problem</source><translation>Sorun</translation></message>
+        <message><source>Not answered</source><translation>Yanıtlanmadı</translation></message>
+        <message><source>Hybrid</source><translation>Hibrit</translation></message>
+        <message><source>dGPU only</source><translation>Yalnızca dGPU</translation></message>
+        <message><source>Below 1 GiB</source><translation>1 GiB altı</translation></message>
+        <message><source>1 to 4 GiB</source><translation>1 - 4 GiB</translation></message>
+        <message><source>4 GiB or more</source><translation>4 GiB veya üzeri</translation></message>
+        <message><source>Waiting for your next sleep.</source><translation>Bir sonraki uykunuz bekleniyor.</translation></message>
+        <message><source>Put the computer to sleep as usual, then read the running values again after it wakes. Centurion does not start the sleep.</source><translation>Bilgisayarı her zamanki gibi uyutun, uyandıktan sonra etkin değerleri yeniden okuyun. Uykuyu Centurion başlatmaz.</translation></message>
+        <message><source>The marked sleep never resumed.</source><translation>İşaretlenen uykudan hiç uyanılmadı.</translation></message>
+        <message><source>The machine hung or lost power while asleep or while waking. This does not show that the GPU was the cause.</source><translation>Makine uykuda ya da uyanırken kilitlendi veya gücü kesildi. Bu, nedenin GPU olduğunu göstermez.</translation></message>
+        <message><source>The kernel counted a failed sleep attempt.</source><translation>Çekirdek başarısız bir uyku girişimi saydı.</translation></message>
+        <message><source>The computer may not have slept, so this trial says nothing about the resume.</source><translation>Bilgisayar uyumamış olabilir; bu deneme uyanma hakkında bir şey söylemez.</translation></message>
+        <message><source>No sleep was recorded for the last mark before the restart.</source><translation>Son işaret için yeniden başlatmadan önce kayıtlı uyku yok.</translation></message>
+        <message><source>A missing record is not counted as a failure. The sleep hook (centurion-sleep-log) must be installed.</source><translation>Eksik kayıt başarısızlık sayılmaz. Uyku kancası (centurion-sleep-log) kurulu olmalıdır.</translation></message>
+        <message><source>GPU events were saved around the last marked sleep.</source><translation>Son işaretlenen uyku çevresinde GPU olayları kaydedildi.</translation></message>
+        <message><source>The last marked sleep resumed.</source><translation>Son işaretlenen uykudan uyanıldı.</translation></message>
+        <message><source>Say whether the display returned. A resume record alone does not show that.</source><translation>Ekranın geri gelip gelmediğini belirtin. Uyanma kaydı tek başına bunu göstermez.</translation></message>
         <message><source>No override saved</source><translation>Kayıtlı değer yok</translation></message>
         <message><source>Set by another source</source><translation>Başka bir kaynakta ayarlı</translation></message>
         <message><source>Override removed before this boot</source><translation>Kayıt bu açılıştan önce kaldırıldı</translation></message>

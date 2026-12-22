@@ -48,6 +48,10 @@ private:
     void markLoad();
     void readNvme();
     void readNvidia(bool baseline);
+    void showNvidia();
+    bool saveSleepTrials();
+    void markSleep();
+    void answerDisplay(const QString &answer);
     void trackNvidia(const QString &name, const QString &old, const QString &saved);
     void startWmi(bool idle);
     void stopWmi(bool complete);
@@ -61,7 +65,7 @@ private:
     QCheckBox *enableWrites_;
     QList<QPushButton *> editButtons_;
     TestingKnobDialog::UndoLog knobUndo_;
-    QPushButton *linkRead_, *linkA_, *linkB_, *linkStop_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_;
+    QPushButton *linkRead_, *linkA_, *linkB_, *linkStop_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_, *sleepMark_, *sleepOk_, *sleepProblem_;
     QDoubleSpinBox *linkLatency_[2];
     QPushButton *limitsStart_, *limitsStop_, *limitsMark_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
@@ -81,7 +85,8 @@ private:
     std::shared_ptr<LimitSampler> limitSampler_;  // exists while an observation runs
     int limitSourceReads_ = 0;
     healthtesting::LinkRun linkRuns_[2];
-    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_;
+    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_, nvidiaConfig_;
+    QJsonArray sleepTrials_;
     QMap<uint, QStringList> wmiInventory_;
     healthtesting::WmiWindow idleWindow_, currentWindow_;
     QList<healthtesting::WmiWindow> actionWindows_;

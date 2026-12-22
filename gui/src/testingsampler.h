@@ -1,5 +1,5 @@
 #pragma once
-// One reading for Testing → Power Limit Drift. Call from a worker thread, one call at a time.
+// Live readings for Testing (Power Limit Drift, NVIDIA sleep trials). Call from a worker thread, one call at a time.
 #include "testingmodel.h"
 #include <memory>
 
@@ -18,3 +18,9 @@ private:
     std::unique_ptr<Nvml> nvml_;
     QString address_;
 };
+
+/// The conditions a sleep trial starts from: driver, kernel, GPU mode, options, and the video memory in use when
+/// the GPU is already awake (its driver session is closed again at once). Writes nothing and starts no sleep.
+QJsonObject sleepTrialStart();
+/// The sleep log, saved GPU events and before / after sleep differences.
+healthtesting::SleepEvidence sleepEvidence();

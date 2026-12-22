@@ -1,10 +1,13 @@
 #include "testingsampler.h"
 
+#include "advanceddiagnostics.h"
 #include "diagsources.h"
+#include "healthcenter.h"
 #include "nvml.h"
 #include "scenes.h"
 #include "sysinfo.h"
 
+#include <QDateTime>
 #include <QDir>
 
 using healthtesting::LimitSample;
@@ -12,7 +15,8 @@ using healthtesting::LimitSample;
 LimitSampler::LimitSampler() = default;
 LimitSampler::~LimitSampler() = default;
 
-void LimitSampler::readGpu(LimitSample::Gpu &gpu, bool live) {
+/// The only NVIDIA display controller and its runtime PM state; neither read wakes it.
+static void findGpu(LimitSample::Gpu &gpu) {
     const QString base = QStringLiteral("/sys/bus/pci/devices/");
     QStringList found;
     for (const auto &id : diagsrc::dir(base))
@@ -23,6 +27,10 @@ void LimitSampler::readGpu(LimitSample::Gpu &gpu, bool live) {
         gpu.address = found.first();
         gpu.runtime = diagsrc::read(base + gpu.address + QStringLiteral("/power/runtime_status"), 32);
     }
+}
+
+void LimitSampler::readGpu(LimitSample::Gpu &gpu, bool live) {
+    findGpu(gpu);
     if (!live || gpu.runtime != QLatin1String("active") || (nvml_ && address_ != gpu.address)) {
         nvml_.reset();
         return;
@@ -89,6 +97,44 @@ LimitSample LimitSampler::sample(bool liveGpu) {
         const auto types = diagsrc::read(supplies + name + QStringLiteral("/charge_types"), 256);
         const auto open = types.indexOf(QLatin1Char('['));
         if (open >= 0) out.conditions.insert(QStringLiteral("charge_type"), types.mid(open + 1).section(QLatin1Char(']'), 0, 0));
+    }
+    return out;
+}
+
+QJsonObject sleepTrialStart() {
+    const auto snapshot = healthtesting::nvidiaSnapshot();
+    QJsonObject options;
+    for (const auto *group : {"options", "related"}) {
+        const auto fields = snapshot.value(QLatin1String(group)).toObject();
+        for (auto it = fields.begin(); it != fields.end(); ++it) options.insert(it.key(), it.value().toObject().value(QStringLiteral("value")));
+    }
+    QJsonObject out{{"t", QDateTime::currentSecsSinceEpoch()}, {"boot", snapshot.value(QStringLiteral("boot"))},
+                    {"driver", snapshot.value(QStringLiteral("version"))}, {"options", options},
+                    {"kernel", diagsrc::read(QStringLiteral("/proc/sys/kernel/osrelease"), 200)},
+                    {"gpu_mode", sysinfo::gpuMode().value_or(QString())},
+                    {"fail", diagsrc::read(QStringLiteral("/sys/power/suspend_stats/fail"), 32)}};
+    LimitSample::Gpu gpu;
+    findGpu(gpu);
+    if (gpu.runtime == QLatin1String("active"))
+        if (const std::unique_ptr<Nvml> nvml{Nvml::open(gpu.address.toLatin1())})
+            if (const auto used = nvml->memoryUsed()) out.insert(QStringLiteral("vram_mib"), double(*used >> 20));
+    return out;
+}
+
+healthtesting::SleepEvidence sleepEvidence() {
+    healthtesting::SleepEvidence out;
+    const auto in = advanceddiagnostics::sleepInputsFromSystem();
+    out.sleeps = in.sleeps;
+    out.died = in.died;
+    out.inflight = in.inflight;
+    out.boot = in.currentBoot;
+    const auto log = diagsrc::savedLog(diagsrc::SavedLog::Health, 3000);
+    out.eventsRead = log.files[1].state == diagsrc::LogFileState::Read;
+    for (const auto &line : log.lines)
+        if (line.kind == QLatin1String("xid") || line.kind == QLatin1String("gsp")) out.events << line;
+    for (const auto &item : healthcenter::loadStore(QStringLiteral("sleep-diffs")).value(QStringLiteral("items")).toArray()) {
+        const auto before = item.toObject().value(QStringLiteral("before")).toObject(), after = item.toObject().value(QStringLiteral("after")).toObject();
+        out.differences.append({before.value(QStringLiteral("t")).toInteger(), after.value(QStringLiteral("t")).toInteger(), healthcenter::sleepDiff(before, after)});
     }
     return out;
 }
