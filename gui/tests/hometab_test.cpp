@@ -783,9 +783,8 @@ struct HomeTabTest {
         home.live_->stop();
         settle();
         for (auto &sensor : home.liveRows_) {
-            sensor.value->setText("42");
-            sensor.value->show();
-            if (!sensor.unit.isEmpty()) sensor.spark->push(42.);
+            home.showReading(sensor, sensor.unit.isEmpty() ? QStringLiteral("42") : QStringLiteral("42") + sensor.unit);
+            if (sensor.spark) sensor.spark->push(42.);  // rows inside the processor cards have no trace
         }
         settle();
         // Equal cards on top (processor | profile | graphics), then the tiles, then the device card, all full width.

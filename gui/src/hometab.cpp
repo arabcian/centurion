@@ -840,12 +840,13 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             int row = 0;
             if (deviceFirst) cells->addWidget(detail, row++, 0, 1, 6);
             QList<QWidget *> top = sensors;
-            if (oneRow) top.insert(1, profileBox);
+            if (oneRow) top.insert(sensors.isEmpty() ? 0 : 1, profileBox);
             for (int i = 0; i < top.size(); ++i) cells->addWidget(top[i], row, i * 6 / int(top.size()), 1, 6 / int(top.size()));
-            cells->setRowStretch(row++, 1);
+            cells->setRowStretch(row++, sensors.isEmpty() ? 0 : 1);  // a row of profile keys needs no height
             if (!oneRow) cells->addWidget(profileBox, row++, 0, 1, 6);
             if (!sensors.isEmpty() || !liveSensors->isHidden()) cells->addWidget(liveSensors, row++, 0, 1, 6);
             if (!deviceFirst) cells->addWidget(detail, row, 0, 1, 6);
+            if (sensors.isEmpty()) cells->setRowStretch(row + 1, 1);  // free height below the cards, not in them
             // Alone on its row the profile keys stand side by side instead of as page-wide bars.
             const bool sideBySide = top.size() == 1 || !oneRow;
             if (profilesAcross_ != sideBySide) { profilesAcross_ = sideBySide; if (group_) rebuild(); }
