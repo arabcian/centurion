@@ -31,12 +31,54 @@ static bool gpuAwake(const QString &address) {
     return !address.isEmpty() && diagsrc::read(QStringLiteral("/sys/bus/pci/devices/") + address + QStringLiteral("/power/runtime_status"), 32) == QLatin1String("active");
 }
 
+/// Errors since boot at both ends of a GPU's link. Its audio function shares that link and is left out.
+struct LinkErrors { std::optional<double> cor, unc; };
+static LinkErrors linkErrors(const QString &device, const QString &port) {
+    const auto total = [](const QString &end, const QString &file, const QString &name) -> std::optional<double> {
+        for (const auto &line : diagsrc::read(end + QLatin1Char('/') + file, 4096).split(QLatin1Char('\n'))) {
+            bool number = false;
+            const auto value = line.section(QLatin1Char(' '), -1).toULongLong(&number);
+            if (number && line.startsWith(name + QLatin1Char(' '))) return double(value);
+        }
+        return {};
+    };
+    LinkErrors out;
+    const auto cor = total(device, QStringLiteral("aer_dev_correctable"), QStringLiteral("TOTAL_ERR_COR"));
+    const auto nonfatal = total(device, QStringLiteral("aer_dev_nonfatal"), QStringLiteral("TOTAL_ERR_NONFATAL")), fatal = total(device, QStringLiteral("aer_dev_fatal"), QStringLiteral("TOTAL_ERR_FATAL"));
+    if (cor) out.cor = *cor + total(port, QStringLiteral("aer_dev_correctable"), QStringLiteral("TOTAL_ERR_COR")).value_or(0);
+    if (nonfatal && fatal)
+        out.unc = *nonfatal + *fatal + total(port, QStringLiteral("aer_dev_nonfatal"), QStringLiteral("TOTAL_ERR_NONFATAL")).value_or(0)
+                  + total(port, QStringLiteral("aer_dev_fatal"), QStringLiteral("TOTAL_ERR_FATAL")).value_or(0);
+    return out;
+}
+
+/// The GPU's link. The caller has checked that the GPU is awake, and so is the port above it.
+static LimitSample::Link readLink(const QString &address) {
+    const QString device = QFileInfo(QStringLiteral("/sys/bus/pci/devices/") + address).canonicalFilePath(), port = QFileInfo(device).path();
+    const auto lower = [&](const char *file) { // what both ends can do; 0 = one of them did not say
+        const auto at = [file](const QString &end) { return diagsrc::read(end + QLatin1String(file), 32).section(QLatin1Char(' '), 0, 0).toDouble(); };
+        return std::min(at(device), at(port));
+    };
+    LimitSample::Link out;
+    out.port = QFileInfo(port).fileName();
+    out.functions = diagsrc::dir(port, {address.section(QLatin1Char('.'), 0, 0) + QStringLiteral(".*")});
+    out.speed = diagsrc::read(device + QStringLiteral("/current_link_speed"), 32).section(QLatin1Char(' '), 0, 0).toDouble(); // "2.5 GT/s PCIe"
+    out.width = diagsrc::read(device + QStringLiteral("/current_link_width"), 32).toInt();
+    out.maxSpeed = lower("/max_link_speed");
+    out.maxWidth = int(lower("/max_link_width"));
+    const auto errors = linkErrors(device, port);
+    out.cor = errors.cor;
+    out.unc = errors.unc;
+    return out;
+}
+
 void LimitSampler::readGpu(LimitSample &sample) {
     const QString address = findGpu();
     if (!gpuAwake(address) || (nvml_ && address_ != address)) {
         nvml_.reset();
         return;
     }
+    sample.link = readLink(address);
     if (!nvml_) {
         nvml_.reset(Nvml::open(address.toLatin1()));
         address_ = address;
@@ -151,22 +193,9 @@ QJsonObject errorReading(const QJsonObject &nvidiaSnapshot) {
         bool ok = false;
         const auto active = diagsrc::read(device + QStringLiteral("/power/runtime_active_time"), 32).toLongLong(&ok);
         if (ok) out.insert(QStringLiteral("active_ms"), double(active));
-        // Both ends of the GPU's link. Its audio function shares that link and is left out.
-        const QString port = QFileInfo(QFileInfo(device).canonicalFilePath()).path();
-        const auto total = [&](const QString &end, const QString &file, const QString &name) -> std::optional<double> {
-            for (const auto &line : diagsrc::read(end + QLatin1Char('/') + file, 4096).split(QLatin1Char('\n'))) {
-                bool number = false;
-                const auto value = line.section(QLatin1Char(' '), -1).toULongLong(&number);
-                if (number && line.startsWith(name + QLatin1Char(' '))) return double(value);
-            }
-            return {};
-        };
-        const auto cor = total(device, QStringLiteral("aer_dev_correctable"), QStringLiteral("TOTAL_ERR_COR"));
-        const auto nonfatal = total(device, QStringLiteral("aer_dev_nonfatal"), QStringLiteral("TOTAL_ERR_NONFATAL")), fatal = total(device, QStringLiteral("aer_dev_fatal"), QStringLiteral("TOTAL_ERR_FATAL"));
-        if (cor) out.insert(QStringLiteral("cor"), *cor + total(port, QStringLiteral("aer_dev_correctable"), QStringLiteral("TOTAL_ERR_COR")).value_or(0));
-        if (nonfatal && fatal)
-            out.insert(QStringLiteral("unc"), *nonfatal + *fatal + total(port, QStringLiteral("aer_dev_nonfatal"), QStringLiteral("TOTAL_ERR_NONFATAL")).value_or(0)
-                                                  + total(port, QStringLiteral("aer_dev_fatal"), QStringLiteral("TOTAL_ERR_FATAL")).value_or(0));
+        const auto errors = linkErrors(device, QFileInfo(QFileInfo(device).canonicalFilePath()).path());
+        if (errors.cor) out.insert(QStringLiteral("cor"), *errors.cor);
+        if (errors.unc) out.insert(QStringLiteral("unc"), *errors.unc);
     }
     QList<diagsrc::LogLine> lines;
     if (gpuEvents(lines)) {

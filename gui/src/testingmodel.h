@@ -113,6 +113,14 @@ struct LimitSample {
     struct Fan { double rpm = 0; QString source; };
     QMap<int, Fan> fans;               // by fan number; a fan that several drivers report is in here once
     QMap<QString, DimmReading> dimms;
+    struct Link {                      // the GPU's PCIe link, both ends; 0 / absent = not read
+        QString port;
+        QStringList functions;         // everything on this one link: the GPU and its HDMI audio
+        double speed = 0, maxSpeed = 0; // GT/s
+        int width = 0, maxWidth = 0;
+        std::optional<double> cor, unc; // error totals since boot
+    };
+    std::optional<Link> link;
     QString gpuHeld;                   // the driver's reasons for lower GPU clocks; empty = none or not read
     bool adapterOnline = false;        // confirmed, not inferred from the battery status
     int batteryPct = -1;
@@ -169,6 +177,9 @@ private:
         QMap<QString, QList<double>> measured;
         QMap<QString, int> held; // samples by reason
         QMap<QString, double> dimmPeak;
+        QList<double> speeds, busySpeeds; // busy: the GPU worked while a load was marked
+        QList<int> widths, busyWidths;
+        double cor = 0, unc = 0;         // new errors
     };
     void addPhases(diag::Report &out) const;
     /// `run` changes where the readings cannot be compared with the earlier ones; `cut` says why.
@@ -180,6 +191,8 @@ private:
     struct Dimm { DimmReading first, last; Alarm max, crit; };
     void addDimms(diag::Report &out) const;
     QMap<QString, Dimm> dimms_;
+    void addLink(diag::Report &out) const;
+    std::optional<LimitSample::Link> link_;
     QList<Phase> phases_;
     QList<Event> events_;
     QList<Change> changes_, brief_; // brief_: a value seen in one reading only

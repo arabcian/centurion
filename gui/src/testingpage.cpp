@@ -217,7 +217,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     for (int minutes : {1, 30, 60}) limitsLength_->addItem(tr("%1 min").arg(minutes), minutes);
     limits.controls->insertWidget(0, limitsLength_);
     limitsGpu_ = new QCheckBox(tr("Live GPU readings"), limits.widget);
-    limitsGpu_->setToolTip(tr("Reads GPU power, the driver's limit, load and temperature through NVML with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone."));
+    limitsGpu_->setToolTip(tr("Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone."));
     limits.controls->insertWidget(1, limitsGpu_);
     limitsStart_ = addButton(limits, tr("Start observation"), [this] { startWatch(); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { watch_->stop(); });

@@ -139,6 +139,8 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - For each fan, the report shows how long it took to speed up after a load began and to slow down after it ended.
 - Memory module temperatures are compared under each load with the modules' own limits. An alarm that was already set at the
   start is told apart from one that appeared during the observation. The memory sensor's driver clears an alarm when it is read.
+- With live GPU readings, the speed, width and new errors of the GPU's PCIe link are listed under each load. A slow link is
+  reported only when it stays slow while the GPU is busy. The GPU and its HDMI audio count as one link.
 - **Not tested on Legion hardware yet.**
 
 ### Testing: sleep and wake cycles

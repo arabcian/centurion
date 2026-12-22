@@ -38219,10 +38219,6 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
             <translation>Canlı GPU ölçümü</translation>
         </message>
         <message>
-            <source>Reads GPU power, the driver's limit, load and temperature through NVML with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone.</source>
-            <translation>Her örnekte GPU gücünü, sürücü limitini, yükü ve sıcaklığı NVML ile okur; yalnızca GPU zaten uyanıkken. Bu açıkken GPU uykuya geçemez. Kapalı: GPU'ya dokunulmaz.</translation>
-        </message>
-        <message>
             <source>Adapter history (HC18)</source>
             <translation>Adaptör geçmişi (HC18)</translation>
         </message>
@@ -38239,6 +38235,7 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Sleep mark removed.</source><translation>Uyku işareti kaldırıldı.</translation></message>
         <message><source>What is running now</source><translation>Şu anda çalışan yük</translation></message>
         <message><source>Choose this when you start or stop a load yourself. The report compares the readings under each load.</source><translation>Yükü kendiniz başlattığınızda veya durdurduğunuzda bunu seçin. Rapor her yükteki ölçümleri karşılaştırır.</translation></message>
+        <message><source>Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone.</source><translation>Her örnekte NVML ile GPU gücünü, sürücünün sınırını, yükü ve sıcaklığı, ayrıca PCIe bağlantısının hızını ve hatalarını okur. Bunu yalnızca GPU zaten uyanıkken yapar. Bu çalışırken GPU uykuya geçemez. Kapalıyken GPU'ya dokunulmaz.</translation></message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -39077,6 +39074,26 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>No limit reported</source><translation>Sınır bildirilmiyor</translation></message>
         <message><source>A memory module reached its temperature limit or raised an alarm: %1.</source><translation>Bir bellek modülü sıcaklık sınırına ulaştı veya alarm verdi: %1.</translation></message>
         <message><source>The limit is the one stored in the module's sensor. This does not show a memory error.</source><translation>Sınır, modülün sensöründe kayıtlı olandır. Bu, bellek hatası olduğunu göstermez.</translation></message>
+        <message><source>The GPU's PCIe link was not read.</source><translation>GPU'nun PCIe bağlantısı okunmadı.</translation></message>
+        <message><source>It is read only with live GPU readings on and while the GPU is awake.</source><translation>Yalnızca canlı GPU okumaları açıkken ve GPU uyanıkken okunur.</translation></message>
+        <message><source>GPU Link</source><translation>GPU Bağlantısı</translation></message>
+        <message><source>Speed (GT/s)</source><translation>Hız (GT/s)</translation></message>
+        <message><source>Width</source><translation>Genişlik</translation></message>
+        <message><source>With a busy GPU</source><translation>GPU yük altındayken</translation></message>
+        <message><source>New corrected errors</source><translation>Yeni düzeltilmiş hata</translation></message>
+        <message><source>New uncorrected errors</source><translation>Yeni düzeltilemeyen hata</translation></message>
+        <message><source>One link, shared by %1. Both ends can do %2 GT/s ×%3; the port's target is %4. A slower link while the GPU is idle is normal. The errors are those of the GPU and its port, counted while the GPU was awake.</source><translation>Tek bağlantı, ortak kullananlar: %1. İki uç da %2 GT/s ×%3 destekler. Bağlantı noktasının hedefi: %4. GPU boştayken bağlantının yavaşlaması normaldir. Hatalar GPU'ya ve bağlantı noktasına aittir ve GPU uyanıkken sayılır.</translation></message>
+        <message><source>%1 GT/s</source><translation>%1 GT/s</translation></message>
+        <message><source>not known</source><translation>bilinmiyor</translation></message>
+        <message><source>The GPU's link under load could not be judged.</source><translation>GPU bağlantısının yük altındaki durumu değerlendirilemedi.</translation></message>
+        <message><source>This needs at least three readings of the link with 50% GPU load or more while a load is marked.</source><translation>Bunun için bir yük işaretliyken, GPU yükü en az yüzde 50 iken yapılmış en az üç bağlantı okuması gerekir.</translation></message>
+        <message><source>The GPU's link stayed at %1 GT/s ×%2 under load; %3 GT/s ×%4 was expected.</source><translation>GPU bağlantısı yük altında %1 GT/s ×%2 düzeyinde kaldı. Beklenen %3 GT/s ×%4 idi.</translation></message>
+        <message><source>The port's target speed and both ends allow more.</source><translation>Bağlantı noktasının hedef hızı ve iki uç daha fazlasına izin veriyor.</translation></message>
+        <message><source>The port's target speed was not read, so a lower setting there can explain it.</source><translation>Bağlantı noktasının hedef hızı okunmadı. Oradaki daha düşük bir ayar bunu açıklayabilir.</translation></message>
+        <message><source>The GPU's link reached %1 GT/s ×%2 under load.</source><translation>GPU bağlantısı yük altında %1 GT/s ×%2 düzeyine çıktı.</translation></message>
+        <message><source>The port's target speed keeps it below the %1 GT/s both ends can do.</source><translation>Bağlantı noktasının hedef hızı, bağlantıyı iki ucun desteklediği %1 GT/s değerinin altında tutuyor.</translation></message>
+        <message><source>The GPU's link reported new errors: %1 corrected, %2 uncorrected.</source><translation>GPU bağlantısı yeni hatalar bildirdi: %1 düzeltilmiş, %2 düzeltilemeyen.</translation></message>
+        <message><source>Errors counted before the observation are left out. The table shows under which load they came; this does not name the cause.</source><translation>Gözlemden önce sayılan hatalar dahil değildir. Tablo, hataların hangi yükte geldiğini gösterir. Bu, nedeni belirtmez.</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

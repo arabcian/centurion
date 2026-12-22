@@ -1493,7 +1493,7 @@ QString loadName(Load load) {
 
 void LimitLog::setLoad(const QDateTime &at, Load load) {
     event(at, Text::tr("Load marked: %1").arg(loadName(load)));
-    phases_.append({at, load, {}, {}, {}});
+    phases_.append({at, load, {}, {}, {}, {}, {}, {}, {}});
 }
 
 void LimitLog::count(Range &range, double value) {
@@ -1505,7 +1505,7 @@ void LimitLog::count(Range &range, double value) {
 
 void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
     ++samples_;
-    if (phases_.isEmpty()) phases_.append({at, Load::None, {}, {}, {}});
+    if (phases_.isEmpty()) phases_.append({at, Load::None, {}, {}, {}, {}, {}, {}, {}});
     auto &phase = phases_.last();
     for (auto it = sample.measured.cbegin(); it != sample.measured.cend(); ++it) phase.measured[it.key()] << it.value();
     if (!sample.gpuHeld.isEmpty()) ++phase.held[sample.gpuHeld];
@@ -1523,6 +1523,19 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
         };
         alarm(dimm.max, it->maxAlarm);
         alarm(dimm.crit, it->critAlarm);
+    }
+    if (sample.link) {
+        const auto &link = *sample.link;
+        const bool busy = phase.load != Load::None && sample.measured.value(MeasuredGpuLoad) >= 50;
+        if (link.speed > 0) { phase.speeds << link.speed; if (busy) phase.busySpeeds << link.speed; }
+        if (link.width > 0) { phase.widths << link.width; if (busy) phase.busyWidths << link.width; }
+        // Only what is new since the last reading counts; a total that went back was reset.
+        const auto grown = [](const std::optional<double> &from, const std::optional<double> &to) { return from && to ? std::max(0., *to - *from) : 0; };
+        if (link_ && link_->port == link.port) {
+            phase.cor += grown(link_->cor, link.cor);
+            phase.unc += grown(link_->unc, link.unc);
+        }
+        link_ = link;
     }
     trackFans(sample, at, last_.isValid() && last_.msecsTo(at) <= MaxGapMs && std::abs(sample.suspendNs - lastSuspendNs_) <= 10000000);
     // A value that could not be read once did not change. No active scene is a value of its own.
@@ -1853,6 +1866,64 @@ void LimitLog::addDimms(diag::Report &out) const {
     out.tables << t;
 }
 
+/// The GPU's link under the marked loads. It slows down when idle, so only readings with a busy GPU are judged.
+void LimitLog::addLink(diag::Report &out) const {
+    const bool combined = std::any_of(phases_.cbegin(), phases_.cend(), [](const Phase &p) { return p.load == Load::Combined; });
+    if (!link_) {
+        if (combined) out.add(diag::Level::Unknown, Text::tr("The GPU's PCIe link was not read."), Text::tr("It is read only with live GPU readings on and while the GPU is awake."));
+        return;
+    }
+    const auto gts = [](double v) { return QString::number(v); };
+    std::optional<int> code;
+    for (const auto *end : {&first, &last})
+        if (const auto v = end->reply.value(QStringLiteral("pcie_targets")).toObject().value(link_->port).toObject().value(QStringLiteral("code")).toInt(); v >= 1 && v <= 7) code = v;
+    const double target = code ? QList<double>{2.5, 5, 8, 16, 32, 64, 128}.at(*code - 1) : 0;
+    diag::Table t;
+    t.title = Text::tr("GPU Link");
+    t.headers = {Text::tr("Since"), Text::tr("Load"), Text::tr("Speed (GT/s)"), Text::tr("Width"), Text::tr("With a busy GPU"), Text::tr("New corrected errors"), Text::tr("New uncorrected errors")};
+    t.note = Text::tr("One link, shared by %1. Both ends can do %2 GT/s ×%3; the port's target is %4. A slower link while the GPU is idle is normal. The errors are those of the GPU and its port, counted while the GPU was awake.")
+        .arg(link_->functions.join(QStringLiteral(", ")), link_->maxSpeed > 0 ? gts(link_->maxSpeed) : QStringLiteral("—"), link_->maxWidth > 0 ? QString::number(link_->maxWidth) : QStringLiteral("—"),
+             target > 0 ? Text::tr("%1 GT/s").arg(target) : Text::tr("not known"));
+    const auto range = [](const auto &values, const QString &prefix) {
+        if (values.isEmpty()) return QStringLiteral("—");
+        const auto [low, high] = std::minmax_element(values.cbegin(), values.cend());
+        return prefix + (*low == *high ? QString::number(*low) : QStringLiteral("%1 – %2").arg(*low).arg(*high));
+    };
+    const QString times = QString(QChar(0x00d7));
+    QList<double> speeds;
+    QList<int> widths;
+    double cor = 0, unc = 0;
+    for (const auto &phase : phases_) {
+        speeds += phase.busySpeeds;
+        widths += phase.busyWidths;
+        cor += phase.cor;
+        unc += phase.unc;
+        t.add({clockTime(phase.at), loadName(phase.load), range(phase.speeds, {}), range(phase.widths, times),
+               phase.busySpeeds.isEmpty() ? QStringLiteral("—") : QStringLiteral("%1 (%2)").arg(range(phase.busySpeeds, {})).arg(phase.busySpeeds.size()),
+               link_->cor ? QString::number(phase.cor) : QStringLiteral("—"), link_->unc ? QString::number(phase.unc) : QStringLiteral("—")},
+              phase.cor > 0 || phase.unc > 0 ? diag::Level::Review : diag::Level::Info);
+    }
+    const double expected = target > 0 && link_->maxSpeed > 0 ? std::min(target, link_->maxSpeed) : link_->maxSpeed;
+    if (speeds.size() < 3 || widths.size() < 3 || expected <= 0 || link_->maxWidth <= 0) {
+        if (phases_.size() > 1)
+            out.add(diag::Level::Unknown, Text::tr("The GPU's link under load could not be judged."),
+                    Text::tr("This needs at least three readings of the link with 50% GPU load or more while a load is marked."));
+    } else {
+        const double speed = *std::max_element(speeds.cbegin(), speeds.cend());
+        const int width = *std::max_element(widths.cbegin(), widths.cend());
+        if (speed < expected || width < link_->maxWidth)
+            out.add(diag::Level::Review, Text::tr("The GPU's link stayed at %1 GT/s ×%2 under load; %3 GT/s ×%4 was expected.").arg(gts(speed)).arg(width).arg(gts(expected)).arg(link_->maxWidth),
+                    target > 0 ? Text::tr("The port's target speed and both ends allow more.") : Text::tr("The port's target speed was not read, so a lower setting there can explain it."));
+        else
+            out.add(diag::Level::Info, Text::tr("The GPU's link reached %1 GT/s ×%2 under load.").arg(gts(speed)).arg(width),
+                    target > 0 && target < link_->maxSpeed ? Text::tr("The port's target speed keeps it below the %1 GT/s both ends can do.").arg(link_->maxSpeed) : QString());
+    }
+    if (cor > 0 || unc > 0)
+        out.add(diag::Level::Review, Text::tr("The GPU's link reported new errors: %1 corrected, %2 uncorrected.").arg(cor).arg(unc),
+                Text::tr("Errors counted before the observation are left out. The table shows under which load they came; this does not name the cause."));
+    out.tables << t;
+}
+
 diag::Report LimitLog::report() const {
     auto out = healthtesting::report(QStringLiteral("limits"), Text::tr("Power Limit Changes"));
     const auto time = clockTime;
@@ -1945,6 +2016,7 @@ diag::Report LimitLog::report() const {
     addPhases(out);
     addFans(out);
     addDimms(out);
+    addLink(out);
     addLoss(out);
     addSources(out);
     if (!actors.rows.isEmpty()) out.tables << actors;

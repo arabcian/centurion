@@ -465,6 +465,29 @@ int main(int argc, char **argv) {
     CHECK(module(memory([](int i, DimmReading &r) { r.critAlarm = i == 5; })).at(5) == "Appeared at 12:00:25");
     }
 
+    // The GPU's link: slow when idle is normal, only a busy GPU is judged, and old errors are not new ones.
+    const auto pcie = [&](double busySpeed, double load = 95, int target = 0, const std::function<void(int, LimitSample::Link &)> &edit = {}) {
+        auto log = watch(QList<double>(8, 60), [&](LimitLog &log, int i, LimitSample &sample) {
+            if (i == 3) log.setLoad(begin.addSecs(14), Load::Combined);
+            sample.link = LimitSample::Link{"0000:00:01.1", {"0000:01:00.0", "0000:01:00.1"}, i < 3 ? 2.5 : busySpeed, 32, 16, 16, 7, 0};
+            sample.measured.insert(MeasuredGpuLoad, i < 3 ? 0 : load);
+            if (edit) edit(i, *sample.link);
+        });
+        if (target) log.last.reply = {{"pcie_targets", QJsonObject{{"0000:00:01.1", QJsonObject{{"code", target}}}}}};
+        return log.report();
+    };
+    drift = pcie(32, 95, 5);
+    CHECK(contains(drift, "reached 32 GT/s ×16 under load") && contains(drift, "target is 32 GT/s") && drift.count(diag::Level::Review) == 0);
+    CHECK(drift.tables.last().title == "GPU Link" && drift.tables.last().rows.size() == 2 && contains(drift, "shared by 0000:01:00.0, 0000:01:00.1"));
+    CHECK(drift.tables.last().rows.last().mid(1) == QStringList({"CPU and GPU load", "32", "×16", "32 (5)", "0", "0"}));
+    CHECK(contains(pcie(8), "stayed at 8 GT/s ×16 under load; 32 GT/s ×16 was expected") && contains(pcie(8), "target speed was not read"));
+    CHECK(contains(pcie(8, 95, 3), "keeps it below the 32 GT/s") && pcie(8, 95, 3).count(diag::Level::Review) == 0);
+    CHECK(contains(pcie(2.5, 20), "could not be judged") && pcie(2.5, 20).count(diag::Level::Review) == 0);
+    CHECK(contains(pcie(32, 95, 0, [](int, LimitSample::Link &l) { l.speed = 0; }), "could not be judged"));
+    CHECK(contains(pcie(32, 95, 0, [](int i, LimitSample::Link &l) { l.cor = i < 5 ? 7 : 9; }), "new errors: 2 corrected, 0 uncorrected"));
+    CHECK(contains(pcie(32, 95, 0, [](int i, LimitSample::Link &l) { if (i >= 3) l.width = 8; }), "stayed at 32 GT/s ×8"));
+    CHECK(contains(fans(), "PCIe link was not read") && !contains(watch(step).report(), "PCIe link"));
+
     // Battery loss while the adapter stays connected, whatever the status text says.
     struct Charge { int pct; double wh = -1; bool online = true; qint64 suspendNs = 0; };
     const auto battery = [&](const QList<Charge> &charges) {
