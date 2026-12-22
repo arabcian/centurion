@@ -12,6 +12,22 @@
 
 namespace lighting {
 
+// Fills in the roles and the field of a layout with light strips and at least two rows of keys.
+static void assignRoles(LampLayout &layout) {
+    const auto rear = rearStripLamps(layout), front = frontStripLamps(layout);
+    if (rear.isEmpty() && front.isEmpty()) return;
+    double top = 1, bottom = 0;
+    for (int i = 0; i < layout.lamps.size(); ++i)
+        if (layout.keys[i]) top = std::min(top, layout.lamps[i].y()), bottom = std::max(bottom, layout.lamps[i].y());
+    if (bottom <= top) return;
+    layout.roles.fill(LampRole::Key, layout.lamps.size());
+    for (int lamp : rear) layout.roles[lamp] = LampRole::Rear;
+    for (int lamp : front) layout.roles[lamp] = LampRole::Front;
+    for (const auto &p : std::as_const(layout.lamps))
+        layout.field.append({p.x(), std::clamp((p.y() - top) / (bottom - top), 0.0, 1.0)});
+    layout.fieldAspect = layout.aspect / (bottom - top);
+}
+
 LampLayout streamLayout(const QJsonObject &status) {
     const int lamps = status.value("lamps").toInt();
     const auto map = status.value("layout").toArray();
@@ -44,8 +60,10 @@ LampLayout streamLayout(const QJsonObject &status) {
     const double intervalUs = status.value("min_update_us").toDouble();
     if (!(intervalUs >= 0 && intervalUs <= 4294967295.0)) return {};
     const double width = high.x() - low.x(), height = high.y() - low.y();
-    return {std::move(points), std::max(25, int(std::ceil(intervalUs / 1000.0))),
-            width > 0 && height > 0 ? width / height : 1.0, std::move(keys)};
+    LampLayout layout{std::move(points), std::max(25, int(std::ceil(intervalUs / 1000.0))),
+                      width > 0 && height > 0 ? width / height : 1.0, std::move(keys)};
+    assignRoles(layout);
+    return layout;
 }
 
 // Writes the six hex digits of `color` at `to` and returns the position after them.
@@ -1080,17 +1098,21 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     return out;
 }
 
-QVector<int> rearStripLamps(const LampLayout &layout) {
+// The lamps without a key that lie beyond all the keys, on the rear or on the front side.
+static QVector<int> stripLamps(const LampLayout &layout, bool front) {
     if (layout.keys.size() != layout.lamps.size()) return {};
-    double top = 2;  // normalised y of the highest key lamp
+    double top = 2, bottom = -1;  // normalised y of the highest and the lowest key lamp
     for (int i = 0; i < layout.lamps.size(); ++i)
-        if (layout.keys[i]) top = std::min(top, layout.lamps[i].y());
+        if (layout.keys[i]) top = std::min(top, layout.lamps[i].y()), bottom = std::max(bottom, layout.lamps[i].y());
     QVector<int> out;
-    if (top > 1) return out;  // no key lamps at all
+    if (bottom < 0) return out;  // no key lamps at all
     for (int i = 0; i < layout.lamps.size(); ++i)
-        if (!layout.keys[i] && layout.lamps[i].y() < top) out << i;
+        if (!layout.keys[i] && (front ? layout.lamps[i].y() > bottom : layout.lamps[i].y() < top)) out << i;
     return out;
 }
+
+QVector<int> rearStripLamps(const LampLayout &layout) { return stripLamps(layout, false); }
+QVector<int> frontStripLamps(const LampLayout &layout) { return stripLamps(layout, true); }
 
 QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wasd) {
     const QVector<int> rear = rearStripLamps(layout);

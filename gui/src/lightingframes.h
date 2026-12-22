@@ -39,12 +39,25 @@ enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, 
                       CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
                       PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, ResourceReactive };
 
+/// Where a lamp sits. A lamp without a key that is in neither strip (a logo) counts as a key.
+enum class LampRole : quint8 { Key, Rear, Front };
+
 struct LampLayout {
     QVector<QPointF> lamps;
     int intervalMs = 25;
     double aspect = 1.0;
     /// HID keyboard usage under each lamp (0 = not on a key); empty when the helper does not report it.
     QVector<int> keys;
+    /// The light strips, from the key usages; empty when the helper reports none (then nothing is guessed).
+    QVector<LampRole> roles{};
+    /// The lamps as the effects see them: the keys span the full height, however far away the strips are, and the
+    /// strips lie on the edges. Empty without roles.
+    QVector<QPointF> field{};
+    double fieldAspect = 1.0;
+
+    LampRole role(int lamp) const { return roles.isEmpty() ? LampRole::Key : roles[lamp]; }
+    QPointF place(int lamp) const { return field.isEmpty() ? lamps[lamp] : field[lamp]; }
+    double placeAspect() const { return field.isEmpty() ? aspect : fieldAspect; }
 };
 
 /// Band brightness carried between audio frames: a band rises at once and fades out slowly,
@@ -119,6 +132,8 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
 /// Rear accent strip: lamps not on a key that sit behind (above, smaller y than) every key lamp.
 /// Empty when the helper reports no key usages, so nothing is guessed from positions alone.
 QVector<int> rearStripLamps(const LampLayout &layout);
+/// Front light strip: lamps not on a key that sit in front of (below) every key lamp. Empty without key usages.
+QVector<int> frontStripLamps(const LampLayout &layout);
 /// "Screen effect on the rear strip only": letters A–Z one colour, W A S D another, every other lamp
 /// (other keys, the front strip) off. The rear strip keeps the effect. Empty without a rear strip.
 QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wasd);

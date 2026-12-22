@@ -1,6 +1,7 @@
-// Synthetic inputs for the lighting review: a 319-lamp board, a 120 BPM song and a moving scene.
+// Inputs for the lighting review: the 319-lamp board of the 16AFR10H, a 120 BPM song and a moving scene.
 #pragma once
 #include "lightingframes.h"
+#include "../../../gui/tests/lamplayout319.h"
 #include "lightingpreview.h"
 #include <cmath>
 #include <cstdio>
@@ -8,11 +9,8 @@
 #include <QPainter>
 using namespace lighting;
 const double PI2=6.283185307179586;
-// Synthetic 319-lamp board: 102 keys in 6 rows (y .2-.8), 217 strip lamps (108 rear y=0, 109 front y=1). Positions are an assumption.
-LampLayout board(){LampLayout l;l.aspect=2.6;l.intervalMs=33;
- for(int i=0;i<102;++i){int r=i/17,c=i%17;l.lamps<<QPointF(.03+.94*c/16.,.2+.12*r);l.keys<<4+i;}
- for(int i=0;i<108;++i){l.lamps<<QPointF(i/107.,0);l.keys<<0;}
- for(int i=0;i<109;++i){l.lamps<<QPointF(i/108.,1);l.keys<<0;}return l;}
+// The real 319-lamp board (gui/tests/lamplayout319.h): 102 keys, rear strip 102-243, front strip 244-299, 19 lamps without a key.
+LampLayout board(){return streamLayout(lamps319());}
 int colorDistance2(QRgb a,QRgb b){return std::max({std::abs(qRed(a)-qRed(b)),std::abs(qGreen(a)-qGreen(b)),std::abs(qBlue(a)-qBlue(b))});}
 double lum(QRgb c){return std::max({qRed(c),qGreen(c),qBlue(c)})/255.;}
 // 120 BPM: kick on beats, snare on 2/4, hats on 8ths, bass + C-F-G-Am chords

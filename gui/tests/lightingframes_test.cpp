@@ -1,4 +1,5 @@
 #include "../src/lightingframes.h"
+#include "lamplayout319.h"
 
 #include <QColor>
 #include <QJsonArray>
@@ -178,7 +179,35 @@ static void colourTrackingTests(const LampLayout &lamps) {
     check(frames * frameTime <= 0.15, "a cut starts a wave at once");
 }
 
+// T-03: the strips of the real 319-lamp keyboard are told apart, and its keys span the whole field.
+static void roleTests(const LampLayout &board) {
+    const auto count = [&](LampRole role) { return std::count(board.roles.cbegin(), board.roles.cend(), role); };
+    check(board.lamps.size() == 319 && count(LampRole::Rear) == 142 && count(LampRole::Front) == 56,
+          "the rear and the front strip are recognised");
+    double top = 1, bottom = 0;
+    for (int lamp = 0; lamp < 319; ++lamp) {
+        const bool strip = board.role(lamp) != LampRole::Key;
+        check(!strip || board.keys[lamp] == 0, "a key is never part of a strip");
+        if (board.keys[lamp]) top = std::min(top, board.place(lamp).y()), bottom = std::max(bottom, board.place(lamp).y());
+    }
+    check(top == 0 && bottom == 1, "the keys span the height of an effect");
+    check(board.place(102).y() == 0 && board.place(244).y() == 1 && std::abs(board.placeAspect() - 3.2) < 0.1,
+          "the strips lie on the edges of the field");
+    auto unknown = lamps319();
+    auto layout = unknown.value("layout").toArray();
+    for (auto &&lamp : layout) {
+        auto row = lamp.toArray();
+        row[3] = 0;
+        lamp = row;
+    }
+    unknown["layout"] = layout;
+    const auto plain = streamLayout(unknown);
+    check(plain.lamps == board.lamps && plain.roles.isEmpty() && plain.place(0) == plain.lamps[0], "without key usages nothing has a role");
+}
+
 int main() {
+    const auto board = streamLayout(lamps319());
+    roleTests(board);
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
     const auto lamps = streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", 61800}});
