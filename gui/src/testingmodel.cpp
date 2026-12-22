@@ -1578,6 +1578,8 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
     }
     const bool steady = last_.isValid() && last_.msecsTo(at) <= MaxGapMs && std::abs(sample.suspendNs - lastSuspendNs_) <= 10000000;
     trackFans(sample, at, steady);
+    const auto watts = [&sample](const QString &key) { return sample.measured.contains(key) ? std::optional(sample.measured.value(key)) : std::nullopt; };
+    power_.append({at, phase.load, watts(MeasuredCpuPower), watts(MeasuredGpuPower), samples_ > 1 && !steady});
     // A value that could not be read once did not change. No active scene is a value of its own.
     const auto changes = [&](QMap<QString, QString> &known, const QMap<QString, QString> &now) {
         for (auto it = now.cbegin(); it != now.cend(); ++it) {
@@ -1591,7 +1593,7 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
     changes(actors_, sample.actors);
     changes(conditions_, sample.conditions);
     const auto scene = conditions_.value(QStringLiteral("scene"));
-    const auto &[boot, profile, supply, watts] = sample.power;
+    const auto &profile = sample.power.profile, &supply = sample.power.supply;
     if (contexts_.isEmpty()) contexts_.append({at, profile, supply, scene, {}, {}});
     else {
         const auto &now = contexts_.last();
@@ -1623,13 +1625,26 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
         const bool driver = it.key().startsWith(DriverLimit);
         const auto same = [value, tolerance = driver ? 2 : 1](double other) { return std::abs(value - other) < tolerance; };
         auto &stable = stable_[it.key()];
+        auto *change = current_.contains(it.key()) ? &changes_[current_.value(it.key())] : nullptr;
+        if (change && change->end == End::Open) {
+            if (!steady || change->seen != last_) change->end = End::Interrupted; // nobody saw how much longer it lasted
+            else {
+                change->seen = at;
+                if (same(stable)) change->held = at;
+            }
+        }
         auto pending = pending_.take(it.key());
         if (!steady || pending.at != last_) pending = {}; // what happened in between is unknown
         if (pending.at.isValid() && !same(pending.value) && !driver && brief_.size() < 500)
-            brief_.append({pending.since, pending.at, it.key(), stable, pending.value, contexts_.last().profile, contexts_.last().supply});
+            brief_.append({pending.since, pending.at, it.key(), stable, pending.value, contexts_.last().profile, contexts_.last().supply, {}, {}, End::Open});
         if (same(stable)) continue;
         if (pending.at.isValid() && same(pending.value)) {
-            if (changes_.size() < 500) changes_.append({pending.since, pending.at, it.key(), stable, value, contexts_.last().profile, contexts_.last().supply});
+            if (change && change->end == End::Open) change->end = End::Changed;
+            current_.remove(it.key());
+            if (changes_.size() < 500) {
+                current_.insert(it.key(), changes_.size());
+                changes_.append({pending.since, pending.at, it.key(), stable, value, contexts_.last().profile, contexts_.last().supply, at, at, End::Open});
+            }
             stable = value;
         } else pending_.insert(it.key(), {last_, at, value});
     }
@@ -1965,13 +1980,21 @@ void LimitLog::addLink(diag::Report &out) const {
     out.tables << t;
 }
 
+/// How long the new value stayed. `next` = the change that ended it.
+QString LimitLog::heldText(const Change &change, const Change *next) {
+    if (change.end != End::Changed || !next)
+        return Text::tr("at least %1 s").arg(change.at.secsTo(change.held)) + (change.end == End::Interrupted ? QStringLiteral(" · ") + Text::tr("readings interrupted") : QString());
+    const auto time = Text::tr("%1 – %2 s").arg(change.at.secsTo(change.held)).arg(change.since.secsTo(next->at));
+    return std::abs(next->to - change.from) < 1 ? QStringLiteral("%1 · %2").arg(time, Text::tr("then back to %1").arg(QString::number(std::round(next->to * 10) / 10))) : time;
+}
+
 diag::Report LimitLog::report() const {
     auto out = healthtesting::report(QStringLiteral("limits"), Text::tr("Power Limit Changes"));
     const auto time = clockTime;
     const auto number = [](double value) { return QString::number(std::round(value * 10) / 10); };
     diag::Table changes, limits, contexts, measured, brief, actors;
     changes.title = Text::tr("Limit Changes");
-    changes.headers = {Text::tr("Time"), Text::tr("Limit"), Text::tr("Before"), Text::tr("After"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("At the same time")};
+    changes.headers = {Text::tr("Time"), Text::tr("Limit"), Text::tr("Before"), Text::tr("After"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("Time at the new value"), Text::tr("At the same time")};
     changes.note = Text::tr("At the same time lists events from five seconds before the last old value to five seconds after the first new one. Near does not mean cause.");
     const auto nearby = [this](const Change &change) {
         QStringList near;
@@ -1982,7 +2005,9 @@ diag::Report LimitLog::report() const {
     int unexplained = 0, driverChanges = 0;
     QString driverLimit;
     bool firmwareChanged = false;
-    for (const auto &change : changes_) {
+    for (qsizetype i = 0; i < changes_.size(); ++i) {
+        const auto &change = changes_.at(i);
+        const auto next = std::find_if(changes_.cbegin() + i + 1, changes_.cend(), [&](const Change &c) { return c.limit == change.limit; });
         const auto near = nearby(change);
         // The driver moves its limit with the load (Dynamic Boost), so such a change needs no trigger.
         const bool driver = change.limit.startsWith(DriverLimit);
@@ -1990,7 +2015,7 @@ diag::Report LimitLog::report() const {
         else unexplained += near.isEmpty();
         firmwareChanged |= !driver && !change.limit.startsWith(QLatin1String("SMU "));
         changes.add({time(change.at), change.limit, number(change.from), number(change.to), shown(change.profile), shown(change.supply),
-                     near.isEmpty() ? Text::tr("Nothing seen") : near.join(QStringLiteral("; "))}, near.isEmpty() && !driver ? diag::Level::Review : diag::Level::Info);
+                     heldText(change, next == changes_.cend() ? nullptr : &*next), near.isEmpty() ? Text::tr("Nothing seen") : near.join(QStringLiteral("; "))}, near.isEmpty() && !driver ? diag::Level::Review : diag::Level::Info);
     }
     const auto settings = changes_.size() - driverChanges;
     const bool enough = std::any_of(ranges_.cbegin(), ranges_.cend(), [](const Range &range) { return range.count >= 3; });
@@ -2045,7 +2070,7 @@ diag::Report LimitLog::report() const {
                         Text::tr("CPU package, median (W)"), Text::tr("Battery")};
     for (const auto &context : contexts_) {
         const auto scene = conditionText(QStringLiteral("scene"), context.scene);
-        if (!context.scene.isEmpty() && !out.privateNames.contains(scene)) out.privateNames.insert(scene, Text::tr("Scene %1").arg(out.privateNames.size() + 1));
+        if (!context.scene.isEmpty() && !out.privateNames.contains(scene)) out.privateNames.insert(scene, QStringLiteral("#%1").arg(out.privateNames.size() + 1));
         const auto typical = [&](const QList<double> &watts) { const auto m = median(watts); return m ? number(*m) : QStringLiteral("—"); };
         const auto percent = [](int pct) { return Text::tr("%1%").arg(pct); };
         contexts.add({time(context.at), shown(context.profile), shown(context.supply), scene,

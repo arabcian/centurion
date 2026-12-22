@@ -194,7 +194,7 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   wakes the GPU, but keeps an awake one from sleeping.
 - Say when a CPU load or a CPU and GPU load is running, and the report compares power, load, temperatures and what holds the
   GPU back under each. Less CPU power next to a busy GPU is not reported as a changed setting.
-- Exported and saved reports say "Scene 1", "Scene 2" instead of the names you gave your scenes.
+- Exported and saved reports number your scenes (#1, #2) instead of showing the names you gave them.
 - A sleep or missing readings between two samples no longer confirm a limit change.
 - For each fan, the report shows how long it took to speed up after a load began and to slow down after it ended.
 - Memory module temperatures are compared under each load with the modules' own limits. An alarm that was already set at the

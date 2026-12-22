@@ -362,7 +362,14 @@ int main(int argc, char **argv) {
     const QList<double> step{60, 60, 60, 60, 75, 75, 75, 75};
     auto drift = watch(step).report();
     CHECK(contains(drift, "1 of 1 limit changes had no visible trigger") && drift.tables.first().rows.size() == 1);
-    CHECK((drift.tables.first().rows.first() == QStringList{"12:00:20", "PL1 (W)", "60", "75", "balanced", "battery", "Nothing seen"}));
+    CHECK((drift.tables.first().rows.first() == QStringList{"12:00:20", "PL1 (W)", "60", "75", "balanced", "battery", "at least 15 s", "Nothing seen"}));
+    // How long a value stayed is known within the readings around it; a sleep, a gap or an unread value ends the count.
+    const auto held = [](const LimitLog &log, int i = 0) { return log.report().tables.first().rows.at(i).at(6); };
+    CHECK(held(watch({60, 60, 75, 75, 75, 60, 60, 60})) == QString::fromUtf8("10 – 20 s · then back to 60") && held(watch({60, 60, 75, 75, 75, 60, 60, 60}), 1) == "at least 10 s");
+    CHECK(held(watch({60, 60, 75, 75, 90, 90})) == QString::fromUtf8("5 – 15 s"));
+    CHECK(held(watch({60, 60, 75, 75, 60, 75, 75})) == "at least 20 s"); // one other reading ended nothing
+    CHECK(held(watch({60, 60, 75, 75, 75, 75, 60, 60}, [](LimitLog &, int i, LimitSample &s) { if (i == 4) s.limits.clear(); })) == QString::fromUtf8("at least 5 s · readings interrupted"));
+    CHECK(held(watch({60, 60, 75, 75, 75, 75}, [](LimitLog &, int i, LimitSample &s) { s.suspendNs = i < 5 ? 0 : 60000000000; })) == QString::fromUtf8("at least 10 s · readings interrupted"));
     CHECK(contains(drift, "60 / 75") && contains(drift, "8 / 8"));
     // One reading that does not last, and noise under 1 W, are no changes.
     CHECK(contains(watch({60, 60, 75, 60, 60, 60.6, 60, 60}).report(), "No persistent limit change observed"));
@@ -398,6 +405,15 @@ int main(int argc, char **argv) {
     // A profile that could not be read once did not change.
     CHECK(!contains(watch(step, [](LimitLog &, int i, LimitSample &sample) { if (i == 4) sample.power.profile.clear(); }).report(), "Profile balanced"));
 
+    // The power chart: one point per sample, nothing where a value was not read, a break after a sleep.
+    const auto points = watch(step, [&](LimitLog &log, int i, LimitSample &s) {
+        if (i == 2) log.setLoad(begin.addSecs(9), Load::Cpu);
+        s.measured.insert(MeasuredCpuPower, 20 + i);
+        s.suspendNs = i < 6 ? 0 : 60000000000;
+    }).power();
+    CHECK(points.size() == 8 && points.at(3).cpu == 23. && !points.at(3).gpu && points.at(1).load == Load::None && points.at(2).load == Load::Cpu);
+    CHECK(!points.first().gap && !points.at(5).gap && points.at(6).gap && !points.at(7).gap);
+
     // The firmware limit stays; brief readings, the driver's limit, scenes and measurements are told apart.
     drift = watch({60, 60, 75, 60, 60, 60}).report();
     CHECK(contains(drift, "1 brief changes") && contains(drift, "Brief Changes"));
@@ -427,8 +443,8 @@ int main(int argc, char **argv) {
     }).report();
     CHECK(contains(drift, "“balanced” → “Scene 1”"));
     diag::redactPrivateFields(drift);
-    CHECK(!contains(drift, "“") && contains(drift, "Scene None → Scene 1") && contains(drift, "Scene Scene 1 → Scene 2"));
-    CHECK(drift.tables.at(2).rows.last().at(1) == "balanced" && drift.tables.at(2).rows.last().at(3) == "Scene 2");
+    CHECK(!contains(drift, "“") && contains(drift, "Scene None → #1") && contains(drift, "Scene #1 → #2"));
+    CHECK(drift.tables.at(2).rows.last().at(1) == "balanced" && drift.tables.at(2).rows.last().at(3) == "#2");
 
     // Loads the user marked: less CPU power next to the GPU is no changed setting, and lower demand is named.
     const auto loads = [&](double load, double cross = 70) {

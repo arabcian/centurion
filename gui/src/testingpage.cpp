@@ -215,7 +215,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         tr("Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. For a change that comes rarely, observe for 30 or 60 minutes; the observation goes on while you use other pages."));
     limitsLength_ = new QComboBox(limits.widget);
     limitsLength_->setAccessibleName(tr("Length of the observation"));
-    for (int minutes : {1, 30, 60}) limitsLength_->addItem(tr("%1 min").arg(minutes), minutes);
+    for (int minutes : {1, 5, 15, 30, 60}) limitsLength_->addItem(tr("%1 min").arg(minutes), minutes);
     limits.controls->insertWidget(0, limitsLength_);
     limitsGpu_ = new QCheckBox(tr("Live GPU readings"), limits.widget);
     limitsGpu_->setToolTip(tr("Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone."));

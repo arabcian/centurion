@@ -149,6 +149,9 @@ public:
     void event(const QDateTime &at, const QString &text);
     void setLoad(const QDateTime &at, Load load);
     void add(const LimitSample &sample, const QDateTime &at);
+    /// CPU package and GPU power of one sample, W. `gap`: a sleep or missed samples before it.
+    struct PowerPoint { QDateTime at; Load load = Load::None; std::optional<double> cpu, gpu; bool gap = false; };
+    const QList<PowerPoint> &power() const { return power_; }
     int samples() const { return samples_; }
     int changes() const { return int(changes_.size()); }
     diag::Report report() const;
@@ -159,7 +162,10 @@ public:
 private:
     struct Event { QDateTime at; QString text; };
     struct Pending { QDateTime since, at; double value = 0; };
-    struct Change { QDateTime since, at; QString limit; double from = 0, to = 0; QString profile, supply; };
+    /// `held` is the last reading of the new value; `seen` the last of the limit, whatever its value.
+    enum class End { Open, Changed, Interrupted };
+    struct Change { QDateTime since, at; QString limit; double from = 0, to = 0; QString profile, supply; QDateTime held, seen; End end = End::Open; };
+    static QString heldText(const Change &change, const Change *next);
     struct Range { double first = 0, last = 0, low = 0, high = 0; int count = 0; };
     struct Context {
         QDateTime at;
@@ -198,6 +204,8 @@ private:
     QList<Phase> phases_;
     QList<Event> events_;
     QList<Change> changes_, brief_; // brief_: a value seen in one reading only
+    QMap<QString, qsizetype> current_; // by limit: its latest entry in changes_
+    QList<PowerPoint> power_;
     QList<Context> contexts_;
     QMap<QString, Range> ranges_, measured_;
     QMap<QString, double> stable_;

@@ -40032,7 +40032,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>The port's target speed keeps it below the %1 GT/s both ends can do.</source><translation>Bağlantı noktasının hedef hızı, bağlantıyı iki ucun desteklediği %1 GT/s değerinin altında tutuyor.</translation></message>
         <message><source>The GPU's link reported new errors: %1 corrected, %2 uncorrected.</source><translation>GPU bağlantısı yeni hatalar bildirdi: %1 düzeltilmiş, %2 düzeltilemeyen.</translation></message>
         <message><source>Errors counted before the observation are left out. The table shows under which load they came; this does not name the cause.</source><translation>Gözlemden önce sayılan hatalar dahil değildir. Tablo, hataların hangi yükte geldiğini gösterir. Bu, nedeni belirtmez.</translation></message>
-        <message><source>Scene %1</source><translation>Sahne %1</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>
