@@ -78,7 +78,7 @@ QString description(lighting::LiveMode mode) {
     case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass between lead lines; a sunbeam crosses them.");
     case Mode::PanCompass: return ReactiveLighting::tr("The keys rest in the picture's colors; camera pans send colored bands across them.");
     case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks that dry slowly; the strips show their balance.");
-    case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
+    case Mode::DepthOfField: return ReactiveLighting::tr("The focus glides to the sharpest part of the picture; bright spots around it blur into discs.");
     case Mode::RainGlass: return ReactiveLighting::tr("Drops in the picture's colors run down the keys; movement makes it rain harder.");
     case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
     case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");

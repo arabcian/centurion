@@ -1350,15 +1350,30 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         state.previous = pixels;
         state.kindle = std::max(0.0, state.kindle - ticks * EffectTick);
     }
+    state.refocus += ticks * EffectTick;
     if (mode == LiveMode::DepthOfField && sharpest > 0) {
         // Hold the focus unless another patch is clearly sharper, so even texture does not make it wander.
         if (state.focus) {
-            const int x = std::min(int(state.focus->x() * columns), columns - 1);
-            const int y = std::min(int(state.focus->y() * rows), rows - 1);
-            if (sharpest < 1.2 * tiles[y * columns + x].gradient.manhattanLength()) focusTarget = *state.focus;
+            const int x = std::min(int(state.focusTarget.x() * columns), columns - 1);
+            const int y = std::min(int(state.focusTarget.y() * rows), rows - 1);
+            if (sharpest < 1.2 * tiles[y * columns + x].gradient.manhattanLength()) focusTarget = state.focusTarget;
+        } else {
+            state.focus = state.focusTarget = focusTarget;
         }
-        const QPointF last = state.focus.value_or(focusTarget);
-        state.focus = last + (focusTarget - last) * approach(0.38, ticks);
+        // The lens sets off with a push, overshoots a little once and rests after half a second.
+        const QPointF way = focusTarget - *state.focus;
+        if (focusTarget != state.focusTarget) {
+            state.focusTarget = focusTarget;
+            state.focusSpeed = way * 7.5;
+            if (std::hypot(way.x(), way.y()) > 0.15) state.refocus = 0;
+        }
+        constexpr double pull = 11, damping = 0.78;
+        const int steps = std::max(1, int(std::ceil(ticks * EffectTick / 0.0025)));
+        const double step = ticks * EffectTick / steps;
+        for (int i = 0; i < steps; ++i) {
+            state.focusSpeed += (pull * pull * (focusTarget - *state.focus) - 2 * damping * pull * state.focusSpeed) * step;
+            *state.focus += state.focusSpeed * step;
+        }
     }
     const QRgb ambient = mode == LiveMode::Screen ? sceneAmbient(pixels) : qRgb(2, 1, 4);
     int key = 0;
@@ -1550,13 +1565,25 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         case LiveMode::DepthOfField: {
             // Rack focus towards the sharpest patch: the keys in focus show what is there in full colour,
             // the rest a dim blur of the scene.
+            if (layout.role(lamp) != LampRole::Key) {
+                color = mix(qRgb(3, 3, 12), broadColor(pixels, p.x(), p.y() < 0.5 ? 0 : 24), 0.35);
+                break;
+            }
             const QPointF offset = p - state.focus.value_or(p);
             const double distance = 20.0 * offset.x() * offset.x() + 4.0 * offset.y() * offset.y();
             const double focus = std::exp(-distance) * std::min(1.0, sharpest / 28.0);
             float hue, saturation, value;
             QColor(fourZones ? tile.color : keySample(pixels, p)).getHsvF(&hue, &saturation, &value);
             const QRgb sharp = hsv(std::max(0.0f, hue), saturation, std::sqrt(value));
-            color = mix(mix(qRgb(3, 3, 12), tile.color, 0.10), sharp, focus);
+            double blur = 0.10;
+            if (!fourZones) {
+                // Bright spots out of focus open into soft discs, and one thin ring runs out from a new focus.
+                blur += 0.35 * std::clamp(4 * (boxLevel(pixels, cx - 3, cy - 4, cx + 4, cy + 5) - boxLevel(pixels, cx - 12, cy - 9, cx + 13, cy + 10) - 0.05), 0.0, 1.0);
+                const QPointF from = p - state.focusTarget;
+                const double off = std::hypot(from.x(), from.y() / layout.placeAspect()) - 1.1 * state.refocus;
+                blur += 0.5 * std::exp(-std::pow(off / 0.045, 2)) * std::clamp(1 - state.refocus / 0.6, 0.0, 1.0);
+            }
+            color = mix(mix(qRgb(3, 3, 12), tile.color, blur), sharp, focus);
             break;
         }
         case LiveMode::MotionEmbers: {

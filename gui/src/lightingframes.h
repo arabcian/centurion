@@ -167,7 +167,10 @@ struct MotionHistory {
     /// Screen colour sync: what each lamp shows, following the picture within 120 ms.
     QVector<Shade> shown;
     bool curtainFromRight = false;
+    /// Depth of field: where the focus is and how fast it moves, where it goes, and the seconds since it set off.
     std::optional<QPointF> focus;
+    QPointF focusSpeed, focusTarget;
+    double refocus = 1000;
     QPointF direction;
     /// The pan's band phase, its strength (0..1) and the picture's speed in thumbnail pixels per second.
     double drift = 0, strength = 0, speed = 0;

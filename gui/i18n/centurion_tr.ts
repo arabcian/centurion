@@ -38608,8 +38608,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Görüntüdeki kenarlar yavaş kuruyan iki mürekkeple çizilir; şeritler aralarındaki dengeyi gösterir.</translation>
     </message>
     <message>
-        <source>The sharpest part of the picture stays in focus.</source>
-        <translation>Görüntünün en keskin yeri odakta kalır.</translation>
+        <source>The focus glides to the sharpest part of the picture; bright spots around it blur into discs.</source>
+        <translation>Odak görüntünün en keskin yerine süzülür; çevresindeki parlak noktalar yumuşak dairelere dönüşür.</translation>
     </message>
     <message>
         <source>Restarting the live effect after sleep…</source>

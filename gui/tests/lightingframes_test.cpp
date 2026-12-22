@@ -775,6 +775,40 @@ static void rimTests(const LampLayout &board) {
     check(!stage.moving, "the rim light arrives");
 }
 
+// E-19: the focus overshoots once and a ring runs out from it once; even texture keeps it in place.
+static void focusTests(const LampLayout &board) {
+    const auto picture = [](int left) {
+        QImage image(64, 36, QImage::Format_RGB32);
+        image.fill(Qt::gray);
+        for (int y = 12; y < 24; ++y)
+            for (int x = left; x < left + 8; ++x) image.setPixelColor(x, y, x % 2 ? Qt::white : Qt::black);
+        return image;
+    };
+    MotionHistory lens;
+    lens.seconds = 1.0 / 30;
+    screenFrame(board, picture(8), LiveMode::DepthOfField, &lens);
+    double furthest = 0;
+    int rings = 0;
+    for (int frame = 0; frame < 45; ++frame) {
+        const double before = lens.refocus;
+        screenFrame(board, picture(48), LiveMode::DepthOfField, &lens);
+        rings += lens.refocus < before;
+        furthest = std::max(furthest, lens.focus->x());
+        if (frame == 15) check(std::abs(lens.focus->x() - lens.focusTarget.x()) < 0.03, "the focus arrives within half a second");
+    }
+    const double way = lens.focusTarget.x() - 0.15;
+    check(rings == 1, "one ring per new focus");
+    check(furthest > lens.focusTarget.x() + 0.002 && furthest < lens.focusTarget.x() + 0.12 * way, "the focus overshoots a little");
+    QImage even(64, 36, QImage::Format_RGB32);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) even.setPixelColor(x, y, (x + y) % 2 ? Qt::white : Qt::black);
+    MotionHistory calm;
+    screenFrame(board, even, LiveMode::DepthOfField, &calm);
+    const auto place = *calm.focus;
+    for (int frame = 0; frame < 30; ++frame) screenFrame(board, even, LiveMode::DepthOfField, &calm);
+    check(*calm.focus == place && calm.refocus > 1, "even texture does not move the focus");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -1156,6 +1190,7 @@ int main() {
     inkTests(board);
     rainTests(board, lamps);
     rimTests(board);
+    focusTests(board);
     screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);
