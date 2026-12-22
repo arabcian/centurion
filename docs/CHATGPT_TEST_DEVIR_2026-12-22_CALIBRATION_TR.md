@@ -1,0 +1,126 @@
+# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04
+
+22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391`
+
+## 1. Devralacak ChatGPT modeline
+
+Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. Sonraki geliştirme CAL-K10'dur.
+
+Kullanıcının CLAUDE.md ilkeleri: varsayımları açıkla, önce sorunu doğrula, minimum kodla çöz, yalnız ilgili çağrı zincirine dokun, başarıyı testle doğrula. İlgisiz ölü kod varsa bildir; silme. Test işini artık Claude değil ChatGPT modeli yürütür. Önceki karar dosyasındaki Claude atıfları bu tur için geçersizdir.
+
+Kaynaklar:
+- `docs/KALAN_ISLER_DEVIR_RAPORU_2026-12-22_TR.md` (kapsam ve önceden bilinen sonuçlar)
+- `docs/KALAN_ISLER_KARARLARI_2026-12-21_TR.md` (onaylar ve son üç kodlama turu)
+- `docs/AUTOTUNE.md`, `CHANGELOG.md`
+- Referans temel: `58733eb72812d6b78d0cfde867fc04dc4d2f3f84`.
+
+| Madde | Öncelik | Kullanıcı kararı | Kod commit'i | Gerçek durum |
+|---|---|---|---|---|
+| CAL-K01 | P2 | 1 — yalnız FAST_SCAN bayrağı | `9195f85a98e3185b2dfe0706ce5a040e25e257f8` | Kodlandı; kabul açık |
+| CAL-K02 | P2 | 1 — yaz | `d7342111265644be27ff42095f0a5438559498fb` | Kodlandı; kabul açık |
+| CAL-K07 + CAL-S04 | P2 | Yaz; ChatGPT test devri | `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` | Kodlandı; kabul açık |
+
+Kodlayan modelin yaptığı doğrulamalar: uzak dosyaların blob SHA eşliği, lokal statik diff ve çağrı zinciri kontrolü, commit parent/ilerleme kontrolü. **Cargo, CTest, simülasyon veya gerçek donanım testleri çalıştırılmadı.** Önceki raporların PASS sonuçları bu SHA'ya taşınamaz. Handoff belgesi kod ucunun üzerine yalnız doküman commit'i olarak eklenecektir; test edilen gerçek HEAD'i ve kod ucunu ayrı kaydet.
+
+## 2. Başlangıç
+
+```bash
+git status -sb
+git remote -v
+git fetch origin
+git rev-parse origin/experimental origin/main
+git log --oneline 58733eb..origin/experimental
+git diff --stat 58733eb..origin/experimental
+git diff --check 58733eb..origin/experimental
+git merge-base --is-ancestor 7b16599f04f1a8b0d186e66ac1b2fa40bdabf391 origin/experimental
+```
+
+Yerel değişiklikleri koru; gerekiyorsa ayrı bir temiz worktree aç. Kullanıcıya test ortamını (distro, Rust, Qt, gerçek cihaz/VM) bildir. Testleri root olarak çalıştırma. Canlı voltaj, fan, firmware, undervolt, güç profili, disk yazma stres testi veya diğer cihaz ayarları için ayrı açık kullanıcı onayı al; sanal test ve gerçek donanım kabulünü ayır.
+
+## 3. Hedefli regresyon komutları
+
+Her komutu ayrı sonuçla raporla. Bir test kalınca sonraki testleri sırf o nedenle atlama; başarısız sonucu sakla. Derleme hatası blokluyorsa nedeni ve koşturulamayanları yaz.
+
+```bash
+cargo test --locked -p centurion-helpers --bin centurion-calibrate fast_scan -- --nocapture
+cargo test --locked -p centurion-helpers --bin centurion-calibrate fast_probe_keeps_unmeasured_objectives_missing -- --nocapture
+cargo test --locked -p centurion-helpers --lib bench::tests -- --nocapture
+cargo test --locked -p centurion-helpers --bin centurion-calibrate thermal_ -- --nocapture
+cargo test --locked -p centurion-helpers --bin centurion-calibrate confirmation_order_sweep -- --nocapture
+cargo test --locked -p centurion-helpers --bin centurion-calibrate
+cargo test --locked -p centurion-helpers --lib
+```
+
+Not: bench testlerinde geçerli olmayan kuyruk ölçümünün None dönmesi artık tasarım gereği mümkündür. Smoke testlerde bu nedenle yalnız elde edilen tail'in geçerliliği denetleniyor. Bu değişiklik metrik kapsamının düşmediğini **kanıtlamaz**; aşağıdaki eş-bütçe karşılaştırmasını yapmadan PASS deme.
+
+## 4. CAL-K01 — Opt-in hızlı tarama
+
+Kaynak: `crates/centurion-helpers/src/bin/centurion-calibrate.rs`: `fast_scan_ok`, `full_design_probe`, `Design::exec`, `phase_analysis`, `with_coverage`, `design_phase`, `Clock::fits`, `rows_on`.
+
+| ID | Test | Kabul |
+|---|---|---|
+| K01-1 | Bayrak kapalı / sensör yok / Load, IO ve DEV | Her aday tam. Önceki davranış ve yazma yolları eşdeğer. |
+| K01-2 | Idle + güç sensörü + FAST_SCAN | İlk keşif kısmi olabilir; acquisition belirsizlik adayları her sırada tam. Sıcak/soğuk sırası değişse de kimlik korunur. Kısmi keşif adaylarının periyodik tam ölçüm oranı kaybolmaz. |
+| K01-3 | Başlangıç referansı, dönemsel ve son referans, OOM izolasyonu, doz ve doğrulama | Hepsi tam. Kısmi ölçümün ölçülmeyen hedefleri NaN kalır, sıfıra ya da doğrulanmış sonuca dönüşmez. |
+| K01-4 | Bütçe sınırı, düşük bütçe, ret/refused, OOM, AC değişimi, iptal, rollback | Tam aday maliyeti hesaba katılır. Yeni ölçüm kapanış referansını engellemez; overrun ve restore sonuçları açık raporlanır. |
+| K01-5 | Eşit süre bütçeli eski bayrak / yeni bayrak / varsayılan full | Geliştirme makineleri 7/19/43 ve sabit geliştirme tohumları 201–206; ayrı olarak regret, yanlış eleme, interval coverage, full/partial sayısı, gerçek süre ve enerji ölç. Eşit kalite ve güvenlik kanıtlanmadan bayrağı varsayılan yapma. |
+
+İlk devir raporundaki 0,079 / 0,125 / 0,090 regret değerleri önceki geçici simülasyona aittir. Yeni koda ait sonuç değildir. `calsim` mevcut test harnesi full-only çalışıyorsa geçici, ayrı simülatörde gerçek yeni seçim politikasını yansıt; eski baseline dosyasını değiştirme. Doğrulama adayı asla kısmi olmamalı, hiçbir yeni sert eleme kuralı eklenmedi.
+
+## 5. CAL-K02 — Kuyruk geçerliliği ve etkin örnek sayısı
+
+Kaynak: `bench.rs`: `effective_samples`, `TailPool`, `tail`, `tail_mean`, `windowed_samples`, `frame_us`, `game_loop`, `cache_loop`, `contended`, `burst_job_tail_ms`, IO/fault çağrıları; `centurion-calibrate.rs::cpu_suite/rows_on`.
+
+| ID | Test | Kabul |
+|---|---|---|
+| K02-1 | 0/1/4/5/19/20 örnek, sabit seri, negatif/NaN/Inf, güçlü bitişik blok bağımlılığı, sabit seed yeterli gürültülü örnek | Ham 20 ve tahmini etkin 10 sınırları korunur; geçersiz/güçlü bağımlı örnek reddedilir. Kabul edilende eski worst-1%-mean, en az 5 algoritması aynı değer. |
+| K02-2 | Birden çok alt pencere, boş / tek zayıf pencere, karışık zaman dizileri | Alt pencere 5 ham/2 etkin alt sınırı; önce zaman sırasına göre etkin sayı, sonra sıralama. Bir pencere yetersizken büyük başka pencere onu örtmez. |
+| K02-3 | Aynı anda çalışan launcher'lar, yoğun CPU, paralel iş | Eşzamanlı etkin örnekler toplanmaz; en yüksek tek pencere etkin sayısı. Yeterli değilse tail yok. Diğer CPU ölçümleri korunur. |
+| K02-4 | Adaptif Wake flag açık/kapalı; 4/6 pencere, 600 ham sınırı, pencere başına 100 ham/10 etkin, değişken tempo | Eksik/bağımlı seride erken başarı yok. 6 pencere tavanı değişmedi. Sabit/çok bağımlı veri geçersiz; uygun ve aynı koşullarda eski istatistik eşliği. |
+| K02-5 | CPU/frame/game/cache/memory/IO çalışmaları, yeterli ve yetersiz tail | Eksik tail `Sample` içine eklenmez; geçerli median, throughput, jitter, watts gibi bağımsız mevcut metrikler korunur. Eksik objective NaN, sıfır değil; 80% metric vocabulary gate'in etkisini raporla. |
+| K02-6 | Önceki/yeni sürüm, eş süre, farklı CPU/disk, AC/pil, hızlı/yavaş örnek üretimi | Tail kabul oranı, etkin sayı dağılımı, hedef coverage, karar regret'i, CPU maliyeti ve süreyi raporla. Metrik kapsamının gereksiz çöküşü veya kalite düşüşü FAIL/inceleme. |
+
+Sınırlar: bu etkin sayı kısa gecikmeli (maks. 64) pozitif otokorelasyona dayalı sezgidir, bağımsızlık/p99 CI garantisi değildir. 20/10, 5/2 ve 100/10 sınırları kodlayan modelin seçtiği ön kabul değerleridir; fiziksel ölçümle doğrulanmadı. Yeterli örnekte istatistik formülü aynı; geçmiş satırlarda ham seri yok, yeniden doğrulanamaz; benchmark sürümü değişmedi. Önceki kayıtların etkisini ayrı ölç, kullanıcı onayı olmadan tarihçeyi silme veya benchmark version/threshold değiştirme. Adaptif bayrağın eski erken durma yerinden mevcut 6 pencere sınırına daha sık gitmesi ve otokorelasyon CPU maliyeti mümkün; ölçmeden hız kazancı iddia etme.
+
+## 6. CAL-K07 / CAL-S04 — Termal sıra ve istatistiksel kabul
+
+Kaynak: `thermal_block`, `design_phase`, `thermal_order_summary`, `session_quality`, `quality_line`, mevcut `rows_on`, `Runner::conditions`, `cool_gate`, `paired_stats`.
+
+| ID | Test | Kabul |
+|---|---|---|
+| K07-1 | HEAT_BLOCK_AB kapalı; sıcak/soğuk/boş/tekli adaylar | Varsayılan cool-first. Aynı aday kümesi, seed, referans sıklığı, termal/power kapıları. |
+| K07-2 | Bayrak açık; initial 6'lı ve sonraki acquisition bloğu | Aynı alternasyon durumu; karışık blokta cool-first/hot-first; tek durumlu blok sıra tüketmez. Sıra değişikliği aday kimliğini veya K01 tam ölçüm işaretini bozmaz. |
+| K07-3 | Refused, OOM isolation, düşük zaman bütçesi, eksik referans, kesilmiş trailing blok, AC/pil | Yeni yazma, ısı veya restore yolu yok. Mevcut cooldown ve restore davranışı korunur. Sıralama planı ölçülmüş olarak yanlış sunulmaz. Fazın bütçe/overrun/restore kaydını karşılaştır. |
+| K07-4 | Bracketed mixed segmentte sıcak/soğuk sıra, timestamp ve başlangıç sıcaklığı | Hot-first/cool-first ve ortalama sıra farkı doğru. End time farkı monotonic mevcut değerlerle, start temp farkı yalnız tüm ölçümler mevcutken. Eksik ve geri sıçrayan zaman için null, trailing segment sayılmaz. İleri wall-clock sıçraması mevcut kayıtla kesin saptanamaz; bu alan nedensel kanıt değildir. |
+| S04-1 | `thermal_order_bias_acceptance` sabit seed ve karşıt blok çifti | 64 seed, 8 çift, true effect 0,02, drift -0,003/0/+0,003, noise 0,0005. Alternating max abs bias ≤ 0,0005 (floating tolerans 1e-12); sabit sıra drift'te alt sınır 2×abs(drift)-0,0005. 95% paired CI minimum coverage 0,85. Önceden belirlenen koşulu değiştirme. |
+| S04-2 | Simülasyonda eş iş yükü, gerçekçi unequal run time, non-linear drift, dengesiz blok, farklı sıcaklık, OOM/eksik veri, farklı oturum offset'i | Sabit seed ve eş bütçede alternating vs cool-first karar hatası ve bias; t/pos/tc/budget gözlemlerinin ayrı etkisi ve LOSO coverage. Sonuç/CI ve örnek sayısını birlikte yaz; belirsizi PASS sayma. |
+
+Mevcut unit test `thermal_order_bias_acceptance` yalnız eş büyüklükte, eksiksiz bloklar ve doğrusal sıra drift'i için prespecified sentetik kabul sağlar; gerçek donanımda farklı probe süreleri ve eksikler bias'ı sıfırlama garantisi vermez. Yeni `thermal_order` alanları mevcut Run kayıtlarından hesaplanan betimleyici farklardır; nedensel termal etki değildir. Model, karar eşikleri, referans, termal ve bütçe mekanizması değiştirilmedi.
+
+## 7. Uzun/ortak test ve bilinen FAIL
+
+```bash
+cargo test --locked --workspace
+cmake -S gui -B build -DCENTURION_BUILD_TESTS=ON
+cmake --build build --parallel 2
+QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+for t in gui/tests/*_test.py tests/test_*.py; do python3 "$t" || echo "FAIL $t"; done
+```
+
+CI sonuçları da kaydedilebilir; aynı SHA'nın gerçek `rust`, `gui`, `deny` durumlarını doğrula.
+
+AT-A3 bu üç turun kapsamı değildir ve önceki gerçek FAIL korunuyor: `seen_independent_holdout` (71: 0,886; hedef ≥0,90), `seen_test_rates` (7: 4/42 yanlış alarm; sınır 0,05) ve `sim_regression` önceki raporda FAIL. Yeni SHA'da ayrı kontrol gerekirse:
+
+```bash
+for t in seen_independent_holdout seen_test_rates sim_regression optimism_sim_regression loso_against_loo; do
+  cargo test --locked --release -p centurion-helpers --bin centurion-calibrate "calsim::$t" -- --ignored --exact --nocapture || echo "FAIL $t"
+done
+```
+
+Bu testlerin FAIL olması önceki kanıtı gizleme nedeni değildir. Holdout 71/113/181 ayar seçimi için kullanılmaz; 7/19/43 geliştirme makineleridir. `SEEN_ALPHA`, tohum, tolerans, geçme şartı veya baseline değiştirerek sahte PASS oluşturma. `CENTURION_SIM_BASELINE=write` kullanma.
+
+## 8. Teslim şablonu
+
+Her madde için: test edilen tam SHA, kullanıcı kararı, komut, ortam, gerçek sonuç, ölçüm/karşılaştırma sayısı, sapma ve CI, güvenlik/rollback gözlemi, fiziksel cihaz önkoşulu, kalan risk, PASS/FAIL/NOT RUN/BLOCKED. Kod ve test kabulü ayrı durum. Hem başarılı hem başarısız sonuçlar görünür olsun. Kullanıcı onayı olmadan sonraki geliştirmeyi başlatma.
+
+Kalan ilk madde: CAL-K10 (sıralı aday yarışı); ardından SC-PREVIEW ve PERF-02 ölçümü. Bu devir yeni kod veya push izni değildir.
