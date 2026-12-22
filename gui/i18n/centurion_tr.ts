@@ -2854,10 +2854,6 @@ Kernel uptime: %2
             <translation>Sabitlenenler</translation>
         </message>
         <message>
-            <source>Recently used</source>
-            <translation>Son kullanılanlar</translation>
-        </message>
-        <message>
             <source>No tool matches “%1”. Try a part (GPU, disk, fan), a symptom or an error code; the search box at the top left also finds Health pages.</source>
             <translation>“%1” ile eşleşen araç yok. Bir parça (GPU, disk, fan), bir belirti ya da hata kodu deneyin; sol üstteki arama kutusu Sağlık sayfalarını da bulur.</translation>
         </message>
@@ -12225,8 +12221,8 @@ Devam etmek için RESTORE yazın:</translation>
             <translation>Curve Optimizer ofsetini ya da undervolt'u çekirdek çekirdek denetler. centurion-cooltest'in yanına kurulan centurion-cpustress gerekir.</translation>
         </message>
         <message>
-            <source>Runs work whose correct result is known and compares every result, and watches for machine checks and lockups in the kernel log meanwhile. Per core: one thread visits every core in turn at its highest boost, where a Curve Optimizer or undervolt offset fails first; use it after per-core offsets. All cores: every CPU at once; use it after an all-core offset. SSE keeps the clock highest; AVX2 / AVX-512 add heat and current. An unstable offset can also freeze or reset the machine: the core that was loaded is then shown here after the reboot. A pass is evidence, not proof. Each result is kept with the CPU curve in effect.</source>
-            <translation>Doğru sonucu bilinen işler çalıştırır, her sonucu karşılaştırır ve bu sırada kernel günlüğünde makine denetimi (MCE) ile kilitlenme olaylarını izler. Çekirdek başına: tek iş parçacığı sırayla her çekirdeğe en yüksek boost'ta gider; Curve Optimizer ya da undervolt ofseti ilk orada çöker. Çekirdek başına ofsetlerden sonra kullanın. Tüm çekirdekler: bütün CPU'lar aynı anda; tüm çekirdek ofsetinden sonra kullanın. SSE saati en yüksekte tutar; AVX2 / AVX-512 ısı ve akım ekler. Kararsız bir ofset makineyi dondurabilir ya da yeniden başlatabilir: o zaman yüklenen çekirdek yeniden başlatmadan sonra burada gösterilir. Geçmek kanıttır, kesinlik değil. Her sonuç o an etkin CPU eğrisiyle saklanır.</translation>
+            <source>Runs work whose correct result is known and compares every result, and watches for machine checks and lockups in the kernel log meanwhile. Per core: one thread visits every core in turn at its highest boost, where a Curve Optimizer or undervolt offset fails first; use it after per-core offsets. All cores: every CPU at once; use it after an all-core offset. SSE keeps the clock highest; AVX2 / AVX-512 add heat and current. Hover the loads for what each one does. An unstable offset can also freeze or reset the machine: the core that was loaded is then shown here after the reboot. A pass is evidence, not proof. Each result is kept with the CPU curve in effect.</source>
+            <translation>Doğru sonucu bilinen işler çalıştırır, her sonucu karşılaştırır ve bu sırada kernel günlüğünde makine denetimi (MCE) ile kilitlenme olaylarını izler. Çekirdek başına: tek iş parçacığı sırayla her çekirdeğe en yüksek boost'ta gider; Curve Optimizer ya da undervolt ofseti ilk orada çöker. Çekirdek başına ofsetlerden sonra kullanın. Tüm çekirdekler: bütün CPU'lar aynı anda; tüm çekirdek ofsetinden sonra kullanın. SSE saati en yüksekte tutar; AVX2 / AVX-512 ısı ve akım ekler. Her yükün ne yaptığını görmek için listede üzerinde bekleyin. Kararsız bir ofset makineyi dondurabilir ya da yeniden başlatabilir: o zaman yüklenen çekirdek yeniden başlatmadan sonra burada gösterilir. Geçmek kanıttır, kesinlik değil. Her sonuç o an etkin CPU eğrisiyle saklanır.</translation>
         </message>
         <message>
             <source>The kernel log is not readable without a password here, so machine checks are not counted during the test; only the test's own results are.</source>
@@ -12494,6 +12490,98 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <message>
             <source>This load also uses the RAM: run the memory test before you blame the core.</source>
             <translation>Bu yük RAM&apos;i de kullanır: çekirdeği suçlamadan önce bellek testini çalıştırın.</translation>
+        </message>
+        <message>
+            <source>during the core-switching test</source>
+            <translation>çekirdekler arası geçiş testi sırasında</translation>
+        </message>
+        <message>
+            <source>Power limit (AVX)</source>
+            <translation>Güç sınırı (AVX)</translation>
+        </message>
+        <message>
+            <source>CO cycle</source>
+            <translation>CO döngüsü</translation>
+        </message>
+        <message>
+            <source>Core switching</source>
+            <translation>Çekirdekler arası geçiş</translation>
+        </message>
+        <message>
+            <source>ZenSMU: transient</source>
+            <translation>ZenSMU: ani yük değişimi</translation>
+        </message>
+        <message>
+            <source>ZenSMU: mixed</source>
+            <translation>ZenSMU: karışık</translation>
+        </message>
+        <message>
+            <source>ZenSMU: integer</source>
+            <translation>ZenSMU: tamsayı</translation>
+        </message>
+        <message>
+            <source>ZenSMU: floating point</source>
+            <translation>ZenSMU: kayan nokta</translation>
+        </message>
+        <message>
+            <source>ZenSMU: cache</source>
+            <translation>ZenSMU: önbellek</translation>
+        </message>
+        <message>
+            <source>ZenSMU: memory</source>
+            <translation>ZenSMU: bellek</translation>
+        </message>
+        <message>
+            <source>The lightest load: the core stays at its highest boost clock, where an offset usually fails first.</source>
+            <translation>En hafif yük: çekirdek en yüksek boost saatinde kalır; bir offset genellikle önce orada hata verir.</translation>
+        </message>
+        <message>
+            <source>256-bit vector work: more current and heat, a lower clock.</source>
+            <translation>256 bit vektör işlemleri: daha çok akım ve ısı, daha düşük saat.</translation>
+        </message>
+        <message>
+            <source>512-bit vector work: still more current and heat.</source>
+            <translation>512 bit vektör işlemleri: akım ve ısı daha da yüksek.</translation>
+        </message>
+        <message>
+            <source>The load that draws the most current. With all cores it runs into the package power limit.</source>
+            <translation>En çok akım çeken yük. Tüm çekirdeklerde paket güç sınırına dayanır.</translation>
+        </message>
+        <message>
+            <source>The cycle of CO Search, one minute each: big-number FFTs with SSE and AVX and an integer transform, then ten idle / load patterns.</source>
+            <translation>CO Search&apos;ün birer dakikalık döngüsü: SSE ve AVX ile büyük sayı FFT&apos;leri ve bir tamsayı dönüşümü, ardından on boşta / yük deseni.</translation>
+        </message>
+        <message>
+            <source>One thread jumps from core to core every 0.3-60 ms, over every pair of cores: each core wakes straight into its boost.</source>
+            <translation>Tek iş parçacığı 0,3-60 ms arayla çekirdekten çekirdeğe, bütün çekirdek çiftleri üzerinden atlar: her çekirdek uykudan doğrudan boost saatine çıkar.</translation>
+        </message>
+        <message>
+            <source>A small FFT and dense AVX2 work with a pause of 0.25 ms in between: the current steps up from idle about a thousand times a second.</source>
+            <translation>Küçük bir FFT ve yoğun AVX2 işlemleri, arada 0,25 ms duraklama: akım saniyede yaklaşık bin kez boştan yüke sıçrar.</translation>
+        </message>
+        <message>
+            <source>Integer, floating-point and cache work in quick turns.</source>
+            <translation>Tamsayı, kayan nokta ve önbellek işleri hızla sırayla çalışır.</translation>
+        </message>
+        <message>
+            <source>Integer unit only: 64-bit multiplies and bit mixing, forwards and back again.</source>
+            <translation>Yalnızca tamsayı birimi: 64 bit çarpma ve bit karıştırma, ileri ve sonra geri.</translation>
+        </message>
+        <message>
+            <source>A chain of multiply-add steps on 8 numbers. Lighter than AVX2.</source>
+            <translation>8 sayı üzerinde çarpma-toplama zinciri. AVX2&apos;den hafiftir.</translation>
+        </message>
+        <message>
+            <source>Writes, changes and reads back 256 KiB in the L1 and L2 caches, each time in another order.</source>
+            <translation>L1 ve L2 önbelleğinde 256 KiB&apos;ı yazar, değiştirir ve geri okur; her seferinde başka bir sırayla.</translation>
+        </message>
+        <message>
+            <source>Bit patterns in a buffer larger than the L3 cache. A wrong result can come from the RAM as well as from the core.</source>
+            <translation>L3 önbelleğinden büyük bir alanda bit desenleri. Yanlış sonuç çekirdekten olduğu gibi RAM&apos;den de gelebilir.</translation>
+        </message>
+        <message>
+            <source>Core-switching test: %1 of %2 min</source>
+            <translation>Çekirdekler arası geçiş testi: %1 / %2 dk</translation>
         </message>
     </context>
     <context>

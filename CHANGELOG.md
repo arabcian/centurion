@@ -86,6 +86,9 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   repeated confirmation shows how long it has been error-free. A search interrupted in that mode can be resumed again:
   its journal was refused as inconsistent, and the crashed offset was not kept.
 - CPU test: *FFT in RAM*, larger than the L3 cache (`centurion-cpustress --load fftram`).
+- CPU test: ZenSMU's six stress workloads (transient, mixed, integer, floating point, cache, memory), checked against
+  a reference from two other cores instead of a second run on the same core. The loads of CO Search can be chosen here
+  too: CO cycle, core switching and power limit. Every load says what it does on hover.
 - Optimizations → Devices: NPU power mode, with firmware, clocks, power and load on hover. Only where `amdxdna` runs.
 
 ### Intel Undervolt

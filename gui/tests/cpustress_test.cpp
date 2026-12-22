@@ -42,6 +42,16 @@ int main(int argc, char **argv) {
     CHECK(plan(Mode::AllCore, "fftram", 600, false).args == (QStringList{"allcore", "--load", "fftram", "--seconds", "600"}));
     CHECK(parseInfo("garbage").cores.isEmpty());
 
+    // The CO cycle counts in minutes, core switching is one run for all cores; both bring their own pauses.
+    CHECK(plan(Mode::PerCore, "co", 180, true, 4).args == (QStringList{"percore", "--load", "co", "--cycles", "3"}));
+    CHECK(plan(Mode::AllCore, "co", 3600, false).args == (QStringList{"allcore", "--load", "co", "--cycles", "60"}));
+    CHECK(plan(Mode::PerCore, "co", 90, false).error == QLatin1String("seconds"));
+    CHECK(plan(Mode::PerCore, "hop", 300, true, 4).args == (QStringList{"percore", "--load", "hop", "--seconds", "300"}));
+    CHECK(plan(Mode::AllCore, "hop", 300, false).error == QLatin1String("load"));
+    CHECK(plan(Mode::PerCore, "transient", 60, true, 2).args
+          == (QStringList{"percore", "--load", "transient", "--seconds", "60", "--cycles", "2", "--transitions"}));
+    CHECK(usesRam("mem") && usesRam("fftram") && !usesRam("cache"));
+
     // Output lines: a pass of the per-core test.
     Run r;
     CHECK(!feed(r, R"j({"ev":"start","mode":"percore","load":"sse","seconds":60,"cycles":1,"transitions":false,"cpus":[0,1]})j"));

@@ -21,6 +21,9 @@
 //!       the FFT of `--load co` on data larger than the L3 cache, so the memory controller and RAM work as well.
 //!       A wrong result here can come from the memory settings, not only from the core that found it.
 //!
+//!   centurion-cpustress percore|allcore --load <int|fp|cache|mem|transient|mixed> --seconds <s> [...as for sse]
+//!       ZenSMU's six workloads, see zen.rs. `mem` works in RAM: a wrong result can come from the memory settings.
+//!
 //! Output: one JSON object per line on stdout.
 //!   {"ev":"start","mode","load","seconds","cycles","transitions","cpus":[...]}
 //!   {"ev":"core","t","cpu","cycle"}                     percore: the thread moved to this CPU
@@ -47,6 +50,7 @@ mod cowork;
 mod hop;
 mod topo;
 mod work;
+mod zen;
 
 use serde_json::{json, Value};
 use std::io::Write;
@@ -72,9 +76,9 @@ fn emit(v: &Value) {
 fn secs(t: Instant) -> f64 { (t.elapsed().as_secs_f64() * 1000.0).round() / 1000.0 }
 
 #[derive(Debug, PartialEq)]
-struct Args { per_core: bool, load: Load, seconds: u64, cycles: u32, transitions: bool, cpus: Option<Vec<usize>>, co: bool, kernel: usize, hop: bool, ram: bool }
+struct Args { per_core: bool, load: Load, seconds: u64, cycles: u32, transitions: bool, cpus: Option<Vec<usize>>, co: bool, kernel: usize, hop: bool, ram: bool, zen: Option<zen::Zen> }
 
-const USAGE: &str = "usage: centurion-cpustress dram <MiB> <seconds> | info | physical --load sse --seconds <s> | percore --load <sse|avx2|avx512|power> --seconds <s> [--cycles N] [--transitions] [--cpus LIST] | allcore --load <sse|avx2|avx512|power> --seconds <s> [--transitions] | percore|allcore --load co [--seconds 24|60] [--cycles N] [--kernel 0-2] [--cpus LIST (percore)] | percore --load hop --seconds <s> [--cpus LIST] | percore|allcore --load fftram --seconds <s> [--cycles N (percore)] [--transitions] [--cpus LIST (percore)]";
+const USAGE: &str = "usage: centurion-cpustress dram <MiB> <seconds> | info | physical --load sse --seconds <s> | percore --load <sse|avx2|avx512|power> --seconds <s> [--cycles N] [--transitions] [--cpus LIST] | allcore --load <sse|avx2|avx512|power> --seconds <s> [--transitions] | percore|allcore --load co [--seconds 24|60] [--cycles N] [--kernel 0-2] [--cpus LIST (percore)] | percore --load hop --seconds <s> [--cpus LIST] | percore|allcore --load fftram --seconds <s> [--cycles N (percore)] [--transitions] [--cpus LIST (percore)] | percore|allcore --load <int|fp|cache|mem|transient|mixed> (as fftram)";
 
 fn parse(argv: &[String]) -> Result<Args, String> {
     let per_core = match argv.first().map(String::as_str) {
@@ -110,14 +114,14 @@ fn parse(argv: &[String]) -> Result<Args, String> {
         }
         let kernel = kernel.unwrap_or(0);
         if kernel >= cowork::KERNELS.len() { return Err("--kernel must be 0..2".into()); }
-        return Ok(Args { per_core, load: Load::Sse, seconds, cycles, transitions, cpus, co, kernel, hop: false, ram: false });
+        return Ok(Args { per_core, load: Load::Sse, seconds, cycles, transitions, cpus, co, kernel, hop: false, ram: false, zen: None });
     }
     if load == "hop" {
         if !per_core { return Err("--load hop is per-core only".into()); }
         if transitions || kernel.is_some() || cycles != 1 { return Err("--load hop takes only --seconds and --cpus".into()); }
         let seconds = seconds.ok_or("--seconds is required")?;
         if !(1..=86_400).contains(&seconds) { return Err("--seconds must be 1..86400".into()); }
-        return Ok(Args { per_core, load: Load::Sse, seconds, cycles, transitions, cpus, co: false, kernel: 0, hop: true, ram: false });
+        return Ok(Args { per_core, load: Load::Sse, seconds, cycles, transitions, cpus, co: false, kernel: 0, hop: true, ram: false, zen: None });
     }
     if kernel.is_some() { return Err("--kernel goes with --load co only".into()); }
     if !per_core && cycles != 1 { return Err("unknown argument --cycles".into()); }
@@ -127,9 +131,10 @@ fn parse(argv: &[String]) -> Result<Args, String> {
         cpus=Some(topo::cores().iter().map(|c|c.cpus[0]).collect());
     }
     let ram = load == "fftram";
-    if ram && argv[0]=="physical" {return Err("physical requires a standard load".into())}
-    let load = if ram { Load::Sse } else { Load::parse(load).ok_or("--load must be sse, avx2, avx512, power, co, hop or fftram")? };
-    Ok(Args { per_core, load, seconds, cycles, transitions, cpus, co, kernel: 0, hop: false, ram })
+    let zen = zen::Zen::parse(load);
+    if (ram || zen.is_some()) && argv[0]=="physical" {return Err("physical requires a standard load".into())}
+    let load = if ram || zen.is_some() { Load::Sse } else { Load::parse(load).ok_or("--load must be sse, avx2, avx512, power, co, hop, fftram, int, fp, cache, mem, transient or mixed")? };
+    Ok(Args { per_core, load, seconds, cycles, transitions, cpus, co, kernel: 0, hop: false, ram, zen })
 }
 
 /// A wrong chunk: time, CPU, seed, expected, actual.
@@ -144,17 +149,19 @@ struct Shared {
     idle_ms: Mutex<std::collections::HashMap<usize, u64>>,
 }
 
-/// What a worker repeats: a load of work.rs, or the FFT of 2^log points that does not fit in L3.
+/// What a worker repeats: a load of work.rs, the FFT of 2^log points that does not fit in L3, or a ZenSMU
+/// workload with its buffer size in words.
 #[derive(Clone, Copy)]
-enum Work { Load(Load), Ram(u32) }
+enum Work { Load(Load), Ram(u32), Zen(zen::Zen, usize) }
 
 impl Work {
-    fn name(self) -> &'static str { match self { Work::Load(l) => l.name(), Work::Ram(_) => "fftram" } }
+    fn name(self) -> &'static str { match self { Work::Load(l) => l.name(), Work::Ram(_) => "fftram", Work::Zen(z, _) => z.name() } }
     /// The chunk function with its buffers, for one thread.
     fn chunks(self) -> Box<dyn FnMut(u64) -> u64> {
         match self {
             Work::Load(l) => { let mut buf = vec![0u64; work::BUF_WORDS]; Box::new(move |seed| work::chunk(l, seed, &mut buf)) }
             Work::Ram(log) => { let mut s = cowork::Scratch::new(); Box::new(move |seed| cowork::ram_chunk(log, seed, &mut s)) }
+            Work::Zen(z, words) => { let mut buf = vec![0u64; words]; Box::new(move |seed| zen::chunk(z, seed, &mut buf)) }
         }
     }
 }
@@ -296,6 +303,7 @@ fn run(a: &Args) -> i32 {
     if a.co { return co::run(a); }
     if a.hop { return hop::run(a); }
     if !a.load.supported() { return end("init_failed", 0.0, 0, 0, &[], &format!("this CPU has no {}", a.load.name())); }
+    if a.zen.is_some_and(|z| !z.supported()) { return end("init_failed", 0.0, 0, 0, &[], "this CPU has no AVX2 / FMA"); }
     let cores = topo::cores();
     let online: Vec<usize> = cores.iter().flat_map(|c| c.cpus.iter().copied()).collect();
     let firsts: Vec<usize> = cores.iter().map(|c| c.cpus[0]).collect();
@@ -317,13 +325,16 @@ fn run(a: &Args) -> i32 {
 
     let load = if a.ram {
         let sharers = if a.per_core { 1 } else { cores.iter().map(|c| cores.iter().filter(|d| d.l3 == c.l3).map(|d| d.cpus.len()).sum()).max().unwrap_or(1) };
-        let log = ram_log(l3_bytes(&cores), sharers as u64);
-        let need = (cowork::RAM_POINT_BYTES << log) * if a.per_core { 2 } else { tested.len() as u64 };
-        if available_bytes().is_some_and(|free| need > free / 2) {
-            return end("init_failed", 0.0, 0, 0, &[], &format!("not enough free memory: {} MiB needed", need >> 20));
-        }
-        Work::Ram(log)
+        Work::Ram(ram_log(l3_bytes(&cores), sharers as u64))
+    } else if let Some(z) = a.zen {
+        Work::Zen(z, z.words(if a.per_core { 1 } else { tested.len() }))
     } else { Work::Load(a.load) };
+    let per_thread = match load { Work::Load(_) => 0, Work::Ram(log) => cowork::RAM_POINT_BYTES << log, Work::Zen(_, words) => words as u64 * 8 };
+    // The references are computed on two CPUs at once.
+    let need = per_thread * if a.per_core { 2 } else { tested.len().max(2) as u64 };
+    if available_bytes().is_some_and(|free| need > free / 2) {
+        return end("init_failed", 0.0, 0, 0, &[], &format!("not enough free memory: {} MiB needed", need >> 20));
+    }
 
     // Reference CPUs: the tested ones first, the others as tie-breakers.
     let mut cand = tested.clone();
@@ -404,7 +415,9 @@ fn run(a: &Args) -> i32 {
 
 fn info() -> i32 {
     let cores: Vec<Value> = topo::cores().iter().map(|c| json!({"cpus": c.cpus, "l3": c.l3})).collect();
-    emit(&json!({"cores": cores, "loads": {"sse": Load::Sse.supported(), "avx2": Load::Avx2.supported(), "avx512": Load::Avx512.supported(), "power": Load::Power.supported(), "co": true, "hop": true, "fftram": true}, "co_wide": cowork::wide_isa()}));
+    let mut out = json!({"cores": cores, "loads": {"sse": Load::Sse.supported(), "avx2": Load::Avx2.supported(), "avx512": Load::Avx512.supported(), "power": Load::Power.supported(), "co": true, "hop": true, "fftram": true}, "co_wide": cowork::wide_isa()});
+    for z in zen::ALL { out["loads"][z.name()] = json!(z.supported()); }
+    emit(&out);
     0
 }
 
@@ -595,9 +608,9 @@ mod tests {
     #[test]
     fn arguments() {
         assert_eq!(parse(&v("percore --load sse --seconds 60 --cycles 2 --transitions --cpus 0,2")).unwrap(),
-                   Args { per_core: true, load: Load::Sse, seconds: 60, cycles: 2, transitions: true, cpus: Some(vec![0, 2]), co: false, kernel: 0, hop: false, ram: false });
+                   Args { per_core: true, load: Load::Sse, seconds: 60, cycles: 2, transitions: true, cpus: Some(vec![0, 2]), co: false, kernel: 0, hop: false, ram: false, zen: None });
         assert_eq!(parse(&v("allcore --seconds 5 --load avx2")).unwrap(),
-                   Args { per_core: false, load: Load::Avx2, seconds: 5, cycles: 1, transitions: false, cpus: None, co: false, kernel: 0, hop: false, ram: false });
+                   Args { per_core: false, load: Load::Avx2, seconds: 5, cycles: 1, transitions: false, cpus: None, co: false, kernel: 0, hop: false, ram: false, zen: None });
         assert!(parse(&v("allcore --load sse --seconds 5 --cpus 1")).is_err());  // per-core only
         assert!(parse(&v("percore --load avx --seconds 5")).is_err());
         assert!(parse(&v("percore --load sse --seconds 0")).is_err());
@@ -607,9 +620,9 @@ mod tests {
         assert!(parse(&v("allcore --load sse --seconds 5 --cycles 2")).is_err());  // per-core only, as before
         // --load co: full or short cycles, any mode, a starting kernel.
         assert_eq!(parse(&v("allcore --load co --cycles 3 --kernel 2")).unwrap(),
-                   Args { per_core: false, load: Load::Sse, seconds: 60, cycles: 3, transitions: false, cpus: None, co: true, kernel: 2, hop: false, ram: false });
+                   Args { per_core: false, load: Load::Sse, seconds: 60, cycles: 3, transitions: false, cpus: None, co: true, kernel: 2, hop: false, ram: false, zen: None });
         assert_eq!(parse(&v("percore --load co --cpus 4")).unwrap(),
-                   Args { per_core: true, load: Load::Sse, seconds: 60, cycles: 1, transitions: false, cpus: Some(vec![4]), co: true, kernel: 0, hop: false, ram: false });
+                   Args { per_core: true, load: Load::Sse, seconds: 60, cycles: 1, transitions: false, cpus: Some(vec![4]), co: true, kernel: 0, hop: false, ram: false, zen: None });
         assert_eq!(parse(&v("percore --load co --seconds 24 --kernel 2")).unwrap().seconds, 24);
         assert_eq!(parse(&v("percore --load co --seconds 60")).unwrap().seconds, 60);
         assert!(parse(&v("percore --load co --seconds 12")).is_err());
@@ -619,11 +632,14 @@ mod tests {
         assert!(parse(&v("percore --load sse --seconds 5 --kernel 1")).is_err());
         // --load hop: per-core, --seconds and --cpus only.
         assert_eq!(parse(&v("percore --load hop --seconds 300 --cpus 0,2")).unwrap(),
-                   Args { per_core: true, load: Load::Sse, seconds: 300, cycles: 1, transitions: false, cpus: Some(vec![0, 2]), co: false, kernel: 0, hop: true, ram: false });
+                   Args { per_core: true, load: Load::Sse, seconds: 300, cycles: 1, transitions: false, cpus: Some(vec![0, 2]), co: false, kernel: 0, hop: true, ram: false, zen: None });
         assert!(parse(&v("allcore --load hop --seconds 5")).is_err());
         assert!(parse(&v("percore --load fftram --seconds 5 --cycles 2 --cpus 0")).unwrap().ram);
         assert!(!parse(&v("allcore --load sse --seconds 5")).unwrap().ram);
         assert!(parse(&v("physical --load fftram --seconds 5")).is_err());
+        let z = parse(&v("percore --load transient --seconds 5 --cycles 2 --transitions --cpus 0")).unwrap();
+        assert!(z.zen == Some(zen::Zen::Transient) && z.transitions && z.cycles == 2 && !z.ram);
+        assert!(parse(&v("physical --load mixed --seconds 5")).is_err());
         assert!(parse(&v("percore --load hop")).is_err());
         assert!(parse(&v("percore --load hop --seconds 5 --transitions")).is_err());
         assert!(parse(&v("percore --load hop --seconds 5 --kernel 1")).is_err());
