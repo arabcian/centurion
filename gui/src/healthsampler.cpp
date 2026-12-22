@@ -1,4 +1,5 @@
 #include "healthsampler.h"
+#include "perfprobe.h"
 
 #include "diagsources.h"
 #include "flightrec.h"
@@ -27,6 +28,7 @@ struct Job { bool audio = false, processes = false, hourly = false, persist = fa
 /// The hourly and ten-minute work; runs on a worker. rss-history, power-limits and audio-errors are also written by
 /// centurion-health-collector (under a lock); the other stores are written only here.
 void work(const Job &job) {
+    perfprobe::HealthSpan workerPerf("health_sampler_worker");
     namespace hc = healthcenter;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     const QString boot = diagsrc::bootId();
@@ -93,6 +95,7 @@ void HealthSampler::persistNow() {
 }
 
 void HealthSampler::tick() {
+    perfprobe::HealthSpan tickPerf("health_sampler_tick");
     if (busy_) return;
     const qint64 n = ticks_++;
     Job job;

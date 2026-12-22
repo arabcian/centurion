@@ -4,6 +4,7 @@
 #include "batterypage.h"
 #include "healthcenter.h"
 #include "monitorstatus.h"
+#include "perfprobe.h"
 #include "dgpupage.h"
 #include "reportpreview.h"
 #include "sysinfo.h"
@@ -377,6 +378,7 @@ void OverviewPage::refresh() {
 }
 
 void OverviewPage::startRefresh() {
+    perfprobe::HealthSpan refreshPerf("health_overview_dispatch");
     activeRefresh_ = requestedRefresh_;
     foregroundRefresh_ = isVisible();
     busy_ = true;
@@ -399,6 +401,7 @@ void OverviewPage::startRefresh() {
     result->start();
     watcher->setFuture(result->future());
     QThreadPool::globalInstance()->start([monitor, result] {
+        perfprobe::HealthSpan discoveryPerf("health_overview_discovery");
         if (result->isCanceled()) {
             result->finish();
             return;
@@ -450,6 +453,7 @@ void OverviewPage::requestCards(quint64 generation, const QJsonObject &req, cons
 }
 
 void OverviewPage::onReply(const QJsonObject &r) {
+    perfprobe::HealthSpan replyPerf("health_overview_reply");
     const auto incoming = r.value(QStringLiteral("cards")).toArray();
     QSet<QString> ids;
     bool valid = r.value(QStringLiteral("ok")).toBool() && !incoming.isEmpty();

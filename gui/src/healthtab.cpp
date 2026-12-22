@@ -5,6 +5,7 @@
 #include "i18n.h"
 #include "monitorstatus.h"
 #include "healthsampler.h"
+#include "perfprobe.h"
 #include <climits>
 #include "kernelwalltime.h"
 #include "backuppage.h"
@@ -212,7 +213,10 @@ static QString pageAbout(const QString &key) {
 }
 
 HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
+    perfprobe::HealthSpan samplerPerf("health_sampler_ctor");
     sampler_ = new HealthSampler(this);
+    samplerPerf.finish();
+    perfprobe::HealthSpan uiPerf("health_ui_ctor");
     // A single, searchable navigation tree replaces nested tab bars. All original
     // functional pages remain; tool commands stay lazy until their page is opened.
     auto *outer = new QVBoxLayout(this);
@@ -835,6 +839,8 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     technicalPanel->setVisible(false);
     connect(technicalEvents_, &QCheckBox::toggled, technicalPanel, &QWidget::setVisible);
 
+    uiPerf.finish();
+    perfprobe::HealthSpan monitorPerf("health_monitor_setup");
     debounce_ = new QTimer(this);
     debounce_->setSingleShot(true);
     debounce_->setInterval(DEBOUNCE_MS);
@@ -924,6 +930,7 @@ void HealthTab::drainKmsg() {
 }
 
 void HealthTab::scan() {
+    perfprobe::HealthSpan scanPerf("health_scan_dispatch");
     if (busy_) {
         if (!needsRoot_) debounce_->start();
         return;
@@ -984,6 +991,7 @@ void HealthTab::scan() {
 }
 
 void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
+    perfprobe::HealthSpan replyPerf("health_scan_reply");
     if (!r.value(QStringLiteral("ok")).toBool()) {
         if (r.value(QStringLiteral("needs_root")).toBool() && !needsRoot_) {
             needsRoot_ = true;
@@ -1255,6 +1263,7 @@ void HealthTab::markSeen() {
 }
 
 void HealthTab::showPage(QWidget *page) {
+    perfprobe::HealthSpan pagePerf("health_show_page");
     if (!page || !pages_) return;
     if (toolOf(page)) { openTool(page); return; }
     if (!pageItems_.contains(page)) return;
@@ -1338,6 +1347,7 @@ QStringList HealthTab::toolList(const QString &setting) const {
 }
 
 void HealthTab::openTool(QWidget *page) {
+    perfprobe::HealthSpan toolPerf("health_open_tool");
     const Tool *t = toolOf(page);
     if (!t) return;
     const toolcatalog::Info info = toolcatalog::tool(t->key);
@@ -1463,6 +1473,7 @@ void HealthTab::rebuildToolCatalog() {
     // Build cards only for visible groups. Hidden (another page, a
     // tool, the window in the tray), the catalog is marked stale and built when it is shown (eventFilter).
     if (!toolScroll_->isVisible()) return;
+    perfprobe::HealthSpan catalogPerf("health_catalog_rebuild");
     const QString query = toolSearch_->text().trimmed();
     const bool browsing = query.isEmpty() && toolAreaFilter_ < 0 && toolFilter_ == QLatin1String("all");
     const QStringList collapsed = collapsedToolGroups();

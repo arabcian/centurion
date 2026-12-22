@@ -34,6 +34,7 @@
 #include "tray.h"
 #include "zone4tab.h"
 #include "healthtab.h"
+#include "perfprobe.h"
 #include "launcherwatch.h"
 #include "driftwatch.h"
 #include "smartwatch.h"
@@ -99,6 +100,7 @@ static void trimHeap() { ::malloc_trim(0); }
 static constexpr int RAIL_BOX_HEIGHT = 32;
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
+    perfprobe::HealthSpan windowPerf("mainwindow_ctor_body");
     setWindowTitle("Centurion");
     setWindowIcon(appIcon(128));
     // A compact, independent shell in experimental mode. The old shell remains
@@ -270,7 +272,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         tabs_->addTab(page, tr("Lighting"));
     }
     if (reactiveLighting_) reactiveLighting_->restoreSaved();
+    perfprobe::HealthSpan healthPerf("health_ctor");
     health_ = new HealthTab;
+    healthPerf.finish();
+    perfprobe::watchHealth(health_);
+    perfprobe::HealthSpan healthAttachPerf("health_attach");
     tabs_->addTab(health_, tr("Health"));
     // Settings that calibration and Autotune never touch live with the system tools, not on Optimizations.
     health_->addToolPage(optimize_->homePage(QStringLiteral("network")), tr("Network Tuning"), QStringLiteral("Network tuning"));
@@ -300,6 +306,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     }
     connect(health_, &HealthTab::levelChanged, home_, &HomeTab::setHealthLevel);
     connect(health_, &HealthTab::openTab, this, &MainWindow::showTab);
+    healthAttachPerf.finish();
 
     // The dGPU can come back after start-up (iGPU-only → Default, "Bring NVIDIA back").
     connect(home_, &HomeTab::dgpuRestored, this, &MainWindow::ensureNvidiaTab);

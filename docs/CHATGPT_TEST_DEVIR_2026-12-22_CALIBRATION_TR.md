@@ -1,10 +1,10 @@
-# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04, CAL-K10, SC-PREVIEW
+# Centurion — ChatGPT test devri: CAL-K01, CAL-K02, CAL-K07 / CAL-S04, CAL-K10, SC-PREVIEW, PERF-02
 
-22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · önceki kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` · CAL-K10: `332ca127` · SC-PREVIEW: bu belgeyi kodla birlikte değiştiren commit
+22 Aralık 2026 (TRT) · arabcian/centurion · hedef: experimental ve main · önceki kod ucu: `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` · CAL-K10: `332ca127` · SC-PREVIEW: `d49e45ba` · PERF-02: bu belgeyi kodla birlikte değiştiren commit
 
 ## 1. Devralacak ChatGPT modeline
 
-Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. CAL-K10 ve SC-PREVIEW kodu eklendi; sonraki adım PERF-02 ölçümüdür.
+Türkçe yanıt ver; kod ve commit açıklamaları İngilizce. İlk iş uzak uçları ve temiz çalışma ağacını doğrula; dallar ilerlediyse aşağıdaki commit'lerin ancestor olduğunu ve araya giren farkları kontrol et. Başka oturumların değişikliklerini silme veya force-push yapma. Bu rapor test devridir: yeni geliştirme maddesini kullanıcıdan ayrı onay almadan kodlama. Testte bulunan hatayı açıkça bildir, düzeltme gerekiyorsa minimal yaklaşım ve onay iste. CAL-K10, SC-PREVIEW ve PERF-02 ölçüm altyapısı eklendi. PERF-02 ölçüm/kabulü hâlâ açıktır.
 
 Kullanıcının CLAUDE.md ilkeleri: varsayımları açıkla, önce sorunu doğrula, minimum kodla çöz, yalnız ilgili çağrı zincirine dokun, başarıyı testle doğrula. İlgisiz ölü kod varsa bildir; silme. Test işini artık Claude değil ChatGPT modeli yürütür. Önceki karar dosyasındaki Claude atıfları bu tur için geçersizdir.
 
@@ -20,7 +20,8 @@ Kaynaklar:
 | CAL-K02 | P2 | 1 — yaz | `d7342111265644be27ff42095f0a5438559498fb` | Kodlandı; kabul açık |
 | CAL-K07 + CAL-S04 | P2 | Yaz; ChatGPT test devri | `7b16599f04f1a8b0d186e66ac1b2fa40bdabf391` | Kodlandı; kabul açık |
 | CAL-K10 | P2 | 1 — yaz | `332ca12726284cf992abe46233fa29d8d9de4533` | Kodlandı; kabul açık |
-| SC-PREVIEW | P2 | 1 — yaz | bu belgeyi SC-PREVIEW koduyla değiştiren commit | Kodlandı; kabul açık |
+| SC-PREVIEW | P2 | 1 — yaz | `d49e45ba3dceb63c6ec55fff09a08b3292bc04b4` | Kodlandı; kabul açık |
+| PERF-02 | P2 | 1 — ölçüm altyapısı | bu belgeyi PERF-02 koduyla değiştiren commit | Ölçüm altyapısı kodlandı; ölçüm ve lazy-load kararı açık |
 
 Kodlayan modelin yaptığı doğrulamalar: uzak dosyaların blob SHA eşliği, lokal statik diff ve çağrı zinciri kontrolü, commit parent/ilerleme kontrolü. **Cargo, CTest, simülasyon veya gerçek donanım testleri çalıştırılmadı.** Önceki raporların PASS sonuçları bu SHA'ya taşınamaz. Handoff belgesi kod ucunun üzerine yalnız doküman commit'i olarak eklenecektir; test edilen gerçek HEAD'i ve kod ucunu ayrı kaydet.
 
@@ -144,11 +145,47 @@ cargo test --locked -p centurion-helpers --lib
 
 ## 10. SC-PREVIEW — NVIDIA PowerD önizlemesi (NOT RUN)
 
-Kod commit'ini `git log -1 --format=%H --grep='Explain NVIDIA powerd in scene previews'` ile doğrula. Qt6 GUI build ve CTest `scenepolicy` (ör. `ctest --test-dir <gui-build> -R '^scenepolicy
- --output-on-failure`) ve mevcut scene testlerini çalıştır.
+Kod commit'ini `git log -1 --format=%H --grep='Explain NVIDIA powerd in scene previews'` ile doğrula. Qt6 GUI build ve CTest `scenepolicy` (ör. `ctest --test-dir build -R '^scenepolicy$' --output-on-failure`) ve mevcut scene testlerini çalıştır.
 
 - Sentetik proc fixture: tam `nvidia-powerd` eşleşmesi, olmayan süreç, benzer önek, farklı NVIDIA süreci, PID olmayan dizin, kaybolan süreç. SMT off/on, park CCD indeksleri ve legacy roller, none, boş/geçersiz tip/değer, IRQ/CPU affinity gibi ilgisiz alanlar.
 - GUI: düz sahne, parent/layer ve yerel override, Reset/Unchanged, eksik preset, fresh onaylı kopyada canonical/filtrelenmiş değerler ve onay bekleyen yerel istek; Execution plan içindeki Optimizations notu ile Current dependencies satırı aynı koşullu bilgiyi göstermeli. PowerD görünürken, görünmezken/hidepid ve henüz park edilmiş CPU senaryosunda cihazın kesin offline olacağını veya daemon'ın kesin kapalı olduğunu iddia etmemeli. EN/TR metinleri, 1000×620 pencere ve dar boyutlarda okunurluk.
 - Salt okunurluk kabulü: preview öncesi/sonrası CPU online seti, SMT, PowerD PID, root preset ve tuning state hash'leri değişmemeli; servis/privileged helper/Apply/preset_save çağrısı olmamalı. Önce mock/izole ortam, canlı test ancak kullanıcı izniyle; bu madde mevcut PowerD stop/resume uygulamasını değiştirmez.
 
-Kalan ilk adım: PERF-02 ölçümü (HealthTab açılış payı, lazy-load fizibilitesi). Bu devir yeni kod veya push izni değildir.
+## 11. PERF-02 — Health Center ölçüm altyapısı (NOT RUN)
+
+Kod commit'i: `git log -1 --format=%H --grep='Instrument Health Center startup and visibility'`. Gerçek Qt derleme ve ayrı fixture testleri:
+
+```bash
+build_dir=build  # replace with the configured GUI build directory
+cmake --build "$build_dir" --target centurion-healthperf-test
+ctest --test-dir "$build_dir" -R '^healthperf-(enabled|disabled|no-log)$' --output-on-failure
+ctest --test-dir "$build_dir" -R 'health|overviewrefresh|optimizelazy|hometab|scenepolicy' --output-on-failure
+```
+
+Önce fixture: kapalı/0 veya log yokken yeni satır/observer/dosya olmaz; açıkken explicit finish ve RAII her biri tek kayıt, bozuk clock farkı -1, Show→Paint yalnız ilk, Hide→Paint yok, Show→Hide→Show yeni visit. Gerçek Qt Health akışında açılışta gizliyken Show gözlenmez; gösterilen sayfada event marker ve parent paint gelirse süre oluşur; sonradan gizleme/tekrar gösterim ayrı visit. Tray'de sampler, kernel notifier/fallback, health level, fan/cooling bağlantıları, back/forward, DBus, backup/restore, Overview refresh ve quit mevcut davranışla aynı kalmalı.
+
+### Canlı ölçüm (kullanıcı izni ve güvenli donanım koşulları şart)
+
+Aynı binary/SHA, Classic ve Experimental ayrı, aynı power profile, AC/pil ayrı, ayarlar/locale/ekran ölçeği eşit; önceden çalışan Centurion örneğini kullanıcı normal tray Quit ile kapatsın. Startup scene'i tetiklememek için `--theme-restart`. Test sırasında ayar değiştirip Apply, stress, fan veya başka hardware işlemi başlatma. Gerekiyorsa bağımsız mevcut test profilinde Home / Health startup seçimi ayarla, test bitince eski ayara dön.
+
+**Tüm sekmeleri gezen `tools/perf-measure.sh` varsayılan akışını, CENTURION_PERF_TABS, CENTURION_PGO_TRAIN veya SCREENSHOT kullanma:** NVIDIA sekmesi mevcut davranış gereği dGPU'yu uyandırabilir. Probe herhangi bir page'i kendi açmaz. Örnek (Health başlangıç sayfası tercihi önceden ve kullanıcı izniyle ayarlanır):
+
+```bash
+umask 077
+log=$(mktemp /tmp/centurion-health-perf.XXXXXX)
+env -u CENTURION_PERF_TABS -u CENTURION_PGO_TRAIN -u CENTURION_SCREENSHOT -u CENTURION_TAB -u CENTURION_PERF_MEM -u CENTURION_PERF_WIDGETS \
+  CENTURION_PERF_HEALTH=1 CENTURION_PERF_LOG="$log" \
+  /path/to/centurion --theme-restart --window
+```
+
+Tray için `--window` kullanma. Probe dosyası yalnız kullanıcıya ait ve benzersiz olmalı; var olan logları silme. Aynı komutu ayrı logla Health flag kapalı olarak eşleştir; global `CENTURION_PERF_LOG` kullanılmaya devam edebilir. `CENTURION_PERF_MEM=1` ilk 30 s global timeline'ı ayrı kontrollü koşuda etkinleştirir; ek overhead oluşturduğu için normal başlangıç karşılaştırmasından ayrı raporla. PSS mevcut global `first_idle/quit` mark'larında; yeni span başına PSS okumaz. Mevcut `exec` satırları helper program adlarını kaydeder, başka rapor içerikleri veya kişisel değerleri bu ölçüme ekleme.
+
+- Her mod ve senaryoda en az 10 bağımsız süreç (mümkünse 20) ve flag açık/kapalı sırasını dengele. Soğuk/sıcak dosya cache koşullarını ayrı kaydet. Home başlangıç, tray-only, Health startup, Home→Health ilk geçiş→Home→Health tekrar; görünür katalog ve diagnostik sayfaları yalnız kullanıcı belirlediyse manuel aç. Startup log'u 30–60 s gözle ve normal Quit. Aynı ekran ve yükte first_idle, mainwindow_ctor_body, health_ctor, health_attach payı, process RSS/PSS ve thread/process CPU'yu medyan/IQR/min-max ile raporla. `health_ctor + health_attach` ana pencere gövdesinde ayrı ölçüm aralıklarıdır; sampler/ui/monitor span'ları health_ctor içinde, katalog ve gezinme span'ları başka span'ların içinde olabilir.
+- Başlangıçta ve gözlem sırasında dGPU'nun bilinen PCI adresinin yalnız `/sys/bus/pci/devices/<BDF>/power/runtime_status` dosyasını pasif oku; durum unavailable ise bilinmiyor. `nvidia-smi`, NVML ve otomatik sekme gezme yok. dGPU suspended→active gözlenirse hemen nedeni/lansman zamanını kaydet, test yönünü yeniden değerlendir; gerçek cihaz kanıtı olmadan no-wake PASS verme. D-Bus/tray, görünürlük ve alarm davranışını fixture ve cihazda doğrula.
+- TSV sözleşmesi (`-1` bilinmiyor; zamanlar ns, RSS KiB):
+  - `health_span  phase  visit  start_realtime  end_realtime  start_monotonic  elapsed_monotonic  thread_cpu_delta  process_cpu_delta  rss_before  rss_after`
+  - `health_event  event  visit  realtime  monotonic`
+  - Alan ayırıcı TAB, visit=0 eşzamanlı span, >=1 görünürlük olayları. Show→first_parent_paint parent event dispatch aralığıdır, compositor veya tamamlanmış alt widget çizimi değil. Paint yoksa süre yok. Synchronous dispatch span helper'ın uçtan uca süresi değildir; worker ayrı scope'ta, child CPU ölçülmez. Yeni ölçümün process CPU/RSS'si diğer işlerle örtüşebilir; probe overhead ve background noise raporlanmalı.
+- Örnek sayıları, gerçek SHA, süre/bellek/CPU ve visibility/alert/no-wake kanıtlarıyla PASS/FAIL/NOT RUN/BLOCKED raporla. Ondan sonra da Health olay toplama/alarmları, sampler ve D-Bus'ı gizliyken koruyacak, salt UI kurulumunu geciktirebilecek tasarımı ve tahmini faydayı öner. Ölçüm yeterli değilse lazy-load kodlama. Yeni refactor için ayrı onay gerekli.
+
+Kalan kod adayları arasında CAL-K09, CAL-S05, CAL-A03, CAL-A04 profili, CAL-M06, CAL-K11 ve P3 işleri var; PERF-02 ölçüm/kabulü açık. Bu devir yeni kod veya push izni değildir.
