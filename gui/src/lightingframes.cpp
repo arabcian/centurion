@@ -779,6 +779,17 @@ static QRgb softColor(const QImage &pixels, const QPointF &point, double level) 
     return hsv(std::max(0.0f, hue), saturation, level);
 }
 
+// The mean colour of a quarter of the picture's width in a third of its height, for a light strip.
+static QRgb broadColor(const QImage &pixels, double at, int top) {
+    const int left = std::clamp(qRound(at * 63) - 8, 0, 48);
+    int red = 0, green = 0, blue = 0;
+    for (int y = top; y < top + 12; y += 2) {
+        const auto *line = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
+        for (int x = left; x < left + 16; x += 2) red += qRed(line[x]), green += qGreen(line[x]), blue += qBlue(line[x]);
+    }
+    return vivid(qRgb(red / 48, green / 48, blue / 48));
+}
+
 // Each screen mode reads a different signal from the same capture grid. Four-zone
 // keyboards integrate full-height columns so a small detail still reaches a lamp.
 struct ScreenTile {
@@ -1147,6 +1158,14 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     }
     if (mode == LiveMode::ScreenEdge) trackEdge(pixels, columns, state);
     else trackScreen(mode, pixels, columns, state);
+    state.moving = mode == LiveMode::MotionEmbers || mode == LiveMode::PanCompass || mode == LiveMode::SceneCurtain
+        || mode == LiveMode::DepthOfField || (mode == LiveMode::ScreenEdge && state.edgeMoving);
+    // Colours follow the picture softly, but a new shot is shown at once.
+    const bool follow = mode == LiveMode::Screen && state.shown.size() == layout.lamps.size() && !sceneCut(pixels, state.previous);
+    if (mode == LiveMode::Screen) {
+        state.previous = pixels;
+        state.shown.resize(layout.lamps.size());
+    }
     std::array<ScreenTile, 96> tiles{};
     double sharpest = 0, level = 0;
     QPointF focusTarget;
@@ -1217,7 +1236,10 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         QRgb color = tile.color;
         switch (mode) {
         case LiveMode::Screen: {
-            if (layout.lamps.size() > 4) {
+            if (layout.role(lamp) != LampRole::Key) {
+                // A strip lights the room: broad colours of the picture's upper or lower third.
+                color = broadColor(pixels, p.x(), p.y() < 0.5 ? 0 : 24);
+            } else if (layout.lamps.size() > 4) {
                 const QRgb local = keySample(pixels, p);
                 color = mix(color, local, 0.48 + 0.50 * colorDistance(local, color) / 255.0);
             }
@@ -1226,6 +1248,12 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             const double v = value;
             const double contrast = v + 0.8 * v * (1 - v) * (2 * v - 1);
             color = overAmbient(hsv(std::max(0.0f, hue), saturation, contrast), ambient);
+            const Shade target = shade(color);
+            Shade &shown = state.shown[lamp];
+            if (follow) moveTowards(shown, target, 1 - std::exp(-ticks * EffectTick / 0.12));
+            else shown = target;
+            if (distance(shown, target) > 0.5) state.moving = true;
+            color = rounded(shown);
             break;
         }
         case LiveMode::ScreenEdge:

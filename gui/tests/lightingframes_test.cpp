@@ -381,6 +381,36 @@ static void compassTests(const LampLayout &board) {
     }
 }
 
+// T-08, E-11: small changes arrive softly, noise does not show, a new shot is there at once and the drawing goes to rest.
+static void screenSyncTests(const LampLayout &board) {
+    MotionHistory state;
+    state.seconds = 1.0 / 30;
+    QImage image(64, 36, QImage::Format_RGB32);
+    image.fill(QColor(150, 60, 40));
+    const auto before = screenFrame(board, image, LiveMode::Screen, &state);
+    image.fill(QColor(150, 90, 40));
+    const auto soft = screenFrame(board, image, LiveMode::Screen, &state);
+    const auto there = screenFrame(board, image, LiveMode::Screen);
+    check(soft != before && soft != there && state.moving, "a small change of colour is followed softly");
+    for (int i = 0; i < 40; ++i) screenFrame(board, image, LiveMode::Screen, &state);
+    check(!state.moving, "the drawing rests once the colour has arrived");
+    unsigned noise = 1;
+    QByteArray last;
+    for (int i = 0; i < 60; ++i) {
+        for (int y = 0; y < 36; ++y)
+            for (int x = 0; x < 64; ++x) {
+                noise = noise * 1664525 + 1013904223;
+                const int off = int((noise >> 16) % 5) - 2;
+                image.setPixel(x, y, qRgb(150 + off, 90 + off, 40 + off));
+            }
+        const auto frame = screenFrame(board, image, LiveMode::Screen, &state);
+        check(last.isEmpty() || meanStep(last, frame) < 0.01, "noise on a still picture does not show");
+        last = frame;
+    }
+    image.fill(Qt::blue);
+    check(screenFrame(board, image, LiveMode::Screen, &state) == screenFrame(board, image, LiveMode::Screen), "a new shot is shown at once");
+}
+
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
 static void colourTrackingTests(const LampLayout &lamps) {
     const double frameTime = 1.0 / 30;
@@ -750,6 +780,7 @@ int main() {
     wingTests(board);
     emberTests(board);
     compassTests(board);
+    screenSyncTests(board);
     colourTrackingTests(lamps);
 
     image.fill(Qt::red);

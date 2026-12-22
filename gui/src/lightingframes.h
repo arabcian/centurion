@@ -133,6 +133,10 @@ struct MotionHistory {
     std::array<int, 16> edgeFamily{};
     std::array<double, 16> waveAge{}, wavePower{};
     bool edgeReady = false, edgeMoving = false;
+    /// The effect still changes without a new picture: the caller keeps drawing.
+    bool moving = false;
+    /// Screen colour sync: what each lamp shows, following the picture within 120 ms.
+    QVector<Shade> shown;
     bool curtainFromRight = false;
     std::optional<QPointF> focus;
     QPointF direction;
