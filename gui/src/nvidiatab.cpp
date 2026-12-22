@@ -51,6 +51,7 @@
 #include <QCoreApplication>
 #include <QProcess>
 #include <QPushButton>
+#include "nvml.h"
 #include "nvregdialog.h"
 #include <QSlider>
 #include <QSplitter>
@@ -83,79 +84,6 @@ static constexpr int CORE_MIN = -500, CORE_MAX = 500;
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("nvcurve-root-helper")); }
 static int floorDiv(qint64 a, int b) { return int(std::floor(double(a) / b)); }  // Python //
-
-// ── NVML (dlopen; opened only while the tab is visible) ─────────────────────
-// Holding NVML open keeps /dev/nvidia* open, which keeps the dGPU out of
-// runtime D3cold. The Python tab initialised NVML at startup and never let
-// go; here it is shut down whenever the tab is hidden.
-class Nvml {
-public:
-    static Nvml *open() {
-        void *h = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
-        if (!h) return nullptr;
-        auto *n = new Nvml(h);
-        if (!n->ok_) { delete n; return nullptr; }
-        return n;
-    }
-    ~Nvml() { if (shutdown_) shutdown_(); dlclose(lib_); }
-    std::optional<unsigned> temp() { unsigned v; return temp_ && temp_(dev_, 0, &v) == 0 ? std::optional(v) : std::nullopt; }
-    std::optional<unsigned> powerMw() { unsigned v; return power_ && power_(dev_, &v) == 0 ? std::optional(v) : std::nullopt; }
-    std::optional<unsigned> clock(unsigned type) { unsigned v; return clock_ && clock_(dev_, type, &v) == 0 ? std::optional(v) : std::nullopt; }
-    struct Usage { unsigned gpu, memory; };
-    std::optional<Usage> usage() {
-        Usage u{};
-        if (usage_ && !usage_(dev_, &u) && u.gpu <= 100 && u.memory <= 100) return u;
-        return {};
-    }
-    std::optional<unsigned> state() {
-        unsigned n;
-        if (state_ && !state_(dev_, &n) && n <= 15) return n;
-        return {};
-    }
-    const QString &uuid() const { return uuid_; }
-    std::optional<unsigned> architecture() { unsigned v; return arch_ && arch_(dev_, &v) == 0 ? std::optional(v) : std::nullopt; }
-    std::optional<unsigned long long> eventReasons() {
-        unsigned long long v; return reasons_ && reasons_(dev_, &v) == 0 ? std::optional(v) : std::nullopt;
-    }
-    struct PowerMizer { unsigned current, mode, supported; };  // nvmlDevicePowerMizerModes_v1_t
-    std::optional<PowerMizer> powerMizer() {
-        PowerMizer m{}; return pm_ && pm_(dev_, &m) == 0 ? std::optional(m) : std::nullopt;
-    }
-private:
-    explicit Nvml(void *h) : lib_(h) {
-        auto sym = [&](const char *n) { return dlsym(lib_, n); };
-        auto init = reinterpret_cast<int (*)()>(sym("nvmlInit_v2"));
-        auto byIdx = reinterpret_cast<int (*)(unsigned, void **)>(sym("nvmlDeviceGetHandleByIndex_v2"));
-        shutdown_ = reinterpret_cast<int (*)()>(sym("nvmlShutdown"));
-        temp_ = reinterpret_cast<int (*)(void *, unsigned, unsigned *)>(sym("nvmlDeviceGetTemperature"));
-        power_ = reinterpret_cast<int (*)(void *, unsigned *)>(sym("nvmlDeviceGetPowerUsage"));
-        clock_ = reinterpret_cast<int (*)(void *, unsigned, unsigned *)>(sym("nvmlDeviceGetClockInfo"));
-        usage_ = reinterpret_cast<decltype(usage_)>(sym("nvmlDeviceGetUtilizationRates"));
-        state_ = reinterpret_cast<decltype(state_)>(sym("nvmlDeviceGetPerformanceState"));
-        const auto getUuid = reinterpret_cast<int (*)(void *, char *, unsigned)>(sym("nvmlDeviceGetUUID"));
-        arch_ = reinterpret_cast<int (*)(void *, unsigned *)>(sym("nvmlDeviceGetArchitecture"));
-        reasons_ = reinterpret_cast<int (*)(void *, unsigned long long *)>(sym("nvmlDeviceGetCurrentClocksEventReasons"));
-        if (!reasons_) reasons_ = reinterpret_cast<int (*)(void *, unsigned long long *)>(sym("nvmlDeviceGetCurrentClocksThrottleReasons"));
-        pm_ = reinterpret_cast<int (*)(void *, PowerMizer *)>(sym("nvmlDeviceGetPowerMizerMode_v1"));
-        if (!init || !byIdx || init() != 0) { shutdown_ = nullptr; return; }
-        ok_ = byIdx(0, &dev_) == 0;
-        char id[96]{};
-        if (ok_ && getUuid && getUuid(dev_, id, sizeof(id)) == 0)
-            uuid_ = QString::fromLatin1(id, strnlen(id, sizeof(id)));
-    }
-    void *lib_, *dev_ = nullptr;
-    bool ok_ = false;
-    int (*shutdown_)() = nullptr;
-    int (*temp_)(void *, unsigned, unsigned *) = nullptr;
-    int (*power_)(void *, unsigned *) = nullptr;
-    int (*clock_)(void *, unsigned, unsigned *) = nullptr;
-    int (*usage_)(void *, Usage *) = nullptr;
-    int (*state_)(void *, unsigned *) = nullptr;
-    QString uuid_;
-    int (*arch_)(void *, unsigned *) = nullptr;
-    int (*reasons_)(void *, unsigned long long *) = nullptr;
-    int (*pm_)(void *, PowerMizer *) = nullptr;
-};
 
 // ── NvAPI temperatures (hotspot, VRAM) — in-process, only while visible ─────
 // Same sources as `nvcurve sensors` (crates/nvcurve/src/hal/sensors.rs):
@@ -354,15 +282,6 @@ private:
     std::unique_ptr<NvApiTemps> temps_;
     bool attempted_ = false, tempsTried_ = false, blackwell_ = false;
 };
-
-static QString throttleText(unsigned long long m) {
-    static const std::pair<unsigned long long, const char *> R[] = {
-        {0x04, "power"}, {0x08, "HW slowdown"}, {0x20, "thermal"}, {0x40, "HW thermal"},
-        {0x80, "power brake"}, {0x02, "app clocks"}, {0x10, "sync boost"}, {0x100, "display"}};
-    QStringList out;
-    for (const auto &[bit, name] : R) if (m & bit) out << QString::fromLatin1(name);
-    return out.isEmpty() ? QString() : out.join(QStringLiteral(", "));
-}
 
 // ── UI ──────────────────────────────────────────────────────────────────────
 
