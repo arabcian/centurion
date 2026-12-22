@@ -450,6 +450,30 @@ int main(int argc, char **argv) {
     check(lampAt(frame, 1) == full(0.875), "Smooth reaches it");
     rr->setSmooth(false);
 
+    check(std::abs(resourcereactive::glide(0, 100, 0.4) - 63.2) < 0.1 && std::abs(resourcereactive::glide(100, 0, 1.2) - 36.8) < 0.1,
+          "a gauge rises fast and falls slowly");
+
+    // Over the end of its range the gauge breathes, and only well below it stops.
+    const auto breathes = [&] {
+        QSet<QByteArray> seen;
+        run(*rr, [&](const QByteArray &f) { seen.insert(lampAt(f, 1)); return false; }, 1500);
+        return seen.size() > 5;
+    };
+    const auto settle = [&](int temperature) {
+        setTemperature(temperature);
+        run(*rr, [&](const QByteArray &) { return sources.reading("pci/k10temp/temp1")->value == temperature; });
+    };
+    check(!breathes(), "a gauge at the end of its range is steady");
+    settle(85);
+    check(breathes(), "a gauge over the end of its range breathes");
+    settle(79);
+    check(breathes(), "and keeps breathing just below it");
+    settle(77);
+    check(!breathes(), "until it is 5 % below");
+    for (double second = 0; second < 4; second += 0.1)
+        check(resourcereactive::breath(second) >= 0.6 && resourcereactive::breath(second) <= 1, "the breath stays between 0.6 and 1");
+    settle(80);
+
     // Lost data: the gauge goes back to its tint.
     setTemperature(std::nullopt);
     frame = run(*rr, [&](const QByteArray &f) { return lampAt(f, 4) == encoded(idle); }, 6000);
