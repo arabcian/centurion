@@ -20,7 +20,7 @@ Kullanıcı bütün kod maddelerinin yazılmasını onayladı. Aşağıdaki böl
 | AT-01, 02, 05, 06, 07, 08, 09, 10, 14, 16, A-5 | Kodlandı, birim testli |
 | AT-03, 04, 11, 12, 13, 15, A-4 | Kodlandı, birim testli. Rapor penceresindeki akışlar gerçek pencerede elle denenmedi |
 | A-2 | Ölçüldü, **alınmadı** (aşağıda). Arama 0,03 / 0,10 ile kaldı (`SEARCH_AT`) |
-| AT-A3 | **Açık.** Üç test aynı sayılarla kalıyor. Eşik, tohum, tolerans ve baseline değiştirilmedi |
+| AT-A3 | **Açık, karar bekliyor** (aşağıda "AT-A3 incelemesi"). Yöntem kuramsal tavanında; üç test yine kalıyor. Eşik, tohum, tolerans ve baseline değiştirilmedi |
 | A-3 | Bekliyor: gerçek cihaz sonucu gerekli |
 | CAL-A04, M04, M05, M06, M07, M09 | Profil çıkarıldı, kazanç yok, kod yazılmadı (aşağıda) |
 | CAL-M10, K11 | Kod yazılmadı. M10: bellek bütçesi balast için zaten uygulanıyor, faz sırasını değiştirmek için ölçülmüş bir gerekçe yok. K11: örnekleme pilin güncelleme süresine zaten uyuyor; gerçek pil kabulü açık |
@@ -75,6 +75,31 @@ Kabul şartı saf gürültüde sıfırdı. Büyük etkilerde üç makine kazand�
 planında (`plan`, `calib::EXCLUDED` ve elle bırakılan donanım ayarları dışında). Kuralın değeri ölçüldüyse ortak arama onu tartıyor
 ve ancak güvenle daha kötüyse (`KEEP_Z`) bırakıyor. Yani K-2 artık "hangi ayar ölçülsün" değil, "kural değerine tanınan bu öncelik
 kalksın mı" sorusu. Simülatör kuralları (`decide_full`) çalıştırmadığı için simülasyonla sınanamıyor.
+
+**AT-A3 incelemesi.** Bulunan ve düzeltilen hata: `model::fit_core` aykırı koşunun ağırlığını ikinci turda geri açıyordu ve
+gürültüyü aykırılar tam ağırlıktayken tahmin ediyordu (`MODEL_VERSION` 8).
+
+| Ölçüm (eski → yeni) | Tespit | Yanlış alarm | Diğer |
+|---|---|---|---|
+| 10 makine × 5 tohum, aynı kayıtlı koşular (7/19/43 ve yeni makineler) | 967/1081 → 1046/1125 (0,895 → 0,930) | 28/862 → 22/862 | Etki hatası 0,0167 → 0,0156 |
+| 8 yeni makine × 3 tohum, baştan sona | 437/473 → 454/495 (0,924 → 0,917) | 14/402 → 17/402 | Karar kaybı 0,0977 → 0,0888 (p = 0,06); kapsama 0,858 → 0,892 |
+| `seen_independent_holdout` 71 / 113 / 181 | 0,886 / 0,955 / 0,905 → **0,878** / 0,930 / 0,934 | 0,028 / 0,023 / 0,031 → 0,014 / 0,045 / 0,000 | **Kaldı** (71) |
+| `seen_test_rates`, makine 7 | 0,964 → 0,982 | 4/42 → 4/42 | **Kaldı** (sınır 2/42) |
+| `sim_regression` | | 4/42 | **Kaldı**: Gaming kaybı 0,141, `classic` yanlış karar 0,229 ve kapsama 0,833 de tolerans dışı |
+| `loso_against_loo`, `optimism_sim_regression` | | | Geçti; oturum sapması 0,10'da LOSO kapsaması 0,71 → 0,65 |
+
+Neden kodla kapanmıyor:
+
+- "Güçlü" etki, gerçek değeri modelin kendi belirsizliğinin 3 katı olan etkidir; görülme eşiği ise 2,7–3,2 kat. Sınırdaki etkileri
+  kusursuz bir test de kaçırır. Kusursuz kalibre testin aynı ayarlardaki tespiti **0,927**, kodunki 0,930. Bir makinede (601) tavan
+  0,77; orada 0,90 hiçbir yöntemle tutmaz.
+- `SEEN_ALPHA` %3 yanlış alarma izin verir, ölçülen %2,6. Gerçek oran %3 iken `sim_regression` sınırı (1/42) yalnız %64, makine 7
+  sınırı (2/42) %87, makine 43 sınırı (1/36) %71 olasılıkla geçilir. Üçünü ve üç bağımsız makineyi birlikte geçmek şansa kalır.
+- `sim_regression` 3 tohumla kaybı ±0,03'e bağlar; doğru bir model değişikliği de onu iki yönde oynatır.
+- Denenip yarar vermeyenler: bağlı değerler için tam eşik, birleşik (omnibus) test, etkileşimleri bilen kâhin.
+
+Kalan iş ölçüt kararıdır, kullanıcıya soruldu. Ayrı bir bulgu: büyük etkileri daha az bastıran ayar başına önsel, etki hatasını
+0,0156 → 0,0138 indirdi (aynı kayıtlı koşular). AT-A3'ü etkilemiyor, yazılmadı.
 
 ## 1. Kısa durum
 

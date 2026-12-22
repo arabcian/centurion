@@ -32,6 +32,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   compares both sides per game, with a 95% interval. Not tried with a real game yet.
 
 ### Calibration
+- Stray runs keep their low weight in the model. Before, the second pass gave it back and the noise was overestimated.
+  Models are refitted once after the update.
 - Why a run counts less (busy machine, display, power limit …) is kept and shown.
 - Weak or old runs no longer count as full coverage: the first session on a new kernel measures every value there again.
 - The accuracy in another session is shown per phase and objective, with a note where a phase should be measured again.
