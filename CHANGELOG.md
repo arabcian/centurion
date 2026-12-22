@@ -149,6 +149,11 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   repeat; the first readings could still be from before the capture. With too few new values, the report says so and gives no
   difference.
 
+### Testing: driver options and sleep across restarts
+- NVIDIA Options tracks a driver option changed in its editor across restarts: the value before the change, Centurion's
+  saved value, the running value and every other source on one row. A saved value counts as loaded only when the running
+  value matches. Restoring the original value is followed the same way. **Not tested on NVIDIA hardware yet**.
+
 ### Testing: what a WMI code means
 - The WMI Events tab names the notification codes it knows, from their GUIDs: power mode, thermal mode, charging mode, Lenovo
   hotkey and more. On the Legion Pro 7 16AFR10H it also says which action was seen to send a code (Fn+Q, Fn+Space, charger). The

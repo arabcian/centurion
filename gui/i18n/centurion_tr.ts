@@ -38242,6 +38242,9 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
             <source>Load end marked</source>
             <translation>Yük bitişi işaretlendi</translation>
         </message>
+        <message><source>Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücü güncellemesinden önce bir referans kaydedin. Buradaki düzenleyicide kaydedilen değişiklik, bir sonraki referansa kadar izlenir. Yeniden açılıştan sonra tekrar okuyun, her deneyde tek bir değişkeni değiştirin ve ilgili uyanma davranışını, profil aracı erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
+        <message><source>Tracked driver option changes: %1. Read the running values to see whether they were loaded.</source><translation>İzlenen sürücü seçeneği değişiklikleri: %1. Yüklenip yüklenmediklerini görmek için etkin değerleri okuyun.</translation></message>
+        <message><source>The change was saved, but it cannot be tracked after a restart.</source><translation>Değişiklik kaydedildi, ancak yeniden açılıştan sonra izlenemeyecek.</translation></message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -38956,6 +38959,27 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
             <source>%1%</source>
             <translation>%%1</translation>
         </message>
+        <message><source>No override saved</source><translation>Kayıtlı değer yok</translation></message>
+        <message><source>Set by another source</source><translation>Başka bir kaynakta ayarlı</translation></message>
+        <message><source>Override removed before this boot</source><translation>Kayıt bu açılıştan önce kaldırıldı</translation></message>
+        <message><source>Override removed. Waiting for the next module load</source><translation>Kayıt kaldırıldı. Modülün yeniden yüklenmesi bekleniyor</translation></message>
+        <message><source>The tracked override is no longer in Centurion's file</source><translation>İzlenen değer artık Centurion dosyasında yok</translation></message>
+        <message><source>Saved. The running value cannot be read, so loading is not confirmed</source><translation>Kaydedildi. Etkin değer okunamadığı için yüklendiği doğrulanamıyor</translation></message>
+        <message><source>The same value was already running before the change</source><translation>Aynı değer değişiklikten önce de çalışıyordu</translation></message>
+        <message><source>Loaded. The running value matches</source><translation>Yüklendi. Etkin değer eşleşiyor</translation></message>
+        <message><source>Another source overrides the saved value</source><translation>Başka bir kaynak kayıtlı değeri geçersiz kılıyor</translation></message>
+        <message><source>Not loaded after a restart. Check whether the initramfs was rebuilt</source><translation>Yeniden açılıştan sonra yüklenmedi. initramfs'in yeniden oluşturulduğunu kontrol edin</translation></message>
+        <message><source>Saved. Waiting for the next module load</source><translation>Kaydedildi. Modülün yeniden yüklenmesi bekleniyor</translation></message>
+        <message><source>Saved, but not the running value</source><translation>Kaydedildi, ancak etkin değer farklı</translation></message>
+        <message><source>Option Changes</source><translation>Seçenek Değişiklikleri</translation></message>
+        <message><source>Saved by Centurion</source><translation>Centurion kaydı</translation></message>
+        <message><source>Also set in</source><translation>Diğer kaynaklar</translation></message>
+        <message><source>State</source><translation>Durum</translation></message>
+        <message><source>Before is the value that was running when a change was saved in the editor here. Without a tracked change it comes from the saved baseline.</source><translation>Önceki değer, buradaki düzenleyicide değişiklik kaydedildiği anda etkin değerdir. İzlenen bir değişiklik yoksa kaydedilmiş referanstan alınır.</translation></message>
+        <message><source>Not set</source><translation>Ayarlı değil</translation></message>
+        <message><source>The saved configuration could not be read</source><translation>Kayıtlı yapılandırma okunamadı</translation></message>
+        <message><source>Related Driver Settings</source><translation>İlgili Sürücü Ayarları</translation></message>
+        <message><source>Shown for context only. Keep them unchanged during an experiment.</source><translation>Yalnızca bilgi içindir. Deney sırasında bunları değiştirmeyin.</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>

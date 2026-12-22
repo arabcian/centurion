@@ -12,6 +12,7 @@
 #include "nvmeload.h"
 #include "privileged.h"
 #include "systemdiagnostics.h"
+#include "userhelper.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -57,6 +58,19 @@ void readInBackground(QObject *owner, Work work, Complete complete) {
 QSettings testingSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
 }
+
+QJsonObject savedObject(const char *key) {
+    const QByteArray saved = testingSettings().value(QLatin1String(key)).toByteArray();
+    return saved.size() <= 8192 ? QJsonDocument::fromJson(saved).object() : QJsonObject{};
+}
+
+bool saveObject(const char *key, const QJsonObject &value) {
+    auto settings = testingSettings();
+    settings.setValue(QLatin1String(key), QJsonDocument(value).toJson(QJsonDocument::Compact));
+    settings.sync();
+    return settings.status() == QSettings::NoError;
+}
+constexpr char NvidiaBaseline[] = "healthTesting/nvidiaBaseline", NvidiaChanges[] = "healthTesting/nvidiaChanges";
 
 QLabel *note(const QString &text, QWidget *parent) {
     auto *label = new QLabel(text, parent);
@@ -178,12 +192,13 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     nvmeLayout->insertWidget(nvmeLayout->indexOf(nvme.view), nvmeCharts_);
 
     auto &nvidia = addTab(Nvidia, tr("NVIDIA Options"),
-        tr("Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events."));
+        tr("Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events."));
     nvidiaRead_ = addButton(nvidia, tr("Read running values"), [this] { readNvidia(false); });
     nvidiaBaselineButton_ = addButton(nvidia, tr("Save baseline"), [this] { readNvidia(true); });
-    const QByteArray saved = testingSettings().value(QStringLiteral("healthTesting/nvidiaBaseline")).toByteArray();
-    if (saved.size() <= 8192) nvidiaBaseline_ = QJsonDocument::fromJson(saved).object();
-    if (!nvidiaBaseline_.isEmpty()) nvidia.status->setText(tr("A local NVIDIA baseline is saved."));
+    nvidiaBaseline_ = savedObject(NvidiaBaseline);
+    nvidiaRecords_ = savedObject(NvidiaChanges);
+    if (!nvidiaRecords_.isEmpty()) nvidia.status->setText(tr("Tracked driver option changes: %1. Read the running values to see whether they were loaded.").arg(QStringList(nvidiaRecords_.keys()).join(QStringLiteral(", "))));
+    else if (!nvidiaBaseline_.isEmpty()) nvidia.status->setText(tr("A local NVIDIA baseline is saved."));
 
     auto &limits = addTab(Limits, tr("Power Limit Drift"),
         tr("Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. For a change that comes rarely, observe for 30 or 60 minutes; the observation goes on while you use other pages."));
@@ -310,7 +325,12 @@ void TestingPage::restoreAll() {
         QJsonObject{{"op", "testing_restore"}, {"all", true}}, this, [this](const privileged::Result &result) {
             restoring_ = false;
             notice_->setText(result.ok() ? tr("All original values are back.") : result.message());
+            const auto overrides = changes_.nvidia;
             readChanges();
+            for (const auto &change : overrides)
+                if (!changes_.nvidia.contains(change))
+                    trackNvidia(change.value("id").toString(), change.value("applied").toArray().at(0).toString(),
+                                change.value("original").toArray().at(0).toString());
         }, 175000);
 }
 
@@ -384,6 +404,7 @@ void TestingPage::openKnobs(const QString &section) {
     connect(enableWrites_, &QCheckBox::toggled, dialog, [dialog](bool unlocked) {
         if (!unlocked) dialog->revoke();
     });
+    connect(dialog, &TestingKnobDialog::nvidiaSaved, this, &TestingPage::trackNvidia);
     dialog->open();
 }
 
@@ -735,26 +756,37 @@ void TestingPage::readNvidia(bool baseline) {
     updateControls();
     const auto epoch = lockEpoch_;
     readInBackground(this, [] { return healthtesting::nvidiaSnapshot(); }, [this, baseline, epoch](QJsonObject snapshot) {
-        nvidiaBusy_ = false;
-        if (epoch != lockEpoch_) { updateControls(); return; }
-        nvidiaNow_ = std::move(snapshot);
-        if (baseline) {
-            bool readable = false;
-            const auto fields = nvidiaNow_.value(QStringLiteral("options")).toObject();
-            for (const auto &item : fields) readable |= !item.toObject().value(QStringLiteral("value")).toString().isEmpty();
-            if (readable) {
-                auto settings = testingSettings();
-                settings.setValue(QStringLiteral("healthTesting/nvidiaBaseline"), QJsonDocument(nvidiaNow_).toJson(QJsonDocument::Compact));
-                settings.sync();
-                if (settings.status() == QSettings::NoError) {
-                    nvidiaBaseline_ = nvidiaNow_;
-                    panes_[Nvidia].status->setText(tr("Saved as the comparison baseline."));
-                } else panes_[Nvidia].status->setText(tr("Could not save the local baseline."));
-            } else panes_[Nvidia].status->setText(tr("No readable options to save."));
-        } else panes_[Nvidia].status->setText(tr("Read complete."));
-        showReport(Nvidia, healthtesting::nvidiaOptions(nvidiaBaseline_, nvidiaNow_));
-        updateControls();
+        // The configured values: every modprobe.d file and the kernel command line. Read as the user.
+        userhelper::runProgram(privileged::helperPath(QStringLiteral("tune-helper")), {}, QJsonObject{{"op", "nvreg_describe"}}, this,
+                               [this, baseline, epoch, snapshot = std::move(snapshot)](const QJsonObject &config) {
+            nvidiaBusy_ = false;
+            if (epoch != lockEpoch_) { updateControls(); return; }
+            nvidiaNow_ = snapshot;
+            if (baseline) {
+                bool readable = false;
+                const auto fields = nvidiaNow_.value(QStringLiteral("options")).toObject();
+                for (const auto &item : fields) readable |= !item.toObject().value(QStringLiteral("value")).toString().isEmpty();
+                if (readable) {
+                    if (saveObject(NvidiaBaseline, nvidiaNow_)) {
+                        nvidiaBaseline_ = nvidiaNow_;
+                        // A new starting point ends the experiments of earlier boots. A change saved in this boot still waits.
+                        for (const auto &name : nvidiaRecords_.keys())
+                            if (nvidiaRecords_.value(name).toObject().value(QStringLiteral("boot")) != nvidiaNow_.value(QStringLiteral("boot"))) nvidiaRecords_.remove(name);
+                        saveObject(NvidiaChanges, nvidiaRecords_);
+                        panes_[Nvidia].status->setText(tr("Saved as the comparison baseline."));
+                    } else panes_[Nvidia].status->setText(tr("Could not save the local baseline."));
+                } else panes_[Nvidia].status->setText(tr("No readable options to save."));
+            } else panes_[Nvidia].status->setText(tr("Read complete."));
+            showReport(Nvidia, healthtesting::nvidiaOptions(nvidiaBaseline_, nvidiaNow_, config, nvidiaRecords_));
+            updateControls();
+        });
     });
+}
+
+void TestingPage::trackNvidia(const QString &name, const QString &old, const QString &saved) {
+    nvidiaRecords_ = healthtesting::nvidiaTrack(nvidiaRecords_, name, old, saved, healthtesting::nvidiaSnapshot());
+    if (saveObject(NvidiaChanges, nvidiaRecords_)) readNvidia(false);
+    else panes_[Nvidia].status->setText(tr("The change was saved, but it cannot be tracked after a restart."));
 }
 
 void TestingPage::startWmi(bool idle) {

@@ -56,6 +56,7 @@ private:
     void cancelSampling();
     void readNvme();
     void readNvidia(bool baseline);
+    void trackNvidia(const QString &name, const QString &old, const QString &saved);
     void startWmi(bool idle);
     void beginWmiWindow();
     void stopWmi(bool complete);
@@ -117,7 +118,7 @@ private:
     HelperStream *sleep_ = nullptr;
     QJsonObject sleepRun_;
     healthtesting::LinkRun linkRuns_[2];
-    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_;
+    QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_;
     QMap<uint, QStringList> wmiInventory_;
     healthtesting::WmiWindow idleWindow_, currentWindow_;
     QList<healthtesting::WmiWindow> actionWindows_;

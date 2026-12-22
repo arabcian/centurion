@@ -78,6 +78,9 @@ const Parameter parameters[] = {
     {"RestrictProfilingToAdminUsers", QT_TRANSLATE_NOOP("HealthTesting", "Check the required profiler as your normal user. Relaxing the restriction grants wider access to GPU performance counters.")},
     {"EnableGpuFirmwareLogs", QT_TRANSLATE_NOOP("HealthTesting", "Check whether firmware messages add useful context to a repeatable GSP problem.")},
 };
+/// Not edited here, but they decide what a suspend or power experiment can show.
+const char *const relatedParameters[] = {"UseKernelSuspendNotifiers", "PreserveVideoMemoryAllocations",
+                                         "EnableS0ixPowerManagement", "DynamicPowerManagement"};
 
 QString scalar(const QString &value) {
     static const QRegularExpression pattern(QStringLiteral(R"(^(?:[0-9]{1,20}|0[xX][0-9a-fA-F]{1,16}|[YNyn])$)"));
@@ -208,6 +211,7 @@ ChangeLog changeLog(const QString &root) {
         const auto change = entry.toObject();
         // Saved NVIDIA overrides outlive a restart. Everything else is reset by it.
         const bool saved = change.value("kind") == QLatin1String("nvidia");
+        if (saved) out.nvidia << change;
         if (thisBoot || saved) out.active.prepend(changeText(change));
         else if (unclean) out.crashed.prepend(changeText(change));
     }
@@ -1005,38 +1009,146 @@ QJsonObject nvidiaSnapshot(const QString &root) {
     };
     QJsonObject fields;
     for (const auto &param : parameters) fields.insert(QLatin1String(param.key), running(QLatin1String(param.key)));
+    QJsonObject related;
+    for (const auto *key : relatedParameters) related.insert(QLatin1String(key), running(QLatin1String(key)));
     return QJsonObject{{"version", rd(root, QStringLiteral("/sys/module/nvidia/version"))},
                        {"boot", rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"))},
                        {"s0ix", running(QStringLiteral("EnableS0ixPowerManagement")).value(QStringLiteral("value"))},
-                       {"options", fields}};
+                       {"options", fields}, {"related", related}};
 }
 
-diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now) {
+namespace {
+bool sameOption(const QString &a, const QString &b) {
+    const auto x = scalar(a), y = scalar(b);
+    return x.isEmpty() || y.isEmpty() ? a == b : x == y;
+}
+
+/// Where one option is configured: Centurion's own file and everything else, in modprobe's order.
+struct OptionConfig {
+    QString saved, final;   // Centurion's override; the value of the last source
+    QStringList others;     // "file = value"
+    bool ours = false;      // Centurion's file is the last source
+};
+OptionConfig optionConfig(const QJsonObject &config, const QString &name) {
+    OptionConfig out;
+    const QString file = config.value(QStringLiteral("file")).toString();
+    for (const auto &item : config.value(QStringLiteral("params")).toArray()) {
+        const auto param = item.toObject();
+        if (param.value(QStringLiteral("name")).toString() != name || param.value(QStringLiteral("module")).toString() != QLatin1String("nvidia")) continue;
+        for (const auto &entry : param.value(QStringLiteral("sources")).toArray()) {
+            const QString source = entry.toObject().value(QStringLiteral("source")).toString();
+            out.final = entry.toObject().value(QStringLiteral("value")).toString();
+            out.ours = source == file;
+            if (out.ours) out.saved = out.final;
+            else out.others << QStringLiteral("%1 = %2").arg(source, out.final);
+        }
+    }
+    return out;
+}
+
+/// What can be said about one option. A saved value counts as applied only when the running value matches it.
+QString optionState(const QJsonObject &record, const OptionConfig &config, const QString &running, const QString &boot, diag::Level &level) {
+    level = diag::Level::Info;
+    const bool tracked = !record.isEmpty();
+    const QString then = record.value(QStringLiteral("boot")).toString(), before = record.value(QStringLiteral("before")).toString();
+    const bool known = !boot.isEmpty() && !then.isEmpty();
+    if (config.saved.isEmpty()) {
+        if (!tracked) return config.others.isEmpty() ? Text::tr("No override saved") : Text::tr("Set by another source");
+        if (record.value(QStringLiteral("saved")).toString().isEmpty())
+            return known && then != boot ? Text::tr("Override removed before this boot") : Text::tr("Override removed. Waiting for the next module load");
+        level = diag::Level::Review;
+        return Text::tr("The tracked override is no longer in Centurion's file");
+    }
+    if (running.isEmpty()) {
+        level = diag::Level::Unknown;
+        return Text::tr("Saved. The running value cannot be read, so loading is not confirmed");
+    }
+    if (sameOption(config.saved, running)) {
+        if (tracked && sameOption(before, running)) return Text::tr("The same value was already running before the change");
+        if (tracked) level = diag::Level::Ok;
+        return Text::tr("Loaded. The running value matches");
+    }
+    if (!config.ours && !sameOption(config.final, config.saved)) {
+        level = diag::Level::Review;
+        return Text::tr("Another source overrides the saved value");
+    }
+    if (known && then != boot) {
+        level = diag::Level::Review;
+        return Text::tr("Not loaded after a restart. Check whether the initramfs was rebuilt");
+    }
+    return known ? Text::tr("Saved. Waiting for the next module load") : Text::tr("Saved, but not the running value");
+}
+}
+
+QJsonObject nvidiaTrack(QJsonObject records, const QString &name, const QString &old, const QString &saved, const QJsonObject &snapshot) {
+    const QString running = snapshot.value(QStringLiteral("options")).toObject().value(name.mid(6)).toObject().value(QStringLiteral("value")).toString();
+    const auto boot = snapshot.value(QStringLiteral("boot"));
+    auto record = records.value(name).toObject();
+    // Saving again before the first change was loaded continues the same experiment.
+    if (record.isEmpty() || record.value(QStringLiteral("boot")) != boot || record.value(QStringLiteral("before")).toString() != running)
+        record = {{"before", running}, {"old", old}, {"boot", boot}, {"version", snapshot.value(QStringLiteral("version"))}};
+    record.insert(QStringLiteral("saved"), saved);
+    if (sameOption(record.value(QStringLiteral("old")).toString(), saved)) records.remove(name);
+    else records.insert(name, record);
+    return records;
+}
+
+diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now, const QJsonObject &config, const QJsonObject &records) {
     auto out = report(QStringLiteral("nvidia"), Text::tr("NVIDIA Driver Options"));
-    diag::Table table;
-    table.title = Text::tr("Running Module Values");
-    table.headers = {Text::tr("Parameter"), Text::tr("Baseline"), Text::tr("Running"), Text::tr("Source"), Text::tr("How to test")};
+    diag::Table table, related, guide;
+    table.title = Text::tr("Option Changes");
+    table.headers = {Text::tr("Parameter"), Text::tr("Before"), Text::tr("Saved by Centurion"), Text::tr("Running"), Text::tr("Source"),
+                     Text::tr("Also set in"), Text::tr("State")};
+    table.note = Text::tr("Before is the value that was running when a change was saved in the editor here. Without a tracked change it comes from the saved baseline.");
+    guide.title = Text::tr("How to test");
+    guide.headers = {Text::tr("Parameter"), Text::tr("How to test")};
+    const bool configured = config.contains(QStringLiteral("params"));
+    const QString boot = now.value(QStringLiteral("boot")).toString();
+    const auto unset = [](const QString &v) { return v.isEmpty() ? Text::tr("Not set") : v; };
+    const auto sourceName = [](const QString &source) { return source == QLatin1String("unreadable") ? Text::tr("Unreadable") : shown(source); };
     const auto a = before.value(QStringLiteral("options")).toObject(), b = now.value(QStringLiteral("options")).toObject();
     for (const auto &p : parameters) {
-        const QString key = QLatin1String(p.key);
+        const QString key = QLatin1String(p.key), name = QStringLiteral("NVreg_") + key;
         const auto current = b.value(key).toObject();
-        const QString first = scalar(a.value(key).toObject().value(QStringLiteral("value")).toString());
+        const auto record = records.value(name).toObject();
+        const QString first = scalar(record.isEmpty() ? a.value(key).toObject().value(QStringLiteral("value")).toString()
+                                                      : record.value(QStringLiteral("before")).toString());
         const QString last = scalar(current.value(QStringLiteral("value")).toString());
-        const QString source = current.value(QStringLiteral("source")).toString();
-        table.add({QStringLiteral("NVreg_") + key, shown(first), shown(last),
-                   source == QLatin1String("unreadable") ? Text::tr("Unreadable") : shown(source), Text::tr(p.purpose)},
-                  !first.isEmpty() && !last.isEmpty() && first != last ? diag::Level::Review : diag::Level::Info);
+        const auto options = optionConfig(config, name);
+        diag::Level level = diag::Level::Unknown;
+        const QString state = configured ? optionState(record, options, last, boot, level) : Text::tr("The saved configuration could not be read");
+        if (!record.isEmpty()) out.add(level, QStringLiteral("%1 · %2").arg(name, state));
+        else if (!first.isEmpty() && !last.isEmpty() && first != last) level = diag::Level::Review;
+        const QString saved = !configured ? Text::tr("Unknown")
+            : record.isEmpty() ? unset(options.saved) : QStringLiteral("%1 → %2").arg(unset(record.value(QStringLiteral("old")).toString()), unset(options.saved));
+        table.add({name, shown(first), saved, shown(last), sourceName(current.value(QStringLiteral("source")).toString()),
+                   !configured ? Text::tr("Unknown") : options.others.isEmpty() ? QStringLiteral("—") : options.others.join(QStringLiteral(" · ")), state}, level);
+        guide.add({name, Text::tr(p.purpose)});
     }
-    const QString v0 = before.value(QStringLiteral("version")).toString(), v1 = now.value(QStringLiteral("version")).toString();
+    related.title = Text::tr("Related Driver Settings");
+    related.headers = {Text::tr("Parameter"), Text::tr("Baseline"), Text::tr("Running"), Text::tr("Source")};
+    related.note = Text::tr("Shown for context only. Keep them unchanged during an experiment.");
+    const auto c = before.value(QStringLiteral("related")).toObject(), d = now.value(QStringLiteral("related")).toObject();
+    for (const auto *key : relatedParameters) {
+        const auto current = d.value(QLatin1String(key)).toObject();
+        const QString first = c.value(QLatin1String(key)).toObject().value(QStringLiteral("value")).toString(), last = current.value(QStringLiteral("value")).toString();
+        related.add({QStringLiteral("NVreg_") + QLatin1String(key), shown(first), shown(last), sourceName(current.value(QStringLiteral("source")).toString())},
+                    !first.isEmpty() && !last.isEmpty() && first != last ? diag::Level::Review : diag::Level::Info);
+    }
+    QString v0 = before.value(QStringLiteral("version")).toString();
+    const QString v1 = now.value(QStringLiteral("version")).toString();
+    for (const auto &record : records) {
+        const auto version = record.toObject().value(QStringLiteral("version")).toString();
+        if (!version.isEmpty() && version != v1) v0 = version;
+    }
     if (v1.isEmpty()) out.add(diag::Level::Unknown, Text::tr("Running NVIDIA module version unavailable."));
     else if (!v0.isEmpty() && v0 != v1) out.add(diag::Level::Review, Text::tr("Driver version changed from %1 to %2.").arg(v0, v1));
     else out.add(diag::Level::Info, Text::tr("Running driver %1").arg(v1));
-    const QString boot = now.value(QStringLiteral("boot")).toString();
     if (!boot.isEmpty() && boot == before.value(QStringLiteral("boot")).toString())
         out.add(diag::Level::Info, Text::tr("Baseline and current values were read in the same boot."));
     if (now.value(QStringLiteral("s0ix")).toString() == QLatin1String("0"))
         out.add(diag::Level::Info, Text::tr("S0ix is disabled. This run cannot evaluate its VRAM threshold."));
-    out.tables << table;
+    out.tables << table << related << guide;
     return out;
 }
 
