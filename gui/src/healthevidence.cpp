@@ -8,6 +8,7 @@
 #include "incidentfocus.h"
 #include "privileged.h"
 #include "theme.h"
+#include "healthboard.h"
 
 #include <QComboBox>
 #include <QGridLayout>
@@ -19,6 +20,7 @@
 #include <QStackedWidget>
 #include <QSignalBlocker>
 #include <QTimer>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 static const QString FOCUS_KEY = QStringLiteral("health/evidenceFocus");
@@ -53,9 +55,10 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
         layout->setContentsMargins(8, 7, 8, 7);
     }
     auto *row = new QHBoxLayout;
+    auto *filterRow = new QHBoxLayout;
     scan_ = new QPushButton(tr("Scan this boot"));
     glyphs::button(scan_, "lens");
-    row->addWidget(scan_);
+    if (!experimental) row->addWidget(scan_);
     component_ = new QComboBox;
     component_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     component_->setMinimumContentsLength(12);
@@ -66,12 +69,12 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     glyphs::button(nextFinding_, "notice");
     nextFinding_->hide();
     row->addWidget(nextFinding_);
-    layout->addLayout(row);
+    if (!experimental) layout->addLayout(row);
     status_ = new QLabel(tr("Scan once to check all components. Select a component to read its report."));
     status_->setWordWrap(true);
     status_->setAlignment(Qt::AlignLeft | Qt::AlignTop);  // before a scan it is the only content: keep it under the button
     status_->setProperty("role", "muted");
-    layout->addWidget(status_);
+    if (!experimental) layout->addWidget(status_);
     focus_ = new QComboBox;
     focus_->setEditable(true);
     focus_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -80,7 +83,7 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     focus_->setAccessibleName(tr("Filter all reports"));
     focus_->lineEdit()->setPlaceholderText(tr("Filter all reports by CPU, PCI address or error code…"));
     focus_->lineEdit()->setClearButtonEnabled(true);
-    layout->addWidget(focus_);
+    if (!experimental) layout->addWidget(focus_);
     reports_ = new QStackedWidget;
     for (const Component &c : COMPONENTS) {
         auto *view = new DiagReportView;
@@ -93,33 +96,58 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     }
     static constexpr const char *pictures[] = {"cores", "terminal", "memory", "link", "disk", "folder", "card", "display", "temp", "usb", "audio", "wifi", "chip"};
     if (experimental) {
-        // Before a scan the page shows what it covers, in rows of 4, 5 and 4: a component starts the scan with its report chosen.
-        preview_ = new QWidget;
-        auto *grid = new QGridLayout(preview_);
-        grid->setContentsMargins(0, theme::GAP_XS, 0, 0);
-        grid->setSpacing(theme::GAP_S);
-        for (int c = 0; c < 20; ++c) grid->setColumnStretch(c, 1);
+        // The components stand around the emblem that scans them; before a scan one of them starts it with its report chosen.
+        QList<std::pair<QString, QString>> subjects;
         for (int i = 0; i < component_->count(); ++i) {
-            const auto picture = QString::fromLatin1(pictures[i]);
-            component_->setItemIcon(i, glyphs::icon(picture));
-            auto *card = new QPushButton(glyphs::icon(picture, glyphs::Engine::Tile), QString(component_->itemText(i)).replace(QLatin1Char('&'), QStringLiteral("&&")));
-            card->setIconSize({30, 30});
-            card->setMinimumHeight(52);
-            card->setCursor(Qt::PointingHandCursor);
-            connect(card, &QPushButton::clicked, this, [this, i] { component_->setCurrentIndex(i); collect(); });
-            const int row = i < 4 ? 0 : i < 9 ? 1 : 2, at = i - (row == 0 ? 0 : row == 1 ? 4 : 9), span = row == 1 ? 4 : 5;
-            grid->addWidget(card, row, at * span, 1, span);
+            component_->setItemIcon(i, glyphs::icon(QString::fromLatin1(pictures[i])));
+            subjects.append({QString::fromLatin1(pictures[i]), component_->itemText(i)});
         }
-        grid->setRowStretch(3, 1);
-        layout->addWidget(preview_, 1);
+        deck_ = new healthboard::Deck(subjects, tr("Nothing scanned yet"), QString(), scan_);
+        status_->setAlignment(Qt::AlignCenter);
+        deck_->note()->hide();
+        deck_->say(tr("Nothing scanned yet"), {});
+        deck_->addStatus(status_);
+        for (int i = 0; i < subjects.size(); ++i) {
+            deck_->cells().at(i)->setCheckable(true);
+            connect(deck_->cells().at(i), &QPushButton::clicked, this, [this, i] { choose(i); });
+        }
+        auto *page = new QWidget;
+        auto *column = new QVBoxLayout(page);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(theme::GAP_S);
+        column->addWidget(deck_, 5);
+        // Under it the report of the chosen one, with the filter over all reports.
+        auto *panel = new QFrame;
+        panel->setObjectName(QStringLiteral("healthRail"));
+        auto *inside = new QVBoxLayout(panel);
+        inside->setContentsMargins(16, 10, 16, 10);
+        inside->setSpacing(theme::GAP_S);
+        filterRow->addWidget(component_);
+        filterRow->addWidget(focus_, 1);
+        filterRow->addWidget(nextFinding_);
+        inside->addLayout(filterRow);
+        inside->addWidget(reports_, 1);
+        detail_ = panel;
+        detail_->hide();
+        detail_->setMinimumHeight(270);
+        column->addWidget(detail_, 4);
+        auto *scroll = new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(page);
+        pageparts::even(scroll);
+        layout->addWidget(scroll, 1);
+    } else {
+        delete filterRow;
+        layout->addWidget(reports_, 1);
     }
-    layout->addWidget(reports_, 1);
     // Keep filters and export controls out of the way until there is evidence to inspect.
     reports_->hide();
     focus_->hide();
     component_->hide();
-    layout->setAlignment(Qt::AlignTop);
+    if (!experimental) layout->setAlignment(Qt::AlignTop);
     connect(component_, &QComboBox::currentIndexChanged, reports_, &QStackedWidget::setCurrentIndex);
+    if (deck_) connect(component_, &QComboBox::currentIndexChanged, this, [this] { syncDeck(); });
     connect(nextFinding_, &QPushButton::clicked, this, [this] {
         for (int step = 1; step <= component_->count(); ++step) {
             const int i = (component_->currentIndex() + step) % component_->count();
@@ -217,9 +245,38 @@ void HealthEvidencePage::display(const QJsonObject &r) {
     if (first >= 0 && views_.at(component_->currentIndex())->report().verdict() < diag::Level::Review)
         component_->setCurrentIndex(first);
     layout()->setAlignment(Qt::Alignment());
-    if (preview_) preview_->hide();
     component_->show();
     focus_->show();
     reports_->show();
     nextFinding_->setVisible(count > 1);
+    if (!deck_) return;
+    detail_->show();
+    int messages = 0, read = 0;
+    for (int i = 0; i < views_.size(); ++i) {
+        const auto &report = views_.at(i)->report();
+        const int open = report.count(diag::Level::Review) + report.count(diag::Level::Attention);
+        messages += open;
+        const auto level = report.verdict();
+        if (level != diag::Level::Unknown) ++read;
+        auto *cell = deck_->cells().at(i);
+        if (level == diag::Level::Attention) cell->setResult(tr("%1 to review").arg(open), theme::DANGER);
+        else if (level == diag::Level::Review) cell->setResult(tr("%1 to review").arg(open), theme::WARN);
+        else if (level == diag::Level::Ok) cell->setResult(tr("Clean"), theme::OK);
+        else cell->setResult(level == diag::Level::Unknown ? tr("Not available") : diag::levelName(level), theme::FG_DIM);
+    }
+    deck_->seal()->setMark(messages ? healthboard::Mark::Watch : healthboard::Mark::Look);
+    deck_->say(messages == 1 ? tr("1 finding to review") : messages ? tr("%1 findings to review").arg(messages) : tr("Nothing to review"), {});
+    status_->setText(tr("%1 of %2 components read").arg(read).arg(views_.size()) + QStringLiteral(" · ") + status_->text());
+    syncDeck();
+}
+
+void HealthEvidencePage::choose(int component) {
+    component_->setCurrentIndex(component);
+    if (detail_->isHidden()) collect();
+    syncDeck();
+}
+
+void HealthEvidencePage::syncDeck() {
+    const bool open = !detail_->isHidden();
+    for (int i = 0; i < deck_->cells().size(); ++i) deck_->cells().at(i)->setChecked(open && i == component_->currentIndex());
 }

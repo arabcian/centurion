@@ -746,10 +746,19 @@ int sceneEngineTest(int argc, char **argv) {
         auto *list = tab.list_;
         CHECK(list->count() == 7);
         const auto rect = [&](int i) { return list->visualItemRect(list->item(i)); };
-        int columns = 1;
-        while (columns < 7 && rect(columns).top() == rect(0).top()) ++columns;
-        CHECK(columns >= 2 && columns <= 4 && rect(columns).left() == rect(0).left() && rect(columns).top() == rect(0).bottom() + 1);
-        CHECK(rect(columns - 1).right() < list->viewport()->width() && rect(columns - 1).right() > list->viewport()->width() - columns - 2);
+        if (theme::experimentalEnabled()) {
+            // The selected scene stands in the middle, larger than its neighbours, which mirror each other.
+            const int middle = list->currentRow(), n = list->count();
+            const QRect centre = rect(middle), before = rect((middle + n - 1) % n), after = rect((middle + 1) % n);
+            CHECK(std::abs(centre.center().x() - list->viewport()->rect().center().x()) <= 2);
+            CHECK(before.width() < centre.width() && std::abs(before.width() - after.width()) <= 1);
+            CHECK(std::abs((centre.center().x() - before.center().x()) - (after.center().x() - centre.center().x())) <= 2);
+        } else {
+            int columns = 1;
+            while (columns < 7 && rect(columns).top() == rect(0).top()) ++columns;
+            CHECK(columns >= 2 && columns <= 4 && rect(columns).left() == rect(0).left() && rect(columns).top() == rect(0).bottom() + 1);
+            CHECK(rect(columns - 1).right() < list->viewport()->width() && rect(columns - 1).right() > list->viewport()->width() - columns - 2);
+        }
         CHECK(list->item(2)->text() == "C" && list->item(2)->toolTip() == "C\nCustom · RGB");
         // Search finds a scene by what it sets, as before.
         tab.sceneSearch_->setText("rgb");

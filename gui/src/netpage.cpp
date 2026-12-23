@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "pagerefresh.h"
 #include "glyphs.h"
 #include "outputtables.h"
@@ -300,6 +301,14 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     lockedBox->addWidget(unlockBtn, 0, Qt::AlignCenter);
     lockedBox->addStretch(1);
     stack_->addWidget(lockedView);  // 0
+    if (theme::experimentalEnabled()) {
+        auto *scroll = pageparts::even(new QScrollArea);  // in a low window the page scrolls as a whole
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        content->setMinimumWidth(1);
+        scroll->setWidget(content);
+        stack_->addWidget(scroll);
+    } else
     stack_->addWidget(content);     // 1
     auto *v = new QVBoxLayout(content);
     v->setContentsMargins(8, 6, 8, 6);
@@ -328,10 +337,15 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
                                "A connection is counted when it closes. Totals are kept for 90 days.\n"
                                "Needs the daemon running; switching it on turns on conntrack byte counters."));
     top->addWidget(accounting_);
+    if (theme::experimentalEnabled()) {
+        status_->setAlignment(Qt::AlignCenter);
+        v->addWidget((new pageparts::ActionBar(nullptr, new pageparts::FoldRow({guard_, lan_, logConns_, accounting_}), nullptr))->bare());
+    }
     v->addLayout(top);
 
     tabs_ = new QTabWidget;
     v->addWidget(tabs_, 1);
+    if (theme::experimentalEnabled()) tabs_->setMinimumHeight(380);
     auto button = [](const char *text, QBoxLayout *l, bool danger = false) {
         auto *b = new QPushButton(QString::fromUtf8(text));
         if (danger) b->setObjectName(QStringLiteral("btnDanger"));
@@ -386,6 +400,14 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     conns_->setColumnWidth(4, 230);
     conns_->sortByColumn(0, Qt::AscendingOrder);
     vc->addWidget(conns_, 1);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({connInfo_});
+        filter_->setFixedWidth(320);
+        filter_->setProperty("pill", true);
+        vc->insertWidget(0, (new ActionBar(listening_, filter_, bAll))->bare());
+        vc->addWidget(new ActionBar(strip({bBlC, bKill}), new Keys(bInfoC, bWlC, bDetC), bExpC));
+    }
     tabs_->addTab(pc, "Connections");
 
     // ── Blocked ──

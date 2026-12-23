@@ -30,7 +30,7 @@ checks = {
     "no invented hardware health verdict": 'Only logged and available indicators are assessed' in overview,
     "dashboard priority sorting": 'std::stable_sort(sorted.begin(), sorted.end()' in overview,
     "recommendations lead to actual pages": 'Q_EMIT openPage(recommendedTarget_)' in overview,
-    "responsive overview": 'width >= (cardsFill ? 560 : 760) ? 2 : 1' in overview,
+    "responsive overview": 'width >= 760 ? 2 : 1' in overview and 'around ? 5 : wide >= 760 ? 4 : wide >= 440 ? 2 : 1' in (SRC / "healthboard.h").read_text(),
     "drive health summary and advanced table": 'detailsButton_->setCheckable(true)' in smart and 'cardsLayout_->addWidget(card)' in smart,
     "unknown drives not called healthy": 'insufficient ? tr("Not checked")' in smart,
     "tool groups do not depend on translated tab text": 'label == QLatin1String' not in health and 'property("toolKey")' in health,

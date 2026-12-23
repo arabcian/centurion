@@ -29,6 +29,9 @@ class SceneEngine;
 namespace experimentalui { class TemperaturePlot; }
 namespace livetiles { class Sparkline; class SensorCard; }
 
+namespace dials { class Ring; class Rotor; }
+namespace homeparts { class PowerMedal; }
+
 class HomeTab : public QWidget {
     Q_OBJECT
 public:
@@ -177,6 +180,9 @@ private:
     livetiles::SensorCard *cpuCard_ = nullptr, *gpuCard_ = nullptr;
     void buildProcessorCards();
     QLabel *gpuLiveDetail_ = nullptr, *sceneStatus_ = nullptr;
+    homeparts::PowerMedal *medal_ = nullptr;
+    QLabel *medalName_ = nullptr;
+    dials::Ring *batteryRing_ = nullptr;
     struct CcdRow { QLabel *name, *temp, *detail; };
     QMap<QString, CcdRow> ccdRows_;                // "CCD0" → its row in the CPU card
     CcdRow &ccdRow(const QString &name);
@@ -235,7 +241,7 @@ private:
     bool fnLockInverted_ = false;        // IdeaPad Gaming: the EC bit is "F-keys primary"
     QString kbdLed_;                     // white keyboard backlight LED directory
     QComboBox *kbdBl_ = nullptr;
-    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; QProgressBar *bar = nullptr; };
+    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; };
     QList<FanRow> fans_;
     // EC "Full Speed" flag: separate from fanN_target and persistent across
     // reboots (e.g. switched on in Windows). fullSpeedFile_ is empty when the

@@ -2,15 +2,15 @@
 struct HomeTabTest;
 
 #include <QFrame>
+#include <QLabel>
 #include <QList>
 #include <QWidget>
 
 #include <optional>
 
-class QBoxLayout;
-class QGridLayout;
 class QLabel;
 class QVBoxLayout;
+namespace dials { class Ring; }
 
 // Home → Live as equal-width reading tiles. Every row spans the full width and
 // holds equally wide tiles. Use the fewest rows that fit, balanced to within one tile.
@@ -40,6 +40,9 @@ public:
     // degree must not look like a peak. 0 = no scale.
     void setScale(double minSpan) { minSpan_ = minSpan; }
     void setHistory(int samples) { history_ = samples; }
+    // Along the foot of a card: the whole width, clipped to the card's corners, with the time covered and the
+    // range written above it. Shorter histories fill the width too, so a new trace is not a spike at the edge.
+    void setFlood(bool on) { flood_ = on; }
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 protected:
@@ -49,23 +52,29 @@ private:
     Series series_ = Series::Other;
     QList<double> values_;
     double warn_, danger_, minSpan_ = 0;
+    bool flood_ = false;
     int history_ = 60;  // 2 min at the Home poll interval
 };
 
-// A temperature as the crest of a helmet: a fan of ticks filled up to the reading, tinted from the
-// firmware's limit on, with a mark at the highest reading of this session. The number stands under the crest.
+// A temperature as the crest of a helmet: a fan of ticks filled up to the reading, tinted from the firmware's
+// limit on, with a mark at the highest reading of this session. The number stands in the disc under the crest.
 class CrestDial : public QWidget {
 public:
     CrestDial(Sparkline::Series series, QLabel *value, QWidget *parent = nullptr);
-    void setReading(const QString &text);  // the number under the crest
+    void setReading(const QString &text);  // the number in the disc
     void setValue(std::optional<double> celsius);
     void setLimit(std::optional<double> celsius);
-    QSize sizeHint() const override { return {250, 150}; }
-    QSize minimumSizeHint() const override;
+    // The colour the dial glows in and where, for the card behind it. Invalid without a reading.
+    QColor glow() const;
+    QPointF centre() const;
+    double size() const;
+    QSize sizeHint() const override { return {276, 226}; }
+    QSize minimumSizeHint() const override { return {190, 156}; }
 protected:
     bool event(QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
 private:
+    QColor ink() const;
     void arrange();
     void updateNote();
     int litTicks() const;
@@ -75,21 +84,43 @@ private:
     std::optional<double> now_, limit_, peak_;
 };
 
-// One processor on Home: the crest, a few readings beside it (below it in a narrow card) and the trace.
+// One processor on Home: the crest in the middle, one group of facts on each side of it, the trace along the foot.
+// The first two groups are the wings; further ones stand centred under the crest. A narrow card puts the wings there too.
 class SensorCard : public QFrame {
 public:
     SensorCard(const QString &title, const char *glyph, Sparkline::Series series, QLabel *value, QWidget *parent = nullptr);
     CrestDial *dial() const { return dial_; }
     Sparkline *trace() const { return trace_; }
-    // A row is shown while its labels are; `detail` is the small line under it.
+    void setSubtitle(const QString &text);
+    // Shown while `value` is not hidden; `detail` ("a · b · c") is one fact a line under a wing, one line otherwise.
     void addRow(QLabel *name, QLabel *value, QLabel *detail);
+    void setDetail(QLabel *detail, const QString &text);
+    QSize minimumSizeHint() const override;
+    QSize sizeHint() const override;
 protected:
-    void resizeEvent(QResizeEvent *event) override;
+    bool event(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
 private:
+    struct Group { QLabel *name, *value, *detail; };
+    QList<Group> shown() const;
+    bool wide(int width) const;
+    int headHeight() const;
+    int feet(const QList<Group> &groups, bool wings) const;
+    void arrange();
+    QLabel *title_, *subtitle_;
     CrestDial *dial_;
     Sparkline *trace_;
-    QBoxLayout *body_;
-    QGridLayout *rows_;
+    QList<Group> groups_;
+    QSize need_;
+};
+
+// One line of facts, cut with dots where the room ends.
+class FactLine final : public QLabel {
+public:
+    using QLabel::QLabel;
+    QSize minimumSizeHint() const override { return {0, sizeHint().height()}; }
+protected:
+    void paintEvent(QPaintEvent *event) override;
 };
 
 class TileGrid : public QWidget {
@@ -98,7 +129,10 @@ public:
     // Moves `caption` and `value` into a new tile. The tile is shown while `value`
     // is not explicitly hidden, so callers keep showing and hiding the value label. With `detail`, the
     // reading is one big number: its trace stands beside it and the detail line runs under both.
-    Sparkline *add(QLabel *caption, QLabel *value, QLabel *detail = nullptr);
+    // With `glyph` as well, a picture on a lit tile stands before them.
+    Sparkline *add(QLabel *caption, QLabel *value, QLabel *detail = nullptr, const QString &glyph = QString());
+    // A ring in place of the trace of a tile added before, for a share of a whole.
+    dials::Ring *addRing(QLabel *value, const char *const &ink);
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;

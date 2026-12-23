@@ -24,7 +24,12 @@ QString color(const QJsonObject &studio);
 
 /// `color` is drawn as given; an invalid one is the default tone.
 QImage scene(const QString &icon, const QString &color, int px, int badges = None);
+/// The picture alone, in two inks: for a card that has the scene's colour itself.
+QImage sceneGlyph(const QString &icon, int px, const QColor &ink, const QColor &detail);
 QImage power(const QString &profile, int px);
+/// Only the picture of a power mode, in two inks of the caller's, and the colour of its tile.
+QImage powerGlyph(const QString &profile, int px, const QColor &ink, const QColor &detail);
+QColor powerColor(const QString &profile);
 QIcon sceneIcon(const QString &icon, const QString &color);
 QIcon powerIcon(const QString &profile);
 

@@ -18,7 +18,6 @@ DiagnosticsPage::DiagnosticsPage(std::function<QString(const QString &)> targetL
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     tabs_ = new QTabWidget;
-    if (theme::experimentalEnabled()) tabs_->setDocumentMode(true);
     boots_ = new LazyWidget([this] {
         bootHistory_ = new BootPage;
         connect(bootHistory_, &BootPage::openKernelLog, this, &DiagnosticsPage::openKernelLog);

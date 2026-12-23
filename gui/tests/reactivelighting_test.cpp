@@ -11,6 +11,7 @@
 #include "../src/zone4tab.h"
 #include "lamplayout319.h"
 
+#include <QGroupBox>
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
@@ -679,6 +680,24 @@ print('{"ok":true,"frames":1}', flush=True)
     LightingTab spectrum(access);
     Zone4Tab zone4(access);
     check(waitFor([&] { return spectrum.ready() && !spectrum.busy(); }), "read-only Spectrum preview loads while locked");
+    if (theme::experimentalEnabled()) {
+        // The effects, the keyboard and the open effect's settings: in every width, all three stay on the page.
+        auto *deck = spectrum.findChild<QWidget *>(QStringLiteral("lightingWorkspace"));
+        auto *board = spectrum.findChild<KeyboardView *>();
+        check(deck && board && deck->isAncestorOf(board), "profile editor has the keyboard");
+        spectrum.show();
+        for (const QSize size : {QSize(1800, 900), QSize(760, 540), QSize(1800, 900)}) {
+            spectrum.resize(size);
+            QApplication::processEvents();
+            QApplication::processEvents();
+            const auto groups = deck->findChildren<QGroupBox *>();
+            check(groups.size() >= 4 && std::all_of(groups.cbegin(), groups.cend(), [deck](const QGroupBox *box) {
+                return box->isVisible() && box->width() > 100 && deck->rect().contains(QRect(box->mapTo(deck, QPoint()), box->size())); }),
+                "every group of the editor stays on the page");
+        }
+        const auto centre = board->mapTo(deck, board->rect().center());
+        check(std::abs(centre.x() - deck->width() / 2) <= 4, "the keyboard stands in the middle");
+    } else {
     auto *split = spectrum.findChild<QSplitter *>(QStringLiteral("lightingWorkspace"));
     check(split && split->count() == 2, "profile editor has both panes");
     auto *workspace = split->parentWidget();
@@ -695,6 +714,7 @@ print('{"ok":true,"frames":1}', flush=True)
         check(split->isVisible() && split->count() == 2 && split->widget(0)->isVisible()
               && split->widget(1)->isVisible() && split->sizes().at(0) > 0 && split->sizes().at(1) > 0,
               "widening restores both layout and effects panes");
+    }
     }
     spectrum.hide();
     auto *profile = spectrum.findChild<QComboBox *>();

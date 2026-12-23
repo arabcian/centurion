@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "batterypage.h"
 #include "glyphs.h"
 #include "batteryadvice.h"
@@ -180,6 +181,12 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         resetScenes();
     });
     row->addWidget(reset);
+    if (theme::experimentalEnabled()) {
+        pageparts::centred({now_, advice_, batInfo_, wear_, forecast_});
+        reset->setObjectName(QStringLiteral("btnDanger"));
+        row->addStretch(1);
+        root->setAlignment(longLife_, Qt::AlignHCenter);
+    }
     (tabs ? scenePart : page)->addLayout(row);
 
     timer_ = new QTimer(this);

@@ -12,6 +12,7 @@
 #include "../src/vfclockprobe.h"
 #include "../src/vfcurvewidget.h"
 
+#include <QRegularExpression>
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialog>
@@ -116,10 +117,20 @@ struct NvidiaTabTestAccess {
         return captions;
     }
     void stopTimer() { t.statsTimer_->stop(); }
-    QString usage() { return t.usage_->text(); }
+    // Experimental sets the figure large and names only the memory; both modes show the same two numbers.
+    QString usage() {
+        QString text = t.usage_->text();
+        if (!theme::experimentalEnabled()) return text;
+        text.remove(QRegularExpression(QStringLiteral("<[^>]*>"))).replace(QChar(0xa0), QLatin1Char(' ')).replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+        return text == QStringLiteral("—") ? QStringLiteral("GPU — · MEM —") : QStringLiteral("GPU ") + text.simplified().replace(QStringLiteral("memory"), QStringLiteral("MEM"));
+    }
     QString usageTip() { return t.usage_->toolTip(); }
-    QString state() { return t.state_->text(); }
-    QString clock() { return t.clock_->text(); }
+    QString state() { return t.state_->text().remove(QStringLiteral("· ")); }
+    QString clock() {
+        QString text = t.clock_->text();
+        text.remove(QRegularExpression(QStringLiteral("<[^>]*>"))).replace(QChar(0xa0), QLatin1Char(' ')).replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+        return text == QStringLiteral("—") ? QStringLiteral("— MHz") : text.simplified();  // Experimental: no unit without a figure
+    }
     void probe() { t.probeClock(); }
     QString probeText() { return t.probeResult_->text(); }
     bool probeEnabled() { return t.probeBtn_->isEnabled(); }

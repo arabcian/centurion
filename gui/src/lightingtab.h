@@ -21,6 +21,7 @@ class QGroupBox;
 class QHBoxLayout;
 class QLabel;
 class LightingPages;
+namespace dials { class Ring; }
 class QListWidget;
 class QPushButton;
 class QSlider;
@@ -40,7 +41,7 @@ public:
     QHash<int, QPointF> positions() const;
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
-    bool hasHeightForWidth() const override { return true; }
+    bool hasHeightForWidth() const override;
     int heightForWidth(int w) const override;
     void zoomView(double factor);
     void resetView();
@@ -64,6 +65,8 @@ private:
     void updateToolTip();
     void layoutMatrix();
     void layoutPhysical();
+    double inset() const;        // the case around the keys (Experimental)
+    void paintStudio(QPainter &p);
     QRectF physBounds() const;  // key units, perimeter included
     int codeAt(const QPointF &p) const;
     void touch(int code);
@@ -103,6 +106,8 @@ public:
     void addPage(QWidget *page, const QString &key, const QString &title, const QString &subtitle);
     /// Opens the section the user had open last time.
     void restorePage();
+    /// Experimental: the access line stands beside the section names.
+    void setAccess(QWidget *controls);
     /// Something else (scene, tray) changed the device: re-read unless edits are pending.
     void refreshIfClean() { if (ready_ && !busy_ && !dirty()) reload(); }
 
@@ -192,6 +197,7 @@ private:
     QTimer *previewTimer_=nullptr;
     QCheckBox *animatePreview_=nullptr;
     QElapsedTimer previewClock_;
-    QWidget *layoutEditor_=nullptr, *effectsEditor_=nullptr;
+    QList<QWidget *> editParts_;  // what edits the draft; the device's own controls follow the access alone
     LightingPages *pages_ = nullptr;
+    dials::Ring *memory_ = nullptr;  // Experimental: how full the controller's report is
 };

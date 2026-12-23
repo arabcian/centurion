@@ -13,7 +13,7 @@ class QTabWidget;
 class QTimer;
 class QSlider;
 class QSpinBox;
-namespace limitui { class LimitRow; class PowerScale; }
+namespace limitui { class LimitRow; class BudgetCard; }
 
 struct FwAttr {
     QString device, name, path, displayName;
@@ -77,9 +77,11 @@ private:
     QPointer<QSpinBox> tauSpin_;
     QPointer<QLabel> tauNote_;
     QPointer<limitui::LimitRow> tauLine_;  // Experimental: the row around them
-    struct Summary { QString device; bool gpu; QPointer<limitui::PowerScale> scale; };
-    QList<Summary> summaries_;  // Experimental: the power scale over each panel
-    void refreshDrafts();       // Experimental: differences, unsaved marks and the power scales
+    struct Summary { QString device; QPointer<limitui::BudgetCard> card; };
+    QList<Summary> summaries_;  // Experimental: the power budget between the two sides of a device's page
+    void refreshDrafts();       // Experimental: differences, unsaved marks and the power budget
+    QLabel *waiting_ = nullptr, *waitingCount_ = nullptr;  // Experimental: what is set but not applied
+    QPushButton *discard_ = nullptr, *compare_ = nullptr;
     int tauSeconds_ = 0;  // last value read (0 = none); rebuild() shows it before the next read
     void showTau();
     QPushButton *applyAll_, *rescan_;

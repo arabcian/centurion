@@ -131,7 +131,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         updateControls();
     });
     layout->addWidget(tabs_, 1);
-    tabs_->setDocumentMode(true);
+    tabs_->setDocumentMode(!theme::experimentalEnabled());
 
     const auto addButton = [this](Pane &pane, const QString &label, auto action) {
         auto *b = new QPushButton(label, pane.widget);
@@ -140,7 +140,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         return b;
     };
     pcieTabs_ = new QTabWidget(tabs_);
-    pcieTabs_->setDocumentMode(true);
+    pcieTabs_->setDocumentMode(!theme::experimentalEnabled());
     tabs_->addTab(pcieTabs_, tr("PCIe"));
     auto &state = addTab(PcieState, tr("Links and Power"),
         tr("Shows the speed, power state and error counters of every PCIe device, and which hardware is behind each address. Reading changes nothing."), pcieTabs_);

@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "edidfields.h"
 #include "glyphs.h"
 #include "acpievents.h"
@@ -32,6 +33,7 @@
 
 #include "sysadmin.h"
 #include "theme.h"
+#include "wraprow.h"
 #include "toolcatalog.h"
 
 #include <QApplication>
@@ -736,7 +738,7 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     copy_->setEnabled(false);
     save_->setEnabled(false);
     v->addLayout(top);
-    auto *actions = actions_ = new QHBoxLayout;
+    auto *actions = actions_ = pageparts::wrapRow();
     snapshot_ = text(QString(), "muted");
     actions->addWidget(snapshot_, 1);
     preview_ = new QPushButton(tr("Export preview…"));
@@ -1110,6 +1112,9 @@ void DiagReportView::setCompact(bool compact) {
         // The level and section pickers move up next to it; the search box is the page's incident focus.
         actions_->insertWidget(actions_->indexOf(more), severity_);
         actions_->insertWidget(actions_->indexOf(more), sections_);
+        if (theme::experimentalEnabled())
+            static_cast<QVBoxLayout *>(layout())->insertWidget(2, (new pageparts::ActionBar(pageparts::strip({severity_, sections_}), nullptr,
+                                                               pageparts::strip({more, copy_, save_})))->bare());
         more_ = more;
     }
     for (QPushButton *b : {preview_, pin_, compare_, archive_, crossBoot_, evidence_}) b->setVisible(!compact);

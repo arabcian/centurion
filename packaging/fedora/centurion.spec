@@ -19,7 +19,7 @@ Epoch:          1
 Version:        0.9.0
 Release:        1%{?dist}
 Summary:        Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops
-License:        GPL-3.0-or-later AND (Apache-2.0 OR MIT) AND Unicode-3.0
+License:        GPL-3.0-or-later AND (Apache-2.0 OR MIT) AND Unicode-3.0 AND OFL-1.1
 URL:            https://github.com/arabcian/centurion
 Source0:        %{name}-%{version}.tar.xz
 ExclusiveArch:  x86_64

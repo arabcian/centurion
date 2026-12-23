@@ -1,3 +1,4 @@
+#include "dials.h"
 #include "vfcurvewidget.h"
 #include "theme.h"
 #include "charts.h"
@@ -276,33 +277,37 @@ int VfCurveWidget::hitTest(QPointF px) const {
 
 void VfCurveWidget::paintBackground(QPainter &p) {
     p.setRenderHint(QPainter::Antialiasing);
-    p.fillRect(rect(), C(theme::BG1));
+    const bool glass = theme::experimentalEnabled();  // the card behind shows through; no frame, a faint grid
     const QRectF r = plotRect();
     const auto pixel = [&](QPointF v) { return toPixel(v, r); };
-    p.fillRect(r, C(theme::BG0));
+    if (!glass) {
+        p.fillRect(rect(), C(theme::BG1));
+        p.fillRect(r, C(theme::BG0));
+    }
+    const QColor grid = glass ? dials::alpha(C(theme::FG), dials::light() ? 0.14 : 0.09) : C(theme::BORDER_SOFT);
+    const QColor words = C(glass ? theme::FG_DIM : theme::MUTED);
 
     QFont f = font();
     f.setPointSizeF(7.5);
     p.setFont(f);
 
     // grid + tick labels
-    p.setPen(QPen(C(theme::BORDER_SOFT), 1));
     const double xs = niceStep(xMax_ - xMin_, 10), ys = niceStep(yMax_ - yMin_, 8);
     for (double x = std::ceil(xMin_ / xs) * xs; x <= xMax_; x += xs) {
         const double px = pixel({x, 0}).x();
-        p.setPen(QPen(C(theme::BORDER_SOFT), 1));
+        p.setPen(QPen(grid, 1));
         p.drawLine(QPointF(px, r.top()), QPointF(px, r.bottom()));
-        p.setPen(C(theme::MUTED));
+        p.setPen(words);
         p.drawText(QRectF(px - 30, r.bottom() + 2, 60, 14), Qt::AlignHCenter | Qt::AlignTop, QString::number(x, 'f', 0));
     }
     for (double y = std::ceil(yMin_ / ys) * ys; y <= yMax_; y += ys) {
         const double py = pixel({0, y}).y();
-        p.setPen(QPen(C(theme::BORDER_SOFT), 1));
+        p.setPen(QPen(grid, 1));
         p.drawLine(QPointF(r.left(), py), QPointF(r.right(), py));
-        p.setPen(C(theme::MUTED));
+        p.setPen(words);
         p.drawText(QRectF(0, py - 7, r.left() - 4, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(y, 'f', 0));
     }
-    p.setPen(C(theme::WARN));
+    p.setPen(glass ? words : C(theme::WARN));
     p.drawText(QRectF(r.left(), r.bottom() + 16, r.width(), 14), Qt::AlignHCenter, tr("Voltage (mV)"));
     p.save();
     p.translate(10, r.center().y());
@@ -310,7 +315,8 @@ void VfCurveWidget::paintBackground(QPainter &p) {
     p.drawText(QRectF(-60, -8, 120, 14), Qt::AlignCenter, tr("Frequency (MHz)"));
     p.restore();
     p.setPen(QPen(C(theme::BORDER), 1));
-    p.drawRect(r);
+    p.setBrush(Qt::NoBrush);
+    if (!glass) p.drawRect(r);
     if (zoom_ > 1.0001) {
         // Overview strip: where the visible window sits on the whole curve.
         const double full = fullX1_ - fullX0_;
@@ -336,8 +342,43 @@ void VfCurveWidget::paintBackground(QPainter &p) {
         p.setBrush(Qt::NoBrush);
         p.drawPath(ref);
     };
-    if (showBase_) reference(baseRef_, theme::MUTED, Qt::DashLine);
+    if (showBase_) reference(baseRef_, glass ? theme::FG_DIM : theme::MUTED, Qt::DashLine);
     if (showRead_) reference(readRef_, theme::PURPLE, Qt::DotLine);
+}
+
+// Experimental: the one selected or pointed-at point, named beside itself.
+void VfCurveWidget::paintBubble(QPainter &p, const QRectF &r) {
+    const int i = dragIndex_ >= 0 ? dragIndex_ : hover_ >= 0 ? hover_ : sel_.size() == 1 ? *sel_.cbegin() : -1;
+    if (i < 0 || i >= pts_.size() || live_.size() == 1) return;
+    const QPointF at = toPixel(pts_[i], r);
+    if (!r.contains(at)) return;
+    const QColor ink = C(theme::ACCENT);
+    p.setPen(QPen(dials::alpha(ink, 0.8), 1.2, Qt::DashLine));
+    p.drawLine(at + QPointF(0, 8), QPointF(at.x(), r.bottom()));
+    const QString first = tr("%1 mV · %2 MHz").arg(pts_[i].x()).arg(pts_[i].y());
+    const QString second = i < baseRef_.size() && baseRef_[i].x() == pts_[i].x()
+        ? tr("Base %1 MHz · offset %2 MHz").arg(baseRef_[i].y()).arg(pts_[i].y() - baseRef_[i].y()) : QString();
+    QFont big = font(), small = font();
+    if (!theme::displayFamily().isEmpty()) big.setFamily(theme::displayFamily());
+    big.setPointSizeF(font().pointSizeF() * 1.2);
+    big.setWeight(QFont::DemiBold);
+    small.setPointSizeF(font().pointSizeF() * 0.9);
+    const QFontMetrics bm(big), sm(small);
+    const double w = std::max(bm.horizontalAdvance(first), sm.horizontalAdvance(second)) + 28;
+    const double h = bm.height() + (second.isEmpty() ? 0 : sm.height() + 2) + 16;
+    QRectF box(std::clamp(at.x() - w / 2, r.left(), std::max(r.left(), r.right() - w)), at.y() + 20, w, h);
+    if (box.bottom() > r.bottom() - 4) box.moveBottom(at.y() - 20);
+    p.setPen(QPen(dials::alpha(ink, 0.75), 1.2));
+    QColor face = C(theme::BG1);
+    face.setAlphaF(0.94f);
+    p.setBrush(face);
+    p.drawRoundedRect(box, 12, 12);
+    p.setPen(C(theme::FG));
+    p.setFont(big);
+    p.drawText(QRectF(box.left(), box.top() + 8, w, bm.height()), Qt::AlignCenter, first);
+    p.setPen(C(theme::FG_DIM));
+    p.setFont(small);
+    p.drawText(QRectF(box.left(), box.top() + 10 + bm.height(), w, sm.height()), Qt::AlignCenter, second);
 }
 
 QString VfCurveWidget::anomaly(int i) const {
@@ -375,6 +416,7 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
         background_.setDevicePixelRatio(dpr);
         cachedFont_ = font();
         revision_ = theme::revision();
+        if (theme::experimentalEnabled()) background_.fill(Qt::transparent);
         QPainter layer(&background_);
         paintBackground(layer);
     }
@@ -406,9 +448,23 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
     }
     QPainterPath path(pixel(pts_[0]));
     for (int i = 1; i < pts_.size(); ++i) path.lineTo(pixel(pts_[i]));
-    p.setPen(QPen(C(theme::ACCENT), 2.2));
+    const bool glass = theme::experimentalEnabled();
+    const QColor line = C(glass ? theme::OK : theme::ACCENT);
     p.setBrush(Qt::NoBrush);
-    p.drawPath(path);
+    if (glass) {
+        QPainterPath under(path);
+        under.lineTo(pixel(pts_.last()).x(), r.bottom());
+        under.lineTo(pixel(pts_.first()).x(), r.bottom());
+        under.closeSubpath();
+        QLinearGradient wash(0, r.top(), 0, r.bottom());
+        wash.setColorAt(0, dials::alpha(line, dials::light() ? 0.34 : 0.46));
+        wash.setColorAt(1, dials::alpha(line, 0.02));
+        p.fillPath(under, wash);
+        dials::glow(p, path, line, 2.4);
+    } else {
+        p.setPen(QPen(line, 2.2));
+        p.drawPath(path);
+    }
     if (comp && cTo > cFrom) {
         // Curve stretch the compensation adds on top of the reference point.
         QPainterPath seg(pixel(pts_[cFrom]));
@@ -421,7 +477,14 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
 
     p.setPen(QPen(C(theme::BG0), 1.2));
     p.setBrush(C(theme::INFO));
-    for (const QPointF &v : pts_) p.drawEllipse(pixel(v), 4.2, 4.2);
+    if (glass) {  // light dots on the lit line, as large as their spacing allows
+        const double dot = std::clamp(r.width() / (xMax_ - xMin_) * 6.25 * 0.24, 2.0, 4.0);
+        p.setPen(QPen(dials::blend(line, C(theme::BG0), 0.55), 1));
+        p.setBrush(dials::light() ? dials::blend(line, Qt::black, 0.35) : dials::blend(line, Qt::white, 0.80));
+        for (const QPointF &v : pts_) p.drawEllipse(pixel(v), dot, dot);
+    } else {
+        for (const QPointF &v : pts_) p.drawEllipse(pixel(v), 4.2, 4.2);
+    }
     if (comp) {
         p.setPen(QPen(C(theme::BG0), 1.2));
         p.setBrush(C(theme::WARN));
@@ -483,6 +546,7 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
             QString::number(v.x(),'f',1));
         p.restore();
     }
+    if (glass) paintBubble(p, r);
     // Keep the point centre free for selection and validation markers.
     p.setBrush(Qt::NoBrush);
     for (const auto &value : std::as_const(live_)) {

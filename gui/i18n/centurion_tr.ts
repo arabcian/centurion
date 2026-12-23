@@ -4695,6 +4695,14 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <source>Battery and graphics</source>
             <translation>Pil ve grafik</translation>
         </message>
+        <message><source>Give each page icon in the top bar its own color. Off: one neutral color.</source><translation>Üst çubuktaki her sayfa simgesine kendi rengini verir. Kapalıyken hepsi tek nötr renktedir.</translation></message>
+        <message><source>Profile driver</source><translation>Profil sürücüsü</translation></message>
+        <message><source>Mode</source><translation>Kip</translation></message>
+        <message><source>Hybrid</source><translation>Hibrit</translation></message>
+        <message><source>dGPU</source><translation>dGPU</translation></message>
+        <message><source>iGPU + NVIDIA</source><translation>iGPU + NVIDIA</translation></message>
+        <message><source>MUX · iGPU off</source><translation>MUX · iGPU kapalı</translation></message>
+        <message><source>Dimmed controls need the administrator unlock</source><translation>Soluk denetimler için yönetici kilidini açın</translation></message>
 </context>
     <context>
         <name>KlogPage</name>
@@ -5766,6 +5774,13 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
         <source>Effect, brightness and four zone colours</source>
         <translation>Efekt, parlaklık ve dört bölge rengi</translation>
     </message>
+        <message><source>Set or change the PIN: press and hold, or right-click.</source><translation>PIN belirlemek veya değiştirmek için basılı tutun ya da sağ tıklayın.</translation></message>
+        <message><source>Show page names</source><translation>Sayfa adlarını göster</translation></message>
+        <message><source>Problem found</source><translation>Sorun bulundu</translation></message>
+        <message><source>Needs a look</source><translation>Göz atın</translation></message>
+        <message><source>All clear</source><translation>Sorun yok</translation></message>
+        <message><source>Power profile</source><translation>Güç profili</translation></message>
+        <message><source>Active scene</source><translation>Etkin sahne</translation></message>
 </context>
     <context>
         <name>NetPage</name>
@@ -8124,6 +8139,21 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <source>%n kernel or driver event(s) recorded.</source>
         <translation><numerusform>%n çekirdek veya sürücü olayı kayıtlı.</numerusform></translation>
     </message>
+        <message><source>Not covered on this computer</source><translation>Bu bilgisayarda kapsam dışı</translation></message>
+        <message><source>No open issues</source><translation>Açık sorun yok</translation></message>
+        <message><source>%1 needing attention</source><translation>%1 ilgi bekliyor</translation></message>
+        <message><source>%1 to review</source><translation>%1 incelenecek</translation></message>
+        <message><source>%1 normal</source><translation>%1 normal</translation></message>
+        <message><source>%1 not checked</source><translation>%1 denetlenmedi</translation></message>
+        <message><source>%1 reviewed</source><translation>%1 incelendi</translation></message>
+        <message><source>1 day ago</source><translation>1 gün önce</translation></message>
+        <message><source>%1 days ago</source><translation>%1 gün önce</translation></message>
+        <message><source>Verified</source><translation>Doğrulandı</translation></message>
+        <message><source>Yes</source><translation>Evet</translation></message>
+        <message><source>Not yet</source><translation>Henüz değil</translation></message>
+        <message><source>Failed</source><translation>Başarısız</translation></message>
+        <message><source>Last verified</source><translation>Son doğrulama</translation></message>
+        <message><source>Last tried</source><translation>Son deneme</translation></message>
 </context>
     <context>
         <name>ReportPreview</name>
@@ -9323,6 +9353,14 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <source>Nothing has been applied since Centurion started. The result of each step appears here.</source>
             <translation>Centurion açıldığından beri bir şey uygulanmadı. Her adımın sonucu burada görünür.</translation>
         </message>
+        <message><source>Active now</source><translation>Şu an etkin</translation></message>
+        <message><source>Previous scene</source><translation>Önceki sahne</translation></message>
+        <message><source>Next scene</source><translation>Sonraki sahne</translation></message>
+        <message><source>Switch with the power source</source><translation>Güç kaynağına göre değiştir</translation></message>
+        <message><source>Reapply after suspend</source><translation>Uykudan sonra yeniden uygula</translation></message>
+        <message><source>App and game rules…</source><translation>Uygulama ve oyun kuralları…</translation></message>
+        <message><source>Show in games (MangoHud)</source><translation>Oyunlarda göster (MangoHud)</translation></message>
+        <message><source>Apply scene</source><translation>Sahneyi uygula</translation></message>
     </context>
     <context>
         <name>SleepPage</name>
@@ -14772,6 +14810,8 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <source>Plan copied to the draft: %1 MHz at %2 mV. Validate it, then apply.</source>
             <translation>Plan taslağa aktarıldı: %2 mV’ta %1 MHz. Önce doğrulayın, sonra uygulayın.</translation>
         </message>
+        <message><source>Selected point</source><translation>Seçili nokta</translation></message>
+        <message><source>memory %1</source><translation>bellek %1</translation></message>
     </context>
     <context>
         <name>OptimizeTab</name>
@@ -17332,6 +17372,18 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>NPU size  %1 columns × %2 rows</source>
             <translation>NPU boyutu  %1 sütun × %2 satır</translation>
         </message>
+        <message><source>Select changed</source><translation>Değişenleri seç</translation></message>
+        <message><source>Select none</source><translation>Seçimi kaldır</translation></message>
+        <message><source>Find a setting in every group</source><translation>Bütün gruplarda ayar ara</translation></message>
+        <message><source>Keep Wi-Fi and Bluetooth power management off</source><translation>Wi-Fi ve Bluetooth güç yönetimini kapalı tut</translation></message>
+        <message><source>Apply 1 setting</source><translation>1 ayarı uygula</translation></message>
+        <message><source>Apply %1 settings</source><translation>%1 ayarı uygula</translation></message>
+        <message><source>Limits</source><translation>Sınırlar</translation></message>
+        <message><source>1 conflict</source><translation>1 çakışma</translation></message>
+        <message><source>%1 conflicts</source><translation>%1 çakışma</translation></message>
+        <message><source>Use</source><translation>Kullan</translation></message>
+        <message><source>%1 is active</source><translation>%1 etkin</translation></message>
+        <message><source>%1 settings changed</source><translation>%1 ayar değiştirildi</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -18284,6 +18336,9 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>Fixed SMU slot layout: a slot number is the hardware&apos;s own, not the OS core number.</source>
             <translation>Sabit SMU yuva düzeni: yuva numarası donanımın kendi numarasıdır, işletim sisteminin çekirdek numarası değildir.</translation>
         </message>
+        <message><source>CCD0 only</source><translation>Yalnızca CCD0</translation></message>
+        <message><source>All CCDs</source><translation>Bütün CCD’ler</translation></message>
+        <message><source>Apply to all</source><translation>Hepsine uygula</translation></message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -21810,6 +21865,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>No curve loaded — press “Read Current Curve”.</source>
             <translation>Eğri yüklenmedi — “Geçerli Eğriyi Oku”ya basın.</translation>
         </message>
+        <message><source>%1 mV · %2 MHz</source><translation>%1 mV · %2 MHz</translation></message>
     </context>
     <context>
         <name>KeyboardView</name>
@@ -22265,6 +22321,11 @@ Düzen: %1 · harfler: %2</translation>
             <source>Temperature over the last 10 minutes</source>
             <translation>Son 10 dakikanın sıcaklığı</translation>
         </message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>%1 min</source><translation>%1 dk</translation></message>
+        <message><source>%1 to %2 °C</source><translation>%1 – %2 °C</translation></message>
+        <message><source>limit %1</source><translation>sınır %1</translation></message>
+        <message><source>peak %1</source><translation>en yüksek %1</translation></message>
   </context>
     <context>
         <name>distroprofile</name>
@@ -26306,6 +26367,14 @@ kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&
             <source>%1 · Review</source>
             <translation>%1 · İncele</translation>
         </message>
+        <message><source>Nothing scanned yet</source><translation>Henüz tarama yapılmadı</translation></message>
+        <message><source>%1 to review</source><translation>%1 incelenecek</translation></message>
+        <message><source>Clean</source><translation>Temiz</translation></message>
+        <message><source>Not available</source><translation>Kullanılamıyor</translation></message>
+        <message><source>1 finding to review</source><translation>1 bulgu incelenecek</translation></message>
+        <message><source>%1 findings to review</source><translation>%1 bulgu incelenecek</translation></message>
+        <message><source>Nothing to review</source><translation>İncelenecek bir şey yok</translation></message>
+        <message><source>%1 of %2 components read</source><translation>%2 bileşenin %1 tanesi okundu</translation></message>
     </context>
     <context>
         <name>diag</name>
@@ -34682,6 +34751,16 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>The kernel gives no range for these three. They are written with acpi_call and read back after each write.</source>
             <translation>Çekirdek bu üçü için aralık vermiyor. acpi_call ile yazılır ve her yazmadan sonra geri okunurlar.</translation>
         </message>
+        <message><source>Discard</source><translation>Vazgeç</translation></message>
+        <message><source>Put every row back to the value the firmware has now. Nothing is written.</source><translation>Bütün satırları firmware’in şu anki değerine döndürür. Hiçbir şey yazılmaz.</translation></message>
+        <message><source>No changes waiting</source><translation>Bekleyen değişiklik yok</translation></message>
+        <message><source>changes not applied</source><translation>uygulanmamış değişiklik</translation></message>
+        <message><source>of %1 W</source><translation>/ %1 W</translation></message>
+        <message><source>Power budget</source><translation>Güç bütçesi</translation></message>
+        <message><source>What the firmware allows now</source><translation>Firmware’in şu an izin verdiği</translation></message>
+        <message><source>sustained</source><translation>sürekli</translation></message>
+        <message><source>slow / boost</source><translation>yavaş / artış</translation></message>
+        <message><source>thermal</source><translation>termal</translation></message>
 </context>
     <context>
         <name>FanCurveDialog</name>
@@ -34791,6 +34870,7 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>lighting-helper invalid reply or unsuccessful exit (%1)</source>
             <translation>lighting-helper geçersiz yanıt verdi veya hatayla kapandı (%1)</translation>
         </message>
+        <message><source>Release rights</source><translation>Yetkiyi bırak</translation></message>
     </context>
     <context>
         <name>LightingTab</name>
@@ -35460,6 +35540,17 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Unknown (%1)</source>
             <translation>Bilinmeyen (%1)</translation>
         </message>
+        <message><source>Fit</source><translation>Sığdır</translation></message>
+        <message><source>Effects</source><translation>Efektler</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Legends</source><translation>Tuş yazıları</translation></message>
+        <message><source>Keyboard memory</source><translation>Klavye belleği</translation></message>
+        <message><source>Animate</source><translation>Canlandır</translation></message>
+        <message><source>Apply to keyboard</source><translation>Klavyeye uygula</translation></message>
+        <message><source>%1 of %2 bytes</source><translation>%1 / %2 bayt</translation></message>
+        <message><source>Not applied yet</source><translation>Henüz uygulanmadı</translation></message>
+        <message><source>As on the keyboard</source><translation>Klavyedekiyle aynı</translation></message>
 </context>
     <context>
         <name>sceneicons</name>
@@ -41732,6 +41823,8 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>%1 passes</source>
         <translation>%1 geçiş</translation>
     </message>
+        <message><source>GPU curve back to stock after an Xid</source><translation>Xid sonrası GPU eğrisini varsayılana al</translation></message>
+        <message><source>CPU curve back to stock after a machine check</source><translation>Donanım hatası sonrası CPU eğrisini varsayılana al</translation></message>
 </context>
     <context>
         <name>FanAssistDialog</name>
@@ -42638,6 +42731,7 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>Every row of keys and every light strip fills symmetrically from its middle.</source>
         <translation>Her tuş sırası ve her ışık şeridi ortasından iki yana simetrik dolar.</translation>
     </message>
+        <message><source>Key groups</source><translation>Tuş grupları</translation></message>
 </context>
 <context>
     <name>QuickPanel</name>
