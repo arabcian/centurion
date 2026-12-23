@@ -41,6 +41,7 @@ protected:
 private:
     friend struct IntelTabTestAccess;  // gui/tests/inteltrial_test.cpp
     void showTransitions();
+    void showStock();
     struct Row { QString key; QCheckBox *on; QDoubleSpinBox *val; QLabel *cur; };
     struct PlRow { QCheckBox *on; QDoubleSpinBox *w, *s; QLabel *cur; };
 
@@ -51,6 +52,7 @@ private:
     void showStatus(const QJsonObject &s);
     void domainOverview();
     QJsonObject voltageSnapshot_;
+    QJsonObject status_;  // the last Read current, for showStock
     QString voltageSnapshotTime_;
     std::optional<bool> uvLock_;  // result of the last probe_uv_lock (session only)
     void runOp(const QJsonObject &req, std::function<void(const QJsonObject &)> then = {});
@@ -82,7 +84,7 @@ private:
     QCheckBox *turboOn_ = nullptr;
     QSpinBox *turbo_ = nullptr;
     QLabel *turboCur_ = nullptr;
-    QLabel *tjCur_ = nullptr, *info_ = nullptr, *bootLbl_ = nullptr, *plLock_ = nullptr;
+    QLabel *tjCur_ = nullptr, *info_ = nullptr, *bootLbl_ = nullptr, *plLock_ = nullptr, *effCur_ = nullptr;
     PlRow pl1_{}, pl2_{};
     QComboBox *profileCombo_ = nullptr;
     QPlainTextEdit *log_ = nullptr;

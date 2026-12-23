@@ -539,6 +539,9 @@ pub fn lockdown() -> Option<String> {
     s.split_whitespace().find(|w| w.starts_with('[')).map(|w| w.trim_matches(|c| c == '[' || c == ']').to_owned())
 }
 
+/// The kernel refuses MSR writes (lockdown / Secure Boot, msr.allow_writes=off); its own drivers still write.
+fn msr_blocked(e: &io::Error) -> bool { matches!(e.raw_os_error(), Some(libc::EPERM | libc::EACCES)) }
+
 fn err_str(e: &io::Error) -> String {
     match e.raw_os_error() {
         Some(libc::EPERM) | Some(libc::EACCES) =>
@@ -1011,6 +1014,9 @@ pub fn read_status() -> Value {
 
     // Opening the device may have loaded msr. Report the active kernel policy after that.
     out["allow_writes"] = json!(read_trim(Path::new("/sys/module/msr/parameters/allow_writes")).ok());
+    // Fields the kernel's drivers can still write while it blocks MSR writes.
+    out["kernel_writes"] = json!({"power": Path::new(RAPL_PKG).exists(), "tcc": tcc_file().is_some()});
+    out["stock"] = stock_load();
     out["oc_lock"] = match msr.read(MSR_FLEX_RATIO) {
         Ok(v) => json!({"locked": (v >> 20) & 1 == 1, "raw": format!("{v:#018x}")}),
         Err(e) => json!({"error": err_str(&e)}),
@@ -1111,6 +1117,7 @@ pub fn read_status() -> Value {
                 Some(Err(e)) => json!({"error": e}),
                 None => json!({"error": "no PP0 (core) zone in powercap"}),
             };
+            let mut copy = None;
             match mchbar_base() {
                 Ok(base) => match Mmio::open(base + MCHBAR_PKG_LIMIT_OFFSET, false) {
                     Ok(m) => {
@@ -1118,10 +1125,18 @@ pub fn read_status() -> Value {
                         let (ma, mb, ml) = decode_pl(mv, units);
                         pw["mchbar"] = json!({"base": format!("{base:#x}"), "raw": format!("{mv:#018x}"),
                             "pl1": t(ma), "pl2": t(mb), "locked": ml, "matches_msr": mv == raw});
+                        if mmio_looks_like_pl(mv) { copy = Some((ma, mb)); }
                     }
                     Err(e) => pw["mchbar"] = json!({"error": format!("/dev/mem: {e} (CONFIG_DEVMEM, STRICT_DEVMEM, lockdown)")}),
                 },
                 Err(e) => pw["mchbar"] = json!({"error": e}),
+            }
+            let copy = copy.or_else(mmio_zone);
+            pw["effective"] = json!({"pl1": effective_limit(a, copy.map(|c| c.0)), "pl2": effective_limit(b, copy.map(|c| c.1))});
+            // The recorded copy is a raw register: shown in W.
+            if let Some(m) = out["stock"]["mchbar"].as_u64() {
+                let (a, b, _) = decode_pl(m, units);
+                out["stock"]["mchbar"] = json!({"pl1": t(a), "pl2": t(b)});
             }
             pw
         }
@@ -1197,13 +1212,29 @@ pub fn mmio_disable(raw: u64) -> Result<u64, String> {
 
 /// The enabled limits of the MCHBAR copy that are below the MSR's, as text; None when the MSR's limits rule.
 /// The CPU obeys the lower of the two.
-pub fn mchbar_lower(msr: u64, copy: u64, u: Units) -> Option<String> {
-    let ((m1, m2, _), (c1, c2, _)) = (decode_pl(msr, u), decode_pl(copy, u));
+pub fn mchbar_lower((m1, m2): (Term, Term), (c1, c2): (Term, Term)) -> Option<String> {
     let v: Vec<String> = [("PL1", m1, c1), ("PL2", m2, c2)].into_iter()
         .filter(|(_, m, c)| c.enabled && (!m.enabled || c.watts < m.watts))
         .map(|(n, _, c)| format!("{n} {:.1} W", c.watts)).collect();
     (!v.is_empty()).then(|| v.join(", "))
 }
+
+/// The limit in force: the lower enabled one of the MSR and its MCHBAR copy. `copy` None = could not be read.
+pub fn effective_limit(msr: Term, copy: Option<Term>) -> Value {
+    let on = |t: Term| t.enabled.then_some(t.watts);
+    let (watts, by) = match (on(msr), copy.and_then(on)) {
+        (None, None) => (None, "none"),
+        (Some(m), None) => (Some(m), "msr"),
+        (None, Some(c)) => (Some(c), "mchbar"),
+        (Some(m), Some(c)) if m == c => (Some(m), "both"),
+        (Some(m), Some(c)) => if m < c { (Some(m), "msr") } else { (Some(c), "mchbar") },
+    };
+    json!({"watts": watts, "by": by, "copy_read": copy.is_some()})
+}
+
+/// The µs that intel_rapl_common turns into window field `tw`: it divides by its whole-µs unit, then rounds down
+/// to the field. A window of a fraction of a unit (2.44 ms, a usual PL2) has no exact value there.
+fn kernel_window_us(tw: u64, unit_us: u64) -> u64 { (((4 + (tw >> 5)) << (tw & 0x1F)).div_ceil(4)) * unit_us }
 
 /// Order of a min/max file pair's writes (intel_pstate perf_pct, uncore kHz) so that min ≤ max
 /// holds after each one.
@@ -1487,6 +1518,8 @@ fn pkg_power_limit_locked() -> bool {
 // ── sysfs / powercap writes (kernel-validated) ─────────────────────────────
 
 const RAPL_PKG: &str = "/sys/class/powercap/intel-rapl:0";
+/// The MCHBAR copy of the package limits, when the kernel drives it.
+const RAPL_MMIO: &str = "/sys/class/powercap/intel-rapl-mmio:0";
 const RAPL_CORE: &str = "/sys/class/powercap/intel-rapl:0:0";
 const PSTATE: &str = "/sys/devices/system/cpu/intel_pstate";
 const UNCORE: &str = "/sys/devices/system/cpu/intel_uncore_frequency";
@@ -1542,6 +1575,51 @@ fn pl4_check(stock_uw: u64, watts: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// PL1/PL2 of the MCHBAR copy as the kernel's own driver shows them (processor_thermal), for when /dev/mem is
+/// blocked. Its `enabled` file is PL1's bit; PL2 counts as on together with it.
+fn mmio_zone() -> Option<(Term, Term)> {
+    let on = read_trim(&Path::new(RAPL_MMIO).join("enabled")).ok()? == "1";
+    let term = |name: &str| {
+        let uw = read_u64(&rapl_constraint(RAPL_MMIO, name)?).ok()?;
+        Some(Term { watts: uw as f64 / 1e6, seconds: 0.0, enabled: on && uw > 0, clamp: false })
+    };
+    Some((term("long_term")?, term("short_term")?))
+}
+
+/// The file through which the kernel sets the TCC offset: processor_thermal's, else intel_tcc_cooling's.
+fn tcc_file() -> Option<std::path::PathBuf> {
+    let list = |d: &str| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    list("/sys/bus/pci/devices").into_iter().map(|d| d.join("tcc_offset_degree_celsius")).find(|f| f.exists())
+        .or_else(|| list("/sys/class/thermal").into_iter().find(|d| read_trim(&d.join("type")).is_ok_and(|t| t == "TCC Offset")).map(|d| d.join("cur_state")))
+}
+
+/// MSR_PKG_POWER_LIMIT from `cur` to `want` through powercap, for a kernel that blocks MSR writes. Only what
+/// differs is written. Err before any write for what powercap cannot set (enable, clamp and lock bits).
+/// Returns the register as read back; only the time windows may differ from `want`.
+fn powercap_pl(zone: &str, cur: u64, want: u64, u: Units, done: &mut Vec<(std::path::PathBuf, String)>,
+               read: impl FnOnce() -> Result<u64, String>) -> Result<u64, String> {
+    const WINDOWS: u64 = 0x7F << 17 | 0x7F << 49;
+    const LIMITS: u64 = 0x7FFF | 0x7FFF << 32;
+    if (cur ^ want) & !(WINDOWS | LIMITS) != 0 {
+        return Err("the kernel blocks MSR writes, and powercap cannot set the enable, clamp or lock bit — nothing written".into());
+    }
+    if read_trim(&Path::new(zone).join("name"))? != "package-0" { return Err(format!("{zone} is not package-0")); }
+    let (unit_uw, unit_us) = ((u.power_w * 1e6) as u64, (u.time_s * 1e6) as u64);
+    for (sh, name) in [(0, "long_term"), (32, "short_term")] {
+        let (c, w) = (cur >> sh, want >> sh);
+        if (c ^ w) & (LIMITS & 0x7FFF | WINDOWS & 0xFF_FFFF) == 0 { continue; }
+        let limit = rapl_constraint(zone, name).ok_or_else(|| format!("no {name} constraint in {zone}"))?;
+        if (c ^ w) & 0x7FFF != 0 { sysw(&limit, &((w & 0x7FFF) * unit_uw).to_string(), done)?; }
+        if (c ^ w) & (0x7F << 17) != 0 {
+            let window = limit.to_string_lossy().replace("power_limit_uw", "time_window_us");
+            sysw(Path::new(&window), &kernel_window_us((w >> 17) & 0x7F, unit_us).to_string(), done)?;
+        }
+    }
+    let back = read()?;
+    if (back ^ want) & !WINDOWS != 0 { return Err(format!("powercap readback {back:#x} ≠ {want:#x}")); }
+    Ok(back)
+}
+
 fn policies() -> Vec<std::path::PathBuf> {
     let mut v: Vec<_> = std::fs::read_dir("/sys/devices/system/cpu/cpufreq").into_iter().flatten().flatten().map(|e| e.path())
         .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("policy"))).collect();
@@ -1573,6 +1651,8 @@ fn step(results: &mut Vec<Value>, what: String, r: Result<String, String>) -> bo
 
 /// The last result took effect only partly: still ok, but to be shown as a warning.
 fn mark_warning(results: &mut [Value]) { if let Some(r) = results.last_mut() { r["warn"] = json!(true); } }
+
+const VIA_KERNEL: &str = " (through the kernel driver: MSR writes are blocked)";
 
 /// What `apply_ex` must write back to undo one successful (or unverified) write.
 enum Undo { Volt(u64, u64), Icc(u64, u64), Msr(u64, u64), Mchbar(u64), MsrCpu(usize, u64, u64), File(std::path::PathBuf, String) }
@@ -1744,6 +1824,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
 
     if let Some(off) = p.tjoffset {
         let mut prior = None;
+        let mut tcc_files = Vec::new();
         let r = (|| {
             // throttled checks PLATFORM_INFO bit 30 first; undervolt.py writes
             // (100-T)<<24 blind (assumes TjMax 100, clobbers the register);
@@ -1757,19 +1838,26 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
             // Haswell / Broadwell have a 4-bit offset (bits 27:24): above 15 °C would set reserved bits
             // (intel-undervolt: "offsets higher than 15°C are allowed only on Skylake and newer").
             if let Some(new) = tcc_with_offset(cur, off, tcc_mask())? {
-                prior = Some(cur);
-                msr.write(MSR_TEMPERATURE_TARGET, new).map_err(|e| err_str(&e))?;
+                match msr.write(MSR_TEMPERATURE_TARGET, new) {
+                    Err(e) if msr_blocked(&e) => {
+                        let f = tcc_file().ok_or_else(|| format!("{}; no kernel driver offers the TCC offset either", err_str(&e)))?;
+                        sysw(&f, &off.to_string(), &mut tcc_files)?;
+                    }
+                    w => { prior = Some(cur); w.map_err(|e| err_str(&e))?; }
+                }
                 let back = (msr.read(MSR_TEMPERATURE_TARGET).map_err(|e| err_str(&e))? >> 24) & tcc_mask();
                 if back != off { return Err(format!("readback offset {back} ≠ {off}")); }
             }
-            Ok(format!("offset {off} °C → target {} °C", tjmax.saturating_sub(off)))
+            Ok(format!("offset {off} °C → target {} °C{}", tjmax.saturating_sub(off), if tcc_files.is_empty() { "" } else { VIA_KERNEL }))
         })();
+        for (f, old) in tcc_files { undo.push(("tjoffset".into(), Undo::File(f, old))); }
         if let Some(c) = prior { undo.push(("tjoffset".into(), Undo::Msr(MSR_TEMPERATURE_TARGET, c))); }
         all &= step(&mut results, "tjoffset".into(), r);
     }
 
     if p.pl1.is_some() || p.pl2.is_some() {
         let (mut prior, mut prior_mm, mut warn) = (None, None, false);
+        let mut pl_files = Vec::new();
         let r = (|| {
             let units = decode_units(msr.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?);
             let cur = msr.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e))?;
@@ -1781,14 +1869,21 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
             if let Some(c) = p.pl2.as_ref().and_then(|t| t.clamp) { v = set_clamp(v, true, c); }
             let mmio_val = v;  // the MMIO copy is never locked by us
             if p.lock_power { v |= 1u64 << 63; }
+            let read = || msr.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e));
+            let mut back = None;
             if v != cur {
-                prior = Some(cur);
-                msr.write(MSR_PKG_POWER_LIMIT, v).map_err(|e| err_str(&e))?;
+                match msr.write(MSR_PKG_POWER_LIMIT, v) {
+                    Err(e) if msr_blocked(&e) => back = Some(powercap_pl(RAPL_PKG, cur, v, units, &mut pl_files, read)?),
+                    w => { prior = Some(cur); w.map_err(|e| err_str(&e))?; }
+                }
             }
-            let back = msr.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e))?;
-            if back != v { return Err(format!("MSR readback {back:#x} ≠ {v:#x}")); }
+            let via = back.is_some();
+            let back = match back { Some(b) => b, None => read()? };
+            if back != v && !via { return Err(format!("MSR readback {back:#x} ≠ {v:#x}")); }
             let (a, b, _) = decode_pl(back, units);
             let mut msg = format!("MSR: PL1 {:.1} W / {:.3} s, PL2 {:.1} W / {:.4} s", a.watts, a.seconds, b.watts, b.seconds);
+            if via { msg += VIA_KERNEL; }
+            if back != v { warn = true; msg += "; the kernel rounded a time window"; }
             if p.mchbar {
                 // Both originals mirror the same value to MCHBAR+0x59A0: the
                 // effective limit is the lower of the MSR and MMIO copies.
@@ -1796,10 +1891,13 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
                     Ok(m) => {
                         let old = m.read64();
                         // What stays in a copy that did not take the value may still be the lower limit.
-                        let mut kept = |copy: u64| mchbar_lower(mmio_val, copy, units).map_or(String::new(), |l| {
-                            warn = true;
-                            format!(" and still limits to {l}")
-                        });
+                        let mut kept = |copy: u64| {
+                            let (c1, c2, _) = decode_pl(copy, units);
+                            mchbar_lower((a, b), (c1, c2)).map_or(String::new(), |l| {
+                                warn = true;
+                                format!(" and still limits to {l}")
+                            })
+                        };
                         if old >> 63 == 1 { msg += &format!("; MCHBAR copy is locked, left alone{}", kept(old)); }
                         else if !mmio_looks_like_pl(old) { msg += &format!("; MCHBAR+0x59A0 reads {old:#018x}, not a power-limit register — left alone"); }
                         else if old == mmio_val { msg += "; MCHBAR mirrored"; }
@@ -1810,7 +1908,13 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
                             msg += &if mb == mmio_val { "; MCHBAR mirrored".into() } else { format!("; MCHBAR write did not stick{}", kept(mb)) };
                         }
                     }
-                    Err(e) => msg += &format!("; MCHBAR skipped ({e})"),
+                    Err(e) => {
+                        msg += &format!("; MCHBAR skipped ({e})");
+                        if let Some(l) = mmio_zone().and_then(|c| mchbar_lower((a, b), c)) {
+                            warn = true;
+                            msg += &format!("; it still limits to {l}");
+                        }
+                    }
                 }
             }
             if p.lock_power { msg += "; MSR LOCKED until reset"; }
@@ -1818,6 +1922,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         })();
         if let Some(c) = prior_mm { undo.push(("power.mchbar".into(), Undo::Mchbar(c))); }
         if let Some(c) = prior { undo.push(("power".into(), Undo::Msr(MSR_PKG_POWER_LIMIT, c))); }
+        for (f, old) in pl_files { undo.push((f.display().to_string(), Undo::File(f, old))); }
         all &= step(&mut results, "power".into(), r);
         if warn { mark_warning(&mut results); }
     }
@@ -2225,10 +2330,16 @@ pub fn merge_terms(saved: u64, live: u64, pl1: bool, pl2: bool) -> u64 {
 pub fn restore_pl(raw: u64, caps: (Option<f64>, Option<f64>)) -> Result<(), String> {
     let _lock = crate::helper_lock("intel-apply")?;
     let m = Msr::open(true).map_err(|e| err_str(&e))?;
-    if m.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e))? >> 63 == 1 { return Err("MSR_PKG_POWER_LIMIT is locked".into()); }
-    let raw = lower_terms(raw, caps, decode_units(m.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?));
-    m.write(MSR_PKG_POWER_LIMIT, raw).map_err(|e| err_str(&e))?;
-    if m.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e))? != raw { return Err("readback differs".into()); }
+    let read = || m.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e));
+    let cur = read()?;
+    if cur >> 63 == 1 { return Err("MSR_PKG_POWER_LIMIT is locked".into()); }
+    let units = decode_units(m.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?);
+    let raw = lower_terms(raw, caps, units);
+    match m.write(MSR_PKG_POWER_LIMIT, raw) {
+        Err(e) if msr_blocked(&e) => return powercap_pl(RAPL_PKG, cur, raw, units, &mut Vec::new(), read).map(|_| ()),
+        w => w.map_err(|e| err_str(&e))?,
+    }
+    if read()? != raw { return Err("readback differs".into()); }
     Ok(())
 }
 
@@ -2470,11 +2581,62 @@ mod tests {
     #[test]
     fn lower_mchbar_copy_is_named() {
         let u = decode_units(0x000A_0E03);
+        let two = |raw: u64| { let (a, b, _) = decode_pl(raw, u); (a, b) };
         let pl = |a: f64, b: f64| encode_pl_term(encode_pl_term(0, false, a, Some(28.0), u).unwrap(), true, b, Some(0.002), u).unwrap();
-        assert_eq!(mchbar_lower(pl(90.0, 120.0), pl(90.0, 120.0), u), None);
-        assert_eq!(mchbar_lower(pl(55.0, 80.0), pl(90.0, 120.0), u), None);            // the MSR is the lower one
-        assert_eq!(mchbar_lower(pl(90.0, 120.0), pl(55.0, 130.0), u).unwrap(), "PL1 55.0 W");
-        assert_eq!(mchbar_lower(pl(90.0, 120.0), mmio_disable(pl(55.0, 80.0)).unwrap(), u), None);  // a disabled copy limits nothing
+        assert_eq!(mchbar_lower(two(pl(90.0, 120.0)), two(pl(90.0, 120.0))), None);
+        assert_eq!(mchbar_lower(two(pl(55.0, 80.0)), two(pl(90.0, 120.0))), None);            // the MSR is the lower one
+        assert_eq!(mchbar_lower(two(pl(90.0, 120.0)), two(pl(55.0, 130.0))).unwrap(), "PL1 55.0 W");
+        assert_eq!(mchbar_lower(two(pl(90.0, 120.0)), two(mmio_disable(pl(55.0, 80.0)).unwrap())), None);  // a disabled copy limits nothing
+    }
+
+    #[test]
+    fn effective_limit_names_the_lower_copy() {
+        let t = |watts: f64, enabled: bool| Term { watts, seconds: 28.0, enabled, clamp: false };
+        let e = |m, c| { let v = effective_limit(m, c); (v["watts"].as_f64(), v["by"].as_str().unwrap().to_owned(), v["copy_read"] == true) };
+        assert_eq!(e(t(160.0, true), Some(t(55.0, true))), (Some(55.0), "mchbar".into(), true));
+        assert_eq!(e(t(45.0, true), Some(t(55.0, true))), (Some(45.0), "msr".into(), true));
+        assert_eq!(e(t(55.0, true), Some(t(55.0, true))), (Some(55.0), "both".into(), true));
+        assert_eq!(e(t(160.0, true), Some(t(55.0, false))), (Some(160.0), "msr".into(), true));
+        assert_eq!(e(t(160.0, true), None), (Some(160.0), "msr".into(), false));
+        assert_eq!(e(t(160.0, false), None), (None, "none".into(), false));
+    }
+
+    #[test]
+    fn powercap_writes_only_what_differs() {
+        let u = decode_units(0x000A_0E03);
+        let dir = std::env::temp_dir().join(format!("centurion-powercap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let zone = dir.to_str().unwrap();
+        for (n, v) in [("name", "package-0"), ("constraint_0_name", "long_term"), ("constraint_1_name", "short_term"),
+                       ("constraint_0_power_limit_uw", "160000000"), ("constraint_0_time_window_us", "27983872"),
+                       ("constraint_1_power_limit_uw", "160000000"), ("constraint_1_time_window_us", "2440")] {
+            std::fs::write(dir.join(n), v).unwrap();
+        }
+        let get = |n: &str| read_trim(&dir.join(n)).unwrap();
+        let cur = encode_pl_term(encode_pl_term(0, false, 160.0, Some(28.0), u).unwrap(), true, 160.0, Some(0.00244), u).unwrap();
+        let want = encode_pl_term(cur, false, 55.0, Some(28.0), u).unwrap();
+        let mut done = Vec::new();
+        assert_eq!(powercap_pl(zone, cur, want, u, &mut done, || Ok(want)), Ok(want));
+        assert_eq!((get("constraint_0_power_limit_uw").as_str(), get("constraint_1_power_limit_uw").as_str()), ("55000000", "160000000"));
+        assert_eq!(get("constraint_1_time_window_us"), "2440");
+        assert_eq!(done, [(dir.join("constraint_0_power_limit_uw"), "160000000".to_string())]);
+        // The limit did not take; a window the kernel rounded is not an error.
+        assert!(powercap_pl(zone, cur, want, u, &mut done, || Ok(cur)).is_err());
+        assert!(powercap_pl(zone, cur, want, u, &mut done, || Ok(want ^ (1 << 54))).is_ok());
+        // Clamp, enable and lock bits need the MSR: refused before anything is written.
+        done.clear();
+        for bit in [15, 16, 47, 48, 63] { assert!(powercap_pl(zone, cur, want ^ (1 << bit), u, &mut done, || Ok(want)).is_err()); }
+        assert!(done.is_empty());
+        std::fs::write(dir.join("name"), "psys").unwrap();
+        assert!(powercap_pl(zone, cur, want, u, &mut done, || Ok(want)).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn kernel_window_round_trip() {
+        // rapl_compute_time_window_core: units = µs / 976, y = ilog2, f = 4·(units − 2^y) / 2^y, rounded down.
+        let kernel = |us: u64| { let v = us / 976; let y = v.ilog2() as u64; y | (4 * (v - (1 << y)) / (1 << y)) << 5 };
+        for f in 0..4 { for y in 2..20 { let tw = f << 5 | y; assert_eq!(kernel(kernel_window_us(tw, 976)), tw); } }
     }
 
     #[test]

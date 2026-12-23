@@ -25,6 +25,12 @@ Every register it writes was compared again with other open-source Intel tools. 
 - An MCHBAR copy that keeps a lower power limit is shown as a warning, with the limit that rules, instead of as a success.
 - `centurion-intel-uv probe-fabric` also reads the VR topology and the IccMax of each VR address. It writes nothing.
 - The hints and status lines of the Intel tab are translated to Turkish.
+- **Secure Boot / kernel lockdown:** PL1/PL2 and the TCC offset are written through the kernel's own drivers when it blocks MSR
+  writes. Voltages and the other registers still need MSR writes.
+- The Intel tab and `centurion-intel-uv read` show the power limit in force and whether the MSR or the MCHBAR copy sets it.
+- **Stock and current values…** in the Intel tab lists every setting beside the value the firmware had set.
+- `uvsearch` adds 60 s of light load and idle to every step (`--idle S`, 0 = none), and `--plane gpu` searches the iGPU. A new
+  search no longer discards the record of an unverified return to the last good offset.
 - The MCHBAR power-limit copy is known on more 8th to 11th generation host bridges.
 - The live monitor keeps the per-CPU registers open between samples.
 

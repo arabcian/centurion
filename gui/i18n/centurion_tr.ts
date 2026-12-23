@@ -13612,6 +13612,104 @@ açılışta uygular, elogind / systemd uyku kancası uyanmadan sonra yeniden uy
         <message><source>&lt;span style='color:%1'&gt;&lt;b&gt;Undervolt: unlocked&lt;/b&gt;&lt;/span&gt; (write test accepted).</source><translation>&lt;span style='color:%1'&gt;&lt;b&gt;Voltaj düşürme: kilitsiz&lt;/b&gt;&lt;/span&gt; (yazma sınaması kabul edildi).</translation></message>
         <message><source>Undervolt protection: not tested — press &lt;b&gt;Test UV lock&lt;/b&gt; (a 1 mV write, restored).</source><translation>Voltaj düşürme koruması: sınanmadı — &lt;b&gt;Voltaj kilidini sına&lt;/b&gt;'ya basın (1 mV'luk yazma, geri alınır).</translation></message>
         <message><source>applied, with %1 warning(s)</source><translation>uygulandı, %1 uyarı var</translation></message>
+    <message>
+        <source>In force</source>
+        <translation>Geçerli sınır</translation>
+    </message>
+    <message>
+        <source>The CPU obeys the lower of the MSR limit and its MCHBAR copy. In brackets: which of the two that is.</source>
+        <translation>İşlemci, MSR sınırı ile MCHBAR kopyasından düşük olana uyar. Ayraç içinde hangisi olduğu yazar.</translation>
+    </message>
+    <message>
+        <source>Stock and current values…</source>
+        <translation>Stok ve şimdiki değerler…</translation>
+    </message>
+    <message>
+        <source>Every setting of this page: the value the firmware had set, recorded before Centurion first changed it
+since this boot, beside the value at the last Read current.</source>
+        <translation>Bu sayfadaki her ayar: Centurion bu açılışta ilk kez değiştirmeden önce kaydedilen üretici yazılımı değeri
+ve son okumadaki değer yan yana.</translation>
+    </message>
+    <message>
+        <source>Stock and current values</source>
+        <translation>Stok ve şimdiki değerler</translation>
+    </message>
+    <message>
+        <source>Stock is what the firmware had set, recorded before Centurion first changed the value since this boot. Reset voltages puts it back.</source>
+        <translation>Stok, üretici yazılımının koyduğu değerdir; Centurion bu açılışta değeri ilk kez değiştirmeden önce kaydedilir. Voltajları sıfırla bunu geri koyar.</translation>
+    </message>
+    <message>
+        <source>Setting</source>
+        <translation>Ayar</translation>
+    </message>
+    <message>
+        <source>Stock</source>
+        <translation>Stok</translation>
+    </message>
+    <message>
+        <source>Now</source>
+        <translation>Şimdi</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Durum</translation>
+    </message>
+    <message>
+        <source>not written since boot</source>
+        <translation>açılıştan beri yazılmadı</translation>
+    </message>
+    <message>
+        <source>changed</source>
+        <translation>değişti</translation>
+    </message>
+    <message>
+        <source>at stock</source>
+        <translation>stok değerinde</translation>
+    </message>
+    <message>
+        <source>Nothing has been read yet: press Read current.</source>
+        <translation>Henüz bir şey okunmadı: Geçerli değerleri oku düğmesine basın.</translation>
+    </message>
+    <message>
+        <source>%1 of %2 settings differ from stock (read at %3)</source>
+        <translation>%2 ayardan %1 tanesi stoktan farklı (okuma: %3)</translation>
+    </message>
+    <message>
+        <source>PL1/PL2 and the TCC offset are written through the kernel&apos;s own drivers instead.</source>
+        <translation>PL1/PL2 ve TCC ofseti bunun yerine çekirdeğin kendi sürücüleriyle yazılır.</translation>
+    </message>
+    <message>
+        <source>PL1/PL2 are written through the kernel&apos;s own driver instead.</source>
+        <translation>PL1/PL2 bunun yerine çekirdeğin kendi sürücüsüyle yazılır.</translation>
+    </message>
+    <message>
+        <source> · MCHBAR copy not read</source>
+        <translation> · MCHBAR kopyası okunamadı</translation>
+    </message>
+    <message>
+        <source>on</source>
+        <translation>açık</translation>
+    </message>
+    <message>
+        <source>off</source>
+        <translation>kapalı</translation>
+    </message>
+    <message>
+        <source> (off)</source>
+        <translation> (kapalı)</translation>
+    </message>
+    <message>
+        <source> (unlimited)</source>
+        <translation> (sınırsız)</translation>
+    </message>
+    <message>
+        <source>PP0 (cores)</source>
+        <translation>PP0 (çekirdekler)</translation>
+    </message>
+    <message>
+        <source>Turbo ratios</source>
+        <translation>Turbo çarpanları</translation>
+    </message>
 </context>
     <context>
         <name>NvidiaTab</name>
