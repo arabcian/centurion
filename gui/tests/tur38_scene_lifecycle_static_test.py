@@ -18,10 +18,11 @@ assert 'if (!done || !cpuLease || operationActive()' in sc
 assert 'applyCpuProfile(c.name, true, done, trackedCpuLease_)' in sc  # Intel
 assert 'applyCpuProfile(c.name, true, done, trackedCpuLease_, mode)' in sc  # Ryzen
 advanced = sc.split('const auto afterOffsets =',1)[1].split('if (!hasOffsets) { afterOffsets',1)[0]
-assert advanced.index('!RyzenAdvanced::allowed(requestedMode,mode)') < advanced.index('"advanced_preset"')
-assert advanced.index('RyzenAdvanced::forMode(mode, advanced)') < advanced.index('if (targets.isEmpty())') < advanced.index('"advanced_preset"')
-assert '{"target",targets}' in advanced and '{"target",advanced}' not in advanced
-assert 'QStringLiteral("not_needed")' in advanced and '{"approve",false}' in advanced
+assert advanced.index('!RyzenAdvanced::allowed(requestedMode,mode)') < advanced.index('ryzenAdvancedRequest(mode, targets)')
+assert advanced.index('RyzenAdvanced::forMode(mode, advanced)') < advanced.index('if (targets.isEmpty())') < advanced.index('ryzenAdvancedRequest(mode, targets)')
+assert 'ryzenAdvancedRequest(mode, advanced)' not in advanced
+assert '{"mode", mode}, {"target", targets}' in sc.split('static QJsonObject ryzenAdvancedRequest(',1)[1].split('\n}\n',1)[0]
+assert 'QStringLiteral("not_needed")' in advanced and 'request["approve"] = false;' in advanced
 assert '},{},cpuLease);' in advanced
 assert '}, {}, trackedCpuLease_);' in sc
 assert 'auto tracked = std::exchange(trackedDone_, {});' in sc

@@ -44,8 +44,6 @@
 #include <QMessageBox>
 #include <QCheckBox>
 #include <QDialog>
-#include <QDialogButtonBox>
-#include <QTextBrowser>
 #include <QVBoxLayout>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -302,63 +300,6 @@ static void warnUnknownModel() {
     if (dontAsk->isChecked()) st.setValue(QStringLiteral("unknown_model/dismissed"), model);
 }
 
-// Change the ID for each new bulletin so earlier dismissals stay scoped to that bulletin.
-static const char WHATS_NEW_ID[] = "experimental-2026-12-05";
-
-static QString whatsNewSettingsPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
-}
-
-static void showWhatsNew(QWidget *parent) {
-    auto item = [](const QString &lead, const QString &rest) { return QStringLiteral("<li><b>%1</b> %2</li>").arg(lead.toHtmlEscaped(), rest.toHtmlEscaped()); };
-    const QString html =
-        QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("Experimental updates · 4–5 December 2026")) +
-        item(MainText::tr("Lighting in three sections"),
-             MainText::tr("The Lighting tab now has Profile editor, Live effects and Resource Reactive sections, each with room of its own. The tab opens on the section you used last.")) +
-        item(MainText::tr("Resource Reactive"),
-             MainText::tr("Turn the keyboard into gauges for CPU load, AMD GPU load, memory use, disk activity, temperatures and battery charge. Keys fill from the bottom row up like a level meter, over a background colour you choose.")) +
-        item(MainText::tr("Choose keys on the keyboard itself"),
-             MainText::tr("Click or drag across keys on a large, zoomable keyboard, or add a whole group such as the number row or the numpad. Chosen keys are outlined in the gauge's colour and numbered in the order they fill.")) +
-        item(MainText::tr("Live effects keep running"),
-             MainText::tr("A running live effect continues after you release administrator rights or close the window to the tray. Unlock keyboard lighting again to change it.")) +
-        item(MainText::tr("Switch effects in one click"),
-             MainText::tr("Go straight from a sound effect to a screen effect or Resource Reactive; there is no need to turn live effects off first.")) +
-        QStringLiteral("</ul>");
-
-    QDialog dlg(parent);
-    dlg.setObjectName(QStringLiteral("whatsNew"));
-    dlg.setWindowTitle(MainText::tr("Centurion — what's new"));
-    dlg.setMinimumSize(560, 460);
-    auto *lay = new QVBoxLayout(&dlg);
-    auto *view = new QTextBrowser;
-    view->setOpenLinks(false);
-    view->setHtml(html);
-    lay->addWidget(view, 1);
-    auto *dontAsk = new QCheckBox(MainText::tr("Don't show again"));
-    lay->addWidget(dontAsk);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok);
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    lay->addWidget(buttons);
-    dlg.exec();
-    if (dontAsk->isChecked())
-        QSettings(whatsNewSettingsPath(), QSettings::IniFormat).setValue(QStringLiteral("whats_new/hidden"), QString::fromLatin1(WHATS_NEW_ID));
-}
-
-/// Calls showWhatsNew() once, when the window is first shown (also when Centurion starts in the tray).
-class WhatsNewOnShow final : public QObject {
-public:
-    using QObject::QObject;
-protected:
-    bool eventFilter(QObject *obj, QEvent *e) override {
-        if (e->type() != QEvent::Show || !obj->isWidgetType()) return false;
-        obj->removeEventFilter(this);
-        QPointer<QWidget> w = static_cast<QWidget *>(obj);
-        QTimer::singleShot(0, obj, [w] { if (w) showWhatsNew(w); });
-        deleteLater();
-        return false;
-    }
-};
-
 /// Applies the application style sheet when the first window is polished, which showing or measuring it does before
 /// anything else. Until then a copy waiting in the tray does not pay for the style rules Qt caches per widget.
 /// PolishRequest, which Qt posts for every new widget, is dropped meanwhile: showing polishes the widget anyway.
@@ -524,9 +465,6 @@ int main(int argc, char **argv) {
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !sysinfo::knownModel()) warnUnknownModel();
 
     (new DbusApi(&win))->registerOnBus();
-    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && qEnvironmentVariableIsEmpty("CENTURION_SCREENSHOT") &&
-        QSettings(whatsNewSettingsPath(), QSettings::IniFormat).value(QStringLiteral("whats_new/hidden")).toString() != QLatin1String(WHATS_NEW_ID))
-        win.installEventFilter(new WhatsNewOnShow(&win));
     // Wire alerts once, even on desktops without a system tray. Only
     // showing the icon and enabling hide-on-close depend on the panel.
     installTray(&win, new Tray(&win));

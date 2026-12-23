@@ -7,6 +7,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
+#include <QPushButton>
 #include <QSettings>
 #include <QTextBrowser>
 #include <QVBoxLayout>
@@ -45,7 +46,7 @@ bool pending() {
     return !freshStart && guiSettings().value(QStringLiteral("whats_new/hidden_version")).toString() != QLatin1String(CENTURION_VERSION);
 }
 
-void show(QWidget *parent, bool offerHide) {
+void show(QWidget *parent, bool offerHide, std::function<void()> openApprovals) {
     if (auto *open = parent->findChild<QDialog *>(QStringLiteral("whatsNewDialog"))) {
         open->raise();
         open->activateWindow();
@@ -69,6 +70,11 @@ void show(QWidget *parent, bool offerHide) {
         });
     }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    if (openApprovals) {
+        auto *list = buttons->addButton(QCoreApplication::translate("WhatsNew", "Waiting for approval…"), QDialogButtonBox::ActionRole);
+        list->setObjectName(QStringLiteral("whatsNewApprovals"));
+        QObject::connect(list, &QPushButton::clicked, dialog, openApprovals);
+    }
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
     layout->addWidget(buttons);
     dialog->show();

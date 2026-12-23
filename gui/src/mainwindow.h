@@ -2,6 +2,7 @@
 #include <QMainWindow>
 #include <QList>
 #include <QStringList>
+#include <functional>
 
 class AmdGpuTab;
 class FwattrTab;
@@ -28,6 +29,7 @@ class QFrame;
 class QLabel;
 class QPushButton;
 namespace shell { class Backdrop; class TopBar; }
+namespace presetapprovals { struct Report; }
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -139,7 +141,9 @@ private:
     LidWatch *lid_ = nullptr;
     bool forceQuit_ = false, hideOnClose_ = false, wizardChecked_ = false;
     bool approvalsChecking_ = false, approvalRecheckQueued_ = false;
-    bool approvalsChecked_ = false, updateNotesPending_ = false, approvalListPending_ = false;
+    bool approvalsRead_ = false, updateNotesPending_ = false, approvalListPending_ = false;
     void checkPresetApprovals();
+    void collectApprovals(std::function<void(const presetapprovals::Report &)> done);
+    void showApprovalList(bool onlyIfWaiting);
     void showUpdateNotes();
 };
