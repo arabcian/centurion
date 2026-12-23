@@ -12,7 +12,8 @@ DESCRIPTION="Power profile, firmware and CPU/GPU curve tuning for Lenovo Legion 
 HOMEPAGE="https://github.com/arabcian/centurion"
 EGIT_REPO_URI="https://github.com/arabcian/centurion.git"
 
-LICENSE="GPL-3+"
+# OFL-1.1: the bundled heading fonts
+LICENSE="GPL-3+ OFL-1.1"
 # Dependent crate licenses
 LICENSE+=" Apache-2.0 MIT Unicode-3.0"
 SLOT="0"

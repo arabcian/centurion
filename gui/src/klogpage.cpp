@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "klogpage.h"
 #include "glyphs.h"
 #include "monitorstatus.h"
@@ -216,6 +217,16 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     info_->setWordWrap(true);
     info_->setProperty("role", "muted");
     v->addWidget(info_);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({about, filterInfo_, info_});
+        filter_->setFixedWidth(420);
+        filter_->setProperty("pill", true);
+        bClear->setObjectName(QStringLiteral("btnDanger"));
+        v->insertWidget(1, (new ActionBar(strip({scope_, level_}), filter_, strip({bPresets, typedToggle})))->bare());
+        v->insertWidget(2, (new ActionBar(nullptr, strip({group_, onlyNew_, showMuted_, follow_}, theme::GAP_L), nullptr))->bare());
+        v->addWidget(new ActionBar(bClear, new Keys(bCopy, primary(bRefresh), bSave), bOpen));
+    }
 
     connect(scope_, &QComboBox::currentIndexChanged, this, &KlogPage::render);
     connect(level_, &QComboBox::currentIndexChanged, this, &KlogPage::render);

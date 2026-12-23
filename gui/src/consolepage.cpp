@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "consolepage.h"
 #include "glyphs.h"
 
@@ -80,6 +81,14 @@ ConsolePage::ConsolePage(QWidget *parent) : QWidget(parent) {
     auto *clear = new QPushButton(tr("Clear"));
     glyphs::button(clear, "trash");
     clear->setToolTip(tr("Empties the console. Programs that are still running keep adding their lines."));
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({hint});
+        search_->setFixedWidth(420);
+        search_->setProperty("pill", true);
+        v->addWidget((new ActionBar(matches_, strip({previous, search_, next}), clear))->bare());
+        delete bar;
+    } else {
     bar->addWidget(search_, 1);
     bar->addWidget(previous);
     bar->addWidget(next);
@@ -87,6 +96,7 @@ ConsolePage::ConsolePage(QWidget *parent) : QWidget(parent) {
     bar->addStretch();
     bar->addWidget(clear);
     v->addLayout(bar);
+    }
 
     view_ = new QPlainTextEdit;
     view_->setObjectName(QStringLiteral("terminal"));

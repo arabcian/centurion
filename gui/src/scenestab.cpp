@@ -1295,7 +1295,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             mangohud_->setToolTip(mangohud_->text() + QLatin1Char('\n') + mangohud_->toolTip());
             mangohud_->setText(tr("Show in games (MangoHud)"));
         }
-        for (QComboBox *c : {onAc_, onBattery_}) c->setMinimumWidth(136);
+        for (QComboBox *c : {onAc_, onBattery_}) c->setMinimumWidth(112);
         rulesNote_->setWordWrap(false);
         body->addWidget(new ActionBar(strip({auto_, muted(tr("On AC")), onAc_, muted(tr("On battery")), onBattery_}), strip({rules, rulesNote_}),
                                       strip({resume_, mangohud_}, theme::GAP_L)));

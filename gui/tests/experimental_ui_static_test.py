@@ -53,7 +53,7 @@ check('navigator indexes sub-tabs without activating lazy pages during search', 
 check('Home route is wired to canonical main-tab navigation',
     '&HomeTab::openPageRequested' in main and 'void MainWindow::showTab' in main)
 check('experimental style uses current Centurion theme tokens', all(
-    x in theme for x in ['Experimental / Studio', 'QTabWidget#expPageStack',
+    x in theme for x in ['/* Experimental: three depths', 'QTabWidget#expPageStack',
                        'QGroupBox', '@BG0', '@ACCENT']))
 check('Optimize searches real setting rows without applying them', all(
     x in optimize for x in ['jumpToSetting(const QString &query)', 'settingSearchModel_->setStringList(entries)',

@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "backuppage.h"
@@ -272,7 +273,11 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     ar->addWidget(autoNote_, 1);
     addConfigRow(new QLabel(tr("Automatic backup")), ar);
     archives->addStretch(1);
-    addConfigRow(new QLabel(tr("Archive actions")), archives);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        delete archives;
+        cv->addWidget((new ActionBar(strip({restoreConfig, verifyConfig}), primary(configNow), strip({bCmp, bNow})))->bare(), configRow++, 0, 1, 2);
+    } else addConfigRow(new QLabel(tr("Archive actions")), archives);
     const bool experimental = theme::experimentalEnabled();
     if (!experimental) v->addWidget(cb);
 

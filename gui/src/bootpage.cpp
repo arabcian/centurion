@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "bootpage.h"
 #include "glyphs.h"
 #include "curvevalues.h"
@@ -215,6 +216,14 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
     root->addWidget(hint);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({info_, patterns_, hint});
+        tools->insertStretch(0, 1);
+        tools->addStretch(1);
+        filter_->setMinimumWidth(300);
+        root->addWidget(new ActionBar(settings, new Keys(bKlog_, primary(bRefresh), compare), exportButton));
+    }
 }
 
 void BootPage::showEvent(QShowEvent *e) {

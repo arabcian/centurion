@@ -89,6 +89,17 @@ private:
     QWidget *sides_[2];
 };
 
+/// The one action a page is for.
+inline QPushButton *primary(QPushButton *key) {
+    key->setObjectName(QStringLiteral("btnAccent"));
+    key->setProperty("pill", true);
+    key->setMinimumWidth(180);
+    return key;
+}
+
+/// Text that belongs to the whole page stands on its middle axis.
+inline void centred(std::initializer_list<QLabel *> labels) { for (QLabel *l : labels) l->setAlignment(Qt::AlignCenter); }
+
 /// The bar under a page: what takes away at the left, the page's one primary action in the exact middle, the
 /// rest at the right. Too narrow for that, the middle gets a row of its own, then every group does.
 class ActionBar final : public QFrame {

@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "insights.h"
 #include "theme.h"
 #include "glyphs.h"
@@ -367,8 +368,9 @@ QWidget *capabilityPage(QWidget *parent) {
     note->setProperty("role", "muted");
     auto *foot = new QHBoxLayout;
     foot->addWidget(note, 1);
-    foot->addWidget(refresh);
     v->addLayout(foot);
+    pageparts::centred({note});
+    v->addWidget(new pageparts::ActionBar(nullptr, pageparts::primary(refresh), nullptr));
     const auto scan = [view, note, tiles] {
         // "[state] feature", then its source and, where it is missing, what to check; the dependencies follow.
         const QStringList lines = capabilities();

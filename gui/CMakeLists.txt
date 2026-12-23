@@ -43,6 +43,7 @@ set(CENTURION_GUI_SOURCES
     src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
     src/mainwindow.cpp   src/mainwindow.h
     src/shell.cpp        src/shell.h
+    src/dials.h src/pageparts.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h

@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "experimentalui.h"
 #include "dials.h"
 #include "glyphs.h"
@@ -880,6 +881,15 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         timelineButton->setEnabled(item && !QJsonDocument::fromJson(item->data(0, Qt::UserRole).toByteArray()).object().isEmpty());
     });
     root->addWidget(eventSplit, 1);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({summary_, dayInfo_, source_, scanWarning_});
+        eventSearch_->setFixedWidth(420);
+        eventSearch_->setProperty("pill", true);
+        auto *find = (new ActionBar(strip({componentFilter_, clearFilters_}), eventSearch_, strip({technicalEvents_, severityFilter_})))->bare();
+        root->insertWidget(root->indexOf(eventSplit), find);
+        root->addWidget(new ActionBar(bNotify, new Keys(bSeen, primary(bScan), timelineButton), nullptr));
+    }
 
     aer_ = new QLabel;
     aer_->setWordWrap(true);
@@ -2123,6 +2133,7 @@ void HealthTab::showEventDetail() {
     if (e.contains(QStringLiteral("seq")) && !e.value(QStringLiteral("boot_id")).toString().isEmpty())
         actions.append({tr("Show in kernel log"), [this, e] { showInKlog(e); }});
     actions << eventActions(e);
+    if (theme::experimentalEnabled()) row->addStretch(1);
     for (const auto &[label, act] : std::as_const(actions)) {
         auto *b = new QPushButton(label);
         connect(b, &QPushButton::clicked, this, act);
@@ -2168,14 +2179,20 @@ void HealthTab::updateRelated(const QString &pageKey) {
         if (auto *page = pageByKey(pageKey)) title = pageItems_.value(page)->text(0);
         auto *name = new QLabel(title);
         name->setProperty("role", "heading");
-        auto *about = new QLabel(pageAbout(pageKey));
+        auto *about = new pageparts::Note(820);
+        about->setText(pageAbout(pageKey));
         about->setProperty("tone", "muted");
         about->setWordWrap(true);
-        row->addWidget(new dials::GlyphTile(pageGlyph(pageKey), 34));
         name->setProperty("role", "title");
-        row->addWidget(name);
-        row->addWidget(about, 1);
-        if (targets.isEmpty()) return;
+        auto *words = new QWidget;
+        auto *lines = new QVBoxLayout(words);
+        lines->setContentsMargins(0, 0, 0, 0);
+        lines->setSpacing(0);
+        lines->addWidget(name);
+        lines->addWidget(about);
+        auto *head = pageparts::strip({new dials::GlyphTile(pageGlyph(pageKey), 40), words}, theme::GAP_M);
+        if (targets.isEmpty()) { row->addWidget((new pageparts::ActionBar(nullptr, head, nullptr))->bare()); return; }
+        row->setProperty("head", QVariant::fromValue(static_cast<QObject *>(head)));
     }
     if (targets.isEmpty()) { relatedBar_->hide(); return; }
     auto *button = new QPushButton(pageKey == QLatin1String("kernelparams") ? tr("Change settings") : tr("Related tools"));
@@ -2195,10 +2212,15 @@ void HealthTab::updateRelated(const QString &pageKey) {
             action->setIcon(glyphs::icon(target.startsWith(QLatin1String("tool:")) ? toolGlyph(target.mid(5)) : pageGlyph(target.mid(5))));
     }
     button->setMenu(menu);
-    if (!theme::experimentalEnabled()) row->addStretch(1);
-    row->addWidget(button);
-    if (theme::experimentalEnabled()) button->setVisible(!menu->isEmpty());
-    else relatedBar_->setVisible(!menu->isEmpty());
+    if (theme::experimentalEnabled()) {
+        button->setVisible(!menu->isEmpty());
+        row->addWidget((new pageparts::ActionBar(nullptr, qobject_cast<QWidget *>(row->property("head").value<QObject *>()), button))->bare());
+    } else {
+        row->addStretch(1);
+        row->addWidget(button);
+    }
+    if (theme::experimentalEnabled()) return;
+    relatedBar_->setVisible(!menu->isEmpty());
 }
 
 void HealthTab::explainEvent(const QJsonObject &e) {

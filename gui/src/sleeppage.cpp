@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "sleeppage.h"
 #include "glyphs.h"
 #include "sysadmin.h"
@@ -160,6 +161,13 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     bag->addWidget(minutes);
     bag->addStretch(1);
     root->addLayout(bag);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        bag->insertStretch(0, 1);
+        centred({summary_, hint_});
+        for (QPushButton *key : {diag_, hib_}) if (key->parentWidget() && key->parentWidget()->layout()) key->parentWidget()->layout()->setAlignment(key, Qt::AlignHCenter);
+        page->addWidget(new ActionBar(modeBox_, primary(bRefresh), history));
+    }
 
     connect(wake_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {
         if (filling_ || col != 2) return;

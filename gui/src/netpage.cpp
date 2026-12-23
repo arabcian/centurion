@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "pagerefresh.h"
 #include "glyphs.h"
 #include "outputtables.h"
@@ -328,6 +329,12 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
                                "A connection is counted when it closes. Totals are kept for 90 days.\n"
                                "Needs the daemon running; switching it on turns on conntrack byte counters."));
     top->addWidget(accounting_);
+    if (theme::experimentalEnabled()) {
+        status_->setAlignment(Qt::AlignCenter);
+        top->setSpacing(theme::GAP_L);
+        top->insertStretch(0, 1);
+        top->addStretch(1);
+    }
     v->addLayout(top);
 
     tabs_ = new QTabWidget;
@@ -386,6 +393,14 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     conns_->setColumnWidth(4, 230);
     conns_->sortByColumn(0, Qt::AscendingOrder);
     vc->addWidget(conns_, 1);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({connInfo_});
+        filter_->setFixedWidth(320);
+        filter_->setProperty("pill", true);
+        vc->insertWidget(0, (new ActionBar(listening_, filter_, bAll))->bare());
+        vc->addWidget(new ActionBar(strip({bBlC, bKill}), new Keys(bInfoC, bWlC, bDetC), bExpC));
+    }
     tabs_->addTab(pc, "Connections");
 
     // ── Blocked ──

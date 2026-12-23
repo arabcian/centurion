@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "curvepage.h"
 #include "glyphs.h"
 #include "curvevalues.h"
@@ -194,6 +195,12 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     row->addWidget(bRefresh);
     root->addLayout(row);
     tests->setIconSize(QSize(18, 18));
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({intro, note_, static_cast<QLabel *>(row->itemAt(0)->widget())});
+        glyphs::button(bRefresh, "sync");
+        root->addWidget(new ActionBar(gpuReset_, primary(bRefresh), cpuReset_));
+    }
     if (!theme::experimentalEnabled()) root->addWidget(tests, 1);
     const auto cpuBox = [this]() -> QWidget * {
         cpuTest_ = new CpuStressBox;

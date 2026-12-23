@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "smartpage.h"
 #include "glyphs.h"
 
@@ -223,6 +224,12 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     table_->setSelectionMode(QAbstractItemView::NoSelection);
     table_->setVisible(false);
     v->addWidget(table_, 1);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({about, status_, alert_});
+        v->addWidget(new ActionBar(automatic_, new Keys(detailsButton_, primary(run), history), nullptr));
+        history->setObjectName(QStringLiteral("openDriveHistory"));
+    }
     connect(detailsButton_, &QPushButton::toggled, this, [this](bool checked) {
         summaryView_->setVisible(!checked);
         table_->setVisible(checked);

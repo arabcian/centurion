@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "privileged.h"
@@ -262,6 +263,14 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(muted(tr("For a fair comparison: plug in the charger, leave the fans on Auto, close other programs, use the same room and the same test length. "
                              "A changed power limit or temperature target starts a new baseline, since it changes how much heat the load makes.")));
 
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        forget_->setObjectName(QStringLiteral("btnDanger"));
+        remind->insertStretch(0, 1);
+        centred({context_, live_, verdict_});
+        for (QLabel *l : findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) if (l->wordWrap()) l->setAlignment(Qt::AlignCenter);
+        root->addWidget(new ActionBar(strip({forget_, baseline_}), new Keys(length_, primary(run_), fanMax_), strip({cancel_, pareto, compare_})));
+    }
     connect(run_, &QPushButton::clicked, this, &CoolingPage::start);
     connect(compare_, &QPushButton::clicked, this, &CoolingPage::compareSelected);
     connect(fanMax_, &QPushButton::clicked, this, &CoolingPage::fanMaxStart);

@@ -7,7 +7,7 @@ main, health, intel, scenes = [read(f) for f in ('mainwindow.cpp', 'healthtab.cp
 fw, ryzen, nvidia, home, optimize, amd, lighting, ui = [read(f) for f in ('fwattrtab.cpp', 'ryzentab.cpp', 'nvidiatab.cpp', 'hometab.cpp', 'optimizetab.cpp', 'amdgputab.cpp', 'lightingtab.cpp', 'experimentalui.h')]
 checks = {
     'Main menu uses canonical hardware-gated tabs, not duplicated panels': 'tabs_->indexOf(page)' in main and 'rebuildExperimentalNavigation()' in main,
-    'Compact rail is actually implemented': 'expRail_->setFixedWidth(60)' in main and 'expSplitter_->setSizes' in main and 'ui/rail_width' in main and 'button->setMinimumHeight(std::max(32' in main,
+    'Pages stand in a top bar that gives up its words in a narrow window': 'expBar_->setNavigation(' in main and 'navWidth()' in read('shell.cpp') and 'level <= 6' in read('shell.cpp'),
     'Health keeps one searchable section list in both modes': 'split->addWidget(rail);' in health and 'healthPagePicker' not in health,
     'Health deep links select through the navigation tree': 'navigation_->setCurrentItem(item)' in health,
     'System tools keep original toolPages, without a second tree': 'toolNavigation_' not in health and 'toolPages_->addWidget(page)' in health,
@@ -19,16 +19,15 @@ checks = {
         'row.spin->setVisible(note.isEmpty())', 'row.slider->setVisible(note.isEmpty())',
         'connect(rescan_, &QPushButton::clicked, this, &FwattrTab::rebuild)']),
     'Firmware still locks non-Custom profile': 'refreshLockState()' in fw and 'setBusy(busy_)' in fw,
-    'Scenes automation is visible beside the last result, one real box': scenes.count('autoBox = new QGroupBox') == 1 and 'below->addPart(autoBox)' in scenes and 'right->addWidget(autoBox)' in scenes,
+    'Scenes automation is visible under the editor, one real box': scenes.count('autoBox = new QGroupBox') == 1 and 'body->addWidget(new ActionBar(strip({auto_, muted(tr("On AC")), onAc_' in scenes and 'right->addWidget(autoBox)' in scenes,
     'Home original controls and EC plot': 'homeWorkspace' in home and 'temperaturePlot_->append(cpu, gpu)' in home,
     'Ryzen original slot widgets and diagnostics': 'slots_.append({ccd, s, e, d, id, cppc, mhz, volt, watt})' in ryzen and 'ACTIVITY LOG' in ryzen,
     'NVIDIA real curve editor and on-demand logs': 'vf_ = new VfCurveWidget' in nvidia and 'ACTIVITY LOG' in nvidia,
     'Optimize real autotune parameters and settings search': 'autoGoal_' in optimize and 'jumpToSetting(settingSearch_->text())' in optimize,
     'AMD GPU dynamic firmware controls preserved': 'cards_ = cards()' in amd and 'rebuildForm()' in amd,
-    'Lighting physical keyboard and effect editor': 'new KeyboardView' in lighting and 'work->addWidget(kbBox)' in lighting,
+    'Lighting physical keyboard and effect editor': 'new KeyboardView' in lighting and 'new Flanks(side(fxBox, memory), kbBox, side(settings, dev)' in lighting,
     'Disclosure spans the row': 'setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed)' in ui,
     'Studio tab captions escape the ampersand': all(t in intel for t in ['tr("Voltage, safety && startup")', 'tr("Limits && throttling")']) and 'tr("Hardware && Firmware")' in home,
-    'Firmware sits in the Tuning group': 'id == QLatin1String("Firmware")) return QStringLiteral("TUNING")' in main,
     'Home has no duplicate metric strip': 'expCpuValue_' not in home and 'experimentalui::strip' not in home,
     'Stability tests are separate framed runs': all('new QGroupBox(tr("%s"))' % t in (ROOT / f).read_text() for f, t in [('cpustressbox.cpp', 'CPU Test'), ('memtestbox.cpp', 'Memory Test'), ('gpustressbox.cpp', 'GPU Test')]),
     'Home puts equal cards on top, then the tiles, then the device card': all(t in home for t in [
