@@ -11,6 +11,7 @@
 #include "sysinfo.h"
 #include "systools.h"
 #include "theme.h"
+#include "wraprow.h"
 
 #include <QAbstractItemView>
 #include <QCheckBox>
@@ -297,7 +298,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     fr->addWidget(free_);
     sv->addLayout(fr);
 
-    auto *o = new QHBoxLayout;
+    auto *o = theme::experimentalEnabled() ? new pageparts::WrapRow : new QHBoxLayout;
     comp_ = new QComboBox;
     for (const Comp &c : COMPS) comp_->addItem(QString::fromUtf8(c.label), QLatin1String(c.id));
     comp_->setCurrentIndex(std::max(0, comp_->findData(st.value(QStringLiteral("compressor"), QStringLiteral("pigz")))));

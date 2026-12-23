@@ -15,8 +15,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### New interface (Experimental)
 - A centred navigation bar at the top and symmetric cards on every page. Classic is unchanged.
 - **Overview and Health** fit a 1844×852 window without scrolling.
+- **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
+- **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.
+- **Fixed:** texts above the bar of a page (Kernel Log and other Health pages) were cut when they grew to more lines.
+- **Fixed:** at about 1280 pixels the readings on Overview ran over their dials, notes in Game Launch were cut, and rows of controls in Misc
+  and Backups were cut or needed sideways scrolling.
+- **Fixed:** the fan card on Overview changed its width, and moved its buttons, when a fan's speed grew by a digit.
+- Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
 
-## [0.9.0] - 2026-12-21
+## [0.9.1] - 2026-12-23
+
+### Everything that waits for approval in one list
+- **Waiting for approval…** (What's New and Optimizations) lists the presets that were never approved, changed since, or that this
+  version checks differently; the startup preset when its own copy is out of date or differs from the approved preset; scenes with steps
+  that are not approved, by step; and advanced Ryzen settings not yet tested in the scene's power mode. Each row says why it waits and
+  what uses it. Built-in presets nobody edited or uses are left out.
+- After an update the list opens by itself only when something waits. One approved copy that cannot be read no longer keeps it from
+  opening; it is a row of the list.
+- `tune-profile-helper` `scene_approvals` (read-only, through pkexec) answers which exact scene requests the caller has approved.
+  `tune-helper` `preset_check` also reports the startup copy (`boot`).
+- **What's New** opens with why approval matters and how it is done. The second, older news window is gone.
 
 ### Less memory while waiting in the tray
 - Started in the tray, Centurion styles its window only when the window is first opened. Until then it uses about half the private
@@ -362,11 +380,6 @@ Curve Shaper / iGPU, PBO / DPTC, SMU Telemetry, Raw PM Table and CO Search. Not 
 - Raw PM Table: the index column follows a theme change. Turkish: the *Start* column header and the clipped *Apply*
   buttons.
 
-### Version numbering
-- Versions are renumbered: this release is 0.9.0 and later ones continue from it. It contains 2.0.0 and every change
-  in this section. The Arch packages and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
-  an installed 2.0.0. The stable Arch package now builds a 0.9.0 snapshot, with translations.
-
 ### Ideas from ZenSMU
 Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardware yet. Memory timings stay read-only.
 - Memory dialog: command rate, gear-down mode, power-down, refresh mode, tRFCsb, tREFI and tRFCsb in ns, and the BIOS's
@@ -591,6 +604,13 @@ Not tried on the laptop yet.
 ### Copilot key for scenes
 - Scenes → Shortcut → **Copilot + F…** gives a scene one of Copilot+F1 to F12. The keyboard sends a held Copilot key as
   Meta+Shift, so the saved shortcut is Meta+Shift+F1 and so on; keys used by another scene are listed with its name.
+
+## [0.9.0] - 2026-12-21
+
+### Version numbering
+- Versions are renumbered: this release is 0.9.0 and later ones continue from it. It contains 2.0.0 and every change
+  in this section. The Arch packages and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
+  an installed 2.0.0. The stable Arch package now builds a 0.9.0 snapshot, with translations.
 
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also

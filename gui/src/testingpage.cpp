@@ -12,6 +12,7 @@
 #include "testingpresets.h"
 #include "testingsampler.h"
 #include "theme.h"
+#include "wraprow.h"
 #include "nvmeload.h"
 #include "privileged.h"
 #include "sysinfo.h"
@@ -295,7 +296,7 @@ TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const Q
     auto *layout = new QVBoxLayout(pane.widget);
     layout->setContentsMargins(8, 8, 8, 4);
     layout->addWidget(note(guide, pane.widget));
-    pane.controls = new QHBoxLayout;
+    pane.controls = theme::experimentalEnabled() ? new pageparts::WrapRow : new QHBoxLayout;
     pane.controls->addStretch(1);
     layout->addLayout(pane.controls);
     pane.status = note(tr("Ready to capture."), pane.widget);

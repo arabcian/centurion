@@ -2483,6 +2483,13 @@ static void optimizeLazyTest() {
         CHECK(changed);
         changed->click();  // every page, the Network tools page too
         CHECK(includes() == 4);
+        // The key names as many settings as Apply takes: the Network tools row counts too.
+        for (QWidget *w : QApplication::allWidgets())
+            if (auto *box = qobject_cast<QCheckBox *>(w); box && box->toolTip() == QStringLiteral("Include in Apply, Save and boot preset")) box->setChecked(true);
+        QCoreApplication::processEvents();
+        QStringList keys;
+        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text().startsWith(QStringLiteral("Apply "))) keys << b->text();
+        CHECK(keys.contains(QStringLiteral("Apply 4 settings")));
         // System tools pages live in Health in the window; here nobody owns them.
         for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
     }

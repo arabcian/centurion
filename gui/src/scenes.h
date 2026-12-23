@@ -28,6 +28,7 @@
 #include <optional>
 
 class MainWindow;
+struct FwAttr;
 class QSocketNotifier;
 class QTimer;
 class QFileSystemWatcher;
@@ -73,6 +74,13 @@ struct Auto {
     bool paused = false;           // no automatic scene changes (power source, login, game); manual Apply still works
     QList<Rule> rules; // opt-in, AC only, platform-profile-only scenes
     bool onResume = false;         // after waking from suspend, reapply the scene for the current power source (needs `enabled`)
+};
+
+/// A request of a scene step that root runs only once the user has approved its exact values (unlock.rs).
+struct ApprovalRequest {
+    QString step;          // stepLabel() for the name on screen
+    QJsonObject payload;   // without the routing flags ("scene", "approve", "hold")
+    bool tested = false;   // approved by keeping a trial on the CPU page, not by applying the scene
 };
 
 QString dir();
@@ -163,6 +171,8 @@ public:
     QStringList preview(const scenes::Scene &s) const;
     // Same requested-step selection as start(); no execution or command launch.
     QList<QStringList> orderedPreview(const scenes::Scene &s) const;
+    /// The approvals a resolved scene needs, as start() would send them now. `attributes` = FwattrTab::discover().
+    QList<scenes::ApprovalRequest> approvalRequests(const scenes::Scene &s, const QVector<FwAttr> &attributes) const;
     QString sourceDryRun(bool onAc, bool calibrating, bool game, bool busy, bool sameTarget) const;
     bool busy() const { return busy_; }
     bool operationActive() const;

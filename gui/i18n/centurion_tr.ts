@@ -3,6 +3,10 @@
 <TS version="2.1" language="tr_TR">
     <context>
         <name>BatteryPage</name>
+        <message><source>&lt;span style=&apos;color:%1&apos;&gt;One sample per day the app runs; the trend shows after the second day.&lt;/span&gt;</source><translation>&lt;span style=&apos;color:%1&apos;&gt;Uygulamanın çalıştığı her gün için bir örnek alınır; eğilim ikinci günden sonra görünür.&lt;/span&gt;</translation></message>
+        <message><source>full in ~&lt;b&gt;%1&lt;/b&gt;</source><translation>~&lt;b&gt;%1&lt;/b&gt; sonra dolu</translation></message>
+        <message><source>~&lt;b&gt;%1&lt;/b&gt; left at this draw</source><translation>bu tüketimle ~&lt;b&gt;%1&lt;/b&gt; kaldı</translation></message>
+        <message><source>Now: </source><translation>Şimdi: </translation></message>
         <message>
             <location filename="work/gui/src/batterypage.cpp" line="103"/>
             <source>&lt;b&gt;Charger Use&lt;/b&gt;</source>
@@ -3223,6 +3227,19 @@ Kernel uptime: %2
     </context>
     <context>
         <name>HomeTab</name>
+        <message><source>Model series, firmware interfaces and the capability list this machine reports (read-only).
+Useful when reporting how Centurion behaves on another model.</source><translation>Bu makinenin bildirdiği model serisi, firmware arayüzleri ve yetenek listesi (salt okunur).
+Centurion&apos;un başka bir modelde nasıl davrandığını bildirirken işe yarar.</translation></message>
+        <message><source>Show each module&apos;s JEDEC timings from its SPD chip (read-only).</source><translation>Her modülün JEDEC zamanlamalarını SPD yongasından gösterir (salt okunur).</translation></message>
+        <message><source>Battery charge mode.
+Long_Life = stop around 80% (conservation), best while mostly plugged in.
+Standard = full charge.  Fast = rapid charge, more heat and wear.</source><translation>Pil şarj modu.
+Long_Life = yüzde 80 dolayında durur (koruma), çoğunlukla prize takılıyken en iyisi.
+Standard = tam şarj.  Fast = hızlı şarj, daha çok ısı ve yıpranma.</translation></message>
+        <message><source>Hand the fan back to the EC (writes 0). The EC resumes its own curve only when
+every fan is on Auto; while another fan is manual this one keeps its last speed.</source><translation>Fanı EC&apos;ye geri verir (0 yazar). EC kendi eğrisine ancak bütün fanlar Otomatik&apos;teyken döner;
+başka bir fan elle ayarlıyken bu fan son hızında kalır.</translation></message>
+        <message><source>Set every fan to its maximum RPM. Controls lock until you press Disable max fans.</source><translation>Bütün fanları en yüksek devrine alır. Azami fanlar kapatılana kadar denetimler kilitlenir.</translation></message>
         <message>
             <source>Accent</source>
             <translation>Vurgu</translation>
@@ -4706,6 +4723,8 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
 </context>
     <context>
         <name>KlogPage</name>
+        <message><source>Capturing continuously (a scan runs only when the kernel logs a warning, an error or a recognised hardware fault).</source><translation>Sürekli kaydediliyor (yalnızca çekirdek bir uyarı, hata ya da tanınan bir donanım arızası yazdığında taranır).</translation></message>
+        <message><source>Kernel log is restricted (kernel.dmesg_restrict=1): captured through pkexec when this page is opened or on Refresh, not in the background. sysctl kernel.dmesg_restrict=0 enables continuous capture.</source><translation>Çekirdek günlüğü kısıtlı (kernel.dmesg_restrict=1): bu sayfa açıldığında ya da Yenile ile pkexec üzerinden alınır, arka planda alınmaz. sysctl kernel.dmesg_restrict=0 sürekli kaydı açar.</translation></message>
         <message>
             <source>Could not clear all saved log files.</source>
             <translation>Kayıtlı günlük dosyalarının tümü temizlenemedi.</translation>
@@ -5290,16 +5309,6 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <translation>Yeni ayar değerleri yazmadan önce pencerenin kilidini açın. Otomatik sahnelerin kullanacağı değerleri onaylamak için sahneyi kilit açıkken bir kez uygulayın.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Centurion — what's new</source>
-            <translation>Centurion — yenilikler</translation>
-        </message>
-        <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Don't show again</source>
-            <translation>Bir daha gösterme</translation>
-        </message>
-        <message>
             <location filename="work/gui/src/main.cpp" line="243"/>
             <source>Centurion — model not supported</source>
             <translation>Centurion — model desteklenmiyor</translation>
@@ -5332,50 +5341,6 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <location filename="work/gui/src/main.cpp" line="254"/>
             <source>Don't show again for this model</source>
             <translation>Bu model için bir daha gösterme</translation>
-        </message>
-            <message>
-            <source>Experimental updates · 4–5 December 2026</source>
-            <translation>Deneysel güncellemeler · 4–5 Aralık 2026</translation>
-        </message>
-        <message>
-            <source>Lighting in three sections</source>
-            <translation>Üç bölümlü aydınlatma</translation>
-        </message>
-        <message>
-            <source>The Lighting tab now has Profile editor, Live effects and Resource Reactive sections, each with room of its own. The tab opens on the section you used last.</source>
-            <translation>Aydınlatma sekmesi artık her biri kendi alanına sahip Profil düzenleyici, Canlı efektler ve Kaynağa duyarlı bölümlerinden oluşuyor. Sekme, en son kullandığınız bölümle açılır.</translation>
-        </message>
-        <message>
-            <source>Resource Reactive</source>
-            <translation>Kaynağa duyarlı</translation>
-        </message>
-        <message>
-            <source>Turn the keyboard into gauges for CPU load, AMD GPU load, memory use, disk activity, temperatures and battery charge. Keys fill from the bottom row up like a level meter, over a background colour you choose.</source>
-            <translation>Klavyeyi CPU yükü, AMD GPU yükü, bellek kullanımı, disk etkinliği, sıcaklıklar ve pil şarjı için göstergelere dönüştürün. Tuşlar, seçtiğiniz arka plan renginin üzerinde, seviye ölçer gibi alt sıradan yukarı dolar.</translation>
-        </message>
-        <message>
-            <source>Choose keys on the keyboard itself</source>
-            <translation>Tuşları doğrudan klavye üzerinde seçin</translation>
-        </message>
-        <message>
-            <source>Click or drag across keys on a large, zoomable keyboard, or add a whole group such as the number row or the numpad. Chosen keys are outlined in the gauge&apos;s colour and numbered in the order they fill.</source>
-            <translation>Büyük ve yakınlaştırılabilir klavyede tuşlara tıklayın ya da üzerlerinden sürükleyin; isterseniz sayı sırası veya sayısal tuş takımı gibi bütün bir grubu ekleyin. Seçilen tuşlar göstergenin rengiyle çerçevelenir ve dolma sırasına göre numaralanır.</translation>
-        </message>
-        <message>
-            <source>Live effects keep running</source>
-            <translation>Canlı efektler çalışmaya devam eder</translation>
-        </message>
-        <message>
-            <source>A running live effect continues after you release administrator rights or close the window to the tray. Unlock keyboard lighting again to change it.</source>
-            <translation>Çalışan bir canlı efekt, yönetici haklarını bıraktıktan ya da pencereyi tepsiye kapattıktan sonra da sürer. Değiştirmek için klavye aydınlatmasının kilidini yeniden açın.</translation>
-        </message>
-        <message>
-            <source>Switch effects in one click</source>
-            <translation>Efektler arasında tek tıkla geçin</translation>
-        </message>
-        <message>
-            <source>Go straight from a sound effect to a screen effect or Resource Reactive; there is no need to turn live effects off first.</source>
-            <translation>Bir ses efektinden doğrudan bir ekran efektine ya da Kaynağa duyarlıya geçin; önce canlı efektleri kapatmanız gerekmez.</translation>
         </message>
     </context>
     <context>
@@ -5781,6 +5746,34 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
         <message><source>All clear</source><translation>Sorun yok</translation></message>
         <message><source>Power profile</source><translation>Güç profili</translation></message>
         <message><source>Active scene</source><translation>Etkin sahne</translation></message>
+        <message>
+            <source>The approved copies of the presets could not be checked.</source>
+            <translation>Ön ayarların onaylı kopyaları denetlenemedi.</translation>
+        </message>
+        <message>
+            <source>Scene %1 could not be read.</source>
+            <translation>%1 sahnesi okunamadı.</translation>
+        </message>
+        <message>
+            <source>The approvals of the scenes could not be checked: %1</source>
+            <translation>Sahnelerin onayları denetlenemedi: %1</translation>
+        </message>
+        <message>
+            <source>No unlock PIN is set yet. Set one with the lock button at the top first.</source>
+            <translation>Henüz bir kilit PIN'i yok. Önce üstteki kilit düğmesiyle bir PIN belirleyin.</translation>
+        </message>
+        <message>
+            <source>Not tested and approved for the power mode %1: %2</source>
+            <translation>%1 güç modunda denenip onaylanmadı: %2</translation>
+        </message>
+        <message>
+            <source>Scene %1</source>
+            <translation>%1 sahnesi</translation>
+        </message>
+        <message>
+            <source>Not approved with these values: %1</source>
+            <translation>Bu değerlerle onaylanmadı: %1</translation>
+        </message>
 </context>
     <context>
         <name>NetPage</name>
@@ -9364,6 +9357,7 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
     </context>
     <context>
         <name>SleepPage</name>
+        <message><source>Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, or a PCIe port that ends sleep at once). The choice is remembered and restored at boot by the centurion-tune service. Keep the lid (LID*) and the power button enabled.</source><translation>Bir aygıtın makineyi uyandırmasını önlemek için işaretini kaldırın (ör. çantadaki dizüstünü faresiyle uyandıran bir USB denetleyicisi ya da uykuyu hemen bitiren bir PCIe bağlantı noktası). Seçim hatırlanır ve açılışta centurion-tune hizmetiyle geri yüklenir. Kapağı (LID*) ve güç düğmesini etkin bırakın.</translation></message>
         <message>
             <source>%1 records in selected mode; unavailable measurements are omitted.</source>
             <translation>Seçili modda %1 kayıt; alınamayan ölçümler gösterilmez.</translation>
@@ -14815,6 +14809,34 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>Launch boost  (saved in the preset&apos;s &quot;run&quot; block)</source><translation>Başlatma desteği  (ön ayarın &quot;run&quot; bloğunda saklanır)</translation></message>
+        <message><source>Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio.</source><translation>Oyunun süreç ağacının önceliği. -5 makul bir başlangıçtır; -15…-20 birleştiriciyi ve sesi aç bırakabilir.</translation></message>
+        <message><source>Pins the game to the P-cores (or E-cores). Pair it with &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; on the E-cores.</source><translation>Oyunu P çekirdeklerine (ya da E çekirdeklerine) sabitler. E çekirdeklerinde &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; ile birlikte kullanın.</translation></message>
+        <message><source>Pins the game to one CCD. Pair it with &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; on the other CCD.</source><translation>Oyunu tek bir CCD&apos;ye sabitler. Diğer CCD&apos;de &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; ile birlikte kullanın.</translation></message>
+        <message><source>EEVDF slice for the game&apos;s threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner
+(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP.</source><translation>Oyunun iş parçacıkları için EEVDF dilimi (sched_setattr, çekirdek 6.12+). Kısa dilimde uyanan iş parçacığı daha erken öne geçer
+(kare aralıkları daha düzenli); fazla kısası işlem hacmini düşürür. sched_ext ya da Project C altında etkisizdir. RUN / WRAP gerekir.</translation></message>
+        <message><source>The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work
+(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends.</source><translation>Oyun, geri kalan her şeye karşı (varsayılan 100) bu cpu.weight ile kendi cgroup&apos;unda çalışır: arka plan işleri
+(derlemeler, dizinleyiciler) sürer ama öncelik verir. cpu denetleyicili cgroup v2 gerekir; oyun modu bitince kaldırılır.</translation></message>
+        <message><source>memory.low is best-effort protection of this game&apos;s active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required.</source><translation>memory.low, bellek baskısında oyunun etkin sayfalarını elden geldiğince korur; ayrılmış RAM değildir. cgroup v2 bellek denetleyicisi gerekir.</translation></message>
+        <message><source>While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game&apos;s live cache use is shown with the game status.</source><translation>Oyun çalışırken L3 önbelleğin yalnızca bu payı ona ayrılır (resctrl): geri kalan her şey kalan yollarla sınırlanır; böylece X3D yongada arka plan programları oyunu V-Cache&apos;ten çıkaramaz. L3 önbellek ayırmayı (cat_l3) destekleyen bir CPU gerekir; oyunun o anki önbellek kullanımı oyun durumuyla birlikte gösterilir.</translation></message>
+        <message><source>System at game start</source><translation>Oyun başlarken sistem</translation></message>
+        <message><source>With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, the scene loads without touching the curves. Without a scene: the &quot;%1&quot; curve profiles are applied (CPU first, GPU 2 s later). Run by centurion-gamemode PRE / WRAP.</source><translation>Sahne seçiliyken: undervolt kutuları sahnenin CPU / GPU eğrisinin uygulanıp uygulanmayacağını belirler; işaretsizse sahne eğrilere dokunmadan yüklenir. Sahne yokken: &quot;%1&quot; eğri profilleri uygulanır (önce CPU, 2 sn sonra GPU). centurion-gamemode PRE / WRAP tarafından çalıştırılır.</translation></message>
+        <message><source>/dev/ntsync ready</source><translation>/dev/ntsync hazır</translation></message>
+        <message><source>/dev/ntsync is not read / write for you: a udev rule KERNEL==&quot;ntsync&quot;, MODE=&quot;0666&quot; (kernels before 6.14)</source><translation>/dev/ntsync size okuma / yazma için açık değil: KERNEL==&quot;ntsync&quot;, MODE=&quot;0666&quot; udev kuralı gerekir (6.14 öncesi çekirdekler)</translation></message>
+        <message><source>/dev/ntsync missing: modprobe ntsync (or a kernel with CONFIG_NTSYNC)</source><translation>/dev/ntsync yok: modprobe ntsync (ya da CONFIG_NTSYNC içeren bir çekirdek)</translation></message>
+        <message><source>CPU topology</source><translation>CPU topolojisi</translation></message>
+        <message><source>Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)</source><translation>Lutris / Steam  (lutris-game-tune-wrapper yerine geçer, setuid yok)</translation></message>
+        <message><source>Lutris pre-game script</source><translation>Lutris oyun öncesi betiği</translation></message>
+        <message><source>Lutris post-game script</source><translation>Lutris oyun sonrası betiği</translation></message>
+        <message><source>Lutris command prefix</source><translation>Lutris komut öneki</translation></message>
+        <message><source>Steam launch options</source><translation>Steam başlatma seçenekleri</translation></message>
+        <message><source>Lutris: Configure → System options (per game or in Preferences for all games). Without a preset name the ★ game preset is used; append a name to pin one per game, e.g. PRE &quot;Competitive&quot;. Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost (nice, affinity) comes from the RUN prefix / WRAP.</source><translation>Lutris: Yapılandır → Sistem seçenekleri (oyun başına ya da bütün oyunlar için Tercihler&apos;de). Ön ayar adı yoksa ★ oyun ön ayarı kullanılır; oyuna özel bir ön ayar için adını ekleyin, ör. PRE &quot;Competitive&quot;. Oyun modu sayaçlıdır: ilk PRE uygular, son POST geri alır. Başlatma desteği (nice, affinity) RUN öneki / WRAP ile gelir.</translation></message>
+        <message><source>⚠ no ★ game preset chosen yet — the hooks will refuse to run</source><translation>⚠ ★ oyun ön ayarı seçilmedi, kancalar çalışmayı reddeder</translation></message>
+        <message><source>uses ★ &quot;%1&quot;</source><translation>★ &quot;%1&quot; kullanılır</translation></message>
+        <message><source>✓ found</source><translation>✓ bulundu</translation></message>
+        <message><source>✗ missing</source><translation>✗ yok</translation></message>
         <message><source>%1 (live)</source><translation>%1 (geçerli)</translation></message>
         <message><source>Allowed range: %1 – %2</source><translation>İzin verilen aralık: %1 – %2</translation></message>
         <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>
@@ -17384,6 +17406,38 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>Use</source><translation>Kullan</translation></message>
         <message><source>%1 is active</source><translation>%1 etkin</translation></message>
         <message><source>%1 settings changed</source><translation>%1 ayar değiştirildi</translation></message>
+        <message>
+            <source>Waiting for approval…</source>
+            <translation>Onay bekleyenler…</translation>
+        </message>
+        <message>
+            <source>Every preset, startup copy and scene step that has not been approved yet, and how to approve it.</source>
+            <translation>Henüz onaylanmamış her ön ayar, açılış kopyası ve sahne adımı ile nasıl onaylanacakları.</translation>
+        </message>
+        <message>
+            <source>Never approved</source>
+            <translation>Hiç onaylanmadı</translation>
+        </message>
+        <message>
+            <source>Changed since it was approved</source>
+            <translation>Onaylandıktan sonra değişti</translation>
+        </message>
+        <message>
+            <source>Game launches</source>
+            <translation>Oyun başlatmaları</translation>
+        </message>
+        <message>
+            <source>Scene %1</source>
+            <translation>%1 sahnesi</translation>
+        </message>
+        <message>
+            <source>Startup still uses other values than the approved preset for: %1</source>
+            <translation>Açılış şu ayarlarda hâlâ onaylı ön ayardan farklı değerler kullanıyor: %1</translation>
+        </message>
+        <message>
+            <source>Startup</source>
+            <translation>Açılış</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -34320,6 +34374,7 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
     </context>
     <context>
         <name>FwattrTab</name>
+        <message><source>Power profile is currently &quot;%1&quot;, not Custom. The firmware only accepts changes to these attributes in Custom mode, so editing is disabled here. Switch to Custom on the Home tab to unlock it.</source><translation>Güç profili şu an &quot;%1&quot;, Özel değil. Firmware bu özniteliklerdeki değişiklikleri yalnızca Özel modda kabul eder; bu yüzden düzenleme burada kapalı. Açmak için Ana sayfada Özel profiline geçin.</translation></message>
         <message><source>This parameter has no recoverable original value. Apply a single sysfs parameter separately; automatic or WMI batch writes are refused.</source><translation>Bu parametrenin geri yüklenebilir özgün değeri yok. Tek bir sysfs parametresini ayrı uygulayın; otomatik veya toplu WMI yazmaları reddedilir.</translation></message>
         <message><source>Warning: %1 has no recoverable original value. If this write fails, rollback is not guaranteed.</source><translation>Uyarı: %1 için geri yüklenebilir özgün değer yok. Bu yazma başarısız olursa geri alma garanti edilmez.</translation></message>
         <message><source>%1 has no recoverable original value. Use its individual Apply button and review the rollback warning. No batch was sent.</source><translation>%1 için geri yüklenebilir özgün değer yok. Kendi Uygula düğmesini kullanın ve geri alma uyarısını okuyun. Toplu yazma gönderilmedi.</translation></message>
@@ -48636,36 +48691,102 @@ Kayıt kimliği: %6
     <context>
         <name>PresetApprovals</name>
         <message>
-            <source>Presets to approve again</source>
-            <translation>Yeniden onaylanacak ön ayarlar</translation>
+            <source>Waiting for approval</source>
+            <translation>Onay bekleyenler</translation>
         </message>
         <message>
-            <source>This version of Centurion checks some settings differently, so the earlier approval of these presets no longer covers them. They are no longer marked as approved. Until you approve them again, applying them (also from a scene or a game launch) can be refused or leave settings out.</source>
-            <translation>Centurion'un bu sürümü bazı ayarları farklı denetliyor; bu yüzden bu ön ayarların önceki onayı onları artık kapsamıyor. Artık onaylı olarak işaretlenmiyorlar. Siz yeniden onaylayana kadar uygulanmaları (bir sahneden ya da oyun başlatmadan da) reddedilebilir veya bazı ayarlar atlanabilir.</translation>
+            <source>The approved copy cannot be read</source>
+            <translation>Onaylı kopya okunamıyor</translation>
         </message>
         <message>
-            <source>Preset</source>
-            <translation>Ön ayar</translation>
+            <source>This version approves different values for: %1</source>
+            <translation>Bu sürüm şu ayarlar için farklı değerler onaylıyor: %1</translation>
         </message>
         <message>
-            <source>What changed</source>
-            <translation>Ne değişti</translation>
+            <source>This version no longer accepts the approved copy: %1</source>
+            <translation>Bu sürüm onaylı kopyayı artık kabul etmiyor: %1</translation>
         </message>
         <message>
-            <source>To approve a preset again:
-1. Unlock Centurion with your PIN (the lock button at the top).
-2. Open Optimizations and pick the preset marked "Approval needs review".
-3. Press Apply preset and answer Yes. Centurion approves the values this version accepts and applies them.
-A scene that uses the preset can be approved the same way: apply it once from the Scenes tab while unlocked.</source>
-            <translation>Bir ön ayarı yeniden onaylamak için:
-1. Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi).
-2. Optimizasyonlar'ı açın ve "Onay gözden geçirilmeli" işaretli ön ayarı seçin.
-3. Ön ayarı uygula'ya basın ve Evet deyin. Centurion bu sürümün kabul ettiği değerleri onaylar ve uygular.
-Ön ayarı kullanan bir sahne de aynı şekilde onaylanır: kilit açıkken onu Sahneler sekmesinden bir kez uygulayın.</translation>
+            <source>Optimizations preset</source>
+            <translation>Optimizasyon ön ayarı</translation>
+        </message>
+        <message>
+            <source>Startup preset</source>
+            <translation>Açılış ön ayarı</translation>
+        </message>
+        <message>
+            <source>Scene</source>
+            <translation>Sahne</translation>
+        </message>
+        <message>
+            <source>Advanced CPU settings</source>
+            <translation>Gelişmiş CPU ayarları</translation>
+        </message>
+        <message>
+            <source>Centurion applies only values you have approved with your PIN. Until you approve the entries below, scenes, game launches and startup skip them, refuse them or keep using the older approved values.</source>
+            <translation>Centurion yalnızca PIN'inizle onayladığınız değerleri uygular. Aşağıdakileri onaylayana kadar sahneler, oyun başlatmaları ve açılış bunları atlar, reddeder ya da eski onaylı değerleri kullanmayı sürdürür.</translation>
+        </message>
+        <message>
+            <source>Name</source>
+            <translation>Ad</translation>
+        </message>
+        <message>
+            <source>Kind</source>
+            <translation>Tür</translation>
+        </message>
+        <message>
+            <source>Why it waits</source>
+            <translation>Neden bekliyor</translation>
+        </message>
+        <message>
+            <source>Used by</source>
+            <translation>Kullanan</translation>
+        </message>
+        <message>
+            <source>How to approve: unlock Centurion with your PIN (the lock button at the top), then:
+• Optimizations preset: pick it in Optimizations, press Apply preset and answer Yes.
+• Startup preset: load the preset in Optimizations and press Apply at boot (administrator password).
+• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.
+• Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
+Built-in presets that you have not used are not listed.</source>
+            <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
+• Optimizasyon ön ayarı: Optimizasyonlar'da seçin, Ön ayarı uygula'ya basın ve Evet deyin.
+• Açılış ön ayarı: ön ayarı Optimizasyonlar'da yükleyip Açılışta uygula'ya basın (yönetici parolası).
+• Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır.
+• Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
+Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
+        </message>
+        <message>
+            <source>Check again</source>
+            <translation>Yeniden denetle</translation>
+        </message>
+        <message>
+            <source>Checking…</source>
+            <translation>Denetleniyor…</translation>
+        </message>
+        <message>
+            <source>Open Scenes</source>
+            <translation>Sahneler'i aç</translation>
+        </message>
+        <message>
+            <source>Open CPU Curve</source>
+            <translation>İşlemci Eğrisi'ni aç</translation>
         </message>
         <message>
             <source>Open Optimizations</source>
             <translation>Optimizasyonlar'ı aç</translation>
+        </message>
+        <message>
+            <source>%1 waiting for approval.</source>
+            <translation>%1 öğe onay bekliyor.</translation>
+        </message>
+        <message>
+            <source>Nothing is waiting for approval.</source>
+            <translation>Onay bekleyen bir şey yok.</translation>
+        </message>
+        <message>
+            <source>Nothing found, but not everything could be checked.</source>
+            <translation>Bekleyen bulunmadı, ancak her şey denetlenemedi.</translation>
         </message>
     </context>
     <context>
@@ -48678,7 +48799,11 @@ A scene that uses the preset can be approved the same way: apply it once from th
             <source>Don't show again</source>
             <translation>Bir daha gösterme</translation>
         </message>
-    </context>
+        <message>
+            <source>Waiting for approval…</source>
+            <translation>Onay bekleyenler…</translation>
+        </message>
+</context>
 <context>
     <name>LampCanvas</name>
     <message>

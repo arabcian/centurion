@@ -386,7 +386,7 @@ QList<SensorCard::Group> SensorCard::shown() const {
     return out;
 }
 
-bool SensorCard::wide(int width) const { return width >= 390; }
+bool SensorCard::wide(int width) const { return width >= 430; }  // narrower, the crest between the wings has no room for its own words
 int SensorCard::headHeight() const {
     return theme::GAP_M + title_->sizeHint().height() + (subtitle_->text().isEmpty() ? 0 : subtitle_->sizeHint().height());
 }
