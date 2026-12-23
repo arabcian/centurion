@@ -176,7 +176,7 @@ void CalibrationReportPage::showVerifyHistory(const QString &runId){
     request(false,true);
 }
 void CalibrationReportPage::request(bool plan,bool history){
-    if(process_){if(history)pendingHistory_=true;return;}
+    if(process_){if(history)pendingHistory_=true;else if(!plan)pendingModel_=true;return;}
     if(simulationguard::active.load()){setStatus(plan,tr("Live calibration reports are disabled in simulation."),history);return;}
     if(!QFileInfo(program_).isExecutable()){setStatus(plan,tr("Calibration helper not installed or executable."),history);return;}
     refresh_->setEnabled(false);planButton_->setEnabled(false);verifyRefresh_->setEnabled(false);
@@ -201,6 +201,7 @@ void CalibrationReportPage::request(bool plan,bool history){
         *finished=true;drain();process_.clear();
         refresh_->setEnabled(true);planButton_->setEnabled(true);verifyRefresh_->setEnabled(true);
         if(pendingHistory_){pendingHistory_=false;QTimer::singleShot(0,this,[this]{request(false,true);});}
+        else if(pendingModel_){pendingModel_=false;QTimer::singleShot(0,this,[this]{request(false);});}
         const auto r=ok&&!*oversized&&!*timedOut?(history?calibrationreport::parseHistory(*bytes):calibrationreport::parse(*bytes,plan)):std::nullopt;
         if(!r){setStatus(plan,*timedOut?tr("Report timed out; previous results, if any, are stale."):tr("Report unavailable or invalid; previous results, if any, are stale."),history);return;}
         setStatus(plan,signatureState(*r),history);

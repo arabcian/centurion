@@ -386,9 +386,9 @@ static QLabel *muted(const QString &t) {
     return l;
 }
 
-// The two action groups retain their order when the available row becomes narrow.
 constexpr int ABOUT_WIDTH = 1150;  // a tab this wide has room for the explanation panel beside the settings
 
+// The two action groups retain their order when the available row becomes narrow.
 class AdaptiveActionRows final : public QWidget {
 public:
     AdaptiveActionRows() : first(new QHBoxLayout), second(new QHBoxLayout),
@@ -2341,9 +2341,6 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     if (!lost.isEmpty()) showStatus(tr("Some drafts are no longer available or their target changed: %1").arg(lost.join(QStringLiteral(", "))), theme::WARN, 10000);
 }
 
-// Builds the row widgets of one page, where buildRows left it empty: on its first show, or when
-// something has to check or edit rows on pages nobody opened (buildAllRows). Until then a row is
-// data only, never checked or edited.
 // Experimental: the tab of a long list a setting belongs to. "" = this list is short enough to stay whole.
 static QString rowPart(const QString &group, const QString &home, const QString &key) {
     const auto starts = [&key](std::initializer_list<const char *> prefixes) {
@@ -2387,6 +2384,9 @@ void OptimizeTab::revealRow(const Row &r) {
     if (r.parts) r.parts->setCurrentIndex(r.part);
 }
 
+// Builds the row widgets of one page, where buildRows left it empty: on its first show, or when
+// something has to check or edit rows on pages nobody opened (buildAllRows). Until then a row is
+// data only, never checked or edited.
 void OptimizeTab::buildSection(int index) {
     if (index < 0 || index >= sections_.size() || sections_[index].built || !sections_[index].page) return;
     sections_[index].built = true;

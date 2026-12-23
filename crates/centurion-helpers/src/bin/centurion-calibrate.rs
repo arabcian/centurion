@@ -1111,7 +1111,6 @@ fn baseline(runs: &[Run], phase: Phase, sess: u64, meta: &Meta) -> Value {
     json!({"t": now(), "sess": sess, "phase": phase.name(), "cx": meta.cx, "src": meta.src.name(), "bv": calib::bench_version(phase), "m": m})
 }
 
-/// A finished run: sample, OOM kill, evidence weight (a busy machine counts less), time, start temperature.
 /// The causes a run counts less for, each with its factor.
 #[derive(Default)]
 struct Causes(BTreeMap<String, f64>);
@@ -1124,6 +1123,7 @@ impl Causes {
     fn line(&self) -> String { self.0.iter().map(|(k, w)| format!("{k} x{w}")).collect::<Vec<_>>().join(", ") }
 }
 
+/// A finished run: sample, OOM kill, evidence weight (a busy machine counts less), time, start temperature.
 struct Done { s: Sample, oom: bool, w: f64, t: u64, temp: Option<f64>, budget: Option<f64> }
 
 struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option<Ballast>, restarts: u32, runs: usize, t0: Instant, busy: usize,

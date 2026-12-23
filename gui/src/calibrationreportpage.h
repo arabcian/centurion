@@ -43,7 +43,7 @@ private:
     QWidget *verifyPage_=nullptr;
     QTableWidget *verifyObjectives_=nullptr;
     QJsonArray verifyRecords_;
-    bool pendingHistory_=false;
+    bool pendingHistory_=false, pendingModel_=false;  // asked for while another request runs
     bool historyFresh_=false;
     QTableWidget *models_=nullptr,*effects_=nullptr,*interactions_=nullptr,*quality_=nullptr,*verify_=nullptr,*pred_=nullptr,*planRows_=nullptr;
     QPlainTextEdit *overview_=nullptr,*qualityDetail_=nullptr,*verifyDetail_=nullptr,*predDetail_=nullptr,*planSummary_=nullptr;

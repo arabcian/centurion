@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Fixed: findings of the 2026-12-23 review
+- **Scenes:** a captured read-only firmware value (`gpu_mode`, `dgpu_enable`, `dgpu_didvid`) no longer makes a scene partial, so its
+  GPU curve is applied. In `centurion-gamemode`, a limit this machine lacks or an NVIDIA GPU that is off makes the scene partial, as
+  in the window, instead of failed.
+- **Calibration report:** opened through the verification history, it also loads the model, effects, coverage and baseline tabs.
+- **Frame-time recording:** a HUD nobody asked for also stays hidden when `MANGOHUD_CONFIG` is set.
+- **Intel undervolt search:** a recovery cut off by a reboot names the way out, `centurion-intel-uv uvsearch clear`.
+- **cTGP limit:** placeholder identifiers of a GPU the driver has not started are never stored with the cached limit.
+
 ### Lighting: the keyboard as it is
 - **Key legends** follow the layout the desktop really uses. On Wayland the compositor is asked for its keymap; before, only KDE's
   settings and X11 were, and a Turkish keyboard could be drawn with US keys. Then come the country the keyboard reports, KDE,

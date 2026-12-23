@@ -157,7 +157,7 @@ const APPROVAL_REQUIRED: &str = "this scene step has values that were not approv
 enum Verdict { Allow, Approve(String) }
 
 /// The decision itself, without the system: `grant` is UNLOCK_FILE's content, `chain(pid, start)` tells whether that
-/// process is the caller or one of its ancestors, `approved(digest)` whether a scene step was approved before.
+/// process is the caller itself, `approved(digest)` whether a scene step was approved before.
 fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u64) -> bool, req: &Value,
           approved: impl Fn(&str) -> bool) -> Result<Verdict, &'static str> {
     if !pin_set { return Err("no unlock PIN is set: set one in Centurion (the lock button), then unlock to write new values"); }
@@ -202,7 +202,7 @@ fn approve(uid: u32, d: String) -> Result<(), String> {
     write_private(APPROVED_FILE, all.to_string().as_bytes())
 }
 
-/// The gate. Ok when not run through pkexec, or when the caller descends from the unlocked GUI (scene steps: with
+/// The gate. Ok when not run through pkexec, or when the caller is the unlocked GUI (scene steps: with
 /// values the user approved). Err carries the reply to send back.
 pub fn require(req: &Value) -> Result<(), Value> {
     let Some((ppid, uid)) = pkexec_caller() else { return Ok(()) };
