@@ -103,7 +103,7 @@ static constexpr int RAIL_BOX_HEIGHT = 32;
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     perfprobe::HealthSpan windowPerf("mainwindow_ctor_body");
     setWindowTitle("Centurion");
-    theme::bindPresentation(this, [this] { setWindowIcon(appIcon(128)); });
+    theme::bindPresentation(this, [this] { setWindowIcon(appIcon()); });
     // A compact, independent shell in experimental mode. The old shell remains
     // completely intact under Classic; the device pages are exactly the same.
     const QSize preferred(theme::experimentalEnabled() ? 1480 : 1080, theme::experimentalEnabled() ? 720 : 700);
@@ -152,7 +152,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         markRow->setContentsMargins(0, 0, 0, 0);
         markRow->setSpacing(theme::BRAND_GAP);
         auto *markIcon = new QLabel;
-        theme::bindPresentation(markIcon, [markIcon] { markIcon->setPixmap(appIcon(64).pixmap(QSize(theme::BRAND_ICON, theme::BRAND_ICON))); });
+        theme::bindPresentation(markIcon, [markIcon] { markIcon->setPixmap(appIcon().pixmap(QSize(theme::BRAND_ICON, theme::BRAND_ICON))); });
         auto *wordmark = new QLabel(QStringLiteral("Centurion"));
         wordmark->setObjectName("appWordmark");
         markRow->addWidget(markIcon);
@@ -545,7 +545,7 @@ void MainWindow::installExperimentalShell() {
     brandRow->setSpacing(theme::GAP_S);
     auto *brandIcon = new QLabel;
     brandIcon->setObjectName(QStringLiteral("expBrandIcon"));
-    theme::bindPresentation(brandIcon, [brandIcon] { brandIcon->setPixmap(appIcon(64).pixmap(26, 26)); });
+    theme::bindPresentation(brandIcon, [brandIcon] { brandIcon->setPixmap(appIcon().pixmap(26, 26)); });
     brandRow->addWidget(brandIcon);
     // Wordmark over the version: the rail's header reads as a product, not a label.
     auto *brandText = new QVBoxLayout;

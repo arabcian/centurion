@@ -12,6 +12,7 @@
 // taken for any other reason the program refuses to start.
 #include "operationevents.h"
 #include "perfprobe.h"
+#include "quickpanel.h"
 #include "consolelog.h"
 #include "combopopupdefer.h"
 #include "dbusapi.h"
@@ -39,6 +40,7 @@
 #include <QFile>
 #include <QElapsedTimer>
 #include <QLockFile>
+#include <QMenu>
 #include <QMessageBox>
 #include <QCheckBox>
 #include <QDialog>
@@ -357,6 +359,27 @@ protected:
     }
 };
 
+/// Applies the application style sheet when the first window is polished, which showing or measuring it does before
+/// anything else. Until then a copy waiting in the tray does not pay for the style rules Qt caches per widget.
+/// PolishRequest, which Qt posts for every new widget, is dropped meanwhile: showing polishes the widget anyway.
+/// A nameless menu does not count: QComboBox polishes a temporary one for its colours. The tray menu has a name.
+class SheetOnFirstWindow final : public QObject {
+public:
+    using QObject::QObject;
+protected:
+    bool eventFilter(QObject *obj, QEvent *e) override {
+        if (e->type() == QEvent::PolishRequest) return true;
+        if (e->type() != QEvent::Polish || !obj->isWidgetType() || !static_cast<QWidget *>(obj)->isWindow()) return false;
+        if (qobject_cast<QMenu *>(obj) && obj->objectName().isEmpty()) return false;
+        // Quick Settings from the tray: the main window behind it stays unstyled.
+        if (auto *panel = qobject_cast<QuickPanel *>(obj)) { theme::applySheetTo(panel); return false; }
+        qApp->removeEventFilter(this);
+        deleteLater();
+        theme::applySheet(*qApp);
+        return false;
+    }
+};
+
 int main(int argc, char **argv) {
     perfprobe::mark("main");
     // The unlocked window holds the PIN grant (unlock.rs): unlock::sealProcess(). The other entries below seal at
@@ -419,7 +442,7 @@ int main(int argc, char **argv) {
     ScreenPortal::registerEarly(&app, [] { unlock::sealProcess(); });
     theme::load();  // palette tokens first: the icon below is drawn in them
     i18n::install(app);  // before any widget or dialog text exists
-    app.setWindowIcon(appIcon(128));
+    app.setWindowIcon(appIcon());
     app.setQuitOnLastWindowClosed(false);  // the window is a view onto a tray app
     app.installEventFilter(new NoComboWheel(&app));  // deliberate, see NoComboWheel — keep it
     app.installEventFilter(new SpinSelectAll(&app));
@@ -495,7 +518,9 @@ int main(int argc, char **argv) {
     MainWindow win;
     perfprobe::mark("window_built");
     installQuitSignals(app, win);
-    theme::applySheet(app);  // after the build: see theme.h
+    // After the build: see theme.h. A start in the tray waits until a window needs it.
+    if (withWindow || raisePending) theme::applySheet(app);
+    else app.installEventFilter(new SheetOnFirstWindow(&app));
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !sysinfo::knownModel()) warnUnknownModel();
 
     (new DbusApi(&win))->registerOnBus();

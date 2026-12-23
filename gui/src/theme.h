@@ -121,6 +121,8 @@ void apply(QApplication &app);
 // between the two calls, so each widget is matched once.
 void applyBase(QApplication &app);
 void applySheet(QApplication &app);
+/// Styles one window only, until applySheet(): for the tray's panel while the main window was never shown.
+void applySheetTo(QWidget *window);
 /// setStyleSheet() re-polishes the widget (and re-resolves every style rule
 /// for it) even when the sheet is identical; the tabs that restyle a label on
 /// every poll go through this so an unchanged state costs a string compare.

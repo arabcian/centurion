@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Less memory while waiting in the tray
+- Started in the tray, Centurion styles its window only when the window is first opened. Until then it uses about half the private
+  memory. Quick Settings can be opened from the tray without giving this up.
+- The Turkish texts are read in place instead of being unpacked into memory (2.5 MiB).
+- Health records are read into a buffer of the file's size, not of the 16 MiB limit.
+- The application icon is kept once instead of once per requested size.
+- **Fixed:** Quick Settings opened a small window for a moment at start-up, its logo.
+
 ### Home: larger processor readings, icons on the power profiles
 - The readings beside the processor and graphics dials (CPU power, CCD0 / CCD1, the NVIDIA GPU's state) are in larger type.
 - The power profiles show the drawn icons of the tray menu and the notifications instead of coloured dots.

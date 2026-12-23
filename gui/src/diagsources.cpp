@@ -144,7 +144,7 @@ static std::optional<QByteArray> readRecordImpl(const QString &path, qint64 limi
     if (limit < 0 || limit > (32LL << 20) || !openRegular(f, path, missing)) return std::nullopt;
     struct stat before{}, after{};
     if (::fstat(f.handle(), &before) != 0 || before.st_size < 0 || before.st_size > limit) return std::nullopt;
-    const auto data = f.read(limit + 1);
+    const auto data = f.read(before.st_size + 1);  // read() allocates all it is asked for: not the limit
     if (f.error() != QFileDevice::NoError || data.size() != before.st_size || !f.atEnd()
         || ::fstat(f.handle(), &after) != 0 || !sameVersion(before, after)) {
         return std::nullopt;

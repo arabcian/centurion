@@ -183,7 +183,10 @@ endif()
 # `cmake --build <dir> --target update_translations` refreshes the .ts files from the sources
 # (keeps existing translations). Also keep the language list in src/i18n.cpp (AVAILABLE) in step.
 if(Qt6LinguistTools_FOUND)
-    qt_add_translations(centurion TS_FILES i18n/centurion_tr.ts RESOURCE_PREFIX /i18n)
+    # Not compressed: Qt reads such a catalogue in place. A compressed one stays unpacked on the heap (2.5 MiB).
+    qt_add_translations(centurion TS_FILES i18n/centurion_tr.ts QM_FILES_OUTPUT_VARIABLE CENTURION_QM_FILES)
+    qt_add_resources(centurion translations PREFIX /i18n BASE ${CMAKE_CURRENT_BINARY_DIR} OPTIONS --no-compress
+        FILES ${CENTURION_QM_FILES})
 else()
     message(STATUS "Qt6 LinguistTools not found: building without translations (English only)")
 endif()

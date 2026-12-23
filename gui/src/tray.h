@@ -9,7 +9,7 @@ class MainWindow;
 class QMenu;
 class QuickPanel;
 
-QIcon appIcon(int size = 64);
+QIcon appIcon();
 QIcon sessionLockIcon(bool unlocked);
 
 class Tray : public QSystemTrayIcon {

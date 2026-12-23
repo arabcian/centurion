@@ -199,6 +199,7 @@ int main(int argc,char **argv) {
     CHECK(diagsrc::appendSavedLog(kernel, "previous\n", 4));
     CHECK(diagsrc::appendSavedLog(kernel, "current\n", 4));
     CHECK(diagsrc::readRecord(path, 64).value_or(QByteArray()) == "current\n");
+    CHECK(diagsrc::readRecord(path, 16 << 20).value_or(QByteArray()).capacity() < 4096);  // sized by the file, not the limit
     CHECK(diagsrc::readRecord(path + QStringLiteral(".1"), 64).value_or(QByteArray()) == "previous\n");
     CHECK(diagsrc::clearSavedLog(kernel));
     CHECK(QFile::link(diagsrc::savedLogPath(diagsrc::SavedLog::Health), path));

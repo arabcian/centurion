@@ -1239,6 +1239,8 @@ public:
 };
 } // namespace
 
+static void watchPlasma(QApplication &app);
+
 void applyBase(QApplication &app) {
     // Fusion honours all of the QSS; native styles each ignore a different subset.
     app.setStyle(new Style(QStyleFactory::create(QStringLiteral("Fusion"))));
@@ -1253,6 +1255,7 @@ void applyBase(QApplication &app) {
         if (validFontName(chosen)) g_numericFamily = chosen;
     }
     app.setPalette(palette());
+    watchPlasma(app);  // in the tray the sheet can come much later
 }
 
 // Refresh presentation only; do not reconstruct pages or invoke hardware probes.
@@ -1329,7 +1332,25 @@ private:
 };
 }
 
+/// Follows Plasma's colours while its palette is the chosen one.
+static void watchPlasma(QApplication &app) {
+    static QPointer<PlasmaWatcher> watcher;
+    if (g_current == PLASMA_ID) {
+        if (!watcher) watcher = new PlasmaWatcher(app);
+    } else {
+        delete watcher.data();
+    }
+}
+
+static QPointer<QWidget> g_sheetWindow;  // carries the sheet itself until the application does
+
+void applySheetTo(QWidget *window) {
+    g_sheetWindow = window;
+    window->setStyleSheet(stylesheet());
+}
+
 void applySheet(QApplication &app) {
+    if (g_sheetWindow) std::exchange(g_sheetWindow, nullptr)->setStyleSheet(QString());
     const QString sheet = stylesheet();
     if (app.styleSheet() != sheet) {
         // A new application sheet also re-applies the sheet of every polished widget below a widget with
@@ -1351,12 +1372,7 @@ void applySheet(QApplication &app) {
             if (w) w->setStyleSheet(css);
     }
     g_sheetCurrent = true;
-    static QPointer<PlasmaWatcher> watcher;
-    if (g_current == PLASMA_ID) {
-        if (!watcher) watcher = new PlasmaWatcher(app);
-    } else {
-        delete watcher.data();
-    }
+    watchPlasma(app);
 }
 
 bool applyLivePalette(QApplication &app, const QString &id) {

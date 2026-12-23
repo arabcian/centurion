@@ -66,7 +66,7 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     auto *header = new QHBoxLayout;
     auto *logo = new QLabel;
     logo->setPixmap(QApplication::windowIcon().pixmap(26, 26));
-    logo->setVisible(!QApplication::windowIcon().isNull());
+    if (QApplication::windowIcon().isNull()) logo->hide();  // not setVisible(true): without a parent that is a window
     header->addWidget(logo);
     auto *title = new QLabel(QStringLiteral("Centurion"));
     title->setProperty("role", "title");

@@ -62,7 +62,7 @@ static QImage scenePicture(const QString &name, int badge = sceneicons::None) {
     return sceneicons::scene(studio.value("icon").toString(), sceneicons::color(studio), PICTURE_PX, badge);
 }
 
-QIcon appIcon(int size) {
+QIcon appIcon() {
     // The installed centurion.svg (compiled in), recoloured to theme::ACCENT / BG1 so window,
     // tray and menu entry show the same glyph. Every common size is rendered from the vector
     // instead of scaling one bitmap down (the tray asks for 22-24 px).
@@ -71,16 +71,16 @@ QIcon appIcon(int size) {
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
     }();
     // Start-up asks for the same icon four times (application, window, rail, tray): render each
-    // colour pair and size once.
+    // colour pair once.
     static QHash<QString, QIcon> rendered;
-    const QString key = QLatin1String(theme::ACCENT) + QLatin1String(theme::BG1) + QString::number(size);
+    const QString key = QLatin1String(theme::ACCENT) + QLatin1String(theme::BG1);
     if (const auto it = rendered.constFind(key); it != rendered.cend()) return *it;
     QByteArray svg = src;
     svg.replace("#eba55b", theme::ACCENT).replace("#191a1e", theme::BG1);
     QSvgRenderer r(svg);
     QIcon icon;
     if (!r.isValid()) return icon;
-    for (int s : {16, 22, 24, 32, 48, 64, 128, 256, size}) {
+    for (int s : {16, 22, 24, 32, 48, 64, 128, 256}) {
         QPixmap pm(s, s);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
@@ -98,6 +98,7 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
     if (auto *reactive = win_->reactiveLighting())
         connect(reactive, &ReactiveLighting::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
     setToolTip("Centurion");
+    menu_->setObjectName(QStringLiteral("trayMenu"));  // main.cpp: SheetOnFirstWindow
     // Rebuilt on every open: profiles can change behind our back.
     connect(menu_, &QMenu::aboutToShow, this, &Tray::rebuild);
     // Keyboard administrator rights enabled from this menu end one minute after the menu closes.
