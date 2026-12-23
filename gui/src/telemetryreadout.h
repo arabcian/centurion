@@ -1,5 +1,6 @@
 #pragma once
 
+#include "glyphs.h"
 #include "livetiles.h"
 #include "theme.h"
 
@@ -10,7 +11,8 @@
 #include <QVBoxLayout>
 
 namespace telemetryui {
-inline QLabel *addReading(QHBoxLayout *row, const QString &caption, const QString &tooltip = {}, QLabel *reading = nullptr) {
+inline QLabel *addReading(QHBoxLayout *row, const QString &caption, const QString &tooltip = {}, QLabel *reading = nullptr,
+                          const char *glyph = nullptr) {
     auto *card = new QFrame;
     card->setObjectName(QStringLiteral("telemetryReading"));
     card->setToolTip(tooltip);
@@ -18,7 +20,7 @@ inline QLabel *addReading(QHBoxLayout *row, const QString &caption, const QStrin
     layout->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
     layout->setSpacing(1);
 
-    auto *label = new QLabel(caption);
+    auto *label = glyph && theme::experimentalEnabled() ? new glyphs::Caption(caption, QString::fromLatin1(glyph)) : new QLabel(caption);
     label->setProperty("role", "muted");
     layout->addWidget(label);
 

@@ -8946,10 +8946,12 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>%1 bileşen uygulandı, %2 bileşen uygulanamadı. Uygulanan bileşenler etkin kalır.</translation>
         </message>
         <message>
-            <source>%1 firmware value(s) stored in this scene (attribute = value):
-</source>
-            <translation>Bu sahnede saklanan %1 donanım yazılımı değeri (öznitelik = değer):
-</translation>
+            <source>Values: %1</source>
+            <translation>Değer: %1</translation>
+        </message>
+        <message>
+            <source>CPU curve in Custom mode</source>
+            <translation>Custom modunda CPU eğrisi</translation>
         </message>
         <message>
             <source>Diagnose a symptom…</source>
@@ -14558,26 +14560,6 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>Üçgenler temel eğriye göre sıra dışı değişimleri gösterir. Ayrıntılar için noktaya gelin.</translation>
         </message>
         <message>
-            <source>Curve tools</source>
-            <translation>Eğri araçları</translation>
-        </message>
-        <message>
-            <source>Undervolt target…</source>
-            <translation>Düşük voltaj hedefi…</translation>
-        </message>
-        <message>
-            <source>Smart flatten…</source>
-            <translation>Akıllı düzleştirme…</translation>
-        </message>
-        <message>
-            <source>Smooth selection…</source>
-            <translation>Seçimi yumuşat…</translation>
-        </message>
-        <message>
-            <source>Compare profile curves…</source>
-            <translation>Profil eğrilerini karşılaştır…</translation>
-        </message>
-        <message>
             <source>Driver voltage when available. Otherwise rings show estimated matches on the last readback.</source>
             <translation>Varsa sürücünün bildirdiği voltaj gösterilir. Aksi halde halkalar son okunan eğrideki tahmini eşleşmeleri gösterir.</translation>
         </message>
@@ -14624,78 +14606,6 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>Unlock editing and read the GPU curve first.</source>
             <translation>Önce düzenleme kilidini açın ve GPU eğrisini okuyun.</translation>
-        </message>
-        <message>
-            <source>Select at least three adjacent points.</source>
-            <translation>En az üç bitişik nokta seçin.</translation>
-        </message>
-        <message>
-            <source>Smoothing (%)</source>
-            <translation>Yumuşatma (%)</translation>
-        </message>
-        <message>
-            <source>Target voltage (mV)</source>
-            <translation>Hedef voltaj (mV)</translation>
-        </message>
-        <message>
-            <source>Target clock (MHz)</source>
-            <translation>Hedef frekans (MHz)</translation>
-        </message>
-        <message>
-            <source>Transition points</source>
-            <translation>Geçiş noktası sayısı</translation>
-        </message>
-        <message>
-            <source>Use draft</source>
-            <translation>Taslağa aktar</translation>
-        </message>
-        <message>
-            <source>Dashed: current draft · solid: preview · %1 changed points</source>
-            <translation>Kesikli çizgi mevcut taslağı, düz çizgi önizlemeyi gösterir · %1 nokta değişti</translation>
-        </message>
-        <message>
-            <source>Nearest point #%1 · %2 mV · cap %3 + %4 MHz</source>
-            <translation>En yakın nokta #%1 · %2 mV · sınır %3 + %4 MHz</translation>
-        </message>
-        <message>
-            <source>Deep negative offsets may be ignored by the driver.</source>
-            <translation>Sürücü büyük negatif ofsetleri yok sayabilir.</translation>
-        </message>
-        <message>
-            <source>Check the offset limits, earlier peaks and compensated cap.</source>
-            <translation>Ofset sınırlarını, önceki tepe noktalarını ve telafili frekans sınırını kontrol edin.</translation>
-        </message>
-        <message>
-            <source>No change. Select a continuous range with a bend.</source>
-            <translation>Değişiklik yok. Eğim değişikliği içeren kesintisiz bir aralık seçin.</translation>
-        </message>
-        <message>
-            <source>Curve changed. Open a new preview.</source>
-            <translation>Eğri değişti. Yeni bir önizleme açın.</translation>
-        </message>
-        <message>
-            <source>Preview copied to draft. Validate before applying.</source>
-            <translation>Önizleme taslağa aktarıldı. Uygulamadan önce doğrulayın.</translation>
-        </message>
-        <message>
-            <source>Read the curve and save two profiles first.</source>
-            <translation>Önce eğriyi okuyun ve iki profil kaydedin.</translation>
-        </message>
-        <message>
-            <source>A · dashed</source>
-            <translation>A · kesikli</translation>
-        </message>
-        <message>
-            <source>B · solid</source>
-            <translation>B · düz</translation>
-        </message>
-        <message>
-            <source>Choose two distinct profiles compatible with this curve.</source>
-            <translation>Bu eğriyle uyumlu iki farklı profil seçin.</translation>
-        </message>
-        <message>
-            <source>Projected on one base, before clock caps · %1 differences · maximum %2 MHz</source>
-            <translation>Aynı temel eğride, frekans sınırlarından önce · %1 fark · en fazla %2 MHz</translation>
         </message>
         <message>
             <source>N/A</source>
@@ -14784,6 +14694,74 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>none</source>
             <translation>yok</translation>
+        </message>
+        <message>
+            <source>Undervolt planner…</source>
+            <translation>Undervolt planlayıcı…</translation>
+        </message>
+        <message>
+            <source>Undervolt planner</source>
+            <translation>Undervolt planlayıcı</translation>
+        </message>
+        <message>
+            <source>Pick a clock and see at which lower voltages this GPU's curve could hold it.</source>
+            <translation>Bir saat hızı seçin; bu GPU’nun eğrisinin o hızı hangi daha düşük voltajlarda tutabileceğini görün.</translation>
+        </message>
+        <message>
+            <source>Clock to hold</source>
+            <translation>Korunacak saat hızı</translation>
+        </message>
+        <message>
+            <source>Voltage</source>
+            <translation>Voltaj</translation>
+        </message>
+        <message>
+            <source>Saving</source>
+            <translation>Kazanç</translation>
+        </message>
+        <message>
+            <source>Offset</source>
+            <translation>Ofset</translation>
+        </message>
+        <message>
+            <source>Core power</source>
+            <translation>Çekirdek gücü</translation>
+        </message>
+        <message>
+            <source>Estimate at the same clock: dynamic power follows the square of the voltage. Leakage, memory and the rest of the board are not included.</source>
+            <translation>Aynı saat hızı için tahmindir: dinamik güç voltajın karesiyle değişir. Kaçak akım, bellek ve kartın geri kalanı dahil değildir.</translation>
+        </message>
+        <message>
+            <source>Dashed: stock · solid: plan. Start with a small saving, run the GPU test, then go down one row at a time. After a crash, go back up a row or two.</source>
+            <translation>Kesikli: stok · düz: plan. Küçük bir kazançla başlayın, GPU testini çalıştırın, sonra birer satır inin. Çökme olursa bir iki satır yukarı dönün.</translation>
+        </message>
+        <message>
+            <source>Use as draft</source>
+            <translation>Taslağa aktar</translation>
+        </message>
+        <message>
+            <source>%1 mV instead of %2 mV</source>
+            <translation>%2 mV yerine %1 mV</translation>
+        </message>
+        <message>
+            <source>%1 mV</source>
+            <translation>%1 mV</translation>
+        </message>
+        <message>
+            <source>Stock</source>
+            <translation>Stok</translation>
+        </message>
+        <message>
+            <source>The stock curve does not reach this clock.</source>
+            <translation>Stok eğri bu saat hızına ulaşmıyor.</translation>
+        </message>
+        <message>
+            <source>Curve changed. Open the planner again.</source>
+            <translation>Eğri değişti. Planlayıcıyı yeniden açın.</translation>
+        </message>
+        <message>
+            <source>Plan copied to the draft: %1 MHz at %2 mV. Validate it, then apply.</source>
+            <translation>Plan taslağa aktarıldı: %2 mV’ta %1 MHz. Önce doğrulayın, sonra uygulayın.</translation>
         </message>
     </context>
     <context>
@@ -17966,7 +17944,7 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         </message>
         <message>
             <source>Same offset on every core. Negative = undervolt.</source>
-            <translation>Tüm çekirdekler için aynı ofset. Negatif değer voltajı düşürür.</translation>
+            <translation>Her çekirdeğe aynı ofset. Negatif = undervolt.</translation>
         </message>
         <message>
             <source>Apply All-Core</source>
@@ -47238,6 +47216,10 @@ Now: %2</source>
         <source>Mark: live value. Bar: target within the trial range.</source>
         <translation>Çizgi: canlı değer. Çubuk: deneme aralığındaki hedef.</translation>
     </message>
+        <message>
+            <source>ACPI AOD ranges</source>
+            <translation>ACPI AOD aralıkları</translation>
+        </message>
 </context>
     <context>
         <name>AutotuneReport</name>

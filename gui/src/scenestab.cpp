@@ -70,6 +70,10 @@
 #include <QSet>
 #include <QListWidget>
 #include <QMenu>
+#include <QToolButton>
+#include <QStyleOptionButton>
+#include <QToolTip>
+#include <QWidgetAction>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShowEvent>
@@ -156,6 +160,15 @@ protected:
             if (columns->direction() != want) columns->setDirection(want);
         }
         return QGroupBox::event(e);
+    }
+};
+
+// A button whose text is cut with "…" where the page is narrow, instead of making the page wider.
+class SummaryButton final : public QPushButton {
+protected:
+    void initStyleOption(QStyleOptionButton *o) const override {
+        QPushButton::initStyleOption(o);
+        o->text = o->fontMetrics.elidedText(o->text, Qt::ElideRight, width() - 36);  // padding and the menu arrow
     }
 };
 }
@@ -390,20 +403,30 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     profile_ = new QComboBox;
     addRow(tr("Power profile"), profile_, tr("Platform profile set first. Firmware limits below only take effect in Custom."));
 
+    // One line whatever the scene holds, so the panels keep their size from scene to scene; the values open below it.
+    fwSummary_ = new SummaryButton;
+    fwSummary_->setObjectName("btnMini");
+    fwSummary_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // its text must not widen the column
+    fwSummary_->setMinimumWidth(110);
     fwLabel_ = new QLabel;
     // A rich-text table: no word wrap (QLabel under-measures a wrapped table and cut its last row off).
     fwLabel_->setWordWrap(false);
     fwLabel_->setTextFormat(Qt::RichText);
+    fwLabel_->setMargin(theme::GAP_M);
+    auto *fwMenu = new QMenu(fwSummary_);
+    auto *fwValues = new QWidgetAction(fwMenu);
+    fwValues->setDefaultWidget(fwLabel_);
+    fwMenu->addAction(fwValues);
+    fwSummary_->setMenu(fwMenu);
     fwCapture_ = new QPushButton(tr("Capture current"));
     fwCapture_->setObjectName("btnMini");
     fwCapture_->setToolTip(tr("Store the firmware attributes as they are right now (set them in Firmware Attributes first)."));
     fwClear_ = new QPushButton(tr("Clear"));
     fwClear_->setObjectName("btnMini");
-    // One row per captured value: label and buttons stay at the top of the list.
-    g->addWidget(muted(tr("Firmware limits")), row, 0, Qt::AlignTop);
-    g->addWidget(fwLabel_, row, 1, Qt::AlignTop);
-    g->addWidget(fwCapture_, row, 2, Qt::AlignTop);
-    g->addWidget(fwClear_, row++, 3, Qt::AlignTop);
+    g->addWidget(muted(tr("Firmware limits")), row, 0);
+    g->addWidget(fwSummary_, row, 1);
+    g->addWidget(fwCapture_, row, 2);
+    g->addWidget(fwClear_, row++, 3);
     fan_ = new QComboBox;
     fan_->addItem(tr("Unchanged"), -1);
     fan_->addItem(tr("Auto (EC fan curve)"), 0);
@@ -424,9 +447,27 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         addRow(win_->ryzen() ? tr("CPU curve (Ryzen)") : tr("CPU undervolt (Intel)"), cpu_,
                tr("A profile saved in the CPU tab. Reset sets every offset back to 0."));
         if (win_->ryzen()) {
-            auto *note = muted(RyzenAdvanced::customHint());
-            note->setWordWrap(true);
-            g->addWidget(note,row++,1,1,3);
+            // An info mark beside the row's name: it keeps its place while hidden, so nothing moves.
+            auto *note = new QToolButton;
+            note->setObjectName("infoMark");
+            note->setText(QStringLiteral("i"));
+            note->setAccessibleName(tr("CPU curve in Custom mode"));
+            const QString hint = QStringLiteral("<qt>%1</qt>").arg(RyzenAdvanced::customHint().toHtmlEscaped());  // rich text wraps
+            note->setToolTip(hint);
+            QSizePolicy keep = note->sizePolicy();
+            keep.setRetainSizeWhenHidden(true);
+            note->setSizePolicy(keep);
+            connect(note, &QToolButton::clicked, note, [note, hint] {
+                QToolTip::showText(note->mapToGlobal(QPoint(0, note->height())), hint, note);
+            });
+            auto *name = g->itemAtPosition(row - 1, 0)->widget();
+            auto *cell = new QWidget;
+            auto *cl = new QHBoxLayout(cell);
+            cl->setContentsMargins(0, 0, 0, 0);
+            cl->setSpacing(4);
+            g->replaceWidget(name, cell);
+            cl->addWidget(name, 1);
+            cl->addWidget(note);
             const auto update = [this,note] {
                 const auto selected = profile_->currentData().toString();
                 note->setVisible(decode(cpu_->currentData().toString()).kind == scenes::Choice::Profile
@@ -604,7 +645,8 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     for (QGridLayout *grid : {performance, g})
         for (int i=0; i<grid->count(); ++i) {
             auto *field = grid->itemAt(i)->widget();
-            if (field && !qobject_cast<QLabel *>(field)) field->setProperty("sceneField",true);
+            // The firmware summary only shows values: it opens in a locked scene too.
+            if (field && field != fwSummary_ && !qobject_cast<QLabel *>(field)) field->setProperty("sceneField",true);
         }
     auto *tools = new QWidget;
     auto *toolsLayout = new QHBoxLayout(tools);
@@ -1301,8 +1343,7 @@ void ScenesTab::updateShortcutNote() {
         t = tr("The desktop did not confirm the shortcut. Change it on the desktop or save a different key.");
     else if (!loaded_.shortcut.isEmpty())
         t = tr("The desktop has not assigned a key.");
-    shortcutNote_->setText(t);
-    shortcutNote_->setVisible(!t.isEmpty());
+    shortcutNote_->setText(t.isEmpty() ? QString(QChar::Nbsp) : t);  // the line stays: the rows below keep their place
     shortcutConfigure_->setVisible(g->canConfigure());
 }
 
@@ -1584,9 +1625,10 @@ static FwShown fwShown(const QString &key) {
 
 void ScenesTab::updateFirmwareLabel() {
     fwClear_->setEnabled(!scenes::locked(loaded_.name) && !firmware_.isEmpty());
+    fwSummary_->setDisabled(firmware_.isEmpty());
     if (firmware_.isEmpty()) {
-        fwLabel_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::MUTED), tr("Unchanged")));
-        fwLabel_->setToolTip(QString());
+        fwSummary_->setText(tr("Unchanged"));
+        fwSummary_->setToolTip(QString());
         return;
     }
     // Every captured value, one row each: CPU limits, then GPU, then the rest (known names first, in a fixed order).
@@ -1605,17 +1647,15 @@ void ScenesTab::updateFirmwareLabel() {
     std::stable_sort(lines.begin(), lines.end(), [](const Line &a, const Line &b) {
         return std::tie(a.group, a.rank, a.key) < std::tie(b.group, b.rank, b.key);
     });
-    // Two columns, filled top to bottom (CPU limits on the left, GPU on the right when both are there):
-    // half the height of one row per value, so a Custom scene is not much taller than the others.
+    // Two columns, filled top to bottom (CPU limits on the left, GPU on the right when both are there).
     const int n = int(lines.size()), rows = (n + 1) / 2;
     auto cells = [](const Line &l, bool gap) {
         const QString val = l.f.unit.isEmpty() ? QString::number(l.value) : QStringLiteral("%1 %2").arg(l.value).arg(l.f.unit);
         return QStringLiteral("<td style='white-space:nowrap; padding-left:%1px'>%2</td>"
                               "<td align='right' style='white-space:nowrap; padding-left:10px'><b>%3</b></td>"
                               "<td style='white-space:nowrap; padding-left:8px; color:%4; font-size:small'>%5</td>")
-            // The half-width column has no room for the attribute's own name: it stays in the tooltip.
             .arg(gap ? 28 : 0).arg(l.f.name.toHtmlEscaped(), val.toHtmlEscaped(), QString::fromLatin1(theme::MUTED),
-                 theme::experimentalEnabled() ? QString() : l.key.toHtmlEscaped());
+                 l.key.toHtmlEscaped());
     };
     QString html = QStringLiteral("<table cellspacing='0' cellpadding='0'>");
     for (int r = 0; r < rows; ++r) {
@@ -1624,10 +1664,17 @@ void ScenesTab::updateFirmwareLabel() {
         html += QStringLiteral("</tr>");
     }
     html += QStringLiteral("</table>");
-    QStringList tip;
-    for (const Line &l : lines) tip << l.key + " = " + QString::number(l.value);
     fwLabel_->setText(html);
-    fwLabel_->setToolTip(tr("%1 firmware value(s) stored in this scene (attribute = value):\n").arg(firmware_.size()) + tip.join('\n'));
+    fwSummary_->setToolTip(html);
+    fwSummary_->menu()->actions().constFirst()->setText(html);  // the menu measures its entry again only when it changes
+    // The power limits at a glance; without them, how many values the list holds.
+    QStringList cpu, summary;
+    for (const char *key : {"ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt"})
+        if (const auto it = firmware_.constFind(QLatin1String(key)); it != firmware_.cend()) cpu << QString::number(*it);
+    if (!cpu.isEmpty()) summary << QStringLiteral("CPU %1 W").arg(cpu.join(QStringLiteral(" / ")));
+    if (const auto it = firmware_.constFind(QStringLiteral("gpu_nv_ctgp")); it != firmware_.cend()) summary << QStringLiteral("GPU %1 W").arg(*it);
+    if (summary.isEmpty()) summary << tr("Values: %1").arg(n);
+    fwSummary_->setText(summary.join(QStringLiteral("  ·  ")));
 }
 
 void ScenesTab::updateFanTableLabel() {

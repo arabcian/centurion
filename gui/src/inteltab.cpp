@@ -15,6 +15,7 @@
 #include "profilediff.h"
 #include "trialbar.h"
 #include "privileged.h"
+#include "glyphs.h"
 #include "theme.h"
 #include "experimentalui.h"
 
@@ -109,6 +110,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     // ── top: profile + global ──
     auto *top = new QHBoxLayout;
     auto *profBox = box(tr("Profile"), "box_purple");
+    glyphs::title(profBox, "table");
     auto *pl = new QHBoxLayout(profBox);
     profileCombo_ = new QComboBox;
     profileCombo_->setToolTip(tr("✓ Saved profile"));
@@ -130,6 +132,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     top->addWidget(profBox, 1);
 
     auto *gBox = box(tr("Global"), "box_grey");
+    glyphs::title(gBox, "sync");
     auto *gl = new QHBoxLayout(gBox);
     auto *bRead = new QPushButton(tr("Read current"));
     bRead->setToolTip(tr("Read every value back from the CPU (MSR 0x150 mailbox, 0x1A2, 0x610, MCHBAR)."));
@@ -194,6 +197,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     // ── voltage ──
     auto *vBox = box(tr("Voltage offsets  (OC mailbox, MSR 0x150)"), "box_yellow");
+    glyphs::title(vBox, "offset");
     auto *vg = new QGridLayout(vBox);
     vg->setVerticalSpacing(3);
     const char *heads[] = {QT_TR_NOOP("Plane"), QT_TR_NOOP("Offset"), QT_TR_NOOP("Current")};
@@ -254,6 +258,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     // ── extras ──
     auto *xBox = box(tr("Extras"), "box_purple");
+    glyphs::title(xBox, "sliders");
     auto *xg = new QGridLayout(xBox);
     xg->setVerticalSpacing(3);
     positive_ = new QCheckBox(tr("Allow positive offsets (overvolt, max +50 mV)"));
@@ -306,6 +311,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     // ── limit reasons ──
     auto *rBox = box(tr("Limit reasons  (MSR 0x64F / 0x6B0 / 0x6B1)"), "box_blue");
+    glyphs::title(rBox, "limit");
     navigationtargets::mark(rBox, QStringLiteral("intel.reasons"), tr("Limit reasons"), QStringLiteral("throttle kısıtlama nedenleri"));
     auto *rg = new QGridLayout(rBox);
     rg->setVerticalSpacing(2);
@@ -416,6 +422,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     // ── limits ──
     auto *lBox = box(tr("Limits"), "box_blue");
+    glyphs::title(lBox, "power");
     navigationtargets::mark(lBox, QStringLiteral("intel.limits"), tr("Limits"), QStringLiteral("PL1 PL2 ICCmax RAPL güç akım limitleri"));
     auto *lg = new QGridLayout(lBox);
     lg->setVerticalSpacing(3);
@@ -601,6 +608,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     // ── boot / daemon ──
     auto *dBox = box(tr("Boot, resume && daemon"), "box_green");
+    glyphs::title(dBox, "chip");
     navigationtargets::mark(dBox, QStringLiteral("intel.boot"), tr("Boot resume daemon"), QStringLiteral("açılış devam servis"));
     auto *dg = new QGridLayout(dBox);
     dg->setVerticalSpacing(3);
@@ -758,6 +766,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     // ── actions ──
     auto *aBox = box(tr("Apply"), "box_green");
+    glyphs::title(aBox, "pulse");
     auto *al = new QHBoxLayout(aBox);
     auto *bApply = new QPushButton(tr("Apply"));
     bApply->setObjectName("btnAccent");
@@ -800,6 +809,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     setBusy(false);
 
     auto *logBox = box(tr("Output / Log"), "box_grey");
+    glyphs::title(logBox, "terminal");
     auto *ll = new QVBoxLayout(logBox);
     log_ = new QPlainTextEdit;
     log_->setReadOnly(true);

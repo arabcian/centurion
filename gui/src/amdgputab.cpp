@@ -16,6 +16,7 @@
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
 #include "privileged.h"
+#include "glyphs.h"
 #include "theme.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -563,8 +564,9 @@ void AmdGpuTab::rebuildForm() {
     // row always share one height and their contents start at the same top line.
     const bool grid = theme::experimentalEnabled();
     QList<QGroupBox *> boxes;
-    auto box = [&](const QString &title) {
+    auto box = [&](const QString &title, const char *glyph) {
         auto *b = new QGroupBox(title);
+        glyphs::title(b, glyph);
         auto *g = new QGridLayout(b);
         g->setColumnStretch(2, 1);
         if (grid) {
@@ -585,7 +587,7 @@ void AmdGpuTab::rebuildForm() {
     };
 
     // Power
-    QGridLayout *pg = box(tr("Power && performance"));
+    QGridLayout *pg = box(tr("Power && performance"), "power");
     if (!snap_.perfLevel.isEmpty()) {
         perf_ = new QComboBox;
         for (const auto &[k, label] : PERF_LEVELS) perf_->addItem(tr(label), QString::fromLatin1(k));
@@ -628,7 +630,7 @@ void AmdGpuTab::rebuildForm() {
     const Od &od = snap_.od;
     auto rangeOf = [&](const QString &k, QPair<int, int> fallback) { return od.range(k).value_or(fallback); };
     if (od.kind != Od::None) {
-        QGridLayout *og = box(tr("Clocks && voltage (overclock / undervolt)"));
+        QGridLayout *og = box(tr("Clocks && voltage (overclock / undervolt)"), "curve");
         const auto sr = rangeOf(QStringLiteral("SCLK"), {0, SANE_MHZ}), mr = rangeOf(QStringLiteral("MCLK"), {0, SANE_MHZ});
         const int shi = std::min(sr.second, SANE_MHZ), mhi = std::min(mr.second, SANE_MHZ);
         if (od.kind == Od::PerState) {
@@ -701,7 +703,7 @@ void AmdGpuTab::rebuildForm() {
 
     // PMFW fan (RDNA3+)
     if (!snap_.fan.isEmpty() || snap_.fanCurve) {
-        QGridLayout *fg = box(tr("Fan (firmware control)"));
+        QGridLayout *fg = box(tr("Fan (firmware control)"), "fan");
         if (snap_.fan.contains(QStringLiteral("zero_rpm"))) {
             zeroRpm_ = new QCheckBox(tr("Stop the fans at low temperature"));
             row(fg, QT_TR_NOOP("Zero RPM"), zeroRpm_);
