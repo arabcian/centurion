@@ -20,6 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Fixed:** texts above the bar of a page (Kernel Log and other Health pages) were cut when they grew to more lines.
 - **Fixed:** at about 1280 pixels the readings on Overview ran over their dials, notes in Game Launch were cut, and rows of controls in Misc
   and Backups were cut or needed sideways scrolling.
+- **Fixed:** the fan card on Overview changed its width, and moved its buttons, when a fan's speed grew by a digit.
 - Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
 
 ## [0.9.1] - 2026-12-23

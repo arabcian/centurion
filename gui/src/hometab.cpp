@@ -2275,7 +2275,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 auto *name = new QHBoxLayout;
                 name->setSpacing(theme::GAP_XS + 2);
                 name->addStretch(1);
-                name->addWidget(label(tr("Fan %1").arg(n)));
+                auto *caption = label(tr("Fan %1").arg(n));
+                name->addWidget(caption);
                 rpm->setProperty("role", "rowValue");
                 rpm->setMinimumWidth(0);
                 name->addWidget(rpm);
@@ -2298,6 +2299,11 @@ QGroupBox *HomeTab::buildDeviceBox() {
                     cell->addLayout(pair);
                 }
                 fanCells->addLayout(cell, 1);
+                // Room for the longest speed from the start, so the card keeps its width when a fan speeds up.
+                caption->ensurePolished();
+                rpm->ensurePolished();
+                cell->addStrut(caption->sizeHint().width() + name->spacing()
+                               + rpm->fontMetrics().horizontalAdvance(QStringLiteral("00000 RPM")));
             } else {
                 g->addWidget(label(tr("Fan %1").arg(n)), row, 0);
                 g->addWidget(rpm, row, 1);
