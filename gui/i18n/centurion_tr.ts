@@ -36486,8 +36486,8 @@ Dalga ve Yumuşak geçiş klavyenin kendi renklerini dolaşır.</translation>
       <translation>System Agent</translation>
     </message>
     <message>
-      <source>Analog I/O</source>
-      <translation>Analog G/Ç</translation>
+      <source>iGPU Unslice</source>
+      <translation>iGPU Unslice</translation>
     </message>
     <message>
       <source>Memory Subsystem (MemSS)</source>

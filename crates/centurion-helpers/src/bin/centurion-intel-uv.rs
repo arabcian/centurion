@@ -64,7 +64,8 @@ fn print_status(v: &Value) {
     }
     let t = &v["temp"];
     if t["tjmax"].is_number() {
-        println!("Temperature target: TjMax {} °C - offset {} °C = {} °C (programmable: {})", t["tjmax"], t["offset"], t["target"], t["programmable"]);
+        println!("Temperature target: TjMax {} °C - offset {} °C = {} °C (programmable: {}{})", t["tjmax"], t["offset"], t["target"], t["programmable"],
+                 if t["locked"] == true { ", locked" } else { "" });
     }
     let p = &v["power"];
     for k in ["pl1", "pl2"] {
@@ -112,7 +113,7 @@ fn monitor(secs: f64) -> i32 {
     let msr = match intel_uv::Msr::open(true) { Ok(m) => m, Err(e) => { eprintln!("/dev/cpu/0/msr: {e}"); return 1; } };
     let mut prev: Option<Value> = None;
     while !STOP.load(Ordering::SeqCst) {
-        let s = intel_uv::monitor_sample(&msr, false);
+        let s = intel_uv::monitor_sample(&msr, false, None);
         let t = &s["throttle"];
         let lim = |k: &str| if t[k] == true { "\x1b[93mLIM\x1b[0m" } else { "\x1b[92mOK\x1b[0m" };
         let mut line = format!("Thermal: {} - Power: {} - Current: {} - Cross-domain: {}  ||  VCore: {} mV",

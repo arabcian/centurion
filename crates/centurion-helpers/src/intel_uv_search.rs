@@ -125,8 +125,11 @@ fn other_planes_from(planes: &[(&'static str, u64)], mut read: impl FnMut(u64) -
     let mut v = Vec::new();
     for &(k, idx) in planes {
         let r = read(idx).map_err(|e| format!("{k}: {e}"))?;
+        // A domain this CPU does not have (System Agent on Arrow Lake) is never written either.
+        if intel_uv::mb_absent(intel_uv::mb_status(r)) { continue; }
         if intel_uv::mb_status(r) != 0 {
-            return Err(format!("{k}: the current offset cannot be read (mailbox status {:#04x}); it would be reset to 0 mV", intel_uv::mb_status(r)));
+            return Err(format!("{k}: the current offset cannot be read (mailbox status {:#04x}, {}); it would be reset to 0 mV",
+                intel_uv::mb_status(r), intel_uv::mb_status_name(intel_uv::mb_status(r))));
         }
         let mv = intel_uv::decode_mv(r);
         if mv != 0.0 { v.push((k, idx, mv)); }
@@ -144,7 +147,7 @@ fn apply_cc(mv: f64, others: &[(&'static str, u64, f64)], what: &str) -> Value {
 /// Whether a mailbox read response carries exactly the tick `mv` is written as (the step is ~0.98 mV, so a
 /// tolerance in mV would also accept a neighbouring tick).
 fn offset_matches(resp: u64, mv: f64) -> bool {
-    intel_uv::mb_status(resp) == 0 && intel_uv::mv_to_ticks(mv).is_ok_and(|t| intel_uv::offset_ticks(resp) == t)
+    intel_uv::mb_status(resp) == 0 && intel_uv::mv_to_ticks_ex(mv, true).is_ok_and(|t| intel_uv::offset_ticks(resp) == t)
 }
 
 /// The candidate must still be in force after the stress run: the service, the GUI or another tool
@@ -159,11 +162,14 @@ impl std::fmt::Display for OwnershipError {
 fn candidate_active(mv: f64) -> Result<(), OwnershipError> {
     let msr = intel_uv::Msr::open(true).map_err(|e| OwnershipError::Unreadable(format!("/dev/cpu/0/msr: {e}")))?;
     let mut mismatch = None;
+    let stock = intel_uv::stock_load();
     for (name, idx) in [("core", 0u64), ("cache", 2u64)] {
         let r = msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| OwnershipError::Unreadable(format!("{name}: {e}")))?;
         if intel_uv::mb_status(r) != 0 {
             return Err(OwnershipError::Unreadable(format!("{name}: mailbox status {:#04x}", intel_uv::mb_status(r))));
         }
+        // 0 mV is written as the firmware's own offset when that one is positive.
+        let mv = if mv == 0.0 { intel_uv::stock_uv(&stock, name) } else { mv };
         if !offset_matches(r, mv) {
             mismatch = Some(format!("{name} reads {:.2} mV, not the {mv} mV under test", intel_uv::decode_mv(r)));
         }
@@ -563,6 +569,11 @@ mod tests {
         // Non-zero mailbox status on a supported plane: refused, nothing would be written as 0 mV.
         assert!(other_planes_from(&planes, |idx| Ok(if idx == 3 { 0x01 << 32 } else { raw(-20) })).is_err());
         assert!(other_planes_from(&planes, |_| Err("EIO".into())).is_err());
+        // The mailbox says the domain does not exist (System Agent on Arrow Lake): nothing to keep.
+        for st in [0x02u64, 0x05] {
+            let v = other_planes_from(&planes, |idx| Ok(if idx == 3 { st << 32 } else { raw(-20) })).unwrap();
+            assert_eq!(v.iter().map(|p| p.0).collect::<Vec<_>>(), vec!["gpu"]);
+        }
         // A valid zero is a verified value: normal flow, and a non-zero plane is kept.
         let v = other_planes_from(&planes, |idx| Ok(if idx == 1 { raw(-20) } else { 0 })).unwrap();
         assert_eq!(v.len(), 1);

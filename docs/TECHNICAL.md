@@ -16,7 +16,7 @@ Implementation details, design decisions and the full tuning reference. For inst
   physical cores than SMU slots (common on cut-down/partially-populated CCDs).
 - **CPU undervolt (Intel Undervolt tab, Intel CPUs only).** *Read current*,
   tick the values to write, *Apply*. Voltage offsets for core / cache / iGPU /
-  system agent / analog I/O (OC mailbox MSR 0x150), IccMax, TCC offset and
+  iGPU unslice (key `uncore`) / system agent (key `analogio`) (OC mailbox MSR 0x150), IccMax, TCC offset and
   PL1/PL2 (MSR 0x610, mirrored to MCHBAR). A readback mismatch means the BIOS
   locks undervolting (Plundervolt, CVE-2019-11157). *⏻ Apply at boot & resume*
   stores the values for the `centurion-intel-uv` service; offsets are lost on S3,
