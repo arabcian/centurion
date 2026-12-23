@@ -48,6 +48,12 @@ static void idle(const SceneEngine &e) {
     do wait(50); while (e.busy_ && t.elapsed() < 15000);
     CHECK(!e.busy_);
 }
+/// Until the tab's status line says `text`: a helper's answer takes longer on a loaded machine.
+static void status(const QLabel *line, const char *text) {
+    QElapsedTimer t;
+    t.start();
+    do wait(50); while (!line->text().contains(text) && t.elapsed() < 15000);
+}
 /// Outcome of a step of the last apply; empty = the step was not part of it.
 static QString step(const SceneEngine &e, const char *name) {
     for (const auto &c : e.lastComponents().items()) if (c.step == name) return QString::fromStdString(c.state);
@@ -323,6 +329,12 @@ int sceneEngineTest(int argc, char **argv) {
         QString error;
         CHECK(scenes::save(fresh, &error) && !scenes::locked("A"));
     } else if (test == "tab") {  // SC-13, SC-14, SC-28, SC-30, SC-34
+        // The login scene is applied 4 s after the start: let it finish, or it lands in the middle of the checks.
+        QElapsedTimer login;
+        login.start();
+        while (messages.isEmpty() && login.elapsed() < 15000) wait(50);
+        idle(e);
+        CHECK(!messages.isEmpty());
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();
         wait(100);
@@ -344,12 +356,12 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(tab.refresh_->currentText().startsWith("59.94 Hz  (not offered"));
         // SC-30: the editor is reloaded while the helper still reads the fan curve.
         tab.captureFanTable({});
-        wait(1000);
+        status(tab.status_, "Fan curve captured");
         CHECK(tab.fanTable_.size() == 10 && tab.status_->text().contains("Fan curve captured"));
         tab.setEditor(*scenes::load("C"));
         tab.captureFanTable({});
         tab.setEditor(*scenes::load("C"));
-        wait(1000);
+        status(tab.status_, "Capture again");
         CHECK(tab.fanTable_.isEmpty() && tab.status_->text().contains("Capture again"));
         // SC-28: Push with edits that cannot be saved says why, and applies nothing.
         tab.command_->setText("/bin/true pushed");
