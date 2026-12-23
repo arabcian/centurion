@@ -18,13 +18,15 @@
 
 ## 2. Son denetim (bulut)
 
+`main` (`ee44023`, Intel undervolt düzeltmeleri) alındıktan sonra koşuldu.
+
 | Kontrol | Sonuç |
 |---|---|
-| `cargo test --workspace --locked` | 1235 geçti, 0 kaldı, 21 atlandı (uzun simülasyonlar, `#[ignore]`) |
+| `cargo test --workspace --locked` | 1249 geçti, 0 kaldı, 21 atlandı (uzun simülasyonlar, `#[ignore]`) |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | Temiz |
 | GUI derlemesi ve CTest (Qt 6.4.2) | 183/183 |
-| CI'daki Python testleri | 57/57 |
-| `reactivelighting-x11`, ASAN ve UBSAN ile | Geçti |
+| CI'daki Python testleri ve `tests/*static.py` | 60/60 |
+| `reactivelighting-x11`, ASAN ve UBSAN ile | Geçti (birleştirmeden önce) |
 
 ## 3. Bilerek yapılmayanlar
 
@@ -48,5 +50,6 @@ Sıra ve ayrıntı `KALAN_ISLER_DEVIR_TABLOSU_2026-12-22_TR.md` bölüm 5'te. Bu
 | Güç limiti gözlemi, canlı GPU ölçümüyle; bu sırada cTGP değişsin | Çizgiler tablodaki değerlerle aynı |
 | Gerçek X11 oturumunda ekran efekti; bu sırada ekranı çıkar, efekti kapat | Takılma ve çökme yok |
 | KDE Wayland'da ekran efektleri ve kısayollar (`4e7d85f`) | Çalışır |
+| Intel undervolt: üç açık madde (255HX) | `INTEL_UNDERVOLT_DENETIM_DEVIR_2026-12-23_TR.md` |
 | Arch'ta `makepkg`, 2.0.0'dan yükseltme | 0.9.0 kurulur |
 | `tools/perf-measure.sh` | HealthTab payı, Release derlemede |
