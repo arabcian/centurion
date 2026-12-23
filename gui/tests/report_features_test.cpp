@@ -98,6 +98,10 @@ int main(int argc, char **argv) {
         {"t":20,"event":"resume","source":"BATTERY","ok":false,"fields":[{"what":"pl1","ok":false,"message":"locked","locked":true},{"what":"core","ok":true}]}]})");
     CHECK(rows.size() == 2 && rows[0].event == QLatin1String("resume") && !rows[0].ok && rows[0].locked == 1 && rows[0].fields == 2);
     CHECK(rows[1].ok && rows[1].failed.isEmpty());
+    // A field that took effect only partly: still ok, with its message kept as a warning.
+    const auto warned = uvtransitions::parse(R"({"version":1,"entries":[
+        {"t":30,"event":"boot","source":"AC","ok":true,"fields":[{"what":"power","ok":true,"warn":true,"message":"MCHBAR write did not stick"}]}]})");
+    CHECK(warned.size() == 1 && warned[0].ok && warned[0].failed.isEmpty() && warned[0].warnings.size() == 1);
     CHECK(uvtransitions::parse(R"({"version":2,"entries":[{"ok":true}]})").isEmpty());
     CHECK(uvtransitions::parse("not json").isEmpty());
 

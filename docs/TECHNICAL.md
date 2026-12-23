@@ -27,7 +27,7 @@ Implementation details, design decisions and the full tuning reference. For inst
   charger, re-applies after resume and every interval (the EC restores PL1/PL2),
   and runs hwphint EPP switching by load or RAPL power.
   Without the GUI: `sudo centurion-intel-uv read | apply … | reset | monitor | measure |
-  throttlestop FILE | turbo on|off | daemon`.
+  probe-fabric | throttlestop FILE | turbo on|off | daemon`.
 - **GPU power limits without a firmware range (Firmware Attributes tab).**
   `gpu_nv_ctgp`, `gpu_nv_ppab` and `gpu_nv_cpu_boost` are listed by
   lenovo-wmi-other with min = max = 0, so the kernel rejects sysfs writes. The

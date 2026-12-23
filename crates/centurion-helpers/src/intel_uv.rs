@@ -408,7 +408,34 @@ pub fn probe_fabric() -> Value {
         }
         Err(e) => json!({"domain": d, "error": e.to_string()}),
     }).collect();
-    json!({"ok": true, "vr_mailbox": vr, "oc_mailbox_domains": domains})
+    // Which address the IccMax command (0x16/0x17) takes: the VR topology word and what 0x16 answers per address.
+    let icc = if !uv_map_verified() { json!({"error": uv_map_refusal()}) } else {
+        let topology = match m.mailbox(VR_TOPOLOGY_CMD) {
+            Ok(r) if mb_status(r) == 0 => vr_topology(r),
+            Ok(r) => json!({"raw": format!("{r:#018x}"), "status": mb_status(r), "status_name": mb_status_name(mb_status(r))}),
+            Err(e) => json!({"error": e.to_string()}),
+        };
+        let by_address: Vec<Value> = (0u64..8).map(|a| match m.mailbox(icc_read_cmd(a)) {
+            Ok(r) if mb_status(r) == 0 => json!({"address": a, "raw": format!("{r:#018x}"), "status": 0,
+                "amps": (r & ICC_MAX_FIELD) as f64 / 4.0, "unlimited": r & ICC_UNLIMITED != 0}),
+            Ok(r) => json!({"address": a, "raw": format!("{r:#018x}"), "status": mb_status(r), "status_name": mb_status_name(mb_status(r))}),
+            Err(e) => json!({"address": a, "error": e.to_string()}),
+        }).collect();
+        json!({"vr_topology": topology, "by_address": by_address})
+    };
+    json!({"ok": true, "vr_mailbox": vr, "oc_mailbox_domains": domains, "iccmax": icc})
+}
+
+/// OC mailbox "get VR topology" (nwinfo ioctl/ocmb.h, UnderVolter). A read command.
+const VR_TOPOLOGY_CMD: u64 = 0x8000_0004_0000_0000;
+
+/// VR address of each rail under the two published bit layouts of the 0x04 answer. Neither has been checked on
+/// hardware here, so both are shown and nothing is derived from them.
+pub fn vr_topology(resp: u64) -> Value {
+    let a = |sh: u32| (resp >> sh) & 0xF;
+    json!({"raw": format!("{resp:#018x}"), "status": 0,
+        "layout_nwinfo_or_arrow_lake": {"core": a(8), "gpu": a(13)},
+        "layout_skylake_to_rocket_lake": {"system_agent": a(0), "core": a(5), "cache": a(10), "gpu_unslice": a(15), "gpu": a(20)}})
 }
 
 // ── MSR access ─────────────────────────────────────────────────────────────
@@ -709,6 +736,41 @@ pub struct Profile {
     pub hwp: Option<HwpLimits>,
     /// intel_uncore_frequency (min_khz, max_khz), kept inside each domain's initial range.
     pub uncore: Option<(Option<u64>, Option<u64>)>,
+    /// Groups of FIRMWARE_GROUPS to put back to the recorded firmware values before the other fields are written.
+    /// Never parsed from a request: only `stock_profile` fills it.
+    pub restore: Vec<&'static str>,
+    /// IccMax planes whose amps go back together with the "unlimited" bit. Like `restore`, only from `stock_profile`.
+    pub icc_unlimited: Vec<&'static str>,
+}
+
+/// Settings recorded as a group before their first write, because a Profile field cannot express going back to
+/// them: per-policy, per-domain or per-CPU values, a disabled limit, a raw register.
+pub const FIRMWARE_GROUPS: &[&str] = &["pp0", "hwp", "epp", "uncore", "cstate", "mchbar"];
+
+impl Profile {
+    /// Whether applying this profile (or running its hwphint rules) changes something of the group.
+    pub fn writes_group(&self, g: &str) -> bool {
+        let limits = self.pl1.is_some() || self.pl2.is_some();
+        match g {
+            "pp0" => self.pp0.is_some(),
+            "hwp" => self.hwp.as_ref().is_some_and(|h| h.min_pct.is_some() || h.max_pct.is_some()),
+            "epp" => self.hwp.as_ref().is_some_and(|h| h.epp.is_some()) || !self.hwphint.is_empty(),
+            "uncore" => self.uncore.is_some_and(|u| u.0.is_some() || u.1.is_some()),
+            "cstate" => self.pkg_cstate_limit.is_some(),
+            "mchbar" => self.mchbar_disable || (self.mchbar && limits),
+            _ => false,
+        }
+    }
+
+    /// Whether applying this profile overwrites the whole group, so that restoring it first would be pointless.
+    pub fn covers_group(&self, g: &str) -> bool {
+        match g {
+            "hwp" => self.hwp.as_ref().is_some_and(|h| h.min_pct.is_some() && h.max_pct.is_some()),
+            "epp" => self.hwp.as_ref().is_some_and(|h| h.epp.is_some()),
+            "uncore" => self.uncore.is_some_and(|u| u.0.is_some() && u.1.is_some()),
+            _ => self.writes_group(g),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1106,13 +1168,15 @@ pub fn set_clamp(raw: u64, second: bool, on: bool) -> u64 {
     if on { raw | bit } else { raw & !bit }
 }
 
-/// MSR_PKG_CST_CONFIG_CONTROL with the package C-state limit (bits 3:0) lowered to `limit`.
-/// Refused when locked (bit 15) or when it would raise the limit: a deeper limit than the
-/// firmware chose may not be supported by the platform.
-pub fn cstate_lower(raw: u64, limit: u64) -> Result<u64, String> {
-    if (raw >> 15) & 1 == 1 { return Err("MSR_PKG_CST_CONFIG_CONTROL is locked by firmware (bit 15)".into()); }
+/// MSR_PKG_CST_CONFIG_CONTROL with the package C-state limit (bits 3:0) set to `limit`.
+/// Refused when locked (bit 15) or above the firmware's own limit (`stock`, or the current one when
+/// that was not recorded): a deeper limit than the firmware chose may not be supported by the platform.
+pub fn cstate_set(raw: u64, limit: u64, stock: Option<u64>) -> Result<u64, String> {
     let cur = raw & 0xF;
-    if limit > cur { return Err(format!("limit {limit} is above the firmware's {cur}: only lowering is allowed")); }
+    if limit == cur { return Ok(raw); }
+    if (raw >> 15) & 1 == 1 { return Err("MSR_PKG_CST_CONFIG_CONTROL is locked by firmware (bit 15)".into()); }
+    let top = stock.unwrap_or(cur).max(cur);
+    if limit > top { return Err(format!("limit {limit} is above the firmware's {top}: only lowering is allowed")); }
     Ok((raw & !0xF) | limit)
 }
 
@@ -1129,6 +1193,16 @@ pub fn mmio_disable(raw: u64) -> Result<u64, String> {
     if !mmio_looks_like_pl(raw) { return Err(format!("MCHBAR+0x59A0 reads {raw:#018x}, not a power-limit register — refused")); }
     if raw >> 63 == 1 { return Err("MCHBAR power-limit copy is locked until reset".into()); }
     Ok(raw & !(1u64 << 15) & !(1u64 << 47))
+}
+
+/// The enabled limits of the MCHBAR copy that are below the MSR's, as text; None when the MSR's limits rule.
+/// The CPU obeys the lower of the two.
+pub fn mchbar_lower(msr: u64, copy: u64, u: Units) -> Option<String> {
+    let ((m1, m2, _), (c1, c2, _)) = (decode_pl(msr, u), decode_pl(copy, u));
+    let v: Vec<String> = [("PL1", m1, c1), ("PL2", m2, c2)].into_iter()
+        .filter(|(_, m, c)| c.enabled && (!m.enabled || c.watts < m.watts))
+        .map(|(n, _, c)| format!("{n} {:.1} W", c.watts)).collect();
+    (!v.is_empty()).then(|| v.join(", "))
 }
 
 /// Order of a min/max file pair's writes (intel_pstate perf_pct, uncore kHz) so that min ≤ max
@@ -1210,12 +1284,105 @@ fn capture_counter(path: &str, key: &str, read: impl FnOnce() -> Result<u64, Str
     }
 }
 
+/// The current values of a FIRMWARE_GROUPS entry; None where this machine has none (or they cannot be read).
+fn group_now(g: &str) -> Option<Value> {
+    let map = |m: Map<String, Value>| (!m.is_empty()).then_some(Value::Object(m));
+    match g {
+        "pp0" => Some(json!({"uw": read_u64(&rapl_constraint(RAPL_CORE, "long_term")?).ok()?,
+                             "enabled": read_trim(&Path::new(RAPL_CORE).join("enabled")).ok()? == "1"})),
+        "hwp" => {
+            let pct = |f: &str| read_u64(&Path::new(PSTATE).join(f)).ok();
+            Some(json!({"min": pct("min_perf_pct")?, "max": pct("max_perf_pct")?}))
+        }
+        "epp" => map(policies().iter().filter_map(|p| Some((dir_name(p),
+            json!(read_trim(&p.join("energy_performance_preference")).ok()?)))).collect()),
+        "uncore" => map(uncore_domains().iter().filter_map(|d| Some((dir_name(d),
+            json!({"min": read_u64(&d.join("min_freq_khz")).ok()?, "max": read_u64(&d.join("max_freq_khz")).ok()?})))).collect()),
+        "cstate" if uv_map_verified() => map(msr_cpus().into_iter().filter_map(|cpu| Some((cpu.to_string(),
+            json!(Msr::open_cpu(cpu, false).ok()?.read(MSR_PKG_CST_CONFIG_CONTROL).ok()? & 0xF)))).collect()),
+        "mchbar" => {
+            let raw = Mmio::open(mchbar_base().ok()? + MCHBAR_PKG_LIMIT_OFFSET, false).ok()?.read64();
+            // A copy that is locked, or is some other register, is never written: nothing to record.
+            (raw >> 63 == 0 && mmio_looks_like_pl(raw)).then(|| json!(raw))
+        }
+        _ => None,
+    }
+}
+
+/// Members a recorded per-CPU group should have now: CPUs that came online later are added to it.
+fn group_size(g: &str) -> usize {
+    match g { "epp" => policies().len(), "cstate" => msr_cpus().len(), "uncore" => uncore_domains().len(), _ => 0 }
+}
+
+/// `now` for a group not recorded yet; else only the members `rec` does not have.
+fn merge_group(rec: &mut Value, now: Value) {
+    match (rec.as_object_mut(), now) {
+        (Some(r), Value::Object(n)) => for (k, v) in n { r.entry(k).or_insert(v); },
+        (None, n) => *rec = n,
+        _ => {}
+    }
+}
+
+fn dir_name(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }
+
+/// Writes a min/max file pair back in the order that keeps min ≤ max.
+fn restore_pair(min_f: &Path, max_f: &Path, v: &Value, done: &mut Vec<(std::path::PathBuf, String)>) -> Result<(), String> {
+    let (Some(min), Some(max)) = (v["min"].as_u64(), v["max"].as_u64()) else { return Err("invalid recorded min/max".into()) };
+    for (k, want) in minmax_order(read_u64(min_f)?, Some(min), Some(max)) {
+        let f = if k == "min" { min_f } else { max_f };
+        let back = sysw(f, &want.to_string(), done)?;
+        if back != want.to_string() { return Err(format!("{}: readback {back} ≠ {want}", f.display())); }
+    }
+    Ok(())
+}
+
+/// Puts a powercap limit and its enable flag back. A limit the firmware left disabled (often at 0 W) is switched
+/// off before its value is written, so that value never applies.
+fn restore_limit(limit_f: &Path, enabled_f: &Path, v: &Value, done: &mut Vec<(std::path::PathBuf, String)>) -> Result<(), String> {
+    let (Some(uw), Some(on)) = (v["uw"].as_u64(), v["enabled"].as_bool()) else { return Err("invalid recorded limit".into()) };
+    let (uw, on_s) = (uw.to_string(), if on { "1" } else { "0" });
+    let mut order = [(limit_f, uw.as_str()), (enabled_f, on_s)];
+    if !on { order.reverse(); }
+    for (f, want) in order {
+        let back = sysw(f, want, done)?;
+        if back != want { return Err(format!("{}: readback {back} ≠ {want} (locked?)", f.display())); }
+    }
+    Ok(())
+}
+
+/// Puts a sysfs group back to the recorded values. Policies and domains that are gone are skipped.
+fn restore_sysfs(g: &str, rec: &Value, done: &mut Vec<(std::path::PathBuf, String)>) -> Result<String, String> {
+    match g {
+        "pp0" => restore_limit(&rapl_constraint(RAPL_CORE, "long_term").ok_or("core zone has no long_term constraint")?,
+                               &Path::new(RAPL_CORE).join("enabled"), rec, done)?,
+        "hwp" => {
+            let dir = Path::new(PSTATE);
+            if !dir.join("max_perf_pct").exists() { return Ok("intel_pstate is not active any more — skipped".into()); }
+            restore_pair(&dir.join("min_perf_pct"), &dir.join("max_perf_pct"), rec, done)?;
+        }
+        "epp" => for pol in policies() {
+            let Some(want) = rec[&dir_name(&pol)].as_str().filter(|s| valid_hint(s) || s.parse::<u8>().is_ok()) else { continue };
+            let f = pol.join("energy_performance_preference");
+            // The performance governor holds EPP at "performance" and refuses any other value.
+            if !f.exists() || read_trim(&pol.join("scaling_governor")).is_ok_and(|g| g == "performance") { continue; }
+            let back = sysw(&f, want, done)?;
+            if back != want { return Err(format!("{}: EPP readback {back}", pol.display())); }
+        },
+        "uncore" => for d in uncore_domains() {
+            let v = &rec[&dir_name(&d)];
+            if v.is_object() { restore_pair(&d.join("min_freq_khz"), &d.join("max_freq_khz"), v, done)?; }
+        },
+        _ => return Err(format!("unknown group {g}")),
+    }
+    Ok("firmware values restored".into())
+}
+
 fn capture_stock(p: &Profile, msr: &Msr) -> Result<ProfileStock, String> {
     let mut saved = ProfileStock::default();
     let turbo = p.turbo_ratio_max.is_some() || !p.turbo_ratios.is_empty();
     let limits = p.pl1.is_some() || p.pl2.is_some();
     if !turbo && p.pl4.is_none() && !limits && p.iccmax.is_empty() && p.tjoffset.is_none() && p.disable_bdprochot.is_none()
-        && p.ctdp.is_none() && p.c1e.is_none() {
+        && p.ctdp.is_none() && p.c1e.is_none() && !FIRMWARE_GROUPS.iter().any(|g| p.writes_group(g)) {
         return Ok(saved);
     }
     let _lock = crate::helper_lock("intel-stock")?;
@@ -1230,6 +1397,7 @@ fn capture_stock(p: &Profile, msr: &Msr) -> Result<ProfileStock, String> {
             let raw = msr.mailbox(icc_read_cmd(idx)).map_err(|e| err_str(&e))?;
             if mb_status(raw) != 0 { return Err(format!("cannot read stock IccMax for {name}")); }
             stock["icc"][name] = json!((raw & ICC_MAX_FIELD) as f64 / 4.0);
+            stock["icc_unlimited"][name] = json!(raw & ICC_UNLIMITED != 0);
         }
         if stock["icc"][name].as_f64().is_none() { return Err(format!("invalid stock IccMax for {name}")); }
     }
@@ -1255,6 +1423,12 @@ fn capture_stock(p: &Profile, msr: &Msr) -> Result<ProfileStock, String> {
             }
             if requested && (stock[key]["watts"].as_f64().is_none() || stock[key]["seconds"].as_f64().is_none()
                 || !stock[key]["clamp"].is_boolean()) { return Err(format!("no restorable stock {key}")); }
+        }
+    }
+    // What cannot be read here is not recorded; the field that needs it reports its own error.
+    for g in FIRMWARE_GROUPS.iter().filter(|g| p.writes_group(g)) {
+        if stock[*g].is_null() || stock[*g].as_object().is_some_and(|o| o.len() < group_size(g)) {
+            if let Some(now) = group_now(g) { merge_group(&mut stock[*g], now); }
         }
     }
     if stock != before { crate::write_root_file(STOCK_FILE, stock.to_string().as_bytes())?; }
@@ -1290,7 +1464,10 @@ pub fn stock_profile(stock: &Value, wanted: Option<&Profile>) -> Profile {
     if want(|w| w.disable_bdprochot.is_some()) { p.disable_bdprochot = stock["bdprochot_disabled"].as_bool(); }
     for &k in ICC_PLANES {
         let (Some(a), Some(idx)) = (stock["icc"][k].as_f64(), plane_index(k)) else { continue };
-        if wanted.map_or(true, |w| w.iccmax.iter().any(|i| i.0 == k)) { p.iccmax.push((k, idx, a)); }
+        if wanted.map_or(true, |w| w.iccmax.iter().any(|i| i.0 == k)) {
+            p.iccmax.push((k, idx, a));
+            if stock["icc_unlimited"][k] == true { p.icc_unlimited.push(k); }
+        }
     }
     if want(|w| w.ctdp.is_some()) { p.ctdp = stock["ctdp"].as_u64().filter(|&l| l <= 2); }
     if want(|w| w.c1e.is_some()) { p.c1e = stock["c1e"].as_bool(); }
@@ -1299,6 +1476,7 @@ pub fn stock_profile(stock: &Value, wanted: Option<&Profile>) -> Profile {
         p.turbo_ratio_max = stock["turbo_raw"].as_u64().map(max_turbo_ratio).filter(|&m| m > 0);
     }
     if want(|w| w.pl4.is_some()) { p.pl4 = stock["pl4_uw"].as_u64().filter(|&uw| uw > 0).map(|uw| uw as f64 / 1e6); }
+    p.restore = FIRMWARE_GROUPS.iter().copied().filter(|g| !stock[*g].is_null() && wanted.map_or(true, |w| w.writes_group(g))).collect();
     p
 }
 
@@ -1393,6 +1571,9 @@ fn step(results: &mut Vec<Value>, what: String, r: Result<String, String>) -> bo
     ok
 }
 
+/// The last result took effect only partly: still ok, but to be shown as a warning.
+fn mark_warning(results: &mut [Value]) { if let Some(r) = results.last_mut() { r["warn"] = json!(true); } }
+
 /// What `apply_ex` must write back to undo one successful (or unverified) write.
 enum Undo { Volt(u64, u64), Icc(u64, u64), Msr(u64, u64), Mchbar(u64), MsrCpu(usize, u64, u64), File(std::path::PathBuf, String) }
 
@@ -1442,6 +1623,50 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         &full
     };
 
+    // First, so that a field of this profile that covers only part of a group is written over the firmware's values.
+    let firmware = if p.restore.is_empty() && p.pkg_cstate_limit.is_none() { Value::Null } else { stock_load() };
+    for &g in &p.restore {
+        let mut files: Vec<(std::path::PathBuf, String)> = Vec::new();
+        let mut warn = false;
+        let r = match g {
+            "cstate" => (|| {
+                let mut n = 0;
+                for cpu in msr_cpus() {
+                    let Some(want) = firmware[g][&cpu.to_string()].as_u64() else { continue };
+                    let e = |e: io::Error| format!("cpu{cpu}: {}", err_str(&e));
+                    let m = Msr::open_cpu(cpu, true).map_err(e)?;
+                    let cur = m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(e)?;
+                    let new = cstate_set(cur, want, Some(want)).map_err(|e| format!("cpu{cpu}: {e}"))?;
+                    if new != cur {
+                        undo.push(("restore.cstate".into(), Undo::MsrCpu(cpu, MSR_PKG_CST_CONFIG_CONTROL, cur)));
+                        m.write(MSR_PKG_CST_CONFIG_CONTROL, new).map_err(e)?;
+                        if m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(e)? != new { return Err(format!("cpu{cpu}: readback differs")); }
+                    }
+                    n += 1;
+                }
+                Ok(format!("firmware limit restored on {n} CPUs"))
+            })(),
+            "mchbar" => (|| {
+                let want = firmware[g].as_u64().ok_or("invalid recorded MCHBAR value")?;
+                let m = mchbar_base().and_then(|b| Mmio::open(b + MCHBAR_PKG_LIMIT_OFFSET, true).map_err(|e| format!("/dev/mem: {e}")))?;
+                let old = m.read64();
+                if old == want { return Ok("firmware values restored".into()); }
+                if old >> 63 == 0 && mmio_looks_like_pl(old) {
+                    undo.push(("restore.mchbar".into(), Undo::Mchbar(old)));
+                    m.write64(want);
+                    if m.read64() == want { return Ok("firmware values restored".into()); }
+                }
+                // Like the mirror below: a copy that cannot be written does not fail the profile.
+                warn = true;
+                Ok("the MCHBAR copy could not be put back to the firmware's values (locked, or the write did not stick)".into())
+            })(),
+            _ => restore_sysfs(g, &firmware[g], &mut files),
+        };
+        for (f, old) in files { undo.push((f.display().to_string(), Undo::File(f, old))); }
+        all &= step(&mut results, format!("restore.{g}"), r);
+        if warn { mark_warning(&mut results); }
+    }
+
     for &(k, idx, mv) in &p.voltage {
         let mut prior = None;
         let r = (|| {
@@ -1479,7 +1704,10 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         let mut prior = None;
         let r = (|| {
             if !uv_map_verified() { return Err(uv_map_refusal()); }
-            let f = amps_to_icc_field(a)?;
+            // Back to an "unlimited" stock value: the amps field that stood beside the bit may be anything, 0 included.
+            let unlimited = p.icc_unlimited.contains(&k);
+            let bit = if unlimited { ICC_UNLIMITED } else { 0 };
+            let f = if unlimited { (a * 4.0) as u64 & ICC_MAX_FIELD } else { amps_to_icc_field(a)? };
             let cpu_name = cpu_id_ref().map_or("", |c| c.name.as_str());
             let (stock_a, core_rail) = (stock.icc[k]["amps"].as_f64().unwrap_or(0.0), stock.icc[k]["core_rail"] == true);
             let mut over = None;  // Some(ceiling) when the class / stock ceiling vetoed the write
@@ -1492,7 +1720,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
                 let known = ((cur & ICC_MAX_FIELD) as f64 / 4.0).max(stock_a);
                 let ceil = icc_ceiling_a(cpu_name, known, core_rail);
                 if a > ceil { over = Some(ceil); return None; }
-                (f <= 0x3FF || is_arrow_lake() || known > 255.75).then(|| icc_write_cmd(idx, f))
+                (f <= 0x3FF || is_arrow_lake() || known > 255.75).then(|| icc_write_cmd(idx, f) | bit)
             }).map_err(|e| err_str(&e))? {
                 Rmw::Absent(st) => return Err(format!("mailbox status {st:#04x} on read: IccMax not available here — nothing written")),
                 Rmw::Vetoed(_) if over.is_some() => return Err(format!("{a} A is above the {:.2} A ceiling for this CPU \
@@ -1504,7 +1732,8 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
             if mb_status(resp) != 0 { return Err(format!("mailbox status {:#04x} after write", mb_status(resp))); }
             let back = resp & ICC_MAX_FIELD;
             if back != f { return Err(format!("readback {:.2} A ≠ requested {:.2} A", back as f64 / 4.0, f as f64 / 4.0)); }
-            Ok(format!("{:.2} A", back as f64 / 4.0))
+            if resp & bit != bit { return Err("readback lacks the firmware's \"unlimited\" bit".into()); }
+            Ok(format!("{:.2} A{}", back as f64 / 4.0, if unlimited { " (unlimited)" } else { "" }))
         })();
         // `prior` is also set when the build closure vetoed: only keep it if a write happened.
         if let (Some(c), true) = (prior, r.is_ok() || !r.as_ref().err().is_some_and(|e| e.contains("nothing written"))) {
@@ -1540,7 +1769,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
     }
 
     if p.pl1.is_some() || p.pl2.is_some() {
-        let (mut prior, mut prior_mm) = (None, None);
+        let (mut prior, mut prior_mm, mut warn) = (None, None, false);
         let r = (|| {
             let units = decode_units(msr.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?);
             let cur = msr.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e))?;
@@ -1566,14 +1795,19 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
                 match mchbar_base().and_then(|base| Mmio::open(base + MCHBAR_PKG_LIMIT_OFFSET, true).map_err(|e| format!("/dev/mem: {e}"))) {
                     Ok(m) => {
                         let old = m.read64();
-                        if old >> 63 == 1 { msg += "; MCHBAR copy is locked, left alone"; }
+                        // What stays in a copy that did not take the value may still be the lower limit.
+                        let mut kept = |copy: u64| mchbar_lower(mmio_val, copy, units).map_or(String::new(), |l| {
+                            warn = true;
+                            format!(" and still limits to {l}")
+                        });
+                        if old >> 63 == 1 { msg += &format!("; MCHBAR copy is locked, left alone{}", kept(old)); }
                         else if !mmio_looks_like_pl(old) { msg += &format!("; MCHBAR+0x59A0 reads {old:#018x}, not a power-limit register — left alone"); }
                         else if old == mmio_val { msg += "; MCHBAR mirrored"; }
                         else {
                             prior_mm = Some(old);
                             m.write64(mmio_val);
                             let mb = m.read64();
-                            msg += if mb == mmio_val { "; MCHBAR mirrored" } else { "; MCHBAR write did not stick" };
+                            msg += &if mb == mmio_val { "; MCHBAR mirrored".into() } else { format!("; MCHBAR write did not stick{}", kept(mb)) };
                         }
                     }
                     Err(e) => msg += &format!("; MCHBAR skipped ({e})"),
@@ -1585,6 +1819,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         if let Some(c) = prior_mm { undo.push(("power.mchbar".into(), Undo::Mchbar(c))); }
         if let Some(c) = prior { undo.push(("power".into(), Undo::Msr(MSR_PKG_POWER_LIMIT, c))); }
         all &= step(&mut results, "power".into(), r);
+        if warn { mark_warning(&mut results); }
     }
 
     if let Some(dis) = p.disable_bdprochot {
@@ -1739,7 +1974,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
             for cpu in msr_cpus() {
                 let m = Msr::open_cpu(cpu, true).map_err(|e| format!("cpu{cpu}: {}", err_str(&e)))?;
                 let cur = m.read(MSR_PKG_CST_CONFIG_CONTROL).map_err(|e| format!("cpu{cpu}: {}", err_str(&e)))?;
-                plan.push((cpu, m, cur, cstate_lower(cur, limit).map_err(|e| format!("cpu{cpu}: {e}"))?));
+                plan.push((cpu, m, cur, cstate_set(cur, limit, firmware["cstate"][&cpu.to_string()].as_u64()).map_err(|e| format!("cpu{cpu}: {e}"))?));
             }
             if plan.is_empty() { return Err("no /dev/cpu/*/msr".into()); }
             for (cpu, m, cur, new) in &plan {
@@ -2169,6 +2404,88 @@ mod tests {
     }
 
     #[test]
+    fn firmware_groups_follow_what_a_profile_writes() {
+        let stock = json!({"pp0": {"uw": 0, "enabled": false}, "hwp": {"min": 9, "max": 100}, "epp": {"policy0": "balance_performance"},
+            "uncore": {"uncore00": {"min": 800_000, "max": 5_000_000}}, "cstate": {"0": 8}, "mchbar": 0x0042_8168_00DD_8168u64});
+        assert_eq!(stock_profile(&stock, None).restore, FIRMWARE_GROUPS);          // reset: everything recorded
+        assert!(stock_profile(&json!({}), None).restore.is_empty());
+        let groups = |v: Value| stock_profile(&stock, Some(&parse_profile(&v).unwrap())).restore;
+        assert_eq!(groups(json!({"power": {"pp0": 40}})), ["pp0"]);
+        assert_eq!(groups(json!({"hwp": {"max_pct": 80}})), ["hwp"]);
+        assert_eq!(groups(json!({"hwp": {"epp": "power"}, "pkg_cstate_limit": 2})), ["epp", "cstate"]);
+        assert_eq!(groups(json!({"power": {"pl1": {"watts": 45}}})), ["mchbar"]);   // mirrored by default
+        assert!(groups(json!({"power": {"pl1": {"watts": 45}, "mchbar": false}})).is_empty());
+        assert_eq!(groups(json!({"power": {"mchbar": false, "mchbar_disable": true}})), ["mchbar"]);
+        // One side of a pair does not cover the group: the other side must come from the firmware.
+        let half = parse_profile(&json!({"hwp": {"max_pct": 80}})).unwrap();
+        assert!(half.writes_group("hwp") && !half.covers_group("hwp"));
+        // A request cannot ask for a restore itself.
+        assert!(parse_profile(&json!({"restore": ["pp0"], "icc_unlimited": ["core"]})).is_ok_and(|p| p.restore.is_empty() && p.icc_unlimited.is_empty()));
+    }
+
+    #[test]
+    fn unlimited_iccmax_goes_back_with_its_bit() {
+        let stock = json!({"icc": {"core": 0.0, "gpu": 33.0}, "icc_unlimited": {"core": true, "gpu": false}});
+        let p = stock_profile(&stock, None);
+        assert_eq!((p.iccmax.len(), p.icc_unlimited), (2, vec!["core"]));
+    }
+
+    #[test]
+    fn recorded_groups_only_gain_members() {
+        let mut rec = Value::Null;
+        merge_group(&mut rec, json!({"0": 8}));
+        merge_group(&mut rec, json!({"0": 2, "1": 8}));   // CPU 1 came online after CPU 0 was lowered
+        assert_eq!(rec, json!({"0": 8, "1": 8}));
+        let mut raw = json!(5);
+        merge_group(&mut raw, json!(7));
+        assert_eq!(raw, json!(7));                       // only reached for a group that was never recorded
+    }
+
+    #[test]
+    fn sysfs_groups_are_put_back_in_a_safe_order() {
+        let dir = std::env::temp_dir().join(format!("centurion-restore-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = |n: &str, v: &str| { let p = dir.join(n); std::fs::write(&p, v).unwrap(); p };
+        let order = |done: &[(std::path::PathBuf, String)]| done.iter().map(|d| (dir_name(&d.0), d.1.clone())).collect::<Vec<_>>();
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // The firmware's minimum is above the current maximum: the maximum goes first.
+        let (lo, hi) = (f("min", "10"), f("max", "40"));
+        let mut done = Vec::new();
+        restore_pair(&lo, &hi, &json!({"min": 50, "max": 100}), &mut done).unwrap();
+        assert_eq!((read_u64(&lo), read_u64(&hi)), (Ok(50), Ok(100)));
+        assert_eq!(order(&done), [s("max", "40"), s("min", "10")]);
+        // A limit the firmware left off at 0 W: switched off before the 0 is written.
+        let (lim, on) = (f("limit", "45000000"), f("enabled", "1"));
+        done.clear();
+        restore_limit(&lim, &on, &json!({"uw": 0, "enabled": false}), &mut done).unwrap();
+        assert_eq!(order(&done), [s("enabled", "1"), s("limit", "45000000")]);
+        // One that was on: the value first.
+        done.clear();
+        restore_limit(&lim, &on, &json!({"uw": 60_000_000, "enabled": true}), &mut done).unwrap();
+        assert_eq!(order(&done), [s("limit", "0"), s("enabled", "0")]);
+        assert!(restore_limit(&lim, &on, &json!({}), &mut done).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn lower_mchbar_copy_is_named() {
+        let u = decode_units(0x000A_0E03);
+        let pl = |a: f64, b: f64| encode_pl_term(encode_pl_term(0, false, a, Some(28.0), u).unwrap(), true, b, Some(0.002), u).unwrap();
+        assert_eq!(mchbar_lower(pl(90.0, 120.0), pl(90.0, 120.0), u), None);
+        assert_eq!(mchbar_lower(pl(55.0, 80.0), pl(90.0, 120.0), u), None);            // the MSR is the lower one
+        assert_eq!(mchbar_lower(pl(90.0, 120.0), pl(55.0, 130.0), u).unwrap(), "PL1 55.0 W");
+        assert_eq!(mchbar_lower(pl(90.0, 120.0), mmio_disable(pl(55.0, 80.0)).unwrap(), u), None);  // a disabled copy limits nothing
+    }
+
+    #[test]
+    fn vr_topology_layouts() {
+        // Core VR 0, cache 1, unslice 2, slice 3, SA 4 in the Skylake layout; core 5, iGPU 6 in the other.
+        let t = vr_topology(4 | 1 << 10 | 2 << 15 | 3 << 20);
+        assert_eq!(t["layout_skylake_to_rocket_lake"], json!({"system_agent": 4, "core": 0, "cache": 1, "gpu_unslice": 2, "gpu": 3}));
+        assert_eq!(vr_topology(5 << 8 | 6 << 13)["layout_nwinfo_or_arrow_lake"], json!({"core": 5, "gpu": 6}));
+    }
+
+    #[test]
     fn merged_terms_take_only_what_was_written() {
         let (saved, live) = (0x0042_8168_00DD_8168u64, 0x0011_80F0_0022_8078u64);
         assert_eq!(merge_terms(saved, live, false, false), saved);
@@ -2358,10 +2675,13 @@ mod tests {
         for bad in [json!({"c1e": 1}), json!({"pkg_cstate_limit": 16}), json!({"pkg_cstate_limit": -1}), json!({"pkg_cstate_limit": 2.5})] {
             assert!(parse_profile(&bad).is_err(), "{bad}");
         }
-        assert_eq!(cstate_lower(0x1E000008, 3), Ok(0x1E000003));
-        assert!(cstate_lower(0x1E008008, 3).is_err());   // bit 15: locked
-        assert!(cstate_lower(0x1E000003, 5).is_err());   // raising is refused
-        assert_eq!(cstate_lower(0x1E000003, 3), Ok(0x1E000003));
+        assert_eq!(cstate_set(0x1E000008, 3, None), Ok(0x1E000003));
+        assert!(cstate_set(0x1E008008, 3, None).is_err());       // bit 15: locked
+        assert!(cstate_set(0x1E000003, 5, None).is_err());       // raising is refused
+        assert_eq!(cstate_set(0x1E000003, 3, None), Ok(0x1E000003));
+        // Lowered by a profile before: back up to the firmware's limit, not above it.
+        assert_eq!(cstate_set(0x1E000003, 8, Some(8)), Ok(0x1E000008));
+        assert!(cstate_set(0x1E000003, 9, Some(8)).is_err());
     }
 
     #[test]
