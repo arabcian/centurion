@@ -36,7 +36,11 @@ public:
     }
     QSize sizeHint() const override {
         const QFontMetrics fm(font());
-        return {fm.horizontalAdvance(text()) + 48, fm.height() * 2 + 26};
+        QFont title = font();
+        title.setBold(true);
+        title.setPointSizeF(font().pointSizeF() * 1.12);
+        const QFontMetrics tm(title);
+        return {fm.horizontalAdvance(text()) + 48, tm.height() + fm.height() + 16};
     }
     QSize minimumSizeHint() const override { return {120, sizeHint().height()}; }
 
@@ -96,7 +100,7 @@ LightingPages::LightingPages(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("lightingPages"));
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(theme::GAP_M);
+    root->setSpacing(theme::GAP_S);
     bar_ = new QHBoxLayout;
     bar_->setSpacing(theme::GAP_S);
     root->addLayout(bar_);

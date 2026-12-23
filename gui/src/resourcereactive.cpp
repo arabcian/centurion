@@ -801,7 +801,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     left->setObjectName(QStringLiteral("rrIndicators"));
     left->setFixedWidth(400);
     auto *leftLayout = new QVBoxLayout(left);
-    leftLayout->setSpacing(theme::GAP_S);
+    leftLayout->setSpacing(theme::GAP_XS);
     auto *add = new QPushButton(tr("Add source…"), left);
     add->setObjectName(QStringLiteral("rrAdd"));
     auto *addMenu = new QMenu(add);
@@ -815,7 +815,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     cards->setObjectName(QStringLiteral("rrCards"));
     auto *cardList = new QVBoxLayout(cards);
     cardList->setContentsMargins(0, 0, 4, 0);
-    cardList->setSpacing(theme::GAP_S);
+    cardList->setSpacing(6);
     theme::setLiveSheet(cards, cardSheet);
     scroll->setWidget(cards);
     leftLayout->addWidget(scroll, 1);
@@ -958,9 +958,9 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 auto *card = new IndicatorCard([this, n] { select(n); }, cards);
                 card->setProperty("indicator", id);
                 auto *grid = new QGridLayout(card);
-                grid->setContentsMargins(10, 8, 8, 8);
+                grid->setContentsMargins(10, 5, 8, 5);
                 grid->setHorizontalSpacing(theme::GAP_S);
-                grid->setVerticalSpacing(6);
+                grid->setVerticalSpacing(theme::GAP_XS);
                 auto *chip = new QLabel(card);
                 chip->setFixedSize(12, 12);
                 chip->setStyleSheet(QStringLiteral("background:%1;border-radius:6px;").arg(lampcanvas::identity(n).name()));

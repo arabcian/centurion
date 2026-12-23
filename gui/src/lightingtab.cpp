@@ -510,13 +510,13 @@ void LightingTab::restorePage() { pages_->restore(); }
 void LightingTab::buildUi() {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
-    root->setSpacing(6);
+    root->setSpacing(theme::GAP_XS);
 
     auto *bannerFrame = new QFrame;
     bannerFrame->setObjectName("lightBanner");
     theme::setLiveSheet(bannerFrame, [] { return theme::banner(theme::WARN, QStringLiteral("#lightBanner")); });
     auto *bannerRow = new QHBoxLayout(bannerFrame);
-    bannerRow->setContentsMargins(10, 5, 6, 5);
+    bannerRow->setContentsMargins(10, 3, 6, 3);
     banner_ = new QLabel;
     banner_->setWordWrap(true);
     bannerRow->addWidget(banner_, 1);

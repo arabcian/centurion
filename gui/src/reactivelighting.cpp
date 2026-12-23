@@ -436,12 +436,12 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     scroll->setWidget(page);
     auto *root = new QVBoxLayout(page);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(theme::GAP_M);
+    root->setSpacing(theme::GAP_S);
 
     // ── status, rotation and off ──
     auto *head = new QGroupBox(tr("Live lighting"), page);
     auto *headRow = new QHBoxLayout(head);
-    headRow->setSpacing(theme::GAP_M);
+    headRow->setSpacing(theme::GAP_S);
     headRow->addWidget(statusLine(head), 1);
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
@@ -469,7 +469,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
 
     // ── the gallery: sound effects beside screen effects, five to a row (Resource Reactive has its own section) ──
     auto *galleries = new QHBoxLayout;
-    galleries->setSpacing(theme::GAP_M);
+    galleries->setSpacing(theme::GAP_S);
     QList<QPair<QToolButton *, Mode>> tiles;
     QGroupBox *soundBox = nullptr, *screenBox = nullptr;
     for (const bool sound : {true, false}) {
@@ -477,10 +477,11 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         box->setObjectName(sound ? QStringLiteral("soundEffects") : QStringLiteral("screenEffects"));
         (sound ? soundBox : screenBox) = box;
         auto *grid = new QGridLayout(box);
-        grid->setSpacing(theme::GAP_S);
+        grid->setHorizontalSpacing(theme::GAP_S);
+        grid->setVerticalSpacing(theme::GAP_XS);
         theme::setLiveSheet(box, [] {
             return QStringLiteral(
-                       "QToolButton#effectTile{background:%1;border:1px solid %2;border-radius:8px;padding:4px 6px;color:%3}"
+                       "QToolButton#effectTile{background:%1;border:1px solid %2;border-radius:8px;padding:3px 6px;color:%3}"
                        "QToolButton#effectTile:hover{background:%4}"
                        "QToolButton#effectTile:checked{background:%4;border:2px solid %5;color:%3;font-weight:bold}"
                        "QToolButton#effectTile:disabled{color:%6;background:%7}")
@@ -498,7 +499,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             tile->setCheckable(true);
             tile->setToolButtonStyle(Qt::ToolButtonTextOnly);
             tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            tile->setMinimumHeight(38);
+            tile->setMinimumHeight(30);  // the natural size hint still grows with the font
             grid->addWidget(tile, index / 5, index % 5);
             ++index;
             tiles.append({tile, mode});
@@ -521,7 +522,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     // ── where screen effects show (LampArray keyboards report each lamp's key, so the rear strip is known) ──
     auto *area = new QGroupBox(tr("Screen effect area"), page);
     auto *areaRow = new QHBoxLayout(area);
-    areaRow->setSpacing(theme::GAP_M);
+    areaRow->setSpacing(theme::GAP_S);
     auto *areaChoice = new QComboBox(area);
     areaChoice->setObjectName(QStringLiteral("liveArea"));
     areaChoice->addItem(tr("Whole keyboard"), QStringLiteral("all"));
