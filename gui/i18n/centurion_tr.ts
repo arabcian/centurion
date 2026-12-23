@@ -8946,10 +8946,12 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>%1 bileşen uygulandı, %2 bileşen uygulanamadı. Uygulanan bileşenler etkin kalır.</translation>
         </message>
         <message>
-            <source>%1 firmware value(s) stored in this scene (attribute = value):
-</source>
-            <translation>Bu sahnede saklanan %1 donanım yazılımı değeri (öznitelik = değer):
-</translation>
+            <source>Values: %1</source>
+            <translation>Değer: %1</translation>
+        </message>
+        <message>
+            <source>CPU curve in Custom mode</source>
+            <translation>Custom modunda CPU eğrisi</translation>
         </message>
         <message>
             <source>Diagnose a symptom…</source>

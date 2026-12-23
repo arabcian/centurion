@@ -60,6 +60,10 @@ No setting, reading or picture changes.
   once per fix.
 - Fixed: a health report and the window asking for a PCI device's name at the same moment could crash Centurion.
 
+### Scenes: the panels keep their size
+- A Custom scene no longer moves or resizes the panels. *Firmware limits* is one line with the CPU and GPU power limits; a
+  click opens all stored values. The note on what Custom allows for the CPU curve is behind an **i** beside the row's name.
+
 ### Tables, tabs and depth (Experimental)
 Classic keeps its layout. The request and its acceptance criteria: `docs/UI_TALEP_PROMPTU_2026-12-22_TR.md`.
 - Command output is shown as tables: *System Tools*, *Feature support*, *Lookup*, and the connection, IP and firewall
