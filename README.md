@@ -1,4 +1,4 @@
-                                                                              ---SCREENSHOTS---                                                                                                                                         
+                                                           ---SCREENSHOTS---                                                                                                                                         
 <img width="2319" height="1270" alt="Screenshot_20261224_005215" src="https://github.com/user-attachments/assets/fcf63ea5-fa11-4061-af92-651db210daa7" />
 <img width="2319" height="1100" alt="Screenshot_20261224_005233" src="https://github.com/user-attachments/assets/8d5550eb-8338-4afa-a519-ac46e909118b" />
 <img width="2319" height="1232" alt="Screenshot_20261224_005310" src="https://github.com/user-attachments/assets/037a6706-0c9c-4f17-a835-0ee782c2194b" />
