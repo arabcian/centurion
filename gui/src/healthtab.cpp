@@ -44,6 +44,7 @@
 #include "diagnosticspage.h"
 #include "advanceddiagnostics.h"
 #include "theme.h"
+#include "wraprow.h"
 #include "workspacestate.h"
 #include "toolcatalog.h"
 
@@ -548,7 +549,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto *toolLayout = new QVBoxLayout(toolView);
     toolLayout->setContentsMargins(0, 0, 0, 0);
     toolLayout->setSpacing(4);
-    auto *toolBar = new QHBoxLayout;
+    auto *toolBar = pageparts::wrapRow();
     // Same arrow as the rail's Back button, so it reads as "back" without depending on the font.
     auto *allTools = new QToolButton;
     allTools->setArrowType(Qt::LeftArrow);

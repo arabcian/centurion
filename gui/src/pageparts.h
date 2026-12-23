@@ -239,10 +239,12 @@ private:
         } else {
             for (int i = 0; i < 3; ++i)  // text in it wraps to the room there is
                 if (size[i].width() > wide && parts_[i]->hasHeightForWidth()) size[i] = {wide, parts_[i]->heightForWidth(wide)};
+            const bool sides = size[0].width() + size[2].width() + theme::GAP_L <= wide, single = sides && size[1].height() <= 0;
             const auto line = [&](std::initializer_list<int> group) {
                 int tall = 0;
                 for (int i : group) tall = std::max(tall, size[i].height());
                 if (!tall) return;
+                if (single) tall = std::max(tall, low_);  // its round ends need the usual height
                 if (group.size() == 2) {
                     put(0, side_, y, size[0].width(), tall, size[0]);
                     put(2, width() - side_ - size[2].width(), y, size[2].width(), tall, size[2]);
@@ -253,7 +255,7 @@ private:
                 y += tall + theme::GAP_S;
             };
             line({1});
-            if (size[0].width() + size[2].width() + theme::GAP_L <= wide) line({0, 2});
+            if (sides) line({0, 2});
             else { line({0}); line({2}); }
             y -= theme::GAP_S;
         }
@@ -507,7 +509,7 @@ private:
     double size() const { return std::min({double(width()), height() * 1.08, 250.0}); }
     QPointF middle() const { return {width() / 2.0, height() / 2.0 + size() * 0.03}; }
     void place() {
-        const int w = int(size() * 0.62), h = field_->sizeHint().height();
+        const int w = int(size() * 0.66), h = field_->sizeHint().height();
         field_->setGeometry(int(middle().x()) - w / 2, int(middle().y()) - h / 2, w, h);
     }
     bool onRail(const QPointF &at) const {

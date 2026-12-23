@@ -354,6 +354,7 @@ public:
         grid_->setSizeConstraint(QLayout::SetNoConstraint);  // the wide line's minimum must not hold the page open
         if (parts_.delta) parts_.delta->setAlignment((mirrored_ ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+        setMaximumHeight(150);  // a few rows share the wing without pulling their parts away from each other
         arrange();
     }
     /// One width for the same column of every row, so rails and values line up down the page.
@@ -602,18 +603,27 @@ private:
     int need(bool right) const { return count_[right] ? sides_[right]->minimumSizeHint().width() : 0; }
     void arrange() {
         const int side = std::max(need(false), need(true)), gap = theme::GAP_M;
-        const int mode = width() >= 2 * std::max(side, 460) + CENTRE + 2 * gap ? 1 : width() >= 2 * side + gap ? 2 : 3;
+        // A machine that offers one wing only: that wing and the centre share the row evenly.
+        const bool lone = centre_ && (!count_[0] || !count_[1]);
+        const int mode = lone ? (width() >= 2 * std::max(side, 460) + gap ? 4 : 3)
+                              : width() >= 2 * std::max(side, 460) + CENTRE + 2 * gap ? 1 : width() >= 2 * side + gap ? 2 : 3;
         if (mode == mode_) return;
         mode_ = mode;
+        for (int i : {0, 1}) sides_[i]->setVisible(!lone || count_[i]);
         for (QWidget *w : {static_cast<QWidget *>(centre_), sides_[0], sides_[1]}) if (w) grid_->removeWidget(w);
         for (int i = 0; i < 3; ++i) { grid_->setColumnStretch(i, 0); grid_->setColumnMinimumWidth(i, 0); grid_->setRowStretch(i, 0); }
-        if (centre_) centre_->setAcross(mode != 1);
+        if (centre_) centre_->setAcross(mode == 2 || mode == 3);
         if (mode == 1) {
             grid_->addWidget(sides_[0], 0, 0);
             if (centre_) grid_->addWidget(centre_, 0, 1);
             grid_->addWidget(sides_[1], 0, 2);
             grid_->setColumnMinimumWidth(1, centre_ ? CENTRE : 0);
             for (int c : {0, 2}) { grid_->setColumnStretch(c, 1); grid_->setColumnMinimumWidth(c, 1); }
+            grid_->setRowStretch(0, 1);
+        } else if (mode == 4) {
+            grid_->addWidget(sides_[count_[0] ? 0 : 1], 0, count_[0] ? 0 : 1);
+            grid_->addWidget(centre_, 0, count_[0] ? 1 : 0);
+            for (int c : {0, 1}) { grid_->setColumnStretch(c, 1); grid_->setColumnMinimumWidth(c, 1); }
             grid_->setRowStretch(0, 1);
         } else {
             if (centre_) grid_->addWidget(centre_, 0, 0, 1, mode == 2 ? 2 : 1);

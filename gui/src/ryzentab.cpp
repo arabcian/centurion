@@ -515,7 +515,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     glyphs::title(acBox, "offset");
     coall_ = new QLineEdit;
     navigationtargets::mark(coall_, QStringLiteral("ryzen.coall"), QStringLiteral("All-Core Offset"), QStringLiteral("curve optimizer undervolt tüm çekirdek ofset"));
-    coall_->setPlaceholderText(QStringLiteral("%1 … %2").arg(CO_MIN).arg(CO_MAX));
+    coall_->setPlaceholderText((theme::experimentalEnabled() ? QStringLiteral("%1…%2") : QStringLiteral("%1 … %2")).arg(CO_MIN).arg(CO_MAX));
     if (!experimental) coall_->setFixedWidth(96);
     coall_->setAlignment(Qt::AlignCenter);
     coall_->setValidator(new QIntValidator(CO_MIN, CO_MAX, coall_));
@@ -1625,7 +1625,7 @@ bool RyzenTab::loadProfile() {
     advanced_->load(d.value("advanced").toObject(),d.value("coall").isDouble() || !d.value("cores").toArray().isEmpty());
     ++coFieldRevision_;
     liveCoFields_.clear();
-    coall_->setPlaceholderText(QStringLiteral("%1 … %2").arg(CO_MIN).arg(CO_MAX));
+    coall_->setPlaceholderText((theme::experimentalEnabled() ? QStringLiteral("%1…%2") : QStringLiteral("%1 … %2")).arg(CO_MIN).arg(CO_MAX));
     const QJsonValue coall = d.value("coall");
     coall_->setText(coall.isDouble() ? QString::number(coall.toInt()) : QString());
     for (Slot &s : slots_) { s.disable->setChecked(false); s.entry->clear(); }
@@ -1828,7 +1828,7 @@ void RyzenTab::refreshLiveOffsets() {
     fillingFields_ = true;
     for (QLineEdit *field : std::exchange(liveCoFields_, {})) field->clear();
     fillingFields_ = false;
-    coall_->setPlaceholderText(QStringLiteral("%1 … %2").arg(CO_MIN).arg(CO_MAX));
+    coall_->setPlaceholderText((theme::experimentalEnabled() ? QStringLiteral("%1…%2") : QStringLiteral("%1 … %2")).arg(CO_MIN).arg(CO_MAX));
     const auto unavailable = [this](const QString &reason) {
         const QString message = tr("Live CO readback unavailable: %1").arg(reason);
         liveCoRefresh_->setToolTip(message);

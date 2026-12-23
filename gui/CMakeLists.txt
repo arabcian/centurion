@@ -43,7 +43,7 @@ set(CENTURION_GUI_SOURCES
     src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
     src/mainwindow.cpp   src/mainwindow.h
     src/shell.cpp        src/shell.h
-    src/dials.h src/pageparts.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h
+    src/dials.h src/pageparts.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h
@@ -546,7 +546,7 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-columnbox-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME columnbox COMMAND centurion-columnbox-test)
     set_tests_properties(columnbox PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
+    add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/wraprow.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
         src/theme.cpp src/theme.h)
     target_link_libraries(centurion-layoutrest-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-layoutrest-test PRIVATE QT_NO_KEYWORDS CENTURION_VERSION="fixture")

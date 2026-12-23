@@ -33,6 +33,7 @@
 
 #include "sysadmin.h"
 #include "theme.h"
+#include "wraprow.h"
 #include "toolcatalog.h"
 
 #include <QApplication>
@@ -737,7 +738,7 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     copy_->setEnabled(false);
     save_->setEnabled(false);
     v->addLayout(top);
-    auto *actions = actions_ = new QHBoxLayout;
+    auto *actions = actions_ = pageparts::wrapRow();
     snapshot_ = text(QString(), "muted");
     actions->addWidget(snapshot_, 1);
     preview_ = new QPushButton(tr("Export preview…"));

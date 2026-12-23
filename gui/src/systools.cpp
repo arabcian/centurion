@@ -15,6 +15,7 @@
 #include "pipewireconfig.h"
 #include "sysadmin.h"
 #include "theme.h"
+#include "wraprow.h"
 #include "structuredtools.h"
 #include <QTableView>
 #include <QStandardItemModel>
@@ -429,7 +430,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
     auto *outer = new QVBoxLayout(bar);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(2);
-    auto *h = new QHBoxLayout;
+    auto *h = pageparts::wrapRow();
     outer->addLayout(h);
     auto *label = new QLabel(tl("Quick actions:"));
     label->setProperty("role", "muted");
@@ -716,7 +717,7 @@ public:
     explicit ToolPage(const Spec &s) : spec_(s) {
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(8, 6, 8, 6);
-        auto *top = new QHBoxLayout;
+        auto *top = pageparts::wrapRow();
         auto *about = new QLabel(QCoreApplication::translate("systools", s.about));
         about->setWordWrap(true);
         about->setProperty("role", "muted");
@@ -1129,9 +1130,19 @@ private:
 class DiagToolPage : public QWidget {
 public:
     DiagToolPage(const QString &code, const QList<QStringList> &cmds, const QString &about) : code_(code), cmds_(cmds) {
-        auto *v = new QVBoxLayout(this);
+        QWidget *body = this;
+        if (theme::experimentalEnabled()) {
+            auto *outer = new QVBoxLayout(this);
+            outer->setContentsMargins(0, 0, 0, 0);
+            body = new QWidget;
+            new QVBoxLayout(body);
+            outer->addWidget(new pageparts::LowPage(body));
+        } else {
+            new QVBoxLayout(this);
+        }
+        auto *v = static_cast<QVBoxLayout *>(body->layout());
         v->setContentsMargins(8, 6, 8, 6);
-        auto *top = new QHBoxLayout;
+        auto *top = pageparts::wrapRow();
         auto *a = new QLabel(about);
         a->setWordWrap(true);
         a->setProperty("role", "muted");

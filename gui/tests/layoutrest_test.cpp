@@ -13,6 +13,7 @@
 #include "../src/livetiles.h"
 #include "../src/shell.h"
 #include "../src/theme.h"
+#include "../src/wraprow.h"
 
 QIcon appIcon(int) { return {}; }
 
@@ -101,6 +102,37 @@ int main(int argc, char **argv) {
     }
     readings.last()->hide();
     CHECK(unrest() == 0);
+
+    // A row of keys breaks into lines instead of cutting a word, and a low page scrolls instead of piling up its parts.
+    auto *body = new QWidget;
+    auto *column = new QVBoxLayout(body);
+    auto *keysRow = pageparts::wrapRow();
+    auto *note = new QLabel(QStringLiteral("Report displayed a while ago: a snapshot, not live data, kept for as long as the window is open"));
+    note->setWordWrap(true);
+    keysRow->addWidget(note, 1);
+    QList<QPushButton *> tools;
+    for (const char *name : {"Export preview", "Pin Snapshot", "Compare Snapshot", "Cross-Boot History", "Copy report", "Save report"}) {
+        tools << new QPushButton(QString::fromLatin1(name));
+        keysRow->addWidget(tools.last());
+    }
+    column->addLayout(keysRow);
+    auto *under = new QLabel(QStringLiteral("Findings"));
+    column->addWidget(under);
+    pageparts::LowPage low(body);
+    low.show();
+    for (const QSize size : {QSize(1400, 300), QSize(420, 300), QSize(420, 90), QSize(700, 300), QSize(1400, 300)}) {
+        low.resize(size);
+        CHECK(unrest() == 0);
+        QRect all;
+        for (QPushButton *b : std::as_const(tools)) {
+            CHECK(b->width() >= b->sizeHint().width() && b->height() >= b->sizeHint().height());
+            CHECK(body->rect().contains(b->geometry()));
+            for (QPushButton *other : std::as_const(tools)) CHECK(other == b || !other->geometry().intersects(b->geometry()));
+            all |= b->geometry();
+        }
+        CHECK(!all.intersects(under->geometry()));
+        CHECK((all.height() < 2 * tools.first()->height()) == (size.width() == 1400));
+    }
     std::puts("layout rest: ok");
     return 0;
 }
