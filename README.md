@@ -1,3 +1,18 @@
+
+                                                         ---Screenshots---
+<img width="2319" height="1270" alt="Screenshot_20261224_005029" src="https://github.com/user-attachments/assets/9cae3e46-ae78-4aff-9b65-0004b4349331" />
+<img width="2319" height="1270" alt="Screenshot_20261224_005215" src="https://github.com/user-attachments/assets/fcf63ea5-fa11-4061-af92-651db210daa7" />
+<img width="2319" height="1100" alt="Screenshot_20261224_005233" src="https://github.com/user-attachments/assets/8d5550eb-8338-4afa-a519-ac46e909118b" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005310" src="https://github.com/user-attachments/assets/037a6706-0c9c-4f17-a835-0ee782c2194b" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005321" src="https://github.com/user-attachments/assets/34ad043a-daf0-4b16-a817-8f70638408d2" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005335" src="https://github.com/user-attachments/assets/ea8d6514-39f2-40e2-b3a8-fe5eab8a675b" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005345" src="https://github.com/user-attachments/assets/b10e0631-934b-406d-ada1-e2a4342f32bd" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005421" src="https://github.com/user-attachments/assets/e08a49d5-2b9f-4a5f-863f-51c28ec62ef0" />
+
+
+
+
+
 # Centurion Experimental
 
 **An advanced Linux system administration, hardware tuning and diagnostics console — built for Lenovo laptops.**
