@@ -42,6 +42,7 @@ set(CENTURION_GUI_SOURCES
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
     src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
     src/mainwindow.cpp   src/mainwindow.h
+    src/shell.cpp        src/shell.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h
@@ -200,7 +201,15 @@ qt_add_resources(centurion theme
         data/theme/chev-down.png data/theme/chev-down@2x.png
         data/theme/chev-up.png data/theme/chev-up@2x.png
         data/theme/chev-down-off.png data/theme/chev-down-off@2x.png
-        data/theme/chev-up-off.png data/theme/chev-up-off@2x.png)
+        data/theme/chev-up-off.png data/theme/chev-up-off@2x.png
+        data/theme/knob-off.png data/theme/knob-off@2x.png data/theme/knob-on.png data/theme/knob-on@2x.png
+        data/theme/knob-mid.png data/theme/knob-mid@2x.png data/theme/knob-off-dim.png data/theme/knob-off-dim@2x.png
+        data/theme/knob-on-dim.png data/theme/knob-on-dim@2x.png)
+# Display faces of the Experimental interface (static subsets of Saira and Cinzel; SIL OFL 1.1, data/fonts/OFL-*.txt).
+qt_add_resources(centurion fonts
+    PREFIX /fonts
+    BASE data/fonts
+    FILES data/fonts/CenturionDisplay.ttf data/fonts/CenturionBrand.ttf)
 # What's New page, one per language (whatsnew.cpp picks the UI language's).
 qt_add_resources(centurion whatsnew
     PREFIX /whatsnew

@@ -327,7 +327,6 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     navigation_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     navigation_->setFrameShape(QFrame::NoFrame);
     navigation_->setStyleSheet(QStringLiteral("QTreeWidget{background:transparent;border:0}QTreeWidget::item{padding:4px 6px}QTreeWidget::branch{background:transparent}"));
-    if (theme::experimentalEnabled()) navigation_->setItemDelegate(new experimentalui::PageMarkerDelegate(navigation_));
     railLayout->addWidget(navigation_, 1);
     split->addWidget(rail);
     auto *pageArea = new QWidget;

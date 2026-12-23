@@ -490,7 +490,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         if (comparison_->isVisible()) QTimer::singleShot(500, this, &FwattrTab::readWmi);
     });
     tabs_ = new QTabWidget;
-    tabs_->setDocumentMode(true);
+    tabs_->setDocumentMode(!theme::experimentalEnabled());
     tabs_->setTabBarAutoHide(theme::experimentalEnabled());  // one device: its name stands beside the path
     lay->addWidget(tabs_, 1);
 

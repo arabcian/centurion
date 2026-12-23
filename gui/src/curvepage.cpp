@@ -127,7 +127,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     auto *tests = new QTabWidget;
     auto *root = outer;
     if (theme::experimentalEnabled()) {
-        tests->setDocumentMode(true);
+        tests->setDocumentMode(!theme::experimentalEnabled());
         auto *history = new QWidget;
         root = new QVBoxLayout(history);
         root->setContentsMargins(0, 0, 0, 0);

@@ -721,7 +721,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         delete mid;
         auto *work = new QTabWidget;
         work->setObjectName(QStringLiteral("intelWorkflows"));
-        work->setDocumentMode(true);
+        work->setDocumentMode(!theme::experimentalEnabled());
         // Cards of one row share its height; spare page height goes to the bottom.
         auto makePage = [work](const QString &label, const QList<QList<QWidget *>> &rows) {
             auto *scroll = new QScrollArea;

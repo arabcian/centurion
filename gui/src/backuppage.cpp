@@ -432,7 +432,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     sv->addLayout(rm);
     if (experimental) {
         auto *forms = new BackupForms;
-        forms->setDocumentMode(true);
+        forms->setDocumentMode(!theme::experimentalEnabled());
         for (auto *form : {cb, sb}) {
             auto *scroll = new QScrollArea;
             scroll->setFrameShape(QFrame::NoFrame);

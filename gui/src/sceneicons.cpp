@@ -252,6 +252,25 @@ QImage power(const QString &profile, int px) {
     return render(glyph("bolt"), toneOf("cream").face, toneOf("cream").edge, true, px, None);
 }
 
+QColor powerColor(const QString &profile) {
+    for (const Mode &m : MODES)
+        if (profile == QLatin1String(m.profile)) return QColor(QLatin1String(toneOf(m.tone).face));
+    return QColor(QLatin1String(toneOf("cream").face));
+}
+
+QImage powerGlyph(const QString &profile, int px, const QColor &ink, const QColor &detail) {
+    QByteArray picture = glyph("bolt");
+    for (const Mode &m : MODES) if (profile == QLatin1String(m.profile)) picture = glyph(m.glyph);
+    picture.replace("@d", ink.name().toLatin1()).replace("@c", detail.name().toLatin1());
+    QImage image(px, px, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    QSvgRenderer("<svg xmlns='http://www.w3.org/2000/svg' viewBox='6 4 52 52'>" + picture + "</svg>").render(&p, QRectF(0, 0, px, px));
+    p.end();
+    return image;
+}
+
 QIcon sceneIcon(const QString &icon, const QString &color) {
     return sizes([&](int px) { return scene(icon, color, px); });
 }

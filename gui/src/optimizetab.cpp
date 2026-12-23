@@ -1129,7 +1129,7 @@ void OptimizeTab::buildUi() {
         workflowTabs->setExpanding(false);
         workflowTabs->setUsesScrollButtons(false);
         workflowTabs->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        workflowTabs->setDocumentMode(true);
+        workflowTabs->setDocumentMode(!theme::experimentalEnabled());
         workflowTabs->addTab(pbox->title());
         workflowTabs->addTab(tr("Autotune"));
         auto *workflowHeader = new QHBoxLayout;
@@ -1241,7 +1241,7 @@ void OptimizeTab::buildUi() {
         root->addWidget(findRow);
     }
     groups_ = new QTabWidget;
-    groups_->setDocumentMode(true);
+    groups_->setDocumentMode(!theme::experimentalEnabled());
     if (theme::experimentalEnabled()) {
         auto *box = new QGroupBox(tr("About This Setting"));
         glyphs::title(box, "table");

@@ -42,7 +42,6 @@ inline QVBoxLayout *pagePart(QVBoxLayout *page, QTabWidget *&tabs, const QString
     }
     if (!tabs) {
         tabs = new QTabWidget;
-        tabs->setDocumentMode(true);
         page->addWidget(tabs, 1);
     }
     auto *part = new QWidget;
@@ -196,70 +195,6 @@ inline QIcon navigationIcon(const QString &page) {
     }
     return QIcon(draw(pageColor(page)));
 }
-
-// The current page's symbol on a tile of its colour, before the title in the top bar.
-class PageBadge final : public QWidget {
-public:
-    PageBadge() {
-        setFixedSize(34, 34);
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-    }
-    void setPage(const QString &page) {
-        if (page == page_) return;
-        page_ = page;
-        update();
-    }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        if (page_.isEmpty()) return;
-        const QColor color(QLatin1String(theme::colorNavIcons() ? pageColor(page_) : theme::ACCENT));
-        const auto tint = [&color](int alpha) { return QColor(color.red(), color.green(), color.blue(), alpha); };
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        QLinearGradient face(0, 0, 0, height());
-        face.setColorAt(0, tint(64));
-        face.setColorAt(1, tint(20));
-        p.setPen(QPen(tint(96), 1));
-        p.setBrush(face);
-        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9);
-        navigationIcon(page_).paint(&p, rect().adjusted(7, 7, -7, -7), Qt::AlignCenter, QIcon::Normal, QIcon::On);
-    }
-private:
-    QString page_;
-};
-
-// The current page's marker: a short rounded accent bar on the leading edge of its key.
-inline void paintPageMarker(QPainter &p, const QRect &key, Qt::LayoutDirection direction) {
-    const qreal h = std::min(18.0, key.height() * 0.5);
-    p.save();
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(QString::fromLatin1(theme::ACCENT)));
-    p.drawRoundedRect(QRectF(direction == Qt::RightToLeft ? key.right() - 3 : key.left() + 1,
-                             key.center().y() + 0.5 - h / 2, 3, h), 1.5, 1.5);
-    p.restore();
-}
-// A rail key: the style sheet draws the key, this adds the marker of the current page.
-class NavButton final : public QPushButton {
-public:
-    using QPushButton::QPushButton;
-protected:
-    void paintEvent(QPaintEvent *event) override {
-        QPushButton::paintEvent(event);
-        if (!isChecked()) return;
-        QPainter p(this);
-        paintPageMarker(p, rect(), layoutDirection());
-    }
-};
-// The same marker for the page lists inside a tab (Health).
-class PageMarkerDelegate final : public QStyledItemDelegate {
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-    void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
-        QStyledItemDelegate::paint(p, option, index);
-        if (option.state & QStyle::State_Selected) paintPageMarker(*p, option.rect, option.direction);
-    }
-};
 
 // Magnifier for the top bar's search field and the navigator, same stroke as the page icons.
 inline QIcon searchIcon(const char *color) {
@@ -506,10 +441,11 @@ public:
         return std::max(0, all);
     }
     // The count that fits `width` with the height nearest to `beside`; without neighbours, the lowest board.
-    void fit(int width, int beside) {
+    // `widest`: as many as fit, for a board on a card of its own.
+    void fit(int width, int beside, bool widest = false) {
         int best = 1;
         for (int n = 2; n <= 3; ++n)
-            if (this->width(n) <= width && std::abs(height(n) - beside) < std::abs(height(best) - beside)) best = n;
+            if (this->width(n) <= width && (widest || std::abs(height(n) - beside) < std::abs(height(best) - beside))) best = n;
         if (best != across_) arrange(best);
     }
 
@@ -533,7 +469,8 @@ private:
 // Columns side by side while they fit, one under the other in a narrower page.
 class ColumnBox final : public QWidget {
 public:
-    explicit ColumnBox(int spacing = theme::GAP_XL) : row_(new QBoxLayout(QBoxLayout::LeftToRight, this)) {
+    // With `panels`, each titled column is a card of its own with its title in the middle.
+    explicit ColumnBox(int spacing = theme::GAP_XL, bool panels = false) : panels_(panels), row_(new QBoxLayout(QBoxLayout::LeftToRight, this)) {
         row_->setContentsMargins(0, 0, 0, 0);
         row_->setSpacing(spacing);
         // The layout's own minimum would keep the box as wide as all columns together.
@@ -573,13 +510,13 @@ public:
         const auto want = !stacked_ && width >= all ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
         if (row_->direction() != want) { row_->setDirection(want); updateGeometry(); }
         const bool across = want == QBoxLayout::LeftToRight;
-        const int share = across && shown ? (width - (shown - 1) * row_->spacing()) / shown : width;
+        const int share = (across && shown ? (width - (shown - 1) * row_->spacing()) / shown : width) - padding();
         int tallest = 0;
         for (const Column &c : std::as_const(columns_))
             if (across && c.grid && !c.board && !c.part->isHidden()) tallest = std::max(tallest, naturalHeight(c.grid));
         for (const Column &c : std::as_const(columns_))
             if (c.board) {
-                c.board->fit(share, tallest);
+                c.board->fit(share, tallest, panels_);
                 if (across) tallest = std::max(tallest, naturalHeight(c.grid));
             }
         for (const Column &c : std::as_const(columns_)) {
@@ -623,21 +560,27 @@ private:
     static constexpr int MAX_EXTRA = 2 * theme::GAP_L;  // past this the rows no longer read as one group
 
     void addTitled(const QString &title, const char *glyph, QGridLayout *grid) {
-        auto *host = new QWidget;
+        auto *host = panels_ ? new QFrame : new QWidget;
         auto *column = new QVBoxLayout(host);
-        column->setContentsMargins(0, 0, 0, 0);
+        if (panels_) {
+            host->setProperty("homeCard", true);
+            column->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+        } else {
+            column->setContentsMargins(0, 0, 0, 0);
+        }
         column->setSpacing(theme::GAP_S);
-        auto *head = new glyphs::Caption(title, QString::fromLatin1(glyph), 14);
-        head->setProperty("role", "groupTitle");
-        column->addWidget(head);
+        auto *head = new glyphs::Caption(title, QString::fromLatin1(glyph), panels_ ? 17 : 14);
+        head->setProperty("role", panels_ ? "cardTitle" : "groupTitle");
+        column->addWidget(head, 0, panels_ ? Qt::AlignHCenter : Qt::Alignment());
         column->addLayout(grid);
         column->addStretch(1);
         addPart(host);
         columns_.last().grid = grid;
     }
     // Not what a board three across needs: it folds before the columns do.
-    static int minimumWidth(const Column &c) {
-        return c.board ? std::max(c.board->width(1), c.part->layout()->itemAt(0)->minimumSize().width())
+    int padding() const { return panels_ ? 2 * theme::GAP_L + 2 : 0; }
+    int minimumWidth(const Column &c) const {
+        return c.board ? std::max(c.board->width(1), c.part->layout()->itemAt(0)->minimumSize().width()) + padding()
                        : c.part->minimumSizeHint().width();
     }
     static int rows(const QGridLayout *grid) {
@@ -655,6 +598,7 @@ private:
         return grid->sizeHint().height() - std::max(0, rows(grid) - 1) * (grid->verticalSpacing() - SwitchBoard::ROW_GAP);
     }
 
+    const bool panels_;
     QBoxLayout *row_;
     bool stacked_ = false;
     QList<Column> columns_;

@@ -420,7 +420,7 @@ public:
                       const QString &effectsTitle)
         : splitter_(splitter), keyboard_(keyboard), effects_(effects), effectsTitle_(effectsTitle),
           tabs_(new QTabWidget) {
-        tabs_->setDocumentMode(true);
+        tabs_->setDocumentMode(!theme::experimentalEnabled());
         addWidget(splitter_);
         addWidget(tabs_);
     }

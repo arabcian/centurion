@@ -32,7 +32,7 @@ inline constexpr int FONT_PT = 9, RADIUS = 14;
 /// shell and pages use these names, not literals. Classic keeps its own values.
 inline constexpr int GAP_XS = 4, GAP_S = 8, GAP_M = 12, GAP_L = 16, GAP_XL = 24;
 /// Experimental control height: buttons, line edits, combos and spin boxes on one row line up.
-inline constexpr int CONTROL_H = 24;
+inline constexpr int CONTROL_H = 30;
 /// Experimental type scale (points at the default 9 pt; the typography preference scales all four).
 inline constexpr int TITLE_PT = 13, SECTION_PT = 10, BODY_PT = FONT_PT, SMALL_PT = 8;
 /// Brand mark at the start of the header bezel (MainWindow): icon size, its x and
@@ -64,9 +64,21 @@ bool saveColorNavIcons(bool on);
 QString accentPreference();
 bool applyLiveAccent(QApplication &app, const QString &color);
 struct Typography { QString family, numericFamily; int points = FONT_PT; };
-/// Titles of pages, cards and groups (Experimental): the accent, which every palette keeps readable on its
-/// surfaces. Light palettes keep the text colour.
+/// Titles of pages, cards and groups (Experimental): the text colour, in the display face.
 const char *heading();
+/// Depth of the Experimental interface: `light` laid over the backdrop makes a panel (`top` to `bottom` opacity)
+/// or a key on it. Each value is lowered until every text token of the palette keeps 4.5:1 on the result.
+struct Glass { QColor light; double top = 0, bottom = 0, key = 0; };
+Glass glass();
+QColor backdropTop();
+QColor backdropBottom();
+/// The strongest opacity up to `wanted` at which `hue` may light the backdrop or a panel: text stays readable on it.
+/// A palette hue deep enough to colour a dark panel without lifting its brightness.
+QColor pigment(const QColor &hue);
+double readableTint(const QColor &hue, double wanted);
+/// The bundled display and brand faces; empty when they are not available or the user chose a family.
+QString displayFamily();
+QString brandFamily();
 Typography typographyPreference();
 bool saveTypography(const Typography &value);
 /// Reads the saved choice (~/.config/centurion/gui.ini) and sets the tokens.
