@@ -2,6 +2,9 @@
 
 22 Aralık 2026 · arabcian/centurion · bütün dallar birleşik; kod denetimi `da5af3a` üzerinde, sonradan Testing T01–T05 (`317fcba`) ve ilgili düzeltmeler eklendi
 
+**23 Aralık 2026:** Q-5, L-2, L-3, Z-1, T-1 ve P-1 kodlandı, satırları silindi. Sonuçlar ve donanım listesi:
+[`PLAN_VE_SONUC_2026-12-23_TR.md`](PLAN_VE_SONUC_2026-12-23_TR.md).
+
 Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde toplar. Ayrıntı, "Kaynak" sütunundaki belgededir;
 çelişki olursa bu tablo daha yenidir.
 
@@ -32,7 +35,6 @@ Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde top
 | Q-2 | Sabit kuralların ölçüme açılması | Gaming'de 60 satırın 43'ü ağırlıklarla hiç değişmiyor | Q-1'in sonucunu gördükten sonra karar ver |
 | Q-3 | `sim-baseline.json` yenilensin mi | A-1'deki `false_seen` artışı AT-A3 değişikliğiyle (`2c5e0e7`) geldi; yenilemek açık hatayı gizler | Önce A-1 |
 | Q-4 | `HealthTab` sayfalarının ilk açılışta kurulması | Büyük refactor; kazancı ölçülmedi | Önce `CENTURION_PERF_HEALTH=1` ile ölç |
-| Q-5 | ZenSMU A, B, D, E kod kararları (`memory_spd.rs`) | Yalnız gösterim. C (tRFC1/2'nin etkin CS'den okunması) yazıldı | Donanım sonucuna bırak |
 | Q-6 | Testing planı (`Centurion-Advanced-Testing-Plan-1e00bd7.md`) | **Kapandı.** Kullanıcı dosyayı verdi; ölçütler karşılaştırıldı, boşluklar kodlandı (`TESTING_KALAN…` bölüm 3.1) | Yok; donanım denemesi bekliyor |
 
 ## 3. Kod işleri
@@ -61,7 +63,6 @@ AT numaraları kullanıcının "Deep Autotune incelemesi" raporundandır (depoda
 | AT-15, AT-16 | P2 | Deep açıklaması, marjın GUI'de gösterilmesi, eleme izinin dışa aktarımı | `optimizetab.cpp` | belge |
 | A-2 | P1 | Deney planlayan `analyse` hâlâ eski eşikleri (0,03 / 0,10) kullanıyor; kararla aynı değil | `centurion-calibrate.rs` `analyse` | kod |
 | A-3 | P2 | Yeni eşiklerle 10 oturumda karar değişimi 10 → 16 (ortalama kayıp 0,187 → 0,129) | `INCUMBENT`; donanım sonucundan sonra | test (birleştirmeden önce) |
-| A-4 | P3 | `docs/AUTOTUNE.md` zorunlu boşta koşu için %10, sıcak disk için %30 diyor; kod ikisini de atıyor | Belge ve iki stderr metni | kod |
 | A-5 | P3 | `autotune-seen.json` oku-değiştir-yaz: aynı anda iki hedef birbirinin kaydını ezebilir | `autotune.rs` `seen_path` | belge |
 | A-6 | P2 | CAL-A04, CAL-M06, CAL-K11 ve P3: CAL-M04, M05, M07, M09, M10 | Hız odaklı: önce profil çıkar | belge |
 | A-7 | P2 | C5: oyunlarda MangoHud ile A/B kare süresi; A8: koşu içi ölçüm sırası | `ROADMAP-AUTOTUNE-KALAN.md` | belge |
@@ -71,10 +72,6 @@ AT numaraları kullanıcının "Deep Autotune incelemesi" raporundandır (depoda
 | No | Öncelik | Eksik | Kaynak | Kanıt |
 |---|---|---|---|---|
 | L-1 | P2 | T-04: renk farkı hedefi (en az 2 kat) tutmadı; efektler şekille ayrışıyor. Ölçüt kaldırılsın mı kullanıcıya sor | `LIGHTING_KALAN_ISLER…` | belge |
-| L-2 | P2 | K-3: ekran yakalama 1080p'de 20 ms, 1600p'de 32 ms (sanal ekran). Gerçek X11'de ölç, gerekirse ayrı iş parçacığı | aynı | belge |
-| L-3 | P2 | `CENTURION_SCREEN_CAPTURE` yolu Qt 6.8 ister; bulutta (6.4) hiç derlenmedi | aynı | belge |
-| Z-1 | P2 | ZenSMU: tPHYWRD, tSTAG genişliği, power-down etiketi, yenileme modu | `ZENSMU_KALAN_ISLER…` bölüm 3 | belge |
-| T-1 | P3 | Testing: tutarsızlık eşiği, SMART okumasının uykuyu engellemesi, koşuların saklanmaması, cTGP ve sürücü limitinin ayrı çizgi olmaması | `TESTING_KALAN…` bölüm 4 | belge |
 | G-1 | P2 | GUI-ARCH: arşivdeki eski GUI maddelerini kodla eşleştir. FIX-01–21'in özgün metni yok, kullanıcıdan iste | `KALAN_ISLER_DEVIR_RAPORU…` bölüm 6 | belge |
 
 ## 4. Kod var, ölçüm veya simülasyon kabulü yok

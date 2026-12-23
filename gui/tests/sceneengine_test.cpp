@@ -12,6 +12,7 @@
 #include "../src/scenestab.h"
 #include "../src/theme.h"
 #include "../src/unlock.h"
+#include "../src/userhelper.h"
 
 #include <QtWidgets>
 #include <fcntl.h>
@@ -24,6 +25,9 @@ extern QString fwattrTestWmiDevices;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); std::fflush(nullptr); ::_exit(1); } } while (false)
 
 static QString root;
+// The window's Overview page refreshes itself in a longer test: no GPU, no helper (hometab_test.cpp).
+extern std::function<bool()> testOverviewGpu;
+extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
 
 static void put(const QString &path, const QByteArray &data) {
     QDir().mkpath(QFileInfo(path).path());
@@ -134,6 +138,8 @@ int sceneEngineTest(int argc, char **argv) {
     put(root + "/power/ACAD/online", "1");
     sysinfo::testPower = root + "/power";
 
+    testOverviewGpu = [] { return false; };
+    testOverviewHelper = [](const QJsonObject &, const userhelper::Callback &) {};
     QApplication app(argc, argv);
     theme::load();
     theme::apply(app);
@@ -142,6 +148,7 @@ int sceneEngineTest(int argc, char **argv) {
     const QString automation = QFileInfo(scenes::dir()).path() + "/scenes.json";
     if (test == "rule" || test == "tab")
         put(automation, R"({"auto":true,"on_ac":"A","on_battery":"Gone","on_resume":true,"rules":[{"process":"foo","scene":"B","gamemode":false}]})");
+    if (test == "source") put(automation, R"({"auto":true,"on_ac":"A","on_battery":"B"})");
     if (test == "limits") {  // before the window: its pages look for the firmware attributes
         // PL1 left sysfs and is written over WMI, as is the GPU's cTGP; dgpu_enable is never written.
         const QString attributes = qEnvironmentVariable("CENTURION_FWATTR_BASE");
@@ -582,6 +589,68 @@ int sceneEngineTest(int argc, char **argv) {
         for (const auto &text : std::as_const(plain)) std::fprintf(stderr, "not translatable: %s\n", qPrintable(text));
         CHECK(plain.isEmpty() && !e.log_.isEmpty());
         CHECK(step(e, "Power profile") == "returned_ok" || step(e, "Power profile") == "verified");
+    } else if (test == "values") {
+        // Preset values as the store, the verification and its receipt write them (48h review 5).
+        const auto same = [](const char *a, const char *b) {
+            const auto x = QJsonDocument::fromJson(a).object(), y = QJsonDocument::fromJson(b).object();
+            CHECK(!x.isEmpty() && !y.isEmpty() && sameVerificationValues(x, y) == sameVerificationValues(y, x));
+            return sameVerificationValues(x, y);
+        };
+        CHECK(same(R"({"a":60})", R"({"a":60})") && same(R"({"a":60})", R"({"a":"60"})") && same(R"({"a":-1})", R"({"a":"-1"})"));
+        CHECK(same(R"({"a":true})", R"({"a":"1"})") && same(R"({"a":false})", R"({"a":"0"})") && same(R"({"a":"bbr"})", R"({"a":"bbr"})"));
+        CHECK(!same(R"({"a":60})", R"({"a":61})") && !same(R"({"a":60})", R"({"a":"61"})") && !same(R"({"a":60})", R"({"a":"60x"})"));
+        CHECK(!same(R"({"a":60})", R"({"a":60,"b":1})") && !same(R"({"a":60})", R"({"b":60})"));
+        CHECK(!same(R"({"a":true})", R"({"a":"true"})") && !same(R"({"a":true})", R"({"a":"0"})") && !same(R"({"a":true})", R"({"a":1})"));
+        CHECK(!same(R"({"a":60.5})", R"({"a":"60.5"})") && !same(R"({"a":0})", R"({"a":null})") && !same(R"({"a":[1]})", R"({"a":1})"));
+    } else if (test == "source") {  // 48h review 8: a source change that a CO search held back
+        const auto online = [](const char *value) { put(root + "/power/ACAD/online", value); };
+        const auto hold = [&](int ms) {
+            QElapsedTimer t;
+            for (t.start(); t.elapsed() < ms; wait(100)) e.pollPower(false);
+            idle(e);
+        };
+        CHECK(e.auto_.enabled && e.ac_ == true && !e.sourcePending_);
+        const std::unique_ptr<QObject> search(new QObject);
+        // A change that does not last is no change.
+        online("0"); hold(1000); online("1"); hold(300);
+        CHECK(e.ac_ == true && !e.candidate_);
+        auto lease = privileged::acquireCoSearchLease(search.get());
+        CHECK(lease);
+        online("0"); hold(4500);
+        CHECK(e.ac_ == false && e.sourcePending_ && e.active().isEmpty());
+        // Unreadable when the search ends: the change is neither lost nor applied blindly.
+        CHECK(privileged::releaseCpuCurveLease(lease));
+        online("busy"); hold(500);
+        CHECK(e.sourcePending_ && e.active().isEmpty());
+        // Short AC pulse, then battery again: only a source that held for its whole time is applied.
+        online("1"); hold(700); online("0"); hold(2500);
+        CHECK(e.sourcePending_ && e.active().isEmpty());
+        hold(2200);
+        CHECK(!e.sourcePending_ && e.active() == "B");
+        // A manual pick after the search wins over the change held back during it.
+        lease = privileged::acquireCoSearchLease(search.get());
+        online("1"); hold(2400);
+        CHECK(lease && e.ac_ == true && e.sourcePending_ && e.active() == "B");
+        CHECK(privileged::releaseCpuCurveLease(lease));
+        e.apply("B", "manual"); idle(e);
+        CHECK(!e.sourcePending_);
+        hold(2400);
+        CHECK(e.active() == "B");
+        // So does a pause; resuming then follows the source of that moment.
+        e.sourcePending_ = true;
+        CHECK(e.setPaused(true) && !e.sourcePending_);
+        hold(2400);
+        CHECK(e.active() == "B" && e.setPaused(false));
+        idle(e);
+        CHECK(e.active() == "A");
+        // The flap breaker still counts a change made during a search: battery scene until it is quiet.
+        e.flips_ = {e.clock_.elapsed(), e.clock_.elapsed(), e.clock_.elapsed()};
+        lease = privileged::acquireCoSearchLease(search.get());
+        online("0"); hold(4300);
+        CHECK(lease && e.flapHold_ && e.sourcePending_ && e.active() == "A");
+        CHECK(privileged::releaseCpuCurveLease(lease));
+        hold(4300);
+        CHECK(e.active() == "B");
     } else CHECK(false);
     std::puts("scenes: ok");
     std::fflush(nullptr);

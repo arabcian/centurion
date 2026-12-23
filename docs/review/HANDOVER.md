@@ -106,7 +106,7 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 
 | # | Yer | Konu | Ne gerekiyor |
 |---|---|---|---|
-| F15.2 | `gui/src/cpustressbox.cpp:280` | CO validation ön ayarı kısmen yazılamazsa oyun oturumu bırakılmıyor, not yanlış (kırmızı çizgi 2) | **Onay bekliyor** (oturum 4); önerilen düzeltme REVIEW_LOG Aşama 15 derin |
+| F15.2 | `gui/src/cpustressbox.cpp:280` | CO validation ön ayarı kısmen yazılamazsa oyun oturumu bırakılmıyor, not yanlış (kırmızı çizgi 2) | **Düzeltildi** (kodda: `cpustress::presetApply`); ayrıntı REVIEW_LOG Aşama 15 derin |
 | F7.5 not | `sysadmin.rs` udev | `TAG+="uaccess"` kabul ediliyor | **Kapandı (oturum 3)**: kullanıcı "kabul kalsın" dedi |
 | F8.4 | `netguard.rs:1432` | Açılışta sayım hatası `start_error`'ı eziyor | Test yazılamıyor; bilgi |
 | F6.2 | `autotune.rs:1455` | `joint_pass` sonrası `seen` için model yok; ulaşılabilir girdi bulunamadı | Kanıt yoksa dokunma |

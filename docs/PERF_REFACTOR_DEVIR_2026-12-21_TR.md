@@ -58,6 +58,8 @@ Testler 153/152 geçti. Kalan `appearance-layout` (dışa aktarma penceresi, `da
 
 ## HATA: ekran efektleri ve genel kısayollar KDE Wayland'da çalışmıyor
 
+**4e7d85f ile düzeltildi; kullanıcının makinesinde doğrulanmadı.** Aşağısı o günkü tespittir.
+
 - Neden: `gui/src/main.cpp` içinde `prctl(PR_SET_DUMPABLE, 0)` çağrılıyor (ab6e6c4). Bu yüzden xdg-desktop-portal süreci tanıyamıyor ve isteği "Portal operation not allowed" hatasıyla reddediyor.
 - Doğrulama: bu satır olmadan ekran efektleri çalıştı.
 - Satır PIN'i bellek okumasına karşı koruyor, o yüzden düz silmek çözüm değil. Seçenekler:

@@ -425,6 +425,47 @@ int main(int argc, char **argv) {
         CHECK(has(r, Level::Unknown, QStringLiteral("No readable kernel log")));
     }
 
+    // 48h review 10: a journal that could not be read, or not whole, is told apart from a clean one.
+    if (QTemporaryDir bin; bin.isValid()) {
+        const QByteArray path = qgetenv("PATH");
+        qputenv("PATH", bin.path().toUtf8() + ':' + path);
+        const auto oom = [&](const char *script) {
+            QFile file(bin.filePath(QStringLiteral("journalctl")));
+            if (!file.open(QIODevice::WriteOnly) || file.write(QByteArray("#!/bin/sh\n") + script) <= 0
+                || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner)) qFatal("journalctl fixture");
+            file.close();
+            hc::Sources s = empty;
+            s.kernel << line(now - 100, bootA, 0, QStringLiteral("info"), QStringLiteral("kernel"), QString(), QStringLiteral("usb 1-1: new device"));
+            hc::readCommands(QStringLiteral("HC21"), s);
+            return s;
+        };
+        const QString access = QStringLiteral("oom-journal-access"), journal = QStringLiteral("oom-journal");
+        // This user may or may not read the journal here; a failed read only shows where they may.
+        const auto clean = oom("exit 0\n");
+        const bool readable = clean.commands.value(access) == QStringLiteral("yes");
+        CHECK(clean.commands.value(journal).isEmpty());
+        if (readable) CHECK(has(hc::report(QStringLiteral("HC21"), clean), Level::Ok, QStringLiteral("No out-of-memory kill")));
+        const char *kill = R"(echo '{"SYSLOG_IDENTIFIER":"systemd-oomd","MESSAGE":"Killed /user.slice/app.scope due to memory pressure"}')" "\n";
+        const auto killed = oom(kill);
+        CHECK(has(hc::report(QStringLiteral("HC21"), killed), Level::Review, QStringLiteral("1 memory pressure action")));
+        for (const QByteArray &script : {QByteArray("exit 1\n"), QByteArray("exec sleep 30\n"), QByteArray(kill) + "head -c 1200000 /dev/zero | tr '\\0' '\\n'\n"}) {
+            const auto s = oom(script.constData());
+            const auto r = hc::report(QStringLiteral("HC21"), s);
+            CHECK(s.commands.value(access) == (readable ? QStringLiteral("read-failed") : clean.commands.value(access)));
+            CHECK(!has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && r.verdict() != Level::Ok);
+            // What was read before the cut still counts.
+            CHECK(has(r, Level::Review, QStringLiteral("1 memory pressure action")) == script.startsWith(kill));
+        }
+        // The kernel log and the earlyoom log are read on their own.
+        auto both = oom("exit 1\n");
+        both.commands.insert(QStringLiteral("oom-earlyoom"), QStringLiteral(R"(Dec 15 06:32:42 host earlyoom[11]: sending SIGTERM to process 432 uid 1000 "firefox": oom_score 1, oom_score_adj 0, VmRSS 400 MiB)"));
+        both.kernel << line(now - 100, bootA, 0, QStringLiteral("error"), QStringLiteral("kernel"), QString(),
+                            QStringLiteral("Out of memory: Killed process 4242 (firefox) total-vm:9000kB, anon-rss:2048000kB, file-rss:0kB"));
+        const auto r = hc::report(QStringLiteral("HC21"), both);
+        CHECK(has(r, Level::Review, QStringLiteral("whole system ran out of memory 1 time")) && has(r, Level::Review, QStringLiteral("1 memory pressure action")));
+        qputenv("PATH", path);
+    }
+
     // HC-11: a journal this user cannot read is not a clean one. Only a readable journal and a quiet
     // kernel log give "No out-of-memory kill"; otherwise the report says what could not be checked.
     {

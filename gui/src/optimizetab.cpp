@@ -4231,7 +4231,7 @@ void OptimizeTab::stopCalibrationNow() {
         }, privileged::FIRMWARE_TIMEOUT_MS);
 }
 
-static bool sameVerificationValues(const QJsonObject &a, const QJsonObject &b) {
+bool sameVerificationValues(const QJsonObject &a, const QJsonObject &b) {
     if (a.size() != b.size()) return false;
     for (auto it = a.begin(); it != a.end(); ++it) {
         if (!b.contains(it.key())) return false;

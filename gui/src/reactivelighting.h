@@ -6,6 +6,7 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QProcess>
+#include <QThreadPool>
 #include <QTimer>
 #include <memory>
 
@@ -118,6 +119,8 @@ private:
     qsizetype freshBytes_ = 0;  // playback received since the last frame
     QByteArray scaled_;  // the brightness-scaled frame, reused (submitFrame)
     QImage captured_;
+    bool grabbing_ = false;    // X11: a picture of the screen is being taken in grabs_
+    unsigned stream_ = 0;      // grows with every stop(): a picture taken for an earlier stream is dropped
     QString status_;
     Mode mode_ = Mode::Off;
     Mode saved_ = Mode::Off;
@@ -147,4 +150,5 @@ private:
     /// The running or starting effect is a launch restore or scene request while keyboard lighting is locked: its helper is
     /// authorized by pkexec alone, with no lighting access session to bind it to.
     bool restoreStream_ = false;
+    QThreadPool grabs_; // last: its destructor waits for a picture that is still being taken
 };

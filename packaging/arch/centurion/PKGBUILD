@@ -25,10 +25,10 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
 install=centurion.install
 options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
 # There is no v0.9.0 tag yet. Pin a 0.9.0 snapshot and its archive checksum.
-_commit=10d9349a4eb7c4d61e0f063f12d1f2418dad8d68
+_commit=fe3a246805de2544671f1058163b89540cfd3c85
 _source_dir="$pkgname-$_commit"
 source=("$_source_dir.tar.gz::$url/archive/$_commit.tar.gz")
-sha256sums=('f0d85a95d327e1afaac5f572a0f7b4996a21547dca75125cda794a3c709bb20b')
+sha256sums=('deaf0091a8c926c05ac36631d5ecbd3f1dbb5cc33bb1a1b3db40733392ece6d9')
 
 prepare() {
   cd "$_source_dir"

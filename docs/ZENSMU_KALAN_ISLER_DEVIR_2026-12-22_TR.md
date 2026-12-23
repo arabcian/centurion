@@ -43,6 +43,11 @@ bir kaydın `verdict` alanını `fail`, `load` alanını `mem`, `faults` alanın
 
 ## 3. Açık kod kararları: ZenStates-Core ile farklar
 
+**23 Aralık 2026: A, B, C ve E kaynaktaki gibi kodlandı; D için yalnız açık / kapalı gösteriliyor** (testler:
+`trfc_comes_from_the_populated_chip_select`, `phywrd_and_stag_field_widths`, `refresh_modes`). Aşağıdaki tablo işten önceki
+durumdur. Gerçek bellekte denenmedi. Bellek P-state'i (`0xD6C`) bilerek eklenmedi: BIOS düzenleyicisinin güvenli alt
+sınırları bu değerlere dayanır; düşük bir P-state okunursa sınır da düşerdi.
+
 Hepsi `crates/centurion-helpers/src/memory_spd.rs` içinde. Eldeki 9955HX3D okumasında sonuç değiştirmezler (A–B) ya da o
 okumada ilgili kayıt yoktur (C–E). Fark tek kaynağa dayanır; hangisinin doğru olduğu donanımda görülmedi.
 
@@ -50,7 +55,7 @@ okumada ilgili kayıt yoktur (C–E). Fark tek kaynağa dayanır; hangisinin do�
 |---|---|---|---|---|
 | A | tPHYWRD (`0x258`) | 31:24 | 26:24 (29:28 = PARINL) | PARINL sıfır değilse yanlış gösterilir; yalnız gösterim |
 | B | tSTAG (`0x250`) | 23:16 | 26:16 | 256 ve üstü kırpılır; yalnız gösterim |
-| C | tRFC1 / tRFC2 | **Yazıldı (23 Aralık 2026):** ilk etkin CS (`0x260 + 4 × CS`); etkin CS okunamazsa CS0 | Aynı | Birim testi var; CS0 boş bir makinede denenmedi |
+| C | tRFC1 / tRFC2 | Yalnız `0x260` (CS0) | İlk etkin CS'nin yazmacı (`0x260 + 4 × CS`) | CS0 boşsa yanlış değer. `controller_modes` içindeki "as tRFC1/tRFC2 above" yorumu da bu yüzden doğru değil |
 | D | Power-down türü (`0x12C`, bit 29) | 0 active, 1 precharge | "0 = Full, 1 = Partial ?" (kaynak da emin değil) | Etiket yanlış olabilir; açık/kapalı bilgisi (bit 28) iki tarafta aynı |
 | E | Yenileme modu (`0x12C`) | Yalnız 18:16; 2 değeri "2x" sayılır | 18:16 ile bit 1 ve 19: Normal, FGR, Mixed, Per-Bank Only; 2 ayrılmış | Banka başına yenileme gösterilmiyor |
 

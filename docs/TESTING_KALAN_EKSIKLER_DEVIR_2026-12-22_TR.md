@@ -59,17 +59,17 @@ Koda ve model testlerine göre; donanım sonucu değildir.
 
 ## 4. Kalanlar ve açık düşünceler
 
+23 Aralık 2026'da kapananlar (donanımda denenmedi): cTGP ve sürücü limiti GPU çizelgesinde ayrı çizgi (T02); gecikme,
+HCTM ölçümün başında ve sonunda koşudakiyle aynıysa sayılır (T14); izleme koşuları uygulama kapanınca silinmez (T14);
+"Sıcaklığı izle" ipucu, boşta güç ölçümüyle birlikte kullanmayın der (T13).
+
 | Konu | Durum | Öneri |
 |---|---|---|
-| T02 çizim | CPU ve GPU gücü çizilir. cTGP ve sürücü limiti ayrı çizgi değildir; tabloda ve çizelgede noktanın üstüne gelince yazar | Ayrı çizgi istenirse `LineChart` birden çok seri desteklemeli |
 | T03 sürücü limiti | Sürücü limitinin tek okumalık sıçramaları "Kısa Değişimler"e yazılmaz (Dynamic Boost sürekli oynatır), yalnızca en düşük / en yüksek sütununda görünür | Donanımda gürültü azsa eklenebilir |
 | T11 eşiği | "Tutarsız", iki çift ters yönde ve her biri iki bloğunun gürültüsünün 2 katından büyükse yazılır; eşik planda yok | Gerçek koşularda sık çıkarsa eşiği gözden geçir |
 | T11 kayma | A-B-B-A boyunca hep aynı yönde değişen tüketim de "tutarsız" çıkar; rapor bunu açıklar | Pil tüketimi uzun süre kayıyorsa ilk bloktan önceki bekleme uzatılabilir |
 | T11, T12 günlük | Bloklar ortalamayla özetlenir, gerekçesi tablo notunda | Medyana geçilirse kayda yöntem alanı ekle; yoksa eski kayıtlar karışır |
-| T13 okuma maliyeti | Çekirdek her hwmon sıcaklık okumasında diske SMART sorgusu gönderir; 10 saniyelik izleme en derin uykuyu engelleyebilir | Boşta güç ölçümüyle aynı anda izleme yapma |
 | T13 yük testi | Yük testinin yanındaki izleme HCTM / APST tablosuna girmez, çünkü SMART uçları yok | Karşılaştırma için önce "Sıcaklığı izle", sonra yük testi |
-| T14 HCTM ve gecikme | Gecikme ölçülürken HCTM'nin aynı kaldığı denetlenmez, yalnızca APST ve açılış denetlenir | HCTM okuması parola yetkisi ister; gerekirse ölçüme ekle |
-| T14 koşular | Yalnızca oturum boyunca bellekte (10 koşu), uygulama kapanınca silinir | Kullanıcı isterse kaydet |
 | T10 aydınlatma | `platform::kbd_backlight` yalnızca tek renkli klavyelerde var; RGB modelde "gözlenmedi" çıkması beklenir | RGB için salt okunur, güvenilir kaynak bulunursa ekle |
 | T10 okuma sıklığı | Profil 5 saniye boyunca yaklaşık 200 ms'de bir okunur | Donanımda sessiz pencerede fazladan WMI bildirimi doğuruyor mu bak |
 | T07 günlüğü | Girilen kip `dmesg` üzerinden okunur; satır silinmişse "bilinmiyor" | Donanımda s2idle ve deep için birer kez dene |
@@ -121,6 +121,8 @@ T18 ile birlikte `sysinfo.cpp` içindeki `read_fans()` da değişti: fan 0 dev/d
 | T09, T10 | Sessiz kayıt; Fn+Q ve şarj aleti için ikişer kayıt | E7 "ortak"; profil değişimi için aralık yazılır |
 | T13 | "Sıcaklığı izle", yük testi, soğuyana kadar bekleme | Bütün sensörler listelenir, 65261 °C görünmez, dönüş süresi yazılır |
 | T14 | Aynı yükle iki izleme, arada yalnızca T1 değişsin | "yalnızca HCTM değişti" |
+| T14 | Aynı HCTM ile, sonra HCTM'yi değiştirip gecikme ölç; Centurion'u kapatıp aç | Yalnız ilk gecikme koşuya yazılır. Koşular duruyor |
+| T02 | Canlı GPU ölçümüyle gözlem; bu sırada cTGP'yi değiştir | cTGP düz, sürücü limiti kesikli çizgi; tablodaki değerlerle aynı |
 | T15 | Düzeni kaydet, profili değiştir, "Tekrarla…" | Farklı profil yazılır, kendiliğinden başlamaz |
 | T17 | Canlı GPU açık ve kapalı birer gözlem | İki eşit çizelge; GPU yoksa tek geniş çizelge |
 | Güvenlik | Hybrid kipte dGPU uykudayken gözlem başlat | `runtime_status` `suspended` kalır |

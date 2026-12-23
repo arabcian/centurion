@@ -1204,9 +1204,64 @@ void attachLatency(QList<NvmeRun> &runs, const QJsonArray &disks, const QString 
         seen << run->name;
         if (run->apstAfter.isEmpty() || run->apstAfter != nvmeTolerance(run->name, root)
             || run->after.value("boot").toString() != rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"))) continue;
-        for (const auto &disk : disks) // nvme0n1 belongs to nvme0
-            if (disk.toObject().value("name").toString().startsWith(run->name + QLatin1Char('n'))) { run->latency = disk.toObject(); break; }
+        const auto thermal = nvmeController(run->after, run->name).value("thermal").toObject();
+        for (const auto &item : disks) {
+            const auto disk = item.toObject();
+            if (!disk.value("name").toString().startsWith(run->name + QLatin1Char('n'))) continue; // nvme0n1 belongs to nvme0
+            // Absent when HCTM could not be read or changed during the measurement.
+            if (thermal.value("supported") == QJsonValue(false)
+                || (number(thermal.value("tmt1_k")) && disk.value("hctm_k").toArray() == QJsonArray{thermal.value("tmt1_k"), thermal.value("tmt2_k")}))
+                run->latency = disk;
+            break;
+        }
     }
+}
+
+QJsonObject saveNvmeRuns(const QList<NvmeRun> &runs) {
+    QJsonArray out;
+    for (const auto &run : runs) {
+        const auto reply = [&](const QJsonObject &all) {
+            return all.isEmpty() ? all : QJsonObject{{"boot", all.value("boot")}, {"controllers", QJsonArray{nvmeController(all, run.name)}}};
+        };
+        QJsonObject saved{{"name", run.name}, {"before", reply(run.before)}, {"after", reply(run.after)},
+                          {"apst", QJsonArray{run.apstBefore, run.apstAfter}}, {"latency", run.latency}};
+        if (!run.samples.isEmpty()) {
+            const auto &a = run.samples.first(), &b = run.samples.last();
+            saved.insert("at", QJsonArray{a.at.toMSecsSinceEpoch(), b.at.toMSecsSinceEpoch()});
+            if (a.readMb && a.writtenMb && b.readMb && b.writtenMb) saved.insert("mb", QJsonArray{*a.readMb, *a.writtenMb, *b.readMb, *b.writtenMb});
+            double peak = 0;
+            for (const auto &sample : run.samples) peak = std::max(peak, sample.temps.value(CompositeSensor));
+            if (peak > 0) saved.insert("peak", peak);
+        }
+        out << saved;
+    }
+    return {{"runs", out}};
+}
+
+QList<NvmeRun> savedNvmeRuns(const QJsonObject &saved) {
+    QList<NvmeRun> out;
+    for (const auto &item : saved.value("runs").toArray()) {
+        const auto o = item.toObject();
+        const auto at = o.value("at").toArray(), mb = o.value("mb").toArray(), apst = o.value("apst").toArray();
+        if (o.value("name").toString().isEmpty() || at.size() != 2) continue;
+        NvmeRun run;
+        run.name = o.value("name").toString();
+        run.before = o.value("before").toObject();
+        run.after = o.value("after").toObject();
+        run.apstBefore = apst.at(0).toString();
+        run.apstAfter = apst.at(1).toString();
+        run.latency = o.value("latency").toObject();
+        for (int i = 0; i < 2; ++i) {
+            NvmeSample sample;
+            sample.at = QDateTime::fromMSecsSinceEpoch(at.at(i).toInteger());
+            if (mb.size() == 4) { sample.readMb = mb.at(2 * i).toDouble(); sample.writtenMb = mb.at(2 * i + 1).toDouble(); }
+            if (const double peak = o.value("peak").toDouble(); i == 1 && peak > 0) sample.temps.insert(CompositeSensor, peak);
+            run.samples << sample;
+        }
+        out << run;
+    }
+    while (out.size() > MaxNvmeRuns) out.removeFirst();
+    return out;
 }
 
 bool nvmeGap(const NvmeRun &run, qsizetype i) {
@@ -1310,7 +1365,7 @@ void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out) {
     table.title = Text::tr("HCTM and APST, Watched Runs");
     table.headers = {Text::tr("Run"), Text::tr("Drive"), Text::tr("T1 / T2"), Text::tr("APST latency tolerance"), Text::tr("Read and written"), Text::tr("Composite, peak"),
                      Text::tr("New T1 / T2 events"), Text::tr("T1 / T2 time"), Text::tr("New warning / critical minutes"), Text::tr("Read latency, 3 s pause, median / p95")};
-    table.note = Text::tr("The drive's counters are read at the start and end of a run, and only the same drive, firmware and boot are compared. The latency comes from Measure drive latency on the PCIe tab, when it runs after the watch with the same APST value. The tolerance is a permission: whether the drive entered its deepest sleep state is not read.");
+    table.note = Text::tr("The drive's counters are read at the start and end of a run, and only the same drive, firmware and boot are compared. The latency comes from Measure drive latency on the PCIe tab, when it runs after the watch with the same HCTM and APST values. Runs are kept when Centurion closes. The tolerance is a permission: whether the drive entered its deepest sleep state is not read.");
     for (qsizetype i = 0; i < runs.size(); ++i) {
         const auto &run = runs.at(i);
         if (run.before.isEmpty() && run.after.isEmpty()) continue; // the watch beside a load test
@@ -1883,12 +1938,14 @@ void LimitLog::event(const QDateTime &at, const QString &text, const QDateTime &
     if (events_.size() < 5000) events_.append({at, text, since});
 }
 
+const QString CtgpLimit = QStringLiteral("/gpu_nv_ctgp (W)");
+
 /// What one sample read, in one line: the settings, the driver's limit and the consumption stay apart.
 static QString readingsText(const LimitSample &sample) {
     QStringList out;
     const auto whole = [](double v) { return QString::number(v, 'f', 0); };
     for (auto it = sample.limits.cbegin(); it != sample.limits.cend(); ++it) {
-        if (it.key().endsWith(QLatin1String("/gpu_nv_ctgp (W)"))) out << QStringLiteral("cTGP %1 W").arg(whole(*it));
+        if (it.key().endsWith(CtgpLimit)) out << QStringLiteral("cTGP %1 W").arg(whole(*it));
         if (it.key().startsWith(DriverLimit)) out << Text::tr("driver limit %1 W").arg(whole(*it));
     }
     for (const auto &key : {MeasuredGpuPower, MeasuredGpuLoad, MeasuredGpuTemp, MeasuredCpuPower, MeasuredCpuLoad, MeasuredCpuTemp})
@@ -1951,7 +2008,12 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
     const bool steady = last_.isValid() && last_.msecsTo(at) <= MaxGapMs && std::abs(sample.suspendNs - lastSuspendNs_) <= 10000000;
     trackFans(sample, at, steady);
     const auto watts = [&sample](const QString &key) { return sample.measured.contains(key) ? std::optional(sample.measured.value(key)) : std::nullopt; };
-    power_.append({at, phase.load, watts(MeasuredCpuPower), watts(MeasuredGpuPower), samples_ > 1 && !steady, readingsText(sample)});
+    const auto limit = [&sample](auto matches) -> std::optional<double> {
+        for (auto it = sample.limits.cbegin(); it != sample.limits.cend(); ++it) if (matches(it.key())) return *it;
+        return {};
+    };
+    power_.append({at, phase.load, watts(MeasuredCpuPower), watts(MeasuredGpuPower), samples_ > 1 && !steady, readingsText(sample),
+                   limit([](const QString &key) { return key.endsWith(CtgpLimit); }), limit([](const QString &key) { return key.startsWith(DriverLimit); })});
     // A value that could not be read once did not change. No active scene is a value of its own.
     const auto changes = [&](QMap<QString, QString> &known, const QMap<QString, QString> &now) {
         for (auto it = now.cbegin(); it != now.cend(); ++it) {

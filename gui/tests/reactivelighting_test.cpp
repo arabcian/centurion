@@ -16,6 +16,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QJsonDocument>
 #include <QLabel>
@@ -24,12 +25,14 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QScreen>
 #include <QSettings>
 #include <QSlider>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QTimer>
 #include <QToolButton>
 #include <QWidget>
 #include <cmath>
@@ -386,6 +389,65 @@ static void lampCanvasTests() {
 #endif
 }
 
+// Screen effects on a real X11 server (Xvfb, the reactivelighting-x11 test): the picture reaches the keyboard and
+// follows the screen, and an effect can be stopped or destroyed while a picture is being taken.
+static void x11CaptureTests() {
+    const auto shown = [] {
+        QFile file(testDirectory + "/frame");
+        const QByteArray line = file.open(QIODevice::ReadOnly) ? file.readAll().trimmed() : QByteArray();
+        return line.size() == 6 ? QColor::fromString('#' + line) : QColor();
+    };
+    QWidget screen;
+    const auto fill = [&screen](Qt::GlobalColor color) {
+        QPalette palette;
+        palette.setColor(QPalette::Window, color);
+        screen.setPalette(palette);
+    };
+    screen.setWindowFlag(Qt::FramelessWindowHint);
+    screen.setGeometry(QGuiApplication::primaryScreen()->geometry());
+    fill(Qt::red);
+    screen.show();
+    LightingAccess access;
+    access.grant();
+    check(waitFor([&] { return access.granted(); }), "unlock for the X11 capture");
+    auto controller = std::make_unique<ReactiveLighting>(access);
+    auto page = std::make_unique<QWidget>();
+    const Effects effects{controller->liveEffectsPage(page.get())};
+    effects.choose("Screen color sync");
+    check(waitFor([&] { return shown().red() > 150 && shown().blue() < 60; }), "the red screen reaches the keyboard");
+    fill(Qt::blue);
+    check(waitFor([&] { return shown().blue() > 150 && shown().red() < 60; }), "the keyboard follows the screen");
+
+    // How long the capture holds the window up: the longest and the summed gaps between two timer events.
+    QElapsedTimer clock, whole;
+    QTimer beat;
+    qint64 longest = 0, held = 0;
+    beat.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&beat, &QTimer::timeout, &beat, [&] {
+        const auto gap = clock.nsecsElapsed() / 1000;
+        clock.start();
+        longest = std::max(longest, gap);
+        if (gap > 5000) held += gap;
+    });
+    clock.start();
+    whole.start();
+    beat.start(1);
+    QEventLoop loop;
+    QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+    loop.exec();
+    beat.stop();
+    std::cout << "GUI thread held up: longest " << longest << " us, " << held / whole.elapsed() / 10.0 << "% of the time\n";
+
+    effects.choose("Off");
+    check(effects.current() == "Off" && waitFor([] { return QFile::exists(testDirectory + "/eof"); }), "the screen effect stops");
+    waitFor([] { return false; }, 200);
+    check(effects.current() == "Off", "a picture taken before the stop starts nothing");
+    effects.choose("Screen color sync");
+    check(waitFor([&] { return effects.current() == "Screen color sync" && !controller->streamingMode().isEmpty(); }), "the effect starts again");
+    page.reset();
+    controller.reset();
+}
+
 int main(int argc, char **argv) {
     qputenv("CENTURION_XKB_LAYOUT", "tr");
     QApplication app(argc, argv);
@@ -549,6 +611,10 @@ for line in sys.stdin:
 print('{"ok":true,"frames":1}', flush=True)
 )");
 
+    if (QGuiApplication::platformName() == QLatin1String("xcb")) {
+        x11CaptureTests();
+        return 0;
+    }
     {
         // The editor's presence check follows the helper's rule: any 048D product with the 960-byte report.
         const QByteArray spectrumDesc = QByteArray::fromHex("0689ff0907a1018507750896bf030901b102c0");

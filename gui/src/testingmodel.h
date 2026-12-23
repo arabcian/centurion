@@ -102,7 +102,7 @@ struct NvmeRun {
     QList<NvmeSample> samples;
     QJsonObject before, after;     // health-reader "nvme_thermal" at both ends; empty = not read
     QString apstBefore, apstAfter; // latency tolerance, µs
-    QJsonObject latency;           // the drive in health-reader "disk_latency", measured later with the same APST value
+    QJsonObject latency;           // the drive in health-reader "disk_latency", measured later with the same HCTM and APST values
 };
 constexpr int NvmeWatchIntervalMs = 10000, MaxNvmeRuns = 10;
 NvmeSample nvmeSample(const QString &controller, const QString &root = {});
@@ -112,11 +112,14 @@ QString nvmeTolerance(const QString &controller, const QString &root = {});
 bool nvmeCooled(const NvmeRun &run);
 /// The break before sample `i`: a sleep or missed readings.
 bool nvmeGap(const NvmeRun &run, qsizetype i);
-/// Gives the last watched run of each drive its latency: measured in the same boot with the same APST value.
+/// Gives the last watched run of each drive its latency: measured in the same boot with the same HCTM and APST values.
 void attachLatency(QList<NvmeRun> &runs, const QJsonArray &disks, const QString &root = {});
+/// What nvmeSettings() needs of the watched runs, kept across restarts: no temperature curve and no other drive.
+QJsonObject saveNvmeRuns(const QList<NvmeRun> &runs);
+QList<NvmeRun> savedNvmeRuns(const QJsonObject &saved);
 /// Adds the temperatures of one watch to the report.
 void nvmeCurve(const NvmeRun &run, diag::Report &out);
-/// Adds what the watched runs of this visit, oldest first, say about HCTM and APST.
+/// Adds what the watched runs, oldest first, say about HCTM and APST.
 void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out);
 QJsonObject nvidiaSnapshot(const QString &root = {});
 /// Driver option changes saved in the Testing editor, by "NVreg_…" name, kept across restarts:
@@ -193,8 +196,8 @@ public:
     void event(const QDateTime &at, const QString &text, const QDateTime &since = {});
     void setLoad(const QDateTime &at, Load load);
     void add(const LimitSample &sample, const QDateTime &at);
-    /// CPU package and GPU power of one sample, W. `gap`: a sleep or missed samples before it.
-    struct PowerPoint { QDateTime at; Load load = Load::None; std::optional<double> cpu, gpu; bool gap = false; QString readings; };
+    /// CPU package and GPU power of one sample and the GPU's two limits, W. `gap`: a sleep or missed samples before it.
+    struct PowerPoint { QDateTime at; Load load = Load::None; std::optional<double> cpu, gpu; bool gap = false; QString readings; std::optional<double> ctgp = {}, driver = {}; };
     const QList<PowerPoint> &power() const { return power_; }
     /// Profile and power source of the first sample; empty = not readable.
     QPair<QString, QString> startConditions() const { return contexts_.isEmpty() ? QPair<QString, QString>{} : QPair{contexts_.first().profile, contexts_.first().supply}; }

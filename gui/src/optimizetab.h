@@ -32,6 +32,9 @@ class QTabWidget;
 class QTimer;
 class QStringListModel;
 
+/// Whether two presets hold the same values: a number or switch equals its text form (60 and "60", true and "1").
+bool sameVerificationValues(const QJsonObject &a, const QJsonObject &b);
+
 class OptimizeTab : public QWidget {
     Q_OBJECT
 public:
