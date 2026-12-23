@@ -1,4 +1,5 @@
 #include "livetiles.h"
+#include "glyphs.h"
 
 #include "theme.h"
 
@@ -242,14 +243,15 @@ void CrestDial::paintEvent(QPaintEvent *) {
 
 // ── processor card ──────────────────────────────────────────────────────────
 
-SensorCard::SensorCard(const QString &title, Sparkline::Series series, QLabel *value, QWidget *parent)
+SensorCard::SensorCard(const QString &title, const char *glyph, Sparkline::Series series, QLabel *value, QWidget *parent)
     : QFrame(parent), dial_(new CrestDial(series, value)), trace_(new Sparkline), body_(new QBoxLayout(QBoxLayout::LeftToRight)),
       rows_(new QGridLayout) {
     setProperty("homeCard", true);
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(theme::GAP_M, theme::GAP_XS, theme::GAP_M, theme::GAP_S);
+    // The top inset puts the title on the line of the group box titles beside it (Power Profile).
+    outer->setContentsMargins(theme::GAP_M, 1, theme::GAP_M, theme::GAP_S);
     outer->setSpacing(theme::GAP_S);
-    auto *head = new QLabel(title);
+    auto *head = new glyphs::Caption(title, QString::fromLatin1(glyph), glyphs::CardGlyph::SIZE);
     head->setProperty("role", "cardTitle");
     outer->addWidget(head);
     rows_->setHorizontalSpacing(theme::GAP_S);

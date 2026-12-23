@@ -22,6 +22,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   have small icons, a colour for each part of the computer; states have an icon beside the word. They follow the theme.
 - **Experimental:** *This boot* shows the 13 components it covers before the first scan; each of them starts it.
 
+### Level columns and coloured titles (Experimental)
+- **Home → Device:** the three columns end on one line on every machine. The switches stand one, two or three across,
+  whichever comes closest to the height of the columns beside them, and the remaining space is shared between the rows.
+- **Titles** of pages, cards and groups use the theme's accent colour on dark themes. Light themes keep the text colour.
+  More cards have a small picture before their title, and cards on dark themes carry a faint accent on their upper edge.
+- **Processor**, **Power Profile** and **Graphics** on Home have their titles on one line.
+- **CPU Curve and GPU Curve:** the activity logs keep a fixed height. The one on CPU Curve is slightly lower than it was;
+  spare height goes to the telemetry traces.
+
 ### Warnings at start and exit
 - **Desktop portal:** with Qt 6.12 every start printed *Failed to register with host portal*, because Centurion and Qt both
   registered the app. Qt now does it first.

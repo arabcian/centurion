@@ -1,4 +1,5 @@
 #include "lightingaccess.h"
+#include "glyphs.h"
 #include "privileged.h"
 
 #include <QGroupBox>
@@ -40,6 +41,7 @@ void LightingAccess::release() {
 
 QWidget *LightingAccess::controls(QWidget *parent) {
     auto *box = new QGroupBox(tr("Keyboard lighting access"), parent);
+    glyphs::title(box, "keyboard");
     auto *row = new QHBoxLayout(box);
     auto *status = new QLabel(box);
     status->setTextFormat(Qt::PlainText);

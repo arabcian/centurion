@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include "memtestbox.h"
 #include "dimmtemperatures.h"
 #include "consolelog.h"
@@ -50,6 +51,7 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     auto *frame = new QGroupBox(tr("Memory Test"));
+    glyphs::title(frame, "memory");
     const bool card = theme::experimentalEnabled();  // one of three equal cards (testcard.h)
     frame->setObjectName(card ? QStringLiteral("box_grey") : QStringLiteral("box_purple"));
     outer->addWidget(frame);

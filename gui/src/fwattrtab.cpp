@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include <QPlainTextEdit>
 #include "unlock.h"
 #include "navigationtargets.h"

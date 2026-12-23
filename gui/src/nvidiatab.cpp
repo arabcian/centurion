@@ -747,9 +747,9 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     QGridLayout *offsets = nullptr, *limits = nullptr, *apply = nullptr;
     if (experimental) {
         cvl->addWidget(groups = new experimentalui::ColumnBox);
-        offsets = groups->addColumn(tr("Clock offsets"));
-        limits = groups->addColumn(tr("Clock limits"));
-        apply = groups->addColumn(tr("Power and write"));
+        offsets = groups->addColumn(tr("Clock offsets"), "offset");
+        limits = groups->addColumn(tr("Clock limits"), "limit");
+        apply = groups->addColumn(tr("Power and write"), "power");
     } else {
         cvl->addLayout(ch);
         cvl->addLayout(ch2);
@@ -949,7 +949,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     log_->setReadOnly(true);
     log_->setMinimumHeight(log_->fontMetrics().lineSpacing() * 3 + 8);
     log_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    if (theme::experimentalEnabled()) log_->setMaximumHeight(log_->minimumHeight() + theme::GAP_S);
+    if (theme::experimentalEnabled()) log_->setFixedHeight(log_->minimumHeight() + theme::GAP_S);
     log_->setMaximumBlockCount(1000);
     if (theme::experimentalEnabled()) {
         root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Driver output"), log_, true));

@@ -1,4 +1,5 @@
 #include "reactivelighting.h"
+#include "glyphs.h"
 #include "onscreen.h"
 #include "lighting.h"
 #include "consolelog.h"
@@ -440,6 +441,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
 
     // ── status, rotation and off ──
     auto *head = new QGroupBox(tr("Live lighting"), page);
+    glyphs::title(head, "pulse");
     auto *headRow = new QHBoxLayout(head);
     headRow->setSpacing(theme::GAP_S);
     headRow->addWidget(statusLine(head), 1);
@@ -521,6 +523,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
 
     // ── where screen effects show (LampArray keyboards report each lamp's key, so the rear strip is known) ──
     auto *area = new QGroupBox(tr("Screen effect area"), page);
+    glyphs::title(area, "table");
     auto *areaRow = new QHBoxLayout(area);
     areaRow->setSpacing(theme::GAP_S);
     auto *areaChoice = new QComboBox(area);
@@ -573,6 +576,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
 
     // ── the keyboard as the running effect lights it ──
     auto *keyboard = new QGroupBox(tr("Keyboard colors"), page);
+    glyphs::title(keyboard, "keyboard");
     auto *keyboardLayout = new QVBoxLayout(keyboard);
     auto *preview = new LampCanvas(keyboard);
     preview->setObjectName(QStringLiteral("lampPreview"));
