@@ -257,7 +257,6 @@ void CrestDial::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const double thick = std::max(1.8, s * 0.0125);
-    QPainterPath dark, beyond;  // the unlit ticks below and above the limit: one stroke each instead of one per tick
     for (int i = 0; i < DIAL_TICKS; ++i) {
         const double part = double(i) / (DIAL_TICKS - 1);
         // Longest at the top, like the hair of the crest.
@@ -269,11 +268,9 @@ void CrestDial::paintEvent(QPaintEvent *) {
             dials::glow(p, tick, dials::blend(dials::blend(live, QColor(theme::BG0), 0.40),
                                              dials::blend(live, light ? live : QColor(Qt::white), 0.35), along), thick, 0.7);
         } else {
-            (dialTick(i) >= limit ? beyond : dark).addPath(tick);
+            p.strokePath(tick, QPen(dialTick(i) >= limit ? over : rest, thick, Qt::SolidLine, Qt::RoundCap));
         }
     }
-    p.strokePath(dark, QPen(rest, thick, Qt::SolidLine, Qt::RoundCap));
-    p.strokePath(beyond, QPen(over, thick, Qt::SolidLine, Qt::RoundCap));
     // The disc: dark glass, lit from above.
     const double disc = s * 0.292;
     p.setPen(QPen(dials::alpha(QColor(light ? theme::BORDER : theme::FG), light ? 0.8 : 0.24), 1));
