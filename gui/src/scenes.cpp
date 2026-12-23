@@ -1733,6 +1733,65 @@ static int ryzenProfileOffset(const QString &name) {
     return lowestOffset(profile, ryzenProfileEntries(profile));
 }
 
+// The requests of the steps root approves by exact payload, built in one place: the apply sends them and
+// approvalRequests() asks whether they were approved. A field that differs between the two would list a step as
+// waiting for ever, or hide one that is.
+static QJsonObject ryzenCurveRequest(const QString &name, const QJsonObject &profile) {
+    const auto entries = ryzenProfileEntries(profile);
+    const bool allCore = entries.isEmpty();
+    QJsonObject params{{"profile", name}};
+    if (allCore) params["value"] = profile.value("coall").toInt();
+    else params["entries"] = entries;
+    // The flag participates in the helper's existing per-user scene digest.
+    // An automatic call can replay only these exact, explicitly approved values.
+    if (lowestOffset(profile, entries) < ryzen::ExtremeThreshold) params["allow_extreme"] = true;
+    return {{"op", allCore ? "set_coall" : "set_coper_batch"}, {"params", params}};
+}
+static QJsonObject ryzenAdvancedRequest(const QString &mode, const QJsonObject &targets) {
+    return {{"op", "advanced_preset"}, {"params", QJsonObject{{"mode", mode}, {"target", targets}}}};
+}
+static QJsonObject intelCurveRequest(const QJsonObject &profile) { return {{"op", "apply"}, {"profile", profile}}; }
+static QJsonObject commandRequest(const QString &command) { return {{"op", "scene_command"}, {"command", command}}; }
+static QJsonObject wmiLimitsRequest(const QJsonObject &values) { return {{"op", "apply"}, {"values", values}}; }
+static QJsonObject fanTableRequest(const QVector<int> &levels) {
+    QJsonArray a;
+    for (int x : levels) a << x;
+    return {{"fan_table", "set"}, {"levels", a}};
+}
+static QJsonObject spectrumRequest(int profile, int brightness) {
+    QJsonObject req{{"op", "set"}};
+    if (profile >= 0) req["profile"] = profile;
+    if (brightness >= 0) req["brightness"] = brightness;
+    return req;
+}
+static QJsonObject zone4Request(QJsonObject zones) {
+    zones["op"] = "z4_set";
+    return zones;
+}
+struct FirmwareLimits {
+    QJsonArray sysfs;     // fwattr-helper "batch"
+    QJsonObject cpu, gpu; // legion-gpu-helper values; two requests, so that the CPU part is the same with the GPU on and off
+    int unknown = 0;      // not present on this machine
+};
+static FirmwareLimits firmwareLimits(const QMap<QString, int> &fw, const QVector<FwAttr> &attributes) {
+    FirmwareLimits out;
+    QJsonObject wmi;
+    QMap<QString, FwAttr> byName;
+    for (const FwAttr &a : attributes) byName.insert(a.name, a);
+    for (auto it = fw.cbegin(); it != fw.cend(); ++it) {
+        if (readOnlyAttr(it.key())) continue;  // never written: a scene that captured one is still complete
+        const auto a = byName.constFind(it.key());
+        if (a == byName.cend()) { ++out.unknown; continue; }
+        if (a->viaWmi()) wmi[a->wmiKey] = it.value();
+        else if (a->ranged) out.sysfs.append(QJsonObject{{"path", a->path}, {"value", it.value()}});
+        else ++out.unknown;
+    }
+    out.cpu = scenepolicy::withoutGpuLimits(wmi);
+    out.gpu = wmi;
+    for (const auto &key : out.cpu.keys()) out.gpu.remove(key);
+    return out;
+}
+
 /// Applies a saved CPU profile (Ryzen Curve Optimizer or Intel undervolt, by vendor) straight from its
 /// file through the helper. Used by the scene step and by the tray: nothing is loaded into the tab's
 /// editor (unsaved values there stay as they are). Aggressive Ryzen offsets
@@ -1773,15 +1832,15 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
                 return;
             }
             // Only the user-confirmed trial can authorize this exact subset for this mode.
-            helper("ryzen-co-helper", {{"op","advanced_preset"},{"approve",false},
-                   {"params",QJsonObject{{"mode",mode},{"target",targets}}}},
+            auto request = ryzenAdvancedRequest(mode, targets);
+            request["approve"] = false;
+            helper("ryzen-co-helper", request,
                    [done,title,hasOffsets,note](bool applied,const QString &reason) {
                        done(applied,applied ? title + tr(" — advanced settings verified") + note
                            : (hasOffsets ? tr("CPU offsets applied. ") : QString()) + reason + note);
                    },{},cpuLease);
         };
         if (!hasOffsets) { afterOffsets(true,{}); return; }
-        const bool allCore = entries.isEmpty();
         const int mostNegative = lowestOffset(d, entries);
         const bool extreme = mostNegative < ryzen::ExtremeThreshold;
         const bool asked = fromScene && mostNegative >= confirmedOffset_;  // answered before the scene started
@@ -1789,20 +1848,18 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
             done(false, tr("Aggressive Curve Optimizer offsets were declined."));
             return;
         }
-        QJsonObject params{{"profile", name}};
-        if (allCore) params["value"] = coall.toInt();
-        else params["entries"] = entries;
-        // The flag participates in the helper's existing per-user scene digest.
-        // An automatic call can replay only these exact, explicitly approved values.
-        if (extreme) params["allow_extreme"] = true;
-        helper("ryzen-co-helper", {{"op", allCore ? "set_coall" : "set_coper_batch"}, {"approve", approve}, {"params", params}},
-               afterOffsets, {}, cpuLease);
+        auto request = ryzenCurveRequest(name, d);
+        request["approve"] = approve;
+        helper("ryzen-co-helper", request, afterOffsets, {}, cpuLease);
         return;
     }
     if (win_->intel()) {
         QFile f(inteluv::profilesDir() + '/' + name + ".json");
         if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) { done(false, tr("profile '%1' not found").arg(name)); return; }
-        helper("intel-uv-helper", {{"op", "apply"}, {"hold", fromScene}, {"approve", approve}, {"profile", QJsonDocument::fromJson(f.readAll()).object()}},
+        auto request = intelCurveRequest(QJsonDocument::fromJson(f.readAll()).object());
+        request["hold"] = fromScene;
+        request["approve"] = approve;
+        helper("intel-uv-helper", request,
                [done, name](bool ok, const QString &m) { done(ok, ok ? "'" + name + "'" : m); }, {}, cpuLease);
         return;
     }
@@ -1842,6 +1899,57 @@ static std::vector<sceneplan::Step> requestedSteps(const Scene &s, sceneplan::Cp
 }
 
 #include "scenestudio.inc"
+
+QList<scenes::ApprovalRequest> SceneEngine::approvalRequests(const Scene &s, const QVector<FwAttr> &attributes) const {
+    using PlanStep = sceneplan::Step;
+    QList<scenes::ApprovalRequest> out;
+    const auto plan = requestedSteps(s, win_->ryzen() ? sceneplan::Cpu::Ryzen : win_->intel() ? sceneplan::Cpu::Intel : sceneplan::Cpu::None, win_->optimize());
+    const auto readProfile = [](const QString &path, qint64 limit) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) && f.size() <= limit ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    };
+    for (const auto step : plan) switch (step) {
+    case PlanStep::Firmware: {
+        const auto limits = firmwareLimits(s.firmware, attributes);
+        if (!limits.sysfs.isEmpty()) out.append({"Firmware limits", QJsonObject{{"batch", limits.sysfs}}});
+        if (!limits.cpu.isEmpty()) out.append({"Firmware limits", wmiLimitsRequest(limits.cpu)});
+        if (!limits.gpu.isEmpty()) out.append({"Firmware limits", wmiLimitsRequest(limits.gpu)});
+        break;
+    }
+    case PlanStep::CpuRyzen: {
+        if (s.cpu.kind != Choice::Profile) break;  // a reset needs no approval
+        const auto profile = readProfile(ryzen::profilesDir() + '/' + s.cpu.name + ".json", 256 * 1024);
+        if (profile.value("coall").isDouble() || !ryzenProfileEntries(profile).isEmpty())
+            out.append({"CPU curve", ryzenCurveRequest(s.cpu.name, profile)});
+        const auto mode = s.platformProfile.isEmpty() ? pp::currentProfile(pp::primaryHandler()).value_or(QString()) : s.platformProfile;
+        const auto targets = RyzenAdvanced::allowed(s.platformProfile, mode) ? RyzenAdvanced::forMode(mode, profile.value("advanced").toObject()) : QJsonObject();
+        if (!targets.isEmpty()) out.append({"CPU curve", ryzenAdvancedRequest(mode, targets), true});
+        break;
+    }
+    case PlanStep::CpuIntel: {
+        if (s.cpu.kind != Choice::Profile) break;
+        const auto profile = readProfile(inteluv::profilesDir() + '/' + s.cpu.name + ".json", 64 * 1024);
+        if (!profile.isEmpty()) out.append({"CPU undervolt", intelCurveRequest(profile)});
+        break;
+    }
+    case PlanStep::FanCurve: out.append({"Fan curve", fanTableRequest(s.fanTable)}); break;
+    case PlanStep::Spectrum:
+        if (lighting::present()) out.append({"Lighting", spectrumRequest(s.lightProfile, usesLiveLighting(s) ? -1 : s.lightBrightness)});
+        break;
+    case PlanStep::Zone4:
+        if (lighting::zone4Present()) out.append({"4-zone lighting", zone4Request(s.zone4)});
+        break;
+    case PlanStep::Command: out.append({"Command", commandRequest(s.command)}); break;
+    // Written without an approval: fan boost, power profile, keyboard backlight, Over Drive, display; a GPU curve
+    // is approved when it is saved. The Optimizations preset has a root copy of its own (OptimizeTab::storeFresh).
+    default: break;
+    }
+    for (const auto phase : {"before", "after", "exit", "restore", "failure"}) {
+        const auto command = s.studio.value(QLatin1String(phase)).toString();
+        if (!command.trimmed().isEmpty()) out.append({QStringLiteral("Hook · ") + QLatin1String(phase), commandRequest(command)});
+    }
+    return out;
+}
 
 static QString powerdPreviewNote(const Scene &s, const OptimizeTab *optimize) {
     if (s.tuning.kind != Choice::Profile || !optimize) return {};
@@ -2191,7 +2299,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             const auto cmd = s.studio.value(key).toString().trimmed();
             if (cmd.isEmpty()) continue;
             addSoftStep("Approve · " + QString::fromLatin1(key), [this,cmd](Done done) {
-                helper("tune-helper", {{"op","scene_command"},{"command",cmd}}, [done](bool ok,const QString &) {
+                helper("tune-helper", commandRequest(cmd), [done](bool ok,const QString &) {
                     done(ok, ok ? tr("approved without launching") : tr("not approved"));
                 });
             });
@@ -2261,34 +2369,22 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 done(false, tr("needs the Custom power profile (set it in this scene)"));
                 return;
             }
-            QJsonArray batch;
-            QJsonObject wmi;
-            int unknown = 0;
-            QMap<QString, FwAttr> byName;
-            for (const FwAttr &a : FwattrTab::discover()) byName.insert(a.name, a);
-            for (auto it = fw.cbegin(); it != fw.cend(); ++it) {
-                if (readOnlyAttr(it.key())) continue;  // never written: a scene that captured one is still complete
-                const auto a = byName.constFind(it.key());
-                if (a == byName.cend()) { ++unknown; continue; }
-                if (a->viaWmi()) wmi[a->wmiKey] = it.value();
-                else if (a->ranged) batch.append(QJsonObject{{"path", a->path}, {"value", it.value()}});
-                else ++unknown;
-            }
+            const auto limits = firmwareLimits(fw, FwattrTab::discover());
+            const auto &batch = limits.sysfs;
+            const int unknown = limits.unknown;
             if (unknown) {
                 incomplete_ = true;
                 stepDisposition_ = QStringLiteral("partial");
             }
             const QString note = unknown ? tr(" (%1 not present here)").arg(unknown) : QString();
-            auto afterSysfs = [this, wmi, note, done, n = batch.size()](bool sysfsOk, const QString &error) {
+            auto afterSysfs = [this, limits, note, done, n = batch.size()](bool sysfsOk, const QString &error) {
                 const QString msg = sysfsOk ? tr("%1 sysfs value(s)").arg(n)
                                             : tr("sysfs: %1").arg(error);
-                if (wmi.isEmpty()) { done(sysfsOk, msg + note); return; }
+                if (limits.cpu.isEmpty() && limits.gpu.isEmpty()) { done(sysfsOk, msg + note); return; }
                 if (!sysfsOk) { done(false, msg + tr("; WMI phase not sent because sysfs did not verify") + note); return; }
                 // CPU limits can take the WMI route too, and only the GPU's own values need the GPU. Always two requests:
                 // root approves exact payloads, so the CPU part must look the same with the GPU on and off.
-                const auto cpu = scenepolicy::withoutGpuLimits(wmi);
-                auto gpu = wmi;
-                for (const auto &key : cpu.keys()) gpu.remove(key);
+                const auto &cpu = limits.cpu, &gpu = limits.gpu;
                 const auto sendGpu = [this, gpu, note, done](const QString &msg) {
                     if (gpu.isEmpty()) { done(true, msg + note); return; }
                     if (const auto unavailable = nvidiaUnavailableReason(); !unavailable.isEmpty()) {
@@ -2297,12 +2393,12 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                         done(true, msg + tr("; %1 GPU value(s) skipped (%2)").arg(gpu.size()).arg(unavailable) + note);
                         return;
                     }
-                    helper("legion-gpu-helper", {{"op", "apply"}, {"values", gpu}}, [done, msg, note, n = gpu.size()](bool ok, const QString &m) {
+                    helper("legion-gpu-helper", wmiLimitsRequest(gpu), [done, msg, note, n = gpu.size()](bool ok, const QString &m) {
                         done(ok, msg + (ok ? tr(" + %1 GPU (WMI)").arg(n) : tr("; GPU (WMI): %1").arg(m)) + note);
                     });
                 };
                 if (cpu.isEmpty()) { sendGpu(msg); return; }
-                helper("legion-gpu-helper", {{"op", "apply"}, {"values", cpu}}, [sendGpu, done, msg, note, n = cpu.size()](bool ok, const QString &m) {
+                helper("legion-gpu-helper", wmiLimitsRequest(cpu), [sendGpu, done, msg, note, n = cpu.size()](bool ok, const QString &m) {
                     if (!ok) { done(false, msg + tr("; CPU (WMI): %1").arg(m) + note); return; }
                     sendGpu(msg + tr(" + %1 CPU (WMI)").arg(n));
                 });
@@ -2475,10 +2571,8 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 done(true, tr("skipped (the EC uses its own curve outside the Custom power profile)"));
                 return;
             }
-            QJsonArray a;
-            for (int x : lv) a << x;
             // fan_table.rs reads every write back and restores the old table on a mismatch.
-            helper("legion-profile-helper", QJsonObject{{"fan_table", "set"}, {"levels", a}}, done,
+            helper("legion-profile-helper", fanTableRequest(lv), done,
                    [this](const QJsonObject &) { stepDisposition_ = QStringLiteral("verified"); return tr("table written and verified"); });
         });
     }
@@ -2487,10 +2581,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (has(PlanStep::Spectrum)) {
         addSoftStep("Lighting", [this, p = s.lightProfile, b = usesLiveLighting(s) ? -1 : s.lightBrightness](Done done) {
             if (!lighting::present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, tr("no Spectrum keyboard here; skipped")); return; }
-            QJsonObject req{{"op", "set"}};
-            if (p >= 0) req["profile"] = p;
-            if (b >= 0) req["brightness"] = b;
-            lighting::runScene(req, this, [this, done](const privileged::Result &r) {
+            lighting::runScene(spectrumRequest(p, b), this, [this, done](const privileged::Result &r) {
                 if (r.json.value("scene_approval_required").toBool()) stepDisposition_ = QStringLiteral("approval_required");
                 if (!r.ok()) { done(false, r.message().isEmpty() ? tr("failed") : r.message()); return; }
                 if (LightingTab *lt = win_->lighting()) lt->refreshIfClean();
@@ -2504,9 +2595,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (has(PlanStep::Zone4)) {
         addSoftStep("4-zone lighting", [this, z = s.zone4](Done done) {
             if (!lighting::zone4Present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, tr("no 4-zone keyboard here; skipped")); return; }
-            QJsonObject req = z;
-            req["op"] = "z4_set";
-            lighting::runScene(req, this, [this, done, eff = z.value("effect").toString()](const privileged::Result &r) {
+            lighting::runScene(zone4Request(z), this, [this, done, eff = z.value("effect").toString()](const privileged::Result &r) {
                 if (r.json.value("scene_approval_required").toBool()) stepDisposition_ = QStringLiteral("approval_required");
                 done(r.ok(), r.ok() ? eff : (r.message().isEmpty() ? tr("failed") : r.message()));
             }, approveSteps_);

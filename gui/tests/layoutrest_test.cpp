@@ -7,6 +7,8 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -16,6 +18,7 @@
 #include "../src/healthboard.h"
 #include "../src/homeparts.h"
 #include "../src/livetiles.h"
+#include "../src/pageparts.h"
 #include "../src/shell.h"
 #include "../src/theme.h"
 #include "../src/wraprow.h"
@@ -191,6 +194,44 @@ int main(int argc, char **argv) {
     columns.show();
     CHECK(unrest() == 0);
     CHECK(boxes[2]->y() == boxes[0]->y() && boxes[3]->y() > boxes[0]->y());
+
+    // A note above the bar of a page grows with its text.
+    QWidget footed;
+    auto *lines = new QVBoxLayout(&footed);
+    auto *remark = new QLabel(QStringLiteral("One line"));
+    remark->setWordWrap(true);
+    lines->addWidget(new QWidget, 1);
+    lines->addWidget(remark);
+    pageparts::finish(lines, new pageparts::ActionBar(nullptr, new QPushButton(QStringLiteral("Refresh")), nullptr));
+    footed.resize(500, 400);
+    footed.show();
+    CHECK(unrest() == 0);
+    remark->setText(QStringLiteral("One line\nand a second\nand a third"));
+    CHECK(unrest() == 0);
+    CHECK(remark->height() >= remark->heightForWidth(remark->width()));
+
+    // The dial turned past its top end stays there: through the open foot it must not land on the lowest offset.
+    auto *offset = new QLineEdit;
+    pageparts::FieldDial dial(offset, -50, 30);
+    dial.resize(200, 196);
+    dial.show();
+    run(20);
+    const auto hand = [&](QEvent::Type type, double degrees) {  // from the low end, clockwise
+        const double size = std::min({double(dial.width()), dial.height() * 1.08, 250.0}), a = (135 + degrees) * M_PI / 180;
+        const QPointF at(dial.width() / 2.0 + std::cos(a) * size * 0.45, dial.height() / 2.0 + size * 0.03 + std::sin(a) * size * 0.45);
+        QMouseEvent e(type, at, dial.mapToGlobal(at), Qt::LeftButton, type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&dial, &e);
+        return offset->text().toInt();
+    };
+    CHECK(hand(QEvent::MouseButtonPress, 135) == -10);
+    CHECK(hand(QEvent::MouseMove, 260) > 20);
+    for (const double past : {290., 330., 358., 380.}) CHECK(hand(QEvent::MouseMove, past) == 30);
+    CHECK(hand(QEvent::MouseMove, 300) == 30 && hand(QEvent::MouseMove, 135) == -10);
+    for (const double past : {20., -10., -60., -90.}) hand(QEvent::MouseMove, past);
+    CHECK(offset->text().toInt() == -50);
+    hand(QEvent::MouseButtonRelease, -90);
+    CHECK(hand(QEvent::MouseButtonPress, 340) == -50 && hand(QEvent::MouseButtonRelease, 340) == -50);
+    CHECK(hand(QEvent::MouseButtonPress, 290) == 30);
     std::puts("layout rest: ok");
     return 0;
 }

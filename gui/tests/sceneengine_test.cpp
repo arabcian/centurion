@@ -6,7 +6,9 @@
 #include "../src/mainwindow.h"
 #include "../src/notify.h"
 #include "../src/optimizetab.h"
+#include "../src/fwattrtab.h"
 #include "../src/platformprofile.h"
+#include "../src/presetapprovals.h"
 #include "../src/privileged.h"
 #include "../src/ryzentab.h"
 #include "../src/sceneicons.h"
@@ -137,6 +139,19 @@ int sceneTestHelper(int, char **argv) {
         if (request.value("approve").toBool()) put(approved, "1");
         else if (!QFile::exists(approved)) reply = {{"ok", false}, {"error", "not approved"}, {"scene_approval_required", true}};
     }
+    // As unlock.rs: an approval covers the exact request without its routing flags.
+    const auto record = [&](QJsonObject payload) {
+        for (const char *flag : {"scene", "approve", "hold"}) payload.remove(QLatin1String(flag));
+        const auto bytes = QJsonDocument(payload).toJson(QJsonDocument::Compact);
+        return dir + "/payloads/" + QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    };
+    if (request.value("approve").toBool()) put(record(request), "1");
+    if (request.value("op").toString() == "scene_approvals") {
+        QJsonArray approved;
+        for (const auto &payload : request.value("payloads").toArray()) approved << QFile::exists(record(payload.toObject()));
+        reply["approved"] = approved;
+        reply["pin_set"] = true;
+    }
     std::puts(QJsonDocument(reply).toJson(QJsonDocument::Compact).constData());
     return 0;
 }
@@ -172,7 +187,7 @@ int sceneEngineTest(int argc, char **argv) {
     if (test == "rule" || test == "tab")
         put(automation, R"({"auto":true,"on_ac":"A","on_battery":"Gone","on_resume":true,"rules":[{"process":"foo","scene":"B","gamemode":false}]})");
     if (test == "source") put(automation, R"({"auto":true,"on_ac":"A","on_battery":"B"})");
-    if (test == "limits") {  // before the window: its pages look for the firmware attributes
+    if (test == "limits" || test == "approvals") {  // before the window: its pages look for the firmware attributes
         // PL1 left sysfs and is written over WMI, as is the GPU's cTGP; dgpu_enable is never written.
         const QString attributes = qEnvironmentVariable("CENTURION_FWATTR_BASE");
         CHECK(!attributes.isEmpty() && !attributes.startsWith("/sys"));
@@ -562,6 +577,69 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(asked == 2 && step(e, "CPU curve") == "returned_ok");
         const auto sent = requests("ryzen-co-helper").last().value("params").toObject();
         CHECK(sent.value("value").toInt() == -40 && sent.value("allow_extreme").toBool());
+    } else if (test == "approvals") {
+        if (!window.ryzen_) window.ryzen_ = new RyzenTab;
+        const auto collect = [&] {
+            presetapprovals::Report report;
+            bool answered = false;
+            window.collectApprovals([&](const presetapprovals::Report &r) { report = r; answered = true; });
+            QElapsedTimer t;
+            t.start();
+            while (!answered && t.elapsed() < 15000) wait(20);
+            CHECK(answered);
+            return report;
+        };
+        using presetapprovals::Waiting;
+        const auto find = [](const presetapprovals::Report &report, Waiting::Kind kind, const char *name) {
+            for (const auto &w : report.waiting) if (w.kind == kind && w.name == QLatin1String(name)) return w.reason + '|' + w.usedBy;
+            return QString();
+        };
+        put(ryzen::profilesDir() + "/UV.json", R"({"coall":-10,"advanced":{"tctl":80,"igpu":-5}})");
+        put(OptimizeTab::presetsDir() + "/Mine.json", R"({"values":{"vm.swappiness":10}})");
+        scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55},"cpu_curve":{"profile":"UV"},"fan_table":[1,2,3,4,5,6,7,8,9,10],
+            "command":"/bin/true c","studio":{"before":"/bin/true b","after":"/bin/true a","exit":"/bin/true x"}})");
+        scene("K", R"({"studio":{"parent":"B"}})");  // what a child inherits needs the same approvals
+        scene("T", R"({"tuning":{"profile":"Mine"}})");
+        const auto needed = e.approvalRequests(*scenes::resolve(*scenes::load("B")), FwattrTab::discover());
+        QStringList steps;
+        for (const auto &request : needed) steps << request.step;
+        CHECK(steps == QStringList({"Firmware limits", "CPU curve", "CPU curve", "Fan curve", "Command",
+                                    "Hook · before", "Hook · after", "Hook · exit"}));
+        auto report = collect();
+        CHECK(find(report, Waiting::Scene, "A").isEmpty());  // a power profile needs no approval
+        CHECK(find(report, Waiting::Scene, "B").contains("Firmware limits") && find(report, Waiting::Scene, "B").contains("Fan curve"));
+        CHECK(!find(report, Waiting::Scene, "K").isEmpty());
+        CHECK(find(report, Waiting::CpuTrial, "B").contains("igpu") && !find(report, Waiting::CpuTrial, "B").contains("tctl"));
+        CHECK(find(report, Waiting::Preset, "Mine").startsWith("Never approved"));
+        for (const auto &w : report.waiting) CHECK(w.kind != Waiting::Preset || w.name == "Mine");  // unused built-ins stay out
+        CHECK(!report.notes.isEmpty());  // no tune-helper here: said, not hidden
+        // Applying the scene by hand sends exactly the requests that were asked about, so nothing but the trial is left.
+        e.apply("B", "manual");
+        idle(e);
+        report = collect();
+        if (!find(report, Waiting::Scene, "B").isEmpty()) std::fprintf(stderr, "still waiting: %s\n", qPrintable(find(report, Waiting::Scene, "B")));
+        CHECK(find(report, Waiting::Scene, "B").isEmpty() && find(report, Waiting::Scene, "K").isEmpty());
+        CHECK(!find(report, Waiting::CpuTrial, "B").isEmpty());
+        // One changed value waits again.
+        scene("B", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":60},"cpu_curve":{"profile":"UV"},"command":"/bin/true c"})");
+        const auto changed = find(collect(), Waiting::Scene, "B");
+        CHECK(changed.contains("Firmware limits") && !changed.contains("CPU curve") && !changed.contains("Command"));
+        // The window: opens once, lists the rows and names the page of the chosen one.
+        window.showApprovalList(false);
+        window.showApprovalList(false);
+        const auto dialogs = window.findChildren<QDialog *>("presetApprovalList");
+        CHECK(dialogs.size() == 1);
+        auto *table = dialogs.first()->findChild<QTreeWidget *>();
+        QElapsedTimer t;
+        t.start();
+        while (!table->topLevelItemCount() && t.elapsed() < 15000) wait(20);
+        CHECK(table->topLevelItemCount() == collect().waiting.size());
+        auto *open = dialogs.first()->findChild<QPushButton *>("presetApprovalOpen");
+        for (int i = 0; i < table->topLevelItemCount(); ++i) {
+            table->setCurrentItem(table->topLevelItem(i));
+            const auto kind = table->topLevelItem(i)->data(0, Qt::UserRole).toInt();
+            CHECK(open->text() == (kind == Waiting::Scene ? "Open Scenes" : kind == Waiting::CpuTrial ? "Open CPU Curve" : "Open Optimizations"));
+        }
     } else if (test == "options") {  // SC-22, SC-31, K-02
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();

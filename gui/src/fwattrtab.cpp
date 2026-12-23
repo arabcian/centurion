@@ -7,6 +7,7 @@
 #include <QFontMetrics>
 #include <memory>
 #include "fwattrtab.h"
+#include "hometab.h"
 #include "nextbootcheck.h"
 #include <QDir>
 #include <QFile>
@@ -577,13 +578,9 @@ void FwattrTab::refreshLockState() {
         setBusy(busy_);
     }
     if (locked) {
-        QString label = *profile;
-        label.replace('-', ' ');
-        if (!label.isEmpty()) label[0] = label[0].toUpper();
-        banner_->setText(QStringLiteral(
-            "Power profile is currently \"%1\", not Custom. The firmware only accepts changes to these "
+        banner_->setText(tr("Power profile is currently \"%1\", not Custom. The firmware only accepts changes to these "
             "attributes in Custom mode, so editing is disabled here. Switch to Custom on the Home tab to unlock it.")
-            .arg(label));
+            .arg(HomeTab::profileLabel(*profile)));
         banner_->show();
     } else {
         banner_->hide();

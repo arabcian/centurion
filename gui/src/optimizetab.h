@@ -13,6 +13,9 @@
 #include <QHash>
 #include <QSet>
 #include <QJsonObject>
+#include "presetapprovals.h"
+#include <QMap>
+#include <QStringList>
 #include <QWidget>
 #include <functional>
 
@@ -80,6 +83,9 @@ public:
     /// The root-owned approved copy of `name` exists and still holds `values`.
     static bool storeFresh(const QString &name, const QJsonObject &preset, QByteArray *storeBytes = nullptr);
     void setPresetApprovalCheck(bool running, bool complete);
+    /// Presets (and the startup copy) that wait for approval, judged by the latest presetapprovals::check().
+    /// `sceneUse`: preset name -> scenes that use it. Built-in presets nobody edited or uses are left out.
+    QList<presetapprovals::Waiting> waitingApprovals(const QMap<QString, QStringList> &sceneUse) const;
 
     static bool validPresetName(const QString &n);
     static QString presetsDir();
@@ -89,6 +95,7 @@ Q_SIGNALS:
     /// Optimizations → Game launch "Detect games started from Heroic and Bottles" toggled.
     void detectLaunchersChanged(bool on);
     void presetApprovalCheckRequested();
+    void waitingApprovalsRequested();
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -203,6 +210,7 @@ private:
     Row *row(const QString &key);
 
     QJsonObject collectValues() const;
+    QJsonObject valuesToApply(const QString &home = {}) const;  // what Apply takes: home as in applySelected()
     QJsonObject collectRun() const;
     /// How a preset's rows were filled by loadPresetObject.
     struct Fill { int preset = 0, boot = 0, live = 0, unchecked = 0, radios = 0; };
@@ -302,6 +310,7 @@ private:
     QPushButton *defaultsBtn_ = nullptr;
     QPushButton *presetSave_ = nullptr, *presetApply_ = nullptr;
     QPushButton *presetApprovalCheck_ = nullptr;
+    QPushButton *presetApprovalList_ = nullptr;
     QPushButton *presetLoad_ = nullptr, *presetDelete_ = nullptr;
     QPushButton *restoreBtn_ = nullptr, *applyBtn_ = nullptr, *gameBtn_ = nullptr, *bootBtn_ = nullptr, *bootClear_ = nullptr;
     QComboBox *presetCombo_ = nullptr, *affinity_ = nullptr, *autoGoal_ = nullptr, *autoMode_ = nullptr;

@@ -11,14 +11,15 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
-#include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace presetapprovals {
@@ -30,11 +31,34 @@ struct Entry {
 };
 struct Scan {
     QHash<QString, Entry> copies;
+    BootCopy boot;
     bool available = false;
 };
 Scan &lastScan() {
     static Scan scan;
     return scan;
+}
+
+/// tune-helper's reason in the user's language, as far as it is one of the known ones.
+QString explain(CopyStatus status, const QString &helper) {
+    if (status == CopyStatus::Current) return {};
+    if (status == CopyStatus::Unknown) return QCoreApplication::translate("PresetApprovals", "The approved copy cannot be read");
+    const auto prefix = QStringLiteral("this version approves different values for: ");
+    if (helper.startsWith(prefix)) return QCoreApplication::translate("PresetApprovals", "This version approves different values for: %1").arg(helper.mid(prefix.size()));
+    return QCoreApplication::translate("PresetApprovals", "This version no longer accepts the approved copy: %1").arg(helper);
+}
+
+/// One record of the reply; nullopt = malformed.
+std::optional<Entry> readEntry(const QJsonObject &record) {
+    const auto current = record.value(QStringLiteral("current"));
+    const auto digest = record.value(QStringLiteral("sha256")).toString().toLatin1();
+    if ((!current.isBool() && !current.isNull())
+        || (!digest.isEmpty() && (digest.size() != 64 || QByteArray::fromHex(digest).toHex() != digest))
+        || (current.toBool() && digest.isEmpty())) return std::nullopt;
+    auto status = CopyStatus::Unknown;
+    if (current.isBool() && !digest.isEmpty())
+        status = current.toBool() ? CopyStatus::Current : CopyStatus::Stale;
+    return Entry{status, record.value(QStringLiteral("reason")).toString(), digest};
 }
 
 CheckResult cacheReply(const QByteArray &out) {
@@ -48,19 +72,18 @@ CheckResult cacheReply(const QByteArray &out) {
     auto result = CheckResult::Complete;
     const auto presets = records.toObject();
     for (auto it = presets.constBegin(); it != presets.constEnd(); ++it) {
-        const auto record = it.value().toObject();
-        const auto current = record.value(QStringLiteral("current"));
-        const auto digest = record.value(QStringLiteral("sha256")).toString().toLatin1();
-        if ((!current.isBool() && !current.isNull())
-            || (!digest.isEmpty() && (digest.size() != 64 || QByteArray::fromHex(digest).toHex() != digest))
-            || (current.toBool() && digest.isEmpty())) return CheckResult::Failed;
-
-        auto status = CopyStatus::Unknown;
-        if (current.isBool() && !digest.isEmpty())
-            status = current.toBool() ? CopyStatus::Current : CopyStatus::Stale;
-        if (status == CopyStatus::Unknown) result = CheckResult::Partial;
-        found.insert(it.key(), {status, record.value(QStringLiteral("reason")).toString(), digest});
+        const auto entry = readEntry(it.value().toObject());
+        if (!entry) return CheckResult::Failed;
+        if (entry->status == CopyStatus::Unknown) result = CheckResult::Partial;
+        found.insert(it.key(), *entry);
     }
+    BootCopy bootCopy;
+    if (const auto record = reply.value(QStringLiteral("boot")); record.isObject()) {
+        const auto entry = readEntry(record.toObject());
+        if (!entry) return CheckResult::Failed;
+        bootCopy = {true, record.toObject().value(QStringLiteral("preset")).toString(), explain(entry->status, entry->reason)};
+    }
+    scan.boot = bootCopy;
     scan.copies = std::move(found);
     scan.available = true;
     return result;
@@ -116,60 +139,127 @@ bool stale(const QString &name, const QByteArray &storeBytes) {
         && (it->sha256.isEmpty() || matches(*it, storeBytes));
 }
 
-QList<Stale> list() {
-    QList<Stale> out;
+QString reason(const QString &name) {
+    const auto &scan = lastScan();
+    const auto it = scan.copies.constFind(name);
+    return scan.available && it != scan.copies.constEnd() ? explain(it->status, it->reason) : QString();
+}
+
+QStringList notCurrent() {
+    QStringList out;
     const auto &scan = lastScan();
     if (!scan.available) return out;
-    for (auto it = scan.copies.constBegin(); it != scan.copies.constEnd(); ++it) {
-        if (it->status == CopyStatus::Stale) out.append({it.key(), it->reason});
-    }
-    std::sort(out.begin(), out.end(), [](const Stale &a, const Stale &b) { return a.name.localeAwareCompare(b.name) < 0; });
+    for (auto it = scan.copies.constBegin(); it != scan.copies.constEnd(); ++it)
+        if (it->status != CopyStatus::Current) out << it.key();
+    out.sort();
     return out;
 }
 
-void showList(QWidget *parent, std::function<void()> openOptimizations) {
-    const auto stale = list();
-    if (stale.isEmpty()) return;
+BootCopy boot() { return lastScan().available ? lastScan().boot : BootCopy(); }
+
+static QString kindLabel(Waiting::Kind kind) {
+    switch (kind) {
+    case Waiting::Preset: return QCoreApplication::translate("PresetApprovals", "Optimizations preset");
+    case Waiting::Startup: return QCoreApplication::translate("PresetApprovals", "Startup preset");
+    case Waiting::Scene: return QCoreApplication::translate("PresetApprovals", "Scene");
+    case Waiting::CpuTrial: return QCoreApplication::translate("PresetApprovals", "Advanced CPU settings");
+    }
+    return {};
+}
+static QString pageFor(int kind) {
+    return kind == Waiting::Scene ? QStringLiteral("Scenes") : kind == Waiting::CpuTrial ? QStringLiteral("Ryzen Curve") : QStringLiteral("Optimizations");
+}
+
+static void openList(QWidget *parent, const Collect &collect, const std::function<void(const QString &)> &openPage, const Report *first) {
     auto *dialog = new QDialog(parent);
-    dialog->setObjectName(QStringLiteral("presetApprovalsAfterUpdate"));
+    dialog->setObjectName(QStringLiteral("presetApprovalList"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QCoreApplication::translate("PresetApprovals", "Presets to approve again"));
-    dialog->resize(760, 420);
+    dialog->setWindowTitle(QCoreApplication::translate("PresetApprovals", "Waiting for approval"));
+    dialog->resize(900, 600);
     auto *layout = new QVBoxLayout(dialog);
     auto *intro = new QLabel(QCoreApplication::translate("PresetApprovals",
-        "This version of Centurion checks some settings differently, so the earlier approval of these presets no "
-        "longer covers them. They are no longer marked as approved. Until you approve them again, applying them "
-        "(also from a scene or a game launch) can be refused or leave settings out."));
+        "Centurion applies only values you have approved with your PIN. Until you approve the entries below, scenes, game "
+        "launches and startup skip them, refuse them or keep using the older approved values."));
     intro->setWordWrap(true);
     layout->addWidget(intro);
+    auto *state = new QLabel;
+    state->setObjectName(QStringLiteral("presetApprovalState"));
+    state->setWordWrap(true);
+    layout->addWidget(state);
     auto *table = new QTreeWidget;
     table->setRootIsDecorated(false);
-    table->setHeaderLabels({QCoreApplication::translate("PresetApprovals", "Preset"),
-                            QCoreApplication::translate("PresetApprovals", "What changed")});
-    for (const auto &s : stale) {
-        auto *item = new QTreeWidgetItem(table, {s.name, s.reason});
-        item->setToolTip(1, s.reason);
-    }
-    table->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    table->header()->setStretchLastSection(true);
+    table->setWordWrap(true);
+    table->setHeaderLabels({QCoreApplication::translate("PresetApprovals", "Name"),
+                            QCoreApplication::translate("PresetApprovals", "Kind"),
+                            QCoreApplication::translate("PresetApprovals", "Why it waits"),
+                            QCoreApplication::translate("PresetApprovals", "Used by")});
+    table->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->header()->setStretchLastSection(false);
+    table->header()->setSectionResizeMode(2, QHeaderView::Stretch);
     layout->addWidget(table, 1);
     auto *steps = new QLabel(QCoreApplication::translate("PresetApprovals",
-        "To approve a preset again:\n"
-        "1. Unlock Centurion with your PIN (the lock button at the top).\n"
-        "2. Open Optimizations and pick the preset marked \"Approval needs review\".\n"
-        "3. Press Apply preset and answer Yes. Centurion approves the values this version accepts and applies them.\n"
-        "A scene that uses the preset can be approved the same way: apply it once from the Scenes tab while unlocked."));
+        "How to approve: unlock Centurion with your PIN (the lock button at the top), then:\n"
+        "• Optimizations preset: pick it in Optimizations, press Apply preset and answer Yes.\n"
+        "• Startup preset: load the preset in Optimizations and press Apply at boot (administrator password).\n"
+        "• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.\n"
+        "• Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.\n"
+        "Built-in presets that you have not used are not listed."));
     steps->setWordWrap(true);
     layout->addWidget(steps);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    auto *open = buttons->addButton(QCoreApplication::translate("PresetApprovals", "Open Optimizations"), QDialogButtonBox::AcceptRole);
-    QObject::connect(open, &QPushButton::clicked, dialog, [dialog, openOptimizations] {
-        if (openOptimizations) openOptimizations();
-        dialog->close();
-    });
-    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+    auto *open = buttons->addButton(QString(), QDialogButtonBox::ActionRole);
+    open->setObjectName(QStringLiteral("presetApprovalOpen"));
+    auto *again = buttons->addButton(QCoreApplication::translate("PresetApprovals", "Check again"), QDialogButtonBox::ActionRole);
     layout->addWidget(buttons);
+
+    const auto selected = [table] { const auto *item = table->currentItem(); return item ? item->data(0, Qt::UserRole).toInt() : int(Waiting::Preset); };
+    const auto retitle = [open, selected] {
+        const auto kind = selected();
+        open->setText(kind == Waiting::Scene ? QCoreApplication::translate("PresetApprovals", "Open Scenes")
+                      : kind == Waiting::CpuTrial ? QCoreApplication::translate("PresetApprovals", "Open CPU Curve")
+                      : QCoreApplication::translate("PresetApprovals", "Open Optimizations"));
+    };
+    const auto fill = [table, state, again, retitle](const Report &report) {
+        table->clear();
+        for (const auto &w : report.waiting) {
+            auto *item = new QTreeWidgetItem(table, {w.name, kindLabel(w.kind), w.reason, w.usedBy});
+            item->setData(0, Qt::UserRole, int(w.kind));
+            item->setToolTip(2, w.reason);
+            item->setToolTip(3, w.usedBy);
+        }
+        if (table->topLevelItemCount()) table->setCurrentItem(table->topLevelItem(0));
+        QStringList lines{!report.waiting.isEmpty() ? QCoreApplication::translate("PresetApprovals", "%1 waiting for approval.").arg(report.waiting.size())
+                          : report.notes.isEmpty() ? QCoreApplication::translate("PresetApprovals", "Nothing is waiting for approval.")
+                          : QCoreApplication::translate("PresetApprovals", "Nothing found, but not everything could be checked.")};
+        state->setText((lines + report.notes).join(QLatin1Char('\n')));
+        again->setEnabled(true);
+        retitle();
+    };
+    const auto refresh = [dialog = QPointer<QDialog>(dialog), collect, fill, state, again] {
+        again->setEnabled(false);
+        state->setText(QCoreApplication::translate("PresetApprovals", "Checking…"));
+        collect([dialog, fill](const Report &report) { if (dialog) fill(report); });
+    };
+    QObject::connect(table, &QTreeWidget::currentItemChanged, dialog, retitle);
+    QObject::connect(again, &QPushButton::clicked, dialog, refresh);
+    QObject::connect(open, &QPushButton::clicked, dialog, [openPage, selected] { if (openPage) openPage(pageFor(selected())); });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+    retitle();
+    if (first) fill(*first); else refresh();
     dialog->show();
     dialog->raise();
+}
+
+void showList(QWidget *parent, Collect collect, std::function<void(const QString &)> openPage, bool onlyIfWaiting) {
+    if (auto *open = parent->findChild<QDialog *>(QStringLiteral("presetApprovalList"))) {
+        open->raise();
+        open->activateWindow();
+        return;
+    }
+    if (!onlyIfWaiting) { openList(parent, collect, openPage, nullptr); return; }
+    collect([parent = QPointer<QWidget>(parent), collect, openPage](const Report &report) {
+        if (parent && !report.waiting.isEmpty() && !parent->findChild<QDialog *>(QStringLiteral("presetApprovalList")))
+            openList(parent, collect, openPage, &report);
+    });
 }
 }  // namespace presetapprovals
