@@ -8,6 +8,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Home: larger processor readings, icons on the power profiles
 - The readings beside the processor and graphics dials (CPU power, CCD0 / CCD1, the NVIDIA GPU's state) are in larger type.
 - The power profiles show the drawn icons of the tray menu and the notifications instead of coloured dots.
+- In a narrow window the name of the active power profile is no longer cut.
 
 ### Fixed: findings of the 2026-12-23 review
 - **Scenes:** a captured read-only firmware value (`gpu_mode`, `dgpu_enable`, `dgpu_didvid`) no longer makes a scene partial, so its

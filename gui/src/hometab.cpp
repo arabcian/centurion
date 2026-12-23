@@ -343,7 +343,15 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     b->setMinimumHeight(28);
     b->setMaximumHeight(theme::experimentalEnabled() ? 56 : 38);
-    theme::bindPresentation(b, [b, profile] {
+    // The active key is bold, which its size hint does not know: without the room its last letter is cut.
+    const auto reserveBold = [b] {
+        b->ensurePolished();
+        QFont bold = b->font();
+        bold.setWeight(QFont::Bold);
+        const int extra = QFontMetrics(bold).horizontalAdvance(b->text()) - b->fontMetrics().horizontalAdvance(b->text());
+        b->setMinimumWidth(b->sizeHint().width() + std::max(0, extra));
+    };
+    theme::bindPresentation(b, [b, profile, reserveBold] {
         const QString accent = theme::profileAccent(profile);
         const QByteArray a = accent.toLatin1();
         if (theme::experimentalEnabled()) {
@@ -355,6 +363,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
                 "QPushButton:checked { background: %6; color: %5; border-color: %7; font-weight: 700; }")
                 .arg(theme::rgba(theme::FG, 0.02), theme::FG_DIM, theme::BORDER_SOFT, theme::rgba(theme::FG, 0.06), theme::FG,
                      theme::rgba(a.constData(), 0.11), theme::rgba(a.constData(), 0.40)));
+            reserveBold();
             return;
         }
         // A plate per profile with its LED colour on the left edge; the active one is lit
@@ -369,6 +378,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
                  theme::rgba(a.constData(), 0.30), theme::rgba(a.constData(), 1.0), theme::rgba(a.constData(), 0.45),
                  theme::rgba(a.constData(), 0.10), theme::rgba(a.constData(), 0.55))
             .arg(theme::rgba(a.constData(), 0.03)));
+        reserveBold();
     });
     return b;
 }
