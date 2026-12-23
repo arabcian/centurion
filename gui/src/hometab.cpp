@@ -860,7 +860,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                   {QStringLiteral("power"),profileBox},{QStringLiteral("devices"),dev}};
     }
     {
-        auto *gridHost = new QWidget;
+        auto *gridHost = experimental ? new homeparts::Workspace : new QWidget;
         if (experimental) gridHost->setObjectName(QStringLiteral("homeWorkspace"));
         auto *cells = new QGridLayout(gridHost);
         cells->setContentsMargins(0,0,0,0); cells->setSpacing(experimental ? theme::GAP_M : 6);
@@ -2520,6 +2520,11 @@ void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &plac
         h->setContentsMargins(0, 0, 0, 0);
         auto *box = new QComboBox;
         box->setToolTip(tip);
+        if (theme::experimentalEnabled()) {
+            // Two of them share a row of the switches: a long choice is cut there, not the card made wider.
+            box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            box->setMinimumContentsLength(4);
+        }
         h->addWidget(new QLabel(text));
         h->addWidget(box, 1);
         place(cell, true);

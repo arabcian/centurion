@@ -549,9 +549,9 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-columnbox-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME columnbox COMMAND centurion-columnbox-test)
     set_tests_properties(columnbox PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
-    add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/wraprow.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
+    add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/sceneicons.cpp src/sceneicons.h src/wraprow.h src/healthboard.h src/homeparts.h src/experimentalui.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
         src/theme.cpp src/theme.h)
-    target_link_libraries(centurion-layoutrest-test PRIVATE Qt6::Widgets)
+    target_link_libraries(centurion-layoutrest-test PRIVATE Qt6::Widgets Qt6::Svg)
     target_compile_definitions(centurion-layoutrest-test PRIVATE QT_NO_KEYWORDS CENTURION_VERSION="fixture")
     add_test(NAME layoutrest COMMAND centurion-layoutrest-test)
     set_tests_properties(layoutrest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
