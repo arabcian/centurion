@@ -738,6 +738,8 @@ QPushButton:disabled, QPushButton#btnAccent:disabled, QPushButton#btnDanger:disa
 QPushButton#btnMini { padding: 0 7px; min-height: 14px; font-size: 8pt; border-radius: 6px; }
 QToolButton { background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 2px; }
 QToolButton:hover { background: @BG3; border-color: @BORDER; }
+QToolButton#infoMark { color: @ACCENT; border: 1px solid @ACCENT_LINE; border-radius: 7px; padding: 0;
+    min-width: 12px; max-width: 12px; min-height: 12px; max-height: 12px; font-size: 7pt; font-weight: 700; }
 QToolButton#lockButton { background: @BUTTON_FACE; border-color: @BORDER;
   border-top-color: @LIT_EDGE; border-bottom-color: @PANEL_SHADOW; padding: 0 22px 0 8px; }
 QToolButton#lockButton:hover, QToolButton#lockButton:focus { border-color: @ACCENT; }

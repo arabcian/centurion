@@ -81,6 +81,7 @@ private:
     QComboBox *profile_, *cpu_ = nullptr, *gpu_, *tuning_;
     QComboBox *fan_ = nullptr;
     QComboBox *lightProfile_ = nullptr, *lightBright_ = nullptr;  // only with a Spectrum keyboard
+    QPushButton *fwSummary_;
     QLabel *fwLabel_;
     QLabel *gpuLabel_ = nullptr;
     QPushButton *fwCapture_, *fwClear_, *fanClear_ = nullptr;
