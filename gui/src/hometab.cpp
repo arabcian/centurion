@@ -2626,6 +2626,19 @@ void HomeTab::refreshDevice() {
     applyDevice(readDevice(devicePaths()));
 }
 
+// A label asks for a new page layout with every text unless its size is fixed. This gives it the room its number of
+// digits can need, so a changing speed neither moves its neighbours nor measures the page again.
+static void holdReading(QLabel *label, const QString &text) {
+    const QFontMetrics metrics = label->fontMetrics();
+    int width = 0;
+    for (char digit = '0'; digit <= '9'; ++digit) {
+        QString widest = text;
+        for (QChar &c : widest) if (c.isDigit()) c = QLatin1Char(digit);
+        width = std::max(width, metrics.horizontalAdvance(widest));
+    }
+    label->setFixedSize(width + 1, metrics.height());
+}
+
 void HomeTab::applyDevice(const DeviceSnap &snap) {
     if (devicePending_ > 0) return;  // a write started while the snapshot was taken: its callback refreshes
     if (snap.fans.size() != fans_.size() || snap.toggles.size() != toggles_.size()) return;  // rows rebuilt meanwhile
@@ -2715,6 +2728,7 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     for (int i = 0; i < fans_.size(); ++i) {
         const FanRow &f = fans_[i];
         const QString rpmText = (snap.fans[i].first >= 0 ? QString::number(snap.fans[i].first) : QString()) + QStringLiteral(" RPM");
+        if (f.rotor) holdReading(f.rpm, rpmText);  // each time: the font can change under a speed that does not
         if (f.rpm->text() != rpmText) f.rpm->setText(rpmText);
         if (f.rotor) f.rotor->setShare(std::clamp(double(snap.fans[i].first) / f.max, 0.0, 1.0));
         const int target = targetOf(i);
