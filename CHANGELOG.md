@@ -162,8 +162,9 @@ Findings: `docs/SCENES_HATA_DENETIMI_2026-12-22_TR.md`. Tested with a simulated 
 ### Live effects
 Details: `docs/LIGHTING_KALAN_ISLER_DEVIR_2026-12-22_TR.md`. Checked with simulated input on the real 319-lamp layout, not on
 a keyboard.
-- Effects span the keys and continue on the rear and front light strips. Every sound and screen effect was reworked; the
-  handbook describes them. New screen effect: **Rain glass**.
+- Effects span the keys and continue on the rear and front light strips. Every sound effect was reworked; the
+  handbook describes them. New screen effect: **Rain glass**. The rework of the other nine screen effects was taken back:
+  they look as they did before.
 - The beat is tracked on a grid from 86 to 176 beats per minute, so a loud bass line or a missing kick no longer stops the
   effects that follow it.
 - Switching effects fades for 0.3 s. A flash of the whole keyboard rises over several frames, at most three times a second.
