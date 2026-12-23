@@ -28,7 +28,9 @@
 #include <mutex>
 #include <utility>
 #include <thread>
+#include <climits>
 #include <sys/utsname.h>
+#include <unistd.h>
 
 namespace sysinfo {
 
@@ -252,7 +254,8 @@ struct Chip {
     QList<TempInput> temp;
     QList<Input> fan, power;
     std::optional<sensorincarnation::Identity> identity;
-    QString canonical;
+    QString canonical, device;  // resolved paths of the chip and of the hardware it hangs off
+    QByteArray link;            // text of the class symlink; empty for a plain directory
     struct Name {
         QMutex mutex;
         QString value;
@@ -260,13 +263,20 @@ struct Chip {
     std::shared_ptr<Name> cachedName = std::make_shared<Name>();
     QString name(bool *busy = nullptr) const;
 };
+static QByteArray linkText(const QByteArray &path) {
+    char text[PATH_MAX];
+    const ssize_t n = ::readlink(path.constData(), text, sizeof text);
+    return n > 0 ? QByteArray(text, n) : QByteArray();
+}
+// Runs before and after every sensor read. The class link names the whole device path, so its text and the
+// directory's inode identify the chip without resolving each path component again.
 static bool chipCurrent(const Chip &c) {
 #ifdef CENTURION_HOME_TEST
     extern std::function<void()> testChipCheck;
     if (testChipCheck) testChipCheck();
 #endif
-    return !c.canonical.isEmpty() && QFileInfo(c.path).canonicalFilePath() == c.canonical &&
-        sensorincarnation::same(QFile::encodeName(c.path).constData(),c.identity);
+    const auto path = QFile::encodeName(c.path);
+    return !c.canonical.isEmpty() && linkText(path) == c.link && sensorincarnation::same(path.constData(), c.identity);
 }
 // Copies of the same incarnation share a name lookup. A failed read is
 // retryable and can never authorize a sensor with an unknown driver.
@@ -379,10 +389,12 @@ static QList<Chip> scanChips() {
 #endif
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name)) {
         const QString p = d.filePath(e);
-        const auto identity = sensorincarnation::identify(QFile::encodeName(p).constData());
+        const auto bytes = QFile::encodeName(p);
+        const auto link = linkText(bytes);
+        const auto identity = sensorincarnation::identify(bytes.constData());
         const auto canonical = QFileInfo(p).canonicalFilePath();
         if (!identity || canonical.isEmpty()) continue;
-        Chip c{p, {}, {}, {}, identity, canonical};
+        Chip c{p, {}, {}, {}, identity, canonical, QFileInfo(p + QStringLiteral("/device")).canonicalFilePath(), link};
         scanInputs(c);
         if (chipCurrent(c)) out.append(std::move(c));
     }
@@ -468,7 +480,7 @@ static std::optional<PresentationReading> cpuDisplay(const Chip &c) {
     if (hottest >= 0) t += SEP + QStringLiteral("hottest core %1°C").arg(hottest / 1000.0, 0, 'f', 0);
     if (!chipCurrent(c)) return std::nullopt;
     PresentationReading r{t, {{QStringLiteral("cpu_temp_c"), *main}}};
-    r.metrics.append({QStringLiteral("cpu_temp_c"), temperatureInput(c)->path, QFileInfo(c.path + "/device").canonicalFilePath(), MetricUnit::Celsius, *main});
+    r.metrics.append({QStringLiteral("cpu_temp_c"), temperatureInput(c)->path, c.device, MetricUnit::Celsius, *main});
     r.sources = std::move(sources);
     return r;
 }
@@ -499,7 +511,7 @@ static std::optional<PresentationReading> read_fans() {
                 // Another driver's zero does not take the reading over: the source would change with every fan start.
                 if (auto rpm = chipRead(c, f.path, &sources); rpm && (*rpm > 0 || (*rpm == 0 && !rpmByIndex.contains(f.index)))) {
                     rpmByIndex.insert(f.index, *rpm);
-                    provenance.insert(f.index, {QStringLiteral("fan%1_rpm").arg(f.index), f.path, QFileInfo(c.path + "/device").canonicalFilePath(), MetricUnit::Rpm, double(*rpm)});
+                    provenance.insert(f.index, {QStringLiteral("fan%1_rpm").arg(f.index), f.path, c.device, MetricUnit::Rpm, double(*rpm)});
                 }
     }
     QStringList l; QMap<QString, double> values;
@@ -525,7 +537,7 @@ static std::optional<PresentationReading> read_storage() {
             l << QStringLiteral("NVMe %1 %2°C").arg(n).arg(*t, 0, 'f', 0);
             const auto key = QStringLiteral("nvme%1_temp_c").arg(n);
             values.insert(key, *t);
-            metrics.append({key, temperatureInput(c)->path, QFileInfo(c.path + "/device").canonicalFilePath(), MetricUnit::Celsius, *t});
+            metrics.append({key, temperatureInput(c)->path, c.device, MetricUnit::Celsius, *t});
         }
     }
     if (values.isEmpty()) return std::nullopt;
@@ -563,7 +575,7 @@ static std::optional<PresentationReading> read_power() {
             if (l.size() >= 4 && values.contains(key)) continue;
             if (auto uw = chipRead(c, f.path, &sources); uw && *uw > 0) {
                 if (l.size() < 4) l << QStringLiteral("%1 %2 W").arg(name).arg(*uw / 1e6, 0, 'f', 1);
-                if (!values.contains(key)) { values.insert(key, *uw / 1e6); metrics.append({key,f.path,QFileInfo(c.path + "/device").canonicalFilePath(),MetricUnit::Watts,*uw / 1e6}); }
+                if (!values.contains(key)) { values.insert(key, *uw / 1e6); metrics.append({key,f.path,c.device,MetricUnit::Watts,*uw / 1e6}); }
             }
         }
     }
@@ -585,7 +597,7 @@ static std::optional<PresentationReading> read_igpu() {
         if (auto hz = chipRead(c, c.path + "/freq1_input", &sources)) b << QStringLiteral("%1MHz").arg(*hz / 1000000);
         if (b.isEmpty() || !chipCurrent(c)) continue;
         PresentationReading r{joined(b), values};
-        if (values.contains(QStringLiteral("igpu_temp_c"))) r.metrics.append({QStringLiteral("igpu_temp_c"),temperatureInput(c)->path,QFileInfo(c.path + "/device").canonicalFilePath(),MetricUnit::Celsius,values.value(QStringLiteral("igpu_temp_c"))});
+        if (values.contains(QStringLiteral("igpu_temp_c"))) r.metrics.append({QStringLiteral("igpu_temp_c"),temperatureInput(c)->path,c.device,MetricUnit::Celsius,values.value(QStringLiteral("igpu_temp_c"))});
         r.sources = std::move(sources);
         return r;
     }

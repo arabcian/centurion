@@ -2,8 +2,12 @@
 // System tools reports over a fake sysfs / procfs tree and synthetic EDIDs: no real hardware is read.
 #include <cmath>
 #include <algorithm>
+#include <atomic>
 #include <unistd.h>
+#include <thread>
+#include <vector>
 #include "../src/diagnostictools.h"
+#include "../src/diagsources.h"
 #include "../src/systemdiagnostics.h"
 #include "../src/hierarchyviewmodel.h"
 
@@ -694,5 +698,18 @@ int main(int argc, char **argv) {
     CHECK(has(k, Level::Review, QStringLiteral("not installed")));
     CHECK(has(systemdiagnostics::kernelDeps({}, {}, root), Level::Unknown, QStringLiteral("not readable")));
     CHECK(has(systemdiagnostics::kernelDeps({}, {}, root), Level::Review, QStringLiteral("no driver")));  // the fake GPU above
+
+    // ── Device names are asked for by report workers and the window at the same time.
+    std::vector<std::thread> readers;
+    std::atomic<int> wrong = 0;
+    for (int t = 0; t < 8; ++t)
+        readers.emplace_back([&wrong] {
+            for (int i = 0; i < 400; ++i) {
+                const QString device = QStringLiteral("%1").arg(i, 4, 16, QLatin1Char('0'));
+                wrong += !diagsrc::pciName(QStringLiteral("0xfffe"), device, QStringLiteral("0x030000")).contains(QStringLiteral("(fffe:") + device);
+            }
+        });
+    for (auto &reader : readers) reader.join();
+    CHECK(wrong == 0);
     return 0;
 }

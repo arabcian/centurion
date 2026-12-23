@@ -171,6 +171,22 @@ protected:
     }
 };
 
+// The colour theme chooser. Its previews (one picture per theme) are drawn when it is first pointed at or
+// focused, not at every start; only the current theme has its own from the beginning.
+class ThemeBox final : public QComboBox {
+protected:
+    bool event(QEvent *event) override {
+        if (!drawn_ && (event->type() == QEvent::Enter || event->type() == QEvent::FocusIn)) {
+            drawn_ = true;
+            for (int i = 0; i < count(); ++i) setItemIcon(i, theme::themePreviewIcon(itemData(i).toString()));
+        }
+        return QComboBox::event(event);
+    }
+
+private:
+    bool drawn_ = false;
+};
+
 // Device | Hardware & Firmware: as tall as the taller page whichever is shown, so changing tabs moves nothing on Home.
 class DetailTabs final : public QTabWidget {
 public:
@@ -399,10 +415,13 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         if (level >= 0) theme::setSheet(badge, QStringLiteral("color:%1").arg(level >= 2 ? theme::DANGER : level == 1 ? theme::WARN : theme::OK));
     });
     headRow->addWidget(healthBadge_, 0, Qt::AlignVCenter);
-    auto *themeBox = new QComboBox;
+    auto *themeBox = new ThemeBox;
     themeBox->setToolTip(tr("Colour theme. Changes take effect immediately without restarting."));
+    QPixmap empty(1, 1);
+    empty.fill(Qt::transparent);
+    const QIcon blank(empty);  // the place of an icon until ThemeBox draws them
     for (const auto &[id, name] : theme::themes()) {
-        themeBox->addItem(theme::themePreviewIcon(id), name, id);
+        themeBox->addItem(blank, name, id);
         themeBox->setItemData(themeBox->count() - 1, name, Qt::ToolTipRole);
     }
     themeBox->setIconSize(QSize(38, 18));

@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Less work while idle and at start
+No setting, reading or picture changes.
+- **Home** repaints a temperature dial only when its picture changes. With steady temperatures the open window took a tenth of
+  the instructions it needed before.
+- The temperature, fan and power readings check that a sensor is still the same one without resolving its whole path each time.
+- The previews of the 66 colour themes are drawn when the list is first used, not at every start.
+- Health reports compile their search patterns once, and the check after a fix goes through the saved errors once instead of
+  once per fix.
+- Fixed: a health report and the window asking for a PCI device's name at the same moment could crash Centurion.
+
 ### Tables, tabs and depth (Experimental)
 Classic keeps its layout. The request and its acceptance criteria: `docs/UI_TALEP_PROMPTU_2026-12-22_TR.md`.
 - Command output is shown as tables: *System Tools*, *Feature support*, *Lookup*, and the connection, IP and firewall

@@ -493,6 +493,7 @@ static Report fixVerification(const Sources &src) {
     t.title = tr("Fixes under observation");
     t.headers = {tr("Incident"), tr("Fix recorded"), tr("Setting still applied"), tr("Seen again"), tr("Observed since")};
     int rows = 0;
+    QList<QString> signatures;  // of src.events, made for the first fix that needs them
     for (auto it = src.notes.begin(); it != src.notes.end(); ++it) {
         const QJsonObject n = it.value().toObject();
         const QString status = n.value(QStringLiteral("status")).toString();
@@ -506,7 +507,9 @@ static Report fixVerification(const Sources &src) {
         then.remove(QStringLiteral("t")); then.remove(QStringLiteral("boot"));
         const QStringList diff = configDiff(then, now);
         int again = 0;
-        for (const diagsrc::LogLine &l : src.events) if (lineTime(l) > t0 && ad::errorSignature(l) == family) ++again;
+        if (signatures.isEmpty())
+            for (const diagsrc::LogLine &l : src.events) signatures << ad::errorSignature(l);
+        for (qsizetype i = 0; i < signatures.size(); ++i) if (signatures.at(i) == family && lineTime(src.events.at(i)) > t0) ++again;
         double observed = 0;
         for (const QJsonValue &v : src.boots) {
             const QJsonObject b = v.toObject();

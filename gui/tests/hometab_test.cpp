@@ -744,6 +744,36 @@ struct HomeTabTest {
         CHECK(!sparks.first()->isHidden() && sparks.first()->values_.size() == 4);
         for (int i = 0; i < 70; ++i) sparks.first()->push(i);
         CHECK(sparks.first()->values_.size() == 60 && sparks.first()->values_.last() == 69.);
+
+        // The dial repaints when its picture changes (a tick, the colour, the peak or the limit), not on every reading.
+        struct Paints final : QObject {
+            int count = 0;
+            bool eventFilter(QObject *, QEvent *e) override { count += e->type() == QEvent::Paint; return false; }
+        } paints;
+        livetiles::CrestDial dial(livetiles::Sparkline::Series::Cpu, new QLabel(QStringLiteral("—")));
+        dial.resize(250, 150);
+        dial.show();
+        const auto painted = [&](auto change) {
+            for (int i = 0; i < 8; ++i) QApplication::processEvents();
+            paints.count = 0;
+            change();
+            for (int i = 0; i < 8; ++i) QApplication::processEvents();
+            return paints.count > 0;
+        };
+        for (int i = 0; i < 8; ++i) QApplication::processEvents();
+        dial.installEventFilter(&paints);
+        CHECK(painted([&] { dial.setValue(70.); }));
+        CHECK(!painted([&] { dial.setValue(70.); }));
+        CHECK(painted([&] { dial.setValue(60.); }));    // fewer ticks, the same peak
+        CHECK(!painted([&] { dial.setValue(60.1); }));  // between the same two ticks
+        CHECK(painted([&] { dial.setValue(70.5); }));   // a new peak
+        CHECK(painted([&] { dial.setLimit(72.); }));    // at the limit now: another colour
+        CHECK(!painted([&] { dial.setLimit(72.); }));
+        CHECK(painted([&] { dial.setValue(std::nullopt); }));
+        dial.setValue(70.2);
+        const QImage hot = dial.grab().toImage();
+        dial.setValue(69.99);                           // the same ticks, one step cooler
+        CHECK(dial.grab().toImage() != hot);
     }
     static void dashboard() {
         QTemporaryDir prefs;
@@ -776,6 +806,20 @@ struct HomeTabTest {
         CHECK(tabs->count() == 2 && tabs->currentIndex() == 0);
         CHECK(tabs->tabText(0) == HomeTab::tr("Device") && tabs->tabText(1) == HomeTab::tr("Hardware && Firmware"));
         CHECK(!home.temperaturePlot_);
+        // Only the current theme has its preview from the start; the others are drawn on the way to the list.
+        for (auto *themes : home.findChildren<QComboBox *>()) {
+            const int current = themes->findData(theme::currentTheme());
+            if (current < 0 || themes->count() < 10) continue;
+            const auto preview = [&](int i) { return themes->itemIcon(i).pixmap(QSize(38, 18)).toImage(); };
+            const auto expected = [&](int i) {
+                return theme::themePreviewIcon(themes->itemData(i).toString()).pixmap(QSize(38, 18)).toImage();
+            };
+            const int other = current ? 0 : 1;
+            CHECK(preview(current) == expected(current) && preview(other) != expected(other));
+            QEvent enter(QEvent::Enter);
+            QApplication::sendEvent(themes, &enter);
+            for (int i = 0; i < themes->count(); ++i) CHECK(preview(i) == expected(i));
+        }
         tabs->widget(1)->setMinimumWidth(390);  // also exercise stacking on hosts with little inventory
         auto settle = [] { for (int i = 0; i < 8; ++i) QApplication::processEvents(); };
         home.resize(1600, 960);

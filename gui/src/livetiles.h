@@ -68,6 +68,8 @@ protected:
 private:
     void arrange();
     void updateNote();
+    int litTicks() const;
+    int zone() const;
     Sparkline::Series series_;
     QLabel *value_, *note_;
     std::optional<double> now_, limit_, peak_;

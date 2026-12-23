@@ -1024,8 +1024,10 @@ QString errorSignature(const diagsrc::LogLine &line) {
     const QJsonValue code = line.fields.value(QStringLiteral("code"));
     QString basis = line.kind + QLatin1Char('|') + (code.isDouble() ? QString::number(code.toInteger()) : QString()) + QLatin1Char('|')
                     + normalizedMessage(line.title) + QLatin1Char('|') + normalizedMessage(line.text);
-    basis.replace(QRegularExpression(QStringLiteral(R"(\(PCI:[^)]*\))")), QStringLiteral("(PCI:<dev>)"));
-    basis.replace(QRegularExpression(QStringLiteral(R"(\b[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]\b)")), QStringLiteral("<bdf>"));
+    static const QRegularExpression pci(QStringLiteral(R"(\(PCI:[^)]*\))"));
+    static const QRegularExpression bdf(QStringLiteral(R"(\b[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]\b)"));
+    basis.replace(pci, QStringLiteral("(PCI:<dev>)"));
+    basis.replace(bdf, QStringLiteral("<bdf>"));
     return line.kind + QLatin1Char(':') + QString::fromLatin1(QCryptographicHash::hash(basis.toUtf8(), QCryptographicHash::Sha1).toHex().left(10));
 }
 
@@ -1033,9 +1035,11 @@ QString incidentDevice(const diagsrc::LogLine &line) {
     const QString pci = line.fields.value(QStringLiteral("pci")).toString();
     if (!pci.isEmpty()) return pci.toLower();
     // "(PCI:0000:01:00)" as NVRM prints it, else a full bus/device/function address.
-    const QRegularExpressionMatch m = QRegularExpression(QStringLiteral(R"((?:PCI:)?\b([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}(?:\.[0-7])?)\b)")).match(line.text);
+    static const QRegularExpression address(QStringLiteral(R"((?:PCI:)?\b([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}(?:\.[0-7])?)\b)"));
+    static const QRegularExpression drive(QStringLiteral(R"(\b(nvme\d+|sd[a-z]+|usb \d+-[\d.]+)\b)"));
+    const QRegularExpressionMatch m = address.match(line.text);
     if (m.hasMatch()) return m.captured(1).toLower();
-    const QRegularExpressionMatch n = QRegularExpression(QStringLiteral(R"(\b(nvme\d+|sd[a-z]+|usb \d+-[\d.]+)\b)")).match(line.text);
+    const QRegularExpressionMatch n = drive.match(line.text);
     return n.hasMatch() ? n.captured(1) : QString();
 }
 

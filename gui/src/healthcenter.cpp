@@ -357,14 +357,18 @@ QJsonArray samplesBetween(const QJsonObject &ring, qint64 from, qint64 to) {
 
 // ── Samplers ─────────────────────────────────────────────────────────────────────────────────────────────
 
+// "name: value unit" (sep ':') or "name value" lines. /proc/vmstat has about 200 of them, so no line is copied.
 static QHash<QString, double> keyValues(const QString &text, QChar sep = QLatin1Char(' ')) {
     QHash<QString, double> out;
-    for (const QString &line : text.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-        const QStringList p = line.simplified().split(sep == QLatin1Char(':') ? QLatin1Char(':') : QLatin1Char(' '));
-        if (p.size() < 2) continue;
+    for (const QStringView part : QStringTokenizer(text, QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const QStringView line = part.trimmed();
+        const qsizetype cut = line.indexOf(sep);
+        if (cut < 0) continue;
+        const QStringView value = line.mid(cut + 1).trimmed();
+        const qsizetype end = value.indexOf(QLatin1Char(' '));
         bool ok = false;
-        const double v = p.at(1).trimmed().section(QLatin1Char(' '), 0, 0).toDouble(&ok);
-        if (ok) out.insert(p.at(0).trimmed(), v);
+        const double v = value.left(end < 0 ? value.size() : end).toDouble(&ok);
+        if (ok) out.insert(line.left(cut).trimmed().toString(), v);
     }
     return out;
 }

@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QMutex>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -352,10 +353,13 @@ QString pciClassName(const QString &cls) {
 
 QString pciName(const QString &vendor, const QString &device, const QString &cls) {
     // pci.ids is read once per run, only the lines of the vendors asked for: the file is ~1.5 MB.
+    // Reports are built on workers and on the GUI thread at the same time.
+    static QMutex mutex;
     static QHash<QString, QString> cache;
     const QString v = vendor.toLower().remove(QStringLiteral("0x")), d = device.toLower().remove(QStringLiteral("0x"));
     const QString key = v + QLatin1Char(':') + d;
-    if (cache.contains(key)) return cache.value(key);
+    const QMutexLocker lock(&mutex);
+    if (const auto known = cache.constFind(key); known != cache.cend()) return *known;
     QString name;
     for (const QString &path : {QStringLiteral("/usr/share/hwdata/pci.ids"), QStringLiteral("/usr/share/misc/pci.ids"),
                                 QStringLiteral("/usr/share/pci.ids")}) {

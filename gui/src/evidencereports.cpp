@@ -660,13 +660,14 @@ Report radioLedger(const QJsonObject &scan, const QList<diagsrc::LogLine> &histo
         else ++g.other;
     };
     const QString boot = scan.value(QStringLiteral("boot_id")).toString().left(8);
+    static const QRegularExpression adapter(QStringLiteral(R"((hci\d+))"));
     for (const QJsonValue &v : scan.value(QStringLiteral("radio_events")).toArray()) {
         const QJsonObject e = v.toObject();
         const QString text = e.value(QStringLiteral("text")).toString();
         const QString kind = e.value(QStringLiteral("kind")).toString();
         QString dev = text.section(QLatin1Char(' '), 0, 1).remove(QLatin1Char(':'));
         if (kind == QStringLiteral("bluetooth")) {
-            const auto m = QRegularExpression(QStringLiteral(R"((hci\d+))")).match(text);
+            const auto m = adapter.match(text);
             dev = m.hasMatch() ? m.captured(1) : tr("Bluetooth");
         }
         classify(dev, kind, e.value(QStringLiteral("title")).toString(), boot);
@@ -675,7 +676,7 @@ Report radioLedger(const QJsonObject &scan, const QList<diagsrc::LogLine> &histo
         if ((l.kind != QStringLiteral("wifi") && l.kind != QStringLiteral("bluetooth")) || l.boot == boot) continue;
         QString dev = l.text.section(QLatin1Char(' '), 0, 1).remove(QLatin1Char(':'));
         if (l.kind == QStringLiteral("bluetooth")) {
-            const auto m = QRegularExpression(QStringLiteral(R"((hci\d+))")).match(l.text);
+            const auto m = adapter.match(l.text);
             dev = m.hasMatch() ? m.captured(1) : tr("Bluetooth");
         }
         classify(dev, l.kind, l.title, l.boot);

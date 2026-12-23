@@ -4,6 +4,7 @@
 
 #include <QEvent>
 #include <QGridLayout>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLinearGradient>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <tuple>
 #include <utility>
 
 namespace livetiles {
@@ -32,7 +34,10 @@ QList<int> rowSizes(int count, int fit) {
 }
 
 std::optional<double> number(const QString &text, const QString &unit, bool largest) {
-    const QRegularExpression re(QStringLiteral("(-?\\d+(?:[.,]\\d+)?)\\s*") + QRegularExpression::escape(unit));
+    // Every tile asks on every sample, always with one of a few fixed units. GUI thread only.
+    static QHash<QString, QRegularExpression> patterns;
+    QRegularExpression &re = patterns[unit];
+    if (re.pattern().isEmpty()) re.setPattern(QStringLiteral("(-?\\d+(?:[.,]\\d+)?)\\s*") + QRegularExpression::escape(unit));
     std::optional<double> out;
     for (auto it = re.globalMatch(text); it.hasNext();) {
         bool ok = false;
@@ -133,6 +138,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
 
 static constexpr double DIAL_LO = 30, DIAL_HI = 105;  // °C from the left end of the crest to the right end
 static constexpr int DIAL_TICKS = 61;
+static constexpr double dialTick(int i) { return DIAL_LO + double(i) / (DIAL_TICKS - 1) * (DIAL_HI - DIAL_LO); }
 
 CrestDial::CrestDial(Sparkline::Series series, QLabel *value, QWidget *parent)
     : QWidget(parent), series_(series), value_(value), note_(new QLabel(this)) {
@@ -152,9 +158,25 @@ void CrestDial::setReading(const QString &text) {
 }
 
 void CrestDial::setValue(std::optional<double> celsius) {
+    // Painting the crest is most of what an idle Home costs: only when the picture changes.
+    const auto picture = [this] { return std::tuple(litTicks(), zone(), peak_); };
+    const auto before = picture();
     now_ = celsius;
     if (celsius && (!peak_ || *celsius > *peak_)) peak_ = celsius;
-    updateNote();
+    if (picture() != before) updateNote();
+}
+
+int CrestDial::litTicks() const {
+    int lit = 0;
+    while (now_ && lit < DIAL_TICKS && dialTick(lit) <= *now_) ++lit;
+    return lit;
+}
+
+// 2: at the limit, 1: close to it.
+int CrestDial::zone() const {
+    if (!now_) return 0;
+    const double limit = limit_.value_or(DIAL_HI + 1);
+    return limit_ && *now_ >= limit - 2 ? 2 : *now_ >= limit - 8 ? 1 : 0;
 }
 
 void CrestDial::setLimit(std::optional<double> celsius) {
@@ -194,8 +216,8 @@ void CrestDial::paintEvent(QPaintEvent *) {
     if (outer < 40) return;
     const double inner = outer * 0.73;
     const double limit = limit_.value_or(DIAL_HI + 1);
-    const bool hot = now_ && limit_ && *now_ >= limit - 2;
-    const QColor live(hot ? theme::DANGER : now_ && *now_ >= limit - 8 ? theme::WARN
+    const int lit = litTicks(), state = zone();
+    const QColor live(state == 2 ? theme::DANGER : state == 1 ? theme::WARN
                       : series_ == Sparkline::Series::Cpu ? theme::INFO : theme::OK);
     QColor rest(theme::BORDER), over(theme::DANGER);
     over.setAlphaF(0.55f);
@@ -210,10 +232,10 @@ void CrestDial::paintEvent(QPaintEvent *) {
     };
     const double thick = std::max(2.0, outer * 0.022);
     for (int i = 0; i < DIAL_TICKS; ++i) {
-        const double at = double(i) / (DIAL_TICKS - 1), t = DIAL_LO + at * (DIAL_HI - DIAL_LO);
+        const double at = double(i) / (DIAL_TICKS - 1), t = dialTick(i);
         // Longest at the top, like the hair of the crest.
         const double tip = inner + (outer - inner) * (0.55 + 0.45 * std::sin(M_PI * at));
-        draw(t, now_ && t <= *now_ ? live : t >= limit ? over : rest, inner, tip, thick);
+        draw(t, i < lit ? live : t >= limit ? over : rest, inner, tip, thick);
     }
     if (peak_) draw(*peak_, QColor(theme::FG), inner - 7, inner - 3, thick);
 }
