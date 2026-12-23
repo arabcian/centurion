@@ -10,6 +10,7 @@
 #include <cmath>
 #include "operationevents.h"
 #include "scenes.h"
+#include "sceneicons.h"
 #include "consolelog.h"
 #include "gamemodereply.h"
 #include "profileverify.h"
@@ -351,6 +352,7 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
     auto result = decodeScene(draft.name, obj);
     result.command = draft.command;
     result.shortcut = draft.shortcut;
+    if (draft.studio.contains("color")) result.studio.remove("exactColor");  // it belongs to the parent's colour
     for (const auto &key : draft.studio.keys()) result.studio.insert(key, draft.studio.value(key));
     return result;
 }
@@ -358,7 +360,7 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
 Scene trackedSubset(const Scene &resolved) {
     Scene out = resolved;
     out.studio = {};
-    for (const auto key : {"icon", "color", "osd", "seconds"})
+    for (const auto key : {"icon", "color", "exactColor", "osd", "seconds"})
         if (resolved.studio.contains(QLatin1String(key))) out.studio.insert(QLatin1String(key), resolved.studio.value(QLatin1String(key)));
     return out;
 }
@@ -716,6 +718,11 @@ static bool calibrationHold() {
     return start && *start == quint64(o.value(QStringLiteral("start")).toInteger());
 }
 
+bool scenes::profileInUse() {
+    return StateLock(QStringLiteral("scene-write.lock"), true).contended || gameStarting() || calibrationHold()
+           || privileged::coSearchActive();
+}
+
 SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadAuto()) {
     powerTimer_ = new QTimer(this);
     powerTimer_->setInterval(POWER_POLL_MS);
@@ -889,7 +896,7 @@ bool SceneEngine::setPaused(bool on, QString *err) {
 bool scenes::ruleScene(const Scene &s) {
     Scene plain;
     plain.name = s.name;
-    for (const auto key : {"icon", "color", "seconds", "osd"})
+    for (const auto key : {"icon", "color", "exactColor", "seconds", "osd"})
         if (s.studio.contains(key)) plain.studio.insert(key, s.studio.value(key));
     plain.platformProfile = s.platformProfile;
     plain.shortcut = s.shortcut;

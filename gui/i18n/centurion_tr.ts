@@ -7170,6 +7170,7 @@ Aralık tek bir grup olarak eklenir. Geri almak için Kurallar bölümünde grub
 </context>
     <context>
         <name>NotifyDialog</name>
+        <message><source>Power mode changes</source><translation>Güç modu değişiklikleri</translation></message>
         <message>
             <source>Could not save notification settings. Check the configuration file permissions or free disk space, then try again.</source>
             <translation>Bildirim ayarları kaydedilemedi. Yapılandırma dosyasının izinlerini veya boş disk alanını kontrol edip tekrar deneyin.</translation>
@@ -8253,6 +8254,9 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Use exactly this color (off: the nearest of the eight tones)</source><translation>Tam olarak bu rengi kullan (kapalı: sekiz tondan en yakını)</translation></message>
+        <message><source>On AC power</source><translation>Şebeke gücünde</translation></message>
+        <message><source>Locked</source><translation>Kilitli</translation></message>
         <message><source>scene(s)</source><translation>sahne</translation></message>
         <message><source>Optimizations preset(s)</source><translation>Optimizasyonlar ön ayarı</translation></message>
         <message><source>Ryzen CO profile(s)</source><translation>Ryzen CO profili</translation></message>
@@ -8865,10 +8869,6 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
         <message><source>%1 — active; exceptions in Execution Log.</source><translation>%1 — etkin; istisnalar Yürütme Günlüğünde.</translation></message>
         <message><source>%1 — active; see Execution Log for verification and pending steps.</source><translation>%1 — etkin; doğrulama ve bekleyen adımlar için Yürütme Günlüğüne bakın.</translation></message>
         <message><source>%1 — %2. See Execution Log.</source><translation>%1 — %2. Yürütme Günlüğüne bakın.</translation></message>
-        <message>
-            <source>✓ Saved scene</source>
-            <translation>✓ Kayıtlı sahne</translation>
-        </message>
         <message>
             <source>✓ Saved profile</source>
             <translation>✓ Kayıtlı profil</translation>
@@ -9634,6 +9634,9 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>Applying…</source><translation>Uygulanıyor…</translation></message>
+        <message><source>Power mode: %1</source><translation>Güç modu: %1</translation></message>
+        <message><source>Previously: %1</source><translation>Önceki: %1</translation></message>
         <message><source>Scene applied; GPU curve pending.</source><translation>Sahne uygulandı; GPU eğrisi bekliyor.</translation></message>
         <message><source>Scene apply finished.</source><translation>Sahne uygulaması bitti.</translation></message>
         <message><source>Scene incomplete.</source><translation>Sahne eksik kaldı.</translation></message>
@@ -35456,6 +35459,25 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Bilinmeyen (%1)</translation>
         </message>
 </context>
+    <context>
+        <name>sceneicons</name>
+        <message><source>Diamond</source><translation>Elmas</translation></message>
+        <message><source>Star</source><translation>Yıldız</translation></message>
+        <message><source>Moon</source><translation>Ay</translation></message>
+        <message><source>Sun</source><translation>Güneş</translation></message>
+        <message><source>Bolt</source><translation>Şimşek</translation></message>
+        <message><source>Music</source><translation>Müzik</translation></message>
+        <message><source>Snowflake</source><translation>Kar tanesi</translation></message>
+        <message><source>Gamepad</source><translation>Oyun kolu</translation></message>
+        <message><source>Laptop</source><translation>Dizüstü</translation></message>
+        <message><source>Battery</source><translation>Pil</translation></message>
+        <message><source>Film</source><translation>Film</translation></message>
+        <message><source>Headphones</source><translation>Kulaklık</translation></message>
+        <message><source>Terminal</source><translation>Terminal</translation></message>
+        <message><source>Gauge</source><translation>Gösterge</translation></message>
+        <message><source>Magnifier</source><translation>Büyüteç</translation></message>
+        <message><source>Leaf</source><translation>Yaprak</translation></message>
+    </context>
     <context>
         <name>theme</name>
         <message>

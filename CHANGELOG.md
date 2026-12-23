@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Scene pictures and notifications that show them
+- **Scenes:** the list is a grid of pictures with the names below. Sixteen drawn icons in the Gruvbox colours replace the emoji
+  tiles; scenes keep the icon and colour they had, and other saved colours are drawn in the nearest tone
+  unless *Scene options… → Card → Use exactly this color* is on (picking or typing a colour turns it on). What a scene sets is in its
+  tooltip; the AC, battery and lock marks are badges. *Scene options* shows the icons and eight colours to pick from.
+- **Notifications:** a scene switch carries the scene's picture, with a badge when it was applied in part or failed, and
+  "Applying…" is replaced by the result instead of staying beside it.
+- **New:** a notification for each power mode change, Fn+Q included, with the mode's picture. Quiet when a scene, a CO search or
+  a calibration made the change; *Health → Notifications… → Power mode changes* turns it off.
+- The tray's *Scene* and *Power Profile* menus and the scene overlay use the same pictures.
+
 ### Firmware page (Experimental)
 - One row per limit instead of a tall, mostly empty card: picture, name, slider, difference from the default, value and keys
   stand in the same columns down the page. Names are tinted by panel (processor accent, graphics purple), not white.

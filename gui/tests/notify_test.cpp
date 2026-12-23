@@ -4,10 +4,12 @@
 #include "../src/notify.h"
 
 #include <QCoreApplication>
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QElapsedTimer>
+#include <QImage>
 #include <QSet>
 #include <QVariantMap>
 #include <cstdio>
@@ -93,6 +95,7 @@ int main(int argc, char **argv) {
         CHECK(c.body == QString::fromUtf8("All fans to maximum…"));
         CHECK(c.actions.isEmpty());
         CHECK(c.hints.value("desktop-entry").toString() == QLatin1String("centurion"));
+        CHECK(!c.hints.contains("image-data"));
         CHECK(c.timeout == 2500);
     }
 
@@ -174,6 +177,26 @@ int main(int argc, char **argv) {
     CHECK(fake.closed == QList<uint>{before + 1});
     n.notify("Scene", "Scene", "Third.", {}, 2500, [&] { fellBack = true; });
     CHECK(waitFor([&] { return fake.closed == (QList<uint>{before + 1, before + 2}); }));
+    CHECK(!fellBack);
+
+    // 8. A picture travels as image-data (iiibiiay): RGBA, not premultiplied.
+    settle();
+    QImage picture(3, 2, QImage::Format_ARGB32_Premultiplied);
+    picture.fill(QColor(251, 73, 52, 128));
+    n.notify("power", "Power mode: Performance", "", {}, 2500, [&] { fellBack = true; }, picture);
+    CHECK(waitFor([&] { return fake.calls.size() == 10; }));
+    if (fake.calls.size() == 10) {
+        const auto data = fake.calls[9].hints.value("image-data").value<QDBusArgument>();
+        CHECK(data.currentSignature() == QLatin1String("(iiibiiay)"));
+        int width = 0, height = 0, stride = 0, bits = 0, channels = 0;
+        bool alpha = false;
+        QByteArray pixels;
+        data.beginStructure();
+        data >> width >> height >> stride >> alpha >> bits >> channels >> pixels;
+        data.endStructure();
+        CHECK(width == 3 && height == 2 && stride == 12 && alpha && bits == 8 && channels == 4 && pixels.size() == 24);
+        CHECK(quint8(pixels[0]) >= 249 && quint8(pixels[3]) == 128);
+    }
     CHECK(!fellBack);
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);

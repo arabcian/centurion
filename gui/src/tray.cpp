@@ -21,7 +21,10 @@
 #include "nvidiatab.h"
 #include "optimizetab.h"
 #include "ryzentab.h"
+#include "platformprofile.h"
+#include "sceneicons.h"
 #include "scenes.h"
+#include "scenestab.h"
 #include "theme.h"
 #include <QActionGroup>
 #include <QApplication>
@@ -49,7 +52,15 @@ static constexpr int MAX_ALERT_PREVIEWS = 5;
 static constexpr int APPLY_COOLDOWN_MS = 2500;
 static constexpr int COOLING_CHECK_MS = 3 * 60 * 1000;  // after login settles
 static constexpr int CO_VERIFY_POLL_MS = 5000;
+static constexpr int POWER_SETTLE_MS = 700;  // Fn+Q steps through the modes: only the last one counts
+static constexpr int PICTURE_PX = 128;
+static const QString SCENE_TOPIC = QStringLiteral("scene"), POWER_TOPIC = QStringLiteral("power");
 static const QString CO_VERIFY_ALERT = QStringLiteral("/run/centurion/ryzen-co-verify-alert.json");
+
+static QImage scenePicture(const QString &name, int badge = sceneicons::None) {
+    const auto studio = scenes::load(name).value_or(scenes::Scene{}).studio;
+    return sceneicons::scene(studio.value("icon").toString(), sceneicons::color(studio), PICTURE_PX, badge);
+}
 
 QIcon appIcon(int size) {
     // The installed centurion.svg (compiled in), recoloured to theme::ACCENT / BG1 so window,
@@ -205,10 +216,21 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
         connect(lw, &LidWatch::warm, this, [this](const QString &m) { gatedNotify(notifyprefs::HEAT, QString(), tr("Laptop awake with the lid closed"), m); });
     }
 
+    powerShown_ = pp::Watcher::instance().current().value_or(QString());
+    powerNotice_.setSingleShot(true);
+    powerNotice_.setInterval(POWER_SETTLE_MS);
+    connect(&powerNotice_, &QTimer::timeout, this, &Tray::notifyPowerMode);
+    connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &Tray::powerModeChanged);
+
     // Scene results reach the desktop even with the Scenes editor open.
     // External game hooks report the terminal receipt, not just a name change.
     SceneEngine *eng = win_->scenes();
-    connect(eng, &SceneEngine::finished, this, [this](const QString &n, bool ok, const QStringList &log) {
+    const auto appliedText = [](const QString &n) {
+        const auto scene = scenes::load(n);
+        const QString what = scene ? ScenesTab::summary(*scene) : QString();
+        return what.isEmpty() ? tr("Scene apply finished.") : what;
+    };
+    connect(eng, &SceneEngine::finished, this, [this, appliedText](const QString &n, bool ok, const QStringList &log) {
         const auto outcome = win_->scenes()->lastOutcome();
         const bool partial = outcome == QLatin1String("partial") || outcome == QLatin1String("interrupted");
         if (n.isEmpty() && ok) return;
@@ -219,18 +241,19 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
         if (bad.isEmpty() && (!ok || partial)) bad = log;
         const bool success = ok && !partial;
         const QString successText = outcome == QLatin1String("deferred_pending")
-            ? tr("Scene applied; GPU curve pending.") : tr("Scene apply finished.");
-        notify(tr("Scene: %1").arg(n), success ? successText : (bad.isEmpty() ? tr("Scene incomplete.") : bad.join('\n')), success ? QList<NotifyAction>() : details);
+            ? tr("Scene applied; GPU curve pending.") : appliedText(n);
+        const int badge = success ? sceneicons::None : partial ? sceneicons::Partial : sceneicons::Failed;
+        notifyScene(n, tr("Scene: %1").arg(n), success ? successText : (bad.isEmpty() ? tr("Scene incomplete.") : bad.join('\n')), success ? QList<NotifyAction>() : details, badge);
     });
     connect(eng, &SceneEngine::activeSceneChanged, this, [this](const QString &n, bool game) {
         setToolTip(tr("Centurion — scene: %1").arg(n));
         if (!game) flushDeferred();
     });
-    connect(eng, &SceneEngine::externalSceneFinished, this, [this](const QString &n, bool game, bool ok, const QString &detail) {
+    connect(eng, &SceneEngine::externalSceneFinished, this, [this, appliedText](const QString &n, bool game, bool ok, const QString &detail) {
         const QList<NotifyAction> actions{{tr("Details"), [this] { win_->showTab(QStringLiteral("Scenes")); }}};
-        notify(game ? tr("Game scene: %1").arg(n) : tr("Scene: %1").arg(n),
-               detail.isEmpty() ? (ok ? tr("Scene apply finished.") : tr("Scene incomplete.")) : detail,
-               ok ? QList<NotifyAction>() : actions);
+        notifyScene(n, game ? tr("Game scene: %1").arg(n) : tr("Scene: %1").arg(n),
+               detail.isEmpty() ? (ok ? appliedText(n) : tr("Scene incomplete.")) : detail,
+               ok ? QList<NotifyAction>() : actions, ok ? sceneicons::None : sceneicons::Partial);
     });
     connect(win_, &MainWindow::safeModeFinished, this, [this](bool ok, const QString &log) {
         notify(ok ? tr("Safe mode: done") : tr("Safe mode: some steps failed"), log);
@@ -296,9 +319,39 @@ bool Tray::claimCooldown() {
     return true;
 }
 
-void Tray::notify(const QString &t, const QString &m, const QList<NotifyAction> &actions) {
-    // The title is the topic: a newer message with the same title replaces the older one.
-    notifier_->notify(t, t, m, actions, 2500, [this, t, m] { if (supportsMessages()) showMessage(t, m, icon(), 2500); else qWarning("Centurion notification: tray fallback unavailable"); });
+void Tray::notify(const QString &t, const QString &m, const QList<NotifyAction> &actions, const QImage &image, const QString &topic) {
+    // A newer message on the topic replaces the older one.
+    notifier_->notify(topic.isEmpty() ? t : topic, t, m, actions, 2500, [this, t, m, image] {
+        if (supportsMessages()) showMessage(t, m, image.isNull() ? icon() : QIcon(QPixmap::fromImage(image)), 2500);
+        else qWarning("Centurion notification: tray fallback unavailable");
+    }, image);
+}
+
+void Tray::notifyScene(const QString &name, const QString &title, const QString &msg, const QList<NotifyAction> &actions, int badge) {
+    pp::Watcher::instance().check();
+    powerNotice_.stop();
+    powerShown_ = pp::Watcher::instance().current().value_or(QString());
+    notify(title, msg, actions, scenePicture(name, badge), SCENE_TOPIC);
+}
+
+void Tray::powerModeChanged(const QString &profile) {
+    if (scenes::profileInUse()) {
+        powerShown_ = profile;
+        powerNotice_.stop();
+        return;
+    }
+    powerNotice_.start();
+}
+
+void Tray::notifyPowerMode() {
+    const QString now = pp::Watcher::instance().current().value_or(QString());
+    if (now.isEmpty() || now == powerShown_) return;
+    const QString before = std::exchange(powerShown_, now);
+    // Not held for the summary after a game: by then it is old news.
+    if (notifyprefs::decide(notifyprefs::load(), notifyprefs::POWER, QString(), scenes::gameSessions() > 0) != notifyprefs::Verdict::Show) return;
+    notify(tr("Power mode: %1").arg(HomeTab::profileLabel(now)),
+           before.isEmpty() ? QString() : tr("Previously: %1").arg(HomeTab::profileLabel(before)), {},
+           sceneicons::power(now, PICTURE_PX), POWER_TOPIC);
 }
 
 void Tray::gatedNotify(const QString &category, const QString &severity, const QString &t, const QString &m, const QList<NotifyAction> &actions) {
@@ -321,6 +374,13 @@ void Tray::flushDeferred() {
     deferredCount_ = 0;
     if (count > MAX_ALERT_PREVIEWS) lines << QStringLiteral("…");
     notify(tr("While gaming: %1 alert(s)").arg(count), lines.join(QLatin1Char('\n')) + tr("\nHealth → Notifications… to change this."));
+}
+
+/// Where Qt draws the menu itself, an entry with a picture has no room for its check mark.
+static void markCurrent(QAction *a) {
+    QFont f = a->font();
+    f.setBold(a->isChecked());
+    a->setFont(f);
 }
 
 static void disabledEntry(QMenu *m, const QString &t) { m->addAction(t)->setEnabled(false); }
@@ -510,13 +570,17 @@ void Tray::rebuild() {
     if (!sceneNames.isEmpty()) {
         QMenu *sm = menu_->addMenu(glyphIcon(glyph::SCENE, theme::FG_DIM), tr("Scene"));
         for (const QString &n : sceneNames) {
-            QAction *a = sm->addAction(presetstorage::label(n));
+            const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
+            QAction *a = sm->addAction(sceneicons::sceneIcon(studio.value("icon").toString(), sceneicons::color(studio)),
+                                       presetstorage::label(n));
             a->setCheckable(true);
             a->setChecked(n == eng->active());
+            markCurrent(a);
             connect(a, &QAction::triggered, this, [this, eng, n] {
                 if (!claimCooldown()) return;
+                // First: a scene that is refused answers inside apply(), and that answer must be the one that stays.
+                notify(tr("Scene: %1").arg(n), tr("Applying…"), {}, scenePicture(n, sceneicons::Busy), SCENE_TOPIC);
                 eng->apply(n, QStringLiteral("tray"));
-                notify(tr("Scene"), tr("Applying '%1'…").arg(n));
             });
         }
         sm->addSeparator();
@@ -548,9 +612,10 @@ void Tray::rebuild() {
     if (profiles.isEmpty()) disabledEntry(pm, tr("(no platform-profile driver)"));
     const auto current = home->currentProfile();
     for (const QString &name : profiles) {
-        QAction *a = pm->addAction(HomeTab::profileLabel(name));
+        QAction *a = pm->addAction(sceneicons::powerIcon(name), HomeTab::profileLabel(name));
         a->setCheckable(true);
         a->setChecked(current == name);
+        markCurrent(a);
         connect(a, &QAction::triggered, this, [this, home, name] {
             if (!claimCooldown()) return;
             home->applyProfile(name);  // async; Home emits profileChanged → Firmware tab relocks

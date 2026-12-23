@@ -19,7 +19,7 @@ NotifyDialog::NotifyDialog(QWidget *parent) : QDialog(parent) {
 
     const QStringList labels = categoryLabels();
     const notifyprefs::Prefs p = notifyprefs::load();
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         categories_[i] = new QCheckBox(labels.at(i));
         categories_[i]->setChecked(!p.off.contains(notifyprefs::ALL_CATEGORIES.at(i)));
         v->addWidget(categories_[i]);
@@ -40,7 +40,7 @@ NotifyDialog::NotifyDialog(QWidget *parent) : QDialog(parent) {
 
 void NotifyDialog::save() {
     auto p = notifyprefs::load();
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         const auto &key = notifyprefs::ALL_CATEGORIES.at(i);
         p.off.removeAll(key);
         if (!categories_[i]->isChecked()) p.off << key;
@@ -61,5 +61,6 @@ QStringList NotifyDialog::categoryLabels() {
         tr("Disk health (SMART)"),
         tr("Lid closed while the machine stays awake"),
         tr("Cooling test reminders"),
+        tr("Power mode changes"),
     };
 }

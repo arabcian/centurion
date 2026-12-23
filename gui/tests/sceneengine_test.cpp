@@ -4,16 +4,20 @@
 #include "../src/bundle.h"
 #include "../src/diagsources.h"
 #include "../src/mainwindow.h"
+#include "../src/notify.h"
 #include "../src/optimizetab.h"
 #include "../src/platformprofile.h"
 #include "../src/privileged.h"
 #include "../src/ryzentab.h"
+#include "../src/sceneicons.h"
 #include "../src/scenes.h"
 #include "../src/scenestab.h"
 #include "../src/theme.h"
+#include "../src/tray.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
 
+#include <QDBusMessage>
 #include <QtWidgets>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -91,6 +95,19 @@ template <class T> static T *child(QWidget *parent, const char *text) {
 struct MarkTranslator : QTranslator {
     bool isEmpty() const override { return false; }
     QString translate(const char *, const char *source, const char *, int) const override { return QStringLiteral("¤") + QString::fromUtf8(source); }
+};
+
+/// The tray's notifier without a bus: what it was asked to show.
+struct SentNotifier final : Notifier {
+    struct Sent { QString title, body; bool picture; int buttons; };
+    QList<Sent> sent;
+    QList<uint> closed;
+    void post(const QDBusMessage &m, std::function<void(const QString &, uint)> reply) override {
+        const auto a = m.arguments();
+        sent.append({a.at(3).toString(), a.at(4).toString(), a.at(6).toMap().contains("image-data"), int(a.at(5).toStringList().size() / 2)});
+        reply(":1.1", uint(sent.size()));
+    }
+    void close(const QString &, uint id) override { closed << id; }
 };
 
 int sceneTestHelper(int, char **argv) {
@@ -663,6 +680,99 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(privileged::releaseCpuCurveLease(lease));
         hold(4300);
         CHECK(e.active() == "B");
+    } else if (test == "tray") {  // one message per change, with the picture of the scene or the power mode
+        idle(e);
+        Tray tray(&window);
+        auto *n = new SentNotifier;
+        tray.notifier_ = n;
+        auto &watcher = pp::Watcher::instance();
+        const auto outside = [&](const char *mode) { put(profileFile(), mode); watcher.check(); };
+        watcher.check();
+        tray.powerShown_ = "balanced";
+        // Fn+Q through three modes: one message, for the last.
+        outside("performance"); outside("custom"); outside("low-power");
+        CHECK(n->sent.isEmpty());
+        wait(1000);
+        CHECK(n->sent.size() == 1 && n->sent[0].title == "Power mode: Power Saver" && n->sent[0].body == "Previously: Balanced" && n->sent[0].picture);
+        // Round and back to the same mode: nothing changed.
+        outside("performance"); outside("low-power");
+        wait(1000);
+        CHECK(n->sent.size() == 1);
+        // A scene that changes the mode is one message, the scene's; the next change is compared with what it left.
+        e.apply("B", "manual");
+        idle(e);
+        wait(1000);
+        CHECK(profile() == "performance" && n->sent.size() == 2);
+        CHECK(n->sent[1].title == "Scene: B" && n->sent[1].body == "Performance" && n->sent[1].picture && !n->sent[1].buttons);
+        // centurion-gamemode applies a scene: it holds the same lock.
+        const int fd = lockFile("scene-write.lock");
+        outside("balanced");
+        wait(1000);
+        ::close(fd);
+        CHECK(n->sent.size() == 2);
+        outside("performance");
+        wait(1000);
+        CHECK(n->sent.size() == 3 && n->sent[2].body == "Previously: Balanced");
+        // Scene messages share a topic: a new one closes the last, whatever the scenes are called.
+        e.lastOutcome_ = "partial";
+        Q_EMIT e.finished("A", true, {"✗ Fans: refused"});
+        CHECK(n->sent.size() == 4 && n->sent[3].body == "Fans: refused" && n->sent[3].buttons == 1 && n->closed.contains(2));
+        // The menu: "Applying…" first, then the answer.
+        tray.rebuild();
+        QAction *entry = nullptr;
+        for (auto *menu : tray.menu_->findChildren<QMenu *>())
+            for (auto *a : menu->actions()) if (a->text().endsWith("  A") && !a->icon().isNull()) entry = a;
+        CHECK(entry);
+        entry->trigger();
+        idle(e);
+        CHECK(n->sent.size() == 6 && n->sent[4].body == "Applying…" && n->sent[5].body == "Balanced");
+        // Switched off in Health → Notifications.
+        QSettings(root + "/config/centurion/gui.ini", QSettings::IniFormat).setValue("notify/off", QStringList{"power"});
+        outside("custom");
+        wait(1000);
+        CHECK(n->sent.size() == 6);
+    } else if (test == "grid") {  // the scenes as tiles
+        for (const char *name : {"C", "D", "E", "F", "G"}) scene(name, R"({"platform_profile":"custom","studio":{"icon":"🎮","color":"#00ff00","effect":"wave"}})");
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.resize(1200, 760);
+        tab.show();
+        wait(100);
+        auto *list = tab.list_;
+        CHECK(list->count() == 7);
+        const auto rect = [&](int i) { return list->visualItemRect(list->item(i)); };
+        int columns = 1;
+        while (columns < 7 && rect(columns).top() == rect(0).top()) ++columns;
+        CHECK(columns >= 2 && columns <= 4 && rect(columns).left() == rect(0).left() && rect(columns).top() == rect(0).bottom() + 1);
+        CHECK(rect(columns - 1).right() < list->viewport()->width() && rect(columns - 1).right() > list->viewport()->width() - columns - 2);
+        CHECK(list->item(2)->text() == "C" && list->item(2)->toolTip() == "C\nCustom · RGB");
+        // Search finds a scene by what it sets, as before.
+        tab.sceneSearch_->setText("rgb");
+        CHECK(list->item(1)->isHidden() && !list->item(2)->isHidden());
+        tab.sceneSearch_->clear();
+        // The order of the tiles is kept.
+        CHECK(list->model()->moveRow({}, 6, {}, 0));
+        CHECK(scenes::cardOrder().first() == "G");
+        tab.reloadList();
+        CHECK(list->item(0)->text() == "G");
+        // Automation and the lock are badges, and words in the tooltip.
+        auto automatic = e.autoConfig();
+        automatic.enabled = true;
+        automatic.onAc = "G";
+        e.setAuto(automatic);
+        idle(e);
+        QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).setValue("locks/G", true);
+        tab.reloadList();
+        CHECK(list->item(0)->toolTip().contains("On AC power · Locked") && list->item(0)->text() == "G");
+        // Scene options offers the pictures by name and stores the character older versions know.
+        withDialog([&] { tab.reloadList("D"); tab.editStudio(); }, [&](QWidget *w) {
+            for (auto *box : w->findChildren<QComboBox *>()) {
+                if (box->currentData().toString() != "🎮") continue;
+                CHECK(box->currentText() == "Gamepad" && box->count() == sceneicons::icons().size() + 1 && !box->itemIcon(1).isNull());
+                box->setCurrentIndex(box->findData("search"));
+            }
+            w->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        CHECK(tab.fromEditor().studio.value("icon").toString() == "search");
     } else CHECK(false);
     std::puts("scenes: ok");
     std::fflush(nullptr);
