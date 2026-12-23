@@ -64,6 +64,21 @@ int main(int argc, char **argv) {
     chart.resize(800,500); chart.show(); app.processEvents(); CHECK(!chart.grab().isNull());
     chart.setViewRange(999999,999999); CHECK(chart.viewRange().second-chart.viewRange().first==1);
     chart.resetView(); CHECK(chart.viewRange().second==99999);
+    // A limit above the samples widens the axis and is drawn in its own colour, but is no sample.
+    const auto count = [&chart](const QColor &color) { // near the colour: the line is antialiased
+        const auto image = chart.grab().toImage();
+        int n = 0;
+        for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
+            const auto c = image.pixelColor(x, y);
+            n += std::abs(c.red() - color.red()) + std::abs(c.green() - color.green()) + std::abs(c.blue() - color.blue()) < 90;
+        }
+        return n;
+    };
+    const QVector<LineChart::Point> draw{{0,20,QStringLiteral("a")},{1,30,QStringLiteral("b")}};
+    chart.setPoints(draw,QStringLiteral(" W")); CHECK(count(QColor(theme::WARN)) == 0);
+    chart.setReferences({{{{0,115,{}},{0.5,115,{}},{1,80,{}},{9,900,{}}}, theme::WARN}});
+    chart.setPoints(draw,QStringLiteral(" W")); CHECK(count(QColor(theme::WARN)) > 200 && chart.viewRange().second == 2);
+    chart.setReferences({});
     chart.setPoints({{0,-std::numeric_limits<double>::max(),QStringLiteral("min")},{1,std::numeric_limits<double>::max(),QStringLiteral("max")}},QStringLiteral(" W"));
     CHECK(!chart.grab().isNull());
     chart.setPoints({{0,0,QStringLiteral("zero")},{1,std::numeric_limits<double>::denorm_min(),QStringLiteral("tiny")}},QStringLiteral(" W"));

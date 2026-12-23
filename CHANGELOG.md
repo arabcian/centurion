@@ -264,6 +264,14 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   to stock every time.
 - `nvcurve write` puts the previous offsets back after a driver error too (Linux NvAPI errors are negative codes).
 
+### Testing and screen effects: open points closed
+Not tried on the laptop yet.
+- Power limit observation: the GPU power chart also draws the cTGP and the driver's limit, each as its own line.
+- NVMe: watched runs are kept when Centurion closes. A drive latency counts for a run only when HCTM, not just APST, is
+  still the same before and after the measurement. *Watch temperatures* says that it can keep a drive awake.
+- Screen effects on X11 take the picture of the screen outside the window's thread. On a virtual 1920x1080 screen the
+  window was held up 27% of the time before, 1% now.
+
 ### Testing: way back and trials
 - **Restore original value** returns to the value before the first change, not only one step back, and still works after
   the window or the app was closed. **Restore all original values** does it for every setting changed in Testing.

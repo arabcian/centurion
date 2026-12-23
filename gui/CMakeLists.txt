@@ -683,6 +683,12 @@ if(CENTURION_BUILD_TESTS)
     endif()
     add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
     set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    # The X11 screen capture needs an X server; without xvfb-run it is not tested.
+    find_program(XVFB_RUN xvfb-run)
+    if(XVFB_RUN)
+        add_test(NAME reactivelighting-x11 COMMAND ${XVFB_RUN} -a -s "-screen 0 1920x1080x24" $<TARGET_FILE:centurion-reactivelighting-test>)
+        set_tests_properties(reactivelighting-x11 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=xcb" TIMEOUT 60)
+    endif()
     add_executable(centurion-resourcereactive-test tests/resourcereactive_test.cpp
         src/resourcereactive.cpp src/resourcereactive.h src/lightingsources.cpp src/lightingsources.h
         src/lampcanvas.cpp src/lampcanvas.h src/lightingframes.cpp src/lightingaccess.cpp src/lightingaccess.h

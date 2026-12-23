@@ -75,7 +75,8 @@ bool saveObject(const char *key, const QJsonObject &value) {
     return settings.status() == QSettings::NoError;
 }
 constexpr char NvidiaBaseline[] = "healthTesting/nvidiaBaseline", NvidiaChanges[] = "healthTesting/nvidiaChanges",
-               LimitsRecipe[] = "healthTesting/limitsRecipe", NvidiaSleep[] = "healthTesting/nvidiaSleep", NvidiaErrors[] = "healthTesting/nvidiaErrors";
+               LimitsRecipe[] = "healthTesting/limitsRecipe", NvidiaSleep[] = "healthTesting/nvidiaSleep", NvidiaErrors[] = "healthTesting/nvidiaErrors",
+               NvmeRuns[] = "healthTesting/nvmeRuns";
 constexpr int MaxSleepTrials = 20;
 
 QLabel *note(const QString &text, QWidget *parent) {
@@ -177,9 +178,14 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     });
     nvmePin_->setToolTip(tr("The next readings are compared with the last one. Without this, they are compared with the first reading of this visit."));
     nvmeWatchButton_ = addButton(nvme, tr("Watch temperatures"), [this] { if (nvmeWatch_) endNvmeWatch(); else startNvmeWatch(false); });
-    nvmeWatchButton_->setToolTip(tr("Reads the drive's sensors every 10 seconds for up to an hour while you run your own workload, or the load test. Starts no load. Goes on while you use other pages."));
+    nvmeWatchButton_->setToolTip(tr("Reads the drive's sensors every 10 seconds for up to an hour while you run your own workload, or the load test. Starts no load. Goes on while you use other pages. The readings can keep the drive out of its deepest sleep state, so do not measure idle power at the same time."));
     nvmeSpeedName_ = new QLabel(tr("Read speed"), nvme.widget);
     nvmeCharts_ = addCharts(nvme, {{&nvmeTemperature_, new QLabel(tr("Temperature"), nvme.widget)}, {&nvmeSpeed_, nvmeSpeedName_}});
+    nvmeRuns_ = healthtesting::savedNvmeRuns(savedObject(NvmeRuns));
+    if (!nvmeRuns_.isEmpty()) {
+        showNvme();
+        nvme.status->setText(tr("Saved watched runs: %1").arg(nvmeRuns_.size()));
+    }
 
     auto &nvidia = addTab(Nvidia, tr("NVIDIA Options"),
         tr("Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events."));
@@ -634,6 +640,7 @@ void TestingPage::measureLatency() {
                 const auto disks = result.json.value(QStringLiteral("disks")).toArray();
                 showReport(Pcie, healthtesting::latencyReport(disks));
                 healthtesting::attachLatency(nvmeRuns_, disks);
+                saveObject(NvmeRuns, healthtesting::saveNvmeRuns(nvmeRuns_));
             }
             panes_[Pcie].status->setText(result.ok() ? tr("Drive latency read complete.") : result.message());
         }
@@ -753,9 +760,9 @@ void TestingPage::startWatch() {
 
 /// CPU and GPU power side by side. Without a GPU reading the CPU chart takes the whole width.
 void TestingPage::showPower() {
-    QVector<LineChart::Point> cpu, gpu;
+    QVector<LineChart::Point> cpu, gpu, ctgp, driver;
     const auto &power = watch_->log().power();
-    bool cutCpu = false, cutGpu = false;
+    bool cutCpu = false, cutGpu = false, cutCtgp = false, cutDriver = false;
     for (const auto &point : power) {
         const double x = double(power.first().at.msecsTo(point.at)) / 1000;
         const auto label = QStringLiteral("%1 · %2").arg(point.at.toString(QStringLiteral("HH:mm:ss")), healthtesting::loadName(point.load));
@@ -763,7 +770,19 @@ void TestingPage::showPower() {
         cutGpu |= point.gap || !point.gpu;
         if (point.cpu) cpu.append({x, *point.cpu, label, std::exchange(cutCpu, false), point.readings});
         if (point.gpu) gpu.append({x, *point.gpu, label, std::exchange(cutGpu, false), point.readings});
+        cutCtgp |= point.gap || !point.ctgp;
+        cutDriver |= point.gap || !point.driver;
+        if (point.ctgp) ctgp.append({x, *point.ctgp, label, std::exchange(cutCtgp, false)});
+        if (point.driver) driver.append({x, *point.driver, label, std::exchange(cutDriver, false)});
     }
+    limitsGpuPower_->setReferences({{ctgp, theme::WARN}, {driver, theme::PURPLE, Qt::DashLine}});
+    QString name = tr("GPU power");
+    const auto legend = [&name](const QVector<LineChart::Point> &line, const char *color, const QString &text) {
+        if (!line.isEmpty()) name += QStringLiteral(" · <span style='color:%1'>%2</span>").arg(QLatin1String(color), text.toHtmlEscaped());
+    };
+    legend(ctgp, theme::WARN, tr("cTGP"));
+    legend(driver, theme::PURPLE, tr("Driver limit (dashed)"));
+    limitsGpuName_->setText(name);
     limitsCpu_->setPoints(cpu, QStringLiteral(" W"), QStringLiteral("watts"));
     limitsGpuPower_->setPoints(gpu, QStringLiteral(" W"), QStringLiteral("watts"));
     limitsGpuPower_->setVisible(!gpu.isEmpty());
@@ -1032,6 +1051,7 @@ void TestingPage::endNvmeWatch() {
         if (saved && !run.samples.isEmpty()) {
             if (nvmeRuns_.size() == healthtesting::MaxNvmeRuns) nvmeRuns_.removeFirst();
             nvmeRuns_.append(run);
+            saveObject(NvmeRuns, healthtesting::saveNvmeRuns(nvmeRuns_));
         }
         if (!load_) {
             showNvme();

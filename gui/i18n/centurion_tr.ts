@@ -39826,7 +39826,7 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>The reading of %1 is the reference now.</source><translation>Referans artık %1 okuması.</translation></message>
         <message><source>The next readings are compared with the last one. Without this, they are compared with the first reading of this visit.</source><translation>Sonraki okumalar son okumayla karşılaştırılır. Buna basmazsanız bu ziyaretin ilk okumasıyla karşılaştırılır.</translation></message>
         <message><source>Watch temperatures</source><translation>Sıcaklığı izle</translation></message>
-        <message><source>Reads the drive&apos;s sensors every 10 seconds for up to an hour while you run your own workload, or the load test. Starts no load. Goes on while you use other pages.</source><translation>Siz kendi iş yükünüzü veya yük testini çalıştırırken diskin sensörlerini 10 saniyede bir, en çok bir saat okur. Yük başlatmaz. Başka sayfaları kullanırken de sürer.</translation></message>
+        <message><source>Reads the drive&apos;s sensors every 10 seconds for up to an hour while you run your own workload, or the load test. Starts no load. Goes on while you use other pages. The readings can keep the drive out of its deepest sleep state, so do not measure idle power at the same time.</source><translation>Siz kendi iş yükünüzü veya yük testini çalıştırırken diskin sensörlerini 10 saniyede bir, en çok bir saat okur. Yük başlatmaz. Başka sayfaları kullanırken de sürer. Okumalar diskin en derin uyku durumuna girmesini engelleyebilir; bu yüzden aynı anda boşta güç ölçmeyin.</translation></message>
         <message><source>Save setup</source><translation>Düzeni kaydet</translation></message>
         <message><source>Saves the length, the GPU choice, the profile, the power source and the computer model of the last observation. No command and no setting value is saved.</source><translation>Son gözlemin süresini, GPU seçimini, profilini, güç kaynağını ve bilgisayar modelini kaydeder. Komut veya ayar değeri kaydedilmez.</translation></message>
         <message><source>Repeat…</source><translation>Tekrarla…</translation></message>
@@ -39873,6 +39873,18 @@ Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya 
         <message><source>Temperature watch ended · %1 readings</source><translation>Sıcaklık izleme bitti · %1 okuma</translation></message>
         <message><source>Reading the drive&apos;s counters…</source><translation>Diskin sayaçları okunuyor…</translation></message>
         <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload, and to compare HCTM or APST values over several runs.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın. Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı canlı gösterir. Sıcaklığı izle düğmesi yük başlatmaz: kendi iş yükünüz için ve HCTM veya APST değerlerini birkaç koşuda karşılaştırmak için kullanın.</translation></message>
+        <message>
+            <source>cTGP</source>
+            <translation>cTGP</translation>
+        </message>
+        <message>
+            <source>Driver limit (dashed)</source>
+            <translation>Sürücü limiti (kesikli)</translation>
+        </message>
+        <message>
+            <source>Saved watched runs: %1</source>
+            <translation>Kayıtlı izleme koşusu: %1</translation>
+        </message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -40793,7 +40805,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Composite, peak</source><translation>Composite, en yüksek</translation></message>
         <message><source>T1 / T2 time</source><translation>T1 / T2 süresi</translation></message>
         <message><source>Read latency, 3 s pause, median / p95</source><translation>Okuma gecikmesi, 3 sn bekleme, ortanca / p95</translation></message>
-        <message><source>The drive&apos;s counters are read at the start and end of a run, and only the same drive, firmware and boot are compared. The latency comes from Measure drive latency on the PCIe tab, when it runs after the watch with the same APST value. The tolerance is a permission: whether the drive entered its deepest sleep state is not read.</source><translation>Diskin sayaçları koşunun başında ve sonunda okunur. Yalnızca aynı disk, aynı firmware ve aynı açılış karşılaştırılır. Gecikme, izlemeden sonra aynı APST değeriyle çalıştırılan PCIe sekmesindeki Disk gecikmesini ölç düğmesinden gelir. Tolerans yalnızca bir izindir: diskin en derin uyku durumuna girip girmediği okunmaz.</translation></message>
+        <message><source>The drive&apos;s counters are read at the start and end of a run, and only the same drive, firmware and boot are compared. The latency comes from Measure drive latency on the PCIe tab, when it runs after the watch with the same HCTM and APST values. Runs are kept when Centurion closes. The tolerance is a permission: whether the drive entered its deepest sleep state is not read.</source><translation>Diskin sayaçları koşunun başında ve sonunda okunur. Yalnızca aynı disk, aynı firmware ve aynı açılış karşılaştırılır. Gecikme, izlemeden sonra aynı HCTM ve APST değerleriyle çalıştırılan PCIe sekmesindeki Disk gecikmesini ölç düğmesinden gelir. Koşular Centurion kapanınca silinmez. Tolerans yalnızca bir izindir: diskin en derin uyku durumuna girip girmediği okunmaz.</translation></message>
         <message><source>%1 GB</source><translation>%1 GB</translation></message>
         <message><source>Run %1 cannot show the effect of a setting.</source><translation>%1. koşu bir ayarın etkisini gösteremez.</translation></message>
         <message><source>The drive, its firmware, the boot, HCTM or APST changed during the run or could not be read at both ends.</source><translation>Koşu sırasında disk, firmware, açılış, HCTM veya APST değişti ya da iki uçta birden okunamadı.</translation></message>

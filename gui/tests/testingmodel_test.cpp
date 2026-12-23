@@ -1,5 +1,6 @@
 #include "../src/testingmodel.h"
 
+#include <QJsonDocument>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
@@ -326,11 +327,21 @@ int main(int argc, char **argv) {
     CHECK(contains(settings({settled(343, "0", 100), settled(343, "0", 100)}), "no setting changed"));
     QList<NvmeRun> timed{settled(343, "100000", 100), settled(338, "100000", 100)};
     for (auto &run : timed) run.after.insert("boot", "test-boot");
-    const QJsonArray disks{QJsonObject{{"name", "nvme1n1"}, {"long", late}}, QJsonObject{{"name", "nvme0n1"}, {"long", fast}}};
+    const QJsonArray disks{QJsonObject{{"name", "nvme1n1"}, {"long", late}}, QJsonObject{{"name", "nvme0n1"}, {"long", fast}, {"hctm_k", QJsonArray{338, 0}}}};
     attachLatency(timed, disks, root);
     CHECK(timed.first().latency.isEmpty() && timed.last().latency.value("name") == "nvme0n1");
     CHECK(settings(timed).tables.first().rows.last().last() == "82 µs / 90 µs (only 4 readings)");
+    // Runs survive a restart: the same table and the same comparison, without the curve.
+    const auto kept = savedNvmeRuns(QJsonDocument::fromJson(QJsonDocument(saveNvmeRuns(timed)).toJson()).object());
+    CHECK(kept.size() == 2 && kept.first().samples.size() == 2 && settings(kept).tables.first().rows == settings(timed).tables.first().rows);
+    CHECK(settings(kept).findings.size() == settings(timed).findings.size() && settings(kept).findings.last().title == settings(timed).findings.last().title);
+    CHECK(savedNvmeRuns({}).isEmpty() && savedNvmeRuns({{"runs", QJsonArray{1, QJsonObject{{"name", "nvme0"}}}}}).isEmpty());
     timed.last().latency = {};
+    // Other thresholds, or none read, during the measurement: the latency belongs to no run.
+    for (const auto &hctm : {QJsonValue(QJsonArray{343, 0}), QJsonValue()}) {
+        attachLatency(timed, {QJsonObject{{"name", "nvme0n1"}, {"long", fast}, {"hctm_k", hctm}}}, root);
+        CHECK(timed.last().latency.isEmpty());
+    }
     timed.last().apstAfter = "0"; // APST has changed since
     attachLatency(timed, disks, root);
     CHECK(timed.last().latency.isEmpty());
@@ -558,7 +569,10 @@ int main(int argc, char **argv) {
         if (i == 2) log.setLoad(begin.addSecs(9), Load::Cpu);
         s.measured.insert(MeasuredCpuPower, 20 + i);
         s.suspendNs = i < 6 ? 0 : 60000000000;
+        s.limits.insert("lenovo-wmi-other-0/gpu_nv_ctgp (W)", 115);
+        if (i > 3) s.limits.insert(DriverLimit + "0000:01:00.0 (W)", 150);
     }).power();
+    CHECK(points.at(3).ctgp == 115. && !points.at(3).driver && points.at(4).driver == 150.);
     CHECK(points.size() == 8 && points.at(3).cpu == 23. && !points.at(3).gpu && points.at(1).load == Load::None && points.at(2).load == Load::Cpu);
     CHECK(!points.first().gap && !points.at(5).gap && points.at(6).gap && !points.at(7).gap);
 
