@@ -69,8 +69,8 @@ Madde 4, 5 ve 6 kapandı. Madde 2'nin okuma aracı eklendi, kararı donanım ç�
   Kayıt ilk yazmadan önce alınır: bu sürümden önce yazılmış bir değer varsa, stok kaydı ancak yeniden başlatınca doğru olur.
 - **MCHBAR yazması tutmazsa (5)** ve kopya daha düşük sınırlıyorsa sonuç uyarı olur: CLI'da `WRN`, GUI günlüğünde ve geçiş
   listesinde uyarı, hangi sınırın kaç W'ta kaldığıyla.
-- **Türkçe (6).** Intel sekmesinin ipuçları, açıklamaları ve durum satırları çevrildi. Kutu başlıkları, düzlem adları ve açılır
-  liste seçenekleri (ör. "Voltage offsets", "untouched") hâlâ İngilizce.
+- **Türkçe (6).** Intel sekmesinin ipuçları, açıklamaları ve durum satırları çevrildi. Kutu başlıkları, düzlem
+  adları ve açılır liste seçenekleri de sonradan çevrildi. Profile yazılan adlar (EPP değerleri, `switch`, `package`) İngilizce kalır.
 - **IccMax parametresi (2).** `probe-fabric` artık `iccmax` altında VR topolojisini (`0x04`, yayımlanmış iki bit düzeniyle) ve
   0–7 adreslerinin IccMax değerini gösteriyor. Yalnızca okur; araç bu yanıttan sonuç çıkarmaz.
 

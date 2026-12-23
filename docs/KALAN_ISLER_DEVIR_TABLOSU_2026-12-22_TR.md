@@ -32,7 +32,7 @@ Bu tablo dağınık devir belgelerindeki **hâlâ açık** işleri tek yerde top
 | Q-2 | Sabit kuralların ölçüme açılması | Gaming'de 60 satırın 43'ü ağırlıklarla hiç değişmiyor | Q-1'in sonucunu gördükten sonra karar ver |
 | Q-3 | `sim-baseline.json` yenilensin mi | A-1'deki `false_seen` artışı AT-A3 değişikliğiyle (`2c5e0e7`) geldi; yenilemek açık hatayı gizler | Önce A-1 |
 | Q-4 | `HealthTab` sayfalarının ilk açılışta kurulması | Büyük refactor; kazancı ölçülmedi | Önce `CENTURION_PERF_HEALTH=1` ile ölç |
-| Q-5 | ZenSMU A–E kod kararları (`memory_spd.rs`) | Boş CS0'da tRFC1/2 yanlış; diğerleri yalnız gösterim | C'yi yaz, gerisini donanım sonucuna bırak |
+| Q-5 | ZenSMU A, B, D, E kod kararları (`memory_spd.rs`) | Yalnız gösterim. C (tRFC1/2'nin etkin CS'den okunması) yazıldı | Donanım sonucuna bırak |
 | Q-6 | Testing planı (`Centurion-Advanced-Testing-Plan-1e00bd7.md`) | **Kapandı.** Kullanıcı dosyayı verdi; ölçütler karşılaştırıldı, boşluklar kodlandı (`TESTING_KALAN…` bölüm 3.1) | Yok; donanım denemesi bekliyor |
 
 ## 3. Kod işleri
@@ -73,9 +73,8 @@ AT numaraları kullanıcının "Deep Autotune incelemesi" raporundandır (depoda
 | L-1 | P2 | T-04: renk farkı hedefi (en az 2 kat) tutmadı; efektler şekille ayrışıyor. Ölçüt kaldırılsın mı kullanıcıya sor | `LIGHTING_KALAN_ISLER…` | belge |
 | L-2 | P2 | K-3: ekran yakalama 1080p'de 20 ms, 1600p'de 32 ms (sanal ekran). Gerçek X11'de ölç, gerekirse ayrı iş parçacığı | aynı | belge |
 | L-3 | P2 | `CENTURION_SCREEN_CAPTURE` yolu Qt 6.8 ister; bulutta (6.4) hiç derlenmedi | aynı | belge |
-| Z-1 | P2 | ZenSMU: tPHYWRD, tSTAG genişliği, tRFC1/2 yalnız CS0, power-down etiketi, yenileme modu | `ZENSMU_KALAN_ISLER…` bölüm 3 | belge |
+| Z-1 | P2 | ZenSMU: tPHYWRD, tSTAG genişliği, power-down etiketi, yenileme modu | `ZENSMU_KALAN_ISLER…` bölüm 3 | belge |
 | T-1 | P3 | Testing: tutarsızlık eşiği, SMART okumasının uykuyu engellemesi, koşuların saklanmaması, cTGP ve sürücü limitinin ayrı çizgi olmaması | `TESTING_KALAN…` bölüm 4 | belge |
-| P-1 | P2 | Kararlı Arch paketi eski `2.0.0` sürümüne ve commit'ine bağlı, `epoch` yok. Yenilenirken `epoch=1` gerekir | `packaging/arch/centurion/PKGBUILD` | kod |
 | G-1 | P2 | GUI-ARCH: arşivdeki eski GUI maddelerini kodla eşleştir. FIX-01–21'in özgün metni yok, kullanıcıdan iste | `KALAN_ISLER_DEVIR_RAPORU…` bölüm 6 | belge |
 
 ## 4. Kod var, ölçüm veya simülasyon kabulü yok

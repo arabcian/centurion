@@ -71,7 +71,7 @@ inline QList<Row> rows(const QJsonObject &status, const QList<QPair<QString, QSt
     // The status names the first policy and the first domain; so do the records, which are sorted by name too.
     add(QStringLiteral("EPP"), first(st.value("epp")).toString(), hwp.value("epp").toString());
     const QJsonObject unc = first(st.value("uncore")).toObject();
-    add(QStringLiteral("Ring / uncore"), range(unc.value("min"), unc.value("max"), 1000, " MHz"), range(uncore.value("min_khz"), uncore.value("max_khz"), 1000, " MHz"));
+    add(QCoreApplication::translate("IntelTab", "Ring / uncore"), range(unc.value("min"), unc.value("max"), 1000, " MHz"), range(uncore.value("min_khz"), uncore.value("max_khz"), 1000, " MHz"));
     return out;
 }
 

@@ -332,10 +332,18 @@ fn amd_family() -> Option<u32> {
         .and_then(|l| l.split(':').nth(1)).and_then(|v| v.trim().parse().ok())
 }
 
+/// The first populated chip select, from the enable bits of the CS base registers. The refresh timings are kept
+/// per chip select, and those of an empty one are not in use (ZenStates-Core reads them the same way).
+fn first_cs(regs: &dyn Fn(u32) -> Result<u32, String>) -> Option<u32> {
+    (0..4).find(|cs| regs(cs * 4).is_ok_and(|w| w != u32::MAX && w & 1 != 0))
+}
+
 pub fn decode_umc(regs: &dyn Fn(u32) -> Result<u32, String>) -> Result<Value, String> {
     let mclk = regs(0x200)? & 0xFFFF;
+    let cs = first_cs(regs).unwrap_or(0);
     let mut t = serde_json::Map::new();
     for &(name, off, lo, w) in UMC_FIELDS {
+        let off = if off == 0x260 { off + cs * 4 } else { off };  // tRFC1, tRFC2
         t.insert(name.into(), json!((regs(off)? >> lo) & ((1u32 << w) - 1)));
     }
     let g = |k: &str| t[k].as_u64().unwrap_or(0);
@@ -375,9 +383,7 @@ fn controller_modes(regs: &dyn Fn(u32) -> Result<u32, String>) -> Value {
     }
     if mclk > 0 {
         if let Some(w) = word(0x230).filter(|w| w & 0xFFFF != 0) { m.insert("tREFI_ns".into(), json!(ns(w & 0xFFFF))); }
-        // The first populated chip select, as tRFC1/tRFC2 above.
-        let cs = (0..4).find(|cs| word(cs * 4).is_some_and(|w| w & 1 != 0));
-        if let Some(clk) = cs.and_then(|cs| word(0x2C0 + cs * 4)).map(|w| w & 0x7FF).filter(|c| *c != 0) {
+        if let Some(clk) = first_cs(regs).and_then(|cs| word(0x2C0 + cs * 4)).map(|w| w & 0x7FF).filter(|c| *c != 0) {
             m.insert("tRFCsb".into(), json!(clk));
             m.insert("tRFCsb_ns".into(), json!(ns(clk)));
         }
@@ -499,6 +505,21 @@ mod umc_tests {
         let v = decode_umc(&regs).unwrap();
         assert_eq!(v["timings"]["tWrWrSd"], 18);
         assert_eq!(safe_floor("tWrWrSd", &[], &v), Some(18));
+    }
+    /// A module on chip select 1 only: its own refresh timings are read, not those of the empty chip select 0.
+    #[test]
+    fn refresh_timings_from_the_populated_chip_select() {
+        let regs = |enabled: u32| move |off: u32| -> Result<u32, String> {
+            Ok(match off {
+                0x200 => 0x0af0, 0x204 => 0x26263c26, 0x208 => 0x00260062, 0x214 => 0x24,
+                0x000 => enabled & 1, 0x004 => enabled >> 1 & 1, 0x260 => 0x0190_0230, 0x264 => 0x0258_033A, _ => 0,
+            })
+        };
+        for (enabled, rfc1, rfc2) in [(0b10, 826, 600), (0b11, 560, 400), (0b00, 560, 400)] {
+            let v = decode_umc(&regs(enabled)).unwrap();
+            assert_eq!((&v["timings"]["tRFC1"], &v["timings"]["tRFC2"]), (&json!(rfc1), &json!(rfc2)), "{enabled:02b}");
+            assert_eq!(safe_floor("tRFC1", &[], &v), Some(rfc1));
+        }
     }
     #[test]
     fn controller_modes_from_the_populated_chip_select() {
