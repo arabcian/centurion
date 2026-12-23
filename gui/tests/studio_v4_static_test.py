@@ -13,7 +13,7 @@ checks = {
     'System tools keep original toolPages, without a second tree': 'toolNavigation_' not in health and 'toolPages_->addWidget(page)' in health,
     'Intel has two task workspaces': all(x in intel for x in ['Voltage, safety && startup','Limits && throttling','root->addWidget(work, 1)']) and 'Startup && daemon' not in intel,
     'Intel Classic retains original scrolling form': 'mid->addLayout(left, 1)' in intel and 'mid->addLayout(right, 1)' in intel,
-    'Firmware groups stand in equal halves (Classic: full width), no duplicate': 'halves->addPart(box);' in fw and 'pl->addWidget(box);' in fw and 'studioGrid' not in fw and 'rows_.append({a, slider, spin, apply, def, baselineNote})' in fw,
+    'Firmware groups stand in equal wings (Classic: full width), no duplicate': 'board = new limitui::LimitBoard(card);' in fw and 'pl->addWidget(box);' in fw and 'studioGrid' not in fw and 'rows_.append({a, slider, spin, apply, def, baselineNote})' in fw,
     'Unavailable WMI baseline replaces the controls in the existing row': all(t in fw for t in [
         'g->addWidget(baselineNote, r, 1, 1, 2)', 'row.baselineNote->setVisible(!note.isEmpty())',
         'row.spin->setVisible(note.isEmpty())', 'row.slider->setVisible(note.isEmpty())',

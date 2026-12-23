@@ -33,6 +33,16 @@ inline void glow(QPainter &p, const QPainterPath &path, const QColor &ink, doubl
     p.strokePath(path, QPen(ink, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 }
 
+/// The same for a broad band, where three passes would show as steps.
+inline void halo(QPainter &p, const QPainterPath &path, const QColor &ink, double width, double reach, double strength = 1) {
+    if (!light())
+        for (int i = 14; i > 0; --i) {
+            const double t = i / 14.0;
+            p.strokePath(path, QPen(alpha(ink, 0.034 * strength * (1.25 - t)), width + 2 * reach * t, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        }
+    p.strokePath(path, QPen(ink, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+}
+
 /// An arc from `from` over `span` degrees, clockwise from the right as on screen.
 inline QPainterPath arc(const QPointF &c, double r, double from, double span) {
     QPainterPath path;
@@ -44,7 +54,7 @@ inline QPainterPath arc(const QPointF &c, double r, double from, double span) {
 
 /// A share of a whole as a closed ring, filled from the top.
 inline void ring(QPainter &p, const QRectF &box, double share, const QColor &ink, double width) {
-    const double r = std::min(box.width(), box.height()) / 2 - width * 1.7;
+    const double r = std::min(box.width(), box.height()) / 2 - width * 1.35;
     p.setBrush(Qt::NoBrush);
     p.strokePath(arc(box.center(), r, -90, 359.99), QPen(pit(), width));
     if (share > 0) glow(p, arc(box.center(), r, -90, 359.99 * std::clamp(share, 0.0, 1.0)), ink, width, 0.6);
@@ -67,7 +77,7 @@ inline void tile(QPainter &p, const QRectF &box, const QString &glyph, const QCo
 /// The tile of a card or a reading as a widget.
 class GlyphTile final : public QWidget {
 public:
-    GlyphTile(const QString &glyph, int size, QWidget *parent = nullptr) : QWidget(parent), glyph_(glyph) {
+    GlyphTile(const QString &glyph, int size, const char *const *ink = nullptr, QWidget *parent = nullptr) : QWidget(parent), glyph_(glyph), ink_(ink) {
         setFixedSize(size, size);
         setAttribute(Qt::WA_TransparentForMouseEvents);
     }
@@ -75,10 +85,11 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         if (!isEnabled()) p.setOpacity(0.5);
-        tile(p, rect(), glyph_, glyphs::ink(glyph_));
+        tile(p, rect(), glyph_, ink_ ? token(*ink_) : glyphs::ink(glyph_));
     }
 private:
     const QString glyph_;
+    const char *const *ink_;
 };
 
 /// A share (0…1) as a ring with its number inside. No value: an empty ring and a dash.
@@ -88,6 +99,7 @@ public:
         setFixedSize(size, size);
         setAttribute(Qt::WA_TransparentForMouseEvents);
     }
+    void setInk(const char *const &ink) { if (ink_ != &ink) { ink_ = &ink; update(); } }
     void setValue(std::optional<double> share, const QString &text) {
         if (share == share_ && text == text_) return;
         share_ = share;
@@ -98,10 +110,10 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        ring(p, rect(), share_.value_or(0), token(*ink_), width() * 0.11);
+        ring(p, rect(), share_.value_or(0), token(*ink_), width() * 0.085);
         QFont f = font();
         if (!theme::displayFamily().isEmpty()) f.setFamily(theme::displayFamily());
-        f.setPixelSize(int(width() * 0.27));
+        f.setPixelSize(int(width() * 0.25));
         f.setWeight(QFont::DemiBold);
         p.setFont(f);
         p.setPen(token(theme::FG));

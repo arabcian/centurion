@@ -526,7 +526,7 @@ class TileFrame final : public QFrame {
 public:
     TileFrame(QWidget *parent, QLabel *caption, QLabel *value, QLabel *detail, const QString &glyph)
         : QFrame(parent), caption_(caption), value_(value), detail_(detail), spark_(new Sparkline(this)) {
-        if (!glyph.isEmpty()) picture_ = new dials::GlyphTile(glyph, 40, this);
+        if (!glyph.isEmpty()) picture_ = new dials::GlyphTile(glyph, 40, nullptr, this);
         caption->setParent(this);
         value->setParent(this);
         if (detail) detail->setParent(this);

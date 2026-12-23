@@ -1,0 +1,495 @@
+#pragma once
+// Parts the Experimental hardware pages share: the action bar, reading tiles, the round dial over a number field,
+// the stepper field and page tabs with equal corners. Layout and painting only.
+#include "dials.h"
+#include "livetiles.h"
+#include "theme.h"
+
+#include <QEvent>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
+#include <QPointer>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QWheelEvent>
+
+namespace pageparts {
+
+/// A row of controls that keeps its own size inside an action bar or a tab corner.
+inline QWidget *strip(std::initializer_list<QWidget *> parts, int spacing = theme::GAP_S) {
+    auto *host = new QWidget;
+    auto *row = new QHBoxLayout(host);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(spacing);
+    for (QWidget *part : parts) if (part) row->addWidget(part, 0, Qt::AlignVCenter);
+    return host;
+}
+
+/// Hidden by the page, not merely not shown yet.
+inline bool dropped(const QWidget *w) { return !w || (w->isHidden() && w->testAttribute(Qt::WA_WState_ExplicitShowHide)); }
+
+/// A remark in a strip: one line while it fits `limit`, else as many as it needs.
+class Note final : public QLabel {
+public:
+    explicit Note(int limit = 360) : limit_(limit) { setWordWrap(true); }
+    QSize sizeHint() const override {
+        ensurePolished();
+        int wide = 0;
+        for (const QString &line : text().split(QLatin1Char('\n'))) wide = std::max(wide, fontMetrics().horizontalAdvance(line) + 4);
+        wide = std::min(wide, limit_);
+        return {wide, heightForWidth(wide)};
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+private:
+    const int limit_;
+};
+
+/// The primary action between two others. These keep one width, so the primary stands in the exact middle.
+class Keys final : public QWidget {
+public:
+    Keys(QWidget *before, QWidget *primary, QWidget *after) : sides_{before, after} {
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(theme::GAP_S);
+        for (QWidget *w : {before, primary, after}) row->addWidget(w, 0, Qt::AlignVCenter);
+    }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show) {
+            const int side = std::max(sides_[0]->sizeHint().width(), sides_[1]->sizeHint().width());
+            for (QWidget *w : sides_) if (w->minimumWidth() != side) w->setMinimumWidth(side);
+        }
+        return QWidget::event(e);
+    }
+private:
+    QWidget *sides_[2];
+};
+
+/// The bar under a page: what takes away at the left, the page's one primary action in the exact middle, the
+/// rest at the right. Too narrow for that, the middle gets a row of its own, then every group does.
+class ActionBar final : public QFrame {
+public:
+    ActionBar(QWidget *left, QWidget *centre, QWidget *right, QWidget *parent = nullptr) : QFrame(parent), parts_{left, centre, right} {
+        setObjectName(QStringLiteral("actionBar"));
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        for (QWidget *part : parts_) {
+            if (!part) continue;
+            part->setParent(this);
+            part->installEventFilter(this);
+        }
+    }
+    /// The same three groups without the bar behind them: a row of a page or a card.
+    ActionBar *bare() {
+        setObjectName(QStringLiteral("trio"));
+        side_ = edge_ = 0;
+        low_ = 0;
+        return this;
+    }
+    QSize minimumSizeHint() const override {
+        int widest = 0;
+        for (const QWidget *part : parts_) if (shown(part)) widest = std::max(widest, need(part).width());
+        return {widest + 2 * side_, height_};
+    }
+    QSize sizeHint() const override { return {600, height_}; }
+protected:
+    bool event(QEvent *e) override {
+        const bool done = QFrame::event(e);
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) arrange();
+        return done;
+    }
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::LayoutRequest || e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent) arrange();
+        return false;
+    }
+private:
+    static bool shown(const QWidget *part) { return !dropped(part); }
+    static QSize need(const QWidget *part) { return part->sizeHint().expandedTo(part->minimumSizeHint()); }
+    void arrange() {
+        const int wide = width() - 2 * side_;
+        QSize size[3];
+        for (int i = 0; i < 3; ++i) if (shown(parts_[i])) size[i] = need(parts_[i]);
+        const auto put = [this](int i, int x, int y, int w, int row, const QSize &own) {
+            if (shown(parts_[i])) parts_[i]->setGeometry(x, y + (row - own.height()) / 2, w, own.height());
+        };
+        const int half = (wide - size[1].width()) / 2 - theme::GAP_M;
+        int y = edge_;
+        if (size[0].width() <= half && size[2].width() <= half) {
+            const int row = std::max({size[0].height(), size[1].height(), size[2].height(), low_});
+            put(0, side_, y, size[0].width(), row, size[0]);
+            put(1, (width() - size[1].width()) / 2, y, size[1].width(), row, size[1]);
+            put(2, width() - side_ - size[2].width(), y, size[2].width(), row, size[2]);
+            y += row;
+        } else {
+            const auto line = [&](std::initializer_list<int> group) {
+                int tall = 0;
+                for (int i : group) tall = std::max(tall, size[i].height());
+                if (!tall) return;
+                if (group.size() == 2) {
+                    put(0, side_, y, size[0].width(), tall, size[0]);
+                    put(2, width() - side_ - size[2].width(), y, size[2].width(), tall, size[2]);
+                } else {
+                    const int i = *group.begin(), w = std::min(size[i].width(), wide);
+                    put(i, (width() - w) / 2, y, w, tall, size[i]);
+                }
+                y += tall + theme::GAP_S;
+            };
+            line({1});
+            if (size[0].width() + size[2].width() + theme::GAP_L <= wide) line({0, 2});
+            else { line({0}); line({2}); }
+            y -= theme::GAP_S;
+        }
+        if (y + edge_ == height_) return;
+        height_ = y + edge_;
+        updateGeometry();
+    }
+    QWidget *parts_[3];
+    int side_ = 18, edge_ = 9, low_ = 38, height_ = 56;
+};
+
+/// "56 °C" with a small unit, as rich text. No number: a dash alone.
+inline QString figure(const QString &reading) {
+    const qsizetype cut = reading.lastIndexOf(QLatin1Char(' '));
+    if (cut < 0) return reading.toHtmlEscaped();
+    if (reading.startsWith(QChar(0x2014))) return QStringLiteral("—");
+    return QStringLiteral("%1<span style='font-size:9pt; font-weight:400;'> %2</span>").arg(reading.left(cut).toHtmlEscaped(), reading.mid(cut + 1).toHtmlEscaped());
+}
+
+/// A card's title as part of a row of controls.
+inline QWidget *cardTitle(const QString &text, const char *glyph) {
+    auto *title = new glyphs::Caption(text, QString::fromLatin1(glyph), 17);
+    title->setProperty("role", "cardTitle");
+    return strip({title});
+}
+
+/// Readings as equal tiles: the caption over the number at the left, a ring or a trace at the right. All in one row
+/// where they fit, else in rows of four, three or two.
+class ReadingTiles final : public QWidget {
+public:
+    explicit ReadingTiles(QWidget *parent = nullptr) : QWidget(parent), grid_(new QGridLayout(this)) {
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setSpacing(theme::GAP_S);
+        grid_->setSizeConstraint(QLayout::SetNoConstraint);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    /// `value` may be an existing label. `picture` (a ring, a trace, a glyph tile) is optional; a glyph tile stands
+    /// at the left. `beside` follows the caption.
+    QLabel *add(const QString &caption, QWidget *picture = nullptr, const QString &tip = {}, QLabel *value = nullptr, QWidget *beside = nullptr) {
+        const bool leads = dynamic_cast<dials::GlyphTile *>(picture);
+        auto *tile = new QFrame(this);
+        tile->setObjectName(QStringLiteral("telemetryReading"));
+        tile->setToolTip(tip);
+        tile->installEventFilter(this);
+        auto *row = new QHBoxLayout(tile);
+        row->setContentsMargins(theme::GAP_L, theme::GAP_S, theme::GAP_M, theme::GAP_S);
+        row->setSpacing(theme::GAP_S);
+        if (leads) {
+            row->setContentsMargins(theme::GAP_M, theme::GAP_S, theme::GAP_M, theme::GAP_S);
+            row->setSpacing(theme::GAP_M);
+            row->addWidget(picture);
+        }
+        auto *words = new QVBoxLayout;
+        words->setSpacing(2);
+        auto *name = new QLabel(caption);
+        name->setProperty("role", "sensorName");
+        if (!value) value = new QLabel(QStringLiteral("—"));
+        value->setProperty("role", "telemetryValue");
+        value->setAccessibleDescription(caption);
+        words->addStretch(1);
+        if (beside) {
+            auto *line = new QHBoxLayout;
+            line->setSpacing(theme::GAP_XS);
+            line->addWidget(name);
+            line->addWidget(beside);
+            line->addStretch(1);
+            words->addLayout(line);
+        } else {
+            words->addWidget(name);
+        }
+        words->addWidget(value);
+        words->addStretch(1);
+        row->addLayout(words, picture && !leads ? 0 : 1);
+        if (picture && !leads && !dynamic_cast<livetiles::Sparkline *>(picture)) row->addStretch(1);
+        if (picture && !leads) row->addWidget(picture, dynamic_cast<livetiles::Sparkline *>(picture) ? 1 : 0, Qt::Alignment());
+        tiles_.append(tile);
+        place();
+        return value;
+    }
+    QSize minimumSizeHint() const override {
+        const int rows = columns_ ? int((shown() + columns_ - 1) / columns_) : 1;
+        return {2 * 120, rows * tall() + std::max(0, rows - 1) * theme::GAP_S};
+    }
+    QSize sizeHint() const override { return minimumSizeHint(); }
+    static livetiles::Sparkline *trace(livetiles::Sparkline::Series series = livetiles::Sparkline::Series::Other) {
+        auto *line = new livetiles::Sparkline;
+        line->setHistory(120);
+        line->setSeries(series);
+        return line;
+    }
+protected:
+    bool event(QEvent *e) override {
+        if (isVisible() && (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest)) place();
+        return QWidget::event(e);
+    }
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent) place();
+        return false;
+    }
+private:
+    int shown() const { return int(std::count_if(tiles_.begin(), tiles_.end(), [](const QWidget *t) { return !dropped(t); })); }
+    int tall() const { return std::max(68, fontMetrics().height() * 3 + 22); }
+    void place() {
+        const int count = shown();
+        if (!count) return;
+        int widest = 0;
+        for (const QWidget *t : std::as_const(tiles_)) if (!dropped(t)) widest = std::max(widest, t->layout()->minimumSize().width());
+        const int fit = std::max(1, (width() + theme::GAP_S) / (std::max(widest, 150) + theme::GAP_S));
+        int columns = count;
+        // Whole rows only: eight as 4 + 4 or 2 × 4, never 7 + 1.
+        while (columns > 1 && (columns > fit || (count % columns && columns > 2))) --columns;
+        if (columns == columns_ && count == placed_) return;
+        for (int c = 0; c < grid_->columnCount(); ++c) grid_->setColumnStretch(c, 0);
+        int i = 0;
+        for (QWidget *t : std::as_const(tiles_)) {
+            grid_->removeWidget(t);
+            if (dropped(t)) continue;
+            t->setMinimumHeight(tall());
+            grid_->addWidget(t, i / columns, i % columns);
+            ++i;
+        }
+        for (int c = 0; c < columns; ++c) { grid_->setColumnStretch(c, 1); grid_->setColumnMinimumWidth(c, 1); }
+        columns_ = columns;
+        placed_ = count;
+        updateGeometry();
+    }
+    QGridLayout *grid_;
+    QList<QWidget *> tiles_;
+    int columns_ = 0, placed_ = 0;
+};
+
+/// A number field in the middle of a round dial. The dial writes into the field and nothing else: dragging it,
+/// or the wheel while the field has the focus, is the same as typing the number.
+class FieldDial final : public QWidget {
+public:
+    FieldDial(QLineEdit *field, int low, int high, QWidget *parent = nullptr) : QWidget(parent), field_(field), low_(low), high_(high) {
+        field->setParent(this);
+        field->setObjectName(QStringLiteral("dialField"));
+        field->setMinimumWidth(0);
+        field->setMaximumWidth(QWIDGETSIZE_MAX);
+        field->installEventFilter(this);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        QObject::connect(field, &QLineEdit::textChanged, this, [this] { update(); });
+    }
+    QSize sizeHint() const override { return {200, 196}; }
+    QSize minimumSizeHint() const override { return {150, 150}; }
+protected:
+    void resizeEvent(QResizeEvent *) override { place(); }
+    void changeEvent(QEvent *e) override { QWidget::changeEvent(e); if (e->type() == QEvent::EnabledChange) update(); }
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::Wheel && field_->hasFocus() && field_->isEnabled()) {
+            step(static_cast<QWheelEvent *>(e)->angleDelta().y() > 0 ? 1 : -1);
+            return true;
+        }
+        if (e->type() == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent *>(e)->key();
+            if (key == Qt::Key_Up || key == Qt::Key_Down) { step(key == Qt::Key_Up ? 1 : -1); return true; }
+        }
+        if (e->type() == QEvent::EnabledChange || e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut) update();
+        return false;
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        if (e->button() != Qt::LeftButton || !field_->isEnabled() || !onRail(e->position())) { QWidget::mousePressEvent(e); return; }
+        dragging_ = true;
+        field_->setFocus(Qt::MouseFocusReason);
+        drag(e->position());
+    }
+    void mouseMoveEvent(QMouseEvent *e) override { if (dragging_) drag(e->position()); }
+    void mouseReleaseEvent(QMouseEvent *) override { dragging_ = false; }
+    void paintEvent(QPaintEvent *) override {
+        const double s = size();
+        const QPointF c = middle();
+        const bool light = dials::light();
+        const QColor ink = dials::token(theme::ACCENT);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (!field_->isEnabled()) p.setOpacity(0.62);
+        bool has = false;
+        const int value = field_->text().toInt(&has);
+        constexpr int TICKS = 57;
+        const auto angle = [](double share) { return (135 + 270 * share) * M_PI / 180; };
+        const double zero = double(0 - low_) / (high_ - low_), now = std::clamp(double(value - low_) / (high_ - low_), 0.0, 1.0);
+        for (int i = 0; i < TICKS; ++i) {
+            const double share = double(i) / (TICKS - 1);
+            const bool lit = has && share >= std::min(zero, now) - 0.004 && share <= std::max(zero, now) + 0.004;
+            const QPointF d(std::cos(angle(share)), std::sin(angle(share)));
+            QPainterPath tick;
+            tick.moveTo(c + d * s * 0.435);
+            tick.lineTo(c + d * s * 0.49);
+            if (lit) dials::glow(p, tick, ink, s * 0.0115, 0.5);
+            else p.strokePath(tick, QPen(dials::alpha(dials::token(theme::FG), light ? 0.30 : 0.24), s * 0.0115, Qt::SolidLine, Qt::RoundCap));
+        }
+        // Where stock is.
+        const QPointF stock(std::cos(angle(zero)), std::sin(angle(zero)));
+        p.setPen(Qt::NoPen);
+        p.setBrush(dials::token(theme::FG_DIM));
+        p.drawEllipse(c + stock * s * 0.405, s * 0.011, s * 0.011);
+        const double r = s * 0.345;
+        QRadialGradient drop(c + QPointF(0, s * 0.03), r * 1.25);
+        drop.setColorAt(0.7, QColor(0, 0, 0, light ? 40 : 120));
+        drop.setColorAt(1, QColor(0, 0, 0, 0));
+        p.setBrush(drop);
+        p.drawEllipse(c + QPointF(0, s * 0.03), r * 1.25, r * 1.25);
+        const QColor ground = light ? QColor(Qt::white) : dials::token(theme::BG0);
+        QRadialGradient face(c - QPointF(0, r * 0.7), r * 1.9);
+        face.setColorAt(0, dials::blend(ground, light ? dials::token(theme::BG2) : QColor(Qt::white), light ? 0.10 : 0.16));
+        face.setColorAt(1, dials::blend(ground, light ? dials::token(theme::BORDER) : QColor(Qt::black), light ? 0.30 : 0.35));
+        QLinearGradient rim(c - QPointF(0, r), c + QPointF(0, r));
+        rim.setColorAt(0, dials::alpha(dials::token(theme::FG), light ? 0.30 : 0.50));
+        rim.setColorAt(1, dials::alpha(dials::token(theme::FG), 0.10));
+        p.setBrush(face);
+        p.setPen(QPen(field_->hasFocus() ? QBrush(ink) : QBrush(rim), s * 0.018));
+        p.drawEllipse(c, r, r);
+        if (!has) return;
+        const QPointF d(std::cos(angle(now)), std::sin(angle(now)));
+        p.setPen(Qt::NoPen);
+        p.setBrush(dials::alpha(ink, 0.30));
+        p.drawEllipse(c + d * r * 0.80, s * 0.034, s * 0.034);
+        p.setBrush(ink);
+        p.drawEllipse(c + d * r * 0.80, s * 0.02, s * 0.02);
+    }
+private:
+    double size() const { return std::min({double(width()), height() * 1.08, 250.0}); }
+    QPointF middle() const { return {width() / 2.0, height() / 2.0 + size() * 0.03}; }
+    void place() {
+        const int w = int(size() * 0.62), h = field_->sizeHint().height();
+        field_->setGeometry(int(middle().x()) - w / 2, int(middle().y()) - h / 2, w, h);
+    }
+    bool onRail(const QPointF &at) const {
+        const QPointF d = at - middle();
+        return std::hypot(d.x(), d.y()) < size() * 0.54;
+    }
+    void write(int value) { field_->setText(QString::number(std::clamp(value, low_, high_))); }
+    void step(int by) { write(field_->text().toInt() + by); }
+    void drag(const QPointF &at) {
+        const QPointF d = at - middle();
+        if (std::hypot(d.x(), d.y()) < size() * 0.12) return;
+        double a = std::atan2(d.y(), d.x()) * 180 / M_PI - 135;
+        while (a < 0) a += 360;
+        if (a > 270) a = a > 315 ? 0 : 270;  // the open foot belongs to the nearer end
+        write(low_ + int(std::lround(a / 270 * (high_ - low_))));
+    }
+    QLineEdit *field_;
+    const int low_, high_;
+    bool dragging_ = false;
+};
+
+/// A number field with − and + inside its ends. Same field, same keys; an empty one starts from 0.
+class StepField final : public QLineEdit {
+public:
+    StepField(int low, int high, QWidget *parent = nullptr) : QLineEdit(parent), low_(low), high_(high) { setMouseTracking(true); }
+protected:
+    void paintEvent(QPaintEvent *e) override {
+        QLineEdit::paintEvent(e);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const double y = height() / 2.0;
+        for (int side : {-1, 1}) {
+            const double x = side < 0 ? KEY / 2.0 : width() - KEY / 2.0;
+            const bool hot = isEnabled() && hover_ == side;
+            p.setPen(QPen(dials::token(!isEnabled() ? theme::MUTED : hot ? theme::FG : theme::FG_DIM), hot ? 1.8 : 1.4, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(x - 3.5, y), QPointF(x + 3.5, y));
+            if (side > 0) p.drawLine(QPointF(x, y - 3.5), QPointF(x, y + 3.5));
+        }
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        const int side = at(e->position().x());
+        if (!side || e->button() != Qt::LeftButton) { QLineEdit::mousePressEvent(e); return; }
+        setFocus(Qt::MouseFocusReason);
+        step(side);
+    }
+    void mouseDoubleClickEvent(QMouseEvent *e) override {
+        if (const int side = at(e->position().x())) step(side);
+        else QLineEdit::mouseDoubleClickEvent(e);
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        const int side = at(e->position().x());
+        if (side != hover_) { hover_ = side; setCursor(side ? Qt::PointingHandCursor : Qt::IBeamCursor); update(); }
+        QLineEdit::mouseMoveEvent(e);
+    }
+    void leaveEvent(QEvent *e) override { hover_ = 0; update(); QLineEdit::leaveEvent(e); }
+    void keyPressEvent(QKeyEvent *e) override {
+        if (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down) step(e->key() == Qt::Key_Up ? 1 : -1);
+        else QLineEdit::keyPressEvent(e);
+    }
+private:
+    static constexpr int KEY = 22;
+    int at(double x) const { return x < KEY ? -1 : x > width() - KEY ? 1 : 0; }
+    void step(int by) { setText(QString::number(std::clamp(text().toInt() + by, low_, high_))); }
+    const int low_, high_;
+    int hover_ = 0;
+};
+
+/// One end of a tab row. The tab widget places a corner by its size hint, not by its minimum.
+class Wing final : public QWidget {
+public:
+    Wing() : row_(new QHBoxLayout(this)) { row_->setContentsMargins(0, 0, 0, 0); row_->setSpacing(theme::GAP_S); }
+    QHBoxLayout *row() const { return row_; }
+    int need() const { return row_->minimumSize().width(); }
+    void hold(int side) { if (side_ != side) { side_ = side; updateGeometry(); } }
+    QSize sizeHint() const override { return {std::max(side_, need()), row_->sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {need(), row_->minimumSize().height()}; }
+private:
+    QHBoxLayout *row_;
+    int side_ = 0;
+};
+
+/// Controls at both ends of a page's tab row, equally wide so the tabs stand in the exact middle. Without the room
+/// they form a row of their own above the tabs.
+class TabWings final : public QObject {
+public:
+    TabWings(QTabWidget *tabs, QBoxLayout *above, Wing *left, Wing *right) : QObject(tabs), tabs_(tabs), left_(left), right_(right) {
+        row_ = new QWidget;
+        auto *line = new QHBoxLayout(row_);
+        line->setContentsMargins(theme::GAP_S, 0, theme::GAP_S, 0);
+        line->addWidget(left_);
+        line->addStretch(1);
+        line->addWidget(right_);
+        above->insertWidget(above->indexOf(tabs), row_);
+        for (QWidget *w : std::initializer_list<QWidget *>{tabs, left_, right_}) w->installEventFilter(this);
+    }
+    void fit() {
+        const int side = std::max(left_->need(), right_->need());
+        const bool beside = tabs_->width() >= tabs_->tabBar()->sizeHint().width() + 2 * side + 2 * theme::GAP_L;
+        for (Wing *w : {left_, right_}) w->hold(beside ? side : 0);
+        if (beside == beside_) return;
+        beside_ = beside;
+        if (beside) {
+            tabs_->setCornerWidget(left_, Qt::TopLeftCorner);
+            tabs_->setCornerWidget(right_, Qt::TopRightCorner);
+        } else {
+            tabs_->setCornerWidget(nullptr, Qt::TopLeftCorner);
+            tabs_->setCornerWidget(nullptr, Qt::TopRightCorner);
+            auto *line = static_cast<QHBoxLayout *>(row_->layout());
+            line->insertWidget(0, left_);
+            line->addWidget(right_);
+        }
+        row_->setVisible(!beside);
+        left_->show();
+        right_->show();
+    }
+protected:
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) fit();
+        return false;
+    }
+private:
+    QTabWidget *tabs_;
+    Wing *left_, *right_;
+    QWidget *row_;
+    bool beside_ = false;
+};
+
+}  // namespace pageparts

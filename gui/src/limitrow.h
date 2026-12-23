@@ -1,7 +1,8 @@
 #pragma once
-// Parts of the Experimental Firmware page: one row per limit, its picture, its rail and the power scale over a
-// panel. Presentation only: nothing here reads or writes hardware. Everything is drawn from the palette at paint
+// Parts of the Experimental Firmware page: one row per limit, its picture, its rail, and the power budget between the
+// two sides. Presentation only: nothing here reads or writes hardware. Everything is drawn from the palette at paint
 // time, so it follows theme and scale. Two colours tell the panels apart: processor = accent, graphics = purple.
+#include "dials.h"
 #include "glyphs.h"
 #include "theme.h"
 
@@ -318,97 +319,6 @@ private:
     const LimitRail *rail_;
 };
 
-/// The limits of one panel on one power scale, in the order of their values.
-class PowerScale final : public QWidget {
-public:
-    struct Mark { QString name; int watts; };
-    explicit PowerScale(bool gpu) : gpu_(gpu) {
-        setMinimumWidth(120);
-        setMinimumHeight(2 * QFontMetrics(font()).height() + 18);
-    }
-    void set(QList<Mark> marks, int full) {
-        std::stable_sort(marks.begin(), marks.end(), [](const Mark &a, const Mark &b) { return a.watts < b.watts; });
-        marks_ = std::move(marks);
-        full_ = full;
-        QStringList said;
-        for (const Mark &m : std::as_const(marks_)) said << QStringLiteral("%1 %2 W").arg(m.name).arg(m.watts);
-        setAccessibleName(said.join(QStringLiteral(", ")));
-        update();
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        QFont plain = font();
-        plain.setPointSizeF(plain.pointSizeF() * theme::SMALL_PT / theme::BODY_PT);
-        QFont strong = plain;
-        strong.setWeight(QFont::DemiBold);
-        const QFontMetrics fm(plain), fs(strong);
-        const QColor muted(QLatin1String(theme::MUTED)), fg(QLatin1String(isEnabled() ? theme::FG : theme::MUTED));
-        const QColor ink = isEnabled() ? domainColor(gpu_) : QColor(QLatin1String(theme::BORDER));
-        const QString end = full_ > 0 ? QStringLiteral("%1 W").arg(full_) : QString();
-        const double h = 8, y = (height() - h) / 2.0, w = width() - (end.isEmpty() ? 0 : fm.horizontalAdvance(end) + 12);
-        p.setPen(QPen(QColor(QLatin1String(theme::BORDER_SOFT)), 1));
-        p.setBrush(QColor(QLatin1String(theme::WELL)));
-        const QRectF rail(0.5, y, w - 1, h);
-        p.drawRoundedRect(rail, h / 2, h / 2);
-        if (marks_.isEmpty() || full_ <= 0) return;
-        p.setFont(plain);
-        p.setPen(muted);
-        p.drawText(QPointF(w + 12, y + h / 2 + fm.capHeight() / 2.0), end);
-
-        const auto x = [&](int watts) { return rail.left() + rail.width() * std::clamp(double(watts) / full_, 0.0, 1.0); };
-        QPainterPath shape;
-        shape.addRoundedRect(rail, h / 2, h / 2);
-        p.save();
-        p.setClipPath(shape);
-        for (qsizetype i = marks_.size() - 1; i >= 0; --i) {  // the lowest limit is the solid one, on top
-            QColor c = ink;
-            c.setAlpha(i == 0 ? 255 : i == 1 ? 120 : 65);
-            QLinearGradient fill(rail.left(), 0, x(marks_[0].watts), 0);
-            QColor start = c;
-            start.setAlpha(c.alpha() * 45 / 100);
-            fill.setColorAt(0, start);
-            fill.setColorAt(1, c);
-            const double from = i ? x(marks_[i - 1].watts) : rail.left();
-            p.fillRect(QRectF(from, y, x(marks_[i].watts) - from, h), i ? QBrush(c) : QBrush(fill));
-        }
-        p.restore();
-        p.setPen(Qt::NoPen);
-        p.setBrush(fg);
-        for (const Mark &m : std::as_const(marks_)) p.drawRoundedRect(QRectF(x(m.watts) - 1, y - 3, 2, h + 6), 1, 1);
-
-        // First and last above the rail, away from each other; those between them below it.
-        const auto wide = [&](const Mark &m) { return fm.horizontalAdvance(m.name + QLatin1Char(' ')) + fs.horizontalAdvance(QStringLiteral("%1 W").arg(m.watts)); };
-        const auto text = [&](const Mark &m, double left, double base) {
-            p.setFont(plain);
-            p.setPen(muted);
-            p.drawText(QPointF(left, base), m.name);
-            p.setFont(strong);
-            p.setPen(fg);
-            p.drawText(QPointF(left + fm.horizontalAdvance(m.name + QLatin1Char(' ')), base), QStringLiteral("%1 W").arg(m.watts));
-        };
-        const double above = y - 6 - fm.descent(), below = y + h + 5 + fm.ascent();
-        double limit = width();
-        if (marks_.size() > 1) {
-            const Mark &last = marks_.last();
-            const double left = std::max(0.0, std::min(x(last.watts) - 1, width() - double(wide(last))));
-            text(last, left, above);
-            limit = left - 12;
-        }
-        const double firstLeft = std::min(x(marks_[0].watts) + 1, limit) - wide(marks_[0]);
-        if (firstLeft >= 0) text(marks_[0], firstLeft, above);
-        if (marks_.size() == 3)
-            text(marks_[1], std::clamp(x(marks_[1].watts) - wide(marks_[1]) / 2.0, 0.0, std::max(0.0, width() - double(wide(marks_[1])))), below);
-    }
-
-private:
-    const bool gpu_;
-    QList<Mark> marks_;
-    int full_ = 0;
-};
-
 /// A small square key that shows a glyph (glyphs.h) instead of a word; the word is its tooltip.
 class GlyphKey final : public QPushButton {
 public:
@@ -435,13 +345,14 @@ public:
         QWidget *icon = nullptr, *name = nullptr, *rail = nullptr, *value = nullptr, *keys = nullptr;
         QLabel *delta = nullptr;
     };
-    explicit LimitRow(const Parts &parts) : parts_(parts), grid_(new QGridLayout(this)) {
+    /// `mirrored`: the picture stands at the right end, for the side right of the page's centre.
+    explicit LimitRow(const Parts &parts, bool mirrored = false) : parts_(parts), grid_(new QGridLayout(this)), mirrored_(mirrored) {
         setObjectName(QStringLiteral("limitRow"));
         grid_->setContentsMargins(theme::GAP_M, theme::GAP_XS, theme::GAP_M, theme::GAP_XS);
         grid_->setHorizontalSpacing(theme::GAP_M);
         grid_->setVerticalSpacing(theme::GAP_XS);
         grid_->setSizeConstraint(QLayout::SetNoConstraint);  // the wide line's minimum must not hold the page open
-        if (parts_.delta) parts_.delta->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        if (parts_.delta) parts_.delta->setAlignment((mirrored_ ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
         arrange();
     }
@@ -451,7 +362,7 @@ public:
         if (parts_.delta) parts_.delta->setFixedWidth(delta);
         if (parts_.value) parts_.value->setFixedWidth(value);
         if (parts_.keys) parts_.keys->setFixedWidth(keys);
-        lineWidth_ = 36 + name + 150 + delta + value + keys + 5 * theme::GAP_M + 2 * theme::GAP_M;
+        lineWidth_ = 36 + name + 120 + delta + value + keys + 5 * theme::GAP_M + 2 * theme::GAP_M;
         shortWidth_ = 36 + name + value + keys + 3 * theme::GAP_M + 2 * theme::GAP_M;
         fit();
     }
@@ -487,19 +398,238 @@ private:
     void arrange() {
         while (grid_->count()) delete grid_->takeAt(0);
         for (int c = 0; c < 6; ++c) grid_->setColumnStretch(c, 0);
-        const auto put = [this](QWidget *w, int r, int c, int span = 1) { if (w) grid_->addWidget(w, r, c, 1, span, span > 1 || w == parts_.rail ? Qt::Alignment() : Qt::AlignVCenter); };
+        const auto put = [this](QWidget *w, int r, int c, int span = 1) { if (w) grid_->addWidget(w, r, mirrored_ && span == 1 ? 5 - c : c, 1, span, span > 1 || w == parts_.rail ? Qt::Alignment() : Qt::AlignVCenter); };
         put(parts_.icon, 0, 0);
         put(parts_.name, 0, 1);
         put(parts_.value, 0, 4);
         put(parts_.keys, 0, 5);
-        grid_->setColumnStretch(2, 1);
+        grid_->setColumnStretch(mirrored_ ? 3 : 2, 1);
         if (parts_.delta) parts_.delta->setVisible(!narrow_);
         if (narrow_) put(parts_.rail, 1, 0, 6);
         else { put(parts_.rail, 0, 2); put(parts_.delta, 0, 3); }
     }
     const Parts parts_;
     QGridLayout *grid_;
+    const bool mirrored_;
     int lineWidth_ = 0, shortWidth_ = 0;
     bool narrow_ = false;
+};
+
+/// What the firmware allows the processor and the graphics chip, as the two halves of one ring. Each half fills from
+/// the top by its share of the highest limit; a dot marks a value that is set in the rows but not applied.
+class BudgetDial final : public QWidget {
+public:
+    struct Half { std::optional<int> watts, draft; int full = 0; };
+    BudgetDial() {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    void set(const Half &cpu, const Half &gpu) {
+        cpu_ = cpu;
+        gpu_ = gpu;
+        const auto say = [](const Half &h) { return h.watts ? QStringLiteral("%1 W").arg(*h.watts) : QStringLiteral("—"); };
+        setAccessibleName(QStringLiteral("CPU %1, GPU %2").arg(say(cpu), say(gpu)));
+        update();
+    }
+    QSize sizeHint() const override { return {270, 270}; }
+    QSize minimumSizeHint() const override { return {200, 200}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const double size = std::min({double(width()), double(height()), 300.0});
+        const QPointF c = QRectF(rect()).center();
+        const double pen = size * 0.072, r = size / 2 - pen * 1.6, gap = std::asin(pen * 0.62 / r) * 180 / M_PI, sweep = 180 - 2 * gap;
+        const bool light = dials::light();
+        for (const bool gpu : {false, true}) {
+            const Half &h = gpu ? gpu_ : cpu_;
+            const double from = gpu ? -90 + gap : -90 - gap, way = gpu ? 1 : -1;
+            p.strokePath(dials::arc(c, r, from, way * sweep), QPen(light ? dials::alpha(dials::token(theme::BORDER), 0.55) : dials::alpha(dials::token(theme::FG), 0.13), pen, Qt::SolidLine, Qt::RoundCap));
+            if (!h.full) continue;
+            const auto share = [&h](int watts) { return std::clamp(double(watts) / h.full, 0.0, 1.0); };
+            if (h.watts) dials::halo(p, dials::arc(c, r, from, way * sweep * share(*h.watts)), domainColor(gpu), pen, pen * 1.05);
+            if (h.draft && h.draft != h.watts) {
+                const double a = (from + way * sweep * share(*h.draft)) * M_PI / 180;
+                p.setPen(QPen(dials::token(theme::BG0), pen * 0.16));
+                p.setBrush(dials::token(theme::FG));
+                p.drawEllipse(c + QPointF(std::cos(a), std::sin(a)) * r, pen * 0.30, pen * 0.30);
+            }
+        }
+        const double inner = r - pen * 1.25;
+        const QColor ground = light ? QColor(Qt::white) : dials::token(theme::BG0);
+        QRadialGradient face(c - QPointF(0, inner * 0.7), inner * 1.9);
+        face.setColorAt(0, dials::alpha(dials::blend(ground, light ? dials::token(theme::BG2) : QColor(Qt::white), light ? 0.10 : 0.20), 0.75));
+        face.setColorAt(1, dials::alpha(dials::blend(ground, light ? dials::token(theme::BORDER) : QColor(Qt::black), light ? 0.25 : 0.30), 0.55));
+        p.setPen(QPen(dials::alpha(dials::token(theme::FG), light ? 0.16 : 0.20), 1));
+        p.setBrush(face);
+        p.drawEllipse(c, inner, inner);
+        p.drawLine(c - QPointF(0, inner * 0.62), c + QPointF(0, inner * 0.62));
+        QFont big = font(), small = font();
+        if (!theme::displayFamily().isEmpty()) big.setFamily(theme::displayFamily());
+        big.setPixelSize(int(size * 0.125));
+        big.setWeight(QFont::DemiBold);
+        small.setPixelSize(std::max(10, int(size * 0.048)));
+        for (const bool gpu : {false, true}) {
+            const Half &h = gpu ? gpu_ : cpu_;
+            const double x = c.x() + (gpu ? 1 : -1) * inner * 0.47, w = inner * 0.86;
+            const auto text = [&](const QString &t, const QFont &f, const QColor &ink, double y) {
+                p.setFont(f);
+                p.setPen(ink);
+                p.drawText(QRectF(x - w / 2, c.y() + y - size * 0.1, w, size * 0.2), Qt::AlignCenter, t);
+            };
+            text(gpu ? QStringLiteral("GPU") : QStringLiteral("CPU"), small, dials::token(theme::FG_DIM), -size * 0.115);
+            text(h.watts ? QString::number(*h.watts) : QStringLiteral("—"), big, light ? dials::blend(domainColor(gpu), dials::token(theme::FG), 0.15) : domainColor(gpu), 0);
+            if (h.full) text(QCoreApplication::translate("FwattrTab", "of %1 W").arg(h.full), small, dials::token(theme::FG_DIM), size * 0.115);
+        }
+    }
+
+private:
+    Half cpu_, gpu_;
+};
+
+/// The panel between the two sides: the budget dial, the three levels under it, one key at its foot.
+class BudgetCard final : public QFrame {
+public:
+    explicit BudgetCard(QPushButton *key) : box_(new QBoxLayout(QBoxLayout::TopToBottom, this)), dial_(new BudgetDial) {
+        setObjectName(QStringLiteral("ccdCard"));
+        setProperty("tint", "cpu");
+        const auto t = [](const char *s) { return QCoreApplication::translate("FwattrTab", s); };
+        box_->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+        box_->setSpacing(theme::GAP_M);
+        auto *title = new QLabel(t("Power budget"));
+        title->setProperty("role", "cardTitle");
+        auto *hint = new QLabel(t("What the firmware allows now"));
+        hint->setProperty("role", "muted");
+        for (QLabel *l : {title, hint}) l->setAlignment(Qt::AlignCenter);
+        head_ = new QVBoxLayout;
+        head_->setSpacing(2);
+        head_->addWidget(title);
+        head_->addWidget(hint);
+        rows_ = new QGridLayout;
+        rows_->setHorizontalSpacing(theme::GAP_L);
+        rows_->setVerticalSpacing(theme::GAP_S);
+        rows_->setColumnStretch(0, 1);
+        rows_->setColumnStretch(2, 1);
+        int r = 0;
+        for (const char *name : {"sustained", "slow / boost", "thermal"}) {
+            auto *caption = new QLabel(t(name));
+            caption->setProperty("role", "muted");
+            caption->setAlignment(Qt::AlignCenter);
+            rows_->addWidget(caption, r, 1);
+            for (const bool gpu : {false, true}) {
+                auto *value = new QLabel(QStringLiteral("—"));
+                value->setProperty("role", "limitHead");
+                value->setProperty("domain", gpu ? "gpu" : "cpu");
+                value->setAlignment((gpu ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
+                rows_->addWidget(value, r, gpu ? 2 : 0);
+                values_[r][gpu] = value;
+            }
+            ++r;
+        }
+        words_ = new QVBoxLayout;
+        words_->setSpacing(theme::GAP_L);
+        words_->addStretch(1);
+        words_->addLayout(rows_);
+        words_->addStretch(1);
+        words_->addWidget(key, 0, Qt::AlignHCenter);
+        box_->addLayout(head_);
+        box_->addWidget(dial_, 3);
+        box_->addLayout(words_, 2);
+    }
+    void set(const BudgetDial::Half &cpu, const BudgetDial::Half &gpu, const QString (&levels)[3][2]) {
+        dial_->set(cpu, gpu);
+        for (int r = 0; r < 3; ++r) for (int c = 0; c < 2; ++c) values_[r][c]->setText(levels[r][c].isEmpty() ? QStringLiteral("—") : levels[r][c]);
+    }
+    /// Over the two sides instead of between them: the dial at the left, the words at the right.
+    void setAcross(bool on) {
+        if (on == across_) return;
+        across_ = on;
+        box_->removeItem(head_);
+        words_->removeItem(head_);
+        if (on) words_->insertLayout(0, head_);
+        else box_->insertLayout(0, head_);
+        box_->setDirection(on ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        box_->setStretchFactor(dial_, on ? 1 : 3);
+        box_->setStretchFactor(words_, on ? 1 : 2);
+        setMaximumHeight(on ? 226 : QWIDGETSIZE_MAX);
+    }
+
+private:
+    QBoxLayout *box_;
+    BudgetDial *dial_;
+    QVBoxLayout *head_, *words_;
+    QGridLayout *rows_;
+    QLabel *values_[3][2];
+    bool across_ = false;
+};
+
+/// The processor's rows, the budget, the graphics rows: two equal wings around one centre. Without the room the
+/// centre stands over the wings, then all three stack.
+class LimitBoard final : public QWidget {
+public:
+    explicit LimitBoard(BudgetCard *centre) : grid_(new QGridLayout(this)), centre_(centre) {
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setSpacing(theme::GAP_M);
+        grid_->setSizeConstraint(QLayout::SetNoConstraint);
+        for (QWidget *&side : sides_) {
+            side = new QWidget(this);
+            auto *column = new QVBoxLayout(side);
+            column->setContentsMargins(0, 0, 0, 0);
+            column->setSpacing(theme::GAP_S);
+        }
+        if (centre_) centre_->setParent(this);
+    }
+    LimitRow *add(LimitRow *row, bool right) {
+        static_cast<QVBoxLayout *>(sides_[right]->layout())->addWidget(row, 1);
+        ++count_[right];
+        lines_[right].append(row);
+        return row;
+    }
+    int rows(bool right) const { return count_[right]; }
+    const QList<LimitRow *> &lines(bool right) const { return lines_[right]; }
+    QSize minimumSizeHint() const override { return {std::max(need(false), need(true)), grid_->minimumSize().height()}; }
+    QSize sizeHint() const override { return minimumSizeHint(); }
+
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) arrange();
+        return QWidget::event(e);
+    }
+
+private:
+    static constexpr int CENTRE = 300;
+    int need(bool right) const { return count_[right] ? sides_[right]->minimumSizeHint().width() : 0; }
+    void arrange() {
+        const int side = std::max(need(false), need(true)), gap = theme::GAP_M;
+        const int mode = width() >= 2 * std::max(side, 460) + CENTRE + 2 * gap ? 1 : width() >= 2 * side + gap ? 2 : 3;
+        if (mode == mode_) return;
+        mode_ = mode;
+        for (QWidget *w : {static_cast<QWidget *>(centre_), sides_[0], sides_[1]}) if (w) grid_->removeWidget(w);
+        for (int i = 0; i < 3; ++i) { grid_->setColumnStretch(i, 0); grid_->setColumnMinimumWidth(i, 0); grid_->setRowStretch(i, 0); }
+        if (centre_) centre_->setAcross(mode != 1);
+        if (mode == 1) {
+            grid_->addWidget(sides_[0], 0, 0);
+            if (centre_) grid_->addWidget(centre_, 0, 1);
+            grid_->addWidget(sides_[1], 0, 2);
+            grid_->setColumnMinimumWidth(1, centre_ ? CENTRE : 0);
+            for (int c : {0, 2}) { grid_->setColumnStretch(c, 1); grid_->setColumnMinimumWidth(c, 1); }
+            grid_->setRowStretch(0, 1);
+        } else {
+            if (centre_) grid_->addWidget(centre_, 0, 0, 1, mode == 2 ? 2 : 1);
+            grid_->addWidget(sides_[0], 1, 0);
+            if (mode == 2) grid_->addWidget(sides_[1], 1, 1);
+            else grid_->addWidget(sides_[1], 2, 0);
+            for (int c = 0; c < (mode == 2 ? 2 : 1); ++c) { grid_->setColumnStretch(c, 1); grid_->setColumnMinimumWidth(c, 1); }
+            grid_->setRowStretch(1, 1);
+            if (mode == 3) grid_->setRowStretch(2, 1);
+        }
+        updateGeometry();
+    }
+    QGridLayout *grid_;
+    BudgetCard *centre_;
+    QWidget *sides_[2];
+    QList<LimitRow *> lines_[2];
+    int count_[2] = {0, 0}, mode_ = 0;
 };
 }  // namespace limitui

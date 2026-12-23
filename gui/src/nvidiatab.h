@@ -56,6 +56,8 @@ protected:
     void hideEvent(QHideEvent *) override;
 
 private:
+    void showUsage(const QString &gpu, const QString &memory);
+    void showState(const QString &state);
     using Done = std::function<void(bool ok, const QJsonObject &reply)>;
     bool runHelper(const QJsonObject &payload, const QString &okMsg, const QString &failMsg, Done done = {});
     void setBusy(bool b);

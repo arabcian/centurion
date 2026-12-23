@@ -84,7 +84,11 @@ QString smuSheet() {
         QWidget#smuTelemetry QTableView::item:disabled { color: %5; }
         QWidget#smuTelemetry QHeaderView::section { font-size: %4pt; padding: 0 4px; }
         QFrame#smuLiveIndicator { background: %3; border-radius: 3px; }
-    )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK).arg(theme::typographyPreference().points).arg(theme::MUTED);
+    )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK).arg(theme::typographyPreference().points).arg(theme::MUTED)
+        + (theme::experimentalEnabled() ? theme::panelSheet(QStringLiteral("QWidget#smuTelemetry QFrame[smuCard=\"true\"]"))
+              + QStringLiteral("QWidget#smuTelemetry QToolButton#smuGroups { padding: 0 24px 0 12px; min-height: 26px; }"
+                               "QWidget#smuTelemetry QLabel[role=\"telemetryValue\"] { font-size: 14pt; }")
+            : QString());
 }
 
 QFont numberFont() {
@@ -293,6 +297,7 @@ void SmuTelemetryTab::build() {
     heading->addStretch();
     auto *groupButton = new QToolButton;
     groupButton->setText(tr("Groups"));
+    groupButton->setObjectName(QStringLiteral("smuGroups"));
     groupButton->setFocusPolicy(Qt::StrongFocus);
     groupButton->setPopupMode(QToolButton::InstantPopup);
     auto *menu = new QMenu(groupButton);

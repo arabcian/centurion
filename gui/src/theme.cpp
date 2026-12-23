@@ -1007,7 +1007,7 @@ QTabBar QToolButton { background: @KEY; border: 1px solid @RIM; border-radius: 9
 /* Panels: glass. The title stands in the middle; a nested section is a rule and a small heading. */
 QGroupBox { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP;
     border-radius: @PANEL_Rpx; margin-top: 0; padding: @HEAD_PADpx @GAP_Mpx @GAP_Mpx @GAP_Mpx; color: @FG; font-weight: 600; }
-QGroupBox[title=""] { padding-top: @GAP_Mpx; }
+QGroupBox[title=""], QGroupBox[bare="true"] { padding-top: @GAP_Mpx; }
 QGroupBox::title { subcontrol-origin: border; subcontrol-position: top center;
     top: @TITLE_TOPpx; left: 0; color: transparent; border: 0; padding: 0; background: transparent; }
 /* A card's title is painted by CardTitle: style sheets cannot give it a font of its own. */
@@ -1052,7 +1052,23 @@ QLabel[role="cardTitle"] { color: @FG; font-size: 11pt; font-weight: 600;@DISPLA
 QLabel[role="groupTitle"] { color: @FG; font-weight: 600; }
 QLabel[role="heading"] { color: @FG; font-weight: 700; }
 QGroupBox#homeTiles { background: transparent; border: 0; padding: 0; }
-QGroupBox QFrame#trialBar { background: transparent; border: 0; }
+QGroupBox QFrame#trialBar, QFrame#actionBar QFrame#trialBar { background: transparent; border: 0; }
+QFrame#ccdCard { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP;
+    border-radius: @PANEL_Rpx; }
+QFrame#ccdCard[tint="cpu"] { background: @TINT_CPU; }
+QFrame#ccdCard[tint="purple"] { background: @TINT_PURPLE; }
+QLineEdit#dialField { background: transparent; border: 0; padding: 0; color: @FG; font-size: 19pt; font-weight: 600;@DISPLAYFONT }
+QLineEdit#dialField:focus, QLineEdit#dialField:disabled { background: transparent; border: 0; }
+QLineEdit#stepField { padding: 1px 20px; font-size: 10pt; font-weight: 600; min-height: 22px;@DISPLAYFONT }
+/* Two or three choices in one rail, the same look as the tabs. */
+QFrame#segmentRail { background: @PIT; border: 1px solid @PIT_EDGE; border-bottom-color: @GLASS_LINE; border-radius: 17px; }
+QRadioButton#segment { color: @FG_DIM; border: 1px solid transparent; border-radius: 13px; padding: 0 14px; spacing: 0;
+    min-height: 24px; max-height: 24px; }
+QRadioButton#segment::indicator { width: 0; height: 0; border: 0; background: transparent; }
+QRadioButton#segment:hover { color: @FG; background: @HILITE; }
+QRadioButton#segment:checked { background: @SEG_ON; color: @FG; border-color: @SEG_RIM; border-top-color: @GLASS_LIT; font-weight: 600; }
+QRadioButton#segment:focus { border-color: @ACCENT; }
+QRadioButton#segment:disabled { color: @MUTED; }
 QProgressBar#meterBar { background: @PIT; border: 0; border-radius: 3px; min-height: 6px; max-height: 6px; }
 QProgressBar#meterBar::chunk { background: @ACCENT; border-radius: 3px; }
 
@@ -1094,8 +1110,8 @@ QLineEdit:read-only { background: transparent; }
 /* A check box is a switch. The knob is a picture, the track takes the palette. */
 QCheckBox { spacing: 9px; }
 QCheckBox::indicator { width: 32px; height: 18px; border: 1px solid @RIM; border-top-color: @PIT_EDGE; border-radius: 10px;
-    background: @PIT; image: url(:/theme/knob-off.png); }
-QCheckBox::indicator:hover { border-color: @ACCENT; background: @PIT; }
+    background: @TRACK_IDLE; image: url(:/theme/knob-off.png); }
+QCheckBox::indicator:hover { border-color: @ACCENT; background: @TRACK_IDLE; }
 QCheckBox::indicator:checked { background: @TRACK_ON; border-color: @ACCENT_SOFT; border-top-color: @ACCENT_SOFT; image: url(:/theme/knob-on.png); }
 QCheckBox::indicator:indeterminate { background: @ACCENT_TINT; border-color: @ACCENT_SOFT; image: url(:/theme/knob-mid.png); }
 QCheckBox::indicator:disabled { background: @HILITE; border-color: @RIM; image: url(:/theme/knob-off-dim.png); }
@@ -1119,8 +1135,9 @@ QSlider#miniSlider::sub-page:horizontal { border-radius: 2px; }
 QSlider#miniSlider::handle:horizontal { border-width: 2px; width: 6px; height: 6px; margin: -3px 0; border-radius: 5px; }
 /* Firmware: one row per limit. The processor side wears the accent, the graphics side purple; the number is
    the brightest thing in its row. */
-QGroupBox#limitPanel { padding-top: @GAP_Mpx; }
-QFrame#limitRow { background: @HILITE; border: 1px solid @RIM; border-radius: 14px; }
+QLabel#countBadge { background: @ACCENT; color: @ON_ACCENT; font-weight: 700; min-width: 22px; min-height: 22px; border-radius: 11px; }
+
+QFrame#limitRow { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 18px; }
 QFrame#limitRow[dirty="true"] { border-color: @ACCENT_SOFT; background: @ACCENT_TINT2; }
 QFrame#limitRow[info="true"] { background: transparent; border: 1px dashed @RIM; }
 QLabel[role="limitName"], QLabel[role="limitHead"] { font-weight: 600; font-size: 9pt; }
@@ -1257,7 +1274,7 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         {"@NAV_ON", gradient(rgba(ACCENT, readableTint(accent, 0.44)), rgba(ACCENT, readableTint(accent, 0.18)))},
         {"@NAV_LIT", isLight ? rgba(ACCENT, 0.8) : wash(g.light, 0.42)}, {"@ACCENT_RIM", rgba(ACCENT, 0.55)},
         {"@ACCENT_FACE", gradient(accent.lighter(isLight ? 108 : 118).name(), QString::fromLatin1(ACCENT))},
-        {"@TRACK_ON", gradient(QString::fromLatin1(ACCENT), accent.lighter(116).name())}, {"@TRACK_OFF", rgba(ACCENT, 0.38)},
+        {"@TRACK_ON", gradient(QString::fromLatin1(ACCENT), accent.lighter(116).name())}, {"@TRACK_OFF", rgba(ACCENT, 0.38)}, {"@TRACK_IDLE", isLight ? rgba(MUTED, 0.50) : QStringLiteral("rgba(0, 0, 0, 0.32)")},
         {"@KNOB", isLight ? QStringLiteral("#ffffff") : QString::fromLatin1(FG)},
         // Surface gradients and edges follow the active palette in both interface modes.
         // Experimental cards on a dark palette carry a breath of the accent on their upper edge.
@@ -1591,6 +1608,15 @@ public:
     std::function<QString()> render;
 };
 }
+QString panelSheet(const QString &selector) {
+    const Glass g = glass();
+    const bool light = lightTheme();
+    const auto wash = [&](double a) { return rgba(g.light.name().toLatin1().constData(), a); };
+    return QStringLiteral("%1 { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %2, stop:1 %3); border: 1px solid %4;"
+                          " border-top-color: %5; border-radius: 16px; }")
+        .arg(selector, wash(g.top), wash(g.bottom), light ? rgba(BORDER, 0.75) : wash(0.15), wash(light ? 1.0 : 0.30));
+}
+
 void setLiveSheet(QWidget *widget, std::function<QString()> render) {
     if (!widget || !render) return;
     LiveSheetBinding *binding = nullptr;

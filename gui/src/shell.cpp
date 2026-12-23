@@ -118,6 +118,7 @@ TopBar::TopBar(QWidget *parent)
     row->setSpacing(theme::GAP_M);
     auto *icon = new QLabel;
     theme::bindPresentation(icon, [icon] { icon->setPixmap(appIcon(128).pixmap(38, 38)); });
+    icon->setFixedSize(38, 38);
     icon->setToolTip(QStringLiteral("Centurion " CENTURION_VERSION));
     row->addWidget(icon);
     auto *column = new QVBoxLayout(words_);
@@ -187,18 +188,20 @@ void TopBar::apply(int level) {
     int widest = 0;
     for (QPushButton *key : std::as_const(keys_)) {
         bare(key, !names_ ? !key->isChecked() || level >= 6 : level >= 6 || (level == 5 && !key->isChecked()), "navLabel");
-        key->setMinimumWidth(0);
-        key->setMaximumWidth(QWIDGETSIZE_MAX);
-        widest = std::max(widest, key->sizeHint().width());
+        // The current page's name is heavier and the style's size does not count that: every key has the room for it.
+        key->ensurePolished();
+        QFont heavy = key->font();
+        heavy.setWeight(QFont::Bold);
+        key->setFixedWidth(key->text().isEmpty() ? 42 : key->iconSize().width() + QFontMetrics(heavy).horizontalAdvance(key->text()) + 32);
+        widest = std::max(widest, key->minimumWidth());
     }
     if (level == 0 && names_)
-        for (QPushButton *key : std::as_const(keys_)) key->setFixedWidth(std::max(106, widest + 10));
+        for (QPushButton *key : std::as_const(keys_)) key->setFixedWidth(std::max(106, widest + 4));
 }
 
 int TopBar::navWidth() const {
     int all = 8 + navRow_->spacing() * int(keys_.size() - 1);
-    for (const QPushButton *key : keys_)
-        all += key->minimumWidth() == key->maximumWidth() ? key->minimumWidth() : key->sizeHint().width();
+    for (const QPushButton *key : keys_) all += key->minimumWidth();
     return all;
 }
 
@@ -220,7 +223,9 @@ void TopBar::refit() {
     const int x = std::max(margin + left + gap, std::min(centred, width() - margin - right - gap - middle));
     left_->setGeometry(margin, 0, left, height() - 1);
     right_->setGeometry(width() - margin - right, 0, right, height() - 1);
+    navRow_->invalidate();
     nav_->setGeometry(x, (height() - 1 - 50) / 2, middle, 50);
+    navRow_->activate();
     fitting_ = false;
 }
 

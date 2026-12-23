@@ -81,6 +81,7 @@ private:
     QPixmap background_;
     quint64 revision_ = 0;
     QFont cachedFont_;
+    void paintBubble(QPainter &p, const QRectF &r);
     void paintBackground(QPainter &p);
     QString anomaly(int i) const;
     QRectF plotRect() const;
