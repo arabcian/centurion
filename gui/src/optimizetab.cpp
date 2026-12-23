@@ -53,6 +53,8 @@
 #include <QCompleter>
 #include <QStringListModel>
 #include <QToolButton>
+#include <QToolTip>
+#include <QHelpEvent>
 #include <QClipboard>
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -1798,6 +1800,48 @@ void OptimizeTab::showAbout(const QString &key) {
     aboutText_->setText(html + QStringLiteral("</table>"));
 }
 
+/// Rows whose value is a CCD role (tune.rs maps the same three in validate).
+/// Other rows use "cache"/"frequency" as their own values (cpu.x3d_mode) and
+/// must not be rewritten to "ccdN".
+static bool isCcdRoleKey(const QString &key) {
+    return key == QLatin1String("wq.cpumask") || key == QLatin1String("irq.affinity") || key == QLatin1String("cpu.ccd_park");
+}
+
+static QString jsonText(const QJsonValue &v) { return v.isDouble() ? QString::number(v.toVariant().toLongLong()) : v.toVariant().toString(); }
+
+QString OptimizeTab::presetTip(const Row &r) const {
+    QStringList values;  // in the order the presets are listed
+    QHash<QString, QStringList> presets;
+    for (const QString &name : presetNames()) {
+        const QJsonObject p = presetObject(name);
+        const QJsonValue raw = p.value(QStringLiteral("values")).toObject().value(r.key);
+        // A stored disk value belongs to the disk it was saved for, not to whatever has its name now.
+        if (raw.isUndefined() || (r.storageBound && (r.storageTarget.isEmpty()
+                || p.value(QStringLiteral("storage_targets")).toObject().value(r.key).toString() != r.storageTarget))) continue;
+        const QString value = isCcdRoleKey(r.key) ? canonicalCcd(jsonText(raw)) : jsonText(raw);
+        if (!presets.contains(value)) values << value;
+        presets[value] << name;
+    }
+    QString html = QStringLiteral("<div style='max-width:420px;'>");
+    if (values.isEmpty()) {
+        html += tr("No preset sets this.");
+    } else {
+        html += QStringLiteral("<b>%1</b><table cellspacing='0' cellpadding='3'>").arg(tr("Value in the presets").toHtmlEscaped());
+        for (const QString &value : std::as_const(values)) {
+            QString shown = value;
+            for (const Option &o : r.options)
+                if (o.value == value) shown = QCoreApplication::translate("OptimizationOptions", o.label.toUtf8().constData());
+            if (r.available && value == r.current) shown = tr("%1 (live)").arg(shown);
+            html += QStringLiteral("<tr><td style='white-space:nowrap;'><b>%1</b></td><td>%2</td></tr>")
+                        .arg(shown.toHtmlEscaped(), presets.value(value).join(QStringLiteral(", ")).toHtmlEscaped());
+        }
+        html += QStringLiteral("</table>");
+    }
+    if (r.kind == QLatin1String("int") && r.available)
+        html += QStringLiteral("<br>") + tr("Allowed range: %1 – %2").arg(r.min).arg(r.max);
+    return html + QStringLiteral("</div>");
+}
+
 void OptimizeTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     // The manual Network/Storage/Kernel pages belong to Health, not to this tab.
@@ -1814,6 +1858,14 @@ bool OptimizeTab::eventFilter(QObject *watched, QEvent *event) {
         if (section.isValid() && section.toInt() < sections_.size() && sections_[section.toInt()].page == watched)
             buildSection(section.toInt());
     }
+    // The panel already explains the setting: its name and editor then say which presets set it. Without the
+    // panel (Classic, a narrow window, the System tools pages) the widget's own tooltip explains it.
+    if (event->type() == QEvent::ToolTip && about_ && about_->isVisible())
+        if (const Row *r = row(watched->property("settingKey").toString()); r && r->home.isEmpty()
+                && (watched == r->name || watched == r->combo || watched == r->spin)) {
+            QToolTip::showText(static_cast<QHelpEvent *>(event)->globalPos(), presetTip(*r), static_cast<QWidget *>(watched));
+            return true;
+        }
     if (about_ && (event->type() == QEvent::Enter || event->type() == QEvent::FocusIn))
         if (const QString key = watched->property("settingKey").toString(); !key.isEmpty()) showAbout(key);
     if (event->type() == QEvent::Show || event->type() == QEvent::Hide) {
@@ -2635,8 +2687,6 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
                             .arg(bootDiffers ? theme::WARN : readable ? theme::FG_DIM : theme::MUTED); });
     QString liveTip = r.available ? tr("%1 file(s)").arg(o.value("files").toInt())
                                   : tr("Not present on this kernel/hardware");
-    if (!bootExpected.isEmpty()) liveTip += tr("\nSaved for boot: %1").arg(bootExpected);
-    if (bootDiffers) liveTip += tr("\nThe live value differs from the saved boot preset.");
     if (r.available && o.value("zone_reclaim_off").toBool()) {
         r.cur->setText(tr("%1 (inactive)").arg(r.current));
         liveTip += QLatin1Char('\n') + tr("Local reclaim is off (zone_reclaim_mode = 0). This threshold has no effect.");
@@ -2732,13 +2782,6 @@ QString OptimizeTab::editorValue(const Row &r) const {
     if (r.spin) return QString::number(r.spin->value());
     if (r.combo) return r.combo->currentData().toString();
     return {};
-}
-
-/// Rows whose value is a CCD role (tune.rs maps the same three in validate).
-/// Other rows use "cache"/"frequency" as their own values (cpu.x3d_mode) and
-/// must not be rewritten to "ccdN".
-static bool isCcdRoleKey(const QString &key) {
-    return key == QLatin1String("wq.cpumask") || key == QLatin1String("irq.affinity") || key == QLatin1String("cpu.ccd_park");
 }
 
 /// Legacy "cache"/"frequency" (older presets, built-ins) → the CCD they are here.
@@ -3210,7 +3253,6 @@ QJsonObject OptimizeTab::bootDefaults() {
 
 static const QString RADIO_REPAIR_DONE = QStringLiteral("migrations/radioFill1");
 static const QString RADIO_REPAIR_PENDING = QStringLiteral("migrations/radioFill1Pending");
-static QString jsonText(const QJsonValue &v) { return v.isDouble() ? QString::number(v.toVariant().toLongLong()) : v.toVariant().toString(); }
 
 QStringList OptimizeTab::repairRadioFill() {
     QSettings st;

@@ -14774,6 +14774,10 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>%1 (live)</source><translation>%1 (geçerli)</translation></message>
+        <message><source>Allowed range: %1 – %2</source><translation>İzin verilen aralık: %1 – %2</translation></message>
+        <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>
+        <message><source>Value in the presets</source><translation>Ön ayarlardaki değeri</translation></message>
         <message><source>&quot;%1&quot; has no recorded goal. Which goal should the measurement be judged by (with that goal&apos;s default weights)?</source><translation>&quot;%1&quot; için kayıtlı hedef yok. Ölçüm hangi hedefe göre (o hedefin varsayılan ağırlıklarıyla) değerlendirilsin?</translation></message>
         <message><source>Against the boot value: %1</source><translation>Açılış değerine göre: %1</translation></message>
         <message><source>Also plan for my own weights (%1)</source><translation>Kendi ağırlıklarım için de planla (%1)</translation></message>
@@ -16482,18 +16486,6 @@ SHA-256: %2</translation>
         <message>
             <source>Adaptive X3D (follow cache/frequency profile)</source>
             <translation>Uyarlanabilir X3D (önbellek/frekans profilini izle)</translation>
-        </message>
-        <message>
-            <source>
-Saved for boot: %1</source>
-            <translation>
-Açılış için kaydedilen: %1</translation>
-        </message>
-        <message>
-            <source>
-The live value differs from the saved boot preset.</source>
-            <translation>
-Canlı değer kayıtlı açılış ön ayarından farklı.</translation>
         </message>
         <message>
             <source>Calibration Confidence Explorer…</source>
