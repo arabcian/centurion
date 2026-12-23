@@ -1,4 +1,5 @@
 #include "kernelparamspage.h"
+#include "glyphs.h"
 #include "privileged.h"
 #include "theme.h"
 #include "unlock.h"
@@ -59,10 +60,12 @@ KernelParamsPage::KernelParamsPage(QWidget *parent) : QWidget(parent) {
     filter_->setPlaceholderText(tr("Filter by name or value"));
     filter_->setClearButtonEnabled(true);
     auto *btn = readButton_ = new QPushButton(tr("Read"));
+    glyphs::button(btn, "play");
     row->addWidget(scope_);
     row->addWidget(filter_, 1);
     row->addWidget(btn);
     export_ = new QPushButton(tr("Export and Save As…"));
+    glyphs::button(export_, "export");
     export_->setEnabled(false);
     row->addWidget(export_);
     connect(export_, &QPushButton::clicked, this, &KernelParamsPage::exportSnapshot);

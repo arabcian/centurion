@@ -73,6 +73,7 @@ set(CENTURION_GUI_SOURCES
     src/optimization_translation_sources.cpp
     src/autotunereport.cpp src/autotunereport.h
     src/insights.cpp src/insights.h
+    src/runtimedeps.cpp src/runtimedeps.h
     src/int64spinbox.cpp src/int64spinbox.h
     src/tray.cpp         src/tray.h
     src/scenes.cpp       src/scenes.h src/scenepolicy.h
@@ -649,7 +650,7 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-flightrec-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-flightrec-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME flightrec COMMAND centurion-flightrec-test)
-    add_executable(centurion-insights-test tests/insights_test.cpp src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
+    add_executable(centurion-insights-test tests/insights_test.cpp src/insights.cpp src/insights.h src/runtimedeps.cpp src/runtimedeps.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
     target_link_libraries(centurion-insights-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-insights-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME insights COMMAND centurion-insights-test)
@@ -860,7 +861,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME dgpuwriter COMMAND centurion-dgpuusage-test --writer)
     add_test(NAME batterywriter COMMAND centurion-hometab-test --writer)
     add_test(NAME dgpuusage COMMAND centurion-dgpuusage-test)
-    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h)
+    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/runtimedeps.cpp src/runtimedeps.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h)
     target_link_libraries(centurion-cooling-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-cooling-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
     add_test(NAME cooling COMMAND centurion-cooling-test)

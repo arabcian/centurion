@@ -1,4 +1,5 @@
 #include "smartpage.h"
+#include "glyphs.h"
 
 #include "privileged.h"
 #include "smartwatch.h"
@@ -157,8 +158,10 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     about->setProperty("role", "muted");
     top->addWidget(about, 1);
     auto *run = new QPushButton(tr("Check drives"));
+    glyphs::button(run, "play");
     top->addWidget(run);
     auto *history = new QPushButton(tr("Recorded History…"));
+    glyphs::button(history, "history");
     history->setObjectName(QStringLiteral("openDriveHistory"));
     top->addWidget(history);
     connect(history, &QPushButton::clicked, this, [this, history] { historyWorkspace(this, history); });
@@ -180,6 +183,7 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     v->addWidget(alert_);
 
     detailsButton_ = new QPushButton(tr("Show technical details"));
+    glyphs::button(detailsButton_, "table");
     detailsButton_->setCheckable(true);
     detailsButton_->setChecked(false);
     detailsButton_->setToolTip(tr("Show the full SMART values and 30-day media-error trends."));
@@ -194,8 +198,18 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     cardsLayout_->setSpacing(10);
     auto *placeholder = new QLabel(tr("Drive status will appear here after a check."));
     placeholder->setProperty("role", "muted");
-    cardsLayout_->addWidget(placeholder);
-    cardsLayout_->addStretch();
+    if (theme::experimentalEnabled()) {
+        auto *empty = new QWidget;
+        auto *box = new QVBoxLayout(empty);
+        box->addStretch(1);
+        box->addWidget(new glyphs::Tile(QStringLiteral("disk"), 56), 0, Qt::AlignCenter);
+        box->addWidget(placeholder, 0, Qt::AlignCenter);
+        box->addStretch(1);
+        cardsLayout_->addWidget(empty, 1);
+    } else {
+        cardsLayout_->addWidget(placeholder);
+        cardsLayout_->addStretch();
+    }
     scroll->setWidget(cardsWidget_);
     v->addWidget(summaryView_, 1);
 
@@ -333,6 +347,7 @@ void SmartPage::render(const QJsonArray &disks, const QStringList &alerts, const
         QFont modelFont = model->font();
         modelFont.setBold(true);
         model->setFont(modelFont);
+        if (theme::experimentalEnabled()) heading->addWidget(new glyphs::Tile(QStringLiteral("disk")));
         heading->addWidget(model, 1);
         auto *verdict = new QLabel(faulty ? tr("Needs attention") : caution ? tr("Review") :
                                   insufficient ? tr("Not checked") : tr("No alerts found"));

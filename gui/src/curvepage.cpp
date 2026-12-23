@@ -1,4 +1,5 @@
 #include "curvepage.h"
+#include "glyphs.h"
 #include "curvevalues.h"
 #include "charts.h"
 #include "outputtables.h"
@@ -151,6 +152,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     table_->header()->setStretchLastSection(true);
     connect(table_, &QTreeWidget::currentItemChanged, this, &CurvePage::showCurve);
     detail_ = new QGroupBox(tr("Selected Curve"));
+    glyphs::title(detail_, "curve");
     auto *detail = new QVBoxLayout(detail_);
     detailText_ = new QLabel;
     detailText_->setWordWrap(true);
@@ -187,6 +189,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     auto *row = new QHBoxLayout;
     row->addWidget(new QLabel(tr("<span style='color:%1'>Without these ticked, such an error only raises a notification naming the curve.</span>").arg(theme::MUTED)), 1);
     auto *bRefresh = new QPushButton(tr("Refresh"));
+    glyphs::button(bRefresh, "sync");
     connect(bRefresh, &QPushButton::clicked, this, &CurvePage::recompute);
     row->addWidget(bRefresh);
     root->addLayout(row);
@@ -221,6 +224,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
             return testsPage(cards);
         });
         tests->addTab(gpuPage, tr("Stability Tests"));
+        glyphs::tabs(tests, {"curve", "load"});
     } else {
         cpuPage = new LazyWidget(cpuBox);
         tests->addTab(cpuPage, experimentalui::navigationIcon(sysinfo::isIntel() ? "Intel Undervolt" : "Ryzen Curve"), CpuStressBox::tr("CPU Test"));
@@ -254,6 +258,7 @@ QWidget *CurvePage::testsPage(QWidget *cards) {
     page->setSpacing(theme::GAP_S);
     page->addWidget(cards);
     auto *group = new QGroupBox(tr("Test Results"));
+    glyphs::title(group, "checklist");
     auto *box = new QVBoxLayout(group);
     testResults_ = new QTreeWidget;
     testResults_->setAccessibleName(tr("Test Results"));

@@ -1,4 +1,5 @@
 #include "outputtables.h"
+#include "glyphs.h"
 #include "theme.h"
 #include <QApplication>
 #include <QClipboard>
@@ -310,6 +311,7 @@ void View::setTables(const QList<Table> &tables, const QString &raw) {
         if (name.size() > 34) name = name.left(33) + QStringLiteral("…");
         const int index = tabs_->addTab(build(t), name.replace(QLatin1Char('&'), QStringLiteral("&&")));
         tabs_->setTabToolTip(index, t.title);
+        if (theme::experimentalEnabled()) tabs_->setTabIcon(index, glyphs::icon(QStringLiteral("table")));
     }
     if (!raw.isEmpty()) {
         raw_ = new QPlainTextEdit(QString(raw).remove(mark()));
@@ -317,6 +319,7 @@ void View::setTables(const QList<Table> &tables, const QString &raw) {
         raw_->setLineWrapMode(QPlainTextEdit::NoWrap);
         raw_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         tabs_->addTab(raw_, tr("Raw Output"));
+        if (theme::experimentalEnabled()) tabs_->setTabIcon(tabs_->count() - 1, glyphs::icon(QStringLiteral("terminal")));
     }
     if (page > 0 && page < tabs_->count()) tabs_->setCurrentIndex(page);
 }
@@ -333,7 +336,8 @@ QTreeWidget *View::build(const Table &table) {
         QT_TRANSLATE_NOOP("outputtables", "Host"), QT_TRANSLATE_NOOP("outputtables", "Type"),
         QT_TRANSLATE_NOOP("outputtables", "Port"), QT_TRANSLATE_NOOP("outputtables", "Result"),
         QT_TRANSLATE_NOOP("outputtables", "Feature"), QT_TRANSLATE_NOOP("outputtables", "State"),
-        QT_TRANSLATE_NOOP("outputtables", "Source"), QT_TRANSLATE_NOOP("outputtables", "What to check")};
+        QT_TRANSLATE_NOOP("outputtables", "Source"), QT_TRANSLATE_NOOP("outputtables", "What to check"),
+        QT_TRANSLATE_NOOP("outputtables", "Used for / what to check")};
     auto *tree = new QTreeWidget;
     tree->setObjectName(QStringLiteral("outputTable"));
     const bool text = table.headers.isEmpty();
@@ -368,6 +372,10 @@ QTreeWidget *View::build(const Table &table) {
                 cell.remove(mark());
             }
             item->setText(c, cell);
+            if (const QString glyph = r.glyphs.value(c); !glyph.isEmpty()) {
+                glyphs::cell(item, c, glyph);
+                if (c > 0) item->setForeground(c, glyphs::ink(glyph));
+            }
         }
         if (r.heading) {
             QFont bold = tree->font();
@@ -395,11 +403,13 @@ QTreeWidget *View::build(const Table &table) {
             if (item->isFirstColumnSpanned()) continue;
             int depth = c == 0 && nested ? 1 : 0;
             for (const QTreeWidgetItem *p = item->parent(); p && c == 0; p = p->parent()) ++depth;
-            width = std::max(width, QFontMetrics(item->font(c)).horizontalAdvance(item->text(c)) + depth * tree->indentation());
+            width = std::max(width, QFontMetrics(item->font(c)).horizontalAdvance(item->text(c)) + depth * tree->indentation()
+                                        + (item->icon(c).isNull() ? 0 : tree->iconSize().isValid() ? tree->iconSize().width() + 6 : 22));
         }
         tree->setColumnWidth(c, std::clamp(width + 2 * theme::GAP_L, 60, 420));
     }
     tree->header()->setStretchLastSection(!text);
+    for (int c = 2; table.fill && c < columns; ++c) tree->header()->setSectionResizeMode(c, QHeaderView::Stretch);
     if (text) tree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     // Wrapped rows are measured at the column's width: measure again when it changes.
     auto *relayout = new QTimer(tree);

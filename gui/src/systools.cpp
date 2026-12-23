@@ -1,4 +1,5 @@
 #include "systools.h"
+#include "glyphs.h"
 #include "outputtables.h"
 #include "consolelog.h"
 #include "diagnostictools.h"
@@ -452,6 +453,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
     };
     auto button = [&](const QString &text, const QString &tip, std::function<void()> f, bool lockedDuringSearch = false) {
         auto *b = new QPushButton(text);
+        glyphs::button(b, "wrench");
         b->setToolTip(tip);
         QObject::connect(b, &QPushButton::clicked, page, [f = std::move(f), status, lockedDuringSearch] {
             if (lockedDuringSearch && privileged::coSearchActive()) { status->setText(privileged::coSearchUnavailable()); return; }
@@ -468,6 +470,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
     auto toggle = [page, rerun, status, h](const QString &title, const std::function<bool()> &isOn, const QString &onText,
                                           const QString &offText, const QString &tip, const std::function<QJsonObject(bool)> &request) {
         auto *b = new QPushButton;
+        glyphs::button(b, "power");
         b->setToolTip(tip);
         auto show = [b, isOn, onText, offText] { b->setText(isOn() ? onText : offText); };
         show();
@@ -556,8 +559,9 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
         h->addWidget(mod);
         button(tl("Load"), tl("modprobe <name>: until the next boot (Configuration files → modules-load keeps it)."), [act, mod] {
             if (!mod->text().trimmed().isEmpty()) act(tl("Load module"), QString(), req("module", {{"name", mod->text().trimmed()}, {"load", true}})); }, true);
-        button(tl("Info…"), tl("modinfo <name>: description, version, firmware, aliases and parameters, with the values in effect now. Several names may be given; empty = every loaded module. Read-only."), [page, mod] {
+        auto *info = button(tl("Info…"), tl("modinfo <name>: description, version, firmware, aliases and parameters, with the values in effect now. Several names may be given; empty = every loaded module. Read-only."), [page, mod] {
             showModuleInfo(page, mod->text()); });
+        glyphs::button(info, "note");
         button(tl("Unload"), tl("modprobe -r <name>: refused while something uses the module."), [act, mod] {
             if (!mod->text().trimmed().isEmpty())
                 act(tl("Unload module"), tl("Unload %1? Devices it drives stop working until it is loaded again.").arg(mod->text().trimmed()),
@@ -730,6 +734,7 @@ public:
             top->addWidget(findCount_);
         }
         serialsBtn_ = new QPushButton(QCoreApplication::translate("systools", "Show serials"));
+        glyphs::button(serialsBtn_, "lock");
         serialsBtn_->setToolTip(QCoreApplication::translate("systools", "Serial numbers and UUIDs are hidden; click one in the output to show just that one."));
         serialsBtn_->setVisible(false);
         top->addWidget(serialsBtn_);
@@ -737,12 +742,15 @@ public:
         when_->setProperty("role", "muted");
         top->addWidget(when_);
         auto *run = new QPushButton(QCoreApplication::translate("systools", "Run again"));
+        glyphs::button(run, "sync");
         auto *copy = new QPushButton(QCoreApplication::translate("systools", "Copy"));
+        glyphs::button(copy, "copy");
         top->addWidget(run);
         top->addWidget(copy);
         const QString key = stableToolKey(s.title);
         if (structuredtools::supported(key)) {
             structured_ = new QPushButton(QCoreApplication::translate("systools", "Structured…"));
+            glyphs::button(structured_, "table");
             structured_->setEnabled(false); top->addWidget(structured_);
             connect(structured_, &QPushButton::clicked, this, [this, key] {
                 // Freeze both views before opening a nested event loop. Preserve
@@ -1130,6 +1138,7 @@ public:
         top->addWidget(a, 1);
         if (code_ == QLatin1String("S01")) {
             auto *save = new QPushButton(QCoreApplication::translate("systools", "Save baseline"));
+            glyphs::button(save, "save");
             save->setToolTip(QCoreApplication::translate("systools", "Keep this inventory as the reference to compare with later (owner-only file)."));
             top->addWidget(save);
             connect(save, &QPushButton::clicked, this, [this] {
@@ -1140,6 +1149,7 @@ public:
         }
         if (code_ == QLatin1String("S04")) {
             auto *targets = new QPushButton(QCoreApplication::translate("systools", "Read target speeds"));
+            glyphs::button(targets, "clock");
             targets->setToolTip(QCoreApplication::translate("systools", "Read the configured target speed of active PCIe ports."));
             top->addWidget(targets);
             connect(targets, &QPushButton::clicked, this, [this, targets] {
@@ -1161,15 +1171,18 @@ public:
         }
         if (code_ == QLatin1String("S15")) {
             auto *settings = new QPushButton(QCoreApplication::translate("systools", "Settings…"));
+            glyphs::button(settings, "sliders");
             settings->setToolTip(QCoreApplication::translate("systools", "Edit well-known PipeWire and WirePlumber options, with a hint for each."));
             top->addWidget(settings);
             connect(settings, &QPushButton::clicked, this, [this] { PipewireConfigDialog(this).exec(); start(); });
             auto *audio = new QPushButton(QCoreApplication::translate("systools", "Audio controls…"));
+            glyphs::button(audio, "audio");
             top->addWidget(audio);
             connect(audio, &QPushButton::clicked, this, [this] { AudioControlsDialog(this).exec(); start(); });
         }
         if (code_ == QLatin1String("S03")) {
             auto *panel = new QPushButton(QCoreApplication::translate("systools", "Panel controls…"));
+            glyphs::button(panel, "display");
             panel->setToolTip(QCoreApplication::translate("systools", "Adjust brightness, display mode, scaling and supported color settings for the built-in screen."));
             top->addWidget(panel);
             connect(panel, &QPushButton::clicked, this, [this] { PanelControlsDialog(this).exec(); start(); });
@@ -1178,6 +1191,7 @@ public:
         when_->setProperty("role", "muted");
         top->addWidget(when_);
         run_ = new QPushButton(QCoreApplication::translate("systools", "Run again"));
+        glyphs::button(run_, "sync");
         top->addWidget(run_);
         v->addLayout(top);
         status_ = new QLabel;

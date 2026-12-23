@@ -3214,6 +3214,14 @@ Kernel uptime: %2
             <source>Tools you open will appear here.</source>
             <translation>Açtığınız araçlar burada görünecek.</translation>
         </message>
+    <message>
+        <source>Controlled before-and-after experiments for PCIe, NVMe, NVIDIA, power limits, WMI and sleep.</source>
+        <translation>PCIe, NVMe, NVIDIA, güç limitleri, WMI ve uyku için denetimli öncesi-sonrası deneyleri.</translation>
+    </message>
+    <message>
+        <source>Disk activity, delays, USB, Wi-Fi and audio, measured while a problem occurs.</source>
+        <translation>Sorun yaşanırken ölçülen disk etkinliği, gecikmeler, USB, Wi-Fi ve ses.</translation>
+    </message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -42161,6 +42169,50 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>Features</source>
         <translation>Özellikler</translation>
     </message>
+    <message>
+        <source>Required</source>
+        <translation>Zorunlu</translation>
+    </message>
+    <message>
+        <source>Recommended</source>
+        <translation>Önerilen</translation>
+    </message>
+    <message>
+        <source>Optional</source>
+        <translation>İsteğe bağlı</translation>
+    </message>
+    <message>
+        <source>Installed</source>
+        <translation>Kurulu</translation>
+    </message>
+    <message>
+        <source>Not needed here</source>
+        <translation>Burada gerekmiyor</translation>
+    </message>
+    <message>
+        <source>Not installed</source>
+        <translation>Kurulu değil</translation>
+    </message>
+    <message>
+        <source>Not found</source>
+        <translation>Bulunamadı</translation>
+    </message>
+    <message>
+        <source>Used for: %1</source>
+        <translation>Kullanım amacı: %1</translation>
+    </message>
+    <message>
+        <source>Runtime dependencies</source>
+        <translation>Çalışma zamanı bağımlılıkları</translation>
+    </message>
+    <message>
+        <source>RUNTIME DEPENDENCIES</source>
+        <translation>ÇALIŞMA ZAMANI BAĞIMLILIKLARI</translation>
+    </message>
+    <message>
+        <source>Features available</source>
+        <translation>Kullanılabilir özellikler</translation>
+    </message>
 </context>
 <context>
     <name>LightingSources</name>
@@ -48543,6 +48595,10 @@ A scene that uses the preset can be approved the same way: apply it once from th
         <source>What to check</source>
         <translation>Neye bakmalı</translation>
     </message>
+    <message>
+        <source>Used for / what to check</source>
+        <translation>Kullanım amacı / neye bakmalı</translation>
+    </message>
 </context>
 <context>
     <name>outputtables::View</name>
@@ -48565,6 +48621,197 @@ A scene that uses the preset can be approved the same way: apply it once from th
     <message>
         <source>Table</source>
         <translation>Tablo</translation>
+    </message>
+</context>
+<context>
+    <name>RuntimeDeps</name>
+    <message>
+        <source>The whole interface</source>
+        <translation>Arayüzün tamamı</translation>
+    </message>
+    <message>
+        <source>Every action that needs root</source>
+        <translation>Root gerektiren her işlem</translation>
+    </message>
+    <message>
+        <source>Power profiles</source>
+        <translation>Güç profilleri</translation>
+    </message>
+    <message>
+        <source>Firmware limits, fans</source>
+        <translation>Donanım yazılımı limitleri, fanlar</translation>
+    </message>
+    <message>
+        <source>Firmware attributes</source>
+        <translation>Donanım yazılımı öznitelikleri</translation>
+    </message>
+    <message>
+        <source>Battery, device switches</source>
+        <translation>Pil, aygıt anahtarları</translation>
+    </message>
+    <message>
+        <source>GPU limits, fan curve, GPU mode, EC temperatures</source>
+        <translation>GPU limitleri, fan eğrisi, GPU modu, EC sıcaklıkları</translation>
+    </message>
+    <message>
+        <source>Ryzen Curve, live memory timings</source>
+        <translation>Ryzen Eğrisi, canlı bellek zamanlamaları</translation>
+    </message>
+    <message>
+        <source>Extra CPU sensors</source>
+        <translation>Ek işlemci sensörleri</translation>
+    </message>
+    <message>
+        <source>Intel Undervolt</source>
+        <translation>Intel Undervolt</translation>
+    </message>
+    <message>
+        <source>NVIDIA Curve, GPU readings</source>
+        <translation>NVIDIA Eğrisi, GPU ölçümleri</translation>
+    </message>
+    <message>
+        <source>AMD GPU page</source>
+        <translation>AMD GPU sayfası</translation>
+    </message>
+    <message>
+        <source>BIOS memory timings</source>
+        <translation>BIOS bellek zamanlamaları</translation>
+    </message>
+    <message>
+        <source>Lighting without a password, screen brightness</source>
+        <translation>Parolasız aydınlatma, ekran parlaklığı</translation>
+    </message>
+    <message>
+        <source>Keyboard layout in Lighting</source>
+        <translation>Aydınlatma'da klavye düzeni</translation>
+    </message>
+    <message>
+        <source>Network Protection</source>
+        <translation>Ağ koruması</translation>
+    </message>
+    <message>
+        <source>Network Protection: kernel support</source>
+        <translation>Ağ koruması: çekirdek desteği</translation>
+    </message>
+    <message>
+        <source>System Tools: Sensors</source>
+        <translation>Sistem araçları: Sensörler</translation>
+    </message>
+    <message>
+        <source>System Tools: DMI</source>
+        <translation>Sistem araçları: DMI</translation>
+    </message>
+    <message>
+        <source>System Tools: PCI, PCIe detail</source>
+        <translation>Sistem araçları: PCI, PCIe ayrıntısı</translation>
+    </message>
+    <message>
+        <source>System Tools: USB</source>
+        <translation>Sistem araçları: USB</translation>
+    </message>
+    <message>
+        <source>Drive Health</source>
+        <translation>Disk sağlığı</translation>
+    </message>
+    <message>
+        <source>NVMe health and thermal limits</source>
+        <translation>NVMe sağlığı ve sıcaklık limitleri</translation>
+    </message>
+    <message>
+        <source>Backups</source>
+        <translation>Yedekler</translation>
+    </message>
+    <message>
+        <source>Backup compression</source>
+        <translation>Yedek sıkıştırma</translation>
+    </message>
+    <message>
+        <source>Encrypted backups</source>
+        <translation>Şifreli yedekler</translation>
+    </message>
+    <message>
+        <source>System Tools: CPU</source>
+        <translation>Sistem araçları: CPU</translation>
+    </message>
+    <message>
+        <source>System Tools: Memory</source>
+        <translation>Sistem araçları: Bellek</translation>
+    </message>
+    <message>
+        <source>Memory test</source>
+        <translation>Bellek testi</translation>
+    </message>
+    <message>
+        <source>Firmware updates</source>
+        <translation>Donanım yazılımı güncellemeleri</translation>
+    </message>
+    <message>
+        <source>Secure Boot state</source>
+        <translation>Secure Boot durumu</translation>
+    </message>
+    <message>
+        <source>GPU test</source>
+        <translation>GPU testi</translation>
+    </message>
+    <message>
+        <source>System Tools: Graphics</source>
+        <translation>Sistem araçları: Grafik</translation>
+    </message>
+    <message>
+        <source>Wi-Fi details</source>
+        <translation>Wi-Fi ayrıntıları</translation>
+    </message>
+    <message>
+        <source>Network adapter details</source>
+        <translation>Ağ bağdaştırıcısı ayrıntıları</translation>
+    </message>
+    <message>
+        <source>Network Protection: Lookup</source>
+        <translation>Ağ koruması: Sorgulama</translation>
+    </message>
+    <message>
+        <source>Overlay in games</source>
+        <translation>Oyun içi gösterge</translation>
+    </message>
+    <message>
+        <source>Refresh rate in Scenes</source>
+        <translation>Sahnelerde yenileme hızı</translation>
+    </message>
+    <message>
+        <source>Screen brightness without logind</source>
+        <translation>logind olmadan ekran parlaklığı</translation>
+    </message>
+    <message>
+        <source>Lighting that follows sound</source>
+        <translation>Sesi izleyen aydınlatma</translation>
+    </message>
+    <message>
+        <source>Lighting that follows the screen on Wayland</source>
+        <translation>Wayland'de ekranı izleyen aydınlatma</translation>
+    </message>
+    <message>
+        <source>MQTT export</source>
+        <translation>MQTT aktarımı</translation>
+    </message>
+    <message>
+        <source>CPU schedulers loaded at run time</source>
+        <translation>Çalışırken yüklenen CPU zamanlayıcıları</translation>
+    </message>
+    <message>
+        <source>built into the kernel</source>
+        <translation>çekirdeğe gömülü</translation>
+    </message>
+    <message>
+        <source>loaded</source>
+        <translation>yüklü</translation>
+    </message>
+    <message>
+        <source>loaded, version %1</source>
+        <translation>yüklü, sürüm %1</translation>
+    </message>
+    <message>
+        <source>installed, not loaded</source>
+        <translation>kurulu, yüklenmemiş</translation>
     </message>
 </context>
 </TS>

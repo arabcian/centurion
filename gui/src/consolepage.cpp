@@ -1,4 +1,5 @@
 #include "consolepage.h"
+#include "glyphs.h"
 
 #include "consolelog.h"
 #include "theme.h"
@@ -77,6 +78,7 @@ ConsolePage::ConsolePage(QWidget *parent) : QWidget(parent) {
     matches_ = new QLabel;
     matches_->setProperty("role", "muted");
     auto *clear = new QPushButton(tr("Clear"));
+    glyphs::button(clear, "trash");
     clear->setToolTip(tr("Empties the console. Programs that are still running keep adding their lines."));
     bar->addWidget(search_, 1);
     bar->addWidget(previous);

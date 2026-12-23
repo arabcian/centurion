@@ -1,4 +1,5 @@
 #include "pagerefresh.h"
+#include "glyphs.h"
 #include "outputtables.h"
 #include "netpage.h"
 #include "blacklistmodel.h"
@@ -289,10 +290,12 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     auto *lockedView = new QWidget;
     auto *lockedBox = new QVBoxLayout(lockedView);
     lockedBox->addStretch(1);
+    if (theme::experimentalEnabled()) lockedBox->addWidget(new glyphs::Tile(QStringLiteral("lock"), 56), 0, Qt::AlignCenter);
     auto *lockedText = new QLabel(tr("Network Protection is locked.\nUnlock the window to see connections, logs and rules."));
     lockedText->setAlignment(Qt::AlignCenter);
     lockedBox->addWidget(lockedText);
     auto *unlockBtn = new QPushButton(tr("Unlock…"));
+    glyphs::button(unlockBtn, "lock");
     connect(unlockBtn, &QPushButton::clicked, this, [this] { unlock::Manager::instance().requestUnlock(this); });
     lockedBox->addWidget(unlockBtn, 0, Qt::AlignCenter);
     lockedBox->addStretch(1);
@@ -354,17 +357,24 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     connInfo_->setWordWrap(true);
     rc->addStretch(1);
     auto *bAll = button("All users (root)", rc);
+    glyphs::button(bAll, "shield");
     bAll->setToolTip("One snapshot through pkexec: also names the processes of other users (system daemons).");
     auto *bInfoC = button("IP info", rc);
+    glyphs::button(bInfoC, "globe");
     bInfoC->setToolTip("Reverse DNS and whois record (owner, network, country) of the remote address.");
     auto *bDetC = button("Details", rc);
+    glyphs::button(bDetC, "note");
     bDetC->setToolTip("Process (parent chain, command line, service), the address's history in the connection log, and a link to IP info.");
     auto *connectionActions = new QHBoxLayout;
     auto *bWlC = button("Whitelist program", connectionActions);
+    glyphs::button(bWlC, "ok");
     auto *bKill = button("Kill connection", connectionActions);
+    glyphs::button(bKill, "stop");
     auto *bBlC = button("Blacklist IP", connectionActions, true);
+    glyphs::button(bBlC, "missing");
     connectionActions->addStretch(1);
     auto *bExpC = button("Export…", connectionActions);
+    glyphs::button(bExpC, "export");
     bExpC->setToolTip(tr("Save the rows shown as a CSV file."));
     vc->addLayout(rc);
     vc->addLayout(connectionActions);
@@ -388,10 +398,15 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     about->setWordWrap(true);
     rb->addWidget(about, 1);
     auto *bWlB = button("Whitelist program", rb);
+    glyphs::button(bWlB, "ok");
     auto *bWlDir = button("Whitelist folder", rb);
+    glyphs::button(bWlDir, "folder");
     auto *bBlB = button("Blacklist IP", rb, true);
+    glyphs::button(bBlB, "missing");
     auto *bExpB = button("Export…", rb);
+    glyphs::button(bExpB, "export");
     auto *bClear = button("Clear log", rb, true);
+    glyphs::button(bClear, "trash");
     vb->addLayout(rb);
     blocked_ = makeTree({"Last seen", "Program", "Destination", "DNS name", "Hits"});
     blocked_->setColumnWidth(0, 150);
@@ -415,12 +430,17 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     logInfo_->setProperty("role", "muted");
     rlog->addWidget(logInfo_, 1);
     auto *bDetL = button("Details", rlog);
+    glyphs::button(bDetL, "note");
     bDetL->setToolTip(bDetC->toolTip());
     auto *bInfoL = button("IP info", rlog);
+    glyphs::button(bInfoL, "globe");
     bInfoL->setToolTip(bInfoC->toolTip());
     auto *bBlL = button("Blacklist IP", rlog, true);
+    glyphs::button(bBlL, "missing");
     auto *bExpL = button("Export…", rlog);
+    glyphs::button(bExpL, "export");
     auto *bClearL = button("Clear log", rlog, true);
+    glyphs::button(bClearL, "trash");
     vl->addLayout(rlog);
     connLog_ = makeTree({"Time", "Dir", "Program", "Proto", "Remote Address", "Port", "Note"});
     connLog_->setColumnWidth(0, 130);
@@ -470,25 +490,37 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     };
     auto *rw = column("Whitelist — Windows programs allowed online", "/path/game.exe  ·  /games/folder/  ·  game.exe", wl_, wlEdit_);
     auto *bWlAdd = button("Add", rw);
+    glyphs::button(bWlAdd, "plus");
     auto *bWlBrowse = button("Browse…", rw);
+    glyphs::button(bWlBrowse, "folder");
     auto *bWlDel = button("Remove", rw, true);
+    glyphs::button(bWlDel, "trash");
     auto *ra = column("Blocked Linux programs — kept off the internet", "/usr/bin/curl  ·  /opt/app/  ·  firefox", apps_, appEdit_);
     auto *bAppAdd = button("Add", ra);
+    glyphs::button(bAppAdd, "plus");
     auto *bAppBrowse = button("Browse…", ra);
+    glyphs::button(bAppBrowse, "folder");
     auto *bAppDel = button("Remove", ra, true);
+    glyphs::button(bAppDel, "trash");
     auto *rl = column("Blacklist — addresses blocked for every program", "203.0.113.7  ·  198.51.100.0/24  ·  192.0.2.10 - 192.0.2.80", bl_, blEdit_);
     auto *bBlAdd = button("Add", rl);
+    glyphs::button(bBlAdd, "plus");
     auto *bBlMany = button("Add many…", rl);
+    glyphs::button(bBlMany, "plus");
     bBlMany->setToolTip("Paste or load a list of addresses, CIDR blocks and ranges; they are banned as one group\n"
                         "that can be removed again with one click.");
     auto *bSubs = button("Subscriptions…", rl);
+    glyphs::button(bSubs, "list");
     bSubs->setToolTip("Published address lists (e.g. FireHOL) kept as one group each. Nothing is fetched until\n"
                       "you press Update now; the update asks for the administrator password once.");
     auto *bBlDel = button("Remove", rl, true);
+    glyphs::button(bBlDel, "trash");
     auto *rulesBox = new QVBoxLayout;
     auto *bRulesOut = new QPushButton(tr("Export rules…"));
+    glyphs::button(bRulesOut, "export");
     bRulesOut->setToolTip(tr("Whitelist and blacklist as one text file (to keep, or to load on another machine)."));
     auto *bRulesIn = new QPushButton(tr("Import rules…"));
+    glyphs::button(bRulesIn, "save");
     bRulesIn->setToolTip(tr("Adds the programs and addresses of a rules file; nothing already here is removed."));
     rulesBox->addWidget(bRulesOut);
     rulesBox->addWidget(bRulesIn);
@@ -507,6 +539,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     wifiIface_ = new QComboBox;
     wifiIface_->setToolTip(tr("The wireless adapter to show (this machine has more than one)."));
     auto *bWifiCopy = new QPushButton(tr("Copy details"));
+    glyphs::button(bWifiCopy, "copy");
     bWifiCopy->setToolTip(tr("The connection and hardware details as plain text, e.g. for a bug report."));
     topw->addWidget(wifiIfaceLabel_);
     topw->addWidget(wifiIface_);
@@ -550,13 +583,15 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     wifiNetInfo_ = new QLabel;
     wifiNetInfo_->setWordWrap(true);
     wifiRescan_ = new QPushButton(tr("Rescan"));
+    glyphs::button(wifiRescan_, "wifi");
     wifiRescan_->setEnabled(false);
     wifiRescan_->setToolTip(tr("Asks NetworkManager for a fresh scan. The list shows the results the system already has."));
     auto *bWifiNets = new QPushButton(tr("Refresh"));
+    glyphs::button(bWifiNets, "sync");
     rwn->addWidget(wifiNetInfo_, 1);
     rwn->addWidget(wifiRescan_);
     rwn->addWidget(bWifiNets);
-    auto *channelView = new QPushButton(tr("Channel View…")); rwn->addWidget(channelView);
+    auto *channelView = new QPushButton(tr("Channel View…")); glyphs::button(channelView, "curve"); rwn->addWidget(channelView);
     connect(channelView, &QPushButton::clicked, this, [this] {
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("wifiChannelView")); dlg.setWindowTitle(tr("Wi-Fi Channel View")); dlg.resize(780, 560);
         auto *layout = new QVBoxLayout(&dlg);
@@ -742,6 +777,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     vwn->addWidget(wifiNetNote);
     wifiPages_->addTab(pwn, tr("Nearby Networks"));
     wifiTab_ = tabs_->addTab(pw, tr("Wi-Fi"));
+    glyphs::tabs(wifiPages_, {"wifi", "chip", "globe"});
     tabs_->setTabVisible(wifiTab_, false);
     connect(wifiIface_, &QComboBox::activated, this, [this] {
         resetWifiAdapterView();
@@ -778,6 +814,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     trafficMode_->setToolTip(tr("Totals add up the shown days for each program: who used the most data this month."));
     rt->addWidget(trafficMode_);
     auto *chartTraffic = new QPushButton(tr("Daily Traffic Charts…"));
+    glyphs::button(chartTraffic, "pulse");
     rt->addWidget(chartTraffic);
     connect(chartTraffic, &QPushButton::clicked, this, [this] {
         const TrafficDays captured = trafficDays_;
@@ -893,6 +930,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); update(); dlg.exec();
     });
     auto *bExpT = button("Export…", rt);
+    glyphs::button(bExpT, "export");
     vt->addLayout(rt);
     trafficTree_ = makeTree({tr("Day"), tr("Program"), tr("Sent"), tr("Received"), tr("Connections")});
     trafficTree_->setColumnWidth(0, 110);
@@ -915,16 +953,21 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     portsInfo_->setWordWrap(true);
     rp->addWidget(portsInfo_, 1);
     auto *bPortOpen = new QPushButton(tr("Open"));
+    glyphs::button(bPortOpen, "ok");
     auto *bPortLan = new QPushButton(tr("LAN only"));
+    glyphs::button(bPortLan, "link");
     auto *bPortClose = new QPushButton(tr("Close"));
+    glyphs::button(bPortClose, "missing");
     bPortClose->setObjectName(QStringLiteral("btnDanger"));
     auto *bPortDefault = new QPushButton(tr("Use default"));
+    glyphs::button(bPortDefault, "history");
     bPortOpen->setToolTip(tr("Firewall: allow incoming connections to the selected port from everywhere."));
     bPortLan->setToolTip(tr("Firewall: allow the selected port from local networks only. That includes everyone on the network you are connected to, on public Wi-Fi too."));
     bPortClose->setToolTip(tr("Firewall: block incoming connections to the selected port. The program keeps running."));
     bPortDefault->setToolTip(tr("Firewall: remove this port's own rules, so the default incoming policy decides."));
     for (QPushButton *b : {bPortOpen, bPortLan, bPortClose, bPortDefault}) rp->addWidget(b);
     auto *bExpP = button("Export…", rp);
+    glyphs::button(bExpP, "export");
     vp->addLayout(rp);
     ports_ = makeTree({tr("Program"), tr("Proto"), tr("Port"), tr("Bound to"), tr("Bind scope"), tr("Usually"), tr("Saved firewall"), tr("PID"), tr("UID"), tr("Family")});
     ports_->setColumnWidth(0, 200);
@@ -957,6 +1000,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     // ── Lookup ── whois, DNS, port check, ping, traceroute
     lookup_ = new LookupTab([this](const QJsonObject &req, std::function<void(const QJsonObject &)> done, int ms) { runUser(req, std::move(done), ms); });
     tabs_->addTab(lookup_, tr("Lookup"));
+    glyphs::tabs(tabs_, {"link", "missing", "list", "checklist", "wifi", "pulse", "plug", "shield", "lens"});
 
     rememberColumns(conns_, QStringLiteral("connections"));
     rememberColumns(blocked_, QStringLiteral("blocked"));
@@ -2567,8 +2611,11 @@ void NetPage::subscriptions() {
     v->addLayout(form);
     auto *row = new QHBoxLayout;
     auto *bAdd = new QPushButton(tr("Add"));
+    glyphs::button(bAdd, "plus");
     auto *bNow = new QPushButton(tr("Update now"));
+    glyphs::button(bNow, "sync");
     auto *bDel = new QPushButton(tr("Remove"));
+    glyphs::button(bDel, "trash");
     bDel->setObjectName(QStringLiteral("btnDanger"));
     row->addWidget(bAdd);
     row->addWidget(bNow);
@@ -2630,6 +2677,7 @@ void NetPage::bulkBlacklist() {
     label->setToolTip(tr("The entries are listed under this name in Rules; removing the group removes them all."));
     row->addWidget(label, 1);
     auto *bFile = new QPushButton(tr("Load file…"));
+    glyphs::button(bFile, "folder");
     row->addWidget(bFile);
     v->addLayout(row);
     auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

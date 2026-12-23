@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include "backuppage.h"
 #include "consolelog.h"
 #include "archiveidentity.h"
@@ -135,6 +136,7 @@ QHBoxLayout *folderRow(const QString &label, QLineEdit *edit, QWidget *owner, co
     if (!label.isEmpty()) h->addWidget(new QLabel(label));
     h->addWidget(edit, 1);
     auto *b = new QPushButton(BackupPage::tr("Browse…"));
+    glyphs::button(b, "folder");
     QObject::connect(b, &QPushButton::clicked, owner, [edit, owner, title] {
         const QString d = QFileDialog::getExistingDirectory(owner, title, edit->text());
         if (!d.isEmpty()) { edit->setText(d); Q_EMIT edit->editingFinished(); }
@@ -177,6 +179,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     auto *folderLabel = new QLabel(tr("Folder"));
     folderLabel->setBuddy(cfgDir_);
     openConfigFolder_ = new QPushButton(tr("Open folder"));
+    glyphs::button(openConfigFolder_, "folder");
     openConfigFolder_->setEnabled(false);
     folder->addWidget(openConfigFolder_);
     addConfigRow(folderLabel, folder);
@@ -203,14 +206,20 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     ci->setProperty("role", "muted");
     ci->setWordWrap(true);
     cr->addWidget(ci, 1);
-    connect(action(tr("Back up now"), cr, "btnAccent"), &QPushButton::clicked, this, &BackupPage::configBackup);
+    auto *configNow = action(tr("Back up now"), cr, "btnAccent");
+    glyphs::button(configNow, "archive");
+    connect(configNow, &QPushButton::clicked, this, &BackupPage::configBackup);
     addConfigRow(new QLabel(tr("Backup contents")), cr);
     auto *archives = new QHBoxLayout;
-    connect(action(tr("Restore selected…"), archives), &QPushButton::clicked, this, &BackupPage::configRestore);
+    auto *restoreConfig = action(tr("Restore selected…"), archives);
+    glyphs::button(restoreConfig, "history");
+    connect(restoreConfig, &QPushButton::clicked, this, &BackupPage::configRestore);
     auto *verifyConfig = action(tr("Verify selected"), archives);
+    glyphs::button(verifyConfig, "shield");
     verifyConfig->setToolTip(tr("Read the selected archives end to end and record the result in Notes."));
     connect(verifyConfig, &QPushButton::clicked, this, &BackupPage::verifySelected);
     auto *bCmp = new QPushButton(tr("Compare two…"));
+    glyphs::button(bCmp, "compare");
     bCmp->setToolTip(tr("Select two \"Centurion configuration\" archives (Ctrl+click) to see what changed from the older to the newer: "
                         "files, keys in JSON / .ini / KEY=value files, lines in other text and, when both have a system profile, "
                         "the kernel configuration and installed packages. Reads only; restores nothing."));
@@ -218,6 +227,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     archives->addWidget(bCmp);
     connect(bCmp, &QPushButton::clicked, this, &BackupPage::compareConfigs);
     auto *bNow = new QPushButton(tr("Compare with now…"));
+    glyphs::button(bNow, "compare");
     bNow->setToolTip(tr("What changed since the selected \"Centurion configuration\" archive was made: it is compared with the "
                         "configuration as it is now. Reads only; restores nothing."));
     actions_.append(bNow);
@@ -228,6 +238,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     if (fam == QLatin1String("gentoo") || fam == QLatin1String("arch") || fam == QLatin1String("nixos")) {
         auto *sr = new QHBoxLayout;
         auto *bSys = new QPushButton(tr("Back up %1 configuration").arg(distroprofile::familyLabel(fam).section(QLatin1Char(' '), 0, 0)));
+        glyphs::button(bSys, "archive");
         bSys->setToolTip(tr("Saves only this system's own configuration, without Centurion's data, as centurion-config-…-system-%1.tar.gz "
                             "in the folder above:\n%2").arg(fam, distroprofile::profileAbout(fam)));
         actions_.append(bSys);
@@ -337,6 +348,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
                               "matching AGE-SECRET-KEY line, which Centurion asks for when needed and never stores. Keep that key somewhere other "
                               "than this computer: without it the image cannot be read."));
     keyGen_ = new QPushButton(tr("New key pair…"));
+    glyphs::button(keyGen_, "lock");
     keyGen_->setToolTip(tr("Makes a new age key pair with age-keygen: the secret key goes into a file you choose (keep it off this computer, "
                            "e.g. on a USB stick or in a password manager), the public key is filled in here."));
     connect(keyGen_, &QPushButton::clicked, this, &BackupPage::newKeyPair);
@@ -369,12 +381,15 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     er->addWidget(excludes_, 1);
     auto *ec = new QVBoxLayout;
     auto *bDef = new QPushButton(tr("Defaults ▾"));
+    glyphs::button(bDef, "sliders");
     bDef->setToolTip(tr("Fill the list with the standard layout of this distribution (or another one), or add optional exclusions."));
     auto *defMenu = new QMenu(bDef);
     connect(defMenu, &QMenu::aboutToShow, this, [this, defMenu] { fillDefaultsMenu(defMenu); });
     bDef->setMenu(defMenu);
     ec->addWidget(bDef);
-    connect(action(tr("Create image"), ec, "btnAccent"), &QPushButton::clicked, this, &BackupPage::systemBackup);
+    auto *imageNow = action(tr("Create image"), ec, "btnAccent");
+    glyphs::button(imageNow, "disk");
+    connect(imageNow, &QPushButton::clicked, this, &BackupPage::systemBackup);
     ec->addStretch(1);
     er->addLayout(ec);
     sv->addLayout(er, 1);
@@ -391,10 +406,15 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     target_ = new QLineEdit(st.value(QStringLiteral("restore_target")).toString());
     target_->setPlaceholderText(distroprofile::restoreHint(distroprofile::family()));
     auto *rr = folderRow(tr("Restore to"), target_, this, tr("Directory to restore the image into"));
-    connect(action(tr("Verify selected"), rr), &QPushButton::clicked, this, &BackupPage::verifySelected);
+    auto *verifyImage = action(tr("Verify selected"), rr);
+    glyphs::button(verifyImage, "shield");
+    connect(verifyImage, &QPushButton::clicked, this, &BackupPage::verifySelected);
     auto *previewRestoreButton = action(tr("Preview restore…"), rr);
+    glyphs::button(previewRestoreButton, "lens");
     connect(previewRestoreButton, &QPushButton::clicked, this, &BackupPage::previewRestore);
-    connect(action(tr("Restore selected…"), rr, "btnDanger"), &QPushButton::clicked, this, &BackupPage::systemRestore);
+    auto *restoreImage = action(tr("Restore selected…"), rr, "btnDanger");
+    glyphs::button(restoreImage, "history");
+    connect(restoreImage, &QPushButton::clicked, this, &BackupPage::systemRestore);
     sv->addLayout(rr);
     // A system image needs the password and minutes of I/O: Centurion only reminds, at the interval you set.
     auto *rm = new QHBoxLayout;
@@ -418,7 +438,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
             scroll->setFrameShape(QFrame::NoFrame);
             scroll->setWidgetResizable(true);
             scroll->setWidget(form);
-            forms->addTab(scroll, form->title());
+            forms->addTab(scroll, glyphs::icon(form == cb ? QStringLiteral("sliders") : QStringLiteral("disk")), form->title());
             form->setTitle({});
         }
         v->addWidget(forms, 3);
@@ -460,6 +480,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     status_->setWordWrap(true);
     pr->addWidget(status_, 1);
     auto *bAdd = action(tr("Add file…"), pr);
+    glyphs::button(bAdd, "plus");
     bAdd->setToolTip(tr("List an archive that lives somewhere else (to verify or restore it)."));
     connect(bAdd, &QPushButton::clicked, this, [this] {
         const QString f = QFileDialog::getOpenFileName(this, tr("Backup archive"), sysDir_->text(),
@@ -470,6 +491,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
         select(f);
     });
     cancel_ = new QPushButton(tr("Cancel"));
+    glyphs::button(cancel_, "stop");
     cancel_->setEnabled(false);
     connect(cancel_, &QPushButton::clicked, this, &BackupPage::cancel);
     pr->addWidget(cancel_);
@@ -690,10 +712,12 @@ void BackupPage::refreshList() {
                                         human(e.fi.size()), e.fi.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm")),
                                         notes.join(QStringLiteral(" · "))});
         it->setData(0, PathRole, e.fi.absoluteFilePath());
+        glyphs::cell(it, 0, e.image ? QStringLiteral("disk") : QStringLiteral("sliders"));
         it->setData(0, KindRole, e.image ? QStringLiteral("system") : QStringLiteral("config"));
         it->setToolTip(0, e.fi.absoluteFilePath());
         it->setToolTip(4, notes.join(QLatin1Char('\n')));
         it->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+        if (!notes.isEmpty()) glyphs::cell(it, 4, bad ? QStringLiteral("missing") : QStringLiteral("note"));
         if (bad) for (int c = 0; c < 5; ++c) it->setForeground(c, QColor(QLatin1String(theme::DANGER)));
         if (e.fi.absoluteFilePath() == keepSel) current = it;
         return it;
@@ -1276,6 +1300,7 @@ bool BackupPage::askSecret(const QStringList &archives, QJsonObject *req) {
     row->addWidget(show);
     row->addStretch(1);
     auto *load = new QPushButton(tr("Load key file…"));
+    glyphs::button(load, "folder");
     load->setVisible(kind != QLatin1String("passphrase"));
     row->addWidget(load);
     v->addLayout(row);

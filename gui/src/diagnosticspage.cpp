@@ -1,4 +1,5 @@
 #include "diagnosticspage.h"
+#include "glyphs.h"
 
 #include "advancedhealth.h"
 #include "bootpage.h"
@@ -44,6 +45,7 @@ DiagnosticsPage::DiagnosticsPage(std::function<QString(const QString &)> targetL
     tabs_->addTab(new LazyWidget([] { return new HealthEvidencePage; }), tr("This boot"));
     tabs_->addTab(new LazyWidget([] { return runtimeHealthPage(); }), tr("Live measurements"));
     tabs_->addTab(boots_, tr("Boot history"));
+    glyphs::tabs(tabs_, {"checklist", "clock", "pulse", "history"});
     tabs_->setTabToolTip(Findings, tr("Choose a symptom or run a specific check using saved records."));
     tabs_->setTabToolTip(ThisBoot, tr("Scan this session for hardware and driver errors."));
     tabs_->setTabToolTip(Runtime, tr("Measure disk activity, delays, USB, Wi-Fi and audio while a problem occurs."));

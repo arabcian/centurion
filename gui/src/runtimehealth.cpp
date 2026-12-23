@@ -1,4 +1,5 @@
 #include "runtimehealth.h"
+#include "glyphs.h"
 #include "consolelog.h"
 #include "diagsources.h"
 #include "privileged.h"
@@ -597,7 +598,9 @@ public:
         picker_->setObjectName(QStringLiteral("healthMeasurement"));
         picker_->addItems({tr("Storage and I/O"), tr("Scheduler and IRQs"), tr("Latency and wakeups"),
                            tr("Kernel changes"), tr("USB reliability"), tr("Wi-Fi link"), tr("PipeWire XRUNs")});
+        glyphs::items(picker_, {"disk", "cores", "clock", "terminal", "usb", "wifi", "audio"});
         auto *sample = new QPushButton(tr("Measure now"));
+        glyphs::button(sample, "play");
         live_ = new QCheckBox(tr("Every 5 s"));
         live_->setToolTip(tr("Sample every five seconds while the page is visible."));
         auto *timer = new QTimer(this);
@@ -611,6 +614,7 @@ public:
             if (isVisible() && page != 3 && page != 4) refresh();
         });
         more_ = new QPushButton(tr("More actions"));
+        glyphs::button(more_, "sliders");
         auto *menu = new QMenu(more_);
         more_->setMenu(menu);
         baseline_ = menu->addAction(tr("Save kernel baseline"));

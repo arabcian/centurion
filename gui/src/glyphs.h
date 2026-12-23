@@ -4,15 +4,24 @@
 // Decoration beside a text that says the same: never the only carrier of a state.
 #include "theme.h"
 
+#include <QAbstractButton>
+#include <QComboBox>
 #include <QEvent>
 #include <QGroupBox>
+#include <QHash>
 #include <QIcon>
+#include <QIconEngine>
 #include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QStyle>
 #include <QStyleOptionGroupBox>
+#include <QTreeWidgetItem>
+#include <QTabWidget>
+
+#include <algorithm>
+#include <initializer_list>
 
 namespace glyphs {
 
@@ -27,12 +36,34 @@ inline const char *color(const QString &name) {
     if (any({"boost", "memory", "ranges"})) return theme::PURPLE;
     if (any({"sync", "shaper", "clock", "sliders", "fan"})) return theme::INFO;
     if (any({"terminal"})) return theme::FG_DIM;
+    // States: the word beside them says the same.
+    if (any({"ok", "play", "plus"})) return theme::OK;
+    if (any({"notice"})) return theme::WARN;
+    if (any({"missing", "stop", "trash"})) return theme::DANGER;
+    if (any({"off"})) return theme::MUTED;
+    if (any({"copy", "save", "list"})) return theme::INFO;
+    if (any({"compare", "export"})) return theme::PURPLE;
     return theme::ACCENT;
 }
 
-inline void paint(QPainter &p, const QRectF &box, const QString &name, bool enabled = true) {
+/// The colour a picture is drawn in: a hue of its own for the parts of the computer (as in areaicon.h), else color().
+inline QColor ink(const QString &name) {
+    static const QHash<QString, int> HUES = {
+        {QStringLiteral("overview"), 158}, {QStringLiteral("lens"), 205}, {QStringLiteral("bell"), 42}, {QStringLiteral("wrench"), 24},
+        {QStringLiteral("moon"), 262}, {QStringLiteral("battery"), 140}, {QStringLiteral("card"), 95}, {QStringLiteral("disk"), 218},
+        {QStringLiteral("shield"), 175}, {QStringLiteral("archive"), 28}, {QStringLiteral("checklist"), 190}, {QStringLiteral("flask"), 300},
+        {QStringLiteral("bug"), 352}, {QStringLiteral("usb"), 230}, {QStringLiteral("wifi"), 198}, {QStringLiteral("globe"), 210},
+        {QStringLiteral("audio"), 320}, {QStringLiteral("display"), 215}, {QStringLiteral("lock"), 45}, {QStringLiteral("keyboard"), 280},
+        {QStringLiteral("link"), 60}, {QStringLiteral("history"), 250}, {QStringLiteral("folder"), 40}, {QStringLiteral("star"), 48},
+        {QStringLiteral("note"), 32}, {QStringLiteral("plug"), 30}};
+    const auto hue = HUES.constFind(name);
+    if (hue == HUES.constEnd()) return QColor(QLatin1String(color(name)));
+    const bool light = QColor(QLatin1String(theme::BG0)).lightnessF() > 0.5;
+    return QColor::fromHsl(*hue, light ? 150 : 165, light ? 82 : 170);
+}
+
+inline void paint(QPainter &p, const QRectF &box, const QString &name, const QColor &ink) {
     const auto is = [&name](const char *n) { return name == QLatin1String(n); };
-    const QColor ink(QLatin1String(enabled ? color(name) : theme::MUTED));
     p.save();
     p.setRenderHint(QPainter::Antialiasing);
     p.translate(box.topLeft());
@@ -124,6 +155,190 @@ inline void paint(QPainter &p, const QRectF &box, const QString &name, bool enab
     } else if (is("limit")) {  // a line held under a ceiling
         p.drawLine(QPointF(2, 3), QPointF(14, 3));
         p.drawPolyline(QPolygonF{{2, 13}, {5.5, 9}, {8.5, 11}, {13.5, 6}});
+    } else if (is("overview")) {  // a heart with a beat
+        QPainterPath heart(QPointF(8, 14));
+        heart.cubicTo(-2.5, 7.6, 3.2, -0.6, 8, 4.6);
+        heart.cubicTo(12.8, -0.6, 18.5, 7.6, 8, 14);
+        p.drawPath(heart);
+        p.drawPolyline(QPolygonF{{4.4, 8}, {6.6, 8}, {7.8, 6}, {9.2, 9.8}, {10, 8}, {11.6, 8}});
+    } else if (is("lens")) {
+        p.drawEllipse(QPointF(6.8, 6.8), 4.8, 4.8);
+        p.drawLine(QPointF(10.4, 10.4), QPointF(14.2, 14.2));
+        p.drawLine(QPointF(6.8, 4.8), QPointF(6.8, 8.8));
+        p.drawLine(QPointF(4.8, 6.8), QPointF(8.8, 6.8));
+    } else if (is("bell")) {
+        QPainterPath bell(QPointF(2.6, 11.6));
+        bell.cubicTo(4.6, 9.6, 3.4, 2.4, 8, 2.4);
+        bell.cubicTo(12.6, 2.4, 11.4, 9.6, 13.4, 11.6);
+        bell.closeSubpath();
+        p.drawPath(bell);
+        p.drawLine(QPointF(6.9, 14), QPointF(9.1, 14));
+    } else if (is("wrench")) {
+        p.drawLine(QPointF(3, 13), QPointF(8.6, 7.4));
+        p.drawArc(QRectF(7.6, 1.6, 6.8, 6.8), 150 * 16, 240 * 16);
+        p.drawPolyline(QPolygonF{{8.1, 3.3}, {10.6, 5.4}, {12.7, 7.9}});
+    } else if (is("moon")) {
+        QPainterPath moon, bite;
+        moon.addEllipse(QPointF(7.4, 8.6), 5.8, 5.8);
+        bite.addEllipse(QPointF(10.4, 5.8), 5, 5);
+        p.drawPath(moon.subtracted(bite));
+        dot(12.6, 4, 1);
+    } else if (is("battery")) {
+        p.drawRoundedRect(QRectF(1.6, 4.4, 11.2, 7.2), 1.6, 1.6);
+        p.drawLine(QPointF(14.6, 6.9), QPointF(14.6, 9.1));
+        p.drawLine(QPointF(4.4, 7), QPointF(4.4, 9));
+        p.drawLine(QPointF(7.2, 7), QPointF(7.2, 9));
+    } else if (is("card")) {  // a graphics card with its fan
+        p.drawPolyline(QPolygonF{{1.4, 2.6}, {2.6, 2.6}, {2.6, 13.6}});
+        p.drawRoundedRect(QRectF(2.6, 4, 12, 7.4), 1.2, 1.2);
+        p.drawEllipse(QPointF(9, 7.7), 2.3, 2.3);
+        p.drawLine(QPointF(6, 13.6), QPointF(11, 13.6));
+    } else if (is("disk")) {
+        p.drawRoundedRect(QRectF(1.6, 4, 12.8, 8), 1.4, 1.4);
+        p.drawRoundedRect(QRectF(4, 6.4, 3.2, 3.2), 0.6, 0.6);
+        dot(10, 8, 0.9);
+        dot(12.2, 8, 0.9);
+    } else if (is("shield") || is("ok") || is("missing") || is("notice") || is("off")) {
+        if (is("shield")) {
+            QPainterPath shield(QPointF(8, 1.8));
+            shield.lineTo(13.4, 3.8);
+            shield.cubicTo(13.4, 9, 12, 12.2, 8, 14.4);
+            shield.cubicTo(4, 12.2, 2.6, 9, 2.6, 3.8);
+            shield.closeSubpath();
+            p.drawPath(shield);
+        } else if (is("notice")) {
+            p.drawPolygon(QPolygonF{{8, 2}, {14.4, 13.4}, {1.6, 13.4}});
+            p.drawLine(QPointF(8, 6.4), QPointF(8, 9.2));
+            dot(8, 11.4, 0.9);
+        } else {
+            p.save();
+            QColor wash = ink;
+            wash.setAlpha(48);
+            p.setBrush(wash);
+            p.drawEllipse(QPointF(8, 8), 6.2, 6.2);
+            p.restore();
+        }
+        if (is("ok") || is("shield")) p.drawPolyline(QPolygonF{{5.2, 8.2}, {7.2, 10.2}, {10.8, 6.2}});
+        if (is("off")) p.drawLine(QPointF(5.4, 8), QPointF(10.6, 8));
+        if (is("missing")) {
+            p.drawLine(QPointF(5.8, 5.8), QPointF(10.2, 10.2));
+            p.drawLine(QPointF(10.2, 5.8), QPointF(5.8, 10.2));
+        }
+    } else if (is("archive")) {
+        p.drawRoundedRect(QRectF(1.6, 2.4, 12.8, 3.6), 0.8, 0.8);
+        p.drawPolyline(QPolygonF{{2.8, 6}, {2.8, 13.6}, {13.2, 13.6}, {13.2, 6}});
+        p.drawLine(QPointF(6.4, 9), QPointF(9.6, 9));
+    } else if (is("checklist")) {
+        for (double y : {3.6, 8.0, 12.4}) {
+            p.drawPolyline(QPolygonF{{1.8, y}, {3, y + 1.2}, {5, y - 1.2}});
+            p.drawLine(QPointF(7.6, y), QPointF(14.2, y));
+        }
+    } else if (is("list")) {
+        for (double y : {3.6, 6.6, 9.6, 12.6}) {
+            dot(2.6, y, 0.9);
+            p.drawLine(QPointF(5.2, y), QPointF(y > 6 && y < 7 ? 11 : 14, y));
+        }
+    } else if (is("flask")) {
+        p.drawLine(QPointF(5.4, 1.8), QPointF(10.6, 1.8));
+        p.drawPolyline(QPolygonF{{6.4, 1.8}, {6.4, 6.4}, {2.8, 13}, {3.6, 14.2}, {12.4, 14.2}, {13.2, 13}, {9.6, 6.4}, {9.6, 1.8}});
+        p.drawLine(QPointF(4.8, 10.4), QPointF(11.2, 10.4));
+    } else if (is("bug")) {
+        p.drawEllipse(QRectF(4.6, 5, 6.8, 9));
+        p.drawLine(QPointF(8, 5), QPointF(8, 14));
+        p.drawArc(QRectF(5.6, 2.2, 4.8, 5), 20 * 16, 140 * 16);
+        for (double y : {6.6, 9.5, 12.4}) {
+            p.drawLine(QPointF(4.8, y), QPointF(2, y + (y - 9.5) * 0.35));
+            p.drawLine(QPointF(11.2, y), QPointF(14, y + (y - 9.5) * 0.35));
+        }
+    } else if (is("usb")) {
+        p.drawLine(QPointF(8, 2.4), QPointF(8, 13));
+        p.drawPolyline(QPolygonF{{6.4, 4}, {8, 1.8}, {9.6, 4}});
+        p.drawPolyline(QPolygonF{{4, 6.8}, {4, 8.6}, {8, 11}});
+        p.drawPolyline(QPolygonF{{12, 5.6}, {12, 7.4}, {8, 9.6}});
+        dot(8, 13.4, 1.4);
+        dot(4, 6.4, 1.2);
+        dot(12, 5.2, 1.2);
+    } else if (is("wifi")) {
+        for (double r : {3.2, 6.2, 9.2}) p.drawArc(QRectF(8 - r, 12.6 - r, 2 * r, 2 * r), 48 * 16, 84 * 16);
+        dot(8, 12.6, 1.3);
+    } else if (is("globe")) {
+        p.drawEllipse(QPointF(8, 8), 6.2, 6.2);
+        p.drawEllipse(QPointF(8, 8), 2.7, 6.2);
+        p.drawLine(QPointF(1.8, 8), QPointF(14.2, 8));
+    } else if (is("audio")) {
+        p.drawPolygon(QPolygonF{{2, 6}, {4.6, 6}, {8, 3}, {8, 13}, {4.6, 10}, {2, 10}});
+        p.drawArc(QRectF(7.6, 5.4, 4, 5.2), -70 * 16, 140 * 16);
+        p.drawArc(QRectF(7.6, 3, 6.8, 10), -65 * 16, 130 * 16);
+    } else if (is("display")) {
+        p.drawRoundedRect(QRectF(1.6, 2.6, 12.8, 8.6), 1.2, 1.2);
+        p.drawLine(QPointF(8, 11.2), QPointF(8, 13.8));
+        p.drawLine(QPointF(5, 13.8), QPointF(11, 13.8));
+    } else if (is("lock")) {
+        p.drawRoundedRect(QRectF(3, 7, 10, 7), 1.4, 1.4);
+        p.drawArc(QRectF(5, 2, 6, 7), 0, 180 * 16);
+        p.drawLine(QPointF(5, 5.5), QPointF(5, 7));
+        p.drawLine(QPointF(11, 5.5), QPointF(11, 7));
+        dot(8, 10.4, 1.1);
+    } else if (is("keyboard")) {
+        p.drawRoundedRect(QRectF(1.4, 4, 13.2, 8.4), 1.4, 1.4);
+        for (double x : {4.0, 6.7, 9.3, 12.0}) dot(x, 6.8, 0.8);
+        p.drawLine(QPointF(5, 9.8), QPointF(11, 9.8));
+    } else if (is("link")) {
+        p.save();
+        p.translate(8, 8);
+        p.rotate(-45);
+        p.drawRoundedRect(QRectF(-6.8, -2.2, 6.4, 4.4), 2.2, 2.2);
+        p.drawRoundedRect(QRectF(0.4, -2.2, 6.4, 4.4), 2.2, 2.2);
+        p.drawLine(QPointF(-2.4, 0), QPointF(2.4, 0));
+        p.restore();
+    } else if (is("history")) {  // a clock running back
+        p.drawArc(QRectF(2.2, 2.2, 11.6, 11.6), -150 * 16, 320 * 16);
+        p.drawPolyline(QPolygonF{{1.4, 4.2}, {2.2, 7.4}, {5.2, 6.4}});
+        p.drawPolyline(QPolygonF{{8, 4.8}, {8, 8.2}, {10.6, 9.6}});
+    } else if (is("folder")) {
+        p.drawPolygon(QPolygonF{{1.8, 12.8}, {1.8, 3.4}, {6, 3.4}, {7.6, 5.4}, {14.2, 5.4}, {14.2, 12.8}});
+    } else if (is("star")) {
+        p.drawPolygon(QPolygonF{{8, 1.8}, {9.8, 5.8}, {14.2, 6.2}, {10.9, 9.2}, {11.8, 13.6}, {8, 11.4}, {4.2, 13.6}, {5.1, 9.2}, {1.8, 6.2}, {6.2, 5.8}});
+    } else if (is("note")) {
+        p.drawPolygon(QPolygonF{{3, 1.8}, {10, 1.8}, {13, 4.8}, {13, 14.2}, {3, 14.2}});
+        for (double y : {6.6, 9.0, 11.4}) p.drawLine(QPointF(5.4, y), QPointF(y > 11 ? 8.6 : 10.6, y));
+    } else if (is("plug")) {
+        p.drawLine(QPointF(5.8, 1.8), QPointF(5.8, 4.8));
+        p.drawLine(QPointF(10.2, 1.8), QPointF(10.2, 4.8));
+        QPainterPath plug(QPointF(3.4, 5));
+        plug.lineTo(12.6, 5);
+        plug.cubicTo(12.6, 12.4, 3.4, 12.4, 3.4, 5);
+        p.drawPath(plug);
+        p.drawLine(QPointF(8, 10.8), QPointF(8, 14.4));
+    } else if (is("play")) {
+        p.drawPolygon(QPolygonF{{4.4, 2.8}, {13, 8}, {4.4, 13.2}});
+    } else if (is("stop")) {
+        p.drawRoundedRect(QRectF(3.6, 3.6, 8.8, 8.8), 1.2, 1.2);
+    } else if (is("copy")) {
+        p.drawRoundedRect(QRectF(5.4, 5.4, 8.4, 8.8), 1.2, 1.2);
+        p.drawPolyline(QPolygonF{{3.6, 10.6}, {2.2, 10.6}, {2.2, 1.8}, {10.6, 1.8}, {10.6, 3.2}});
+    } else if (is("save") || is("export")) {  // an arrow into, or out of, a tray
+        p.drawPolyline(QPolygonF{{2.4, 10}, {2.4, 13.8}, {13.6, 13.8}, {13.6, 10}});
+        p.drawLine(QPointF(8, 2), QPointF(8, 10));
+        if (is("save")) p.drawPolyline(QPolygonF{{5, 7.2}, {8, 10.2}, {11, 7.2}});
+        else p.drawPolyline(QPolygonF{{5, 4.8}, {8, 1.8}, {11, 4.8}});
+    } else if (is("trash")) {
+        p.drawLine(QPointF(2.4, 4), QPointF(13.6, 4));
+        p.drawPolyline(QPolygonF{{6, 4}, {6, 2}, {10, 2}, {10, 4}});
+        p.drawPolyline(QPolygonF{{3.8, 4}, {4.6, 14}, {11.4, 14}, {12.2, 4}});
+    } else if (is("filter")) {
+        p.drawPolygon(QPolygonF{{2, 2.6}, {14, 2.6}, {9.6, 8}, {9.6, 13.4}, {6.4, 11.6}, {6.4, 8}});
+    } else if (is("plus")) {
+        p.drawLine(QPointF(8, 2.8), QPointF(8, 13.2));
+        p.drawLine(QPointF(2.8, 8), QPointF(13.2, 8));
+    } else if (is("up") || is("down")) {
+        const double tip = is("up") ? 3 : 13, back = is("up") ? 7 : 9;
+        p.drawLine(QPointF(8, 3), QPointF(8, 13));
+        p.drawPolyline(QPolygonF{{4, back}, {8, tip}, {12, back}});
+    } else if (is("compare")) {
+        p.drawRoundedRect(QRectF(1.8, 2.6, 4.8, 10.8), 1, 1);
+        p.drawRoundedRect(QRectF(9.4, 2.6, 4.8, 10.8), 1, 1);
+        p.drawLine(QPointF(8, 1.6), QPointF(8, 14.4));
     } else {  // "table"
         p.drawRoundedRect(QRectF(2, 2.5, 12, 11), 1.5, 1.5);
         p.drawLine(QPointF(2, 6.4), QPointF(14, 6.4));
@@ -132,14 +347,118 @@ inline void paint(QPainter &p, const QRectF &box, const QString &name, bool enab
     p.restore();
 }
 
-inline QIcon icon(const QString &name) {
-    QPixmap px(48, 48);
-    px.setDevicePixelRatio(3.0);
-    px.fill(Qt::transparent);
-    QPainter p(&px);
-    paint(p, QRectF(0, 0, 16, 16), name);
-    p.end();
-    return QIcon(px);
+inline void paint(QPainter &p, const QRectF &box, const QString &name, bool enabled = true) {
+    paint(p, box, name, enabled ? ink(name) : QColor(QLatin1String(theme::MUTED)));
+}
+
+/// The picture on a rounded tile washed in its own colour.
+inline void paintTile(QPainter &p, const QRectF &box, const QString &name) {
+    const auto wash = [c = ink(name)](int alpha) { return QColor(c.red(), c.green(), c.blue(), alpha); };
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    QLinearGradient face(box.topLeft(), box.bottomLeft());
+    face.setColorAt(0, wash(64));
+    face.setColorAt(1, wash(22));
+    p.setPen(QPen(wash(90), 1));
+    p.setBrush(face);
+    const double radius = box.width() * 0.26, inset = box.width() * 0.2;
+    p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    p.restore();
+    paint(p, box.adjusted(inset, inset, -inset, -inset), name);
+}
+
+// Paints at the size and in the palette of the moment, so an icon set once follows theme and scale.
+class Engine final : public QIconEngine {
+public:
+    enum Look { Plain, Tile, OnAccent };
+    Engine(const QString &name, Look look) : name_(name), look_(look) {}
+    void paint(QPainter *p, const QRect &rect, QIcon::Mode mode, QIcon::State) override {
+        const int side = std::min(rect.width(), rect.height());
+        const QRectF box(rect.x() + (rect.width() - side) / 2.0, rect.y() + (rect.height() - side) / 2.0, side, side);
+        if (mode == QIcon::Disabled) glyphs::paint(*p, box, name_, false);
+        else if (look_ == Tile) paintTile(*p, box, name_);
+        else if (look_ == OnAccent) glyphs::paint(*p, box, name_, theme::contrastingTextColor(QColor(QLatin1String(theme::ACCENT))));
+        else glyphs::paint(*p, box, name_);
+    }
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override {
+        QPixmap px(size);
+        px.fill(Qt::transparent);
+        QPainter p(&px);
+        paint(&p, px.rect(), mode, state);
+        return px;
+    }
+    QIconEngine *clone() const override { return new Engine(*this); }
+private:
+    const QString name_;
+    const Look look_;
+};
+
+inline QIcon icon(const QString &name, Engine::Look look = Engine::Plain) { return QIcon(new Engine(name, look)); }
+
+/// A picture before a button's text (Experimental); the primary button takes the colour of its text.
+inline void button(QAbstractButton *b, const char *glyph) {
+    if (!theme::experimentalEnabled()) return;
+    const auto show = [b, name = QString::fromLatin1(glyph)] {
+        b->setIcon(icon(name, b->objectName() == QLatin1String("btnAccent") ? Engine::OnAccent : Engine::Plain));
+    };
+    show();
+    b->setIconSize({19, 14});  // the picture stands in the middle: some air before the text
+    QObject::connect(b, &QObject::objectNameChanged, b, show);
+}
+
+/// The picture of a report's level (diag::Level, in its order).
+inline QString level(int level) {
+    static constexpr const char *names[] = {"ok", "note", "off", "notice", "missing"};
+    return QString::fromLatin1(level >= 0 && level < 5 ? names[level] : "off");
+}
+
+/// The picture of a kernel event's component ("kind" in health.log).
+inline QString eventKind(const QString &kind) {
+    static const QHash<QString, const char *> KINDS = {
+        {QStringLiteral("xid"), "card"}, {QStringLiteral("gsp"), "chip"}, {QStringLiteral("amdgpu"), "card"}, {QStringLiteral("igpu"), "display"},
+        {QStringLiteral("d3cold"), "power"}, {QStringLiteral("mce"), "cores"}, {QStringLiteral("lockup"), "clock"}, {QStringLiteral("aer"), "link"},
+        {QStringLiteral("nvme"), "disk"}, {QStringLiteral("fs"), "folder"}, {QStringLiteral("f2fs"), "folder"}, {QStringLiteral("wifi"), "wifi"},
+        {QStringLiteral("bluetooth"), "wifi"}, {QStringLiteral("thermal"), "temp"}, {QStringLiteral("oom"), "memory"}, {QStringLiteral("oops"), "bug"}};
+    return QString::fromLatin1(KINDS.value(kind.toLower(), "notice"));
+}
+
+/// A picture before the text of a list's cell (Experimental).
+inline void cell(QTreeWidgetItem *item, int column, const QString &name) {
+    if (theme::experimentalEnabled() && !name.isEmpty()) item->setIcon(column, icon(name));
+}
+
+/// The tile on its own: in front of a page's, a tool's or a card's name.
+class Tile final : public QWidget {
+public:
+    explicit Tile(const QString &name, int size = 28) : name_(name) {
+        setFixedSize(size, size);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    void setName(const QString &name) { name_ = name; update(); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        paintTile(p, rect(), name_);
+    }
+private:
+    QString name_;
+};
+
+/// One picture per tab, in tab order (Experimental); an empty name leaves a tab as it is.
+inline void tabs(QTabWidget *w, std::initializer_list<const char *> names) {
+    if (!theme::experimentalEnabled()) return;
+    int i = 0;
+    for (const char *name : names) {
+        if (*name && i < w->count()) w->setTabIcon(i, icon(QString::fromLatin1(name)));
+        ++i;
+    }
+}
+
+/// One picture per entry of a drop-down, in its order (Experimental).
+inline void items(QComboBox *box, std::initializer_list<const char *> names) {
+    if (!theme::experimentalEnabled()) return;
+    int i = 0;
+    for (const char *name : names) if (i < box->count()) box->setItemIcon(i++, icon(QString::fromLatin1(name)));
 }
 
 /// A caption with its glyph in front.

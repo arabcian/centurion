@@ -1,4 +1,5 @@
 #include "klogpage.h"
+#include "glyphs.h"
 #include "monitorstatus.h"
 #include "consolelog.h"
 
@@ -110,16 +111,22 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     filter_->setClearButtonEnabled(true);
     top->addWidget(filter_, 1);
     auto *bPresets = new QPushButton(tr("Quick filters ▾"));
+    glyphs::button(bPresets, "filter");
     auto *presets = new QMenu(bPresets);
     connect(presets, &QMenu::aboutToShow, this, [this, presets] { fillPresets(presets); });
     bPresets->setMenu(presets);
     top->addWidget(bPresets);
     auto *bRefresh = new QPushButton(tr("Refresh"));
+    glyphs::button(bRefresh, "sync");
     auto *bCopy = new QPushButton(tr("Copy"));
+    glyphs::button(bCopy, "copy");
     auto *bOpen = new QPushButton(tr("Open saved log"));
+    glyphs::button(bOpen, "folder");
     auto *bSave = new QPushButton(tr("Save view…"));
+    glyphs::button(bSave, "save");
     bSave->setToolTip(tr("Save the lines shown now (with the current filters) to a text file, e.g. for a bug report."));
     auto *bClear = new QPushButton(tr("Clear saved log"));
+    glyphs::button(bClear, "trash");
     bClear->setObjectName(QStringLiteral("btnDanger"));
     top->addWidget(bRefresh);
     v->addLayout(top);
@@ -160,7 +167,11 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     kind_ = new QComboBox;
     kind_->addItem(tr("All event types"),QString());
     for (const auto *key : {"xid","gsp","mce","aer","lockup","d3cold","amdgpu","nvme","fs","igpu","wifi","thermal","oom","oops"})
+    {
         kind_->addItem(QString::fromLatin1(key).toUpper(),QString::fromLatin1(key));
+        if (theme::experimentalEnabled()) kind_->setItemIcon(kind_->count() - 1, glyphs::icon(glyphs::eventKind(QString::fromLatin1(key))));
+    }
+    glyphs::items(kind_, {"list"});
     kind_->addItem(tr("Unclassified"),QStringLiteral("unclassified"));
     codeFilter_=new QLineEdit; codeFilter_->setPlaceholderText(tr("Event code (optional)"));
     codeFilter_->setValidator(new QIntValidator(0,2147483647,codeFilter_));
@@ -169,7 +180,7 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     fromFilter_=new QLineEdit; fromFilter_->setPlaceholderText(tr("From date (YYYY-MM-DD)")); fromFilter_->setMaxLength(10);
     toFilter_=new QLineEdit; toFilter_->setPlaceholderText(tr("To date (YYYY-MM-DD)")); toFilter_->setMaxLength(10);
     dates->addWidget(fromFilter_,1); dates->addWidget(toFilter_,1); typed->addRow(tr("Recorded local date"),dates);
-    auto *typedToggle=new QPushButton(tr("Advanced filters")); typedToggle->setCheckable(true);
+    auto *typedToggle=new QPushButton(tr("Advanced filters")); glyphs::button(typedToggle, "sliders"); typedToggle->setCheckable(true);
     typedToggle->setChecked(false); typedPanel->hide();
     connect(typedToggle,&QPushButton::toggled,typedPanel,&QWidget::setVisible);
     v->addWidget(typedToggle,0,Qt::AlignLeft); v->addWidget(typedPanel);
@@ -188,6 +199,7 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     focusText_->setWordWrap(true);
     fb->addWidget(focusText_, 1);
     auto *bWhole = new QPushButton(tr("Show the whole log"));
+    glyphs::button(bWhole, "list");
     connect(bWhole, &QPushButton::clicked, this, [this] { focusBoot_.clear(); render(); });
     fb->addWidget(bWhole);
     focusBar_->setVisible(false);

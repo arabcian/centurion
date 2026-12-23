@@ -17,11 +17,13 @@ struct Row {
     QStringList cells;
     int parent = -1;       // index of the row this one belongs to
     bool heading = false;  // names a group; its values are the rows below it
+    QStringList glyphs{};  // Experimental: the picture (glyphs.h) in front of each cell; a state's also colours its text
 };
 struct Table {
     QString title;         // the command, or the files read
     QStringList headers;   // empty: free text, one cell per row
     QList<Row> rows;
+    bool fill = false;     // the columns from the third on share the width: no scrolling sideways
 };
 
 /// One table per command; consecutive "$ cat <file>" sections share one.

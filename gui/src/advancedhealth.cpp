@@ -1,4 +1,5 @@
 #include "pagerefresh.h"
+#include "glyphs.h"
 #include "advancedhealth.h"
 #include "consolelog.h"
 
@@ -183,6 +184,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     for (HS section : {HS::Incidents, HS::Diagnostics, HS::HardwareHealth, HS::PowerSleep, HS::History, HS::Maintenance})
         section_->addItem(healthcenter::sectionName(section), QString::number(int(section)));
     section_->addItem(tr("Presets"), QStringLiteral("presets"));
+    glyphs::items(section_, {"lens", "note", "star", "notice", "checklist", "overview", "moon", "history", "wrench", "save"});
     top->addWidget(section_);
     feature_ = new QComboBox;
     feature_->setObjectName(QStringLiteral("healthCheck"));
@@ -196,20 +198,25 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     category_->setMinimumContentsLength(12);
     for (const auto &c : advanceddiagnostics::triageCategories())
         category_->addItem(QCoreApplication::translate("advanceddiagnostics", c.shortLabel), c.key);
+    glyphs::items(category_, {"card", "cores", "bug", "disk", "wifi", "moon", "usb"});
     top->addWidget(category_, 1);
     scan_ = new QPushButton(tr("Run"));
+    glyphs::button(scan_, "play");
     top->addWidget(scan_);
     v->addLayout(top);
     auto *actions = new QHBoxLayout;
     gpuQuery_ = new QPushButton(tr("Query ECC (wakes the GPU)"));
+    glyphs::button(gpuQuery_, "card");
     gpuQuery_->setToolTip(tr("Runs nvidia-smi -q -d ECC,ROW_REMAPPER,PAGE_RETIREMENT. A sleeping dGPU is woken for it."));
     actions->addWidget(gpuQuery_);
     hcAction_ = new QPushButton;
     actions->addWidget(hcAction_);
     newPreset_ = new QPushButton(tr("Save preset…"));
+    glyphs::button(newPreset_, "save");
     newPreset_->setToolTip(tr("Saves a set of read-only checks that run together with one click."));
     actions->addWidget(newPreset_);
     deletePreset_ = new QPushButton(tr("Delete preset"));
+    glyphs::button(deletePreset_, "trash");
     actions->addWidget(deletePreset_);
     actions->addStretch();
     v->addLayout(actions);
@@ -218,6 +225,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     message_->setProperty("role", "muted");
     v->addWidget(message_);
     related_ = new QPushButton(tr("Where to look next"));
+    glyphs::button(related_, "lens");
     related_->setMenu(new QMenu(related_));
     related_->hide();
     actions->insertWidget(0, related_);
@@ -254,6 +262,11 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
         button->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
         button->setCursor(Qt::PointingHandCursor);
         button->setMinimumHeight(42);
+        if (theme::experimentalEnabled()) {
+            static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
+            button->setIcon(glyphs::icon(QString::fromLatin1(pictures[std::min<int>(index, 6)]), glyphs::Engine::Tile));
+            button->setIconSize({26, 26});
+        }
         connect(button, &QPushButton::clicked, this, [this, key = c.key] { startTriage(key); });
         const bool lastAlone = index == categories.size() - 1 && index % 2 == 0;
         grid->addWidget(button, index / 2, lastAlone ? 1 : (index % 2) * 2, 1, 2);
@@ -312,11 +325,13 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     rv->addWidget(draftInfo_);
     auto *saveRow = new QHBoxLayout;
     incidentReportButton_ = new QPushButton(tr("Open full report"));
+    glyphs::button(incidentReportButton_, "note");
     incidentReportButton_->setToolTip(tr("The incident with its explanation, kernel lines, sensor history, configuration, note and related findings, "
                                          "as a report you can copy or save (with a preview that masks private details)."));
     saveRow->addWidget(incidentReportButton_);
     saveRow->addStretch(1);
     save_ = new QPushButton(tr("Save note"));
+    glyphs::button(save_, "save");
     saveRow->addWidget(save_);
     rv->addLayout(saveRow);
     auto *storeRow = new QHBoxLayout;
@@ -325,6 +340,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     storeInfo_->setProperty("role", "muted");
     storeRow->addWidget(storeInfo_, 1);
     auto *manage = new QPushButton(tr("Manage incidents"));
+    glyphs::button(manage, "sliders");
     auto *menu = new QMenu(manage);
     menu->setToolTipsVisible(true);
     manage->setMenu(menu);
@@ -643,6 +659,7 @@ void AdvancedHealthPage::populateIncidents(const QList<advanceddiagnostics::Inci
         it->setData(1, Qt::UserRole, i.line.text);
         it->setData(2, Qt::UserRole, i.line.fields);  // format 2: code, pci, ts_us …
         it->setToolTip(2, i.line.text);
+        glyphs::cell(it, 1, glyphs::eventKind(i.line.kind));
         if (i.line.level == QStringLiteral("critical")) it->setForeground(1, QColor(theme::DANGER));
         incidents_->addTopLevelItem(it);
         if (i.line.key() == keep) select = it;

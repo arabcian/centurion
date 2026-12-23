@@ -1,4 +1,5 @@
 #include "edidfields.h"
+#include "glyphs.h"
 #include "acpievents.h"
 #include "hierarchyviewmodel.h"
 #include <QTreeView>
@@ -116,6 +117,7 @@ QWidget *findingCard(const diag::Finding &f, DiagReportView *view) {
     QFont bold = title->font();
     bold.setBold(true);
     title->setFont(bold);
+    if (theme::experimentalEnabled()) head->addWidget(new glyphs::Tile(glyphs::level(int(f.level)), 22), 0, Qt::AlignTop);
     head->addWidget(title, 1);
     if (f.bootIds.isEmpty()) {
         auto *badge = new QLabel(diag::levelName(f.level));
@@ -368,6 +370,7 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
             if ((t.viewKind == QStringLiteral("hardware-device-tree") || t.viewKind == QStringLiteral("acpi-wmi-tree"))) it->setData(0, Qt::UserRole, t.rowKeys.value(i));
             for (int c = 0; c < t.rows[i].size(); ++c) it->setToolTip(c, t.rows[i][c]);
             const Level l = i < t.levels.size() ? t.levels[i] : Level::Info;
+            if (l == Level::Attention || l == Level::Review || l == Level::Ok) glyphs::cell(it, 0, glyphs::level(int(l)));
             if (l == Level::Attention || l == Level::Review || l == Level::Ok) it->setForeground(0, QColor(color(l)));
             tree->addTopLevelItem(it);
         }
@@ -394,6 +397,7 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
     }
     if (!t.rows.isEmpty() && t.parents.size() == t.rows.size()) {
         auto *explore = new QPushButton(QCoreApplication::translate("diag", "Explore hierarchy…"));
+        glyphs::button(explore, "link");
         col->addWidget(explore, 0, Qt::AlignLeft);
         if ((t.viewKind == QStringLiteral("hardware-device-tree") || t.viewKind == QStringLiteral("acpi-wmi-tree"))) {
             QObject::connect(explore, &QPushButton::clicked, explore, [explore, box, t, hardwareState] {
@@ -726,7 +730,9 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     top->addWidget(verdict_);
     top->addWidget(headline_, 1);
     copy_ = new QPushButton(tr("Copy report"));
+    glyphs::button(copy_, "copy");
     save_ = new QPushButton(tr("Save report…"));
+    glyphs::button(save_, "save");
     copy_->setEnabled(false);
     save_->setEnabled(false);
     v->addLayout(top);
@@ -734,15 +740,18 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     snapshot_ = text(QString(), "muted");
     actions->addWidget(snapshot_, 1);
     preview_ = new QPushButton(tr("Export preview…"));
+    glyphs::button(preview_, "export");
     actions->addWidget(preview_);
-    pin_ = new QPushButton(tr("Pin Snapshot")); compare_ = new QPushButton(tr("Compare Snapshot…"));
+    pin_ = new QPushButton(tr("Pin Snapshot")); glyphs::button(pin_, "star"); compare_ = new QPushButton(tr("Compare Snapshot…"));
+    glyphs::button(compare_, "compare");
     pin_->setEnabled(false); compare_->setEnabled(false);
     actions->addWidget(pin_); actions->addWidget(compare_);
-    archive_ = new QPushButton(tr("History…")); archive_->setEnabled(false);
+    archive_ = new QPushButton(tr("History…")); glyphs::button(archive_, "history"); archive_->setEnabled(false);
     actions->addWidget(archive_); connect(archive_, &QPushButton::clicked, this, &DiagReportView::archiveWorkspace);
     auto *crossBoot = crossBoot_ = new QPushButton(tr("Cross-Boot History…"));
+    glyphs::button(crossBoot, "history");
     actions->addWidget(crossBoot); connect(crossBoot,&QPushButton::clicked,this,[this]{diagnostichistory::open(this);});
-    evidence_ = new QPushButton(tr("Evidence…")); evidence_->setEnabled(false);
+    evidence_ = new QPushButton(tr("Evidence…")); glyphs::button(evidence_, "lens"); evidence_->setEnabled(false);
     actions->addWidget(evidence_); connect(evidence_, &QPushButton::clicked, this, &DiagReportView::evidenceWorkspace);
     connect(pin_, &QPushButton::clicked, this, [this] {
         if (!hasReport_) return;
@@ -1047,6 +1056,7 @@ void DiagReportView::setReport(const diag::Report &r) {
             technical->addWidget(raw, 1);
         } else {
             auto *toggle = new QPushButton(tr("Show technical details"));
+            glyphs::button(toggle, "table");
             toggle->setCheckable(true);
             raw->setVisible(false);
             connect(toggle, &QPushButton::toggled, this, [toggle, raw](bool on) {
@@ -1087,6 +1097,7 @@ void DiagReportView::setCompact(bool compact) {
     if (compact && !more_) {
         // One menu for the tools that are used now and then; each entry follows its (hidden) button's state.
         auto *more = new QPushButton(tr("More…"));
+        glyphs::button(more, "sliders");
         more->setToolTip(tr("Export preview, snapshots, history and evidence relationships of this report."));
         auto *menu = new QMenu(more);
         for (QPushButton *b : {preview_, pin_, compare_, archive_, crossBoot_, evidence_}) {

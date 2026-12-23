@@ -1,4 +1,5 @@
 #include "sleeppage.h"
+#include "glyphs.h"
 #include "sysadmin.h"
 #include "experimentalui.h"
 #include "privileged.h"
@@ -81,6 +82,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     mode_->setToolTip(tr("s2idle: modern standby, wakes fast. deep: S3, usually less drain while asleep. Until reboot: "
                          "mem_sleep_default= on the kernel command line keeps a choice."));
     auto *setMode = new QPushButton(tr("Use"));
+    glyphs::button(setMode, "ok");
     connect(setMode, &QPushButton::clicked, this, [this] {
         sysadmin::act(this, tr("Suspend mode"), tr("Use %1 for the next suspends of this boot?").arg(mode_->currentText()),
                       QJsonObject{{QStringLiteral("op"), QStringLiteral("sysfs_set")}, {QStringLiteral("key"), QStringLiteral("mem_sleep")},
@@ -96,6 +98,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     modeBox_->setVisible(false);
     top->addWidget(modeBox_, 0, Qt::AlignTop);
     auto *bRefresh = new QPushButton(tr("Refresh"));
+    glyphs::button(bRefresh, "sync");
     connect(bRefresh, &QPushButton::clicked, this, &SleepPage::refresh);
     top->addWidget(bRefresh, 0, Qt::AlignTop);
     root->addLayout(top);
@@ -105,7 +108,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
         root = experimentalui::pagePart(page, tabs, tr("<b>Recent Sleeps</b>"));
         historyHead->addStretch(1);
     } else historyHead->addWidget(new QLabel(tr("<b>Recent Sleeps</b>")), 1);
-    auto *history = new QPushButton(tr("Sleep History…")); historyHead->addWidget(history);
+    auto *history = new QPushButton(tr("Sleep History…")); glyphs::button(history, "history"); historyHead->addWidget(history);
     connect(history, &QPushButton::clicked, this, &SleepPage::historyWorkspace);
     root->addLayout(historyHead);
     sleeps_ = table({tr("Went to sleep"), tr("Slept"), tr("Mode"), tr("Battery used"),
@@ -118,6 +121,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     advice_->layout()->setContentsMargins(0, 0, 0, 0);
     root->addWidget(advice_);
     diag_ = new QPushButton(tr("Why doesn't the hardware sleep?"));
+    glyphs::button(diag_, "lens");
     diag_->setVisible(false);
     connect(diag_, &QPushButton::clicked, this, &SleepPage::diagnose);
     root->addWidget(diag_, 0, Qt::AlignLeft);
@@ -126,6 +130,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(diagOut_);
     // Read-only, as the user (tune-profile-helper "hibernate_check"): no password.
     hib_ = new QPushButton(tr("Can this machine hibernate?"));
+    glyphs::button(hib_, "moon");
     hib_->setVisible(QFileInfo::exists(QStringLiteral("/sys/power/state")));
     connect(hib_, &QPushButton::clicked, this, &SleepPage::checkHibernate);
     root->addWidget(hib_, 0, Qt::AlignLeft);
@@ -135,6 +140,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(hibOut_);
 
     root = experimentalui::pagePart(page, tabs, tr("<b>Wake Sources (ACPI)</b>"));
+    if (tabs) glyphs::tabs(tabs, {"moon", "power"});
     wake_ = table({tr("Device"), tr("Sleep state"), tr("May wake"), tr("Sysfs node")});
     root->addWidget(wake_, 1);
     sources_ = muted(QString());
@@ -382,6 +388,8 @@ void SleepPage::fillSleeps() {
             for (int i = 0; i < 8; ++i) it->setForeground(i, QColor(QLatin1String(theme::WARN)));
         if (o.value("dgpu_after").toString() == QLatin1String("error"))
             for (int i = 0; i < 8; ++i) it->setForeground(i, QColor(QLatin1String(theme::DANGER)));
+        glyphs::cell(it, 0, QStringLiteral("moon"));
+        if (!woke.isEmpty()) glyphs::cell(it, 7, QStringLiteral("bell"));
         sleeps_->addTopLevelItem(it);
     }
     hint_->setText(hoursSum > 0 ? tr("Average on battery: %1 %/h over %2 h of sleep. Orange rows: hardware sleep under half the time, or more than 2 %/h. "
@@ -400,6 +408,7 @@ void SleepPage::fillWake() {
         auto *it = new QTreeWidgetItem({f.at(0), f.at(1), QString(), f.size() > 3 ? f.at(3) : QString()});
         it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
         it->setCheckState(2, on ? Qt::Checked : Qt::Unchecked);
+        glyphs::cell(it, 0, on ? QStringLiteral("bell") : QStringLiteral("off"));
         wake_->addTopLevelItem(it);
     }
     if (!wake_->topLevelItemCount()) wake_->addTopLevelItem(new QTreeWidgetItem({QStringLiteral("/proc/acpi/wakeup is not available."), {}, {}, {}}));
@@ -457,6 +466,7 @@ void SleepPage::fillAdvice(const QList<QJsonObject> &rowsOldestFirst) {
                                      "Battery cost is measured only when the machine was on battery and fell asleep again within %1 h.")
                           .arg(sleepadvice::MAX_AWAKE_S / 3600));
         auto *b = new QPushButton(tr("Disable %1").arg(a.device));
+        glyphs::button(b, "off");
         connect(b, &QPushButton::clicked, this, [this, dev = a.device] { setWake(dev, false); });
         h->addWidget(l, 1);
         h->addWidget(b, 0, Qt::AlignTop);

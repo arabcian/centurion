@@ -28,6 +28,7 @@ private:
     void saveFocus();
     QComboBox *focus_ = nullptr;
     QStackedWidget *reports_ = nullptr;
+    QWidget *preview_ = nullptr;  // Studio only: the components, until the first scan
     QComboBox *component_ = nullptr;
     QPushButton *nextFinding_ = nullptr;
     QPushButton *scan_ = nullptr;
