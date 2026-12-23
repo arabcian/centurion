@@ -279,7 +279,7 @@ static QString lockedMessage() {
 }
 
 static void runRequest(const QJsonObject &req, QObject *ctx, privileged::Callback cb,
-                       LightingAccess *access = nullptr) {
+                       LightingAccess *access = nullptr, bool scene = false) {
     QPointer<QObject> guard(ctx);
     auto fail = [&](const QString &msg) {
         privileged::Result r; r.error = msg;
@@ -289,9 +289,9 @@ static void runRequest(const QJsonObject &req, QObject *ctx, privileged::Callbac
         return fail(QCoreApplication::translate("LightingAccess", "lighting helper disabled during simulation or training"));
     const QString helper = privileged::helperPath(QStringLiteral("lighting-helper"));
     if (!QFileInfo(helper).isFile()) return fail(QCoreApplication::translate("LightingAccess", "helper not found: %1").arg(helper));
-    const bool elevated = access != nullptr;
+    const bool elevated = access != nullptr || scene;
     const auto session = access ? access->session() : 0;
-    if (elevated && !session) return fail(lockedMessage());
+    if (access && !session) return fail(lockedMessage());
     const auto program = elevated ? privileged::pkexecPath() : helper;
     if (program.isEmpty()) return fail(QCoreApplication::translate("LightingAccess", "pkexec was not found"));
     const QByteArray payload = QJsonDocument(req).toJson(QJsonDocument::Compact);
@@ -305,7 +305,7 @@ static void runRequest(const QJsonObject &req, QObject *ctx, privileged::Callbac
     struct State { bool done = false, sent = false; QString failure; QByteArray out; };
     auto state = std::make_shared<State>();
     const QPointer<LightingAccess> sessionOwner(access);
-    const auto sessionValid = [sessionOwner, session] { return sessionOwner && sessionOwner->session() == session; };
+    const auto sessionValid = [sessionOwner, session, scene] { return scene || (sessionOwner && sessionOwner->session() == session); };
     const auto send = [=] {
         state->sent = true;
         proc->write(payload);
@@ -406,6 +406,10 @@ void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, Lighting
         }
         cb(r);
     });
+}
+
+void runScene(const QJsonObject &req, QObject *ctx, privileged::Callback cb) {
+    runRequest(req, ctx, std::move(cb), nullptr, true);
 }
 
 } // namespace lighting

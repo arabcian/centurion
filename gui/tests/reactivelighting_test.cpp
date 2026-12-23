@@ -708,6 +708,16 @@ print('{"ok":true,"frames":1}', flush=True)
     spectrum.setBrightness(0);
     zoneApply->clicked();
     check(spectrum.activeProfile() == 1 && !QFile::exists(writePath), "locked UI entry points leave the hardware unchanged");
+    {
+        // A scene writes its keyboard settings without an unlocked lighting session.
+        bool finished = false;
+        lighting::runScene({{"op", "set"}, {"profile", 3}}, &access, [&](const privileged::Result &result) {
+            check(result.ok(), "a scene's keyboard write succeeds while lighting is locked");
+            finished = true;
+        });
+        check(waitFor([&] { return finished; }) && QFile::remove(writePath) && !access.granted(),
+              "the scene write reaches the controller and unlocks nothing");
+    }
     ReactiveLighting controller(access);
     QWidget parent;
     auto *livePage = controller.liveEffectsPage(&parent);

@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Scenes: keyboard settings without unlocking lighting
+- A scene's stored keyboard settings (Spectrum profile / brightness, 4-zone effect) no longer fail with "Unlock keyboard
+  lighting before making changes" when the Lighting page's administrator rights are off. Like live effects, they are
+  authorized by pkexec alone (no prompt for a `wheel` / `sudo` administrator at the machine), for manual and automatic
+  applies and game mode. Editing on the Lighting page still needs the unlock.
+
 ### Lighting: the keyboard as it is
 - **Key legends** follow the layout the desktop really uses. On Wayland the compositor is asked for its keymap; before, only KDE's
   settings and X11 were, and a Turkish keyboard could be drawn with US keys. Then come the country the keyboard reports, KDE,

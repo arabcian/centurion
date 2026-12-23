@@ -9,7 +9,7 @@
 //   ListScenes()            → as      saved scene names
 //   ActiveScene()           → s       "" when none
 //   ApplyScene(s name)                queued like a tray click; result in SceneApplied
-//   ApplyKeyboardLighting(s json)     game mode RGB step; requires an open lighting session
+//   ApplyKeyboardLighting(s json)     game mode RGB step; a scene write, no lighting session
 //   PowerProfiles()         → as      profiles the firmware offers
 //   PowerProfile()          → s
 //   SetPowerProfile(s)                same path as the Home cards / tray menu

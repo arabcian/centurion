@@ -36096,8 +36096,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Yalnızca başlatma</translation>
         </message>
         <message>
-            <source>Stored keyboard settings require lighting access</source>
-            <translation>Kayıtlı klavye ayarları aydınlatma erişimi gerektiriyor</translation>
+            <source>Written to the keyboard; no lighting unlock needed</source>
+            <translation>Klavyeye yazılır; aydınlatma kilidini açmak gerekmez</translation>
         </message>
         <message>
             <source>Manual Apply · Keep or Revert</source>
