@@ -712,7 +712,8 @@ if(CENTURION_BUILD_TESTS)
     if(CENTURION_XKB AND XKBCOMMON_FOUND)
         # Finding the keyboard layout: settings files, and a stand-in compositor where libwayland-server is there.
         add_executable(centurion-kblayout-test tests/kblayout_test.cpp src/kblayout.cpp src/kblayout.h
-            src/lighting.cpp src/lighting.h src/lightingaccess.cpp src/lightingaccess.h src/consolelog.cpp src/consolelog.h)
+            src/lighting.cpp src/lighting.h src/lightingaccess.cpp src/lightingaccess.h src/consolelog.cpp src/consolelog.h
+            src/theme.cpp src/theme.h)
         target_link_libraries(centurion-kblayout-test PRIVATE Qt6::Widgets PkgConfig::XKBCOMMON)
         target_compile_definitions(centurion-kblayout-test PRIVATE QT_NO_KEYWORDS CENTURION_HAVE_XKB CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
         pkg_check_modules(WAYLAND_SERVER QUIET IMPORTED_TARGET wayland-server)
