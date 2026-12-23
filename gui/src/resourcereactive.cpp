@@ -42,7 +42,7 @@ QJsonObject encodeStyle(const Style &s) {
     QJsonArray colors;
     for (QRgb color : s.colors) colors.append(QColor(color).name());
     return {{"colors", colors}, {"midpoint", s.midpoint}, {"idle", s.idle},
-            {"reverse", s.reverse}, {"display", int(s.display)}};
+            {"reverse", s.reverse}, {"middle", s.middle}, {"display", int(s.display)}};
 }
 
 Style decodeStyle(const QJsonObject &o) {
@@ -61,6 +61,7 @@ Style decodeStyle(const QJsonObject &o) {
     s.midpoint = std::clamp(o.value("midpoint").toInt(50), 1, 99);
     s.idle = std::clamp(o.value("idle").toInt(30), 0, 100);
     s.reverse = o.value("reverse").toBool();
+    s.middle = o.value("middle").toBool();
     const int display = o.value("display").toInt();
     if (display >= 0 && display <= int(Display::Solid)) s.display = Display(display);
     return s;
@@ -71,8 +72,10 @@ QList<int> parseKeys(const QJsonValue &value) {
     for (const auto &item : value.toArray()) {
         const int key = item.toInt();
         // Negative ids are lamps of a keyboard that reports no key usages (lampcanvas::keys()).
-        const bool valid = key == lampcanvas::RearStrip || key == lampcanvas::FrontStrip ? true : key > 0 ? key <= 0x400ff && (key & 0xff) : key < 0 && key >= -lighting::MaxLamps;
-        if (valid && !keys.contains(key)) keys.append(key);
+        const bool valid = lampcanvas::stripOf(key) || (key > 0 ? key <= 0x400ff && (key & 0xff) : key < 0 && key >= -lighting::MaxLamps);
+        // Older settings name a strip as a whole: all its lights.
+        for (int id : lampcanvas::lightsOf(key) ? lampcanvas::lightIds(key) : valid ? QList<int>{key} : QList<int>{})
+            if (!keys.contains(id)) keys.append(id);
     }
     return keys;
 }
@@ -169,7 +172,7 @@ Indicator indicator(const QString &id) {
     return {id, 40, 90, {}};
 }
 
-QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<int> &keys) {
+QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<int> &keys, bool middle) {
     QList<const lampcanvas::Key *> chosen;
     QVector<double> heights;
     for (const auto &cap : caps) {
@@ -190,19 +193,28 @@ QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<in
         while (end < chosen.size() && chosen[end - 1]->rect.center().y() - chosen[end]->rect.center().y() <= rowStep) ++end;
         std::sort(chosen.begin() + start, chosen.begin() + end,
                   [](const auto *a, const auto *b) { return a->rect.center().x() < b->rect.center().x(); });
-        for (qsizetype i = start; i < end; ++i) out.append(chosen[i]->lamps);
+        if (middle) {
+            // The key in the middle (or the two beside it), then outwards one key on either side.
+            for (qsizetype l = (start + end - 1) / 2, h = (start + end) / 2; h < end; --l, ++h)
+                out.append(l == h ? chosen[l]->lamps : chosen[l]->lamps + chosen[h]->lamps);
+        } else {
+            for (qsizetype i = start; i < end; ++i) out.append(chosen[i]->lamps);
+        }
         start = end;
     }
     return out;
 }
 
-void addStrips(QList<QVector<int>> &order, const lighting::LampLayout &layout, const QList<int> &keys) {
-    for (int id : {lampcanvas::RearStrip, lampcanvas::FrontStrip}) {
-        if (!keys.contains(id)) continue;
-        auto lamps = id == lampcanvas::RearStrip ? lighting::rearStripLamps(layout) : lighting::frontStripLamps(layout);
-        std::stable_sort(lamps.begin(), lamps.end(), [&](int a, int b) { return layout.lamps[a].x() < layout.lamps[b].x(); });
-        if (order.isEmpty()) order.resize(lamps.size());
-        for (qsizetype i = 0; i < lamps.size(); ++i) order[i * order.size() / lamps.size()].append(lamps[i]);
+void addStrips(QList<QVector<int>> &order, const QList<lampcanvas::Key> &strips, const QList<int> &keys, bool middle) {
+    for (int strip : {lampcanvas::RearStrip, lampcanvas::FrontStrip}) {
+        QList<const lampcanvas::Key *> lights;
+        for (const auto &light : strips)
+            if (lampcanvas::stripOf(light.id) == strip && keys.contains(light.id)) lights.append(&light);
+        const qsizetype n = lights.size();
+        if (order.isEmpty()) order.resize(middle ? (n + 1) / 2 : n);
+        // A light joins the step its middle lies in; from the middle, both halves count outwards.
+        for (qsizetype i = 0; i < n; ++i)
+            order[middle ? std::abs(2 * i + 1 - n) * order.size() / n : (2 * i + 1) * order.size() / (2 * n)] += lights[i]->lamps;
     }
 }
 
@@ -419,14 +431,22 @@ ResourceReactive::ResourceReactive(LightingAccess &access, LightingSources &sour
 
 void ResourceReactive::rebuild() {
     caps_ = lampcanvas::keys(layout_);
+    lights_ = lampcanvas::strips(layout_, caps_);
     orders_.clear();
     for (const Indicator &i : config_.indicators) {
-        auto order = fillOrder(caps_, i.keys);
-        addStrips(order, layout_, i.keys);
+        auto order = fillOrder(caps_, i.keys, i.style.middle);
+        addStrips(order, lights_, i.keys, i.style.middle);
         if (i.style.reverse) std::reverse(order.begin(), order.end());
         orders_.append(order);
     }
     selected_ = std::clamp(selected_, 0, std::max(0, int(config_.indicators.size()) - 1));
+}
+
+QList<int> ResourceReactive::lightsOf(int strip) const {
+    QList<int> ids;
+    for (const auto &light : lights_)
+        if (lampcanvas::stripOf(light.id) == strip) ids.append(light.id);
+    return ids;
 }
 
 void ResourceReactive::setLayout(const lighting::LampLayout &layout) {
@@ -625,6 +645,10 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
     auto *reverse = new QCheckBox(tr("Reverse fill order"), &dialog);
     reverse->setObjectName(QStringLiteral("rrReverse"));
     box->addWidget(reverse);
+    auto *middle = new QCheckBox(tr("Fill from the middle to both sides"), &dialog);
+    middle->setObjectName(QStringLiteral("rrMiddle"));
+    middle->setToolTip(tr("Every row of keys and every light strip fills symmetrically from its middle."));
+    box->addWidget(middle);
     auto *sample = new QSlider(Qt::Horizontal, &dialog);
     sample->setObjectName(QStringLiteral("rrSample"));
     sample->setRange(0, 100);
@@ -657,6 +681,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
         display->setCurrentIndex(int(s.display));
         idle->setValue(s.idle);
         reverse->setChecked(s.reverse);
+        middle->setChecked(s.middle);
     };
     load(source.style);
     const auto draft = [&] {
@@ -667,6 +692,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
         s.display = static_cast<resourcereactive::Display>(display->currentIndex());
         s.idle = idle->value();
         s.reverse = reverse->isChecked();
+        s.middle = middle->isChecked();
         return s;
     };
     const auto units = [&](double p) {
@@ -677,7 +703,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
         const bool three = s.colors.size() == 3;
         midpoint->setEnabled(three);
         middleValue->setText(three ? units(s.midpoint / 100.0) : QString());
-        reverse->setEnabled(s.display != resourcereactive::Display::Solid);
+        for (auto *box : {reverse, middle}) box->setEnabled(s.display != resourcereactive::Display::Solid);
         for (int i = 0; i < 3; ++i) {
             buttons[i]->setVisible(!s.colors.isEmpty() && (i != 1 || three));
             QPixmap icon(24, 16);
@@ -697,7 +723,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
         const double p = sample->value() / 100.0;
         value->setText(units(p) + QStringLiteral(" · ") + QColor(scaleColor(p, battery, s)).name());
         // Show a sample row even before the user has assigned keys.
-        const int n = count ? int(count) : 10;
+        const int n = !count ? 10 : source.style.middle ? 2 * int(count) : int(count);
         const int pitch = std::max(6, 600 / n);
         QPixmap row(n * pitch, 36);
         row.fill(Qt::transparent);
@@ -705,9 +731,10 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
         painter.setPen(Qt::NoPen);
         painter.setRenderHint(QPainter::Antialiasing);
         const QRgb dim = blend(0, identity, s.idle / 100.0);
-        for (int k = 0; k < n; ++k) {
-            const int x = (s.reverse ? n - k - 1 : k) * pitch;
-            painter.setBrush(QColor(keyColor(s, battery, dim, k, n, p * n)));
+        const int steps = s.middle ? (n + 1) / 2 : n;
+        for (int i = 0; i < n; ++i) {
+            const int x = i * pitch, at = s.middle ? std::abs(2 * i + 1 - n) / 2 : i, k = s.reverse ? steps - at - 1 : at;
+            painter.setBrush(QColor(keyColor(s, battery, dim, k, steps, p * steps)));
             painter.drawRoundedRect(QRect(x + 1, 0, pitch - 2, 36), 4, 4);
         }
         painter.end();
@@ -723,7 +750,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
     }
     for (auto *combo : {palette, display}) connect(combo, &QComboBox::currentIndexChanged, &dialog, refresh);
     for (auto *spin : {midpoint, idle}) connect(spin, &QSpinBox::valueChanged, &dialog, refresh);
-    connect(reverse, &QCheckBox::toggled, &dialog, refresh);
+    for (auto *check : {reverse, middle}) connect(check, &QCheckBox::toggled, &dialog, refresh);
     connect(sample, &QSlider::valueChanged, &dialog, refresh);
     connect(actions->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog, [&] {
         load(Style{});
@@ -858,10 +885,10 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     rearStrip->setObjectName(QStringLiteral("rrRearStrip"));
     frontStrip->setObjectName(QStringLiteral("rrFrontStrip"));
     for (auto *button : {rearStrip, frontStrip}) {
-        button->setToolTip(tr("Show the selected indicator on this light strip, or take the strip away. The strip shows the whole gauge from left to right."));
+        button->setToolTip(tr("Give every light of this strip to the selected indicator, or take them away if it has them all. The lights can also be chosen one by one on the drawing; together they show the whole gauge."));
         tools->addWidget(button, 1);
         groupButtons.append(button);
-        connect(button, &QPushButton::clicked, this, [this, id = button == rearStrip ? lampcanvas::RearStrip : lampcanvas::FrontStrip] { toggleKeys({id}); });
+        connect(button, &QPushButton::clicked, this, [this, strip = button == rearStrip ? lampcanvas::RearStrip : lampcanvas::FrontStrip] { toggleKeys(lightsOf(strip)); });
     }
     auto *clear = new QPushButton(tr("Clear"), right);
     clear->setObjectName(QStringLiteral("rrClear"));
@@ -929,9 +956,8 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         for (QWidget *w : std::initializer_list<QWidget *>{instant, smooth, background, add, cards, clear}) w->setEnabled(granted);
         for (auto *b : groupButtons) b->setEnabled(granted && !config_.indicators.isEmpty() && !caps_.isEmpty());
         clear->setEnabled(granted && !config_.indicators.isEmpty());
-        const bool hasRear = !lighting::rearStripLamps(layout_).isEmpty(), hasFront = !lighting::frontStripLamps(layout_).isEmpty();
-        rearStrip->setVisible(hasRear);
-        frontStrip->setVisible(hasFront);
+        rearStrip->setVisible(!lightsOf(lampcanvas::RearStrip).isEmpty());
+        frontStrip->setVisible(!lightsOf(lampcanvas::FrontStrip).isEmpty());
         {
             const QSignalBlocker a(instant), b(smooth);
             instant->setChecked(!config_.smooth);
@@ -1063,15 +1089,21 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 if (low->value() != i.low) low->setValue(i.low);
                 if (high->value() != i.high) high->setValue(i.high);
             }
-            const bool rear = hasRear && i.keys.contains(lampcanvas::RearStrip), front = hasFront && i.keys.contains(lampcanvas::FrontStrip);
-            const auto placed = caps_.isEmpty() ? i.keys.size()
+            const auto placed = caps_.isEmpty() ? std::count_if(i.keys.cbegin(), i.keys.cend(), [](int key) { return !lampcanvas::stripOf(key); })
                 : std::count_if(caps_.cbegin(), caps_.cend(), [&](const auto &cap) { return i.keys.contains(cap.id); });
             QStringList owned;
-            if (placed || !(rear || front)) owned << (i.keys.isEmpty() ? tr("No keys yet") : tr("%n key(s)", nullptr, int(placed)));
-            if (rear) owned << tr("Rear strip");
-            if (front) owned << tr("Front strip");
+            int lights = 0;
+            for (int strip : {lampcanvas::RearStrip, lampcanvas::FrontStrip}) {
+                const auto all = lightsOf(strip);
+                const auto own = std::count_if(all.cbegin(), all.cend(), [&](int id) { return i.keys.contains(id); });
+                if (!own) continue;
+                lights += int(own);
+                owned << (strip == lampcanvas::RearStrip ? tr("Rear strip: %1 of %2 lights") : tr("Front strip: %1 of %2 lights")).arg(own).arg(all.size());
+            }
+            if (placed || !lights) owned.prepend(i.keys.isEmpty() ? tr("No keys yet") : tr("%n key(s)", nullptr, int(placed)));
             auto *count = card->findChild<QLabel *>(QStringLiteral("count"));
-            count->setText(rear + front + (placed > 0) > 1 ? QString::number(placed) + QStringLiteral(" + ") + tr("%n strip(s)", nullptr, rear + front) : owned.first());
+            const QString lightCount = tr("%n light(s)", nullptr, lights);
+            count->setText(!lights ? owned.first() : placed ? QString::number(placed) + QStringLiteral(" + ") + lightCount : lightCount);
             count->setToolTip(owned.join(QStringLiteral(" · ")));
         }
 
@@ -1089,22 +1121,21 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         for (int n = 0; n < orders_.size(); ++n) {
             const QColor color = lampcanvas::identity(n);
             for (int k = 0; k < orders_[n].size(); ++k) {
-                if (orders_[n][k].isEmpty()) continue;
-                const int key = keyOfLamp.value(orders_[n][k].first());
-                if (!key) continue;  // a strip on its own has no numbers
-                marks.insert(key, {color, n == selected_ ? QString::number(k + 1) : QString(), n == selected_});
+                for (int lamp : orders_[n][k])
+                    if (const int key = keyOfLamp.value(lamp))  // the lights of a strip have no numbers
+                        marks.insert(key, {color, n == selected_ ? QString::number(k + 1) : QString(), n == selected_});
             }
         }
         for (int n = 0; n < config_.indicators.size(); ++n)
-            for (int strip : {lampcanvas::RearStrip, lampcanvas::FrontStrip})
-                if (config_.indicators[n].keys.contains(strip)) marks.insert(strip, {lampcanvas::identity(n), {}, n == selected_});
+            for (int key : config_.indicators[n].keys)
+                if (lampcanvas::stripOf(key)) marks.insert(key, {lampcanvas::identity(n), {}, n == selected_});
         canvas->setMarks(marks);
         if (config_.indicators.isEmpty()) {
             editing->setText(tr("No indicators yet. Use <b>Add source…</b> on the left."));
         } else {
             const auto &i = config_.indicators[std::clamp(selected_, 0, int(config_.indicators.size()) - 1)];
-            editing->setText(tr("<span style='color:%1'>●</span> <b>%2</b> — click keys to add or remove them, or drag "
-                                "across several. Numbers show the fill order.")
+            editing->setText(tr("<span style='color:%1'>●</span> <b>%2</b> — click keys or strip lights to add or remove them, or "
+                                "drag across several. Numbers show the fill order.")
                                  .arg(lampcanvas::identity(selected_).name(), sources_.title(i.id).toHtmlEscaped()));
         }
     };

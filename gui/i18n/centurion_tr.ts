@@ -34655,7 +34655,11 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message><source>Could not read the keyboard. %1</source><translation>Klavye okunamadı. %1</translation></message>
         <message><source>Read the current lighting settings from the keyboard</source><translation>Klavyenin geçerli aydınlatma ayarlarını oku</translation></message>
         <message><source>Detect layout again</source><translation>Düzeni yeniden algıla</translation></message>
-        <message><source>Read the key map again if the keyboard has been replaced.</source><translation>Klavye değiştirildiyse tuş haritasını yeniden oku.</translation></message>
+        <message><source>Read the key map and the keyboard language again, after the keyboard or the desktop&apos;s layout was changed.</source><translation>Klavye ya da masaüstünün düzeni değiştiyse tuş haritasını ve klavye dilini yeniden oku.</translation></message>
+        <message><source>What is printed on the keys, for the keyboard drawings on these pages. Automatic asks the desktop, the keyboard and the system settings; choose a layout if the drawing differs from your keyboard. This does not change what the keys type.</source><translation>Bu sayfalardaki klavye çizimlerinde tuşların üzerinde yazanlar. Otomatik; masaüstüne, klavyeye ve sistem ayarlarına bakar. Çizim klavyenizden farklıysa düzeni kendiniz seçin. Tuşların ne yazdığı değişmez.</translation></message>
+        <message><source>Automatic (%1)</source><translation>Otomatik (%1)</translation></message>
+        <message><source>Automatic</source><translation>Otomatik</translation></message>
+        <message><source>Key legends</source><translation>Tuş yazıları</translation></message>
         <message><source>Saved keyboard layout · read-only until the keyboard can be accessed.</source><translation>Kayıtlı klavye düzeni · klavyeye erişilene kadar salt okunur.</translation></message>
         <message><source>Saved keyboard layout · unlock Centurion to edit key effects.</source><translation>Kayıtlı klavye düzeni · tuş efektlerini düzenlemek için Centurion kilidini açın.</translation></message>
         <message><source>The controller did not return a valid keyboard layout.</source><translation>Denetleyici geçerli bir klavye düzeni döndürmedi.</translation></message>
@@ -42520,8 +42524,8 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <translation>Henüz gösterge yok. Soldaki &lt;b&gt;Kaynak ekle…&lt;/b&gt; düğmesini kullanın.</translation>
     </message>
     <message>
-        <source>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — click keys to add or remove them, or drag across several. Numbers show the fill order.</source>
-        <translation>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — tuş eklemek ya da kaldırmak için tıklayın veya birkaçının üzerinden sürükleyin. Numaralar dolum sırasını gösterir.</translation>
+        <source>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — click keys or strip lights to add or remove them, or drag across several. Numbers show the fill order.</source>
+        <translation>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — tuş ya da şerit ışığı eklemek veya kaldırmak için tıklayın, birkaçı için üzerlerinden sürükleyin. Numaralar dolum sırasını gösterir.</translation>
     </message>
     <message numerus="yes">
         <source>%n key(s)</source>
@@ -42538,14 +42542,30 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <translation>Ön şerit</translation>
     </message>
     <message numerus="yes">
-        <source>%n strip(s)</source>
+        <source>%n light(s)</source>
         <translation>
-            <numerusform>%n şerit</numerusform>
+            <numerusform>%n ışık</numerusform>
         </translation>
     </message>
     <message>
-        <source>Show the selected indicator on this light strip, or take the strip away. The strip shows the whole gauge from left to right.</source>
-        <translation>Seçili göstergeyi bu ışık şeridinde gösterir ya da şeridi geri alır. Şerit, göstergenin tamamını soldan sağa gösterir.</translation>
+        <source>Give every light of this strip to the selected indicator, or take them away if it has them all. The lights can also be chosen one by one on the drawing; together they show the whole gauge.</source>
+        <translation>Bu şeridin bütün ışıklarını seçili göstergeye verir; hepsi ondaysa geri alır. Işıklar çizimde tek tek de seçilebilir; birlikte göstergenin tamamını gösterirler.</translation>
+    </message>
+    <message>
+        <source>Rear strip: %1 of %2 lights</source>
+        <translation>Arka şerit: %1 / %2 ışık</translation>
+    </message>
+    <message>
+        <source>Front strip: %1 of %2 lights</source>
+        <translation>Ön şerit: %1 / %2 ışık</translation>
+    </message>
+    <message>
+        <source>Fill from the middle to both sides</source>
+        <translation>Ortadan iki yana doldur</translation>
+    </message>
+    <message>
+        <source>Every row of keys and every light strip fills symmetrically from its middle.</source>
+        <translation>Her tuş sırası ve her ışık şeridi ortasından iki yana simetrik dolar.</translation>
     </message>
 </context>
 <context>
@@ -48497,12 +48517,12 @@ A scene that uses the preset can be approved the same way: apply it once from th
 <context>
     <name>LampCanvas</name>
     <message>
-        <source>Rear light strip</source>
-        <translation>Arka ışık şeridi</translation>
+        <source>Rear light strip, light %1 of %2</source>
+        <translation>Arka ışık şeridi, ışık %1 / %2</translation>
     </message>
     <message>
-        <source>Front light strip</source>
-        <translation>Ön ışık şeridi</translation>
+        <source>Front light strip, light %1 of %2</source>
+        <translation>Ön ışık şeridi, ışık %1 / %2</translation>
     </message>
 </context>
 <context>

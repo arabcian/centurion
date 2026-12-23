@@ -284,7 +284,7 @@ static void editorTests() {
     check(QFile::remove(testDirectory + "/effects"), "reset the stored profile");
 }
 
-// The live keyboard drawing: the strips are drawn at their places and picked as a whole, and legends follow the layout.
+// The live keyboard drawing: the strips are drawn at their places and picked light by light, and legends follow the layout.
 static void lampCanvasTests() {
     lighting::LampLayout board;
     board.aspect = 2.6;
@@ -360,22 +360,35 @@ static void lampCanvasTests() {
             QMouseEvent press(QEvent::MouseButtonPress, QPointF(300, y), QPointF(300, y), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
             QApplication::sendEvent(&strips, &press);
         }
-        check(seen.size() > 5 && seen.first() == lampcanvas::RearStrip && seen.last() == lampcanvas::FrontStrip
-                  && seen.count(lampcanvas::RearStrip) == 1, "each light strip is picked as one");
+        check(seen.size() > 5 && lampcanvas::stripOf(seen.first()) == lampcanvas::RearStrip && lampcanvas::stripOf(seen.last()) == lampcanvas::FrontStrip,
+              "the lights of both strips are picked");
         seen.clear();
-        for (int key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_Space}) type(strips, key);
-        check(seen == QList<int>{lampcanvas::RearStrip}, "the arrows reach the strips too");
+        for (int key : {Qt::Key_Down, Qt::Key_Up, Qt::Key_Space, Qt::Key_Right, Qt::Key_Space}) type(strips, key);
+        check(seen == QList<int>{lampcanvas::lightId(lampcanvas::RearStrip, 0), lampcanvas::lightId(lampcanvas::RearStrip, 1)}, "the arrows reach the strips too");
     }
     const auto realCaps = lampcanvas::keys(real), realBars = lampcanvas::strips(real, realCaps);
-    check(realCaps.size() == 102 && realBars.size() == 217, "every lamp of the real keyboard is drawn");
+    const auto count = [&](int strip) { return std::count_if(realBars.cbegin(), realBars.cend(), [&](const auto &bar) { return lampcanvas::stripOf(bar.id) == strip; }); };
+    check(realCaps.size() == 102 && realBars.size() == 18 + 6 + 1 && count(lampcanvas::RearStrip) == 18 && count(lampcanvas::FrontStrip) == 6,
+          "102 keys, 18 rear lights, 6 front lights and the logo");
+    {
+        QSet<int> lamps;
+        qsizetype total = 0;
+        for (const auto &bar : realBars) lamps.unite(QSet<int>(bar.lamps.cbegin(), bar.lamps.cend())), total += bar.lamps.size();
+        check(total == 217 && lamps.size() == 217, "every lamp off the keys belongs to one light");
+        const auto cap = [&](int usage) { return *std::find_if(realCaps.cbegin(), realCaps.cend(), [&](const auto &c) { return c.id == usage; }); };
+        check(std::abs(cap(0x4c).rect.right() - cap(0x4f).rect.right()) < 1e-6 && !cap(0x28).foot.isEmpty()
+                  && std::abs(cap(0x52).rect.center().x() - cap(0x51).rect.center().x()) < 1e-6, "the real keyboard is drawn with its own key positions");
+    }
     QRectF keysArea, allArea;
     for (const auto &cap : realCaps) keysArea |= cap.rect;
     allArea = keysArea;
     for (const auto &bar : realBars) {
         allArea |= bar.rect;
         check(!bar.rect.intersects(keysArea), "no lamp of the real keyboard covers a key");
+        check(bar.id || std::abs(bar.rect.center().x() - keysArea.center().x()) < 1e-6, "the logo is centred");
     }
     check(keysArea.height() > 0.7 * allArea.height(), "the strips hug the keys");
+    check(std::abs(allArea.left() - keysArea.left()) < 1e-6 && std::abs(allArea.right() - keysArea.right()) < 1e-6, "and end where the keys end");
 
     board.keys.fill(0);
     const auto lamps = lampcanvas::keys(board);

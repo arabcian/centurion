@@ -5,12 +5,14 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QWheelEvent>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <tuple>
 
 namespace lampcanvas {
 
@@ -35,6 +37,12 @@ QVector<int> keyIds(const lighting::LampLayout &layout) {
     return ids;
 }
 
+QList<int> lightIds(int strip) {
+    QList<int> out;
+    for (int i = 0; i < lightsOf(strip); ++i) out.append(lightId(strip, i));
+    return out;
+}
+
 QColor identity(int index) {
     // Saturated hues that read on dark panels and on white keys alike, neighbours far apart on the wheel.
     static constexpr QRgb colors[] = {0x2f7df6, 0xe5484d, 0x12a77a, 0x9b5cf0, 0xe8900c, 0x0ea5c6, 0xdb3d93, 0x6aa312};
@@ -45,7 +53,7 @@ QString legend(int usage) {
     if (usage >= 0x04 && usage <= 0x1d) return QString(QChar('A' + usage - 0x04));
     if (usage >= 0x1e && usage <= 0x27) return QString::number((usage - 0x1e + 1) % 10);
     if (usage >= 0x3a && usage <= 0x45) return QStringLiteral("F%1").arg(usage - 0x3a + 1);
-    if (usage >= 0x68 && usage <= 0x73) return QStringLiteral("F%1").arg(usage - 0x68 + 13);
+    if (usage >= 0x68 && usage <= 0x73 && usage != 0x72) return QStringLiteral("F%1").arg(usage - 0x68 + 13);
     if (usage >= 0x59 && usage <= 0x62) return QString::number((usage - 0x59 + 1) % 10);
     static const QHash<int, QString> labels{
         {0x28, QStringLiteral("Enter")}, {0x29, QStringLiteral("Esc")}, {0x2a, QStringLiteral("Bksp")},
@@ -61,7 +69,7 @@ QString legend(int usage) {
         {0x52, QStringLiteral("↑")}, {0x53, QStringLiteral("Num")}, {0x54, QStringLiteral("/")},
         {0x55, QStringLiteral("*")}, {0x56, QStringLiteral("-")}, {0x57, QStringLiteral("+")},
         {0x58, QStringLiteral("Enter")}, {0x63, QStringLiteral(".")}, {0x64, QStringLiteral("\\")},
-        {0x65, QStringLiteral("Menu")}, {0x67, QStringLiteral("=")},
+        {0x65, QStringLiteral("Menu")}, {0x67, QStringLiteral("=")}, {0x72, QStringLiteral("Copilot")}, {0xfe, QStringLiteral("Fn")},
         {0xe0, QStringLiteral("Ctrl")}, {0xe1, QStringLiteral("Shift")}, {0xe2, QStringLiteral("Alt")},
         {0xe3, QStringLiteral("Super")}, {0xe4, QStringLiteral("Ctrl")}, {0xe5, QStringLiteral("Shift")},
         {0xe6, QStringLiteral("AltGr")}, {0xe7, QStringLiteral("Super")}};
@@ -77,7 +85,35 @@ QHash<int, QString> localLegends() {
     for (int i = 0; i < int(std::size(codes)); ++i)
         if (codes[i]) keys.append({0x04 + i, {}, codes[i], legend(0x04 + i)});
     keys.append({0x64, {}, 86, legend(0x64)});  // the key beside the left Shift on ISO keyboards
+    keys.append({0x63, {}, 83, legend(0x63)});  // the numpad's decimal key
     return kblayout::legends(keys);
+}
+
+// The caps of a keyboard kblayout knows, at their real places; `out` holds their lamps and lamp positions `centre`.
+static bool placeKnown(QList<Key> &out, const QVector<QPointF> &centre) {
+    QSet<int> usages;
+    for (const Key &k : out) usages.insert(k.id);
+    const auto board = kblayout::forUsages(usages);  // a usage at two places has other ids: not that board
+    if (board.isEmpty()) return false;
+    for (const auto &k : board) {
+        const QRectF rect(k.rect.x(), k.rect.y() * kblayout::KeyAspect, k.rect.width(), k.rect.height() * kblayout::KeyAspect);
+        auto &cap = *std::find_if(out.begin(), out.end(), [&](const Key &o) { return o.id == k.code; });
+        (cap.rect.isNull() ? cap.rect : cap.foot) = rect;
+    }
+    // The lamps must lie where the keys are: a line through (lamp x, key x) leaves less than a key over.
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    const double n = double(out.size());
+    for (qsizetype i = 0; i < out.size(); ++i) {
+        const double x = centre[i].x(), y = out[i].rect.center().x();
+        sx += x, sy += y, sxx += x * x, sxy += x * y;
+    }
+    const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx), start = (sy - slope * sx) / n;
+    bool fits = slope > 0;
+    for (qsizetype i = 0; fits && i < out.size(); ++i)
+        fits = std::abs(start + slope * centre[i].x() - out[i].rect.center().x()) < 0.75;
+    if (!fits)
+        for (Key &k : out) k.rect = k.foot = {};
+    return fits;
 }
 
 QList<Key> keys(const lighting::LampLayout &layout) {
@@ -102,6 +138,7 @@ QList<Key> keys(const lighting::LampLayout &layout) {
     if (out.isEmpty()) return out;
     QVector<QPointF> centre(out.size());
     for (qsizetype i = 0; i < out.size(); ++i) centre[i] = sums[i] / double(out[i].lamps.size());
+    if (usages && placeKnown(out, centre)) return out;
     // Key pitch: the median distance from a cap to its nearest neighbour.
     double pitch = 0.1;
     if (out.size() > 1) {
@@ -167,6 +204,37 @@ QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys) {
     double above = INFINITY, below = -INFINITY;
     for (const Key &k : keys) above = std::min(above, k.rect.top()), below = std::max(below, k.rect.bottom());
     const auto ids = keyIds(layout);
+    if (!layout.roles.isEmpty()) {
+        // The real strips lie far from the keys (the front one a hand's width): drawn to scale they would shrink the
+        // keys. They hug them here and end where the keys end.
+        double left = INFINITY, right = -INFINITY;
+        for (const Key &k : keys) left = std::min(left, k.rect.left()), right = std::max(right, k.rect.right());
+        const double thickness = unit * kblayout::BarThickness;
+        for (const auto &[strip, role, y] : {std::tuple(RearStrip, lighting::LampRole::Rear, above - 0.45 * unit),
+                                             std::tuple(FrontStrip, lighting::LampRole::Front, below + 0.45 * unit - thickness)}) {
+            const int count = lightsOf(strip);
+            const double width = (right - left) / count, gap = 0.05 * unit;
+            QList<Key> lights;
+            for (int i = 0; i < count; ++i) lights.append({lightId(strip, i), 0, {}, QRectF(left + i * width + gap, y, width - 2 * gap, thickness)});
+            // Lamps by their place between the strip's first and last one.
+            double first = INFINITY, last = -INFINITY;
+            for (int lamp = 0; lamp < layout.lamps.size(); ++lamp)
+                if (layout.role(lamp) == role) first = std::min(first, layout.lamps[lamp].x()), last = std::max(last, layout.lamps[lamp].x());
+            for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
+                if (layout.role(lamp) != role) continue;
+                const double at = last > first ? (layout.lamps[lamp].x() - first) / (last - first) : 0.5;
+                lights[std::clamp(int(at * count), 0, count - 1)].lamps.append(lamp);
+            }
+            lights.removeIf([](const Key &k) { return k.lamps.isEmpty(); });
+            out += lights;
+        }
+        // Lamps that lie between the strips and the keys (a logo): one bar in the middle, above the rear strip.
+        Key logo{0, 0, {}, QRectF((left + right) / 2 - 2.5 * unit, above - 0.95 * unit, 5 * unit, thickness)};
+        for (int lamp = 0; lamp < layout.lamps.size(); ++lamp)
+            if (!ids.value(lamp) && layout.role(lamp) == lighting::LampRole::Key) logo.lamps.append(lamp);
+        if (!logo.lamps.isEmpty()) out.append(logo);
+        return out;
+    }
     QList<QPointF> at;
     for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
         if (ids.value(lamp)) continue;
@@ -182,13 +250,6 @@ QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys) {
         }
         const double length = std::hypot(nearest.x(), nearest.y()) * 1.1, thickness = unit * 0.2;
         const QSizeF size = std::abs(nearest.x()) >= std::abs(nearest.y()) ? QSizeF(length, thickness) : QSizeF(thickness, length);
-        // The real strips lie far from the keys (the front one a hand's width): drawn to scale they would shrink the keys.
-        // They hug the keys here, and lights that lie between them (a logo) go above the rear strip.
-        if (!layout.roles.isEmpty()) {
-            const lighting::LampRole role = layout.role(out[i].lamps.first());
-            out[i].id = role == lighting::LampRole::Rear ? RearStrip : role == lighting::LampRole::Front ? FrontStrip : 0;
-            at[i].setY(role == lighting::LampRole::Rear ? above - 0.4 * unit : role == lighting::LampRole::Front ? below + 0.4 * unit : above - 0.9 * unit);
-        }
         out[i].rect = QRectF(at[i] - QPointF(size.width() / 2, size.height() / 2), size);
     }
     return out;
@@ -200,6 +261,19 @@ using namespace lampcanvas;
 
 namespace {
 QColor themed(const char *hex) { return QColor(QString::fromLatin1(hex)); }
+
+/// A cap, `grow` pixels larger on every side; with its foot one outline (an ISO Enter).
+QPainterPath outline(QRectF cap, QRectF foot, double grow, double radius) {
+    QPainterPath path;
+    cap.adjust(-grow, -grow, grow, grow);
+    path.addRoundedRect(cap, radius, radius);
+    if (foot.isEmpty()) return path;
+    foot.adjust(-grow, -grow, grow, grow);
+    foot.setTop(cap.center().y());  // reaches into the upper part, so no seam is left
+    QPainterPath lower;
+    lower.addRoundedRect(foot, radius, radius);
+    return path.united(lower).simplified();
+}
 
 double luminance(const QColor &c) { return 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF(); }
 }
@@ -223,14 +297,12 @@ void LampCanvas::setLampLayout(const lighting::LampLayout &layout) {
     keys_ = keys(layout_);
     strips_ = strips(layout_, keys_);
     targets_ = keys_;
-    for (int id : {RearStrip, FrontStrip}) {
-        Key strip{id, 0, {}, {}};
-        for (const Key &k : strips_)
-            if (k.id == id) strip.lamps += k.lamps, strip.rect |= k.rect;
-        if (!strip.lamps.isEmpty()) targets_.append(strip);
-    }
+    for (const Key &k : std::as_const(strips_))
+        if (stripOf(k.id)) targets_.append(k);
     bounds_ = {};
-    for (const Key &k : keys_ + strips_) bounds_ = bounds_.isNull() ? k.rect : bounds_.united(k.rect);
+    for (const Key &k : keys_ + strips_) bounds_ |= k.rect;
+    if (const QSet<int> usages(layout_.keys.cbegin(), layout_.keys.cend()); usages.contains(0x1d))
+        kblayout::setBoard(usages.contains(0x64) ? kblayout::Form::Iso : kblayout::Form::Ansi);
     hover_ = dragLast_ = 0;
     view_.reset();
     update();
@@ -298,8 +370,9 @@ QRectF LampCanvas::place(const QRectF &units) const {
 int LampCanvas::keyAt(const QPointF &p) const {
     for (const Key &k : targets_) {
         // A strip is thin: a few pixels beside it count too (keys come first).
-        const double slack = k.usage || k.id < 0 ? 0 : 5;
-        if (place(k.rect).adjusted(0, -slack, 0, slack).contains(p)) return k.id;
+        const double slack = stripOf(k.id) ? 5 : 0;
+        if (place(k.rect).adjusted(-slack / 2, -slack, slack / 2, slack).contains(p)) return k.id;
+        if (!k.foot.isEmpty() && place(k.foot).contains(p)) return k.id;
     }
     return 0;
 }
@@ -335,12 +408,12 @@ void LampCanvas::paintEvent(QPaintEvent *) {
     painter.setBrush(deckFill);
     painter.drawRoundedRect(plate, 14, 14);
 
-    const double unit = place(QRectF(0, 0, 1, 1)).width();
-    const double gap = std::max(1.2, unit * 0.0055);  // the space between caps, half on each side
+    const double gap = std::max(1.2, place(bounds_).height() * 0.0055);  // the space between caps, half on each side
     QFont font = this->font();
     for (const Key &k : keys_) {
         const QRectF cap = place(k.rect).adjusted(gap, gap, -gap, -gap);
         if (cap.width() < 2 || cap.height() < 2) continue;
+        const QRectF foot = k.foot.isEmpty() ? QRectF() : place(k.foot).adjusted(gap, gap, -gap, -gap);
         const double radius = std::min(cap.width(), cap.height()) * 0.2;
         // Unlit caps take the panel colour.
         const auto light = color(k);
@@ -352,25 +425,25 @@ void LampCanvas::paintEvent(QPaintEvent *) {
             halo.setAlphaF(0.22);
             painter.setPen(Qt::NoPen);
             painter.setBrush(halo);
-            painter.drawRoundedRect(cap.adjusted(-gap * 1.2, -gap * 1.2, gap * 1.2, gap * 1.2), radius * 1.3, radius * 1.3);
+            painter.drawPath(outline(cap, foot, gap * 1.2, radius * 1.3));
         }
-        QLinearGradient face(cap.topLeft(), cap.bottomLeft());
+        QLinearGradient face(cap.topLeft(), (cap | foot).bottomLeft());
         face.setColorAt(0, fill.lighter(lit ? 112 : 118));
         face.setColorAt(1, fill.darker(lit ? 108 : 104));
         painter.setPen(QPen(lit ? fill.darker(135) : themed(theme::BORDER), 1));
         painter.setBrush(face);
-        painter.drawRoundedRect(cap, radius, radius);
+        painter.drawPath(outline(cap, foot, 0, radius));
         if (k.id == hover_ && interactive_ && isEnabled()) {
             painter.setPen(QPen(themed(theme::ACCENT), 2));
             painter.setBrush(Qt::NoBrush);
-            painter.drawRoundedRect(cap.adjusted(-1, -1, 1, 1), radius, radius);
+            painter.drawPath(outline(cap, foot, 1, radius));
         }
         const auto mark = marks_.constFind(k.id);
         if (mark != marks_.cend()) {
             painter.setPen(QPen(mark->color, mark->strong ? 3 : 1.6));
             painter.setBrush(Qt::NoBrush);
             const double out = mark->strong ? 2.5 : 1.2;
-            painter.drawRoundedRect(cap.adjusted(-out, -out, out, out), radius + out, radius + out);
+            painter.drawPath(outline(cap, foot, out, radius + out));
         }
         // Legend, shrunk to fit the cap (and elided if even the smallest size does not).
         if (k.usage) {
@@ -401,20 +474,24 @@ void LampCanvas::paintEvent(QPaintEvent *) {
             painter.drawText(dot, Qt::AlignCenter, mark->badge);
         }
     }
-    painter.setRenderHint(QPainter::Antialiasing, false);  // the bars of a strip join without seams
-    for (const Key &k : strips_) painter.fillRect(place(k.rect), color(k).value_or(themed(theme::BG3)));
+    painter.setRenderHint(QPainter::Antialiasing, !layout_.roles.isEmpty());  // the bars of single lamps join without seams
+    painter.setPen(Qt::NoPen);
+    for (const Key &k : strips_) {
+        const QRectF bar = place(k.rect);
+        const double radius = layout_.roles.isEmpty() ? 0 : bar.height() / 2;
+        painter.setBrush(color(k).value_or(themed(theme::BG3)));
+        painter.drawRoundedRect(bar, radius, radius);
+    }
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setBrush(Qt::NoBrush);
-    for (const Key &strip : targets_.mid(keys_.size())) {
-        const QRectF bar = place(strip.rect);
-        if (const auto mark = marks_.constFind(strip.id); mark != marks_.cend()) {
-            painter.setPen(QPen(mark->color, mark->strong ? 3 : 1.6));
-            painter.drawRoundedRect(bar.adjusted(-3, -3, 3, 3), 3, 3);
-        }
-        if (strip.id == hover_ && interactive_ && isEnabled()) {
-            painter.setPen(QPen(themed(theme::ACCENT), 2));
-            painter.drawRoundedRect(bar.adjusted(-1, -1, 1, 1), 2, 2);
-        }
+    for (const Key &light : targets_.mid(keys_.size())) {
+        const QRectF bar = place(light.rect);
+        const auto ring = [&](const QColor &color, double width, double out) {
+            painter.setPen(QPen(color, width));
+            painter.drawRoundedRect(bar.adjusted(-out, -out, out, out), bar.height() / 2 + out, bar.height() / 2 + out);
+        };
+        if (const auto mark = marks_.constFind(light.id); mark != marks_.cend()) ring(mark->color, mark->strong ? 2.4 : 1.4, mark->strong ? 2.5 : 2);
+        if (light.id == hover_ && interactive_ && isEnabled()) ring(themed(theme::ACCENT), 2, 1);
     }
 }
 
@@ -445,7 +522,9 @@ void LampCanvas::mouseMoveEvent(QMouseEvent *e) {
     if (id != hover_) {
         hover_ = id;
         const auto key = std::find_if(keys_.cbegin(), keys_.cend(), [id](const Key &k) { return k.id == id; });
-        setToolTip(id == RearStrip ? tr("Rear light strip") : id == FrontStrip ? tr("Front light strip")
+        const int strip = stripOf(id);
+        setToolTip(strip ? (strip == RearStrip ? tr("Rear light strip, light %1 of %2") : tr("Front light strip, light %1 of %2"))
+                               .arg(id >> 16).arg(lightsOf(strip))
                    : key != keys_.cend() && key->usage ? label(key->usage) : QString());
         update();
     }
@@ -490,7 +569,7 @@ void LampCanvas::keyPressEvent(QKeyEvent *e) {
         hover_ = keys_.first().id;
     } else {
         QList<QRectF> rects;
-        for (const Key &k : targets_) rects.append(k.rect);
+        for (const Key &k : targets_) rects.append(k.bounds());
         hover_ = targets_[canvasviewport::neighbour(rects, int(at - targets_.cbegin()), dx, dy)].id;
     }
     update();

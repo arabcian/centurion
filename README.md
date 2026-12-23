@@ -64,7 +64,7 @@ The GUI runs as your regular user. Privileged operations are separated into vali
 | Diagnostics & hardware tests | `lm-sensors`, `dmidecode`, `pciutils`, `usbutils`, `smartmontools`, `nvme-cli`, `cpupower`, `numactl`, `fwupd`, `mokutil`, `memtester`, Vulkan loader/tools, Mesa utilities |
 | Network & firewall | `nftables` and kernel nftables/conntrack/netlink queue support for Netguard; `iw`, `ethtool`, `whois`, `traceroute` for network tools |
 | Gaming overlay & desktop controls | MangoHud; `kscreen-doctor` (KDE), `wlr-randr` (wlroots) or `xrandr` (X11); logind/elogind or `brightnessctl`; display and audio backends as available |
-| Live RGB | `libxkbcommon` for keyboard layouts; `parec` for audio capture; Wayland ScreenCast portal and GStreamer PipeWire plugin for screen capture, or optional Qt Multimedia 6.8+ |
+| Live RGB | `libxkbcommon` and `libwayland-client` for keyboard layouts; `parec` for audio capture; Wayland ScreenCast portal and GStreamer PipeWire plugin for screen capture, or optional Qt Multimedia 6.8+ |
 | Backup & export | GNU `tar` with ACL/xattr support; `pigz`/gzip, optional zstd/xz, `age` for encryption; `mosquitto_pub` for MQTT |
 | sched_ext (experimental) | A kernel with sched_ext support and compatible scx schedulers; scx_loader where available |
 | Tray Quick Settings | Optional LayerShellQt 6.6+ development files for centered placement on Plasma Wayland |

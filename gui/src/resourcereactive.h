@@ -9,7 +9,7 @@
 // ends in is filled in part, so the gauge moves smoothly instead of a whole key at a time.
 //
 // Each indicator can instead use a two- or three-stop palette, reverse its fill order,
-// change idle brightness or show the reading across the whole group.
+// fill from the middle outwards, change idle brightness or show the reading across the whole group.
 // Settings live in gui.ini under lighting/resource_reactive. The first Resource Reactive version kept
 // its keys inside lighting/sensor_graph ("resource_keys", "battery_keys"); those are taken over once.
 #include "lampcanvas.h"
@@ -36,13 +36,14 @@ struct Style {
     int idle = 30;
     bool reverse = false;
     Display display = Display::Automatic;
+    bool middle = false; // each row and strip fills from its middle to both sides
     bool operator==(const Style &) const = default;
 };
 
 struct Indicator {
     QString id;
     int low = 0, high = 100;
-    QList<int> keys;  // lampcanvas key ids, and those of the light strips
+    QList<int> keys;  // lampcanvas ids of keys and strip lights
     Style style{};
     bool operator==(const Indicator &) const = default;
 };
@@ -63,10 +64,11 @@ Config defaults();
 Indicator indicator(const QString &id);
 
 /// `keys` in fill order: rows from the bottom up, left to right within a row. Unknown ids are skipped.
-QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<int> &keys);
-/// Adds the light strips among `keys` to a fill order. Each shows the whole gauge from left to right: beside keys it is
-/// divided into as many parts as there are keys, on its own it fills lamp by lamp.
-void addStrips(QList<QVector<int>> &order, const lighting::LampLayout &layout, const QList<int> &keys);
+/// From the `middle`: each row starts there and takes a key on either side per step.
+QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<int> &keys, bool middle = false);
+/// Adds the strip lights among `keys` (`strips`: lampcanvas::strips()) to a fill order. The chosen lights of a strip show
+/// the whole gauge from left to right, beside keys in the keys' steps, on their own light by light.
+void addStrips(QList<QVector<int>> &order, const QList<lampcanvas::Key> &strips, const QList<int> &keys, bool middle = false);
 /// p = clamp((value - low) / (high - low), 0, 1).
 double level(double value, int low, int high);
 /// The colour of a filled key: green, yellow, orange and red from empty to full. The battery reverses it.
@@ -130,12 +132,14 @@ private:
     void editStyle(const QString &id, QWidget *parent);
     void rebuild();
     QVector<QRgb> previewColors();
+    /// The ids of the lights this keyboard has in a strip.
+    QList<int> lightsOf(int strip) const;
 
     LightingAccess &access_;
     LightingSources &sources_;
     resourcereactive::Config config_;
     lighting::LampLayout layout_;
-    QList<lampcanvas::Key> caps_;
+    QList<lampcanvas::Key> caps_, lights_;
     QList<QList<QVector<int>>> orders_;  // per indicator: lamps of each key in fill order
     QHash<QString, double> shown_;       // smoothed values
     QHash<QString, qint64> over_;        // since when a reading is over the end of its range

@@ -177,7 +177,7 @@ private:
     QLabel *layoutNote_;
     QPushButton *apply_, *revert_, *reset_, *reloadBtn_, *fit_ = nullptr;
     QPushButton *detectLayout_;
-    QComboBox *profile_;
+    QComboBox *profile_, *legends_;
     QSlider *bright_;
     QCheckBox *logoCheck_;
     KeyboardView *kb_;

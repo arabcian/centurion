@@ -22,7 +22,10 @@ RESTRICT="!test? ( test )"
 DEPEND="
 	dev-qt/qtbase:6[dbus,gui,network,widgets]
 	dev-qt/qtsvg:6
-	xkb? ( x11-libs/libxkbcommon )
+	xkb? (
+		dev-libs/wayland
+		x11-libs/libxkbcommon
+	)
 "
 # Optional tools from the Gentoo repository are USE flags; the program finds them at
 # runtime and works without them. Tools that only other overlays carry (zenpower3,
