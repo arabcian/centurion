@@ -108,7 +108,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     // ── top: profile + global ──
     auto *top = new QHBoxLayout;
-    auto *profBox = box("Profile", "box_purple");
+    auto *profBox = box(tr("Profile"), "box_purple");
     auto *pl = new QHBoxLayout(profBox);
     profileCombo_ = new QComboBox;
     profileCombo_->setToolTip(tr("✓ Saved profile"));
@@ -129,7 +129,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     pl->addWidget(compare);
     top->addWidget(profBox, 1);
 
-    auto *gBox = box("Global", "box_grey");
+    auto *gBox = box(tr("Global"), "box_grey");
     auto *gl = new QHBoxLayout(gBox);
     auto *bRead = new QPushButton(tr("Read current"));
     bRead->setToolTip(tr("Read every value back from the CPU (MSR 0x150 mailbox, 0x1A2, 0x610, MCHBAR)."));
@@ -193,17 +193,17 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     right->setSpacing(6);
 
     // ── voltage ──
-    auto *vBox = box("Voltage offsets  (OC mailbox, MSR 0x150)", "box_yellow");
+    auto *vBox = box(tr("Voltage offsets  (OC mailbox, MSR 0x150)"), "box_yellow");
     auto *vg = new QGridLayout(vBox);
     vg->setVerticalSpacing(3);
-    const char *heads[] = {"Plane", "Offset", "Current"};
+    const char *heads[] = {QT_TR_NOOP("Plane"), QT_TR_NOOP("Offset"), QT_TR_NOOP("Current")};
     for (int c = 0; c < 3; ++c) {
-        planeInfo_ << muted(QString::fromLatin1(heads[c]));
+        planeInfo_ << muted(tr(heads[c]));
         vg->addWidget(planeInfo_.last(), 0, c);
     }
-    const QList<QPair<QString, QString>> planes{{"core", "CPU Core"}, {"cache", "CPU Cache"}, {"gpu", "Integrated GPU"},
-                                                {"uncore", "iGPU Unslice"}, {"analogio", "System Agent"},
-                                                {"memss", "Memory Subsystem (MemSS)"}, {"ngu", "NGU fabric"}};
+    const QList<QPair<QString, QString>> planes{{"core", tr("CPU Core")}, {"cache", tr("CPU Cache")}, {"gpu", tr("Integrated GPU")},
+                                                {"uncore", tr("iGPU Unslice")}, {"analogio", tr("System Agent")},
+                                                {"memss", tr("Memory Subsystem (MemSS)")}, {"ngu", tr("NGU fabric")}};
     for (int i = 0; i < planes.size(); ++i) {
         auto *on = new QCheckBox(planes[i].second);
         auto *sp = dspin(UV_MIN, 0.0, 1.0, 1, " mV");
@@ -246,14 +246,14 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     vg->addWidget(noPlanes_, planes.size() + 3, 0, 1, 3);
     vg->setColumnStretch(2, 1);
     auto *domain = new QPushButton(tr("Voltage Domains and CPU Topology…"));
-    navigationtargets::mark(domain, QStringLiteral("intel.topology"), QStringLiteral("Voltage Domains and CPU Topology"), QStringLiteral("P E SMT voltaj alanları işlemci topolojisi"));
+    navigationtargets::mark(domain, QStringLiteral("intel.topology"), tr("Voltage Domains and CPU Topology"), QStringLiteral("P E SMT voltaj alanları işlemci topolojisi"));
     connect(domain, &QPushButton::clicked, this, &IntelTab::domainOverview);
     vg->addWidget(domain, planes.size() + 4, 0, 1, 3);
     vg->setRowStretch(planes.size() + 5, 1);
     left->addWidget(vBox);
 
     // ── extras ──
-    auto *xBox = box("Extras", "box_purple");
+    auto *xBox = box(tr("Extras"), "box_purple");
     auto *xg = new QGridLayout(xBox);
     xg->setVerticalSpacing(3);
     positive_ = new QCheckBox(tr("Allow positive offsets (overvolt, max +50 mV)"));
@@ -262,19 +262,19 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     xg->addWidget(positive_, 0, 0, 1, 2);
     xg->addWidget(new QLabel("BD PROCHOT"), 1, 0);
     bdprochot_ = new QComboBox;
-    bdprochot_->addItems({"untouched", "disable", "enable"});
+    bdprochot_->addItems({tr("untouched"), tr("disable"), tr("enable")});
     bdprochot_->setToolTip(tr("Disable_BDPROCHOT (MSR_POWER_CTL bit 0). Bi-directional PROCHOT lets the EC/charger\n"
                            "throttle the CPU to minimum clocks. Disabling it removes that safety net: only for machines that\n"
                            "throttle wrongly (bad charger/sensor). The EC may turn it back on; the daemon re-applies it."));
     xg->addWidget(bdprochot_, 1, 1);
     xg->addWidget(new QLabel(tr("cTDP level")), 2, 0);
     ctdp_ = new QComboBox;
-    ctdp_->addItems({"untouched", "0 · nominal", "1 · down", "2 · up"});
+    ctdp_->addItems({tr("untouched"), tr("0 · nominal"), tr("1 · down"), tr("2 · up")});
     ctdp_->setToolTip(tr("cTDP (MSR_CONFIG_TDP_CONTROL). Only levels the CPU advertises in PLATFORM_INFO are accepted."));
     xg->addWidget(ctdp_, 2, 1);
     xg->addWidget(new QLabel("C1E"), 3, 0);
     c1e_ = new QComboBox;
-    c1e_->addItems({"untouched", "disable", "enable"});
+    c1e_->addItems({tr("untouched"), tr("disable"), tr("enable")});
     c1e_->setToolTip(tr("MSR_POWER_CTL bit 1 (ThrottleStop C1E). Disabled keeps idle clocks higher at more idle power;\n"
                      "keep it enabled on battery."));
     xg->addWidget(c1e_, 3, 1);
@@ -305,33 +305,33 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     left->addWidget(xBox);
 
     // ── limit reasons ──
-    auto *rBox = box("Limit reasons  (MSR 0x64F / 0x6B0 / 0x6B1)", "box_blue");
-    navigationtargets::mark(rBox, QStringLiteral("intel.reasons"), QStringLiteral("Limit reasons"), QStringLiteral("throttle kısıtlama nedenleri"));
+    auto *rBox = box(tr("Limit reasons  (MSR 0x64F / 0x6B0 / 0x6B1)"), "box_blue");
+    navigationtargets::mark(rBox, QStringLiteral("intel.reasons"), tr("Limit reasons"), QStringLiteral("throttle kısıtlama nedenleri"));
     auto *rg = new QGridLayout(rBox);
     rg->setVerticalSpacing(2);
     rg->setHorizontalSpacing(14);
     rg->addWidget(muted(tr("Reason")), 0, 0);
-    const char *doms[] = {"core", "gpu", "ring"}, *domLabels[] = {"Core", "iGPU", "Ring"};
-    for (int d = 0; d < 3; ++d) rg->addWidget(muted(QString::fromLatin1(domLabels[d])), 0, d + 1, Qt::AlignRight);
+    const char *doms[] = {"core", "gpu", "ring"}, *domLabels[] = {QT_TR_NOOP("Core"), "iGPU", QT_TR_NOOP("Ring")};
+    for (int d = 0; d < 3; ++d) rg->addWidget(muted(tr(domLabels[d])), 0, d + 1, Qt::AlignRight);
     // (bit, label, domains mask core|gpu|ring, tooltip) — SDM client definitions; a
     // domain without that bit shows "–".
     struct Reason { int bit; const char *label; int mask; const char *tip; };
     static const Reason reasons[] = {
         {0, "PROCHOT", 7, QT_TR_NOOP("External PROCHOT# (EC, charger, VRM) forced the minimum frequency.")},
-        {1, "Thermal", 7, QT_TR_NOOP("Die temperature reached the TCC target (TjMax − TCC offset).")},
-        {5, "Avg thermal (RATL)", 7, QT_TR_NOOP("Running-average thermal limit.")},
-        {6, "VR thermal alert", 7, QT_TR_NOOP("Voltage regulator over-temperature.")},
+        {1, QT_TR_NOOP("Thermal"), 7, QT_TR_NOOP("Die temperature reached the TCC target (TjMax − TCC offset).")},
+        {5, QT_TR_NOOP("Avg thermal (RATL)"), 7, QT_TR_NOOP("Running-average thermal limit.")},
+        {6, QT_TR_NOOP("VR thermal alert"), 7, QT_TR_NOOP("Voltage regulator over-temperature.")},
         {7, "VR TDC", 7, QT_TR_NOOP("VR thermal design current limit.")},
         {8, "EDP / IccMax", 7, QT_TR_NOOP("Electrical design point: the IccMax current limit (or other electrical limit) was hit.")},
         {10, "PL1", 7, QT_TR_NOOP("Package long-term power limit.")},
         {11, "PL2", 7, QT_TR_NOOP("Package short-term power limit.")},
-        {12, "Max turbo / inefficient", 3, QT_TR_NOOP("Core: multi-core turbo ratio limit. iGPU: inefficient-operation limit.")},
-        {13, "Turbo attenuation", 1, QT_TR_NOOP("Turbo transition attenuation (frequent turbo changes damped).")},
-        {4, "Residency regulation", 1, QT_TR_NOOP("Residency state regulation (C-state based).")},
+        {12, QT_TR_NOOP("Max turbo / inefficient"), 3, QT_TR_NOOP("Core: multi-core turbo ratio limit. iGPU: inefficient-operation limit.")},
+        {13, QT_TR_NOOP("Turbo attenuation"), 1, QT_TR_NOOP("Turbo transition attenuation (frequent turbo changes damped).")},
+        {4, QT_TR_NOOP("Residency regulation"), 1, QT_TR_NOOP("Residency state regulation (C-state based).")},
     };
     int rr = 1;
     for (const Reason &r : reasons) {
-        auto *name = new QLabel(QString::fromLatin1(r.label));
+        auto *name = new QLabel(tr(r.label));
         name->setToolTip(tr(r.tip));
         rg->addWidget(name, rr, 0);
         for (int d = 0; d < 3; ++d) {
@@ -358,7 +358,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     lr2->addStretch();
     rg->addLayout(lr2, rr++, 0, 1, 4);
     cpuTable_ = new QTableWidget(0, 5);
-    cpuTable_->setHorizontalHeaderLabels({"CPU", "MHz", "C0 %", "°C", "Max °C"});
+    cpuTable_->setHorizontalHeaderLabels({"CPU", "MHz", "C0 %", "°C", tr("Max °C")});
     cpuTable_->verticalHeader()->hide();
     cpuTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     cpuTable_->setSelectionMode(QAbstractItemView::NoSelection);
@@ -371,7 +371,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     connect(bMax, &QPushButton::clicked, this, [this] { maxTemp_.clear(); });
     rg->addWidget(bMax, rr, 0);
     trendSel_ = new QComboBox;
-    trendSel_->addItems({"Package W", "Package °C", "VCore mV"});
+    trendSel_->addItems({tr("Package W"), tr("Package °C"), "VCore mV"});
     connect(trendSel_, &QComboBox::currentIndexChanged, this, &IntelTab::drawTrend);
     rg->addWidget(trendSel_, rr++, 1, 1, 3);
     trend_ = new LineChart;
@@ -415,13 +415,13 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     left->addStretch();
 
     // ── limits ──
-    auto *lBox = box("Limits", "box_blue");
-    navigationtargets::mark(lBox, QStringLiteral("intel.limits"), QStringLiteral("Limits"), QStringLiteral("PL1 PL2 ICCmax RAPL güç akım limitleri"));
+    auto *lBox = box(tr("Limits"), "box_blue");
+    navigationtargets::mark(lBox, QStringLiteral("intel.limits"), tr("Limits"), QStringLiteral("PL1 PL2 ICCmax RAPL güç akım limitleri"));
     auto *lg = new QGridLayout(lBox);
     lg->setVerticalSpacing(3);
     int r = 0;
     lg->addWidget(muted(tr("IccMax (A)")), r++, 0, 1, 4);
-    for (const auto &[k, label] : QList<QPair<QString, QString>>{{"core", "Core"}, {"cache", "Cache"}, {"gpu", "iGPU"}}) {
+    for (const auto &[k, label] : QList<QPair<QString, QString>>{{"core", tr("Core")}, {"cache", tr("Cache")}, {"gpu", "iGPU"}}) {
         auto *on = new QCheckBox(label);
         auto *sp = dspin(ICC_MIN, ICC_MAX, 1.0, 2, " A");
         navigationtargets::mark(sp, QStringLiteral("intel.iccmax.") + k, QStringLiteral("IccMax / ") + label, QStringLiteral("VR current akım limiti"));
@@ -440,7 +440,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     lg->addWidget(muted(tr("Thermal")), r++, 0, 1, 4);
     tjOn_ = new QCheckBox(tr("TCC offset"));
     tj_ = new QSpinBox;
-    navigationtargets::mark(tj_, QStringLiteral("intel.tcc"), QStringLiteral("TCC offset"), QStringLiteral("TjMax thermal sıcaklık ofseti"));
+    navigationtargets::mark(tj_, QStringLiteral("intel.tcc"), tr("TCC offset"), QStringLiteral("TjMax thermal sıcaklık ofseti"));
     tj_->setRange(0, 63);
     tj_->setSuffix(" °C");
     tj_->setMinimumWidth(std::max(104, tj_->sizeHint().width()));
@@ -495,7 +495,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     auto mkPl = [&](const QString &label, double w, double s, const QString &tip) {
         PlRow p{new QCheckBox(label), dspin(1, 250, 1, 0, " W"), dspin(0.001, 1000, 0.5, 3, " s"), new QLabel("–")};
         navigationtargets::mark(p.w, QStringLiteral("intel.power.") + label, label, QStringLiteral("RAPL MSR 0x610 watt güç limiti"));
-        navigationtargets::mark(p.s, QStringLiteral("intel.time.") + label, label + QStringLiteral(" time window"), QStringLiteral("tau süre zaman penceresi"));
+        navigationtargets::mark(p.s, QStringLiteral("intel.time.") + label, tr("%1 time window").arg(label), QStringLiteral("tau süre zaman penceresi"));
         p.w->setValue(w);
         p.s->setValue(s);
         p.s->setMinimumWidth(std::max(96, p.s->sizeHint().width()));
@@ -548,7 +548,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     mkW(pl4On_, pl4_, pl4Cur_, "PL4", tr("Peak power limit through the kernel's powercap 'peak_power' constraint (MSR 0x601).\n"
         "Lower only: it protects the adapter and battery from current spikes, so a value above this boot's stock\n"
         "PL4 is refused."));
-    mkW(pp0On_, pp0_, pp0Cur_, "PP0 (cores)", tr("Core-domain long-term limit through powercap intel-rapl:0:0 (MSR 0x638),\n"
+    mkW(pp0On_, pp0_, pp0Cur_, tr("PP0 (cores)"), tr("Core-domain long-term limit through powercap intel-rapl:0:0 (MSR 0x638),\n"
         "enabled when written. A cap: it can only lower power. Some newer CPUs ignore it."));
     mmioOff_ = new QCheckBox(tr("Disable MCHBAR (MMIO) limits"));
     mmioOff_->setToolTip(tr("Clears the enable bits of the MCHBAR copy of PL1/PL2, so only the MSR limits apply (ThrottleStop\n"
@@ -575,10 +575,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         lg->addWidget(hi, r, 2);
         lg->addWidget(cur, r++, 3);
     };
-    mkRange(perfOn_, perfMin_, perfMax_, perfCur_, "Speed Shift min–max", 1, 100, " %",
+    mkRange(perfOn_, perfMin_, perfMax_, perfCur_, tr("Speed Shift min–max"), 1, 100, " %",
             tr("intel_pstate min_perf_pct / max_perf_pct (the kernel turns them into the HWP min/max ratio —\n"
             "ThrottleStop's Speed Shift Min/Max), as % of the highest turbo P-state."));
-    mkRange(uncOn_, uncMin_, uncMax_, uncCur_, "Ring / uncore", 100, 10000, " MHz",
+    mkRange(uncOn_, uncMin_, uncMax_, uncCur_, tr("Ring / uncore"), 100, 10000, " MHz",
             tr("intel_uncore_frequency min/max for every uncore domain (MSR 0x620), kept inside each domain's stock range.\n"
             "100 MHz steps (the driver stores a ratio)."));
     uncMin_->setSingleStep(100);
@@ -589,7 +589,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         if (!a.isEmpty()) { eppList = a; for (QString &x : eppList) x = x.trimmed(); }
     }
     epp_ = new QComboBox;
-    epp_->addItem("untouched");
+    epp_->addItem(tr("untouched"));
     epp_->addItems(eppList);
     epp_->setToolTip(tr("energy_performance_preference on every policy (ThrottleStop Speed Shift EPP). Not together with\n"
                      "EPP switching (hwphint), which writes the same files."));
@@ -600,13 +600,13 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     right->addWidget(lBox);
 
     // ── boot / daemon ──
-    auto *dBox = box("Boot, resume && daemon", "box_green");
-    navigationtargets::mark(dBox, QStringLiteral("intel.boot"), QStringLiteral("Boot resume daemon"), QStringLiteral("açılış devam servis"));
+    auto *dBox = box(tr("Boot, resume && daemon"), "box_green");
+    navigationtargets::mark(dBox, QStringLiteral("intel.boot"), tr("Boot resume daemon"), QStringLiteral("açılış devam servis"));
     auto *dg = new QGridLayout(dBox);
     dg->setVerticalSpacing(3);
     dg->addWidget(new QLabel(tr("Store for")), 0, 0);
     bootTarget_ = new QComboBox;
-    bootTarget_->addItems({"AC and battery", "AC only", "Battery only"});
+    bootTarget_->addItems({tr("AC and battery"), tr("AC only"), tr("Battery only")});
     bootTarget_->setToolTip(tr("[AC]/[BATTERY]: separate profiles per power source. The other slot in the\n"
                             "stored file is kept; the daemon switches when the charger is plugged or unplugged."));
     dg->addWidget(bootTarget_, 0, 1, 1, 3);
@@ -757,7 +757,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     }
 
     // ── actions ──
-    auto *aBox = box("Apply", "box_green");
+    auto *aBox = box(tr("Apply"), "box_green");
     auto *al = new QHBoxLayout(aBox);
     auto *bApply = new QPushButton(tr("Apply"));
     bApply->setObjectName("btnAccent");
@@ -766,7 +766,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         const QJsonObject p = currentProfile();
         if (validate(p)) runOp({{"op", "apply"}, {"profile", p}}, [this](const QJsonObject &) { readStatus(); });
     });
-    auto *bBoot = new QPushButton("⏻ Apply at boot && resume");
+    auto *bBoot = new QPushButton(tr("⏻ Apply at boot && resume"));
     bBoot->setToolTip(tr("Store these values as /etc/centurion/intel-uv-boot.json. The centurion-intel-uv service\n"
                       "applies it at boot, and the elogind / systemd sleep hook re-applies it after resume\n"
                       "(offsets are lost on S3 suspend). Test the values with Apply first."));
@@ -799,7 +799,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     refreshLock(unlock::Manager::instance().unlocked());
     setBusy(false);
 
-    auto *logBox = box("Output / Log", "box_grey");
+    auto *logBox = box(tr("Output / Log"), "box_grey");
     auto *ll = new QVBoxLayout(logBox);
     log_ = new QPlainTextEdit;
     log_->setReadOnly(true);
@@ -1157,7 +1157,7 @@ void IntelTab::startMonitorStream() {
         monStream_ = nullptr;
         if (!monStreamGotSample_ && (code == 126 || code == 127)) {
             monLbl_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER,
-                code == 126 ? QStringLiteral("authorization dismissed") : QStringLiteral("polkit did not authorize the monitor")));
+                code == 126 ? tr("authorization dismissed") : tr("polkit did not authorize the monitor")));
             return;  // no re-prompt loop; untick and tick again to retry
         }
         // The helper's 4 h ceiling (or a crash after samples): carry on if still wanted.
@@ -1197,12 +1197,12 @@ void IntelTab::pollMonitor() {
 
 void IntelTab::showMonitor(const QJsonObject &s) {
     const QJsonObject t = s.value("throttle").toObject();
-    auto lim = [&](const char *k, const char *label) {
+    auto lim = [&](const char *k, const QString &label) {
         const bool on = t.value(k).toBool(), logged = t.value("log").toObject().value(k).toBool();
         return QStringLiteral("%1 <span style='color:%2'>%3</span>").arg(label, on ? theme::DANGER : logged ? theme::WARN : theme::OK,
-                                                                           on ? "LIM" : logged ? "was" : "OK");
+                                                                           on ? tr("LIM") : logged ? tr("was") : tr("OK"));
     };
-    QStringList parts{lim("thermal", "Thermal"), lim("power", "Power"), lim("current", "Current"), lim("cross_domain", "Cross-domain")};
+    QStringList parts{lim("thermal", tr("Thermal")), lim("power", tr("Power")), lim("current", tr("Current")), lim("cross_domain", tr("Cross-domain"))};
     if (s.contains("vcore_mv")) parts << QStringLiteral("VCore %1 mV").arg(s.value("vcore_mv").toDouble(), 0, 'f', 0);
     const QJsonObject e = s.value("energy").toObject(), pe = monPrev_.value("energy").toObject();
     const double dt = s.value("t").toDouble() - monPrev_.value("t").toDouble();
@@ -1458,7 +1458,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
             w->setVisible(supported);
         if (!supported) { r.on->setChecked(false); continue; }
         anyPlane = true;
-        r.cur->setText(o.contains("mv") ? QStringLiteral("%1 mV").arg(o.value("mv").toDouble(), 0, 'f', 1) : QStringLiteral("error"));
+        r.cur->setText(o.contains("mv") ? QStringLiteral("%1 mV").arg(o.value("mv").toDouble(), 0, 'f', 1) : tr("error"));
         r.cur->setToolTip(o.contains("raw") ? "raw " + o.value("raw").toString() : o.value("error").toString());
     }
     noPlanes_->setVisible(!anyPlane);
@@ -1468,8 +1468,8 @@ void IntelTab::showStatus(const QJsonObject &s) {
     for (Row &r : icc_) {
         const QJsonObject o = ic.value(r.key).toObject();
         r.cur->setText(o.contains("amps") ? QStringLiteral("%1 A%2").arg(o.value("amps").toDouble(), 0, 'f', 2)
-                                                .arg(o.value("unlimited").toBool() ? " (unlimited)" : "")
-                                          : QStringLiteral("n/a"));
+                                                .arg(o.value("unlimited").toBool() ? tr(" (unlimited)") : QString())
+                                          : tr("n/a"));
         r.cur->setToolTip(o.contains("raw") ? "raw " + o.value("raw").toString() + (o.contains("error") ? "\n" + o.value("error").toString() : QString())
                                             : o.value("error").toString());
         r.cur->setProperty("amps", o.contains("amps") ? QVariant(o.value("amps").toDouble()) : QVariant());
@@ -1480,7 +1480,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
     if (t.contains("tjmax")) {
         tjCur_->setText(QStringLiteral("%1 − %2 = %3 °C").arg(t.value("tjmax").toInt()).arg(t.value("offset").toInt()).arg(t.value("target").toInt()));
         const bool tccLocked = t.value("locked").toBool();  // MSR 0x1A2 bit 31: until reset
-        if (tccLocked) tjCur_->setText(tjCur_->text() + QStringLiteral(" · locked"));
+        if (tccLocked) tjCur_->setText(tjCur_->text() + tr(" · locked"));
         if (t.contains("max_offset")) tj_->setMaximum(t.value("max_offset").toInt());
         tjOn_->setEnabled(t.value("programmable").toBool(true) && !tccLocked);
         if (!tjOn_->isEnabled()) tjOn_->setChecked(false);
@@ -1488,7 +1488,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
     const QJsonObject turboSt = s.value("turbo_ratio").toObject();
     if (turboSt.contains("current_max")) {
         const int base = turboSt.value("base").toInt(), stock = turboSt.value("stock_max").toInt(), cur = turboSt.value("current_max").toInt();
-        turboCur_->setText(QStringLiteral("× %1 (%2 GHz) · stock × %3").arg(cur).arg(cur / 10.0, 0, 'f', 1).arg(stock));
+        turboCur_->setText(tr("× %1 (%2 GHz) · stock × %3").arg(cur).arg(cur / 10.0, 0, 'f', 1).arg(stock));
         turboCur_->setToolTip("raw " + turboSt.value("raw").toString() + tr("\nbase (non-turbo) ratio × %1").arg(base));
         if (base > 0 && stock >= base) turbo_->setRange(base, stock);
         // Pre-fill with the live cap so ticking the box changes nothing by itself.
@@ -1509,19 +1509,19 @@ void IntelTab::showStatus(const QJsonObject &s) {
         if (!groupsOn_->isChecked() && g < curG.size()) groups_[g]->setValue(curG[g].toInt());
         gtext << QStringLiteral("%1/%2").arg(g < curG.size() ? curG[g].toInt() : 0).arg(st);
     }
-    groupsCur_->setText(gtext.isEmpty() ? QStringLiteral("n/a") : "now/stock: " + gtext.join("  "));
+    groupsCur_->setText(gtext.isEmpty() ? tr("n/a") : tr("now/stock: %1").arg(gtext.join("  ")));
     groupsOn_->setEnabled(turboSt.value("programmable").toBool() && !gtext.isEmpty());
     if (!groupsOn_->isEnabled()) groupsOn_->setChecked(false);
     const QJsonObject hs = s.value("hwp").toObject();
-    perfCur_->setText(hs.value("max_pct").isDouble() ? QStringLiteral("now %1–%2 %").arg(hs.value("min_pct").toInt()).arg(hs.value("max_pct").toInt())
-                                                     : QStringLiteral("n/a"));
+    perfCur_->setText(hs.value("max_pct").isDouble() ? tr("now %1–%2 %").arg(hs.value("min_pct").toInt()).arg(hs.value("max_pct").toInt())
+                                                     : tr("n/a"));
     perfOn_->setEnabled(hs.value("max_pct").isDouble());
     if (perfOn_->isEnabled() && !perfOn_->isChecked()) { perfMin_->setValue(hs.value("min_pct").toInt()); perfMax_->setValue(hs.value("max_pct").toInt()); }
-    if (hs.value("epp").isString()) epp_->setItemText(0, "untouched (now " + hs.value("epp").toString() + ")");
+    if (hs.value("epp").isString()) epp_->setItemText(0, tr("untouched (now %1)").arg(hs.value("epp").toString()));
     const QJsonObject us = s.value("uncore").toObject();
     if (us.value("max_khz").isDouble()) {
         const int lo = us.value("initial_min_khz").toInt() / 1000, hi = us.value("initial_max_khz").toInt() / 1000;
-        uncCur_->setText(QStringLiteral("now %1–%2 · stock %3–%4").arg(us.value("min_khz").toInt() / 1000).arg(us.value("max_khz").toInt() / 1000).arg(lo).arg(hi));
+        uncCur_->setText(tr("now %1–%2 · stock %3–%4").arg(us.value("min_khz").toInt() / 1000).arg(us.value("max_khz").toInt() / 1000).arg(lo).arg(hi));
         for (QSpinBox *sp : {uncMin_, uncMax_}) sp->setRange(lo, hi);
         if (!uncOn_->isChecked()) { uncMin_->setValue(us.value("min_khz").toInt() / 1000); uncMax_->setValue(us.value("max_khz").toInt() / 1000); }
         uncOn_->setEnabled(true);
@@ -1532,11 +1532,11 @@ void IntelTab::showStatus(const QJsonObject &s) {
         uncOn_->setChecked(false);
     }
     const QJsonObject c1s = s.value("c1e").toObject();
-    if (c1s.contains("enabled")) c1e_->setItemText(0, QStringLiteral("untouched (now %1)").arg(c1s.value("enabled").toBool() ? "on" : "off"));
+    if (c1s.contains("enabled")) c1e_->setItemText(0, tr("untouched (now %1)").arg(c1s.value("enabled").toBool() ? tr("on") : tr("off")));
     const QJsonObject cs = s.value("pkg_cstate").toObject();
     if (cs.contains("limit")) {
         const bool locked = cs.value("locked").toBool();
-        cstCur_->setText(QStringLiteral("now %1%2").arg(cs.value("limit").toInt()).arg(locked ? " · locked" : ""));
+        cstCur_->setText(tr("now %1%2").arg(cs.value("limit").toInt()).arg(locked ? tr(" · locked") : QString()));
         // Lowered by a profile before: back up to the firmware's limit is allowed.
         cst_->setMaximum(qMax(cs.value("limit").toInt(), s.value("stock").toObject().value("cstate").toObject().value("0").toInt()));
         if (!cstOn_->isChecked()) cst_->setValue(cs.value("limit").toInt());
@@ -1546,10 +1546,10 @@ void IntelTab::showStatus(const QJsonObject &s) {
     const QJsonObject pw = s.value("power").toObject();
     auto term = [](const QJsonObject &o) {
         return QStringLiteral("%1 W · %2 s%3").arg(o.value("watts").toDouble(), 0, 'f', 1).arg(o.value("seconds").toDouble(), 0, 'g', 4)
-            .arg(o.value("enabled").toBool() ? "" : " (off)");
+            .arg(o.value("enabled").toBool() ? QString() : tr(" (off)"));
     };
-    pl1_.cur->setText(pw.contains("pl1") ? term(pw.value("pl1").toObject()) : "n/a");
-    pl2_.cur->setText(pw.contains("pl2") ? term(pw.value("pl2").toObject()) : "n/a");
+    pl1_.cur->setText(pw.contains("pl1") ? term(pw.value("pl1").toObject()) : tr("n/a"));
+    pl2_.cur->setText(pw.contains("pl2") ? term(pw.value("pl2").toObject()) : tr("n/a"));
     QStringList inForce;
     bool copyRead = true;
     for (const char *k : {"pl1", "pl2"}) {
@@ -1577,7 +1577,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
         const QJsonObject o = pw.value(key).toObject();
         const bool ok = o.value("watts").isDouble();
         cur->setText(ok ? QStringLiteral("%1 W%2").arg(o.value("watts").toDouble(), 0, 'f', 1)
-                              .arg(o.value("enabled").isBool() && !o.value("enabled").toBool() ? " (off)" : "") : QStringLiteral("n/a"));
+                              .arg(o.value("enabled").isBool() && !o.value("enabled").toBool() ? tr(" (off)") : QString()) : tr("n/a"));
         // The editor stops at the helper's 250 W: the clamped value would lower a higher stock limit unnoticed.
         if (ok && o.value("watts").toDouble() > sp->maximum())
             cur->setText(cur->text() + tr(" — above the %1 W editor maximum: ticking lowers it to %1 W").arg(sp->maximum(), 0, 'f', 0));
@@ -1596,7 +1596,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
     if (!ctOk) ctdp_->setCurrentIndex(0);
     else for (int lvl = 0; lvl < 3; ++lvl)
         if (auto *m = qobject_cast<QStandardItemModel *>(ctdp_->model())) m->item(lvl + 1)->setEnabled(lvl <= ct.value("levels").toInt());
-    if (ct.value("current").isDouble()) ctdp_->setItemText(0, QStringLiteral("untouched (now %1)").arg(ct.value("current").toInt()));
+    if (ct.value("current").isDouble()) ctdp_->setItemText(0, tr("untouched (now %1)").arg(ct.value("current").toInt()));
 
     // BIOS toggles: OC Lock is a plain MSR bit; undervolt protection needs the write probe.
     const QJsonObject oc = s.value("oc_lock").toObject();

@@ -8352,7 +8352,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <message><source>GPU temperature target</source><translation>GPU sıcaklık hedefi</translation></message>
         <message><source>CPU cross-load limit</source><translation>CPU çapraz yük sınırı</translation></message>
         <message><source>GPU AC baseline offset</source><translation>GPU adaptör taban ofseti</translation></message>
-        <message><source>unchanged</source><translation>değiştirme</translation></message>
+        <message><source>unchanged</source><translation>değiştirilmez</translation></message>
         <message><source>This machine exposes no writable firmware attributes.</source><translation>Bu makinede yazılabilir donanım yazılımı özniteliği yok.</translation></message>
         <message><source>Captured %1 firmware value(s).</source><translation>%1 donanım yazılımı değeri kaydedildi.</translation></message>
         <message><source>The GPU cTGP/boost values were not read yet — open Firmware Attributes once and capture again to include them.</source><translation>GPU cTGP/boost değerleri henüz okunmadı. Bunları da eklemek için Donanım Yazılımı Öznitelikleri'ni bir kez açıp yeniden kaydedin.</translation></message>
@@ -13182,7 +13182,7 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <message><source>Cannot open %1</source><translation>%1 açılamıyor</translation></message>
         <message><source>%1 is not a log of this format (different first line) — choose a new file</source><translation>%1 bu biçimde bir günlük değil (ilk satırı farklı) — yeni bir dosya seçin</translation></message>
         <message><source>Logging live-monitor samples to %1</source><translation>Canlı izleme örnekleri %1 dosyasına kaydediliyor</translation></message>
-        <message><source> (tick Live monitor to start sampling)</source><translation> (örneklemeyi başlatmak için Live monitor'ü işaretleyin)</translation></message>
+        <message><source> (tick Live monitor to start sampling)</source><translation> (örneklemeyi başlatmak için Canlı izleme'yi işaretleyin)</translation></message>
         <message><source>Intel CPU detected. Nothing is written until you press Apply.</source><translation>Intel işlemci algılandı. Apply'a basana kadar hiçbir şey yazılmaz.</translation></message>
         <message><source>Profile has %1 hwphint rules; only the first is editable here (all are kept in the file).</source><translation>Profilde %1 hwphint kuralı var; burada yalnızca ilki düzenlenebilir (hepsi dosyada tutulur).</translation></message>
         <message><source>Nothing to apply</source><translation>Uygulanacak bir şey yok</translation></message>
@@ -13219,7 +13219,7 @@ Devam edilsin mi?</translation></message>
         <message><source>Profile index (0-3):</source><translation>Profil numarası (0-3):</translation></message>
         <message><source>Cannot read %1</source><translation>%1 okunamıyor</translation></message>
         <message><source>No non-zero FIVRVoltage entries for profile %1 in %2</source><translation>%2 içinde profil %1 için sıfırdan farklı FIVRVoltage girdisi yok</translation></message>
-        <message><source>Imported — review the values, then Apply.</source><translation>İçe aktarıldı — değerleri gözden geçirin, sonra Apply.</translation></message>
+        <message><source>Imported — review the values, then Apply.</source><translation>İçe aktarıldı — değerleri gözden geçirin, sonra Uygula'ya basın.</translation></message>
         <message><source>Apply at boot</source><translation>Açılışta uygula</translation></message>
         <message><source>Store these values for %1 and apply them at every boot and resume?
 
@@ -13709,6 +13709,234 @@ ve son okumadaki değer yan yana.</translation>
     <message>
         <source>Turbo ratios</source>
         <translation>Turbo çarpanları</translation>
+    </message>
+    <message>
+        <source>Profile</source>
+        <translation>Profil</translation>
+    </message>
+    <message>
+        <source>Global</source>
+        <translation>Genel</translation>
+    </message>
+    <message>
+        <source>Voltage offsets  (OC mailbox, MSR 0x150)</source>
+        <translation>Voltaj ofsetleri  (OC mailbox, MSR 0x150)</translation>
+    </message>
+    <message>
+        <source>Extras</source>
+        <translation>Ek ayarlar</translation>
+    </message>
+    <message>
+        <source>Limit reasons  (MSR 0x64F / 0x6B0 / 0x6B1)</source>
+        <translation>Sınırlama nedenleri  (MSR 0x64F / 0x6B0 / 0x6B1)</translation>
+    </message>
+    <message>
+        <source>Limits</source>
+        <translation>Sınırlar</translation>
+    </message>
+    <message>
+        <source>Boot, resume &amp;&amp; daemon</source>
+        <translation>Açılış, uykudan dönüş ve servis</translation>
+    </message>
+    <message>
+        <source>Output / Log</source>
+        <translation>Çıktı / Günlük</translation>
+    </message>
+    <message>
+        <source>Current</source>
+        <translation>Şimdiki</translation>
+    </message>
+    <message>
+        <source>CPU Core</source>
+        <translation>CPU çekirdeği</translation>
+    </message>
+    <message>
+        <source>CPU Cache</source>
+        <translation>CPU önbelleği</translation>
+    </message>
+    <message>
+        <source>Integrated GPU</source>
+        <translation>Tümleşik GPU</translation>
+    </message>
+    <message>
+        <source>iGPU Unslice</source>
+        <translation>iGPU Unslice</translation>
+    </message>
+    <message>
+        <source>System Agent</source>
+        <translation>System Agent</translation>
+    </message>
+    <message>
+        <source>Memory Subsystem (MemSS)</source>
+        <translation>Bellek alt sistemi (MemSS)</translation>
+    </message>
+    <message>
+        <source>NGU fabric</source>
+        <translation>NGU fabric</translation>
+    </message>
+    <message>
+        <source>untouched</source>
+        <translation>değiştirilmez</translation>
+    </message>
+    <message>
+        <source>disable</source>
+        <translation>devre dışı bırak</translation>
+    </message>
+    <message>
+        <source>enable</source>
+        <translation>etkinleştir</translation>
+    </message>
+    <message>
+        <source>0 · nominal</source>
+        <translation>0 · nominal</translation>
+    </message>
+    <message>
+        <source>1 · down</source>
+        <translation>1 · düşük</translation>
+    </message>
+    <message>
+        <source>2 · up</source>
+        <translation>2 · yüksek</translation>
+    </message>
+    <message>
+        <source>Core</source>
+        <translation>Çekirdek</translation>
+    </message>
+    <message>
+        <source>Ring</source>
+        <translation>Ring</translation>
+    </message>
+    <message>
+        <source>Avg thermal (RATL)</source>
+        <translation>Ortalama sıcaklık (RATL)</translation>
+    </message>
+    <message>
+        <source>VR thermal alert</source>
+        <translation>VR sıcaklık uyarısı</translation>
+    </message>
+    <message>
+        <source>Max turbo / inefficient</source>
+        <translation>En yüksek turbo / verimsiz</translation>
+    </message>
+    <message>
+        <source>Turbo attenuation</source>
+        <translation>Turbo zayıflatma</translation>
+    </message>
+    <message>
+        <source>Residency regulation</source>
+        <translation>Kalış süresi düzenlemesi</translation>
+    </message>
+    <message>
+        <source>Max °C</source>
+        <translation>En yüksek °C</translation>
+    </message>
+    <message>
+        <source>Package W</source>
+        <translation>Paket W</translation>
+    </message>
+    <message>
+        <source>Package °C</source>
+        <translation>Paket °C</translation>
+    </message>
+    <message>
+        <source>Cache</source>
+        <translation>Önbellek</translation>
+    </message>
+    <message>
+        <source>Speed Shift min–max</source>
+        <translation>Speed Shift alt–üst</translation>
+    </message>
+    <message>
+        <source>Ring / uncore</source>
+        <translation>Ring / uncore</translation>
+    </message>
+    <message>
+        <source>AC and battery</source>
+        <translation>Priz ve pil</translation>
+    </message>
+    <message>
+        <source>AC only</source>
+        <translation>Yalnız priz</translation>
+    </message>
+    <message>
+        <source>Battery only</source>
+        <translation>Yalnız pil</translation>
+    </message>
+    <message>
+        <source>⏻ Apply at boot &amp;&amp; resume</source>
+        <translation>⏻ Açılışta ve uykudan dönüşte uygula</translation>
+    </message>
+    <message>
+        <source>Voltage Domains and CPU Topology</source>
+        <translation>Gerilim Alanları ve CPU Topolojisi</translation>
+    </message>
+    <message>
+        <source>Limit reasons</source>
+        <translation>Sınırlama nedenleri</translation>
+    </message>
+    <message>
+        <source>%1 time window</source>
+        <translation>%1 zaman penceresi</translation>
+    </message>
+    <message>
+        <source>Boot resume daemon</source>
+        <translation>Açılış, uykudan dönüş ve servis</translation>
+    </message>
+    <message>
+        <source>authorization dismissed</source>
+        <translation>yetkilendirme iptal edildi</translation>
+    </message>
+    <message>
+        <source>polkit did not authorize the monitor</source>
+        <translation>polkit canlı izlemeye izin vermedi</translation>
+    </message>
+    <message>
+        <source>LIM</source>
+        <translation>SINIR</translation>
+    </message>
+    <message>
+        <source>was</source>
+        <translation>oldu</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>Tamam</translation>
+    </message>
+    <message>
+        <source>Cross-domain</source>
+        <translation>Alanlar arası</translation>
+    </message>
+    <message>
+        <source>error</source>
+        <translation>hata</translation>
+    </message>
+    <message>
+        <source> · locked</source>
+        <translation> · kilitli</translation>
+    </message>
+    <message>
+        <source>× %1 (%2 GHz) · stock × %3</source>
+        <translation>× %1 (%2 GHz) · stok × %3</translation>
+    </message>
+    <message>
+        <source>now/stock: %1</source>
+        <translation>şimdi/stok: %1</translation>
+    </message>
+    <message>
+        <source>now %1–%2 %</source>
+        <translation>şimdi %1–%2 %</translation>
+    </message>
+    <message>
+        <source>now %1–%2 · stock %3–%4</source>
+        <translation>şimdi %1–%2 · stok %3–%4</translation>
+    </message>
+    <message>
+        <source>now %1%2</source>
+        <translation>şimdi %1%2</translation>
+    </message>
+    <message>
+        <source>untouched (now %1)</source>
+        <translation>değiştirilmez (şimdi %1)</translation>
     </message>
 </context>
     <context>

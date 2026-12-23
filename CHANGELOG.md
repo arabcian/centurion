@@ -24,7 +24,8 @@ Every register it writes was compared again with other open-source Intel tools. 
   whole profile.
 - An MCHBAR copy that keeps a lower power limit is shown as a warning, with the limit that rules, instead of as a success.
 - `centurion-intel-uv probe-fabric` also reads the VR topology and the IccMax of each VR address. It writes nothing.
-- The hints and status lines of the Intel tab are translated to Turkish.
+- The hints, status lines, titles and choices of the Intel tab are translated to Turkish. Names a saved profile or the kernel
+  uses (EPP values, `switch`, `package`) stay as they are.
 - **Secure Boot / kernel lockdown:** PL1/PL2 and the TCC offset are written through the kernel's own drivers when it blocks MSR
   writes. Voltages and the other registers still need MSR writes.
 - The Intel tab and `centurion-intel-uv read` show the power limit in force and whether the MSR or the MCHBAR copy sets it.
