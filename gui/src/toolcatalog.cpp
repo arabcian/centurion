@@ -105,7 +105,7 @@ QStringList pageKeywords(const QString &key) {
         {"capabilities", words("eksik özellik|missing feature|capability|destek|support|desteklenmiyor|unsupported|neden yok")},
         {"curves", words("curve optimizer|co|undervolt|kararlılık|stability|mce|eğri")},
         {"klog", words("dmesg|kernel log|çekirdek günlüğü|journal|warning|uyarı|hata")},
-        {"testing", words("testing|test|deney|experimental|wmi|hctm|nvme|nvidia|pmf|pcie")},
+        {"testing", words("misc|testing|test|deney|experimental|wmi|hctm|nvme|preset|pmf|pcie")},
         {"kernelparams", words("sysctl|scheduler|zamanlayıcı|eevdf|debugfs|kernel parametreleri|kernel parameters")},
         {"sleep", words("uyku|suspend|resume|uyanma|wake|s0ix|s3|hibernate|kapak|lid")},
         {"battery", words("pil|batarya|battery|drain|tüketim|şarj|charge|ömür")},

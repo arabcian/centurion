@@ -5,6 +5,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Health → Advanced: Testing is now Misc, with presets
+- **Misc** is the new name of the Testing tools.
+- **PCIe** is split into four tabs: Links and Power, A/B Comparison, Drive Latency and Experiment Journal.
+- **Edit settings** names the hardware first in *Setting or device*, for example "Samsung SSD 990 PRO (nvme0) · ASPM L1 · 0000:00:02.1 →
+  0000:02:00.0". *Connected hardware* lists every function behind the chosen address; for a port or bridge, what is connected to it. The
+  PCIe power table has the same names. They come from sysfs and `pci.ids`; no device is woken.
+- **Presets** saves the settings that were kept as a named preset, applies it by hand or loads it at every startup. Choosing the startup
+  preset needs the administrator password. It runs after the Optimizations preset, and the boot guard pauses both. A setting is written
+  only to the hardware it was saved for, also when that has a new address. *Restore all original values* undoes a preset too.
+- **Removed: NVIDIA Options.** NVIDIA → Driver options already sets driver parameters and shows running and saved values. The four options of
+  the old page that were missing from its reviewed list are there now. Marked sleep trials, GPU error rates per driver option and the
+  comparison with a saved baseline are gone. An option saved on the old page stays in Centurion's modprobe file and is changed there.
+- PCI device names start with the vendor's short name: "AMD …" instead of "Advanced …".
+
 ### Home: larger processor readings, icons on the power profiles
 - The readings beside the processor and graphics dials (CPU power, CCD0 / CCD1, the NVIDIA GPU's state) are in larger type.
 - The power profiles show the drawn icons of the tray menu and the notifications instead of coloured dots.

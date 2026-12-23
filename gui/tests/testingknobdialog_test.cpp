@@ -12,7 +12,6 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QLabel>
-#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -63,17 +62,7 @@ static int helper() {
         in.readAll();
         return 0;
     }
-    if (req.value("section") == "nvidia" || req.value("kind") == "nvidia") {
-        const QString id = "NVreg_EnablePCIeErrorRecovery";
-        if (op == "testing_write") hw.insert("override", req.value("values").toArray().at(0));
-        else if (op == "testing_restore")
-            reply.insert("results", QJsonArray{QJsonObject{{"kind", "nvidia"}, {"label", id}, {"original", QJsonArray{""}},
-                {"applied", QJsonArray{hw.take("override")}}, {"live", QJsonArray{""}}}});
-        QJsonObject row{{"kind", "nvidia"}, {"id", id}, {"identity", ""}, {"label", id}, {"values", QJsonArray{hw.value("override").toString()}},
-            {"fields", QJsonArray{QJsonObject{{"label", id}, {"text", true}, {"running", "0"}}}}};
-        if (hw.contains("override")) row.insert("original", QJsonArray{""});
-        reply.insert("items", QJsonArray{row});
-    } else if (op == "testing_knobs") {
+    if (op == "testing_knobs") {
         QJsonObject row{{"kind", "pcie"}, {"id", "0000:00:01.1"}, {"identity", "x"}, {"label", "Port"},
             {"values", QJsonArray{hw.value("value")}},
             {"fields", QJsonArray{QJsonObject{{"label", "Target"}, {"choices", QJsonArray{1, 2, 3, 4}}}}}};
@@ -291,7 +280,7 @@ int main(int argc, char **argv) {
     restore->click();
     CHECK(idle() && hardware().value("value") == 4 && !restore->isEnabled());
     const auto says = [](const QDialog &d, const QString &text) { for (auto *l : d.findChildren<QLabel *>()) if (l->text().contains(text)) return true; return false; };
-    CHECK(says(dialog, "Port: original 4 · set in Testing 3 · now 4. Restored"));
+    CHECK(says(dialog, "Port: original 4 · set in Misc 3 · now 4. Restored"));
 
     // No answer in time.
     auto hw = hardware();
@@ -319,25 +308,6 @@ int main(int argc, char **argv) {
         QTimer::singleShot(0, [&] { for (auto *w : QApplication::topLevelWidgets()) if (auto *m = qobject_cast<QMessageBox *>(w)) m->button(QMessageBox::Ok)->click(); });
         compare->click();
         CHECK(!other.isVisible() && write.value("values") == QJsonArray{1} && write.value("expected") == QJsonArray{4} && hardware().value("value") == 4);
-    }
-    // A driver option: the save and its restore are both announced, with the override before and after.
-    {
-        TestingKnobDialog other(QStringLiteral("nvidia"), nullptr);
-        other.open();
-        QStringList saved;
-        QObject::connect(&other, &TestingKnobDialog::nvidiaSaved, [&](const QString &name, const QString &old, const QString &now) { saved << name + ":" + old + ">" + now; });
-        const auto button = [&](const char *text) { for (auto *b : other.findChildren<QPushButton *>()) if (b->text() == text) return b; return static_cast<QPushButton *>(nullptr); };
-        QLineEdit *edit = nullptr;
-        const auto ready = [&](const QString &value) { return waitFor([&] { edit = other.findChild<QLineEdit *>(); return edit && edit->isEnabled() && edit->text() == value; }); };
-        CHECK(ready(""));
-        edit->setText("1");
-        button("Save for next load")->click();
-        CHECK(waitFor([&] { return saved.size() == 1; }) && ready("1"));
-        button("Restore original value")->click();
-        CHECK(waitFor([&] { return saved.size() == 2; }) && ready(""));
-        // The saved file is back, the running module is not claimed to be.
-        CHECK(says(other, "now — (saved). Saved value restored. The running module keeps its value"));
-        CHECK(saved == QStringList({"NVreg_EnablePCIeErrorRecovery:>1", "NVreg_EnablePCIeErrorRecovery:1>"}));
     }
     hw = hardware();
     hw.insert("trial_ms", 60000);

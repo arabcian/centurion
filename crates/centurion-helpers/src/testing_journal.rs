@@ -1,11 +1,11 @@
 //! What Health → Advanced → Testing changed, kept by root so that the way back survives the window.
 //!
 //! /var/lib/centurion/testing-changes.json (root-owned, world-readable):
-//!   {"boot", "changes": [{"kind", "id", "identity", "label", "original", "applied"}], "trial"?: {"id", "deadline_ms", "ms", "before"}}
+//!   {"boot", "changes": [{"kind", "id", "identity", "label", "original", "applied", "boot"?}], "trial"?: {"id", "deadline_ms", "ms", "before"}}
 //!
 //! * `original` is the value before the first Testing change, however many follow. A change back to it drops the entry.
 //! * The file is on disk before the hardware is written: after a hang it names what was being tried.
-//! * A reboot resets every setting except the saved NVIDIA overrides, so only those outlive their boot here.
+//! * A reboot resets every setting, so no entry outlives its boot. `boot` marks what the boot preset wrote (testing_presets).
 //! * `trial` always belongs to the last change: nothing else is written while one runs.
 //!
 //! The hardware is reached only through `Hardware`, so the rules here are tested without any.
@@ -16,8 +16,6 @@ use std::io;
 
 const FILE: &str = "/var/lib/centurion/testing-changes.json";
 pub const TRIAL_MS: i64 = 15_000;
-/// Saved for the next driver load: in effect only after it, and kept across reboots.
-const PERSISTENT: &str = "nvidia";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Change {
@@ -27,6 +25,8 @@ pub struct Change {
     pub label: String,
     pub original: Value,
     pub applied: Value,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub boot: bool,
 }
 
 impl Change {
@@ -66,11 +66,9 @@ impl Journal {
     }
 
     fn for_boot(mut saved: Journal, boot: String) -> Journal {
-        if saved.boot != boot {
-            saved.changes.retain(|c| c.kind == PERSISTENT);
-            saved.trial = None;
-            saved.boot = boot;
-        }
+        if saved.boot != boot { return Journal { boot, ..Default::default() }; }
+        // Older versions listed saved driver options here. They are edited in NVIDIA → Driver options now.
+        saved.changes.retain(|c| c.kind != "nvidia");
         saved
     }
 
@@ -81,8 +79,8 @@ impl Journal {
         Ok(())
     }
 
-    /// A Testing value is on the hardware now.
-    pub fn in_effect(&self) -> bool { self.changes.iter().any(|c| c.kind != PERSISTENT) }
+    /// An experiment is on the hardware now. What the boot preset wrote is the machine's normal state.
+    pub fn in_effect(&self) -> bool { self.changes.iter().any(|c| !c.boot) }
 
     pub fn find(&self, target: &Change) -> Option<&Change> { self.changes.iter().find(|c| c.same_target(target)) }
 
@@ -236,7 +234,7 @@ mod tests {
         }
     }
     fn change(id: &str, original: Value, applied: Value) -> Change {
-        Change { kind: "pcie".into(), id: id.into(), identity: "i".into(), label: id.into(), original, applied }
+        Change { kind: "pcie".into(), id: id.into(), identity: "i".into(), label: id.into(), original, applied, boot: false }
     }
 
     #[test]
@@ -332,16 +330,15 @@ mod tests {
     }
 
     #[test]
-    fn a_reboot_keeps_only_saved_overrides() {
+    fn a_reboot_empties_the_journal() {
         let mut j = Journal { boot: "old".into(), ..Default::default() };
         j.begin(change("a", json!([4]), json!([1])), Some(("t".into(), TRIAL_MS)));
-        j.begin(Change { kind: PERSISTENT.into(), ..change("n", json!([""]), json!(["1"])) }, None);
-        j.trial = Some(Trial { id: "t".into(), deadline_ms: 0, ms: 0, before: json!([4]) });
         assert!(j.in_effect());
-        let same = Journal::for_boot(j.clone(), "old".into());
-        assert_eq!(same, j);
-        let next = Journal::for_boot(j, "new".into());
-        assert_eq!((next.changes.len(), next.changes[0].id.as_str(), next.trial.is_none()), (1, "n", true));
-        assert!(!next.in_effect());
+        assert_eq!(Journal::for_boot(j.clone(), "old".into()), j);
+        assert_eq!(Journal::for_boot(j, "new".into()), Journal { boot: "new".into(), ..Default::default() });
+        // An entry of an older version: a driver option, no longer handled here.
+        let old = Change { kind: "nvidia".into(), ..change("n", json!([""]), json!(["1"])) };
+        let j = Journal { boot: "b".into(), changes: vec![old], trial: None };
+        assert!(Journal::for_boot(j, "b".into()).changes.is_empty());
     }
 }

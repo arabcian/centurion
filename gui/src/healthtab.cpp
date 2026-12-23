@@ -257,7 +257,7 @@ static QString pageAbout(const QString &key) {
         {QStringLiteral("klog"), QT_TRANSLATE_NOOP("HealthTab", "Kernel warnings and errors saved across reboots, with filters and explanations.")},
         {QStringLiteral("tools"), QT_TRANSLATE_NOOP("HealthTab", "Detailed device reports: sensors, CPU, memory, PCI, USB, firmware.")},
         {QStringLiteral("runtimehealth"), QT_TRANSLATE_NOOP("HealthTab", "Disk activity, delays, USB, Wi-Fi and audio, measured while a problem occurs.")},
-        {QStringLiteral("testing"), QT_TRANSLATE_NOOP("HealthTab", "Controlled before-and-after experiments for PCIe, NVMe, NVIDIA, power limits, WMI and sleep.")},
+        {QStringLiteral("testing"), QT_TRANSLATE_NOOP("HealthTab", "Controlled before-and-after experiments for PCIe, NVMe, power limits, WMI and sleep, and presets for their settings.")},
         {QStringLiteral("kernelparams"), QT_TRANSLATE_NOOP("HealthTab", "Live values of kernel settings, scheduler debugfs included (read-only).")},
     };
     const auto it = ABOUT.constFind(key);
@@ -612,7 +612,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
             diagnostics_->showAdapterStability();
         });
         return page;
-    }), tr("Testing"), QStringLiteral("testing"));
+    }), tr("Misc"), QStringLiteral("testing"));
     // Search-only shortcuts to individual Diagnostics sections and system tools.
     toolResults_ = addGroup(tr("Shortcuts"), true);
     for (const QString &key : {QStringLiteral("investigations"), QStringLiteral("evidence"),

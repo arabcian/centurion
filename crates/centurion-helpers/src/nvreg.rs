@@ -28,6 +28,8 @@ pub const PARAMS: &[Param] = &[
       "Where video memory is saved on suspend when PreserveVideoMemoryAllocations=1. Must be on a real disk with room for the whole VRAM (e.g. /var/tmp), not a tmpfs."),
     p("nvidia", "NVreg_EnableS0ixPowerManagement", Kind::Bool,
       "Use S0ix (modern standby) power management for suspend instead of S3. Only when the platform suspends to s2idle."),
+    p("nvidia", "NVreg_S0ixPowerManagementVideoMemoryThreshold", Kind::Int(0, 65536),
+      "MB of video memory in use above which an S0ix suspend keeps the memory powered instead of copying it to system RAM. Only with EnableS0ixPowerManagement=1."),
     p("nvidia", "NVreg_EnableGpuFirmware", Kind::Bool,
       "Run the resource manager on the GPU's GSP firmware. Blackwell (RTX 50) and the open kernel modules always use GSP - 0 has no effect there."),
     p("nvidia", "NVreg_UsePageAttributeTable", Kind::Bool,
@@ -38,6 +40,12 @@ pub const PARAMS: &[Param] = &[
       "Message-signalled interrupts (1, default). 0 falls back to legacy INTx - only for debugging interrupt problems."),
     p("nvidia", "NVreg_EnableResizableBar", Kind::Bool,
       "Let the driver resize BAR1 when the firmware supports Resizable BAR."),
+    p("nvidia", "NVreg_EnableGpuFirmwareLogs", Kind::Choice(&[("0x00", "off"), ("0x01", "on"), ("0x02", "debug drivers only (default)")]),
+      "Write the GSP firmware's own messages to the kernel log. Useful while a GSP timeout can be repeated."),
+    p("nvidia", "NVreg_EnablePCIeErrorRecovery", Kind::Bool,
+      "Let the driver take part in the kernel's PCIe error recovery (AER) instead of losing the GPU at an uncorrectable link error."),
+    p("nvidia", "NVreg_RestrictProfilingToAdminUsers", Kind::Bool,
+      "Only root may read the GPU performance counters (1, default). 0 lets profilers such as Nsight run as a normal user, and every other program too."),
     p("nvidia", "NVreg_RegistryDwords", Kind::Dwords,
       "Raw driver registry keys, 'Key=Value;Key=Value' (e.g. RMUseSwI2c=0x01). Only for keys you know - wrong ones can stop the GPU from initializing."),
     p("nvidia_drm", "modeset", Kind::Bool,
@@ -293,59 +301,9 @@ pub fn describe() -> Value {
            "loaded": loaded, "file": CENTURION_FILE, "params": params, "unavailable_saved":unavailable})
 }
 
-const TESTING_OPTIONS: &[&str] = &[
-    "NVreg_S0ixPowerManagementVideoMemoryThreshold",
-    "NVreg_EnablePCIeErrorRecovery",
-    "NVreg_RestrictProfilingToAdminUsers",
-    "NVreg_EnableGpuFirmwareLogs",
-];
-
 fn owned_options() -> Map<String, Value> {
     configured().into_iter().filter(|(source, _, _, _)| source == CENTURION_FILE)
         .map(|(_, _, key, value)| (key, json!(value))).collect()
-}
-
-pub(crate) fn testing_rows() -> Result<Vec<Value>, String> {
-    let catalog = discover();
-    let saved = owned_options();
-    Ok(TESTING_OPTIONS.iter().filter_map(|&key| {
-        let option = unique(&catalog, key).filter(|p| p.module == "nvidia")?;
-        dynamic_kind(&option.ty)?;
-        let value = saved.get(key).and_then(Value::as_str).unwrap_or("");
-        let running = running_dynamic(option).unwrap_or_default();
-        Some(json!({"id":key,"kind":"nvidia","label":key,"identity":"","values":[value],
-                    "fields":[{"label":key,"text":true,"running":running}]}))
-    }).collect())
-}
-
-pub(crate) fn testing_set(key: &str, expected: &Value, values: &Value) -> Result<(), String> {
-    if !TESTING_OPTIONS.contains(&key) { return Err("Not an NVIDIA Testing option".into()); }
-    fn one(value: &Value) -> Option<&str> {
-        let items = value.as_array().filter(|v| v.len() == 1)?;
-        items.first()?.as_str()
-    }
-    let old = one(expected).ok_or("Expected the original NVIDIA override")?;
-    let new = one(values).ok_or("Expected one NVIDIA override")?.trim();
-    let _lock = crate::helper_lock("nvreg-options")?;
-    let mut saved = owned_options();
-    if saved.get(key).and_then(Value::as_str).unwrap_or("") != old {
-        return Err("The saved NVIDIA override changed. Refresh before applying.".into());
-    }
-    if new == old { return Ok(()); }
-    if new.is_empty() {
-        saved.remove(key);
-    } else {
-        let catalog = discover();
-        let option = unique(&catalog, key).filter(|p| p.module == "nvidia").ok_or("Option is unavailable")?;
-        let value = validate_dynamic(option, new)?;
-        if matches!(key, "NVreg_RestrictProfilingToAdminUsers" | "NVreg_EnablePCIeErrorRecovery")
-            && !matches!(value.as_str(), "0" | "1") {
-            return Err("This option accepts 0 or 1".into());
-        }
-        saved.insert(key.to_owned(), json!(value));
-    }
-    set(&saved)?;
-    Ok(())
 }
 
 /// Writes only the options the user changed in the Driver options dialog. `changes` maps an option

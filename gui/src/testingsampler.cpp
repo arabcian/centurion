@@ -1,13 +1,10 @@
 #include "testingsampler.h"
 
-#include "advanceddiagnostics.h"
 #include "diagsources.h"
-#include "healthcenter.h"
 #include "nvml.h"
 #include "scenes.h"
 #include "sysinfo.h"
 
-#include <QDateTime>
 #include <QFileInfo>
 #include <cmath>
 
@@ -134,77 +131,6 @@ LimitSample LimitSampler::sample(bool liveGpu) {
         const auto types = diagsrc::read(supplies + name + QStringLiteral("/charge_types"), 256);
         const auto open = types.indexOf(QLatin1Char('['));
         if (open >= 0) out.conditions.insert(QStringLiteral("charge_type"), types.mid(open + 1).section(QLatin1Char(']'), 0, 0));
-    }
-    return out;
-}
-
-QJsonObject sleepTrialStart() {
-    const auto snapshot = healthtesting::nvidiaSnapshot();
-    QJsonObject options;
-    for (const auto *group : {"options", "related"}) {
-        const auto fields = snapshot.value(QLatin1String(group)).toObject();
-        for (auto it = fields.begin(); it != fields.end(); ++it) options.insert(it.key(), it.value().toObject().value(QStringLiteral("value")));
-    }
-    QJsonObject out{{"t", QDateTime::currentSecsSinceEpoch()}, {"boot", snapshot.value(QStringLiteral("boot"))},
-                    {"driver", snapshot.value(QStringLiteral("version"))}, {"options", options},
-                    {"kernel", diagsrc::read(QStringLiteral("/proc/sys/kernel/osrelease"), 200)},
-                    {"gpu_mode", sysinfo::gpuMode().value_or(QString())},
-                    {"fail", diagsrc::read(QStringLiteral("/sys/power/suspend_stats/fail"), 32)}};
-    if (const auto gpu = findGpu(); gpuAwake(gpu))
-        if (const std::unique_ptr<Nvml> nvml{Nvml::open(gpu.toLatin1())})
-            if (const auto used = nvml->memoryUsed()) out.insert(QStringLiteral("vram_mib"), double(*used >> 20));
-    return out;
-}
-
-/// The saved Xid and GSP events; false when there is no readable saved log.
-static bool gpuEvents(QList<diagsrc::LogLine> &out) {
-    const auto log = diagsrc::savedLog(diagsrc::SavedLog::Health, 3000);
-    for (const auto &line : log.lines)
-        if (line.kind == QLatin1String("xid") || line.kind == QLatin1String("gsp")) out << line;
-    return log.files[1].state == diagsrc::LogFileState::Read;
-}
-
-healthtesting::SleepEvidence sleepEvidence() {
-    healthtesting::SleepEvidence out;
-    const auto in = advanceddiagnostics::sleepInputsFromSystem();
-    out.sleeps = in.sleeps;
-    out.died = in.died;
-    out.inflight = in.inflight;
-    out.boot = in.currentBoot;
-    out.eventsRead = gpuEvents(out.events);
-    for (const auto &item : healthcenter::loadStore(QStringLiteral("sleep-diffs")).value(QStringLiteral("items")).toArray()) {
-        const auto before = item.toObject().value(QStringLiteral("before")).toObject(), after = item.toObject().value(QStringLiteral("after")).toObject();
-        out.differences.append({before.value(QStringLiteral("t")).toInteger(), after.value(QStringLiteral("t")).toInteger(), healthcenter::sleepDiff(before, after)});
-    }
-    return out;
-}
-
-QJsonObject errorReading(const QJsonObject &nvidiaSnapshot) {
-    const auto options = nvidiaSnapshot.value(QStringLiteral("options")).toObject();
-    const auto option = [&](const char *key) { return options.value(QLatin1String(key)).toObject().value(QStringLiteral("value")); };
-    const QString boot = nvidiaSnapshot.value(QStringLiteral("boot")).toString();
-    const qint64 now = QDateTime::currentSecsSinceEpoch();
-    QJsonObject out{{"t", now}, {"boot", boot}, {"driver", nvidiaSnapshot.value(QStringLiteral("version"))},
-                    {"kernel", diagsrc::read(QStringLiteral("/proc/sys/kernel/osrelease"), 200)},
-                    {"recovery", option("EnablePCIeErrorRecovery")}, {"logs", option("EnableGpuFirmwareLogs")}};
-    out.insert(QStringLiteral("boot_t"), now - qint64(diagsrc::read(QStringLiteral("/proc/uptime"), 64).section(QLatin1Char(' '), 0, 0).toDouble()));
-    if (const auto gpu = findGpu(); !gpu.isEmpty()) {
-        const QString device = QStringLiteral("/sys/bus/pci/devices/") + gpu;
-        bool ok = false;
-        const auto active = diagsrc::read(device + QStringLiteral("/power/runtime_active_time"), 32).toLongLong(&ok);
-        if (ok) out.insert(QStringLiteral("active_ms"), double(active));
-        const auto errors = linkErrors(device, QFileInfo(QFileInfo(device).canonicalFilePath()).path());
-        if (errors.cor) out.insert(QStringLiteral("cor"), *errors.cor);
-        if (errors.unc) out.insert(QStringLiteral("unc"), *errors.unc);
-    }
-    QList<diagsrc::LogLine> lines;
-    if (gpuEvents(lines)) {
-        QJsonArray times;
-        for (const auto &line : lines) {
-            const auto at = QDateTime::fromString(line.time, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-            if (line.boot.size() >= 8 && boot.startsWith(line.boot, Qt::CaseInsensitive) && at.isValid()) times << at.toSecsSinceEpoch();
-        }
-        out.insert(QStringLiteral("events"), times);
     }
     return out;
 }

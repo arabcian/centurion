@@ -383,8 +383,11 @@ QString pciName(const QString &vendor, const QString &device, const QString &cls
         }
         if (!vendorName.isEmpty()) {
             // "NVIDIA Corporation" + "AD104 [GeForce RTX 4070]": the bracketed marketing name reads best.
-            const auto br = QRegularExpression(QStringLiteral(R"(\[([^\]]+)\])")).match(name);
-            const QString shortVendor = vendorName.section(QLatin1Char(' '), 0, 0).remove(QLatin1Char(','));
+            // A vendor's own short form too: "Advanced Micro Devices, Inc. [AMD/ATI]" is AMD.
+            static const QRegularExpression bracketed(QStringLiteral(R"(\[([^\]]+)\])"));
+            const auto br = bracketed.match(name), brand = bracketed.match(vendorName);
+            const QString shortVendor = brand.hasMatch() ? brand.captured(1).section(QLatin1Char('/'), 0, 0)
+                                                         : vendorName.section(QLatin1Char(' '), 0, 0).remove(QLatin1Char(','));
             name = name.isEmpty() ? vendorName + QLatin1Char(' ') + pciClassName(cls).toLower()
                                   : shortVendor + QLatin1Char(' ') + (br.hasMatch() ? br.captured(1) : name);
         }
