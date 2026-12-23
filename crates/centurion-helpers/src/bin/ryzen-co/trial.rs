@@ -157,25 +157,43 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
 /// (baseline, target or a partial / clamped step between them). Never write
 /// without a readable value and a known target establishing trial ownership.
 fn restore_advanced(advanced: &Setting, target: Option<&Setting>, mode: Option<&str>) -> Value {
+    restore_in_mode(
+        advanced, target, mode,
+        centurion_helpers::calctx::current_profile,
+        || advanced.check_related_limits(),
+        || Setting::read(advanced.name()),
+        || advanced.restore(),
+        || advanced.verify(),
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
+}
+
+/// The trial's power mode, that mode's key policy and the related limits are checked before anything is
+/// read, and again right before the write and the verification.
+#[allow(clippy::too_many_arguments)]
+fn restore_in_mode(
+    advanced: &Setting, target: Option<&Setting>, mode: Option<&str>,
+    profile: impl Fn() -> Option<String>,
+    related: impl Fn() -> Result<(), String>,
+    read: impl FnMut() -> Result<Setting, String>,
+    mut restore: impl FnMut() -> Result<(), String>,
+    mut verify: impl FnMut() -> Result<(), String>,
+    wait: impl FnMut(u64),
+) -> Value {
     let policy = || {
         let mode = mode.ok_or("Legacy trial has no recorded power mode")?;
         use centurion_helpers::calctx;
-        if !calctx::advanced_mode(mode, calctx::current_profile().as_deref())
+        if !calctx::advanced_mode(mode, profile().as_deref())
             || !calctx::advanced_key_allowed(mode, advanced.name()) {
             return Err("Power mode no longer matches the trial".into());
         }
-        advanced.check_related_limits()
+        related()
     };
     if let Err(error) = policy() {
         return json!({"state":"unknown","rollback_verification":"conflict","rollback_detail":error});
     }
-    restore_advanced_with(
-        advanced, target,
-        || Setting::read(advanced.name()),
-        || { policy()?; advanced.restore() },
-        || { policy()?; advanced.verify() },
-        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
-    )
+    restore_advanced_with(advanced, target, read,
+        || { policy()?; restore() }, || { policy()?; verify() }, wait)
 }
 
 fn restore_advanced_with(
@@ -373,6 +391,27 @@ mod tests {
         assert_eq!(r["state"], "unknown");
         assert_eq!(r["rollback_verification"], "conflict");
         assert_eq!(r["rollback_detail"], "Legacy trial has no recorded power mode");
+    }
+
+    #[test]
+    fn rollback_needs_the_trials_power_mode_and_limits() {
+        // PPT 75 -> 70 tried in Performance, 72 live. `modes`: the profile at each check, the last one repeats.
+        let run = |mode: &str, modes: &[&str], related: Result<(), String>| {
+            let (checks, writes, reads) = (std::cell::Cell::new(0), std::cell::Cell::new(0), std::cell::Cell::new(0));
+            let r = restore_in_mode(&Setting::Ppt(75), Some(&Setting::Ppt(70)), Some(mode),
+                || { let i = checks.replace(checks.get() + 1); Some(modes[i.min(modes.len() - 1)].to_owned()) },
+                || related.clone(),
+                || { reads.set(reads.get() + 1); Ok(Setting::Ppt(72)) },
+                || { writes.set(writes.get() + 1); Ok(()) }, || Ok(()), |_| {});
+            (r["rollback_verification"].as_str().unwrap().to_owned(), r["state"] == "original", reads.get(), writes.get())
+        };
+        assert_eq!(run("performance", &["performance"], Ok(())), ("verified".into(), true, 1, 1));
+        // The mode changed, or PPT is not a key of the mode (Custom): nothing is read or written.
+        assert_eq!(run("performance", &["custom"], Ok(())), ("conflict".into(), false, 0, 0));
+        assert_eq!(run("custom", &["custom"], Ok(())), ("conflict".into(), false, 0, 0));
+        assert_eq!(run("performance", &["performance"], Err("PPT above fast".into())), ("conflict".into(), false, 0, 0));
+        // It changed between the read and the write: still no write, and the trial stays unverified.
+        assert_eq!(run("performance", &["performance", "custom"], Ok(())), ("failed".into(), false, 1, 0));
     }
 
     #[test]

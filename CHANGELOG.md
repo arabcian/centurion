@@ -225,8 +225,8 @@ Curve Shaper / iGPU, PBO / DPTC, SMU Telemetry, Raw PM Table and CO Search. Not 
 
 ### Version numbering
 - Versions are renumbered: this release is 0.9.0 and later ones continue from it. It contains 2.0.0 and every change
-  in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
-  an installed 2.0.0.
+  in this section. The Arch packages and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
+  an installed 2.0.0. The stable Arch package now builds a 0.9.0 snapshot, with translations.
 
 ### Ideas from ZenSMU
 Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardware yet. Memory timings stay read-only.
@@ -248,6 +248,9 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
   a reference from two other cores instead of a second run on the same core. The loads of CO Search can be chosen here
   too: CO cycle, core switching and power limit. Every load says what it does on hover.
 - Optimizations → Devices: NPU power mode, with firmware, clocks, power and load on hover. Only where `amdxdna` runs.
+- Memory dialog, checked against ZenStates-Core: tRFC1 and tRFC2 come from the chip select in use, not always the first;
+  tSTAG is read in full and tPHYWRD no longer includes a neighbouring field; refresh mode knows *Mixed* and *Per-bank only*
+  and leaves reserved values out. Power-down says only on or off, because the sources disagree on its two kinds.
 - Memory dialog and BIOS timing editor: a running tWrWrSd above 15 is no longer cut to its low 4 bits, which also lowered
   its safe minimum.
 - BIOS timing editor: a stored value outside the editable range is shown as it is and only written when you change it.
@@ -290,6 +293,14 @@ Read from ZenSMU 0.13.15 (MIT, see `NOTICE`). None of it has been tried on hardw
 - When the driver refuses a profile's core cap, the running curve is kept if its own cap is known to hold; it used to go
   to stock every time.
 - `nvcurve write` puts the previous offsets back after a driver error too (Linux NvAPI errors are negative codes).
+
+### Testing and screen effects: open points closed
+Not tried on the laptop yet.
+- Power limit observation: the GPU power chart also draws the cTGP and the driver's limit, each as its own line.
+- NVMe: watched runs are kept when Centurion closes. A drive latency counts for a run only when HCTM, not just APST, is
+  still the same before and after the measurement. *Watch temperatures* says that it can keep a drive awake.
+- Screen effects on X11 take the picture of the screen outside the window's thread. On a virtual 1920x1080 screen the
+  window was held up 27% of the time before, 1% now.
 
 ### Testing: way back and trials
 - **Restore original value** returns to the value before the first change, not only one step back, and still works after

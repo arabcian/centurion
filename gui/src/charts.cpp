@@ -337,6 +337,9 @@ void LineChart::paintEvent(QPaintEvent *) {
         x0 = std::min(x0, pt.x); x1 = std::max(x1, pt.x);
         y0 = std::min(y0, pt.y); y1 = std::max(y1, pt.y);
     }
+    const auto shown = [&](const Point &pt) { return pt.x >= x0 && pt.x <= x1 && std::isfinite(pt.y); };
+    for (const auto &reference : std::as_const(references_))
+        for (const auto &pt : reference.points) if (shown(pt)) { y0 = std::min(y0, pt.y); y1 = std::max(y1, pt.y); }
     const auto xr = chartaxis::Range::make(x0,x1), yr = chartaxis::Range::make(y0,y1);
     if (!xr || !yr) return;
     const auto ticks = yr->ticks(unsigned(std::clamp(height() / 60, 1, 4)));
@@ -375,6 +378,19 @@ void LineChart::paintEvent(QPaintEvent *) {
     const int half = int(r.width() / 2);
     p.drawText(QRectF(r.left(), r.bottom() + 3, half, rowH), Qt::AlignLeft, fm.elidedText(points_.at(begin_).label, Qt::ElideRight, half));
     p.drawText(QRectF(r.right() - half, r.bottom() + 3, half, rowH), Qt::AlignRight, fm.elidedText(points_.at(end_-1).label, Qt::ElideLeft, half));
+
+    p.setBrush(Qt::NoBrush);
+    for (const auto &reference : std::as_const(references_)) {
+        QPainterPath steps;
+        for (const auto &pt : reference.points) {
+            if (!shown(pt)) continue;
+            const QPointF q(X(pt.x), Y(pt.y));
+            if (steps.elementCount() == 0 || pt.breakBefore) steps.moveTo(q);
+            else { steps.lineTo(q.x(), steps.currentPosition().y()); steps.lineTo(q); }
+        }
+        p.setPen(QPen(colorFrom(reference.color), 1.5, reference.style));
+        p.drawPath(steps);
+    }
 
     QPainterPath path;
     // Each bucket retains its first/last and extrema. If any gap occurs inside it,

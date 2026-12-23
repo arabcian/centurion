@@ -43,6 +43,11 @@ bir kaydın `verdict` alanını `fail`, `load` alanını `mem`, `faults` alanın
 
 ## 3. Açık kod kararları: ZenStates-Core ile farklar
 
+**23 Aralık 2026: A, B, C ve E kaynaktaki gibi kodlandı; D için yalnız açık / kapalı gösteriliyor** (testler:
+`trfc_comes_from_the_populated_chip_select`, `phywrd_and_stag_field_widths`, `refresh_modes`). Aşağıdaki tablo işten önceki
+durumdur. Gerçek bellekte denenmedi. Bellek P-state'i (`0xD6C`) bilerek eklenmedi: BIOS düzenleyicisinin güvenli alt
+sınırları bu değerlere dayanır; düşük bir P-state okunursa sınır da düşerdi.
+
 Hepsi `crates/centurion-helpers/src/memory_spd.rs` içinde. Eldeki 9955HX3D okumasında sonuç değiştirmezler (A–B) ya da o
 okumada ilgili kayıt yoktur (C–E). Fark tek kaynağa dayanır; hangisinin doğru olduğu donanımda görülmedi.
 

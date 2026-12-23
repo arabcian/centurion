@@ -127,6 +127,10 @@ constexpr int RestoreDelayMs = 1000, RestoreRetryMs = 3000;
 constexpr int RecoverDelaysMs[] = {2000, 5000, 10000};
 constexpr int RecoverTries = int(std::size(RecoverDelaysMs));
 // A stream that ran this long was a working one: losing it later gets all tries again.
+/// What the screen effects look at.
+QImage thumbnail(const QImage &image) {
+    return image.isNull() ? image : image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+}
 constexpr int RecoverResetMs = 30000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
 // until the controller is ready, while waiting for the next timer tick would cost a whole interval.
@@ -231,6 +235,8 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         }
         Q_EMIT changed();
     });
+    // Emitted before Qt deletes the screen: a picture of it may still be on its way.
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this] { grabs_.waitForDone(); });
     // Audio frames are drawn as soon as new samples arrive (readAudio); the tick keeps fades
     // and screen animations running when no new input comes.
     connect(&tick_, &QTimer::timeout, this, [this] {
@@ -1067,14 +1073,20 @@ void ReactiveLighting::captureScreen() {
         renderScreen();  // the portal pushes pictures; the tick keeps the animated effects going
         return;
     }
-    if (QGuiApplication::platformName() == QStringLiteral("xcb") &&
+    if (QGuiApplication::platformName() == QStringLiteral("xcb") && !grabbing_ &&
         (!screenRate_.isValid() || screenRate_.elapsed() + FrameSlackMs >= layout_.intervalMs)) {
         screenRate_.start();
-        auto *screen = QGuiApplication::primaryScreen();
-        const QImage image = screen ? screen->grabWindow(0).toImage() : QImage{};
-        if (image.isNull()) { stop(tr("Screen capture ended.")); return; }
-        screenImage(image);
-        return;
+        grabbing_ = true;
+        // A full screen takes tens of milliseconds to copy and shrink. Qt allows pixmaps off the GUI thread on xcb.
+        grabs_.start([this, screen = QGuiApplication::primaryScreen(), stream = stream_] {
+            const QImage image = screen ? thumbnail(screen->grabWindow(0).toImage()) : QImage{};
+            QMetaObject::invokeMethod(this, [this, image, stream] {
+                grabbing_ = false;
+                if (stream != stream_) return; // stopped meanwhile
+                if (image.isNull()) stop(tr("Screen capture ended."));
+                else screenImage(image);
+            }, Qt::QueuedConnection);
+        });
     }
 #ifdef CENTURION_SCREEN_CAPTURE
     // Keep only the latest portal frame while the controller is busy. The timer also
@@ -1095,7 +1107,7 @@ void ReactiveLighting::captureScreen() {
 void ReactiveLighting::screenImage(const QImage &image) {
     if (image.isNull()) return;
     screenDirty_ = true;
-    captured_ = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    captured_ = thumbnail(image);
     startHelper();
     // Show a new picture at once instead of at the next tick.
     renderScreen();
@@ -1144,6 +1156,7 @@ bool ReactiveLighting::submitFrame(const QByteArray &source) {
 void ReactiveLighting::stop(const QString &status) {
     const bool retry = !status.isEmpty() && restoreAttempts_ > 0;
     mode_ = Mode::Off;
+    ++stream_;
     userStream_ = false;
     restoreStream_ = false;
     status_ = retry ? tr("%1 Trying again…").arg(status) : status;
@@ -1211,6 +1224,7 @@ void ReactiveLighting::prepareForSleep(bool sleeping) {
 }
 
 void ReactiveLighting::finishShutdown() {
+    grabs_.waitForDone();
     if (mode_ != Mode::Off) stop({});
     if (helper_->state() != QProcess::NotRunning) helper_->waitForFinished(1000);
     if (audio_.state() != QProcess::NotRunning) audio_.waitForFinished(1000);

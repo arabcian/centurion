@@ -34,8 +34,22 @@ Qt 6.4'te `QJsonValueConstRef` ve `QJsonValue` olarak farklı çıkarılıyordu.
 | 12 CI | `doc_consistency` | pass | |
 | 13 CI | ctest `calibration-report-page`, `console_watch_static_test.py` | pass | Büyük JSON limit testi mevcut test kapsamında. |
 
+## Ek testler (23 Aralık 2026)
+
+Yukarıda "test edilmedi" yazan parçaların çoğu yazıldı. Bunun için küçük enjeksiyon noktaları açıldı; davranış aynı.
+
+| No | Test | Kapsam |
+|---|---|---|
+| 2 | `trial::tests::rollback_needs_the_trials_power_mode_and_limits` | Mod değişimi, Custom'da olmayan anahtar, ilişkili limit: okuma ve yazma yok. Okuma ile yazma arasında değişen mod: yazma yok |
+| 3 | `limits::tests::a_full_offset_reset_covers_every_pstate_and_reports_partial_failures` | P-state döngüsü, 400 MHz'de kalan bellek, okunamayan liste, eski API, hiç destek yok |
+| 4 | `core_and_cache_are_checked_on_their_own`, `recovery_writes_only_over_its_own_candidate_of_this_boot` | İki plane ayrı; kurtarma: dış yazar, yeni açılış, EIO ve başarısız yazmada işaret kalıyor |
+| 5 | ctest `scenes-values` | GUI `sameVerificationValues`. Uçtan uca Save→Approve→Verify→receipt→Apply yazılmadı |
+| 7 | `a_scene_writes_fair_settings_only_after_a_confirmed_scheduler_restore` | Geri alma koşulu. Canlı SCX sırası donanım işi |
+| 8 | ctest `scenes-source` | Gerçek süreyle: kısa darbe, CO araması, okunamayan kaynak, elle seçim, duraklatma, flap koruması |
+| 10 | ctest `healthcenter` | Sahte `journalctl`: boş, exit 1, zaman aşımı, 1 MiB'tan uzun, OOM kaydı; çekirdek ve earlyoom ayrı |
+| 11 | `an_approval_is_published_only_after_the_trial_is_closed` | bootguard, günlük ve onay hatası. Adımlar arasında süreç ölümü denenmedi |
+
 ## Açık konular
 - SCX loader geçişi: 9efea57 Centurion'a ait loader zamanlayıcısı için makbuz ekledi; makbuz yoksa loader fail-closed.
 - Legacy Ryzen journal: mod bağı olmadığı için rollback yazması reddedilir (testle doğrulandı); yeniden başlatma gerekir.
-- 2, 3, 4, 8, 10, 11 için tam kabul senaryoları enjeksiyon noktası gerektiriyor; bu turda kod yapısı değiştirilmedi.
 - Hiçbir madde gerçek donanımda doğrulanmadı.

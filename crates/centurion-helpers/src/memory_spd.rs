@@ -280,8 +280,10 @@ const UMC_FIELDS: &[(&str, u32, u32, u32)] = &[
     // Order from ZenSMU ops/memory/umc.rs and ZenStates-Core DDR5Dictionary.cs, which agree. Our capture runs equal
     // pairs (40/40, 32/32), so it cannot confirm it by itself.
     ("tMRD", 0x234, 0, 6), ("tMOD", 0x234, 8, 6), ("tMRDPDA", 0x234, 16, 6), ("tMODPDA", 0x234, 24, 6),
-    ("tSTAG", 0x250, 16, 8),
-    ("tPHYWRL", 0x258, 8, 8), ("tPHYRDL", 0x258, 16, 8), ("tPHYWRD", 0x258, 24, 8),
+    // Widths of tSTAG and tPHYWRD (28:29 is PARINL): ZenStates-Core DDR5Dictionary.cs.
+    ("tSTAG", 0x250, 16, 11),
+    ("tPHYWRL", 0x258, 8, 8), ("tPHYRDL", 0x258, 16, 8), ("tPHYWRD", 0x258, 24, 3),
+    // One register per chip select: decode_umc() reads the one in use.
     ("tRFC1", 0x260, 0, 11), ("tRFC2", 0x260, 16, 11),
 ];
 
@@ -332,10 +334,17 @@ fn amd_family() -> Option<u32> {
         .and_then(|l| l.split(':').nth(1)).and_then(|v| v.trim().parse().ok())
 }
 
+/// The first populated chip select of the channel (bit 0 of its base address register).
+fn chip_select(regs: &dyn Fn(u32) -> Result<u32, String>) -> Option<u32> {
+    (0..4).find(|cs| regs(cs * 4).is_ok_and(|w| w != u32::MAX && w & 1 != 0))
+}
+
 pub fn decode_umc(regs: &dyn Fn(u32) -> Result<u32, String>) -> Result<Value, String> {
     let mclk = regs(0x200)? & 0xFFFF;
     let mut t = serde_json::Map::new();
+    let cs = chip_select(regs).unwrap_or(0);
     for &(name, off, lo, w) in UMC_FIELDS {
+        let off = if off == 0x260 { off + cs * 4 } else { off };
         t.insert(name.into(), json!((regs(off)? >> lo) & ((1u32 << w) - 1)));
     }
     let g = |k: &str| t[k].as_u64().unwrap_or(0);
@@ -367,17 +376,18 @@ fn controller_modes(regs: &dyn Fn(u32) -> Result<u32, String>) -> Value {
         m.insert("gear_down".into(), json!(w & (1 << 18) != 0));
     }
     if let Some(w) = word(0x12C) {
-        let fgr = (w >> 16) & 7;
-        if fgr <= 2 { m.insert("refresh_mode".into(), json!(if fgr == 0 { "1x" } else { "2x (FGR)" })); }
-        m.insert("power_down".into(), json!(match (w & (1 << 28) != 0, w & (1 << 29) != 0) {
-            (false, _) => "off", (true, false) => "active", (true, true) => "precharge",
-        }));
+        // As ZenStates-Core Ddr5Timings.cs: bit 1 per-bank, bit 19 all-bank refresh, 18:16 fine granularity (2 and up reserved).
+        let mode = match (w & (1 << 1) != 0, w & (1 << 19) != 0, (w >> 16) & 7) {
+            (true, true, _) => Some("mixed"), (true, false, _) => Some("per-bank"),
+            (false, _, 0) => Some("1x"), (false, _, 1) => Some("2x (FGR)"), _ => None,
+        };
+        if let Some(mode) = mode { m.insert("refresh_mode".into(), json!(mode)); }
+        // Bit 29 is the kind of power-down, but the sources disagree on what its values mean.
+        m.insert("power_down".into(), json!(if w & (1 << 28) != 0 { "on" } else { "off" }));
     }
     if mclk > 0 {
         if let Some(w) = word(0x230).filter(|w| w & 0xFFFF != 0) { m.insert("tREFI_ns".into(), json!(ns(w & 0xFFFF))); }
-        // The first populated chip select, as tRFC1/tRFC2 above.
-        let cs = (0..4).find(|cs| word(cs * 4).is_some_and(|w| w & 1 != 0));
-        if let Some(clk) = cs.and_then(|cs| word(0x2C0 + cs * 4)).map(|w| w & 0x7FF).filter(|c| *c != 0) {
+        if let Some(clk) = chip_select(regs).and_then(|cs| word(0x2C0 + cs * 4)).map(|w| w & 0x7FF).filter(|c| *c != 0) {
             m.insert("tRFCsb".into(), json!(clk));
             m.insert("tRFCsb_ns".into(), json!(ns(clk)));
         }
@@ -500,6 +510,40 @@ mod umc_tests {
         assert_eq!(v["timings"]["tWrWrSd"], 18);
         assert_eq!(safe_floor("tWrWrSd", &[], &v), Some(18));
     }
+    /// tRFC has one register per chip select; an unused one holds its reset value (0x00C00138), not the running timing.
+    #[test]
+    fn trfc_comes_from_the_populated_chip_select() {
+        let regs = |enabled: u32| move |off: u32| -> Result<u32, String> {
+            Ok(match off {
+                0x200 => 0x0af0, 0x204 => 0x26263c26, 0x208 => 0x00260062, 0x214 => 0x24,
+                0x260 => 0x00C0_0138, 0x264 => 0x00C0_0138, 0x268 => 0x0190_0230, _ if off == enabled => 1, _ => 0,
+            })
+        };
+        let trfc = |enabled| { let v = decode_umc(&regs(enabled)).unwrap(); (v["timings"]["tRFC1"].clone(), v["timings"]["tRFC2"].clone()) };
+        assert_eq!(trfc(0x008), (json!(560), json!(400)));
+        assert_eq!(trfc(0x000), (json!(312), json!(192)));
+        assert_eq!(trfc(u32::MAX), (json!(312), json!(192))); // no chip select readable: the first register, as before
+    }
+    /// Neighbouring fields: PARINL sits above tPHYWRD, and tSTAG is 11 bits wide.
+    #[test]
+    fn phywrd_and_stag_field_widths() {
+        let regs = |off: u32| -> Result<u32, String> {
+            Ok(match off { 0x200 => 0x0af0, 0x204 => 0x26263c26, 0x208 => 0x00260062, 0x214 => 0x24,
+                           0x250 => 0x0123_0000, 0x258 => 0x3622_181a, _ => 0 })
+        };
+        let v = decode_umc(&regs).unwrap();
+        assert_eq!((&v["timings"]["tPHYWRD"], &v["timings"]["tSTAG"]), (&json!(6), &json!(0x123)));
+    }
+    #[test]
+    fn refresh_modes() {
+        let mode = |w: u32| controller_modes(&|off| if off == 0x12C { Ok(w) } else { Err("x".into()) })["refresh_mode"].clone();
+        assert_eq!(mode(1 << 28), "1x");
+        assert_eq!(mode(1 << 16), "2x (FGR)");
+        assert_eq!(mode(2 << 16), Value::Null); // reserved
+        assert_eq!(mode(1 << 1 | 1 << 19), "mixed");
+        assert_eq!(mode(1 << 1), "per-bank");
+        assert_eq!(mode(1 << 1 | 1 << 16), "per-bank"); // the per-bank bit decides before the FGR field
+    }
     #[test]
     fn controller_modes_from_the_populated_chip_select() {
         let regs = |off: u32| -> Result<u32, String> {
@@ -509,7 +553,7 @@ mod umc_tests {
             })
         };
         assert_eq!(controller_modes(&regs), json!({"command_rate": "2T", "gear_down": false,
-            "refresh_mode": "2x (FGR)", "power_down": "precharge", "tRFCsb": 379, "tRFCsb_ns": 135.36}));
+            "refresh_mode": "2x (FGR)", "power_down": "on", "tRFCsb": 379, "tRFCsb_ns": 135.36}));
         assert_eq!(controller_modes(&|_| Err("x".into())), json!({}));
     }
 }

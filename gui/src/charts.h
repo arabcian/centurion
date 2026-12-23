@@ -20,10 +20,14 @@ void exportRows(QWidget *parent,const QString &header,const QList<QStringList> &
 class LineChart : public QWidget {
 public:
     struct Point { double x; double y; QString label; bool breakBefore = false; QString detail = {}; }; // detail: hover only
+    /// A value drawn as steps behind the samples, on the same axes: a limit beside what was measured.
+    struct Reference { QVector<Point> points; const char *color; Qt::PenStyle style = Qt::SolidLine; };
     explicit LineChart(QWidget *parent = nullptr);
     // Optional CSV column name identifies a chart-specific display unit (default schema unchanged).
     void setPoints(const QVector<Point> &points, const QString &yUnit,
                    const QString &csvYColumn = QStringLiteral("y"));
+    /// Call before setPoints(). Without samples nothing is drawn.
+    void setReferences(const QVector<Reference> &references) { references_ = references; }
     /// A view-only half-open sample range; invalid requests are clamped.
     void setViewRange(qsizetype begin, qsizetype end);
     QPair<qsizetype,qsizetype> viewRange() const { return {begin_,end_}; }
@@ -40,6 +44,7 @@ protected:
 
 private:
     QVector<Point> points_;
+    QVector<Reference> references_;
     QVector<QPointF> plotted_;
     QVector<qsizetype> plottedIndices_;
     qsizetype begin_ = 0, end_ = 0;

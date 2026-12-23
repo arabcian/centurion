@@ -30,7 +30,8 @@ Kullanıcı gerçek lamba yerleşimini gönderdi ve kalan maddelerin tamamlanmas
 | Madde | Durum |
 |---|---|
 | T-04 "renk farkı en az iki kat" | **Tutmadı.** Gerçek yerleşimde Cross echo–Vinyl 48,0 → 55,2; Cross echo–Pendulum 53,5 → 50,3; Vinyl–Pendulum 34,0 → 37,2. Efektler artık şekil ve hareketle ayrışıyor, ortalama renkle değil |
-| K-3 | Yalnız ölçüldü. Xvfb'de kare başına 1920x1080 için 20 ms, 2560x1600 için 32 ms (sanal ekran, kaba değer). Gerçek X11'de ölçülüp ayrı iş parçacığına alınması düşünülmeli |
+| K-3 | 23 Aralık 2026: yakalama ayrı iş parçacığına alındı. Xvfb'de 1920x1080: pencerenin bekletildiği süre %27'den %1'e indi (`reactivelighting-x11` testi). Gerçek X11 oturumunda denenmedi |
+| L-3 | `CENTURION_SCREEN_CAPTURE` yolu Qt 6.8.3 ile ilk kez derlendi, uyarı yok; iki aydınlatma testi bu derlemede de geçti. Qt'nin kendi Wayland yakalaması (`CENTURION_SCREEN_BACKEND=qt`) çalıştırılmadı |
 | D-1 … D-6 | Klavyede hiçbir şey denenmedi |
 
 **Gerçek yerleşim (319 lamba):** 102 tuş (y %24-64), arka şerit 142 (y = 1 mm), ön şerit 56 (y = 272 mm), ayrıca tuşsuz 19 lamba ortada (y = 144 mm).
@@ -181,7 +182,7 @@ Böylece kullanıcı ara dönemde yalnızca sönükleşmiş efektler görmez, a�
 |---|---|---|---|
 | K-1 | **Türkçede iki farklı düğme aynı görünüyor:** Undo "Geri Al", Revert "Geri al" | `lightingtab.cpp:715, 724`; `centurion_tr.ts` | Ekran görüntüsünde görüldü. Revert, uygulanmamış değişiklikleri bırakır; öneri: "Değişiklikleri bırak". Yalnız `LightingTab` bağlamı değişir |
 | K-2 | Klavyeyle tuş seçimi yok | `lightingtab.cpp`, `lampcanvas.cpp` | LT-19'dan bilerek ayrıldı. Ok tuşları ve boşluk |
-| K-3 | X11'de tam ekran görüntüsü her karede GUI iş parçacığında alınıyor | `reactivelighting.cpp:1059` | Önce gerçek X11'de süreyi ölç; Wayland etkilenmez |
+| K-3 | X11'de tam ekran görüntüsü her karede GUI iş parçacığında alınıyor | `reactivelighting.cpp` | Yapıldı, bölüm 0 |
 | K-4 | Kullanılmayan `phys_` ve `legends_` | `lightingtab.h:162-163` (`LightingTab`) | Aynı adlı üyeler `KeyboardView` içinde (`:72-73`) **kullanılıyor**, onları silme |
 | K-5 | Ekran efektleri 9 kutu (5+4), son satır boşluklu | Efekt galerisi | N-01 ile kapanır |
 

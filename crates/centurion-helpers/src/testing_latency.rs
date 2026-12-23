@@ -68,6 +68,11 @@ fn probe(file: &File, bytes: u64, io: &dyn Fn() -> u64, plan: &[(&str, Duration,
     out
 }
 
+/// The thermal thresholds [T1, T2] in kelvin the drive kept from before to after the measurement; null = unknown or changed.
+fn kept(before: Option<Value>, after: Option<Value>) -> Value {
+    before.filter(|b| b[0].is_u64() && after.as_ref() == Some(b)).unwrap_or(Value::Null)
+}
+
 /// health-reader {"op":"disk_latency","target"?: row ID}: every NVMe drive, or those behind the row. Times in µs.
 pub fn run(req: &Value) -> Value {
     if let Some(reply) = crate::refuse_during_calibration() { return reply; }
@@ -84,10 +89,13 @@ pub fn run(req: &Value) -> Value {
     let workers: Vec<_> = disks.into_iter().map(|(name, sysfs)| std::thread::spawn(move || {
         let sectors: u64 = crate::read_trimmed(&sysfs.join("size")).ok().and_then(|s| s.parse().ok()).unwrap_or(0);
         let io = || completed(&crate::read_trimmed(&sysfs.join("stat")).unwrap_or_default());
+        let hctm = || crate::health_nvme::thermal_settings(controller_of(&name)?).ok().map(|t| json!([t["tmt1_k"], t["tmt2_k"]]));
+        let before = hctm();
         let mut out = match open(&name, &sysfs) {
             Ok(file) => probe(&file, sectors * 512, &io, &PLAN, BUDGET),
             Err(error) => json!({"error": error}),
         };
+        out["hctm_k"] = kept(before, hctm());
         out["name"] = json!(name);
         out
     })).collect();
@@ -114,6 +122,16 @@ mod tests {
     fn block_statistics_ignore_times_and_queue_depth() {
         assert_eq!(completed("10 1 80 5 20 2 160 9 3 40 50 4 0 32 1 6 7"), 40);
         assert_eq!(completed(""), 0);
+    }
+
+    #[test]
+    fn thresholds_count_only_when_both_readings_agree() {
+        let read = |t1: u32| Some(json!([t1, 0]));
+        assert_eq!(kept(read(343), read(343)), json!([343, 0]));
+        for (before, after) in [(read(343), read(338)), (read(343), None), (None, read(343)), (None, None),
+                                (Some(json!([null, null])), Some(json!([null, null])))] {
+            assert_eq!(kept(before, after), Value::Null);
+        }
     }
 
     #[test]
