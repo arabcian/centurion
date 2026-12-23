@@ -222,7 +222,7 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
         tools->insertStretch(0, 1);
         tools->addStretch(1);
         filter_->setMinimumWidth(300);
-        root->addWidget(new ActionBar(settings, new Keys(bKlog_, primary(bRefresh), compare), exportButton));
+        finish(root, new ActionBar(settings, new Keys(bKlog_, primary(bRefresh), compare), exportButton));
     }
 }
 

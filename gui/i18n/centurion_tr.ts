@@ -41823,6 +41823,8 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>%1 passes</source>
         <translation>%1 geçiş</translation>
     </message>
+        <message><source>GPU curve back to stock after an Xid</source><translation>Xid sonrası GPU eğrisini varsayılana al</translation></message>
+        <message><source>CPU curve back to stock after a machine check</source><translation>Donanım hatası sonrası CPU eğrisini varsayılana al</translation></message>
 </context>
     <context>
         <name>FanAssistDialog</name>

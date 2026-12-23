@@ -224,8 +224,8 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
         filter_->setProperty("pill", true);
         bClear->setObjectName(QStringLiteral("btnDanger"));
         v->insertWidget(1, (new ActionBar(strip({scope_, level_}), filter_, strip({bPresets, typedToggle})))->bare());
-        v->insertWidget(2, (new ActionBar(nullptr, strip({group_, onlyNew_, showMuted_, follow_}, theme::GAP_L), nullptr))->bare());
-        v->addWidget(new ActionBar(bClear, new Keys(bCopy, primary(bRefresh), bSave), bOpen));
+        v->insertWidget(2, (new ActionBar(nullptr, new FoldRow({group_, onlyNew_, showMuted_, follow_}), nullptr))->bare());
+        finish(v, new ActionBar(bClear, new Keys(bCopy, primary(bRefresh), bSave), bOpen));
     }
 
     connect(scope_, &QComboBox::currentIndexChanged, this, &KlogPage::render);

@@ -166,7 +166,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
         bag->insertStretch(0, 1);
         centred({summary_, hint_});
         for (QPushButton *key : {diag_, hib_}) if (key->parentWidget() && key->parentWidget()->layout()) key->parentWidget()->layout()->setAlignment(key, Qt::AlignHCenter);
-        page->addWidget(new ActionBar(modeBox_, primary(bRefresh), history));
+        finish(page, new ActionBar(modeBox_, primary(bRefresh), history));
     }
 
     connect(wake_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *it, int col) {

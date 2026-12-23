@@ -776,7 +776,8 @@ if(CENTURION_BUILD_TESTS)
         src/platformprofile.cpp src/platformprofile.h
         src/vfclockprobe.h src/unlock.cpp src/unlock.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h
         src/consolelog.cpp src/consolelog.h src/trialbar.cpp src/trialbar.h src/nvregdialog.cpp src/nvregdialog.h
-        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h)
+        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h
+        src/livetiles.cpp src/livetiles.h)
     target_link_libraries(centurion-gpucurve-test PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
     target_compile_definitions(centurion-gpucurve-test PRIVATE QT_NO_KEYWORDS
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")

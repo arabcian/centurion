@@ -569,7 +569,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     cl->setSpacing(5);
     if (experimental) cl->setContentsMargins(0, 0, 0, 0);
     auto *hdr = new QHBoxLayout;
-    auto *modeBox = new QFrame;
+    QWidget *modeBox = experimental ? new QFrame : new QWidget;
     auto *ml = new QHBoxLayout(modeBox);
     ml->setContentsMargins(0, 0, 0, 0);
     auto *rPrimary = new QRadioButton(experimental ? tr("CCD0 only") : tr("CCD0 only (%1 slots)").arg(SLOTS_PER_CCD));

@@ -199,7 +199,14 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
         using namespace pageparts;
         centred({intro, note_, static_cast<QLabel *>(row->itemAt(0)->widget())});
         glyphs::button(bRefresh, "sync");
-        root->addWidget(new ActionBar(gpuReset_, primary(bRefresh), cpuReset_));
+        static_cast<QLabel *>(row->itemAt(0)->widget())->setWordWrap(true);
+        for (const auto &[box, brief] : {std::pair{gpuReset_, tr("GPU curve back to stock after an Xid")},
+                                         std::pair{cpuReset_, tr("CPU curve back to stock after a machine check")}}) {
+            box->setAccessibleName(box->text());
+            box->setToolTip(box->toolTip().isEmpty() ? box->text() : box->text() + QLatin1Char('\n') + box->toolTip());
+            box->setText(brief);
+        }
+        finish(root, new ActionBar(gpuReset_, primary(bRefresh), cpuReset_));
     }
     if (!theme::experimentalEnabled()) root->addWidget(tests, 1);
     const auto cpuBox = [this]() -> QWidget * {

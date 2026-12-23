@@ -211,6 +211,10 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     glyphs::button(configNow, "archive");
     connect(configNow, &QPushButton::clicked, this, &BackupPage::configBackup);
     addConfigRow(new QLabel(tr("Backup contents")), cr);
+    if (theme::experimentalEnabled()) {
+        cr->addStretch(1);
+        cv->addWidget(ci, configRow++, 1);
+    }
     auto *archives = new QHBoxLayout;
     auto *restoreConfig = action(tr("Restore selected…"), archives);
     glyphs::button(restoreConfig, "history");

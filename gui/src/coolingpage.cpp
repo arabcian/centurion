@@ -269,7 +269,7 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
         remind->insertStretch(0, 1);
         centred({context_, live_, verdict_});
         for (QLabel *l : findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) if (l->wordWrap()) l->setAlignment(Qt::AlignCenter);
-        root->addWidget(new ActionBar(strip({forget_, baseline_}), new Keys(length_, primary(run_), fanMax_), strip({cancel_, pareto, compare_})));
+        finish(root, new ActionBar(strip({forget_, baseline_}), new Keys(length_, primary(run_), fanMax_), strip({cancel_, pareto, compare_})));
     }
     connect(run_, &QPushButton::clicked, this, &CoolingPage::start);
     connect(compare_, &QPushButton::clicked, this, &CoolingPage::compareSelected);

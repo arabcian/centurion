@@ -103,7 +103,7 @@ KernelParamsPage::KernelParamsPage(QWidget *parent) : QWidget(parent) {
         filter_->setFixedWidth(420);
         filter_->setProperty("pill", true);
         lay->insertWidget(1, (new ActionBar(scope_, filter_, export_))->bare());
-        lay->addWidget(new ActionBar(nullptr, primary(btn), nullptr));
+        finish(lay, new ActionBar(nullptr, primary(btn), nullptr));
     }
     const auto stateKey=workspace::key(theme::experimentalEnabled(),QStringLiteral("health/kernel-parameters"));
     const auto saved=workspace::read(stateKey);

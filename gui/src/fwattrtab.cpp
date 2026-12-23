@@ -860,6 +860,9 @@ void FwattrTab::rebuild() {
                     kept.setRetainSizeWhenHidden(true);  // a note in place of the rail hides the value, not its column
                     spin->setSizePolicy(kept);
                     apply->setObjectName(QStringLiteral("limitApply"));
+                    QFont heavy = apply->font();  // a changed row names its key in bold
+                    heavy.setBold(true);
+                    apply->setMinimumWidth(std::max(64, QFontMetrics(heavy).horizontalAdvance(apply->text()) + 30));
                     auto *delta = new QLabel;
                     delta->setProperty("role", "limitDelta");
                     delta->setProperty("domain", right ? "gpu" : "cpu");

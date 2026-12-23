@@ -19,7 +19,7 @@ checks = {
         'row.spin->setVisible(note.isEmpty())', 'row.slider->setVisible(note.isEmpty())',
         'connect(rescan_, &QPushButton::clicked, this, &FwattrTab::rebuild)']),
     'Firmware still locks non-Custom profile': 'refreshLockState()' in fw and 'setBusy(busy_)' in fw,
-    'Scenes automation is visible under the editor, one real box': scenes.count('autoBox = new QGroupBox') == 1 and 'body->addWidget(new ActionBar(strip({auto_, muted(tr("On AC")), onAc_' in scenes and 'right->addWidget(autoBox)' in scenes,
+    'Scenes automation is visible under the editor, one real box': scenes.count('autoBox = new QGroupBox') == 1 and 'body->addWidget(new ActionBar(new FoldRow({auto_, strip({muted(tr("On AC")), onAc_' in scenes and 'right->addWidget(autoBox)' in scenes,
     'Home original controls and EC plot': 'homeWorkspace' in home and 'temperaturePlot_->append(cpu, gpu)' in home,
     'Ryzen original slot widgets and diagnostics': 'slots_.append({ccd, s, e, d, id, cppc, mhz, volt, watt})' in ryzen and 'ACTIVITY LOG' in ryzen,
     'NVIDIA real curve editor and on-demand logs': 'vf_ = new VfCurveWidget' in nvidia and 'ACTIVITY LOG' in nvidia,

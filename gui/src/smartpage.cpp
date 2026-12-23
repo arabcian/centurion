@@ -227,7 +227,7 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     if (theme::experimentalEnabled()) {
         using namespace pageparts;
         centred({about, status_, alert_});
-        v->addWidget(new ActionBar(automatic_, new Keys(detailsButton_, primary(run), history), nullptr));
+        finish(v, new ActionBar(automatic_, new Keys(detailsButton_, primary(run), history), nullptr));
         history->setObjectName(QStringLiteral("openDriveHistory"));
     }
     connect(detailsButton_, &QPushButton::toggled, this, [this](bool checked) {

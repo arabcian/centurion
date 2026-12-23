@@ -888,7 +888,6 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         eventSearch_->setProperty("pill", true);
         auto *find = (new ActionBar(strip({componentFilter_, clearFilters_}), eventSearch_, strip({technicalEvents_, severityFilter_})))->bare();
         root->insertWidget(root->indexOf(eventSplit), find);
-        root->addWidget(new ActionBar(bNotify, new Keys(bSeen, primary(bScan), timelineButton), nullptr));
     }
 
     aer_ = new QLabel;
@@ -932,6 +931,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     root->addWidget(technicalPanel);
     technicalPanel->setVisible(false);
     connect(technicalEvents_, &QCheckBox::toggled, technicalPanel, &QWidget::setVisible);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        eventSplit->setMinimumHeight(210);
+        finish(root, new ActionBar(bNotify, new Keys(bSeen, primary(bScan), timelineButton), nullptr));
+    }
 
     uiPerf.finish();
     perfprobe::HealthSpan monitorPerf("health_monitor_setup");

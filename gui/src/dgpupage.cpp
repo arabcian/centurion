@@ -458,7 +458,7 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     if (theme::experimentalEnabled()) {
         using namespace pageparts;
         centred({verdict_, hint});
-        root->addWidget(new ActionBar(awake_, new Keys(bCopy, primary(bRefresh), closeProcess_), enablePm_));
+        finish(root, new ActionBar(awake_, new Keys(bCopy, primary(bRefresh), closeProcess_), enablePm_));
     }
 
     timer_ = new QTimer(this);

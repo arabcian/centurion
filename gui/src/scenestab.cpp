@@ -1297,7 +1297,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         }
         for (QComboBox *c : {onAc_, onBattery_}) c->setMinimumWidth(112);
         rulesNote_->setWordWrap(false);
-        body->addWidget(new ActionBar(strip({auto_, muted(tr("On AC")), onAc_, muted(tr("On battery")), onBattery_}), strip({rules, rulesNote_}),
+        body->addWidget(new ActionBar(new FoldRow({auto_, strip({muted(tr("On AC")), onAc_}), strip({muted(tr("On battery")), onBattery_})}, theme::GAP_M), strip({rules, rulesNote_}),
                                       strip({resume_, mangohud_}, theme::GAP_L)));
         status_->setAlignment(Qt::AlignCenter);
         status_->hide();

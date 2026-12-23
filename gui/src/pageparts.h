@@ -68,25 +68,101 @@ private:
     const int limit_;
 };
 
-/// The primary action between two others. These keep one width, so the primary stands in the exact middle.
-class Keys final : public QWidget {
+/// A group that takes more lines when a bar has no room for it on one.
+class Folding : public QWidget {
 public:
-    Keys(QWidget *before, QWidget *primary, QWidget *after) : sides_{before, after} {
-        auto *row = new QHBoxLayout(this);
-        row->setContentsMargins(0, 0, 0, 0);
-        row->setSpacing(theme::GAP_S);
-        for (QWidget *w : {before, primary, after}) row->addWidget(w, 0, Qt::AlignVCenter);
+    virtual void fold(int room) = 0;
+    virtual int narrow() const = 0;  ///< the least width it can take
+};
+
+/// The primary action with its two companions, which are equally wide, so the primary stays on the middle axis.
+/// Without room for three beside each other the companions stand under it.
+class Keys final : public Folding {
+public:
+    Keys(QWidget *before, QWidget *primary, QWidget *after) : sides_{before, after}, primary_(primary), grid_(new QGridLayout(this)) {
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setSpacing(theme::GAP_S);
+        place();
     }
+    void fold(int room) override {
+        const bool two = room < 2 * side() + own(primary_) + 2 * theme::GAP_S, even = !two || room >= 2 * side() + theme::GAP_S;
+        if (even != even_) {
+            even_ = even;
+            for (QWidget *w : sides_) w->setMinimumWidth(even ? side() : 0);
+        }
+        if (two == two_) return;
+        two_ = two;
+        place();
+    }
+    int narrow() const override { return std::max(sides_[0]->sizeHint().width() + sides_[1]->sizeHint().width() + theme::GAP_S, own(primary_)); }
 protected:
     bool event(QEvent *e) override {
         if (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show) {
-            const int side = std::max(sides_[0]->sizeHint().width(), sides_[1]->sizeHint().width());
-            for (QWidget *w : sides_) if (w->minimumWidth() != side) w->setMinimumWidth(side);
+            const int wide = side();
+            if (even_) for (QWidget *w : sides_) if (w->minimumWidth() != wide) w->setMinimumWidth(wide);
         }
         return QWidget::event(e);
     }
 private:
-    QWidget *sides_[2];
+    static int own(const QWidget *w) { return std::max(w->sizeHint().width(), w->minimumWidth()); }
+    int side() const { return std::max(sides_[0]->sizeHint().width(), sides_[1]->sizeHint().width()); }
+    void place() {
+        for (QWidget *w : {sides_[0], primary_, sides_[1]}) grid_->removeWidget(w);
+        if (two_) {
+            grid_->addWidget(primary_, 0, 0, 1, 2, Qt::AlignCenter);
+            for (int i : {0, 1}) grid_->addWidget(sides_[i], 1, i, Qt::AlignVCenter);
+        } else {
+            int column = 0;
+            for (QWidget *w : {sides_[0], primary_, sides_[1]}) grid_->addWidget(w, 0, column++, Qt::AlignVCenter);
+        }
+    }
+    QWidget *sides_[2], *primary_;
+    QGridLayout *grid_;
+    bool two_ = false, even_ = true;
+};
+
+/// Switches or tiles in one line, in two columns (an even number of them), or under each other.
+class FoldRow final : public Folding {
+public:
+    explicit FoldRow(const QList<QWidget *> &parts, int spacing = theme::GAP_L) : parts_(parts), columns_(int(parts.size())), grid_(new QGridLayout(this)) {
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setHorizontalSpacing(spacing);
+        grid_->setVerticalSpacing(theme::GAP_XS);
+        place();
+    }
+    void fold(int room) override {
+        int columns = 1;
+        for (int c : {int(parts_.size()), parts_.size() % 2 ? 1 : 2}) if (wide(c) <= room) { columns = c; break; }
+        if (columns == columns_) return;
+        columns_ = columns;
+        place();
+    }
+    int narrow() const override { return wide(1); }
+    QSize sizeHint() const override { return {wide(columns_), grid_->sizeHint().height()}; }
+    QSize minimumSizeHint() const override { return {narrow(), grid_->minimumSize().height()}; }
+protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QWidget::resizeEvent(e);
+        if (!qobject_cast<QFrame *>(parentWidget())) fold(width());  // in a bar, the bar decides
+    }
+private:
+    int wide(int columns) const {
+        int sum = (columns - 1) * grid_->horizontalSpacing();
+        for (int c = 0; c < columns; ++c) {
+            int own = 0;
+            for (int i = c; i < parts_.size(); i += columns) own = std::max(own, std::max(parts_.at(i)->sizeHint().width(), parts_.at(i)->minimumWidth()));
+            sum += own;
+        }
+        return sum;
+    }
+    void place() {
+        for (QWidget *w : parts_) grid_->removeWidget(w);
+        for (int i = 0; i < parts_.size(); ++i) grid_->addWidget(parts_.at(i), i / columns_, i % columns_);
+        updateGeometry();
+    }
+    const QList<QWidget *> parts_;
+    int columns_;
+    QGridLayout *grid_;
 };
 
 /// The one action a page is for.
@@ -122,7 +198,10 @@ public:
     }
     QSize minimumSizeHint() const override {
         int widest = 0;
-        for (const QWidget *part : parts_) if (shown(part)) widest = std::max(widest, need(part).width());
+        for (const QWidget *part : parts_) if (shown(part)) {
+            const auto *folding = dynamic_cast<const Folding *>(part);
+            widest = std::max(widest, folding ? folding->narrow() : std::min(need(part).width(), part->hasHeightForWidth() ? 240 : QWIDGETSIZE_MAX));
+        }
         return {widest + 2 * side_, height_};
     }
     QSize sizeHint() const override { return {600, height_}; }
@@ -144,6 +223,7 @@ private:
     void arrange() {
         const int wide = width() - 2 * side_;
         QSize size[3];
+        for (QWidget *part : parts_) if (auto *folding = dynamic_cast<Folding *>(part)) folding->fold(wide);
         for (int i = 0; i < 3; ++i) if (shown(parts_[i])) size[i] = need(parts_[i]);
         const auto put = [this](int i, int x, int y, int w, int row, const QSize &own) {
             if (shown(parts_[i])) parts_[i]->setGeometry(x, y + (row - own.height()) / 2, w, own.height());
@@ -157,6 +237,8 @@ private:
             put(2, width() - side_ - size[2].width(), y, size[2].width(), row, size[2]);
             y += row;
         } else {
+            for (int i = 0; i < 3; ++i)  // text in it wraps to the room there is
+                if (size[i].width() > wide && parts_[i]->hasHeightForWidth()) size[i] = {wide, parts_[i]->heightForWidth(wide)};
             const auto line = [&](std::initializer_list<int> group) {
                 int tall = 0;
                 for (int i : group) tall = std::max(tall, size[i].height());
@@ -182,6 +264,34 @@ private:
     QWidget *parts_[3];
     int side_ = 18, edge_ = 9, low_ = 38, height_ = 56;
 };
+
+/// Closes a page with its bar. In a low window everything above the bar scrolls, so no control is out of reach.
+inline void finish(QVBoxLayout *page, ActionBar *bar) {
+    auto *body = new QWidget;
+    auto *column = new QVBoxLayout(body);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(page->spacing());
+    for (int n = page->count(), i = 0; i < n; ++i) {
+        const int stretch = page->stretch(0);
+        QLayoutItem *item = page->takeAt(0);
+        if (QWidget *w = item->widget()) {
+            if (qobject_cast<QAbstractScrollArea *>(w) && w->minimumHeight() < 130 && w->maximumHeight() > 130) w->setMinimumHeight(130);
+            column->addWidget(w, stretch, item->alignment());
+            delete item;
+        } else if (QLayout *l = item->layout()) {
+            l->setParent(nullptr);
+            column->addLayout(l, stretch);
+        } else column->addItem(item);
+    }
+    auto *scroll = even(new QScrollArea);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    body->setMinimumWidth(1);  // as wide as the page: what has too little room shortens itself
+    scroll->setWidget(body);
+    page->addWidget(scroll, 1);
+    page->addWidget(bar);
+}
 
 /// "56 °C" with a small unit, as rich text. No number: a dash alone.
 inline QString figure(const QString &reading) {

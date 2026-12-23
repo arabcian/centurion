@@ -395,8 +395,8 @@ static bool setTokens(const QString &id, const QStringList &colors) {
 void load() {
     g_typography = typographyPreference();
     g_compact = settings().value(QStringLiteral("ui/compact_density"), false).toBool();
-    g_navColor = settings().value(QStringLiteral("ui/nav_icon_colors"), true).toBool();
     g_experimental = readExperimentalChoice();
+    g_navColor = settings().value(QStringLiteral("ui/nav_icon_colors"), g_experimental).toBool();
     const QString accent = settings().value(QStringLiteral("ui/accent")).toString();
     g_accent = validPaletteColor(accent) ? accent : QString();
     const QString want = settings().value(QStringLiteral("theme")).toString();
