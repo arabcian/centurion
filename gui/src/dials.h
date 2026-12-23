@@ -113,7 +113,7 @@ protected:
         ring(p, rect(), share_.value_or(0), token(*ink_), width() * 0.085);
         QFont f = font();
         if (!theme::displayFamily().isEmpty()) f.setFamily(theme::displayFamily());
-        f.setPixelSize(int(width() * 0.25));
+        f.setPixelSize(int(width() * (text_.size() > 4 ? 0.17 : 0.25)));
         f.setWeight(QFont::DemiBold);
         p.setFont(f);
         p.setPen(token(theme::FG));

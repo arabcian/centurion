@@ -496,7 +496,7 @@ QString rgba(const char *hex, double alpha) {
 
 QString banner(const char *color, const QString &selector) {
     const QString body = QStringLiteral("background: %1; border: 1px solid %2; border-radius: %3px; color: %4;")
-                             .arg(rgba(color, 0.08), rgba(color, 0.34)).arg(RADIUS - 1).arg(FG);
+                             .arg(rgba(color, 0.08), rgba(color, 0.34)).arg(experimentalEnabled() ? 10 : RADIUS - 1).arg(FG);
     return selector.isEmpty() ? body : selector + QStringLiteral(" { ") + body + QStringLiteral(" }");
 }
 
@@ -1135,6 +1135,10 @@ QSlider#miniSlider::sub-page:horizontal { border-radius: 2px; }
 QSlider#miniSlider::handle:horizontal { border-width: 2px; width: 6px; height: 6px; margin: -3px 0; border-radius: 5px; }
 /* Firmware: one row per limit. The processor side wears the accent, the graphics side purple; the number is
    the brightest thing in its row. */
+QPushButton#expRound[arrow="true"] { font-size: 16pt; padding: 0 0 3px 0; }
+QLineEdit#pillSearch { border-radius: 15px; min-height: 30px; padding: 0 14px; }
+QLabel#emptyPage { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-radius: 20px; padding: 40px; font-size: 11pt; }
+QLabel#troubleNote { background: @WELL_FACE; border: 1px solid @WARN; border-radius: 14px; padding: 10px 14px; }
 QLabel#countBadge { background: @ACCENT; color: @ON_ACCENT; font-weight: 700; min-width: 22px; min-height: 22px; border-radius: 11px; }
 
 QFrame#limitRow { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 18px; }
@@ -1181,6 +1185,27 @@ QListView::item:selected { border-left: 0; border-radius: 6px; }
 
 /* Home: dials, tiles and the device cards. */
 QGroupBox#homePlain { background: transparent; border: 0; padding: 0; }
+QPushButton#segmentKey { background: transparent; color: @FG_DIM; border: 1px solid transparent; border-radius: 13px; padding: 0 14px; min-height: 26px; font-weight: 500; }
+QPushButton#segmentKey:hover { color: @FG; background: @HILITE; }
+QPushButton#segmentKey:pressed { background: @SEG_ON; color: @FG; }
+QPushButton#segmentKey:focus { border-color: @ACCENT; }
+QPushButton#segmentKey:disabled { color: @MUTED; }
+QToolButton#paintSwatch { background: @PIT; border: 1px solid @RIM; border-radius: 15px; padding: 0; }
+QToolButton#paintSwatch:hover, QToolButton#paintSwatch:focus { border-color: @ACCENT; }
+QToolButton#effectTile { background: @WELL_FACE; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 13px; padding: 4px 6px; font-weight: 500; }
+QToolButton#effectTile:hover { color: @FG; border-color: @RIM; }
+QToolButton#effectTile:checked { background: @SEG_ON; color: @FG; border: 1px solid @ACCENT; font-weight: 600; }
+QToolButton#effectTile:focus { border-color: @ACCENT; }
+QToolButton#effectTile:disabled { color: @MUTED; }
+QToolButton#liveLetters, QToolButton#liveWasd, QToolButton#rrBackground, QToolButton[key="true"] { background: @KEY; color: @FG; border: 1px solid @RIM; border-top-color: @KEY_LIT; border-radius: 10px; padding: 5px 11px; }
+QToolButton#rrBackground { padding: 3px 20px 3px 6px; }
+QToolButton[key="true"]:hover, QToolButton#liveLetters:hover, QToolButton#liveWasd:hover, QToolButton#rrBackground:hover { border-color: @ACCENT; }
+QToolButton[key="true"]:disabled, QToolButton#liveLetters:disabled, QToolButton#liveWasd:disabled, QToolButton#rrBackground:disabled { color: @MUTED; background: transparent; }
+QToolButton#rrBackground::menu-button { background: transparent; border: 0; width: 17px; }
+QListWidget#effectList { background: transparent; border: 0; outline: 0; padding: 0; }
+QListWidget#effectList::item { background: @WELL_FACE; border: 1px solid @BORDER_SOFT; border-radius: 14px; padding: 8px 10px; margin: 0 0 7px 0; color: @FG_DIM; }
+QListWidget#effectList::item:hover { border-color: @RIM; color: @FG; }
+QListWidget#effectList::item:selected { background: @SEG_ON; border-color: @SEG_RIM; border-top-color: @GLASS_LIT; color: @FG; }
 QCheckBox#segment { background: @PIT; color: @FG_DIM; border: 1px solid @PIT_EDGE; border-radius: 12px; padding: 0 10px; spacing: 0;
     min-height: 22px; max-height: 22px; }
 QCheckBox#segment::indicator { width: 0; height: 0; border: 0; image: none; background: transparent; }
@@ -1317,7 +1342,8 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
     // The marks are pictures drawn for dark palettes. Light surfaces take the darker chevrons (and the light ones
     // for "off"); a deep accent takes the light check mark.
     if (isLight) {
-        s.replace(QStringLiteral("-off.png)"), QStringLiteral("-OFF.png)"));
+        for (const auto &way : {QStringLiteral("chev-down"), QStringLiteral("chev-up")})
+            s.replace(way + QStringLiteral("-off.png)"), way + QStringLiteral("-OFF.png)"));
         for (const auto &way : {QStringLiteral("chev-down"), QStringLiteral("chev-up")})
             s.replace(way + QStringLiteral(".png)"), way + QStringLiteral("-off.png)"));
         s.replace(QStringLiteral("-OFF.png)"), QStringLiteral(".png)"));

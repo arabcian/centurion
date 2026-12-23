@@ -1,4 +1,6 @@
 #include "lampcanvas.h"
+#include "glyphs.h"
+#include "keylight.h"
 #include "kblayout.h"
 #include "theme.h"
 
@@ -394,19 +396,39 @@ void LampCanvas::paintEvent(QPaintEvent *) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setRenderHint(QPainter::TextAntialiasing);
+    const bool studio = theme::experimentalEnabled();
     if (keys_.isEmpty()) {
         painter.setPen(themed(theme::MUTED));
+        if (studio) {  // the picture over the line, both in the middle
+            const double side = std::clamp(height() * 0.18, 36.0, 84.0);
+            glyphs::paint(painter, QRectF(rect().center().x() - side / 2, rect().center().y() - side, side, side), QStringLiteral("keyboard"), dials::alpha(themed(theme::MUTED), 0.55));
+            painter.setPen(themed(theme::MUTED));
+            painter.drawText(rect().adjusted(16, rect().height() / 2 + 14, -16, -8), Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, placeholder_);
+            return;
+        }
         painter.drawText(rect().adjusted(16, 16, -16, -16), Qt::AlignCenter | Qt::TextWordWrap, placeholder_);
         return;
     }
     // The keyboard deck: a recessed plate the caps sit on.
     const QRectF plate = place(bounds_).adjusted(-12, -12, 12, 12);
+    if (studio) {
+        keylight::deck(painter, plate, 18);
+        painter.save();
+        QPainterPath inside;
+        inside.addRoundedRect(plate.adjusted(1, 1, -1, -1), 18, 18);
+        painter.setClipPath(inside, Qt::IntersectClip);
+        const double keyHeight = keys_.isEmpty() ? 20 : place(keys_.first().rect).height();
+        for (const Key &k : keys_) if (const auto c = color(k)) keylight::spill(painter, place(k.rect), *c, keyHeight, false);
+        painter.restore();
+    }
     QLinearGradient deckFill(plate.topLeft(), plate.bottomLeft());
     deckFill.setColorAt(0, themed(theme::WELL));
     deckFill.setColorAt(1, themed(theme::BG1));
-    painter.setPen(QPen(themed(theme::BORDER), 1));
-    painter.setBrush(deckFill);
-    painter.drawRoundedRect(plate, 14, 14);
+    if (!studio) {
+        painter.setPen(QPen(themed(theme::BORDER), 1));
+        painter.setBrush(deckFill);
+        painter.drawRoundedRect(plate, 14, 14);
+    }
 
     const double gap = std::max(1.2, place(bounds_).height() * 0.0055);  // the space between caps, half on each side
     QFont font = this->font();
@@ -419,7 +441,8 @@ void LampCanvas::paintEvent(QPaintEvent *) {
         const auto light = color(k);
         const bool lit = light.has_value();
         const QColor fill = light.value_or(themed(theme::BG3));
-        if (lit && luminance(fill) > 0.04) {
+        if (studio) keylight::cap(painter, outline(cap, foot, 0, radius), light.value_or(QColor()));
+        if (!studio && lit && luminance(fill) > 0.04) {
             // A soft halo around a lit cap, as the LED light spills around a real key.
             QColor halo = fill;
             halo.setAlphaF(0.22);
@@ -432,7 +455,7 @@ void LampCanvas::paintEvent(QPaintEvent *) {
         face.setColorAt(1, fill.darker(lit ? 108 : 104));
         painter.setPen(QPen(lit ? fill.darker(135) : themed(theme::BORDER), 1));
         painter.setBrush(face);
-        painter.drawPath(outline(cap, foot, 0, radius));
+        if (!studio) painter.drawPath(outline(cap, foot, 0, radius));
         if (k.id == hover_ && interactive_ && isEnabled()) {
             painter.setPen(QPen(themed(theme::ACCENT), 2));
             painter.setBrush(Qt::NoBrush);
@@ -457,7 +480,7 @@ void LampCanvas::paintEvent(QPaintEvent *) {
             }
             painter.setFont(font);
             const QColor ink = luminance(fill) > 0.5 ? QColor(20, 22, 28) : QColor(242, 242, 246);
-            painter.setPen(ink);
+            painter.setPen(studio ? keylight::legend(light.value_or(QColor())) : ink);
             painter.drawText(cap, Qt::AlignCenter, metrics.elidedText(text, Qt::ElideRight, cap.width() * 0.92));
         }
         if (mark != marks_.cend() && !mark->badge.isEmpty()) {
@@ -479,7 +502,7 @@ void LampCanvas::paintEvent(QPaintEvent *) {
     for (const Key &k : strips_) {
         const QRectF bar = place(k.rect);
         const double radius = layout_.roles.isEmpty() ? 0 : bar.height() / 2;
-        painter.setBrush(color(k).value_or(themed(theme::BG3)));
+        painter.setBrush(color(k).value_or(studio ? dials::blend(keylight::night(), keylight::cream(), 0.12) : themed(theme::BG3)));
         painter.drawRoundedRect(bar, radius, radius);
     }
     painter.setRenderHint(QPainter::Antialiasing);

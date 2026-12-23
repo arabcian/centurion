@@ -371,6 +371,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     outer->addWidget(tabs);
     curveControls_ = new QWidget;
     auto *curveScroll = new QScrollArea;
+    if (theme::experimentalEnabled()) pageparts::even(curveScroll);
     curveScroll->setFrameShape(QFrame::NoFrame);
     curveScroll->setWidgetResizable(true);
     curveScroll->setWidget(curveControls_);

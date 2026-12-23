@@ -747,6 +747,7 @@ void FwattrTab::rebuild() {
     for (auto it = byDev.cbegin(); it != byDev.cend(); ++it) {
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
+        if (theme::experimentalEnabled()) pageparts::even(scroll);
         auto *page = new QWidget;
         auto *pl = new QVBoxLayout(page);
         const bool studio = theme::experimentalEnabled();

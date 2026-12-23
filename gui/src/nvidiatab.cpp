@@ -332,7 +332,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     if (theme::experimentalEnabled()) {
         auto *outer = new QVBoxLayout(this);
         outer->setContentsMargins(0, 0, 0, 0);
-        auto *scroll = new QScrollArea;
+        auto *scroll = pageparts::even(new QScrollArea);
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setWidgetResizable(true);
         workspace = new QWidget;

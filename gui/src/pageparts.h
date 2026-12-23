@@ -5,6 +5,10 @@
 #include "livetiles.h"
 #include "theme.h"
 
+#include <QComboBox>
+#include <QStyleOption>
+#include <QStylePainter>
+#include <QPushButton>
 #include <QEvent>
 #include <QFrame>
 #include <QGridLayout>
@@ -13,6 +17,8 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QWheelEvent>
@@ -27,6 +33,20 @@ inline QWidget *strip(std::initializer_list<QWidget *> parts, int spacing = them
     row->setSpacing(spacing);
     for (QWidget *part : parts) if (part) row->addWidget(part, 0, Qt::AlignVCenter);
     return host;
+}
+
+/// A scrolling page keeps its middle: what the bar takes at the right is left free at the left too.
+inline QScrollArea *even(QScrollArea *area) {
+    QObject::connect(area->verticalScrollBar(), &QScrollBar::rangeChanged, area, [area](int, int max) {
+        QLayout *page = area->widget() ? area->widget()->layout() : nullptr;
+        if (!page) return;
+        QMargins m = page->contentsMargins();
+        const int bar = max > 0 ? area->verticalScrollBar()->sizeHint().width() : 0;
+        if (m.left() == m.right() + bar) return;
+        m.setLeft(m.right() + bar);
+        page->setContentsMargins(m);
+    });
+    return area;
 }
 
 /// Hidden by the page, not merely not shown yet.
@@ -491,5 +511,128 @@ private:
     QWidget *row_;
     bool beside_ = false;
 };
+
+/// Three equal panels in a row. Without the room the two sides stand together and the middle one goes under them, then
+/// all three stack.
+class Triptych final : public QWidget {
+public:
+    Triptych(QWidget *left, QWidget *centre, QWidget *right, int least = 0) : grid_(new QGridLayout(this)), parts_{left, centre, right}, least_(least) {
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setSpacing(theme::GAP_M);
+        grid_->setSizeConstraint(QLayout::SetNoConstraint);
+        for (QWidget *w : parts_) w->setParent(this);
+        arrange();
+    }
+    QSize minimumSizeHint() const override { return {need(), grid_->minimumSize().height()}; }
+    QSize sizeHint() const override { return minimumSizeHint(); }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) arrange();
+        return QWidget::event(e);
+    }
+private:
+    int need() const {
+        int widest = 0;
+        for (const QWidget *w : parts_) widest = std::max(widest, w->minimumSizeHint().width());
+        return widest;
+    }
+    void arrange() {
+        const int each = std::max(need(), least_), gap = theme::GAP_M;
+        const int mode = !isVisible() || width() >= 3 * each + 2 * gap ? 1 : width() >= 2 * each + gap ? 2 : 3;
+        if (mode == mode_) return;
+        mode_ = mode;
+        for (QWidget *w : parts_) grid_->removeWidget(w);
+        for (int i = 0; i < 3; ++i) { grid_->setColumnStretch(i, 0); grid_->setColumnMinimumWidth(i, 0); grid_->setRowStretch(i, 0); }
+        if (mode == 1) for (int i = 0; i < 3; ++i) grid_->addWidget(parts_[i], 0, i);
+        else if (mode == 2) { grid_->addWidget(parts_[0], 0, 0); grid_->addWidget(parts_[2], 0, 1); grid_->addWidget(parts_[1], 1, 0, 1, 2); }
+        else { grid_->addWidget(parts_[0], 0, 0); grid_->addWidget(parts_[2], 1, 0); grid_->addWidget(parts_[1], 2, 0); }
+        for (int c = 0; c < 4 - mode; ++c) { grid_->setColumnStretch(c, 1); grid_->setColumnMinimumWidth(c, 1); }
+        for (int row = 0; row < mode; ++row) grid_->setRowStretch(row, 1);
+        updateGeometry();
+    }
+    QGridLayout *grid_;
+    QWidget *parts_[3];
+    const int least_;
+    int mode_ = 0;
+};
+
+/// A wide middle between two narrow sides of one width. Without the room the middle stands over both sides, then all
+/// three stack.
+class Flanks final : public QWidget {
+public:
+    Flanks(QWidget *left, QWidget *centre, QWidget *right, int side, int middle) : grid_(new QGridLayout(this)), parts_{left, centre, right}, side_(side), middle_(middle) {
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setSpacing(theme::GAP_M);
+        grid_->setSizeConstraint(QLayout::SetNoConstraint);
+        for (QWidget *w : parts_) w->setParent(this);
+        arrange();
+    }
+    /// 1 side by side, 2 the middle on top, 3 stacked.
+    int mode() const { return mode_; }
+    QSize minimumSizeHint() const override { return {std::max({need(0), need(1), need(2)}), grid_->minimumSize().height()}; }
+    QSize sizeHint() const override { return minimumSizeHint(); }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) arrange();
+        return QWidget::event(e);
+    }
+private:
+    int need(int i) const { return parts_[i]->minimumSizeHint().width(); }
+    void arrange() {
+        const int side = std::max({side_, need(0), need(2)}), gap = theme::GAP_M;
+        const int mode = width() >= 2 * side + std::max(middle_, need(1)) + 2 * gap ? 1 : width() >= 2 * side + gap ? 2 : 3;
+        if (mode == mode_ && side == held_) return;
+        mode_ = mode;
+        held_ = side;
+        for (QWidget *w : parts_) grid_->removeWidget(w);
+        for (int i = 0; i < 3; ++i) { grid_->setColumnStretch(i, 0); grid_->setColumnMinimumWidth(i, 0); grid_->setRowStretch(i, 0); }
+        if (mode == 1) {
+            for (int i = 0; i < 3; ++i) grid_->addWidget(parts_[i], 0, i);
+            grid_->setColumnMinimumWidth(0, side);
+            grid_->setColumnMinimumWidth(2, side);
+            grid_->setColumnStretch(1, 1);
+            grid_->setRowStretch(0, 1);
+        } else {
+            grid_->addWidget(parts_[1], 0, 0, 1, mode == 2 ? 2 : 1);
+            grid_->addWidget(parts_[0], 1, 0);
+            if (mode == 2) grid_->addWidget(parts_[2], 1, 1);
+            else grid_->addWidget(parts_[2], 2, 0);
+            for (int c = 0; c < (mode == 2 ? 2 : 1); ++c) { grid_->setColumnStretch(c, 1); grid_->setColumnMinimumWidth(c, 1); }
+            grid_->setRowStretch(0, 2);
+            grid_->setRowStretch(1, 1);
+        }
+        for (int i : {0, 2}) parts_[i]->setMaximumWidth(mode == 1 ? side : QWIDGETSIZE_MAX);
+        updateGeometry();
+    }
+    QGridLayout *grid_;
+    QWidget *parts_[3];
+    const int side_, middle_;
+    int mode_ = 0, held_ = 0;
+};
+
+/// A choice whose text is cut with "…" instead of at the edge.
+class Choice final : public QComboBox {
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QStylePainter p(this);
+        QStyleOptionComboBox o;
+        initStyleOption(&o);
+        p.drawComplexControl(QStyle::CC_ComboBox, o);
+        const int room = style()->subControlRect(QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this).width() - 6;
+        o.currentText = fontMetrics().elidedText(o.currentText, Qt::ElideRight, room);
+        p.drawControl(QStyle::CE_ComboBoxLabel, o);
+    }
+};
+
+/// Momentary keys in one rail, as the segments of a choice are.
+inline QFrame *rail(std::initializer_list<QPushButton *> keys) {
+    auto *host = new QFrame;
+    host->setObjectName(QStringLiteral("segmentRail"));
+    auto *row = new QHBoxLayout(host);
+    row->setContentsMargins(3, 3, 3, 3);
+    row->setSpacing(2);
+    for (QPushButton *key : keys) { key->setObjectName(QStringLiteral("segmentKey")); row->addWidget(key); }
+    return host;
+}
 
 }  // namespace pageparts

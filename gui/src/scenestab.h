@@ -29,6 +29,10 @@ private:
     QString status_, lastApply_;
     const char *statusColor_ = nullptr;
     bool applying_ = false;
+    // The last apply step by step, for the ring and its lists (Experimental). Empty: only lastApply_ says something.
+    struct Step { QString name, state, outcome, detail; };
+    QList<Step> steps_;
+    QString stepsHead_;
 };
 
 class QListWidgetItem;
@@ -79,7 +83,8 @@ private:
     SceneEngine *eng_;
     SceneTabState *state_;
     QListWidget *list_;
-    QGroupBox *editor_;
+    QWidget *editor_;
+    QGroupBox *editorBox_ = nullptr;  // Classic: the framed editor with the scene's name
     QComboBox *profile_, *cpu_ = nullptr, *gpu_, *tuning_;
     QComboBox *fan_ = nullptr;
     QComboBox *lightProfile_ = nullptr, *lightBright_ = nullptr;  // only with a Spectrum keyboard
@@ -118,8 +123,12 @@ private:
     QComboBox *onAc_, *onBattery_;
     QLabel *power_, *status_, *empty_;
     QLabel *rulesNote_ = nullptr;
-    QTreeWidget *rulesView_ = nullptr;  // Experimental: the rules, readable without opening their dialog
+    QPushButton *rules_ = nullptr;
+    QWidget *shelf_ = nullptr;  // Experimental: the row of scene cards with its two arrows
     QLabel *lastApply_ = nullptr, *noApply_ = nullptr;
+    // Experimental: the last apply as a ring with its counts, what went wrong, and what went through.
+    class ApplyCard;
+    ApplyCard *applyCard_ = nullptr;
 
     QJsonObject studio_;
     void editStudio();
