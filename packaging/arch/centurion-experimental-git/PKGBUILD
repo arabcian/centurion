@@ -1,16 +1,17 @@
 # Maintainer: Cihan <arabcian@users.noreply.github.com>
-# File layout: packaging/install-files.sh (same list as install.sh).
-pkgname=centurion
-# Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
-epoch=1
-pkgver=0.9.0
+# Built from the experimental branch. File layout: packaging/install-files.sh (same list as install.sh).
+pkgname=centurion-experimental-git
+pkgver=2026.12.0.r0.g0000000
 pkgrel=1
-pkgdesc='Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops'
+pkgdesc='Centurion with the new interface: power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops'
 arch=('x86_64')
 url='https://github.com/arabcian/centurion'
 license=('GPL-3.0-or-later' 'OFL-1.1')
 depends=('qt6-base' 'qt6-svg' 'qt6-multimedia-ffmpeg' 'polkit' 'libxkbcommon' 'wayland' 'libpipewire' 'layer-shell-qt' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
-makedepends=('cargo' 'cmake' 'qt6-tools')
+makedepends=('cargo' 'cmake' 'qt6-tools' 'git')
+# Same files, helpers and polkit actions as centurion: one replaces the other.
+provides=('centurion')
+conflicts=('centurion')
 optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'libpulse: audio-reactive keyboard lighting via parec'
             'nvidia-utils: NVIDIA Curve tab'
@@ -23,20 +24,26 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'vulkan-icd-loader: GPU test')
 install=centurion.install
 options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
-# There is no v0.9.0 tag yet. Pin a 0.9.0 snapshot and its archive checksum.
-_commit=fe3a246805de2544671f1058163b89540cfd3c85
-_source_dir="$pkgname-$_commit"
-source=("$_source_dir.tar.gz::$url/archive/$_commit.tar.gz")
-sha256sums=('deaf0091a8c926c05ac36631d5ecbd3f1dbb5cc33bb1a1b3db40733392ece6d9')
+source=("centurion::git+$url.git#branch=experimental")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd centurion
+  # Version from Cargo.toml (the project's single version), plus commits since it last changed.
+  local v c
+  v=$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml)
+  c=$(git log -1 --format=%H -G'^version = "' -- Cargo.toml)
+  printf '%s.r%s.g%s' "$v" "$(git rev-list --count "$c"..HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
 
 prepare() {
-  cd "$_source_dir"
+  cd centurion
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$_source_dir"
+  cd centurion
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo build --frozen --release
   # Portable binaries: no -march=native, no PGO (install.sh's local-build defaults).
@@ -47,12 +54,12 @@ build() {
 }
 
 check() {
-  cd "$_source_dir"
+  cd centurion
   cargo test --frozen --release
 }
 
 package() {
-  cd "$_source_dir"
+  cd centurion
   # Root helpers are password-free for a wheel/sudo admin at the machine;
   # firmware writes, backups and netguard rules always ask.
   DESTDIR="$pkgdir" PREFIX=/usr LIBEXEC=/usr/libexec/centurion UNITDIR=/usr/lib/systemd/system \

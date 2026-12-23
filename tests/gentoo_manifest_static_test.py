@@ -11,7 +11,7 @@ import hashlib
 import sys
 from pathlib import Path
 
-PKG = Path(__file__).resolve().parents[1] / 'packaging/gentoo/sys-power/centurion'
+PKG = Path(__file__).resolve().parents[1] / 'packaging/gentoo/sys-power/centurion-experimental'
 MANIFEST = PKG / 'Manifest'
 
 

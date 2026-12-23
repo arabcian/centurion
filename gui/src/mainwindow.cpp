@@ -98,7 +98,7 @@ static void trimHeap() { ::malloc_trim(0); }
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     perfprobe::HealthSpan windowPerf("mainwindow_ctor_body");
-    setWindowTitle("Centurion");
+    setWindowTitle("Centurion Experimental");
     theme::bindPresentation(this, [this] { setWindowIcon(appIcon()); });
     // A compact, independent shell in experimental mode. The old shell remains
     // completely intact under Classic; the device pages are exactly the same.
@@ -150,7 +150,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         // Classic retains its original header, tab strip and positioning.
         mark_ = new QWidget(tabs_);
         mark_->setObjectName("appMark");
-        mark_->setToolTip(QStringLiteral("Centurion " CENTURION_VERSION));
+        mark_->setToolTip(QStringLiteral("Centurion Experimental " CENTURION_VERSION));
         auto *markRow = new QHBoxLayout(mark_);
         markRow->setContentsMargins(0, 0, 0, 0);
         markRow->setSpacing(theme::BRAND_GAP);

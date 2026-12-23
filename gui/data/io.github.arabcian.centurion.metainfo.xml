@@ -3,7 +3,7 @@
   <id>io.github.arabcian.centurion</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <name>Centurion</name>
+  <name>Centurion Experimental</name>
   <summary>Power, fan, undervolt and lighting control for Lenovo Legion laptops</summary>
   <summary xml:lang="tr">Lenovo Legion dizüstüler için güç, fan, undervolt ve aydınlatma denetimi</summary>
   <description>
@@ -30,6 +30,6 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.9.0" date="2026-12-21"/>
+    <release version="2026.12.0" date="2026-12-23"/>
   </releases>
 </component>

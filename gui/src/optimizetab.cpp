@@ -1886,48 +1886,6 @@ QString OptimizeTab::presetTip(const Row &r) const {
     return html + QStringLiteral("</div>");
 }
 
-/// Rows whose value is a CCD role (tune.rs maps the same three in validate).
-/// Other rows use "cache"/"frequency" as their own values (cpu.x3d_mode) and
-/// must not be rewritten to "ccdN".
-static bool isCcdRoleKey(const QString &key) {
-    return key == QLatin1String("wq.cpumask") || key == QLatin1String("irq.affinity") || key == QLatin1String("cpu.ccd_park");
-}
-
-static QString jsonText(const QJsonValue &v) { return v.isDouble() ? QString::number(v.toVariant().toLongLong()) : v.toVariant().toString(); }
-
-QString OptimizeTab::presetTip(const Row &r) const {
-    QStringList values;  // in the order the presets are listed
-    QHash<QString, QStringList> presets;
-    for (const QString &name : presetNames()) {
-        const QJsonObject p = presetObject(name);
-        const QJsonValue raw = p.value(QStringLiteral("values")).toObject().value(r.key);
-        // A stored disk value belongs to the disk it was saved for, not to whatever has its name now.
-        if (raw.isUndefined() || (r.storageBound && (r.storageTarget.isEmpty()
-                || p.value(QStringLiteral("storage_targets")).toObject().value(r.key).toString() != r.storageTarget))) continue;
-        const QString value = isCcdRoleKey(r.key) ? canonicalCcd(jsonText(raw)) : jsonText(raw);
-        if (!presets.contains(value)) values << value;
-        presets[value] << name;
-    }
-    QString html = QStringLiteral("<div style='max-width:420px;'>");
-    if (values.isEmpty()) {
-        html += tr("No preset sets this.");
-    } else {
-        html += QStringLiteral("<b>%1</b><table cellspacing='0' cellpadding='3'>").arg(tr("Value in the presets").toHtmlEscaped());
-        for (const QString &value : std::as_const(values)) {
-            QString shown = value;
-            for (const Option &o : r.options)
-                if (o.value == value) shown = QCoreApplication::translate("OptimizationOptions", o.label.toUtf8().constData());
-            if (r.available && value == r.current) shown = tr("%1 (live)").arg(shown);
-            html += QStringLiteral("<tr><td style='white-space:nowrap;'><b>%1</b></td><td>%2</td></tr>")
-                        .arg(shown.toHtmlEscaped(), presets.value(value).join(QStringLiteral(", ")).toHtmlEscaped());
-        }
-        html += QStringLiteral("</table>");
-    }
-    if (r.kind == QLatin1String("int") && r.available)
-        html += QStringLiteral("<br>") + tr("Allowed range: %1 – %2").arg(r.min).arg(r.max);
-    return html + QStringLiteral("</div>");
-}
-
 void OptimizeTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     // The manual Network/Storage/Kernel pages belong to Health, not to this tab.

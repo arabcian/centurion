@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 V=$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml)
 [[ -n $V ]] || { echo "cannot read version from Cargo.toml" >&2; exit 1; }
-P=centurion-$V
+P=centurion-experimental-$V
 rm -rf "dist/$P" && mkdir -p "dist/$P"
 list() {
     if git ls-files 2>/dev/null | grep -q .; then git ls-files -z

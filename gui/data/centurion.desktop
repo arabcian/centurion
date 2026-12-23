@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Centurion
+Name=Centurion Experimental
 Comment=Legion laptop power profile, firmware attribute, GPU and CPU curve tuning
 Comment[tr]=Legion dizüstü güç profili, firmware özniteliği, GPU ve CPU eğri ayarları
 Exec=centurion --window

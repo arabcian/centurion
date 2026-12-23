@@ -97,7 +97,7 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
     theme::bindPresentation(this, [this] { setIcon(appIcon()); });
     if (auto *reactive = win_->reactiveLighting())
         connect(reactive, &ReactiveLighting::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
-    setToolTip("Centurion");
+    setToolTip("Centurion Experimental");
     menu_->setObjectName(QStringLiteral("trayMenu"));  // main.cpp: SheetOnFirstWindow
     // Rebuilt on every open: profiles can change behind our back.
     connect(menu_, &QMenu::aboutToShow, this, &Tray::rebuild);

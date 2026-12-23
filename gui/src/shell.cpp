@@ -119,7 +119,7 @@ TopBar::TopBar(QWidget *parent)
     auto *icon = new QLabel;
     theme::bindPresentation(icon, [icon] { icon->setPixmap(appIcon().pixmap(38, 38)); });
     icon->setFixedSize(38, 38);
-    icon->setToolTip(QStringLiteral("Centurion " CENTURION_VERSION));
+    icon->setToolTip(QStringLiteral("Centurion Experimental " CENTURION_VERSION));
     row->addWidget(icon);
     auto *column = new QVBoxLayout(words_);
     column->setContentsMargins(0, 0, 0, 0);

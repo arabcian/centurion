@@ -450,7 +450,7 @@ int main(int argc, char **argv) {
     app.installEventFilter(new ComboPopupDefer(&app));  // before any widget: see combopopupdefer.h
 
     const QStringList args = app.arguments();
-    if (args.contains("--version") || args.contains("-V")) { std::printf("centurion %s\n", CENTURION_VERSION); return 0; }
+    if (args.contains("--version") || args.contains("-V")) { std::printf("centurion-experimental %s\n", CENTURION_VERSION); return 0; }
     const bool withWindow = args.contains("--window") || qEnvironmentVariableIsSet("CENTURION_SCREENSHOT")
                             || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN");
 

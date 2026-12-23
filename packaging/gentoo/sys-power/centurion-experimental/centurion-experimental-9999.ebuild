@@ -8,9 +8,10 @@ RUST_MIN_VER="1.89.0"
 
 inherit cargo cmake git-r3 linux-info optfeature systemd toolchain-funcs udev xdg
 
-DESCRIPTION="Power profile, firmware and CPU/GPU curve tuning for Lenovo Legion laptops"
+DESCRIPTION="Centurion with the new interface: power, firmware and CPU/GPU curve tuning"
 HOMEPAGE="https://github.com/arabcian/centurion"
 EGIT_REPO_URI="https://github.com/arabcian/centurion.git"
+EGIT_BRANCH="experimental"
 
 # OFL-1.1: the bundled heading fonts
 LICENSE="GPL-3+ OFL-1.1"
@@ -33,8 +34,10 @@ DEPEND="
 # Optional tools from the Gentoo repository are USE flags; the program finds them at
 # runtime and works without them. Tools that only other overlays carry (zenpower3,
 # zenergy, wlr-randr, brightnessctl, MangoHud) are used when installed: see pkg_postinst.
+# Same files, helpers and polkit actions as sys-power/centurion: one replaces the other.
 RDEPEND="
 	${DEPEND}
+	!sys-power/centurion
 	sys-auth/polkit
 	acpi-call? ( sys-power/acpi_call )
 	backup? (
@@ -115,7 +118,7 @@ src_configure() {
 	# Portable build: no -march=native (that comes from the user's *FLAGS).
 	# CENTURION_HELPER_DIR must match the polkit exec.path.
 	local mycmakeargs=(
-		-DCENTURION_HELPER_DIR="${EPREFIX}/usr/libexec/${PN}"
+		-DCENTURION_HELPER_DIR="${EPREFIX}/usr/libexec/centurion"
 		-DCENTURION_NATIVE=OFF
 		-DCENTURION_LTO=$(usex lto)
 		-DCENTURION_PGO=$(usev pgo use)
@@ -184,7 +187,7 @@ src_test() {
 }
 
 src_install() {
-	local libexec="${EPREFIX}/usr/libexec/${PN}"
+	local libexec="${EPREFIX}/usr/libexec/centurion"
 	local r="$(cargo_target_dir)"
 
 	_centurion_subst() {
@@ -192,7 +195,7 @@ src_install() {
 			-e "s|@LIBEXEC@|${libexec}|g" "${1}" > "${2}" || die
 	}
 
-	exeinto /usr/libexec/${PN}
+	exeinto /usr/libexec/centurion
 	doexe "${r}"/{legion-profile-helper,fwattr-helper,ryzen-co-helper,tune-helper,tune-profile-helper,intel-uv-helper,legion-gpu-helper,legion-firmware-helper,lighting-helper,amdgpu-helper,nvcurve-sensors,legion-ec-sensors,health-reader,centurion-boot-guard,backup-helper,sysadmin-helper,sysadmin-config-helper,tune-admin-helper}
 	use netguard && doexe "${r}"/netguard-helper
 	exeopts -m0700
@@ -253,7 +256,7 @@ pkg_prerm() {
 	# still there (same as uninstall.sh and the Arch/Fedora packages).
 	if [[ -z ${REPLACED_BY_VERSION} && -z ${ROOT} ]]; then
 		printf '%s' '{"op":"restore"}' \
-			| "${EPREFIX}"/usr/libexec/${PN}/tune-helper >/dev/null 2>&1
+			| "${EPREFIX}"/usr/libexec/centurion/tune-helper >/dev/null 2>&1
 	fi
 }
 

@@ -3,6 +3,19 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow the
 `[workspace.package] version` in `Cargo.toml`, which the GUI and every crate share.
 
+## [2026.12.0] - 2026-12-23
+
+### Centurion Experimental: its own package and version
+- The experimental branch is packaged as **centurion-experimental** (Gentoo and Arch: live from this branch; Fedora: spec) and counts by
+  date: year.month.build. The packages used to build the main branch.
+- It installs the same files, helpers and polkit actions as `centurion`: one package replaces the other. Settings, Scenes and presets stay.
+- The window, the menu entry and `--version` say *Centurion Experimental*.
+- Arch and Fedora build with libpipewire and LayerShellQt. Gentoo: `USE=screencast` for libpipewire, `USE=kde` also covers LayerShellQt.
+
+### New interface (Experimental)
+- A centred navigation bar at the top and symmetric cards on every page. Classic is unchanged.
+- **Overview and Health** fit a 1844×852 window without scrolling.
+
 ## [0.9.0] - 2026-12-21
 
 ### Less memory while waiting in the tray
