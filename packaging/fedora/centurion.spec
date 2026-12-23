@@ -16,7 +16,7 @@
 Name:           centurion
 # Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
 Epoch:          1
-Version:        0.9.0
+Version:        0.9.1
 Release:        1%{?dist}
 Summary:        Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops
 License:        GPL-3.0-or-later AND (Apache-2.0 OR MIT) AND Unicode-3.0
@@ -34,6 +34,8 @@ BuildRequires:  qt6-qtmultimedia-devel
 BuildRequires:  qt6-linguist
 BuildRequires:  libxkbcommon-devel
 BuildRequires:  wayland-devel
+BuildRequires:  pkgconfig(libpipewire-0.3) >= 0.3.40
+BuildRequires:  cmake(LayerShellQt) >= 6.6
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  desktop-file-utils
 
@@ -44,7 +46,6 @@ Recommends:     pigz
 Recommends:     zstd
 Recommends:     vulkan-loader
 Recommends:     pulseaudio-utils
-Recommends:     pipewire-gstreamer
 Suggests:       mangohud
 
 %description
@@ -148,6 +149,10 @@ fi
 %dir %{_sysconfdir}/nvcurve/profiles
 
 %changelog
+* Wed Dec 23 2026 Cihan <arabcian@users.noreply.github.com> - 1:0.9.1-1
+- Update to 0.9.1
+- Build with libpipewire (Wayland screen capture without GStreamer) and LayerShellQt (Quick Settings on Plasma)
+
 * Mon Dec 21 2026 Cihan <arabcian@users.noreply.github.com> - 1:0.9.0-1
 - Renumber to 0.9.0 (Epoch 1 keeps it an upgrade over 2.0.0)
 

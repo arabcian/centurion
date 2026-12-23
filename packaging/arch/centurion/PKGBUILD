@@ -3,17 +3,16 @@
 pkgname=centurion
 # Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
 epoch=1
-pkgver=0.9.0
+pkgver=0.9.1
 pkgrel=1
 pkgdesc='Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops'
 arch=('x86_64')
 url='https://github.com/arabcian/centurion'
 license=('GPL-3.0-or-later')
-depends=('qt6-base' 'qt6-svg' 'qt6-multimedia-ffmpeg' 'polkit' 'libxkbcommon' 'wayland' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
+depends=('qt6-base' 'qt6-svg' 'qt6-multimedia-ffmpeg' 'polkit' 'libxkbcommon' 'wayland' 'libpipewire' 'layer-shell-qt' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'cmake' 'qt6-tools')
 optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'libpulse: audio-reactive keyboard lighting via parec'
-            'gst-plugin-pipewire: screen-synced keyboard lighting on Wayland (remembers the screen choice)'
             'nvidia-utils: NVIDIA Curve tab'
             'nftables: Health → Network (centurion-netguard)'
             'mangohud: active scene / power profile in games'
@@ -24,11 +23,11 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'vulkan-icd-loader: GPU test')
 install=centurion.install
 options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
-# There is no v0.9.0 tag yet. Pin a 0.9.0 snapshot and its archive checksum.
-_commit=fe3a246805de2544671f1058163b89540cfd3c85
+# There is no v0.9.1 tag yet. Pin a 0.9.1 snapshot and its archive checksum.
+_commit=0dd344c14557e9dd957c7610865e3199825d280b
 _source_dir="$pkgname-$_commit"
 source=("$_source_dir.tar.gz::$url/archive/$_commit.tar.gz")
-sha256sums=('deaf0091a8c926c05ac36631d5ecbd3f1dbb5cc33bb1a1b3db40733392ece6d9')
+sha256sums=('502063079809289a5607d88142d83c10f2ba570aaf8d27c68d2cca51a6eaa07c')
 
 prepare() {
   cd "$_source_dir"
