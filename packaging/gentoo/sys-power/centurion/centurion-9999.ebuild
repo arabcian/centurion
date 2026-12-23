@@ -16,12 +16,14 @@ LICENSE="GPL-3+"
 # Dependent crate licenses
 LICENSE+=" Apache-2.0 MIT Unicode-3.0"
 SLOT="0"
-IUSE="acpi-call backup diagnostics kde lto mqtt +netguard nettools nvidia pgo ryzen-smu sensors test vulkan X +xkb"
+IUSE="acpi-call backup diagnostics kde lto mqtt +netguard nettools nvidia pgo ryzen-smu screencast sensors test vulkan X +xkb"
 RESTRICT="!test? ( test )"
 
 DEPEND="
 	dev-qt/qtbase:6[dbus,gui,network,widgets]
 	dev-qt/qtsvg:6
+	kde? ( >=kde-plasma/layer-shell-qt-6.6:6 )
+	screencast? ( >=media-video/pipewire-0.3.40:= )
 	xkb? (
 		dev-libs/wayland
 		x11-libs/libxkbcommon
@@ -73,6 +75,7 @@ RDEPEND="
 "
 BDEPEND="
 	dev-qt/qttools:6[linguist]
+	screencast? ( virtual/pkgconfig )
 	xkb? ( virtual/pkgconfig )
 	test? ( sys-apps/dbus )
 "
@@ -117,6 +120,10 @@ src_configure() {
 		-DCENTURION_PGO=$(usev pgo use)
 		-DCENTURION_PGO_DIR="${WORKDIR}/pgo-profile"
 		-DCENTURION_XKB=$(usex xkb)
+		-DCENTURION_PIPEWIRE=$(usex screencast)
+		$(cmake_use_find_package kde LayerShellQt)
+		# Only a fallback for the capture above: never pick it up by accident.
+		-DCMAKE_DISABLE_FIND_PACKAGE_Qt6Multimedia=ON
 		-DCENTURION_BUILD_TESTS=$(usex test)
 	)
 	cmake_src_configure
