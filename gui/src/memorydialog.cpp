@@ -188,11 +188,11 @@ void MemoryDialog::load() {
                 : QStringLiteral("%1  (%2 ns)").arg(iv("tREFI")).arg(modes.value("tREFI_ns").toDouble(), 0, 'f', 0);
             if (key == "__rate") return modes.value("command_rate").toString();
             if (key == "__gdm") return !modes.contains("gear_down") ? QString() : modes.value("gear_down").toBool() ? tr("On") : tr("Off");
-            if (key == "__pd") {
-                const QString pd = modes.value("power_down").toString();
-                return pd == "off" ? tr("Off") : pd == "active" ? tr("On (active)") : pd == "precharge" ? tr("On (precharge)") : QString();
+            if (key == "__pd") return !modes.contains("power_down") ? QString() : modes.value("power_down") == "off" ? tr("Off") : tr("On");
+            if (key == "__refresh") {
+                const QString mode = modes.value("refresh_mode").toString();
+                return mode == "mixed" ? tr("Mixed (all-bank and per-bank)") : mode == "per-bank" ? tr("Per-bank only") : mode;
             }
-            if (key == "__refresh") return modes.value("refresh_mode").toString();
             if (key == "__mod") return iv("tMOD") + " / " + iv("tMRD");
             if (key == "__pda") return iv("tMODPDA") + " / " + iv("tMRDPDA");
             if (key == "__phy") return iv("tPHYWRD") + " / " + iv("tPHYRDL") + " / " + iv("tPHYWRL");

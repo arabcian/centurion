@@ -16836,6 +16836,30 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <source>Peripherals</source>
         <translation>Çevre Birimleri</translation>
     </message>
+        <message>
+            <source>NPU  %1</source>
+            <translation>NPU  %1</translation>
+        </message>
+        <message>
+            <source>NPU clocks  %1 / %2 MHz</source>
+            <translation>NPU saatleri  %1 / %2 MHz</translation>
+        </message>
+        <message>
+            <source>NPU firmware  %1</source>
+            <translation>NPU donanım yazılımı  %1</translation>
+        </message>
+        <message>
+            <source>NPU load  %1 of %2 TOPS, %3 of %4 tasks</source>
+            <translation>NPU yükü  %1 / %2 TOPS, %3 / %4 görev</translation>
+        </message>
+        <message>
+            <source>NPU power  %1 W</source>
+            <translation>NPU gücü  %1 W</translation>
+        </message>
+        <message>
+            <source>NPU size  %1 columns × %2 rows</source>
+            <translation>NPU boyutu  %1 sütun × %2 satır</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -41293,12 +41317,12 @@ Etkin kaldığı süre %3 · %4 hata</translation>
             <translation>Açık</translation>
         </message>
         <message>
-            <source>On (active)</source>
-            <translation>Açık (active)</translation>
+            <source>Mixed (all-bank and per-bank)</source>
+            <translation>Karışık (tüm bankalar ve banka başına)</translation>
         </message>
         <message>
-            <source>On (precharge)</source>
-            <translation>Açık (precharge)</translation>
+            <source>Per-bank only</source>
+            <translation>Yalnız banka başına</translation>
         </message>
         <message>
             <source>Power-down</source>
