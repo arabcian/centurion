@@ -28,8 +28,8 @@ static QList<QStringList> panelActions(const Scene &s) {
 void SceneEngine::launchCommand(const QString &cmd, QJsonObject req, bool gameBlocks, Done done) {
     auto argv = QProcess::splitCommand(cmd);
     if (argv.isEmpty()) { done(false, tr("empty command")); return; }
-    req.insert("op", "scene_command");
-    req.insert("command", cmd);
+    const auto request = commandRequest(cmd);
+    for (auto it = request.begin(); it != request.end(); ++it) req.insert(it.key(), it.value());
     helper("tune-helper", req, [this, argv, gameBlocks, id = transactionId_, done](bool ok, const QString &m) mutable {
         if (!ok) { done(false, tr("command not approved: %1").arg(m)); return; }
         if (transactionId_ != id || readObject(stateFile()).value("scene_generation").toString() != id

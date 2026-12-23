@@ -14,7 +14,10 @@
 //!   {"op":"audit"}                                     any user: safety audit of the root preset store + boot preset
 //!   {"op":"preset_check"}                              any user: whether each approved preset copy is still what
 //!                                                      this version approves ({"presets":{name:{current,sha256,reason}}});
-//!                                                      current is null for an unreadable or malformed copy
+//!                                                      current is null for an unreadable or malformed copy;
+//!                                                      "boot" is the same for the startup preset's own copy, if one is set
+//!   {"op":"scene_approvals","payloads":[{..},..]}      any admin, through pkexec: which scene-step requests the caller
+//!                                                      has approved ({"approved":[bool,..]}); read-only (centurion_helpers::unlock)
 //!   {"op":"capture_defaults"}                          tune-helper only: boot-default snapshot (normally done at boot)
 //!   {"op":"io_probe"}                                  tune-helper only: bounded write-rate probe for autotune
 //!       (<= 512 MiB O_DIRECT into an unlinked O_TMPFILE on /var/tmp; result in /var/lib/centurion/io-probe.json)
@@ -142,7 +145,7 @@ const UNLOCK_OPS: &[&str] = &["pin_status", "unlock", "lock"];
 /// Ops tune-profile-helper serves as root. None can put a value on the kernel that the user has not approved:
 /// stored presets by name, restoring saved originals, game-session bookkeeping, fixed read-only tools, and the
 /// root-owned boot preset. (Read-only ops that need no root are answered before this check.)
-const PROFILE_OPS: &[&str] = &["pin_status", "unlock", "lock", "snapshot", "apply_preset", "apply_scene_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "boost", "isolate_join", "zram", "tool", "boot"];
+const PROFILE_OPS: &[&str] = &["pin_status", "scene_approvals", "unlock", "lock", "snapshot", "apply_preset", "apply_scene_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "boost", "isolate_join", "zram", "tool", "boot"];
 
 struct Lock(#[allow(dead_code)] fs::File);
 
@@ -2020,7 +2023,20 @@ fn stale_approval(record: &Value) -> Result<Option<String>, &'static str> {
 /// Any user, read-only: whether each approved copy in the preset store is still current (stale_approval).
 /// "sha256" names the exact copy checked, so a later approval is not taken for this one.
 fn op_preset_check() -> Value {
-    check_preset_dir(Path::new(PRESET_DIR))
+    let mut out = check_preset_dir(Path::new(PRESET_DIR));
+    if out["ok"] == true {
+        if let Some(boot) = check_boot_copy(Path::new(BOOT_FILE)) { out["boot"] = boot; }
+    }
+    out
+}
+
+/// The startup preset is a copy of its own: approving the preset again does not renew it. None: none is set.
+fn check_boot_copy(file: &Path) -> Option<Value> {
+    if fs::symlink_metadata(file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) { return None; }
+    let text = file.to_str().and_then(|file| read_root_file(file, 256 * 1024));
+    let mut out = checked_preset(text.as_deref());
+    out["preset"] = text.and_then(|t| serde_json::from_str::<Value>(&t).ok()).map_or(Value::Null, |v| json!(valid_preset(&v["preset"])));
+    Some(out)
 }
 
 fn check_preset_dir(dir: &Path) -> Value {
@@ -2355,6 +2371,7 @@ fn run() -> Value {
     if !is_root() { return json!({"ok": false, "error": format!("'{op}' needs root (run through pkexec)")}); }
     match op {
         "pin_status" => return centurion_helpers::unlock::status(),
+        "scene_approvals" => return centurion_helpers::unlock::approvals(&req),
         "unlock" => return centurion_helpers::unlock::unlock(req["pin"].as_str().unwrap_or("")),
         "lock" => return centurion_helpers::unlock::lock(req["scenes"].as_bool().unwrap_or(false)),
         "pin_set" => return centurion_helpers::unlock::set_pin(req["pin"].as_str().unwrap_or("")),
@@ -2465,6 +2482,16 @@ pub(crate) fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preset_check_reports_the_startup_copy_only_when_one_is_set() {
+        let missing = std::env::temp_dir().join(format!("centurion-missing-boot-{}.json", std::process::id()));
+        assert_eq!(check_boot_copy(&missing), None);
+        // There, but not a root-owned regular file: unknown, not absent.
+        let unreadable = check_boot_copy(Path::new("/dev/null")).unwrap();
+        assert_eq!((&unreadable["current"], &unreadable["preset"]), (&Value::Null, &Value::Null));
+        assert_eq!(unreadable["reason"], "the approved copy cannot be read");
+    }
 
     #[test]
     fn preset_check_distinguishes_an_empty_store_from_an_incomplete_scan() {

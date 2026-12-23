@@ -607,7 +607,12 @@ void OptimizeTab::buildUi() {
     presetApprovalCheck_ = new QPushButton(tr("Recheck preset approvals"));
     presetApprovalCheck_->setObjectName(QStringLiteral("presetApprovalCheck"));
     connect(presetApprovalCheck_, &QPushButton::clicked, this, &OptimizeTab::presetApprovalCheckRequested);
-    pl->addWidget(presetApprovalCheck_, 2, 0, 1, 8, Qt::AlignLeft);
+    pl->addWidget(presetApprovalCheck_, 2, 0, 1, 2, Qt::AlignLeft);
+    presetApprovalList_ = new QPushButton(tr("Waiting for approval…"));
+    presetApprovalList_->setObjectName(QStringLiteral("presetApprovalListButton"));
+    presetApprovalList_->setToolTip(tr("Every preset, startup copy and scene step that has not been approved yet, and how to approve it."));
+    connect(presetApprovalList_, &QPushButton::clicked, this, &OptimizeTab::waitingApprovalsRequested);
+    pl->addWidget(presetApprovalList_, 2, 2, 1, 6, Qt::AlignLeft);
 
     // Autotune: pick a base, the helper profiles the hardware and fills the rows.
     auto *autoRow = new QHBoxLayout;
@@ -1118,7 +1123,8 @@ void OptimizeTab::buildUi() {
                            static_cast<QWidget *>(bDel), static_cast<QWidget *>(gameBtn_),
                            static_cast<QWidget *>(bootBtn_), static_cast<QWidget *>(bootClear_),
                            static_cast<QWidget *>(summary), static_cast<QWidget *>(bootLabel_),
-                           static_cast<QWidget *>(applySaved), static_cast<QWidget *>(presetApprovalCheck_)})
+                           static_cast<QWidget *>(applySaved), static_cast<QWidget *>(presetApprovalCheck_),
+                           static_cast<QWidget *>(presetApprovalList_)})
             pl->removeWidget(w);
         while (QLayoutItem *item = pl->takeAt(0)) delete item;
         // Everything now lives in column 0: let it, not the old column 4, take the width.
@@ -1163,6 +1169,7 @@ void OptimizeTab::buildUi() {
         auto *presetInfo = new QHBoxLayout;
         presetInfo->setSpacing(theme::GAP_M);
         presetInfo->addWidget(presetApprovalCheck_);
+        presetInfo->addWidget(presetApprovalList_);
         presetInfo->addWidget(summary, 1);
         presetInfo->addWidget(bootLabel_);
         presetPage->addLayout(presetInfo);
@@ -3029,6 +3036,45 @@ QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) cons
     }
     if (approved) *approved = fresh;
     return saved ? presetstorage::label(label) : label;
+}
+
+QList<presetapprovals::Waiting> OptimizeTab::waitingApprovals(const QMap<QString, QStringList> &sceneUse) const {
+    using presetapprovals::Waiting;
+    QList<Waiting> out;
+    const auto outdated = presetapprovals::notCurrent();
+    const QString game = gamePreset();
+    QStringList names = presetNames();
+    for (const auto &name : outdated) if (!names.contains(name)) names << name;  // only the approved copy is left
+    for (const auto &name : names) {
+        const auto preset = presetObject(name);
+        const bool stored = storeHas(name), used = sceneUse.contains(name) || name == game;
+        if (!stored && !used && !QFile::exists(presetsDir() + '/' + name + ".json")) continue;
+        if (preset.value("values").toObject().isEmpty() && !outdated.contains(name)) continue;  // nothing to approve
+        if (storeFresh(name, preset)) continue;
+        QString why = tr("Never approved");
+        if (stored) {
+            why = presetapprovals::reason(name);
+            if (why.isEmpty()) why = tr("Changed since it was approved");
+        }
+        QStringList users;
+        if (name == game) users << tr("Game launches");
+        for (const auto &scene : sceneUse.value(name)) users << tr("Scene %1").arg(scene);
+        out.append({Waiting::Preset, name, why, users.join(QStringLiteral(", "))});
+    }
+    // Startup applies a copy of its own, which approving the preset again does not renew.
+    const auto boot = presetapprovals::boot();
+    if (!boot.set) return out;
+    QString why = boot.reason;
+    if (why.isEmpty() && storeFresh(boot.preset, presetObject(boot.preset))) {
+        const auto approved = readJsonFile(storeFile(boot.preset)).value("values").toObject();
+        const auto startup = readJsonFile(QStringLiteral("/etc/centurion/tune-boot.json")).value("values").toObject();
+        QStringList keys;
+        // Rows only the startup copy has were added to it on purpose (setBoot from a page).
+        for (auto it = approved.begin(); it != approved.end(); ++it) if (startup.value(it.key()) != it.value()) keys << it.key();
+        if (!keys.isEmpty()) why = tr("Startup still uses other values than the approved preset for: %1").arg(keys.join(QStringLiteral(", ")));
+    }
+    if (!why.isEmpty()) out.append({Waiting::Startup, boot.preset.isEmpty() ? tr("unnamed") : boot.preset, why, tr("Startup")});
+    return out;
 }
 
 void OptimizeTab::setPresetApprovalCheck(bool running, bool complete) {

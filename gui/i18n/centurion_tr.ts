@@ -5282,16 +5282,6 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <translation>Yeni ayar değerleri yazmadan önce pencerenin kilidini açın. Otomatik sahnelerin kullanacağı değerleri onaylamak için sahneyi kilit açıkken bir kez uygulayın.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Centurion — what's new</source>
-            <translation>Centurion — yenilikler</translation>
-        </message>
-        <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Don't show again</source>
-            <translation>Bir daha gösterme</translation>
-        </message>
-        <message>
             <location filename="work/gui/src/main.cpp" line="243"/>
             <source>Centurion — model not supported</source>
             <translation>Centurion — model desteklenmiyor</translation>
@@ -5324,50 +5314,6 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <location filename="work/gui/src/main.cpp" line="254"/>
             <source>Don't show again for this model</source>
             <translation>Bu model için bir daha gösterme</translation>
-        </message>
-            <message>
-            <source>Experimental updates · 4–5 December 2026</source>
-            <translation>Deneysel güncellemeler · 4–5 Aralık 2026</translation>
-        </message>
-        <message>
-            <source>Lighting in three sections</source>
-            <translation>Üç bölümlü aydınlatma</translation>
-        </message>
-        <message>
-            <source>The Lighting tab now has Profile editor, Live effects and Resource Reactive sections, each with room of its own. The tab opens on the section you used last.</source>
-            <translation>Aydınlatma sekmesi artık her biri kendi alanına sahip Profil düzenleyici, Canlı efektler ve Kaynağa duyarlı bölümlerinden oluşuyor. Sekme, en son kullandığınız bölümle açılır.</translation>
-        </message>
-        <message>
-            <source>Resource Reactive</source>
-            <translation>Kaynağa duyarlı</translation>
-        </message>
-        <message>
-            <source>Turn the keyboard into gauges for CPU load, AMD GPU load, memory use, disk activity, temperatures and battery charge. Keys fill from the bottom row up like a level meter, over a background colour you choose.</source>
-            <translation>Klavyeyi CPU yükü, AMD GPU yükü, bellek kullanımı, disk etkinliği, sıcaklıklar ve pil şarjı için göstergelere dönüştürün. Tuşlar, seçtiğiniz arka plan renginin üzerinde, seviye ölçer gibi alt sıradan yukarı dolar.</translation>
-        </message>
-        <message>
-            <source>Choose keys on the keyboard itself</source>
-            <translation>Tuşları doğrudan klavye üzerinde seçin</translation>
-        </message>
-        <message>
-            <source>Click or drag across keys on a large, zoomable keyboard, or add a whole group such as the number row or the numpad. Chosen keys are outlined in the gauge&apos;s colour and numbered in the order they fill.</source>
-            <translation>Büyük ve yakınlaştırılabilir klavyede tuşlara tıklayın ya da üzerlerinden sürükleyin; isterseniz sayı sırası veya sayısal tuş takımı gibi bütün bir grubu ekleyin. Seçilen tuşlar göstergenin rengiyle çerçevelenir ve dolma sırasına göre numaralanır.</translation>
-        </message>
-        <message>
-            <source>Live effects keep running</source>
-            <translation>Canlı efektler çalışmaya devam eder</translation>
-        </message>
-        <message>
-            <source>A running live effect continues after you release administrator rights or close the window to the tray. Unlock keyboard lighting again to change it.</source>
-            <translation>Çalışan bir canlı efekt, yönetici haklarını bıraktıktan ya da pencereyi tepsiye kapattıktan sonra da sürer. Değiştirmek için klavye aydınlatmasının kilidini yeniden açın.</translation>
-        </message>
-        <message>
-            <source>Switch effects in one click</source>
-            <translation>Efektler arasında tek tıkla geçin</translation>
-        </message>
-        <message>
-            <source>Go straight from a sound effect to a screen effect or Resource Reactive; there is no need to turn live effects off first.</source>
-            <translation>Bir ses efektinden doğrudan bir ekran efektine ya da Kaynağa duyarlıya geçin; önce canlı efektleri kapatmanız gerekmez.</translation>
         </message>
     </context>
     <context>
@@ -5766,6 +5712,34 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
         <source>Effect, brightness and four zone colours</source>
         <translation>Efekt, parlaklık ve dört bölge rengi</translation>
     </message>
+        <message>
+            <source>The approved copies of the presets could not be checked.</source>
+            <translation>Ön ayarların onaylı kopyaları denetlenemedi.</translation>
+        </message>
+        <message>
+            <source>Scene %1 could not be read.</source>
+            <translation>%1 sahnesi okunamadı.</translation>
+        </message>
+        <message>
+            <source>The approvals of the scenes could not be checked: %1</source>
+            <translation>Sahnelerin onayları denetlenemedi: %1</translation>
+        </message>
+        <message>
+            <source>No unlock PIN is set yet. Set one with the lock button at the top first.</source>
+            <translation>Henüz bir kilit PIN'i yok. Önce üstteki kilit düğmesiyle bir PIN belirleyin.</translation>
+        </message>
+        <message>
+            <source>Not tested and approved for the power mode %1: %2</source>
+            <translation>%1 güç modunda denenip onaylanmadı: %2</translation>
+        </message>
+        <message>
+            <source>Scene %1</source>
+            <translation>%1 sahnesi</translation>
+        </message>
+        <message>
+            <source>Not approved with these values: %1</source>
+            <translation>Bu değerlerle onaylanmadı: %1</translation>
+        </message>
 </context>
     <context>
         <name>NetPage</name>
@@ -17331,6 +17305,38 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message>
             <source>NPU size  %1 columns × %2 rows</source>
             <translation>NPU boyutu  %1 sütun × %2 satır</translation>
+        </message>
+        <message>
+            <source>Waiting for approval…</source>
+            <translation>Onay bekleyenler…</translation>
+        </message>
+        <message>
+            <source>Every preset, startup copy and scene step that has not been approved yet, and how to approve it.</source>
+            <translation>Henüz onaylanmamış her ön ayar, açılış kopyası ve sahne adımı ile nasıl onaylanacakları.</translation>
+        </message>
+        <message>
+            <source>Never approved</source>
+            <translation>Hiç onaylanmadı</translation>
+        </message>
+        <message>
+            <source>Changed since it was approved</source>
+            <translation>Onaylandıktan sonra değişti</translation>
+        </message>
+        <message>
+            <source>Game launches</source>
+            <translation>Oyun başlatmaları</translation>
+        </message>
+        <message>
+            <source>Scene %1</source>
+            <translation>%1 sahnesi</translation>
+        </message>
+        <message>
+            <source>Startup still uses other values than the approved preset for: %1</source>
+            <translation>Açılış şu ayarlarda hâlâ onaylı ön ayardan farklı değerler kullanıyor: %1</translation>
+        </message>
+        <message>
+            <source>Startup</source>
+            <translation>Açılış</translation>
         </message>
 </context>
     <context>
@@ -48542,36 +48548,102 @@ Kayıt kimliği: %6
     <context>
         <name>PresetApprovals</name>
         <message>
-            <source>Presets to approve again</source>
-            <translation>Yeniden onaylanacak ön ayarlar</translation>
+            <source>Waiting for approval</source>
+            <translation>Onay bekleyenler</translation>
         </message>
         <message>
-            <source>This version of Centurion checks some settings differently, so the earlier approval of these presets no longer covers them. They are no longer marked as approved. Until you approve them again, applying them (also from a scene or a game launch) can be refused or leave settings out.</source>
-            <translation>Centurion'un bu sürümü bazı ayarları farklı denetliyor; bu yüzden bu ön ayarların önceki onayı onları artık kapsamıyor. Artık onaylı olarak işaretlenmiyorlar. Siz yeniden onaylayana kadar uygulanmaları (bir sahneden ya da oyun başlatmadan da) reddedilebilir veya bazı ayarlar atlanabilir.</translation>
+            <source>The approved copy cannot be read</source>
+            <translation>Onaylı kopya okunamıyor</translation>
         </message>
         <message>
-            <source>Preset</source>
-            <translation>Ön ayar</translation>
+            <source>This version approves different values for: %1</source>
+            <translation>Bu sürüm şu ayarlar için farklı değerler onaylıyor: %1</translation>
         </message>
         <message>
-            <source>What changed</source>
-            <translation>Ne değişti</translation>
+            <source>This version no longer accepts the approved copy: %1</source>
+            <translation>Bu sürüm onaylı kopyayı artık kabul etmiyor: %1</translation>
         </message>
         <message>
-            <source>To approve a preset again:
-1. Unlock Centurion with your PIN (the lock button at the top).
-2. Open Optimizations and pick the preset marked "Approval needs review".
-3. Press Apply preset and answer Yes. Centurion approves the values this version accepts and applies them.
-A scene that uses the preset can be approved the same way: apply it once from the Scenes tab while unlocked.</source>
-            <translation>Bir ön ayarı yeniden onaylamak için:
-1. Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi).
-2. Optimizasyonlar'ı açın ve "Onay gözden geçirilmeli" işaretli ön ayarı seçin.
-3. Ön ayarı uygula'ya basın ve Evet deyin. Centurion bu sürümün kabul ettiği değerleri onaylar ve uygular.
-Ön ayarı kullanan bir sahne de aynı şekilde onaylanır: kilit açıkken onu Sahneler sekmesinden bir kez uygulayın.</translation>
+            <source>Optimizations preset</source>
+            <translation>Optimizasyon ön ayarı</translation>
+        </message>
+        <message>
+            <source>Startup preset</source>
+            <translation>Açılış ön ayarı</translation>
+        </message>
+        <message>
+            <source>Scene</source>
+            <translation>Sahne</translation>
+        </message>
+        <message>
+            <source>Advanced CPU settings</source>
+            <translation>Gelişmiş CPU ayarları</translation>
+        </message>
+        <message>
+            <source>Centurion applies only values you have approved with your PIN. Until you approve the entries below, scenes, game launches and startup skip them, refuse them or keep using the older approved values.</source>
+            <translation>Centurion yalnızca PIN'inizle onayladığınız değerleri uygular. Aşağıdakileri onaylayana kadar sahneler, oyun başlatmaları ve açılış bunları atlar, reddeder ya da eski onaylı değerleri kullanmayı sürdürür.</translation>
+        </message>
+        <message>
+            <source>Name</source>
+            <translation>Ad</translation>
+        </message>
+        <message>
+            <source>Kind</source>
+            <translation>Tür</translation>
+        </message>
+        <message>
+            <source>Why it waits</source>
+            <translation>Neden bekliyor</translation>
+        </message>
+        <message>
+            <source>Used by</source>
+            <translation>Kullanan</translation>
+        </message>
+        <message>
+            <source>How to approve: unlock Centurion with your PIN (the lock button at the top), then:
+• Optimizations preset: pick it in Optimizations, press Apply preset and answer Yes.
+• Startup preset: load the preset in Optimizations and press Apply at boot (administrator password).
+• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.
+• Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
+Built-in presets that you have not used are not listed.</source>
+            <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
+• Optimizasyon ön ayarı: Optimizasyonlar'da seçin, Ön ayarı uygula'ya basın ve Evet deyin.
+• Açılış ön ayarı: ön ayarı Optimizasyonlar'da yükleyip Açılışta uygula'ya basın (yönetici parolası).
+• Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır.
+• Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
+Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
+        </message>
+        <message>
+            <source>Check again</source>
+            <translation>Yeniden denetle</translation>
+        </message>
+        <message>
+            <source>Checking…</source>
+            <translation>Denetleniyor…</translation>
+        </message>
+        <message>
+            <source>Open Scenes</source>
+            <translation>Sahneler'i aç</translation>
+        </message>
+        <message>
+            <source>Open CPU Curve</source>
+            <translation>İşlemci Eğrisi'ni aç</translation>
         </message>
         <message>
             <source>Open Optimizations</source>
             <translation>Optimizasyonlar'ı aç</translation>
+        </message>
+        <message>
+            <source>%1 waiting for approval.</source>
+            <translation>%1 öğe onay bekliyor.</translation>
+        </message>
+        <message>
+            <source>Nothing is waiting for approval.</source>
+            <translation>Onay bekleyen bir şey yok.</translation>
+        </message>
+        <message>
+            <source>Nothing found, but not everything could be checked.</source>
+            <translation>Bekleyen bulunmadı, ancak her şey denetlenemedi.</translation>
         </message>
     </context>
     <context>
@@ -48584,7 +48656,11 @@ A scene that uses the preset can be approved the same way: apply it once from th
             <source>Don't show again</source>
             <translation>Bir daha gösterme</translation>
         </message>
-    </context>
+        <message>
+            <source>Waiting for approval…</source>
+            <translation>Onay bekleyenler…</translation>
+        </message>
+</context>
 <context>
     <name>LampCanvas</name>
     <message>
