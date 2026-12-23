@@ -2,7 +2,6 @@
 // System tools reports over a fake sysfs / procfs tree and synthetic EDIDs: no real hardware is read.
 #include <cmath>
 #include <algorithm>
-#include <atomic>
 #include <unistd.h>
 #include <thread>
 #include <vector>
@@ -699,17 +698,16 @@ int main(int argc, char **argv) {
     CHECK(has(systemdiagnostics::kernelDeps({}, {}, root), Level::Unknown, QStringLiteral("not readable")));
     CHECK(has(systemdiagnostics::kernelDeps({}, {}, root), Level::Review, QStringLiteral("no driver")));  // the fake GPU above
 
-    // ── Device names are asked for by report workers and the window at the same time.
+    // ── Device names are asked for by report workers and the window at the same time. The names depend on the
+    // host's pci.ids, if it has one; every thread must get the same ones. Vendor 0001 is at the top of that file.
     std::vector<std::thread> readers;
-    std::atomic<int> wrong = 0;
-    for (int t = 0; t < 8; ++t)
-        readers.emplace_back([&wrong] {
-            for (int i = 0; i < 400; ++i) {
-                const QString device = QStringLiteral("%1").arg(i, 4, 16, QLatin1Char('0'));
-                wrong += !diagsrc::pciName(QStringLiteral("0xfffe"), device, QStringLiteral("0x030000")).contains(QStringLiteral("(fffe:") + device);
-            }
+    std::vector<QStringList> names(8);
+    for (QStringList &mine : names)
+        readers.emplace_back([&mine] {
+            for (int i = 0; i < 400; ++i)
+                mine << diagsrc::pciName(QStringLiteral("0x0001"), QString::number(0xf000 + i, 16), QStringLiteral("0x030000"));
         });
     for (auto &reader : readers) reader.join();
-    CHECK(wrong == 0);
+    for (const QStringList &mine : names) CHECK(mine == names.front() && !mine.contains(QString()));
     return 0;
 }
