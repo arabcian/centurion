@@ -122,7 +122,7 @@ set(CENTURION_GUI_SOURCES
     src/distroprofile.cpp src/distroprofile.h
     src/eventinfo.cpp    src/eventinfo.h
     src/klogpage.cpp     src/klogpage.h
-    src/consolelog.cpp   src/consolelog.h src/perfprobe.h
+    src/consolelog.cpp   src/consolelog.h src/perfprobe.h src/helperdrain.h
     src/consolepage.cpp  src/consolepage.h
     src/klogview.cpp     src/klogview.h
     src/notifyprefs.cpp  src/notifyprefs.h
@@ -460,6 +460,11 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-consolelog-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME consolelog COMMAND centurion-consolelog-test)
     set_tests_properties(consolelog PROPERTIES TIMEOUT 60)
+    add_executable(centurion-helperdrain-test tests/helperdrain_test.cpp src/helperdrain.h)
+    target_link_libraries(centurion-helperdrain-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-helperdrain-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME helperdrain COMMAND centurion-helperdrain-test)
+    set_tests_properties(helperdrain PROPERTIES TIMEOUT 60)
     add_executable(centurion-privileged-lifecycle-test tests/privileged_lifecycle_test.cpp src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-privileged-lifecycle-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-privileged-lifecycle-test PRIVATE QT_NO_KEYWORDS

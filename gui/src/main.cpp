@@ -25,6 +25,7 @@
 #include "simulationguard.h"
 #include "theme.h"
 #include "tray.h"
+#include "helperdrain.h"
 #include "unlock.h"
 #include <QApplication>
 #include <QAbstractSpinBox>
@@ -404,12 +405,15 @@ int main(int argc, char **argv) {
         unlock::sealProcess();
         return vfprobe::run(argv[2]);
     }
+    // Before QApplication: Qt 6.12 registers with the desktop portal too, in the constructor when the name is known and
+    // later when it is not. Later is after registerEarly() below, and the portal refuses a second registration.
+    QGuiApplication::setDesktopFileName("centurion");
     QApplication app(argc, argv);
+    const HelperDrain helperDrain(app);  // destroyed after the window, before `app`
     perfprobe::mark("qapp");
     app.setApplicationName("Centurion");
     app.setApplicationVersion(CENTURION_VERSION);
     consolelog::installMessageHandler();  // Health → Console shows the messages too; they still reach the terminal
-    app.setDesktopFileName("centurion");
     // xdg-desktop-portal refuses a process that is not dumpable ("Portal operation not allowed": it cannot open
     // /proc/<pid>/root) and identifies a connection only once, at its first call. No PIN can be typed yet.
     ScreenPortal::registerEarly(&app, [] { unlock::sealProcess(); });

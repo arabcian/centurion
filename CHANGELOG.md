@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Warnings at start and exit
+- **Desktop portal:** with Qt 6.12 every start printed *Failed to register with host portal*, because Centurion and Qt both
+  registered the app. Qt now does it first.
+- **Exit:** the camera switch and EC sensor helpers get up to a second to end before the app does; every exit printed
+  *QProcess: Destroyed while process is still running* for them.
+
 ### Compact curve pages and an undervolt planner (Experimental)
 Classic keeps its layout; it shares the planner and the shorter button row under the Curve Shaper and PBO pages.
 - **CPU Curve:** the per-core table keeps its height in every window and only grows sideways. Spare height goes to the telemetry
