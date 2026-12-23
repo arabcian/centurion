@@ -447,8 +447,9 @@ void SensorCard::arrange() {
         if (g.detail) {
             // "balance_performance" may break where its words meet.
             const QString lines = QString(facts).replace(QStringLiteral(" · "), QStringLiteral("\n")).replace(QLatin1Char('_'), QLatin1Char(' '));
-            g.detail->setWordWrap(true);
-            g.detail->setToolTip(facts);
+            // Setting the same value again asks for another arrangement, which would never come to rest.
+            if (!g.detail->wordWrap()) g.detail->setWordWrap(true);
+            if (g.detail->toolTip() != facts) g.detail->setToolTip(facts);
             if (g.detail->text() != lines) g.detail->setText(lines);
             g.detail->setVisible(!facts.isEmpty());
         }
@@ -491,7 +492,7 @@ void SensorCard::arrange() {
         role(g.value, "sensorValue");
         const QString facts = g.detail ? g.detail->property("facts").toString() : QString();
         if (g.detail) {
-            g.detail->setWordWrap(false);
+            if (g.detail->wordWrap()) g.detail->setWordWrap(false);
             if (g.detail->text() != facts) g.detail->setText(facts);
             g.detail->setVisible(!facts.isEmpty());
         }

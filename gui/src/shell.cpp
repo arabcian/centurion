@@ -165,8 +165,26 @@ void TopBar::setNamesWanted(bool on) {
 
 bool TopBar::event(QEvent *e) {
     const bool done = QFrame::event(e);
-    if (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show || e->type() == QEvent::FontChange) refit();
+    // Fitting asks the parts for new widths, which answers with another request: only a part that did change is fitted again.
+    if (e->type() == QEvent::LayoutRequest ? parts() != fitted_ : e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::FontChange) refit();
     return done;
+}
+
+/// What the arrangement depends on, as the parts stand now.
+QStringList TopBar::parts() const {
+    QStringList all;
+    const auto note = [&all](const QWidget *w, const char *text) {
+        all << (w->isHidden() ? QString() : QStringLiteral("%1 %2").arg(w->sizeHint().width()).arg(text ? w->property(text).toString() : QString()));
+    };
+    note(model_, nullptr);
+    note(health_, "fullText");
+    for (int i = 0; i < rightRow_->count(); ++i)
+        if (const QWidget *w = rightRow_->itemAt(i)->widget()) note(w, "fullText");
+    for (const QPushButton *key : keys_) {
+        note(key, "navLabel");
+        all << QString::number(key->isChecked());
+    }
+    return all;
 }
 
 // Words leave in this order: equal key widths, health, state chips, brand, the other pages' names, all names.
@@ -228,6 +246,7 @@ void TopBar::refit() {
     nav_->setGeometry(x, (height() - 1 - 50) / 2, middle, 50);
     navRow_->activate();
     for (QWidget *w : {left_, right_}) w->layout()->activate();  // a group of the same width still moves its parts
+    fitted_ = parts();
     fitting_ = false;
 }
 

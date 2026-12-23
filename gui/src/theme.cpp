@@ -1048,8 +1048,8 @@ QFrame#healthCard[tint="danger"], QFrame#healthEmblem[tint="danger"] { backgroun
 QFrame#healthCard[alert="watch"] { border: 1px solid @WARN; }
 QFrame#healthCard[alert="problem"] { border: 1px solid @DANGER; }
 QFrame#tunePanel { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
-QFrame#tuneBand { background: @TINT_CPU; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
-QFrame#tuneBand[tint="danger"] { background: @TINT_DANGER; }
+QFrame#tuneBand { background: @TINT_BAND; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
+QFrame#tuneBand[tint="danger"] { background: @TINT_BAND_BAD; }
 QPushButton#conflictKey[alert="true"] { color: @WARN; border-color: @WARN; }
 QPushButton#groupKey { background: transparent; border: 1px solid transparent; border-radius: 13px; padding: 0; min-height: 0; }
 QPushButton#groupKey:hover { background: @HILITE; }
@@ -1295,9 +1295,9 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
     const auto wash = [](const QColor &c, double a) { return rgba(c.name().toLatin1().constData(), a); };
     const auto lit = [&](double top, double bottom) { return gradient(wash(g.light, top), wash(g.light, bottom)); };
     // A panel in the hue of what it shows, fading into plain glass.
-    const auto tint = [&](const char *hue) {
+    const auto tint = [&](const char *hue, double part = 1) {
         const QColor ink = pigment(QColor(QString::fromLatin1(hue)));
-        const double a = readableTint(ink, isLight ? 0.24 : 0.58);
+        const double a = part * readableTint(ink, isLight ? 0.24 : 0.58);
         const auto stack = [&](double under, double over) {  // glass over tint, as one colour
             const double all = 1 - (1 - under) * (1 - over);
             return wash(all > 0 ? QColor(mix(ink, g.light, over / all)) : g.light, all);
@@ -1315,7 +1315,7 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         // Glass, wells and keys: light laid over whatever is behind, as strong as the palette's text allows.
         {"@GLASS_LIT", wash(g.light, isLight ? 1.0 : 0.30)}, {"@GLASS_LINE", isLight ? rgba(BORDER, 0.55) : wash(g.light, 0.13)},
         {"@GLASS_DROP", isLight ? rgba(BORDER, 0.95) : QStringLiteral("rgba(0, 0, 0, 0.38)")}, {"@GLASS", lit(g.top, g.bottom)},
-        {"@TINT_CPU", tint(INFO)}, {"@TINT_GPU", tint(OK)}, {"@TINT_ACCENT", tint(ACCENT)}, {"@TINT_PURPLE", tint(PURPLE)}, {"@TINT_WARN", tint(WARN)}, {"@TINT_DANGER", tint(DANGER)},
+        {"@TINT_BAND_BAD", tint(DANGER, 0.55)}, {"@TINT_BAND", tint(INFO, 0.55)}, {"@TINT_CPU", tint(INFO)}, {"@TINT_GPU", tint(OK)}, {"@TINT_ACCENT", tint(ACCENT)}, {"@TINT_PURPLE", tint(PURPLE)}, {"@TINT_WARN", tint(WARN)}, {"@TINT_DANGER", tint(DANGER)},
         {"@PILL_OK", rgba(OK, 0.16)}, {"@PILL_WARN", rgba(WARN, 0.16)}, {"@PILL_DANGER", rgba(DANGER, 0.16)},
         {"@TOPBAR", lit(g.top * 0.55, g.bottom * 0.35)},
         {"@PIT_EDGE", isLight ? rgba(BORDER, 0.9) : QStringLiteral("rgba(0, 0, 0, 0.42)")},

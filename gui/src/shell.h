@@ -49,6 +49,7 @@ protected:
 private:
     void apply(int level);
     int navWidth() const;
+    QStringList parts() const;
     QWidget *left_, *right_;
     QFrame *nav_;
     QHBoxLayout *navRow_, *rightRow_;
@@ -58,6 +59,7 @@ private:
     QList<QPushButton *> keys_, states_;
     bool names_ = true, fitting_ = false;
     int level_ = -1;
+    QStringList fitted_;
 };
 
 }  // namespace shell
