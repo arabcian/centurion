@@ -37,7 +37,9 @@ fn main() {
         emit(&json!({"ready": true}));
     }
     let code = match read_request(lighting::MAX_REQUEST) {
-        Ok(req) => finish(lighting::handle(&req)),
+        // A scene's write ("scene": true) carries only values the user approved (unlock.rs).
+        Ok(req) => finish(Some(&req).filter(|r| r["scene"] == true).and_then(unlock::refuse)
+            .unwrap_or_else(|| lighting::handle(&req))),
         Err(e) => finish(e),
     };
     std::process::exit(code);

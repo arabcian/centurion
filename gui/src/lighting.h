@@ -93,8 +93,9 @@ struct KeyMap {
 /// only while the lighting session that initiated them is still open.
 void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, LightingAccess *access);
 
-/// A scene's write (the GUI's scene engine and game mode): like a live effect, it needs no unlocked
-/// lighting session; pkexec alone authorizes it.
-void runScene(const QJsonObject &req, QObject *ctx, privileged::Callback cb);
+/// A scene's write (the GUI's scene engine and game mode): it needs no unlocked lighting session; the
+/// helper writes only values the user approved. `approve` (an apply the user started) approves them while
+/// the window is unlocked (unlock.rs); any "scene" / "approve" already in `req` is replaced.
+void runScene(const QJsonObject &req, QObject *ctx, privileged::Callback cb, bool approve);
 
 } // namespace lighting

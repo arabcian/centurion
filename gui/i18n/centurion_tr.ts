@@ -36096,8 +36096,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Yalnızca başlatma</translation>
         </message>
         <message>
-            <source>Written to the keyboard; no lighting unlock needed</source>
-            <translation>Klavyeye yazılır; aydınlatma kilidini açmak gerekmez</translation>
+            <source>Approved values only; no lighting unlock needed</source>
+            <translation>Yalnızca onaylı değerler; aydınlatma kilidini açmak gerekmez</translation>
         </message>
         <message>
             <source>Manual Apply · Keep or Revert</source>

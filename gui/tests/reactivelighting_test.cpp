@@ -709,14 +709,23 @@ print('{"ok":true,"frames":1}', flush=True)
     zoneApply->clicked();
     check(spectrum.activeProfile() == 1 && !QFile::exists(writePath), "locked UI entry points leave the hardware unchanged");
     {
-        // A scene writes its keyboard settings without an unlocked lighting session.
-        bool finished = false;
-        lighting::runScene({{"op", "set"}, {"profile", 3}}, &access, [&](const privileged::Result &result) {
-            check(result.ok(), "a scene's keyboard write succeeds while lighting is locked");
-            finished = true;
-        });
-        check(waitFor([&] { return finished; }) && QFile::remove(writePath) && !access.granted(),
-              "the scene write reaches the controller and unlocks nothing");
+        // A scene writes without an unlocked lighting session; the request is marked for the helper's
+        // approval check, and only the caller's flag can ask for an approval.
+        for (const bool approve : {false, true}) {
+            bool finished = false;
+            lighting::runScene({{"op", "set"}, {"profile", 3}, {"approve", true}}, &access,
+                               [&](const privileged::Result &result) {
+                check(result.ok(), "a scene's keyboard write succeeds while lighting is locked");
+                finished = true;
+            }, approve);
+            check(waitFor([&] { return finished; }), "the scene write returns");
+            QFile sent(writePath);
+            check(sent.open(QIODevice::ReadOnly), "the scene write reaches the controller");
+            const auto request = QJsonDocument::fromJson(sent.readAll()).object();
+            check(request.value("scene").toBool() && request.value("approve").toBool() == approve,
+                  "a scene write is marked, and approves only when asked to");
+            check(sent.remove() && !access.granted(), "the scene write unlocks nothing");
+        }
     }
     ReactiveLighting controller(access);
     QWidget parent;

@@ -94,7 +94,7 @@ void DbusApi::ApplyKeyboardLighting(const QString &request) {
         }
         if (auto *tab = win_->lighting()) tab->refreshIfClean();
         bus.send(msg.createReply());
-    });
+    }, false);  // a D-Bus caller never approves
 }
 
 QStringList DbusApi::PowerProfiles() { return win_->home()->offeredProfiles(); }

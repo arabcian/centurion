@@ -1078,7 +1078,7 @@ fn apply_keyboard_lighting(req: &Value) -> Result<String, String> {
     if out.status.success() {
         Ok("applied".into())
     } else {
-        Err(format!("keyboard lighting needs the running Centurion app ({})",
+        Err(format!("keyboard lighting not applied ({})",
                     String::from_utf8_lossy(&out.stderr).trim()))
     }
 }
@@ -1412,7 +1412,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     }
 
     if superseded() { return false; }
-    // 6. Keyboard lighting goes through the running app (no unlocked lighting session needed).
+    // 6. Keyboard lighting goes through the running app, which writes approved scene values only.
     // A machine without the keyboard skips the step (as the GUI does); it is not a failed scene.
     // A scene with a live effect uses its brightness for the stream only (as the GUI does): no stored write.
     let live_effect = s["studio"]["effect"].as_str().is_some_and(|id| !id.is_empty() && id != "off");

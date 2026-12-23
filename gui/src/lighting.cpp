@@ -408,8 +408,12 @@ void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, Lighting
     });
 }
 
-void runScene(const QJsonObject &req, QObject *ctx, privileged::Callback cb) {
-    runRequest(req, ctx, std::move(cb), nullptr, true);
+void runScene(const QJsonObject &req, QObject *ctx, privileged::Callback cb, bool approve) {
+    QJsonObject marked = req;
+    marked.remove(QStringLiteral("approve"));
+    marked.insert(QStringLiteral("scene"), true);
+    if (approve) marked.insert(QStringLiteral("approve"), true);
+    runRequest(marked, ctx, std::move(cb), nullptr, true);
 }
 
 } // namespace lighting
