@@ -2163,9 +2163,7 @@ void HealthTab::updateRelated(const QString &pageKey) {
         QString title;
         if (auto *page = pageByKey(pageKey)) title = pageItems_.value(page)->text(0);
         auto *name = new QLabel(title);
-        QFont bold = name->font();
-        bold.setBold(true);
-        name->setFont(bold);
+        name->setProperty("role", "heading");
         auto *about = new QLabel(pageAbout(pageKey));
         about->setProperty("tone", "muted");
         about->setWordWrap(true);
