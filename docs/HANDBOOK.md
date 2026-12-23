@@ -60,7 +60,7 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 
 **Make one:** Scenes → *New…* → *Capture current* (copies firmware limits and the fan table) → pick profiles per component → *Save*. *Apply* tests it.
 
-**The scene panel** shows each scene as its picture and name; point at one for what it sets. Corner badges: lightning = the scene for AC, battery = the scene for battery, padlock = locked. Drag to reorder. *Scene options… → Card* picks the picture and its colour; any other colour is drawn in the nearest of the eight tones.
+**The scene panel** shows each scene as its picture and name; point at one for what it sets. Corner badges: lightning = the scene for AC, battery = the scene for battery, padlock = locked. Drag to reorder. *Scene options… → Card* picks the picture and its colour; a colour you pick or type yourself is used exactly as it is. Untick *Use exactly this color* for the nearest of the eight tones.
 
 **Automatic switching:** tick *Switch scenes with the power source*, choose a scene for AC and for battery. The tray has *Pause scenes* — while paused nothing is written automatically, even on plug / unplug.
 

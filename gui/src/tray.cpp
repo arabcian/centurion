@@ -59,7 +59,7 @@ static const QString CO_VERIFY_ALERT = QStringLiteral("/run/centurion/ryzen-co-v
 
 static QImage scenePicture(const QString &name, int badge = sceneicons::None) {
     const auto studio = scenes::load(name).value_or(scenes::Scene{}).studio;
-    return sceneicons::scene(studio.value("icon").toString(), studio.value("color").toString(), PICTURE_PX, badge);
+    return sceneicons::scene(studio.value("icon").toString(), sceneicons::color(studio), PICTURE_PX, badge);
 }
 
 QIcon appIcon(int size) {
@@ -571,7 +571,7 @@ void Tray::rebuild() {
         QMenu *sm = menu_->addMenu(glyphIcon(glyph::SCENE, theme::FG_DIM), tr("Scene"));
         for (const QString &n : sceneNames) {
             const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
-            QAction *a = sm->addAction(sceneicons::sceneIcon(studio.value("icon").toString(), studio.value("color").toString()),
+            QAction *a = sm->addAction(sceneicons::sceneIcon(studio.value("icon").toString(), sceneicons::color(studio)),
                                        presetstorage::label(n));
             a->setCheckable(true);
             a->setChecked(n == eng->active());

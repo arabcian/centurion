@@ -230,9 +230,9 @@ static void sceneToast(const QString &name, const QJsonObject &options, bool suc
         + (detail.isEmpty()?QString():QStringLiteral("\n")+detail.join(" · ")));
     toast->setMaximumWidth(QGuiApplication::primaryScreen()->availableGeometry().width()*3/4);
     toast->setWordWrap(true);
-    const auto accent = options.value("color").toString();
+    const auto accent = sceneicons::color(options);
     toast->setStyleSheet(QStringLiteral("QLabel{background:#181b24;color:#f5f7ff;border-left:5px solid %1;"
-        "padding:14px 22px 14px 76px;font-size:16px;font-weight:600;}").arg(sceneicons::tone(accent)));
+        "padding:14px 22px 14px 76px;font-size:16px;font-weight:600;}").arg(accent));
     toast->setMinimumHeight(68);
     toast->adjustSize();
     const qreal dpr = QGuiApplication::primaryScreen()->devicePixelRatio();

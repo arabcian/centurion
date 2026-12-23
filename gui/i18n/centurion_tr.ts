@@ -8246,6 +8246,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Use exactly this color (off: the nearest of the eight tones)</source><translation>Tam olarak bu rengi kullan (kapalı: sekiz tondan en yakını)</translation></message>
         <message><source>On AC power</source><translation>Şebeke gücünde</translation></message>
         <message><source>Locked</source><translation>Kilitli</translation></message>
         <message><source>scene(s)</source><translation>sahne</translation></message>

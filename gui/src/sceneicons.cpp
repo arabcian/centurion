@@ -181,14 +181,14 @@ QByteArray badgeSvg(int badges) {
     return out;
 }
 
-QImage render(const QByteArray &picture, const Tone &t, bool round, int px, int badges) {
+QImage render(const QByteArray &picture, const QByteArray &face, const QByteArray &edge, bool round, int px, int badges) {
     static QHash<QByteArray, QImage> cache;  // a few dozen small pictures
     QByteArray svg = QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
                                        "<rect x='4' y='5' width='56' height='56' rx='@r' fill='@e'/>"
                                        "<rect x='4' y='2' width='56' height='55' rx='@r' fill='@f'/>"
                                        "<rect x='5.5' y='3.5' width='53' height='52' rx='@i' fill='none' stroke='@c' "
                                        "stroke-opacity='.38' stroke-width='1.6'/>") + picture + badgeSvg(badges) + "</svg>";
-    svg.replace("@r", round ? "27.5" : "14").replace("@i", round ? "26" : "12.5").replace("@e", t.edge).replace("@f", t.face)
+    svg.replace("@r", round ? "27.5" : "14").replace("@i", round ? "26" : "12.5").replace("@e", edge).replace("@f", face)
        .replace("@d", "#282828").replace("@c", "#fbf1c7");
     const QByteArray key = QByteArray::number(px) + svg;
     if (const auto it = cache.constFind(key); it != cache.cend()) return *it;
@@ -230,18 +230,30 @@ QStringList tones() {
 
 QString tone(const QString &accent) { return QString::fromLatin1(nearest(accent).face); }
 
-QImage scene(const QString &icon, const QString &accent, int px, int badges) {
-    return render(glyph(find(icon).glyph), nearest(accent), false, px, badges);
+QString color(const QJsonObject &studio) {
+    const QString stored = studio.value("color").toString();
+    return studio.value("exactColor").toBool() && QColor(stored).isValid() ? stored : tone(stored);
+}
+
+QImage scene(const QString &icon, const QString &color, int px, int badges) {
+    QByteArray picture = glyph(find(icon).glyph);
+    const QColor c(color);
+    if (!c.isValid()) return render(picture, toneOf("aqua").face, toneOf("aqua").edge, false, px, badges);
+    for (const Tone &t : TONES)
+        if (c == QColor(QLatin1String(t.face))) return render(picture, t.face, t.edge, false, px, badges);
+    // The dark ink would vanish on a dark tile: swap the two inks.
+    if (qGray(c.rgb()) < 90) picture.replace("@d", "@x").replace("@c", "@d").replace("@x", "@c");
+    return render(picture, c.name().toLatin1(), c.darker(170).name().toLatin1(), false, px, badges);
 }
 
 QImage power(const QString &profile, int px) {
     for (const Mode &m : MODES)
-        if (profile == QLatin1String(m.profile)) return render(glyph(m.glyph), toneOf(m.tone), true, px, None);
-    return render(glyph("bolt"), toneOf("cream"), true, px, None);
+        if (profile == QLatin1String(m.profile)) return render(glyph(m.glyph), toneOf(m.tone).face, toneOf(m.tone).edge, true, px, None);
+    return render(glyph("bolt"), toneOf("cream").face, toneOf("cream").edge, true, px, None);
 }
 
-QIcon sceneIcon(const QString &icon, const QString &accent) {
-    return sizes([&](int px) { return scene(icon, accent, px); });
+QIcon sceneIcon(const QString &icon, const QString &color) {
+    return sizes([&](int px) { return scene(icon, color, px); });
 }
 
 QIcon powerIcon(const QString &profile) {

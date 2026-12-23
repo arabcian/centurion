@@ -13,7 +13,7 @@ void ScenesTab::decorateCard(QListWidgetItem *item, const Scene &s) {
     const bool locked = scenes::locked(s.name);
     const int source = item->data(BadgeRole).toInt() & ~sceneicons::Locked;
     item->setData(IconRole,s.studio.value("icon").toString());
-    item->setData(AccentRole,s.studio.value("color").toString());
+    item->setData(AccentRole,sceneicons::color(s.studio));
     item->setData(BadgeRole,source | (locked ? sceneicons::Locked : 0));
     QStringList about;
     if (const auto text = summary(s); !text.isEmpty()) about << text;
@@ -93,19 +93,23 @@ void ScenesTab::editStudio() {
     }
     swatches->addStretch();
     card->addRow(swatches);
-    const auto preview = [icon,color,swatches] {
+    auto *exact = check(card,"exactColor",tr("Use exactly this color (off: the nearest of the eight tones)"));
+    connect(color,&QLineEdit::textEdited,exact,[exact] { exact->setChecked(true); });
+    const auto preview = [icon,color,exact,swatches] {
+        const auto drawn = sceneicons::color({{"color",color->text().trimmed()},{"exactColor",exact->isChecked()}});
         const auto selected = icon->currentData().toString();
-        for (int i=0;i<icon->count();++i) icon->setItemIcon(i,sceneicons::sceneIcon(icon->itemData(i).toString(),color->text()));
+        for (int i=0;i<icon->count();++i) icon->setItemIcon(i,sceneicons::sceneIcon(icon->itemData(i).toString(),drawn));
         const auto tones = sceneicons::tones();
         for (int i=0;i<tones.size();++i) static_cast<QToolButton *>(swatches->itemAt(i)->widget())->setIcon(sceneicons::sceneIcon(selected,tones[i]));
     };
     connect(color,&QLineEdit::textChanged,&dialog,preview);
     connect(icon,&QComboBox::currentIndexChanged,&dialog,preview);
+    connect(exact,&QCheckBox::toggled,&dialog,preview);
     preview();
     auto *pick = new QPushButton(tr("Pick a color…")); card->addRow(pick);
     connect(pick,&QPushButton::clicked,&dialog,[&] {
         const auto c = QColorDialog::getColor(QColor(color->text()),&dialog);
-        if (c.isValid()) color->setText(c.name());
+        if (c.isValid()) { color->setText(c.name()); exact->setChecked(true); }
     });
     check(card,"osd",tr("Show scene overlay"));
     number(card,"seconds",tr("Overlay duration (s)"),1,10,3);
@@ -183,6 +187,7 @@ void ScenesTab::editStudio() {
             if (it.value()->isChecked()) o.insert(it.key(),true); else o.remove(it.key());
         for (auto it=numbers.begin();it!=numbers.end();++it)
             if (o.contains(it.key()=="seconds" ? "osd" : "adaptive")) o.insert(it.key(),it.value()->value()); else o.remove(it.key());
+        if (!o.contains("color")) o.remove("exactColor");
         QJsonArray ordered;
         for (auto name : line->text().split(',')) if (!name.trimmed().isEmpty()) ordered.append(name.trimmed());
         if (ordered.isEmpty()) o.remove("layers"); else o["layers"] = ordered;

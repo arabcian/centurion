@@ -1,9 +1,10 @@
 #pragma once
 // The pictures of scenes (square tiles) and power modes (round tiles): two-tone, raised, in the Gruvbox colours
-// whatever the theme. Used by the Scenes page, the tray menu, the scene overlay and the desktop notifications.
+// (or a colour of the user's own) whatever the theme. Used by the Scenes page, the tray menu, the scene overlay and the desktop notifications.
 #include <QColor>
 #include <QIcon>
 #include <QImage>
+#include <QJsonObject>
 #include <QStringList>
 
 namespace sceneicons {
@@ -18,9 +19,13 @@ QStringList tones();
 /// The tone a stored accent is drawn in: the nearest hue (white, grey and black become cream).
 QString tone(const QString &accent);
 
-QImage scene(const QString &icon, const QString &accent, int px, int badges = None);
+/// The colour a scene's tile has: its "color" as it is with "exactColor", else the nearest tone.
+QString color(const QJsonObject &studio);
+
+/// `color` is drawn as given; an invalid one is the default tone.
+QImage scene(const QString &icon, const QString &color, int px, int badges = None);
 QImage power(const QString &profile, int px);
-QIcon sceneIcon(const QString &icon, const QString &accent);
+QIcon sceneIcon(const QString &icon, const QString &color);
 QIcon powerIcon(const QString &profile);
 
 }  // namespace sceneicons

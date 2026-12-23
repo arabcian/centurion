@@ -79,7 +79,7 @@ QString dir();
 bool locked(const QString &name);
 std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr);
 /// What a tracked apply (CO search) can run of a resolved scene: its classic components and the cosmetic
-/// Studio keys (icon, color, osd, seconds). Studio actions, policies, display modes, live effects, layers and
+/// Studio keys (icon, color, exactColor, osd, seconds). Studio actions, policies, display modes, live effects, layers and
 /// AMD trials need a normal apply.
 Scene trackedSubset(const Scene &resolved);
 /// The whole resolved scene can run as a tracked apply (nothing would be left out by trackedSubset).
