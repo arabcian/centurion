@@ -406,7 +406,7 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-hometab-test PRIVATE
         $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
     set_source_files_properties(tests/sceneengine_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock hooks game amd policy rule inherit tab import rules log limits light ryzen options translate)
+    foreach(scenario lock hooks game amd policy rule inherit tab import rules log limits light ryzen options translate values source)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()

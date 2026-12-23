@@ -9,6 +9,7 @@
 #include "helperstream.h"
 #include "limitwatch.h"
 #include "testingsampler.h"
+#include "theme.h"
 #include "nvmeload.h"
 #include "privileged.h"
 #include "sysinfo.h"

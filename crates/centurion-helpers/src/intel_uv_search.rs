@@ -158,9 +158,13 @@ impl std::fmt::Display for OwnershipError {
 }
 fn candidate_active(mv: f64) -> Result<(), OwnershipError> {
     let msr = intel_uv::Msr::open(true).map_err(|e| OwnershipError::Unreadable(format!("/dev/cpu/0/msr: {e}")))?;
+    planes_active(mv, |idx| msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| e.to_string()))
+}
+
+fn planes_active(mv: f64, mut read: impl FnMut(u64) -> Result<u64, String>) -> Result<(), OwnershipError> {
     let mut mismatch = None;
     for (name, idx) in [("core", 0u64), ("cache", 2u64)] {
-        let r = msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| OwnershipError::Unreadable(format!("{name}: {e}")))?;
+        let r = read(idx).map_err(|e| OwnershipError::Unreadable(format!("{name}: {e}")))?;
         if intel_uv::mb_status(r) != 0 {
             return Err(OwnershipError::Unreadable(format!("{name}: mailbox status {:#04x}", intel_uv::mb_status(r))));
         }
@@ -269,6 +273,23 @@ fn back_to_good(s: &mut Search, cand: f64, others: &[(&'static str, u64, f64)], 
     }
 }
 
+/// The last good value of an interrupted step is put back before the search goes on; Err: nothing more is written.
+fn recover(s: &mut Search, good: f64, boot: &str, mut active: impl FnMut(f64) -> Result<(), OwnershipError>,
+           apply: impl FnMut(f64) -> Value) -> Result<(), String> {
+    if active(good).is_err() {
+        let Some(cand) = s.testing.filter(|_| s.boot == boot) else {
+            return Err("Recovery has no same-boot candidate; no offset written".into());
+        };
+        match restore_with(cand, good, active, apply) {
+            Ok(Restore::Done) => {},
+            other => return Err(format!("Recovery not verified; no further writes: {other:?}")),
+        }
+    }
+    s.testing = None;
+    s.recovery = None;
+    Ok(())
+}
+
 /// (pass, what to print) for one step: a pass needs a clean exit *and* a kernel log that was read.
 fn verdict(code: i32, events: Result<Vec<String>, String>) -> (bool, String) {
     match (code, events) {
@@ -337,17 +358,7 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
         (None, None) => { eprintln!("no search in progress — start one with: centurion-intel-uv uvsearch start"); return 2; }
     };
     if let Some(good) = s.recovery {
-        if candidate_active(good).is_err() {
-            let Some(cand) = s.testing.filter(|_| s.boot == boot) else {
-                eprintln!("Recovery has no same-boot candidate; no offset written"); return 1;
-            };
-            match restore_with(cand, good, candidate_active, |mv| apply_cc(mv, &others, "recover")) {
-                Ok(Restore::Done) => {},
-                other => { eprintln!("Recovery not verified; no further writes: {other:?}"); return 1; }
-            }
-        }
-        s.testing = None;
-        s.recovery = None;
+        if let Err(e) = recover(&mut s, good, &boot, candidate_active, |mv| apply_cc(mv, &others, "recover")) { eprintln!("{e}"); return 1; }
         if let Err(e) = save(&s) { eprintln!("state: {e}"); return 1; }
         println!("restored {good} mV from an earlier interrupted step.");
     }
@@ -554,6 +565,52 @@ mod tests {
         // The good value is already in force (an outside writer put it back): not ours, left as it is.
         let r = restore_with(-60.0, -50.0, |mv| if mv == -50.0 { Ok(()) } else { Err(OwnershipError::Different("core reads -50.00 mV".into())) }, |_| panic!("no write"));
         assert!(matches!(r, Ok(Restore::NotOwner(_))));
+    }
+
+    #[test]
+    fn core_and_cache_are_checked_on_their_own() {
+        let raw = |mv: f64| ((intel_uv::mv_to_ticks(mv).unwrap() & 0x7FF) as u64) << 21;
+        let with = |core: Result<u64, String>, cache: Result<u64, String>|
+            planes_active(-50.0, |idx| match idx { 0 => core.clone(), 2 => cache.clone(), i => panic!("plane {i}") });
+        assert_eq!(with(Ok(raw(-50.0)), Ok(raw(-50.0))), Ok(()));
+        // Another writer on either plane.
+        for r in [with(Ok(raw(-40.0)), Ok(raw(-50.0))), with(Ok(raw(-50.0)), Ok(raw(-40.0)))] {
+            assert!(matches!(r, Err(OwnershipError::Different(_))), "{r:?}");
+        }
+        // EIO or a mailbox status on either plane: unknown, also when the other plane differs.
+        for bad in [Err("EIO".to_owned()), Ok(0x01 << 32)] {
+            for r in [with(bad.clone(), Ok(raw(-50.0))), with(Ok(raw(-40.0)), bad.clone())] {
+                assert!(matches!(r, Err(OwnershipError::Unreadable(_))), "{r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_writes_only_over_its_own_candidate_of_this_boot() {
+        let stuck = || Search { testing: Some(-60.0), recovery: Some(-50.0), boot: "b".into(),
+            step: 10.0, floor: -100.0, seconds: 30, good: -50.0, failed: None };
+        // Runs recover() on a machine that holds `live`; returns (result, live after, writes, the search).
+        let run = |live: f64, boot: &str, works: bool, readable: bool| {
+            let mut s = stuck();
+            let (cell, mut writes) = (std::cell::Cell::new(live), 0);
+            let r = recover(&mut s, -50.0, boot, |mv| {
+                if !readable { Err(OwnershipError::Unreadable("EIO".into())) }
+                else if cell.get() == mv { Ok(()) } else { Err(OwnershipError::Different("other".into())) }
+            }, |mv| { writes += 1; if works { cell.set(mv); } json!({"ok": works}) });
+            (r.is_ok(), cell.get(), writes, s)
+        };
+        let (ok, live, writes, s) = run(-60.0, "b", true, true);
+        assert!(ok && live == -50.0 && writes == 1 && s.testing.is_none() && s.recovery.is_none());
+        // Already back: closed without a write, also after a reboot.
+        assert!(matches!(run(-50.0, "new", true, true), (true, _, 0, _)));
+        // Another writer, another boot, an unreadable MSR: no write, the marker stays.
+        for (live, boot, readable) in [(-30.0, "b", true), (-60.0, "new", true), (-60.0, "b", false)] {
+            let (ok, after, writes, s) = run(live, boot, true, readable);
+            assert!(!ok && after == live && writes == 0 && s.recovery == Some(-50.0) && s.testing == Some(-60.0));
+        }
+        // The write failed: the marker stays.
+        let (ok, _, writes, s) = run(-60.0, "b", false, true);
+        assert!(!ok && writes == 1 && s.recovery == Some(-50.0));
     }
 
     #[test]

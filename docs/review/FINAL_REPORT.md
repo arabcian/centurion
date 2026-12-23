@@ -42,7 +42,7 @@ Hepsi önce/sonra tüm doğrulamalar yeşilken, ayrı commit'lerle. "Onaylı" = 
 
 ## 3. Bekleyen onaylar
 
-- **F15.2** (`cpustressbox.cpp:280`, kırmızı çizgi 2): "CO validation" ön ayarının bazı değerleri yazılamazsa GUI açılan oyun oturumunu tutulmuyor sayıyor; test bitince `release` gitmiyor, ayar Centurion kapanana dek kısmen uygulanmış kalıyor ve not yanlış ("bir oyun tutuyor"). Önerilen GUI düzeltmesi REVIEW_LOG'da. Onay bekliyor.
+- **F15.2** (`cpustressbox.cpp:280`, kırmızı çizgi 2): "CO validation" ön ayarının bazı değerleri yazılamazsa GUI açılan oyun oturumunu tutulmuyor sayıyor; test bitince `release` gitmiyor, ayar Centurion kapanana dek kısmen uygulanmış kalıyor ve not yanlış ("bir oyun tutuyor"). Önerilen GUI düzeltmesi REVIEW_LOG'da. Sonradan düzeltildi (`cpustress::presetApply`).
 
 Önceki oturumların kırmızı çizgi soruları cevaplandı. Değişiklik önerilmeden kapanan bilgi bulguları REVIEW_LOG "Bulgular"
 tablolarında (F2.5, F3.5, F4.4, F5.2, F5.3, F5.5–F5.8, F6.2, F6.4, F6.6–F6.8, F6.11, F7.4, F8.2, F8.4–F8.6, F9.1–F9.3, F9.5,

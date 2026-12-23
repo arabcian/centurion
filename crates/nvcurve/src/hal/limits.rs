@@ -183,12 +183,44 @@ pub fn get_offset_ranges(gpu_index: u32) -> OffsetRanges {
 /// "reset". Returns what was changed.
 pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
     let n = nvml::ready()?;
-    let h = n.handle(gpu_index)?;
+    reset_offsets(n, n.handle(gpu_index)?)
+}
+
+/// The NVML calls of a full offset reset (a fake one in the tests).
+trait OffsetDevice {
+    type Handle: Copy;
+    fn has_pstate_offsets(&self) -> bool;
+    fn supported_pstates(&self, h: Self::Handle) -> Result<Vec<u32>, String>;
+    fn offset(&self, h: Self::Handle, kind: u32, pstate: u32) -> Result<i32, String>;
+    fn set_offset(&self, h: Self::Handle, kind: u32, pstate: u32, mhz: i32) -> Result<(), String>;
+    fn legacy_offset(&self, h: Self::Handle, kind: u32) -> Result<i32, String>;
+    fn set_legacy_offset(&self, h: Self::Handle, kind: u32, mhz: i32) -> Result<(), String>;
+}
+
+impl OffsetDevice for nvml::Nvml {
+    type Handle = nvml::Handle;
+    fn has_pstate_offsets(&self) -> bool { self.has("nvmlDeviceGetClockOffsets") }
+    fn supported_pstates(&self, h: nvml::Handle) -> Result<Vec<u32>, String> { self.supported_pstates(h) }
+    fn offset(&self, h: nvml::Handle, kind: u32, pstate: u32) -> Result<i32, String> {
+        self.get_clock_offset(h, kind, pstate).map(|i| i.offset_mhz)
+    }
+    fn set_offset(&self, h: nvml::Handle, kind: u32, pstate: u32, mhz: i32) -> Result<(), String> {
+        self.set_clock_offset(h, kind, pstate, mhz)
+    }
+    fn legacy_offset(&self, h: nvml::Handle, kind: u32) -> Result<i32, String> {
+        if kind == CLOCK_MEM { self.mem_clk_vf_offset(h) } else { self.gpc_clk_vf_offset(h) }
+    }
+    fn set_legacy_offset(&self, h: nvml::Handle, kind: u32, mhz: i32) -> Result<(), String> {
+        if kind == CLOCK_MEM { self.set_mem_clk_vf_offset(h, mhz) } else { self.set_gpc_clk_vf_offset(h, mhz) }
+    }
+}
+
+fn reset_offsets<D: OffsetDevice>(n: &D, h: D::Handle) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     let mut errors = Vec::new();
     let mut inspected = false;
     let unsupported = nvml::unsupported;
-    if n.has("nvmlDeviceGetClockOffsets") {
+    if n.has_pstate_offsets() {
         // A failed P-state enumeration cannot be treated as "only P0": doing
         // so claimed a full reset while leaving P2/P3 offsets untouched.
         let states = match n.supported_pstates(h) {
@@ -201,14 +233,14 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
         };
         for p in states {
             for (kind, name) in [(CLOCK_GRAPHICS, "core"), (CLOCK_MEM, "memory")] {
-                match n.get_clock_offset(h, kind, p) {
-                    Ok(i) if i.offset_mhz != 0 => {
+                match n.offset(h, kind, p) {
+                    Ok(old) if old != 0 => {
                         inspected = true;
-                        match n.set_clock_offset(h, kind, p, 0) {
-                            Ok(()) => match n.get_clock_offset(h, kind, p) {
-                                Ok(after) if after.offset_mhz == 0 =>
-                                    done.push(format!("P{p} {name} offset {:+} → 0", i.offset_mhz)),
-                                Ok(after) => errors.push(format!("P{p} {name}: reset read-back is {:+}, expected 0", after.offset_mhz)),
+                        match n.set_offset(h, kind, p, 0) {
+                            Ok(()) => match n.offset(h, kind, p) {
+                                Ok(0) =>
+                                    done.push(format!("P{p} {name} offset {:+} → 0", old)),
+                                Ok(after) => errors.push(format!("P{p} {name}: reset read-back is {:+}, expected 0", after)),
                                 Err(e) => errors.push(format!("P{p} {name}: cannot verify reset: {e}")),
                             },
                             Err(e) => errors.push(format!("P{p} {name}: reset failed: {e}")),
@@ -223,12 +255,12 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
     }
     // Legacy per-domain APIs are optional. If they can read an active offset,
     // however, a failed write or failed read-back must never be reported as OK.
-    match n.gpc_clk_vf_offset(h) {
+    match n.legacy_offset(h, CLOCK_GRAPHICS) {
         Ok(old) => {
         inspected = true;
         if old != 0 {
-            match n.set_gpc_clk_vf_offset(h, 0) {
-                Ok(()) => match n.gpc_clk_vf_offset(h) {
+            match n.set_legacy_offset(h, CLOCK_GRAPHICS, 0) {
+                Ok(()) => match n.legacy_offset(h, CLOCK_GRAPHICS) {
                     Ok(0) => done.push("core offset (per-domain) → 0".into()),
                     Ok(got) => errors.push(format!("legacy core reset mismatch: read {got}, expected 0")),
                     Err(e) => errors.push(format!("legacy core reset unverifiable: {e}")),
@@ -240,12 +272,12 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
         Err(e) if unsupported(&e) => {},
         Err(e) => errors.push(format!("legacy core offset unreadable: {e}")),
     }
-    match n.mem_clk_vf_offset(h) {
+    match n.legacy_offset(h, CLOCK_MEM) {
         Ok(old) => {
         inspected = true;
         if old != 0 {
-            match n.set_mem_clk_vf_offset(h, 0) {
-                Ok(()) => match n.mem_clk_vf_offset(h) {
+            match n.set_legacy_offset(h, CLOCK_MEM, 0) {
+                Ok(()) => match n.legacy_offset(h, CLOCK_MEM) {
                     Ok(0) => done.push("memory offset (per-domain) → 0".into()),
                     Ok(got) => errors.push(format!("legacy memory reset mismatch: read {got}, expected 0")),
                     Err(e) => errors.push(format!("legacy memory reset unverifiable: {e}")),
@@ -436,6 +468,67 @@ fn parse_lock(text: &str) -> Option<Option<(u32, u32)>> {
 #[cfg(test)]
 mod tests {
     use super::raw_mem_to_effective as f;
+    use super::{reset_offsets, OffsetDevice, CLOCK_GRAPHICS, CLOCK_MEM};
+    use std::{cell::RefCell, collections::HashMap};
+
+    const NONE: &str = "NVML error 3: Not Supported";
+    const LEGACY: u32 = u32::MAX;
+    type Row = ((u32, u32), Result<i32, &'static str>);
+    type Offsets = HashMap<(u32, u32), Result<i32, String>>;
+    /// Offsets by (P-state or LEGACY, clock); what is not listed is unsupported. A write to `deaf` changes nothing.
+    #[derive(Default)]
+    struct Gpu {
+        states: Option<Result<Vec<u32>, String>>,
+        offsets: RefCell<Offsets>,
+        deaf: Option<(u32, u32)>,
+        writes: RefCell<Vec<(u32, u32)>>,
+    }
+    impl OffsetDevice for Gpu {
+        type Handle = ();
+        fn has_pstate_offsets(&self) -> bool { self.states.is_some() }
+        fn supported_pstates(&self, _: ()) -> Result<Vec<u32>, String> { self.states.clone().unwrap() }
+        fn offset(&self, _: (), kind: u32, p: u32) -> Result<i32, String> {
+            self.offsets.borrow().get(&(p, kind)).cloned().unwrap_or(Err(NONE.into()))
+        }
+        fn set_offset(&self, _: (), kind: u32, p: u32, mhz: i32) -> Result<(), String> {
+            self.writes.borrow_mut().push((p, kind));
+            if self.deaf != Some((p, kind)) { self.offsets.borrow_mut().insert((p, kind), Ok(mhz)); }
+            Ok(())
+        }
+        fn legacy_offset(&self, h: (), kind: u32) -> Result<i32, String> { self.offset(h, kind, LEGACY) }
+        fn set_legacy_offset(&self, h: (), kind: u32, mhz: i32) -> Result<(), String> { self.set_offset(h, kind, LEGACY, mhz) }
+    }
+    fn gpu<const N: usize>(states: &[u32], offsets: [Row; N]) -> Gpu {
+        let offsets = offsets.into_iter().map(|(k, v)| (k, v.map_err(str::to_owned))).collect();
+        Gpu { states: Some(Ok(states.to_vec())), offsets: RefCell::new(offsets), ..Gpu::default() }
+    }
+
+    #[test]
+    fn a_full_offset_reset_covers_every_pstate_and_reports_partial_failures() {
+        // Mixed success: P0 and P2 had offsets, P2 core is unsupported, the legacy calls do not exist.
+        let g = gpu(&[0, 2], [((0, CLOCK_GRAPHICS), Ok(150)), ((0, CLOCK_MEM), Ok(0)), ((2, CLOCK_MEM), Ok(800))]);
+        assert_eq!(reset_offsets(&g, ()).unwrap().len(), 2);
+        assert_eq!(*g.writes.borrow(), [(0, CLOCK_GRAPHICS), (2, CLOCK_MEM)]);
+        // All zero: success without a write.
+        let g = gpu(&[0], [((0, CLOCK_GRAPHICS), Ok(0)), ((0, CLOCK_MEM), Ok(0)), ((LEGACY, CLOCK_GRAPHICS), Ok(0))]);
+        assert_eq!(reset_offsets(&g, ()), Ok(vec![]));
+        assert!(g.writes.borrow().is_empty());
+        // P2 core unsupported and P0 memory still at 400 MHz after its reset: a failure, never "unsupported".
+        let g = Gpu { deaf: Some((0, CLOCK_MEM)), ..gpu(&[0, 2], [((0, CLOCK_GRAPHICS), Ok(0)), ((0, CLOCK_MEM), Ok(400)), ((2, CLOCK_MEM), Ok(0))]) };
+        assert!(reset_offsets(&g, ()).unwrap_err().contains("P0 memory: reset read-back is +400"));
+        // Nothing readable because nothing is supported: its own result.
+        assert_eq!(reset_offsets(&gpu(&[0], []), ()), Err("NVML clock offsets Not Supported".into()));
+        assert_eq!(reset_offsets(&Gpu::default(), ()), Err("NVML clock offsets Not Supported".into()));
+        // A legacy read error is not "unsupported"; the P-states are still reset.
+        let g = gpu(&[0], [((0, CLOCK_GRAPHICS), Ok(90)), ((LEGACY, CLOCK_MEM), Err("NVML error 999: Unknown Error"))]);
+        let e = reset_offsets(&g, ()).unwrap_err();
+        assert!(e.contains("legacy memory offset unreadable") && e.contains("P0 core offset +90"), "{e}");
+        // The P-state list cannot be read: incomplete, but the legacy offsets are still cleared.
+        let g = Gpu { states: Some(Err("NVML error 999: Unknown Error".into())), ..gpu(&[], [((LEGACY, CLOCK_GRAPHICS), Ok(60))]) };
+        assert!(reset_offsets(&g, ()).unwrap_err().contains("cannot enumerate"));
+        assert_eq!(*g.writes.borrow(), [(LEGACY, CLOCK_GRAPHICS)]);
+    }
+
     use super::{decode_throttle, checked_power_mw, parse_lock};
     #[test]
     fn lock_records() {

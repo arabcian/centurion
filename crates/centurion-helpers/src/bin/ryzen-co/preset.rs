@@ -168,9 +168,18 @@ pub(super) fn finish(trial: &Trial, approve: bool) -> Result<Option<String>, Str
     if trial.expired()? {
         return Err("Trial expired".into());
     }
-    bootguard::finish_advanced(&trial.id)?;
-    clear()?;
-    Ok(pending.and_then(|req| unlock::require(&req).err())
+    close(pending, || bootguard::finish_advanced(&trial.id), clear, |req| unlock::require(req).map(|_| ()))
+}
+
+/// Closes the kept trial and only then publishes its approval. The settings are kept by then, so a failed
+/// approval is a warning (and an older approval stays as it was).
+fn close(
+    pending: Option<Value>, guard: impl FnOnce() -> Result<(), String>, journal: impl FnOnce() -> Result<(), String>,
+    grant: impl FnOnce(&Value) -> Result<(), Value>,
+) -> Result<Option<String>, String> {
+    guard()?;
+    journal()?;
+    Ok(pending.and_then(|req| grant(&req).err())
         .map(|e| e["error"].as_str().unwrap_or("Scene approval failed").to_owned()))
 }
 
@@ -350,6 +359,24 @@ fn check_pairs(v: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_approval_is_published_only_after_the_trial_is_closed() {
+        // Runs close() with one failing step; returns the result and the steps that ran.
+        let run = |fail: &str, approve: bool| {
+            let ran = std::cell::RefCell::new(Vec::new());
+            let step = |name: &'static str| { ran.borrow_mut().push(name); if fail == name { Err(name.to_owned()) } else { Ok(()) } };
+            let r = close(approve.then(|| json!({"op":"advanced_preset"})), || step("guard"), || step("journal"),
+                |_| step("grant").map_err(|e| json!({"error": e})));
+            (r, ran.into_inner())
+        };
+        assert_eq!(run("", true), (Ok(None), vec!["guard", "journal", "grant"]));
+        assert_eq!(run("", false), (Ok(None), vec!["guard", "journal"]));
+        // The boot guard or the journal could not be closed: no permission is written.
+        assert_eq!(run("guard", true), (Err("guard".into()), vec!["guard"]));
+        assert_eq!(run("journal", true), (Err("journal".into()), vec!["guard", "journal"]));
+        // Kept, but the approval was not stored: a warning, not a failure.
+        assert_eq!(run("grant", true), (Ok(Some("grant".into())), vec!["guard", "journal", "grant"]));
+    }
     #[test]
     fn mode_must_be_known_and_settled() {
         for actual in [None, Some(""), Some("unrecognised")] {

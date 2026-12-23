@@ -1283,6 +1283,11 @@ fn op_apply(req: &Value) -> Value {
 fn service_restart_error(e: &Value) -> bool { matches!(e["key"].as_str(), Some("irqbalance" | "nvidia-powerd")) }
 fn value_errors(r: &Value) -> bool { r["errors"].as_array().is_some_and(|a| a.iter().any(|e| !service_restart_error(e))) }
 
+/// The scheduler is back to the kernel's own: only then may a scene write fair-class settings.
+fn scx_unwound(restored: &Value, active: bool, current: Option<&str>) -> bool {
+    obsolete_restore_ok(restored) && !active && current == Some("none")
+}
+
 fn obsolete_restore_ok(restored: &Value) -> bool {
     !value_errors(restored)
         && restored["deferred"].as_u64().unwrap_or(0) == 0
@@ -1372,8 +1377,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                 }
                 if unwind_scx {
                     let restored = restore_entries(st, Some(&["sched.ext".into()]));
-                    if !obsolete_restore_ok(&restored) || centurion_helpers::scx::active()
-                        || centurion_helpers::scx::current().as_deref() != Some("none") {
+                    if !scx_unwound(&restored, centurion_helpers::scx::active(), centurion_helpers::scx::current().as_deref()) {
                         return json!({"ok":false,"applied":false,"error":"scheduler restore not verified","restored":restored});
                     }
                 }
@@ -2807,6 +2811,17 @@ mod tests {
         let mut st = State { preset: Some("p".into()), source: Some("manual".into()), ..Default::default() };
         restore_entries(&mut st, Some(&["vm.swappiness".to_owned()]));
         assert!(st.preset.is_none() && st.source.is_none());
+    }
+
+    #[test]
+    fn a_scene_writes_fair_settings_only_after_a_confirmed_scheduler_restore() {
+        let done = json!({"restored": 1, "errors": []});
+        assert!(scx_unwound(&done, false, Some("none")));
+        assert!(!scx_unwound(&json!({"restored": 0, "errors": [{"key": "sched.ext", "error": "x"}]}), false, Some("none")));
+        assert!(!scx_unwound(&json!({"restored": 0, "errors": [], "deferred": 1}), false, Some("none")));
+        assert!(!scx_unwound(&done, true, Some("none"))); // still, or again, active
+        assert!(!scx_unwound(&done, false, Some("lavd")));
+        assert!(!scx_unwound(&done, false, None)); // unreadable
     }
 
     #[test]
