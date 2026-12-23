@@ -447,9 +447,10 @@ protected:
     }
     void mousePressEvent(QMouseEvent *e) override {
         if (e->button() != Qt::LeftButton || !field_->isEnabled() || !onRail(e->position())) { QWidget::mousePressEvent(e); return; }
-        dragging_ = true;
+        dragging_ = false;  // the first point places the hand, the next ones turn it
         field_->setFocus(Qt::MouseFocusReason);
         drag(e->position());
+        dragging_ = true;
     }
     void mouseMoveEvent(QMouseEvent *e) override { if (dragging_) drag(e->position()); }
     void mouseReleaseEvent(QMouseEvent *) override { dragging_ = false; }
@@ -523,11 +524,13 @@ private:
         if (std::hypot(d.x(), d.y()) < size() * 0.12) return;
         double a = std::atan2(d.y(), d.x()) * 180 / M_PI - 135;
         while (a < 0) a += 360;
-        if (a > 270) a = a > 315 ? 0 : 270;  // the open foot belongs to the nearer end
-        write(low_ + int(std::lround(a / 270 * (high_ - low_))));
+        // A press in the open foot belongs to the nearer end. A drag past an end stays there: it never jumps to the other one.
+        turn_ = dragging_ ? turn_ + std::remainder(a - turn_, 360.0) : a > 315 ? a - 360 : a;
+        write(low_ + int(std::lround(std::clamp(turn_, 0.0, 270.0) / 270 * (high_ - low_))));
     }
     QLineEdit *field_;
     const int low_, high_;
+    double turn_ = 0;  // degrees from the low end, not cut at the ends while dragging
     bool dragging_ = false;
 };
 

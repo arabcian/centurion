@@ -1844,8 +1844,7 @@ void OptimizeTab::fitColumns(const RowSection &section) {
 }
 
 void OptimizeTab::countChecked() {
-    int checked = 0;
-    for (const Row &r : std::as_const(rows_)) if (r.home.isEmpty() && r.include && r.include->isChecked()) ++checked;
+    const auto checked = valuesToApply().size();
     applyBtn_->setText(checked == 0 ? tr("Apply checked") : checked == 1 ? tr("Apply 1 setting") : tr("Apply %1 settings").arg(checked));
 }
 
@@ -3379,6 +3378,16 @@ QJsonObject OptimizeTab::collectValues() const {
         v[r.key] = r.kind == "int" ? QJsonValue(val.toLongLong()) : QJsonValue(val);
     }
     return v;
+}
+
+QJsonObject OptimizeTab::valuesToApply(const QString &home) const {
+    QJsonObject values = collectValues();
+    if (!home.isEmpty()) for (const Row &r : rows_) if (r.home != home) values.remove(r.key);
+    // An Autotune preset never sets System tools rows; one saved by an older version may still hold some
+    // (tune-helper drops them too).
+    if (home.isEmpty() && autotuneOrigin_.value(QStringLiteral("autotune")).isObject())
+        for (const Row &r : rows_) if (!r.home.isEmpty()) values.remove(r.key);
+    return values;
 }
 
 QJsonObject OptimizeTab::collectRun() const {
@@ -5134,12 +5143,7 @@ void OptimizeTab::applySelected(const QString &home) {
         showStatus(privileged::coSearchUnavailable(), theme::WARN); return;
     }
     if (!unlock::Manager::instance().unlocked()) return;
-    QJsonObject values = collectValues();
-    if (!home.isEmpty()) for (const Row &r : rows_) if (r.home != home) values.remove(r.key);
-    // An Autotune preset never sets System tools rows; one saved by an older version may still hold some
-    // (tune-helper drops them too).
-    if (home.isEmpty() && autotuneOrigin_.value(QStringLiteral("autotune")).isObject())
-        for (const Row &r : rows_) if (!r.home.isEmpty()) values.remove(r.key);
+    const QJsonObject values = valuesToApply(home);
     if (values.isEmpty()) { QMessageBox::information(this, tr("Apply"), tr("No row is checked.")); return; }
     const QJsonObject instances = selectedStorage(values, true);
     const QStringList risky = riskyChanges(values);

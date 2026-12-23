@@ -15,6 +15,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### New interface (Experimental)
 - A centred navigation bar at the top and symmetric cards on every page. Classic is unchanged.
 - **Overview and Health** fit a 1844×852 window without scrolling.
+- **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
+- **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.
 
 ## [0.9.1] - 2026-12-23
 

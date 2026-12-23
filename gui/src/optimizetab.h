@@ -210,6 +210,7 @@ private:
     Row *row(const QString &key);
 
     QJsonObject collectValues() const;
+    QJsonObject valuesToApply(const QString &home = {}) const;  // what Apply takes: home as in applySelected()
     QJsonObject collectRun() const;
     /// How a preset's rows were filled by loadPresetObject.
     struct Fill { int preset = 0, boot = 0, live = 0, unchecked = 0, radios = 0; };
