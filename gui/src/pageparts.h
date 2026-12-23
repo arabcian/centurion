@@ -127,7 +127,9 @@ protected:
     }
 private:
     static bool shown(const QWidget *part) { return !dropped(part); }
-    static QSize need(const QWidget *part) { return part->sizeHint().expandedTo(part->minimumSizeHint()); }
+    static QSize need(const QWidget *part) {
+        return part->sizeHint().expandedTo(part->minimumSizeHint()).expandedTo(part->minimumSize()).boundedTo(part->maximumSize());
+    }
     void arrange() {
         const int wide = width() - 2 * side_;
         QSize size[3];

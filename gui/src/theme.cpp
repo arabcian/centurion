@@ -1047,6 +1047,16 @@ QFrame#healthCard[tint="warn"], QFrame#healthEmblem[tint="warn"] { background: @
 QFrame#healthCard[tint="danger"], QFrame#healthEmblem[tint="danger"] { background: @TINT_DANGER; }
 QFrame#healthCard[alert="watch"] { border: 1px solid @WARN; }
 QFrame#healthCard[alert="problem"] { border: 1px solid @DANGER; }
+QFrame#tunePanel { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
+QFrame#tuneBand { background: @TINT_CPU; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
+QFrame#tuneBand[tint="danger"] { background: @TINT_DANGER; }
+QPushButton#conflictKey[alert="true"] { color: @WARN; border-color: @WARN; }
+QPushButton#groupKey { background: transparent; border: 1px solid transparent; border-radius: 13px; padding: 0; min-height: 0; }
+QPushButton#groupKey:hover { background: @HILITE; }
+QPushButton#groupKey:checked { background: @NAV_ON; border-color: @EDGE; }
+QPushButton#groupKey:focus { border-color: @ACCENT; }
+QFrame#tuneRow { background: transparent; border: 0; border-bottom: 1px solid @HILITE; }
+QFrame#tuneRow[on="true"] { background: @ACCENT_TINT2; border: 0; border-radius: 11px; }
 QPushButton#scanCell { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 16px; min-height: 0; padding: 0; }
 QPushButton#scanCell:hover { background: @HILITE2; }
 QPushButton#scanCell:focus { border-color: @ACCENT; }
