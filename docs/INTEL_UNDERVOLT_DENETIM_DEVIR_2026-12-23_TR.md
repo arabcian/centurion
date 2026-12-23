@@ -1,6 +1,6 @@
 # Intel undervolt aracı: denetim turu ve devir notu (2026-12-23)
 
-Başlangıç: `371655a`. Dal: `claude/determined-cerf-r2673k`. Kapsam: `intel_uv.rs`, `intel_uv_daemon.rs`, `intel_uv_search.rs`,
+Başlangıç: `371655a`. Dallar: `claude/determined-cerf-r2673k` (ilk tur), `claude/ecstatic-allen-x5okwa` (açık maddeler). Kapsam: `intel_uv.rs`, `intel_uv_daemon.rs`, `intel_uv_search.rs`,
 iki ikili dosya ve `gui/src/inteltab.cpp`.
 
 **Hiçbir şey gerçek Intel donanımında denenmedi.** Çalışma ortamında Intel MSR yoktu; doğrulama kod karşılaştırması ve birim
@@ -59,18 +59,41 @@ Performans:
 - GUI Qt 6 ile derlendi; `inteltrial`, `i18n` ve bütün `*_static_test.py` testleri geçti. GUI'nin öteki C++ testleri koşulmadı.
 - Intel sekmesinin iki sayfası, örnek değerlerle çizilen ekran görüntülerinde denetlendi.
 
+## İkinci tur: açık maddeler
+
+Madde 4, 5 ve 6 kapandı. Madde 2'nin okuma aracı eklendi, kararı donanım çıktısını bekliyor.
+
+- **Tam geri alma (4).** PP0, HWP alt/üst yüzdesi, EPP, uncore, paket C-state sınırı, MCHBAR kopyası ve IccMax "sınırsız" biti
+  ilk yazmadan önce `intel-stock.json` içine alınıyor; sıfırlama ve güç kaynağı değişimi bunları geri koyuyor.
+  EPP, düzenleyici "performance" iken atlanır (çekirdek başka değeri reddeder). Kilitli MCHBAR kopyası geri konamaz, uyarı verilir.
+  Kayıt ilk yazmadan önce alınır: bu sürümden önce yazılmış bir değer varsa, stok kaydı ancak yeniden başlatınca doğru olur.
+- **MCHBAR yazması tutmazsa (5)** ve kopya daha düşük sınırlıyorsa sonuç uyarı olur: CLI'da `WRN`, GUI günlüğünde ve geçiş
+  listesinde uyarı, hangi sınırın kaç W'ta kaldığıyla.
+- **Türkçe (6).** Intel sekmesinin ipuçları, açıklamaları ve durum satırları çevrildi. Kutu başlıkları, düzlem adları ve açılır
+  liste seçenekleri (ör. "Voltage offsets", "untouched") hâlâ İngilizce.
+- **IccMax parametresi (2).** `probe-fabric` artık `iccmax` altında VR topolojisini (`0x04`, yayımlanmış iki bit düzeniyle) ve
+  0–7 adreslerinin IccMax değerini gösteriyor. Yalnızca okur; araç bu yanıttan sonuç çıkarmaz.
+
+Bu sırada bulunan iki hata da düzeltildi:
+- Sıfırlama, aynalanan MCHBAR kopyasını geri koymuyordu.
+- Priz ve pil profillerinin paket C-state sınırı farklıysa, yükseltme reddedildiği için kaynak değişimi bütün profili geri alıyordu.
+  Artık üretici yazılımının sınırına kadar çıkılabiliyor.
+
+`tests/test_nov2026_security_fixes_static.py` ilk turdan beri düşüyordu (kaynak metni değişmişti, denetlediği kural bozulmamıştı); güncellendi.
+
+Denetimler: `cargo test -p centurion-helpers` ve `cargo clippy --workspace --all-targets -- -D warnings` temiz; GUI derlendi; `report-features`,
+`inteltrial`, `i18n`, bütün `*_static_test.py` ve çeviri testi geçti; sekmenin iki sayfası Türkçe çizilip bakıldı. Gerçek donanımda denenmedi.
+
 ## Açık maddeler
 
-1. **Gerçek donanım denemesi (255HX).** Sırayla: `centurion-intel-uv read`; `probe-fabric` (3. düzlemin durum kodu 2 ya da 5 olmalı,
-   başkaysa `uvsearch` yine başlamaz); küçük ofsetle uygula ve sıfırla; `/run/centurion/intel-stock.json` içeriği; sıcaklık alarmını
-   düşük eşikle dene; `uvsearch start`.
-2. **IccMax parametresi.** `0x04` (VR topolojisi) komutu yalnızca okunarak hangi VR adresinin hangi hat olduğu görülebilir. Yanıtın
-   bit düzeni kuşağa göre değiştiği ve kaynaklar uyuşmadığı için eklenmedi. Doğrulanınca "cache" satırı kaldırılabilir.
+Hepsi 255HX'i bekliyor.
+
+1. **Gerçek donanım denemesi.** Sırayla: `centurion-intel-uv read`; `probe-fabric` (3. düzlemin durum kodu 2 ya da 5 olmalı,
+   başkaysa `uvsearch` yine başlamaz); küçük ofsetle uygula ve sıfırla; `/run/centurion/intel-stock.json` içeriği; PP0, EPP, uncore
+   ve C-state için uygula ve sıfırla, `read` çıktısı başlangıçla aynı olmalı; sıcaklık alarmını düşük eşikle dene; `uvsearch start`.
+2. **IccMax parametresi.** `probe-fabric` çıktısındaki `iccmax` bölümü, yazılan 0, 1, 2 numaralarının düzlem mi VR adresi mi olduğunu
+   göstermeli. VR adresiyse "cache" satırı kaldırılmalı.
 3. **Düzlem 5** (L2 Atom / E-çekirdek) hibrit işlemcilerde yazılmıyor. `probe-fabric` okuyor; doğrulanınca eklenebilir.
-4. **Tam geri alma dışında kalanlar:** PP0, HWP/EPP, uncore, paket C-state ve MCHBAR kopyasını kapatma. Bunlar yeniden başlatınca döner.
-   Sıfırlama, IccMax "sınırsız" bitini de geri koymaz (yalnızca amper değerini koyar).
-5. **MCHBAR yazması tutmazsa** sonuç "tamam" görünür, ayrıntı yalnızca iletidedir. Etkin sınır düşük olan kopyadır.
-6. Kaynak kodda sabit yazılmış Intel sekmesi ipuçları (`tr()` dışında) Türkçe değil; bu turdan önce de böyleydi.
 
 ## Yeni özellik fikirleri
 

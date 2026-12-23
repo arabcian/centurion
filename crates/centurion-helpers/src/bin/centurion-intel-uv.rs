@@ -7,7 +7,8 @@
 //!                      [--tjoffset C] [--pl1 W[/S]] [--pl2 W[/S]] [--no-mchbar] [--lock]
 //!                      [--bdprochot on|off] [--ctdp 0|1|2]
 //!   centurion-intel-uv apply-file PROFILE.json
-//!   centurion-intel-uv reset                     voltage planes back to 0 mV
+//!   centurion-intel-uv reset                     voltage planes back to 0 mV, everything else to the firmware's values
+//!   centurion-intel-uv probe-fabric              read-only: mailbox domains, fabric ratios, IccMax per VR address
 //!   centurion-intel-uv boot                      apply the boot profile for the current power source
 //!   centurion-intel-uv daemon                    re-apply loop (AC/battery switch, resume, hwphint)
 //!   centurion-intel-uv monitor [SECONDS]         throttle reasons, VCore, RAPL power (Ctrl-C quits)
@@ -97,7 +98,7 @@ fn print_apply(v: &Value) -> i32 {
     if let Some(e) = v["error"].as_str() { eprintln!("Error: {e}"); return 1; }
     if let Some(m) = v["message"].as_str() { println!("{m}"); }
     for r in v["results"].as_array().into_iter().flatten() {
-        println!("{} {:<16} {}", if r["ok"] == true { "OK " } else { "ERR" }, r["what"].as_str().unwrap_or(""), r["message"].as_str().unwrap_or(""));
+        println!("{} {:<16} {}", if r["ok"] != true { "ERR" } else if r["warn"] == true { "WRN" } else { "OK " }, r["what"].as_str().unwrap_or(""), r["message"].as_str().unwrap_or(""));
     }
     // apply_atomic: what was put back after a failed field, and whether the hardware is known to be as before.
     for r in v["rollback"].as_array().into_iter().flatten() {
@@ -194,7 +195,7 @@ fn main() {
     let code = match cmd.as_str() {
         "read" => { let v = intel_uv::read_status(); print_status(&v); if v["ok"] == true { 0 } else { 1 } }
         "reset" => print_apply(&intel_uv::apply(&intel_uv::reset_profile())),
-        // Read-only: Arrow Lake D2D/NGU + classic mailbox read of domains 0..15.
+        // Read-only: Arrow Lake D2D/NGU, classic mailbox read of domains 0..15, VR topology and IccMax per address.
         "probe-fabric" => { let v = intel_uv::probe_fabric(); println!("{}", serde_json::to_string_pretty(&v).unwrap()); if v["ok"] == true { 0 } else { 1 } }
         "boot" => print_apply(&intel_uv_daemon::apply_boot()),
         "daemon" => intel_uv_daemon::run_daemon(),

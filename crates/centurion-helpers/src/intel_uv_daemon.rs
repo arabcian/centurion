@@ -188,7 +188,14 @@ impl BootConfig {
             if p.c1e.is_none() && s.c1e.is_some() { p.c1e = s.c1e; filled = true; }
             if p.pl4.is_none() && s.pl4.is_some() { p.pl4 = s.pl4; filled = true; }
             if p.turbo_ratio_max.is_none() && p.turbo_ratios.is_empty() && s.turbo_ratio_max.is_some() { p.turbo_ratio_max = s.turbo_ratio_max; filled = true; }
-            for i in s.iccmax { if !p.iccmax.iter().any(|m| m.0 == i.0) { p.iccmax.push(i); filled = true; } }
+            for i in s.iccmax {
+                if p.iccmax.iter().any(|m| m.0 == i.0) { continue; }
+                if s.icc_unlimited.contains(&i.0) { p.icc_unlimited.push(i.0); }
+                p.iccmax.push(i);
+                filled = true;
+            }
+            // After the power limits above: a mirrored PL1/PL2 rewrites the MCHBAR copy anyway.
+            for g in s.restore { if !p.covers_group(g) { p.restore.push(g); filled = true; } }
         }
         (mine.is_some() || !p.voltage.is_empty() || filled).then_some(p)
     }
@@ -472,7 +479,7 @@ pub fn transition_entry(t: u64, event: &str, source: &str, v: &Value) -> Value {
     let fields: Vec<Value> = v["results"].as_array().into_iter().flatten().map(|r| {
         let msg = r["message"].as_str().unwrap_or("");
         let lower = msg.to_ascii_lowercase();
-        json!({"what": r["what"], "ok": r["ok"] == true, "message": msg,
+        json!({"what": r["what"], "ok": r["ok"] == true, "warn": r["warn"] == true, "message": msg,
                "locked": r["ok"] != true && (lower.contains("locked") || lower.contains("lockdown") || lower.contains("blocked"))})
     }).collect();
     let mut e = json!({"t": t, "event": event, "source": source, "ok": fully_applied(v), "fields": fields});
@@ -499,10 +506,11 @@ fn report(tag: &str, v: &Value, periodic: bool) {
         None => {
             lines.push((tag.to_owned(), true, String::new()));  // a whole-request error is gone
             for r in v["results"].as_array().into_iter().flatten() {
-                let ok = r["ok"] == true;
+                // A warning is logged like a failure: once, and again when it clears.
+                let (ok, warn) = (r["ok"] == true, r["warn"] == true);
                 let what = r["what"].as_str().unwrap_or("");
-                lines.push((format!("{tag} {what}"), ok, format!("centurion-intel-uv: {tag}: {} {} {}",
-                    if ok { "OK " } else { "ERR" }, what, r["message"].as_str().unwrap_or(""))));
+                lines.push((format!("{tag} {what}"), ok && !warn, format!("centurion-intel-uv: {tag}: {} {} {}",
+                    if !ok { "ERR" } else if warn { "WRN" } else { "OK " }, what, r["message"].as_str().unwrap_or(""))));
             }
         }
     }
@@ -903,6 +911,23 @@ mod tests {
         let ac = c.full_apply_with(true, &stock).unwrap();
         assert_eq!((ac.turbo_ratio_max, ac.turbo_ratios), (None, vec![48]));
     }
+    #[test]
+    fn source_switch_restores_firmware_groups() {
+        let stock = json!({"pp0": {"uw": 0, "enabled": false}, "hwp": {"min": 9, "max": 100}, "epp": {"policy0": "balance_performance"},
+                           "cstate": {"0": 8}, "mchbar": 0x0042_8168_00DD_8168u64, "icc": {"core": 0.0}, "icc_unlimited": {"core": true}});
+        let c = parse_boot(&json!({
+            "ac": {"power": {"pp0": 40, "pl1": {"watts": 45}}, "hwp": {"max_pct": 80, "epp": "performance"}, "pkg_cstate_limit": 3, "iccmax": {"core": 90}},
+            "battery": {"hwp": {"min_pct": 10, "epp": "power"}, "pkg_cstate_limit": 5}})).unwrap();
+        // Battery sets its own EPP and C-state limit; its minimum alone does not undo AC's maximum.
+        let bat = c.full_apply_with(false, &stock).unwrap();
+        assert_eq!(bat.restore, ["pp0", "hwp", "mchbar"]);
+        assert_eq!(bat.icc_unlimited, ["core"]);
+        assert_eq!(c.full_apply_with(true, &stock).unwrap().restore, ["hwp"]);
+        // No profile for the other source: every group this one wrote.
+        let only = parse_boot(&json!({"ac": {"power": {"pp0": 40}}, "battery": null})).unwrap();
+        assert_eq!(only.full_apply_with(false, &stock).unwrap().restore, ["pp0"]);
+    }
+
     #[test]
     fn alarm_never_raises() {
         let a = Alarm { temp_c: 90, pl1_w: 25.0, pl2_w: 35.0 };
