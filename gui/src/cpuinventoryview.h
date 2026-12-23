@@ -1,9 +1,12 @@
 #pragma once
 
+#include "glyphs.h"
+
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QHeaderView>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -65,6 +68,23 @@ public:
                 if (other) other->setChecked(false);
                 if (beginRead()) read();
             });
+    }
+
+    /// Everything around the table in one row above it: heading, note, "Copy raw JSON" and the page's own action.
+    void setHeading(const QString &title, const char *glyph, QPushButton *action = nullptr) {
+        auto *heading = new glyphs::Caption(title, QString::fromLatin1(glyph), 14);
+        heading->setProperty("role", "cardTitle");
+        status_->setProperty("role", "muted");
+        auto *row = new QHBoxLayout;
+        row->addWidget(heading);
+        row->addWidget(status_, 1);
+        row->addWidget(copy_);
+        if (action) row->addWidget(action);
+        static_cast<QVBoxLayout *>(layout())->insertLayout(0, row);
+        tree_->header()->resizeSection(0, 320);
+        // The page's spare height decides, not the tree's own hint: that would scroll the page.
+        tree_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+        tree_->setMinimumHeight(100);
     }
 
     // A collapsed panel may still have a request in flight. Reopening it must

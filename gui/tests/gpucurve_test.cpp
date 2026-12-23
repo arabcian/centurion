@@ -11,14 +11,12 @@
 #include "../src/unlock.h"
 #include "../src/vfclockprobe.h"
 #include "../src/vfcurvewidget.h"
-#include "../src/vfshape.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
-#include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -34,6 +32,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QMessageBox>
@@ -125,7 +124,7 @@ struct NvidiaTabTestAccess {
     QString probeText() { return t.probeResult_->text(); }
     bool probeEnabled() { return t.probeBtn_->isEnabled(); }
     QString log() { return t.log_->toPlainText(); }
-    void shape(int mode) { t.shapeCurve(mode); }
+    void plan() { t.planUndervolt(); }
     VfCurveWidget *curve() { return t.vf_; }
     QSpinBox *cap() { return t.coreCapSpin_; }
     QSpinBox *comp() { return t.capCompSpin_; }
@@ -598,106 +597,78 @@ static int applying(NvidiaTabTestAccess &a) {
     return EXIT_SUCCESS;
 }
 
-// ── #13 / #7 / #14 draft shaping through the tab ───────────────────────────
-static int shaping(QWidget &window, NvidiaTabTestAccess &a) {
-    VfCurveWidgetTestAccess w{*a.curve()};
-    a.shape(0);
+// ── the undervolt planner through the tab ───────────────────────────────────
+static int planning(QWidget &window, NvidiaTabTestAccess &a) {
+    a.plan();
     CHECK(a.log().endsWith("Unlock editing and read the GPU curve first."));
     unlockUi(&window);
     CHECK(unlock::Manager::instance().unlocked());
     const auto original = a.curve()->points();
+    const auto base = a.base();
     a.comp()->setValue(90);
     const int capBefore = a.cap()->value();
-    // Undervolt target 900 mV / 2400 MHz, 8 transition points.
-    QString note;
+    helperCalls.clear();
+    // Hold a stock clock 50 mV (ten points) lower.
+    const int clock = int(base[100].y());
+    int stock = 0;
+    while (base[stock].y() < clock) ++stock;
+    const int target = stock - 10;
+    QString summary;
+    bool opensAt50 = false;
     onDialog([&](QDialog *d) {
-        const auto spins = d->findChildren<QSpinBox *>();
-        d->findChild<QDoubleSpinBox *>()->setValue(900.0);
-        spins.value(0)->setValue(2400);
-        spins.value(1)->setValue(8);
-        note = d->findChildren<QLabel *>().last()->text();
+        auto *table = d->findChild<QTableWidget *>();
+        d->findChild<QSpinBox *>()->setValue(clock);
+        opensAt50 = table->rowCount() > 10 && table->currentRow() == 10;
+        table->setCurrentCell(9, 0);
+        table->setCurrentCell(10, 0);
+        for (auto *l : d->findChildren<QLabel *>()) if (l->text().contains("instead of")) summary = l->text();
         d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
     });
-    a.shape(0);
-    CHECK(note.contains("Nearest point #90 · 900 mV · cap 2400 + 90 MHz") && note.contains("changed points"));
-    auto shaped = a.curve()->points();
-    for (int i = 0; i <= 81; ++i) CHECK(shaped[i] == original[i]);
-    for (int i = 90; i < 127; ++i) CHECK(shaped[i].y() == 2400);
-    CHECK(a.flatFrom() == 90 && a.flatMhz() == 2400 && a.cap()->value() == 2400 && a.comp()->value() == 90);
-    // Save / Apply send this draft: it projects back to the same curve.
+    a.plan();
+    CHECK(opensAt50);
+    CHECK(summary == QStringLiteral("%1 mV instead of %2 mV").arg(base[target].x()).arg(base[stock].x()));
+    const auto planned = a.curve()->points();
+    for (int i = target; i < 127; ++i) CHECK(planned[i].y() == clock);
+    CHECK(a.flatFrom() == target && a.flatMhz() == clock && a.cap()->value() == clock && a.comp()->value() == 90);
     const auto draft = a.draft();
-    CHECK(draft.value("flatten_from").toInt() == 90 && draft.value("flatten_mhz").toInt() == 2400);
-    CHECK(draft.value("gpu_clock_cap_mhz").toInt() == 2400 && draft.value("gpu_clock_comp_mhz").toInt() == 90);
-    CHECK(vfshape::projectProfile(draft, a.base(), a.ids(), -2000, 1000) == shaped);
+    CHECK(draft.value("flatten_from").toInt() == a.ids()[target] && draft.value("flatten_mhz").toInt() == clock);
+    CHECK(draft.value("gpu_clock_cap_mhz").toInt() == clock && draft.value("gpu_clock_comp_mhz").toInt() == 90);
+    // Opened again it stands on the draft's own row, so a crash is one row away from a safer plan.
+    int row = -1, hz = 0;
+    onDialog([&](QDialog *d) {
+        row = d->findChild<QTableWidget *>()->currentRow();
+        hz = d->findChild<QSpinBox *>()->value();
+        d->reject();
+    });
+    a.plan();
+    CHECK(row == 10 && hz == clock && a.curve()->points() == planned);
     // One Undo step restores the curve, the cap and the pending flatten; Redo brings them back.
     a.undo();
     CHECK(a.curve()->points() == original && a.cap()->value() == capBefore && a.flatFrom() == -1);
     a.redo();
-    CHECK(a.curve()->points() == shaped && a.cap()->value() == 2400 && a.flatFrom() == 90);
-    CHECK(helperCalls.isEmpty() || std::none_of(helperCalls.cbegin(), helperCalls.cend(), [](const QJsonObject &c) {
-        return c.value("op").toString().startsWith("apply") || c.value("op").toString().startsWith("write");
-    }));
+    CHECK(a.curve()->points() == planned && a.cap()->value() == clock && a.flatFrom() == target);
+    CHECK(helperCalls.isEmpty());  // a draft only
     a.undo();
 
-    // A deep target warns; an earlier peak or too many MHz disables "Use draft".
-    bool enabled = true;
-    onDialog([&](QDialog *d) {
-        const auto spins = d->findChildren<QSpinBox *>();
-        auto *ok = d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
-        d->findChild<QDoubleSpinBox *>()->setValue(600.0);
-        spins.value(0)->setValue(1400);
-        note = d->findChildren<QLabel *>().last()->text();
-        enabled = ok->isEnabled();
-        spins.value(0)->setValue(1300);  // below point 29's 1350 MHz
-        enabled = enabled && !ok->isEnabled();
-        d->findChild<QDoubleSpinBox *>()->setValue(1080.0);
-        spins.value(0)->setValue(3900);
-        enabled = enabled && !ok->isEnabled();
-        d->reject();
-    });
-    a.shape(0);
-    CHECK(enabled && note.contains("Deep negative offsets"));
-    CHECK(a.curve()->points() == original);
-
-    // Stale preview: a new readback, a cap change or a lock while the dialog is open.
-    // (An identical re-read leaves the preview valid.)
+    // Stale plan: a new readback, another draft or a lock while the dialog is open.
     for (int change = 0; change < 3; ++change) {
         onDialog([&](QDialog *d) {
             if (change == 0) a.load(readback(15), QString::fromLatin1(UUID));
-            if (change == 1) a.comp()->setValue(a.comp()->value() + 5);
+            if (change == 1) a.setOffset(60, 15);
             if (change == 2) unlock::Manager::instance().lock(false);
             d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
         });
-        a.shape(1);
+        a.plan();
         if (change == 2) {
             if (pendingOp == QStringLiteral("lock")) reply({{"ok", true}, {"locked", true}});
-            CHECK(a.log().endsWith("Curve changed. Open a new preview."));
-            CHECK(a.curve()->points() == original);
             unlockUi(&window);
-            continue;
         }
-        CHECK(a.log().endsWith("Curve changed. Open a new preview."));
+        CHECK(a.log().endsWith("Curve changed. Open the planner again."));
         CHECK(a.flatFrom() == -1);
-        if (change == 0) {
-            for (int i = 0; i < 127; ++i) CHECK(a.curve()->points()[i].y() == original[i].y() + 15);
-            a.load(readback(), QString::fromLatin1(UUID));
-        }
+        a.load(readback(), QString::fromLatin1(UUID));
         CHECK(a.curve()->points() == original);
     }
-
-    // Smoothing: needs three points, keeps run ends and unselected points, one Undo step.
     a.curve()->clearSelection();
-    w.select(12, 13);
-    a.shape(2);
-    CHECK(a.log().endsWith("Select at least three adjacent points."));
-    w.select(10, 20);
-    bool disabled = false;
-    onDialog([&](QDialog *d) {  // the base curve is straight here: nothing to smooth
-        disabled = !d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->isEnabled();
-        d->reject();
-    });
-    a.shape(2);
-    CHECK(disabled);
     return EXIT_SUCCESS;
 }
 
@@ -934,7 +905,7 @@ int main(int argc, char **argv) {
         });
     };
     CHECK(reads() == 0);  // both reopens above had a suspended card
-    if (int rc = shaping(window, a)) return rc;
+    if (int rc = planning(window, a)) return rc;
     if (int rc = applying(a)) return rc;
     a.load(readback(), QString::fromLatin1(UUID));
     write("pci/card0/power/runtime_status", "active\n");

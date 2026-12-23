@@ -14,6 +14,7 @@ class QTimer;
 class QVBoxLayout;
 class QWidget;
 class PageRefresh;
+class CpuInventoryView;
 
 // Two views, one set of explicitly selected profile targets. Live snapshots
 // are never profile data and a refresh must never overwrite a loaded target.
@@ -53,6 +54,8 @@ private:
     void addField(const QString &key, Field field);
     void render(const QString &key);
     void refresh();
+    void say(const QString &text);  // the status line
+    void readCapabilities();
     void readPage();
     void startTrial();
     void decide(bool keep);
@@ -64,6 +67,8 @@ private:
     QWidget *curves_, *limits_, *footer_;  // merged: one page, curves_ == limits_
     QWidget *shaperGrid_ = nullptr;        // merged: greyed out while the processor does not offer Curve Shaper
     QLabel *shaperNote_ = nullptr;
+    CpuInventoryView *capabilities_ = nullptr;  // merged: always open
+    bool capabilitiesRead_ = false, capabilitiesPending_ = false;  // a trial cannot start beside the read
     QComboBox *combo_;
     QCheckBox *offsets_, *approve_;
     QPushButton *read_, *test_, *keep_, *undo_, *clear_;

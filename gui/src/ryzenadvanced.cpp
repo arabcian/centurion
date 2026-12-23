@@ -1,6 +1,7 @@
 #include "ryzenadvanced.h"
 #include "cpuinventoryview.h"
 #include "experimentalui.h"
+#include "glyphs.h"
 #include "platformprofile.h"
 #include "pagerefresh.h"
 #include <QCheckBox>
@@ -136,15 +137,15 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         }
         for (int i = 0; i < 5; ++i) {
             auto *band = label(bands[i]);
-            if (merged_) band->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
             grid->addWidget(band, 3 + i, 0);
+            if (merged_) grid->setRowStretch(3 + i, 1);  // beside a taller table the bands spread, not the headings
             for (int j = 0; j < 3; ++j) {
                 auto *edit = new QSpinBox;
                 edit->setAccessibleName(bands[i] + " / " + temperatures[j]);
                 f.edits << edit;
                 f.live << label();
                 grid->addWidget(f.live.last(), 3 + i, 1 + 2 * j, Qt::AlignCenter);
-                grid->addWidget(edit, 3 + i, 2 + 2 * j);
+                grid->addWidget(edit, 3 + i, 2 + 2 * j, Qt::AlignVCenter);
             }
         }
         addField("shaper", f);
@@ -234,14 +235,14 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         limitTables->addPart(boost);
         limitTables->setStacked(shaperGrid_);
         columns->addPart(limitTables);
-        power->addWidget(columns, 1);
-        // The rows share the page's height, up to a comfortable distance.
-        const int rows = std::max(grid->rowCount(), boostGrid->rowCount());
-        for (auto *f : {panel, boost}) f->setMaximumHeight(120 * rows);
-        for (const auto &f : std::as_const(fields_))
-            for (auto *live : f.live) live->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+        // The tables keep their own height in every window; the capabilities below take what is left.
+        columns->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        power->addWidget(columns);
+        new glyphs::CardGlyph(panel, "power");
+        new glyphs::CardGlyph(boost, "boost");
         if (shaperGrid_) {
             auto *shaper = new QGroupBox(tr("Curve Shaper"));
+            new glyphs::CardGlyph(shaper, "shaper");
             auto *shaperBox = new QVBoxLayout(shaper);
             shaperBox->addWidget(shaperGrid_, 1);
             columns->addPart(shaper);
@@ -256,26 +257,38 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     } else {
         power->addWidget(panel);
     }
-    auto *tools = new QHBoxLayout;
-    auto *inspect = new QPushButton(tr("CPU capabilities and factory limits"));
     auto *aod = new QPushButton(tr("Read ACPI AOD ranges"));
-    inspect->setObjectName("readCpuCapabilities");
     aod->setObjectName("readAcpiAodRanges");
-    tools->addWidget(inspect);
-    tools->addWidget(aod);
-    power->addLayout(tools);
-    auto inventory = [this, power](CpuInventoryView::Kind kind, QPushButton *button, QPushButton *other,
-                                   const QString &title, const QString &op) {
-        auto *view = new CpuInventoryView(kind);
-        view->setMinimumHeight(240);
-        power->addWidget(view);
-        view->bindToggle(button, other, title, [this, view, op] {
-            run_({{"op", op}}, [view](const QJsonObject &r, const QString &error) { view->finishRead(r, error); });
-        });
+    const auto readInto = [this](CpuInventoryView *view, const QString &op) {
+        run_({{"op", op}}, [view](const QJsonObject &r, const QString &error) { view->finishRead(r, error); });
     };
-    inventory(CpuInventoryView::Kind::Capabilities, inspect, aod, tr("Hide CPU capabilities"), "curve_capabilities");
-    inventory(CpuInventoryView::Kind::AodRanges, aod, inspect, tr("Hide ACPI AOD ranges"), "aod_inventory");
-    power->addStretch(merged_ ? 0 : 1);
+    if (merged_) {
+        // The report stays open under the tables; the ACPI ranges open and close above it.
+        auto *ranges = new CpuInventoryView(CpuInventoryView::Kind::AodRanges);
+        ranges->setHeading(tr("ACPI AOD ranges"), "ranges");
+        ranges->bindToggle(aod, nullptr, tr("Hide ACPI AOD ranges"), [ranges, readInto] { readInto(ranges, "aod_inventory"); });
+        capabilities_ = new CpuInventoryView(CpuInventoryView::Kind::Capabilities);
+        capabilities_->setHeading(tr("CPU capabilities and factory limits"), "chip", aod);
+        power->addWidget(ranges, 1);
+        power->addWidget(capabilities_, 1);
+    } else {
+        auto *tools = new QHBoxLayout;
+        auto *inspect = new QPushButton(tr("CPU capabilities and factory limits"));
+        inspect->setObjectName("readCpuCapabilities");
+        tools->addWidget(inspect);
+        tools->addWidget(aod);
+        power->addLayout(tools);
+        auto inventory = [power, readInto](CpuInventoryView::Kind kind, QPushButton *button, QPushButton *other,
+                                           const QString &title, const QString &op) {
+            auto *view = new CpuInventoryView(kind);
+            view->setMinimumHeight(240);
+            power->addWidget(view);
+            view->bindToggle(button, other, title, [view, readInto, op] { readInto(view, op); });
+        };
+        inventory(CpuInventoryView::Kind::Capabilities, inspect, aod, tr("Hide CPU capabilities"), "curve_capabilities");
+        inventory(CpuInventoryView::Kind::AodRanges, aod, inspect, tr("Hide ACPI AOD ranges"), "aod_inventory");
+        power->addStretch(1);
+    }
     limits_ = scroll(limitsBody);
     if (merged_) curves_ = limits_;
     tabs_->addTab(limits_, merged_ ? tr("Curve Shaper / PBO") : tr("PBO / DPTC"));
@@ -283,24 +296,13 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     footer_ = new QWidget;
     auto *actions = new QVBoxLayout(footer_);
     actions->setContentsMargins(8, 0, 8, 6);
+    actions->setSpacing(2);
+    summary_ = label();
+    status_ = label();
     modeNote_ = label(customHint());
     modeNote_->setObjectName("ryzenCustomPolicy");
-    modeNote_->setWordWrap(true);
-    modeNote_->setProperty("tone", "dim");
-    actions->addWidget(modeNote_);
-    auto *line = new QHBoxLayout;
-    summary_ = label();
-    summary_->setWordWrap(true);
-    line->addWidget(summary_, 1);
     offsets_ = new QCheckBox(tr("Save CPU offsets too"));
     clear_ = new QPushButton(tr("Clear selection"));
-    line->addWidget(offsets_);
-    line->addWidget(clear_);
-    actions->addLayout(line);
-    status_ = label();
-    status_->setWordWrap(true);
-    actions->addWidget(status_);
-    auto *buttons = new QHBoxLayout;
     read_ = new QPushButton(tr("Read live"));
     read_->setObjectName("readAdvancedLive");
     test_ = new QPushButton(tr("Test selected for 30 s"));
@@ -310,13 +312,20 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     keep_->setObjectName("keepAdvanced");
     approve_->setObjectName("approveAdvanced");
     undo_ = new QPushButton(tr("Revert now"));
-    buttons->addWidget(read_);
-    buttons->addStretch();
-    buttons->addWidget(test_);
-    buttons->addWidget(approve_);
-    buttons->addWidget(keep_);
-    buttons->addWidget(undo_);
-    actions->addLayout(buttons);
+    // One row: what is selected and what happened on the left, every action on the right; the policy under it.
+    auto *texts = new QVBoxLayout;
+    texts->setSpacing(0);
+    texts->addWidget(summary_);
+    texts->addWidget(status_);
+    auto *line = new QHBoxLayout;
+    line->setSpacing(8);
+    line->addWidget(read_);
+    line->addLayout(texts, 1);
+    for (QWidget *w : QList<QWidget *>{offsets_, clear_, test_, approve_, keep_, undo_}) line->addWidget(w);
+    actions->addLayout(line);
+    actions->addWidget(modeNote_);
+    modeNote_->setProperty(merged_ ? "role" : "tone", merged_ ? "muted" : "dim");
+    for (auto *l : {summary_, status_, modeNote_}) l->setWordWrap(true);
     outer->addWidget(footer_);
     timer_ = new QTimer(this);
     timer_->setInterval(250);
@@ -327,12 +336,15 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
             return;
         }
         const auto remaining = (deadline_ - now + 999) / 1000;
-        status_->setText((revision_ != trialRevision_)
+        say((revision_ != trialRevision_)
                              ? tr("Power mode changed. Automatic rollback in %1 s.").arg(remaining)
                              : tr("Verified. Automatic rollback in %1 s.").arg(remaining));
     });
     connect(clear_, &QPushButton::clicked, this, [this] { load({}, offsets_->isChecked()); });
-    connect(read_, &QPushButton::clicked, this, &RyzenAdvanced::readPage);
+    connect(read_, &QPushButton::clicked, this, [this] {
+        capabilitiesRead_ = false;  // read again with the live values
+        readPage();
+    });
     connect(test_, &QPushButton::clicked, this, &RyzenAdvanced::startTrial);
     connect(keep_, &QPushButton::clicked, this, [this] { decide(true); });
     connect(undo_, &QPushButton::clicked, this, [this] { decide(false); });
@@ -348,6 +360,23 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         if (!features().isEmpty()) activation_->request();
     });
     refresh();
+}
+
+// An empty line would only make the footer taller.
+void RyzenAdvanced::say(const QString &text) {
+    status_->setText(text);
+    status_->setVisible(!text.isEmpty() && (active() || !features().isEmpty()));
+}
+
+void RyzenAdvanced::readCapabilities() {
+    if (!capabilities_ || !capabilities_->beginRead()) return;
+    capabilitiesRead_ = capabilitiesPending_ = true;
+    refresh();
+    run_({{"op", "curve_capabilities"}}, [this](const QJsonObject &r, const QString &error) {
+        capabilitiesPending_ = false;
+        capabilities_->finishRead(r, error);
+        refresh();
+    });
 }
 
 QStringList RyzenAdvanced::features() const {
@@ -450,13 +479,13 @@ void RyzenAdvanced::refresh() {
     const bool editing = !features().isEmpty();
     footer_->setVisible(editing || active() || (tabs_->currentIndex() == 0 && !selected_.isEmpty()));
     read_->setVisible(editing && !active());
-    status_->setVisible(editing || active());
+    say(status_->text());
     combo_->setEnabled(!active());
     read_->setEnabled(!reading_ && !active() && !features().isEmpty());
     clear_->setEnabled(!active() && !selected_.isEmpty());
     offsets_->setEnabled(!active() && !selected_.isEmpty());
     test_->setVisible(editing && id_.isEmpty());
-    test_->setEnabled(knownMode && !reading_ && !pendingBusy_ && !active() && !effective.isEmpty() && missing.isEmpty());
+    test_->setEnabled(knownMode && !reading_ && !capabilitiesPending_ && !pendingBusy_ && !active() && !effective.isEmpty() && missing.isEmpty());
     const bool keep = !id_.isEmpty() && canKeep_ && mode_ == trialMode_;
     keep_->setVisible(keep);
     approve_->setVisible(keep);
@@ -563,12 +592,12 @@ void RyzenAdvanced::readPage() {
         if (keys.contains(curve(it.key()) ? it.key() : QStringLiteral("limits"))) it->snapshot = {};
     pendingBusy_ = busy_();
     if (pendingBusy_) {
-        status_->setText(tr("Finish the active CO operation first."));
+        say(tr("Finish the active CO operation first."));
         refresh();
         return;
     }
     reading_ = true;
-    status_->setText(tr("Reading live values…"));
+    say(tr("Reading live values…"));
     refresh();
     readFeature(keys, {}, revision_);
 }
@@ -604,27 +633,34 @@ void RyzenAdvanced::readFeature(QStringList keys, QStringList errors, quint64 re
                      return;
                  }
                  if (!keys.isEmpty()) queued_ = true;  // something else started: read the rest once it is done
-                 status_->setText(errors.isEmpty() ? std::exchange(afterRead_, QString()) : errors.join("\n"));
+                 say(errors.isEmpty() ? std::exchange(afterRead_, QString()) : errors.join(merged_ ? " · " : "\n"));
              } else if (!queued_) {
                  // Do not leave "Reading…" behind when no newer read replaces this one.
-                 status_->setText(tr("Read failed or power mode changed. Refresh live values."));
+                 say(tr("Read failed or power mode changed. Refresh live values."));
              }
              reading_ = false;
              // Dispatch a queued read before re-enabling controls based on the previous result.
-             if (std::exchange(queued_, false) && tabs_->isVisible() && !features().isEmpty()) readPage();
-             else refresh();
+             if (std::exchange(queued_, false) && tabs_->isVisible() && !features().isEmpty()) {
+                 readPage();
+                 return;
+             }
+             refresh();
+             // The report opens with the page, once the helper has answered: a refused request is not repeated.
+             if (!capabilitiesRead_ && tabs_->isVisible() && !features().isEmpty() &&
+                 std::any_of(fields_.cbegin(), fields_.cend(), [](const Field &f) { return f.snapshot.value("ok").toBool(); }))
+                 readCapabilities();
          });
 }
 
 void RyzenAdvanced::startTrial() {
     if (active() || reading_ || !test_->isEnabled()) return;
     if (busy_()) {
-        status_->setText(tr("Finish the active CO operation first."));
+        say(tr("Finish the active CO operation first."));
         return;
     }
     const auto session = session_();
     if (!session) {
-        status_->setText(tr("Unlock hardware controls first."));
+        say(tr("Unlock hardware controls first."));
         return;
     }
     const auto mode = mode_;
@@ -649,7 +685,7 @@ void RyzenAdvanced::startTrial() {
     keepFailure_.clear();
     applying_ = true;
     approve_->setChecked(false);
-    status_->setText(tr("Starting temporary trial…"));
+    say(tr("Starting temporary trial…"));
     refresh();
     Q_EMIT activityChanged();
     run_({{"op", "advanced_trial"},
@@ -663,7 +699,7 @@ void RyzenAdvanced::startTrial() {
              const bool sameMode = mode_ == trialMode_ && revision_ == trialRevision_;
              canKeep_ = ok && sameMode && r.value("can_keep").toBool() && !id_.isEmpty();
              if (ok && !id_.isEmpty()) {
-                 status_->setText(sameMode ? tr("Verified. Automatic rollback is armed.")
+                 say(sameMode ? tr("Verified. Automatic rollback is armed.")
                                            : tr("Power mode changed. Automatic rollback is armed."));
                  // The helper may return after Fn+Q. Never show the old mode's
                  // verified result as the current mode's live reading.
@@ -676,7 +712,7 @@ void RyzenAdvanced::startTrial() {
                  timer_->start();
              } else {
                  invalidate();
-                 status_->setText(error.isEmpty() ? tr("Trial unverified. Read live again.") : error);
+                 say(error.isEmpty() ? tr("Trial unverified. Read live again.") : error);
              }
              refresh();
              Q_EMIT activityChanged();
@@ -690,7 +726,7 @@ void RyzenAdvanced::decide(bool keep) {
     if (keep) {
         const auto session = session_();
         if (!session) {
-            status_->setText(tr("Unlock hardware controls first."));
+            say(tr("Unlock hardware controls first."));
             return;
         }
         if (QMessageBox::warning(
@@ -704,7 +740,7 @@ void RyzenAdvanced::decide(bool keep) {
     }
     timer_->stop();
     applying_ = true;
-    status_->setText(keep ? tr("Verifying targets…") : tr("Restoring original values…"));
+    say(keep ? tr("Verifying targets…") : tr("Restoring original values…"));
     refresh();
     run_({{"op", keep ? "trial_keep" : "trial_revert"},
           {"params", QJsonObject{{"trial", id}, {"approve_preset", approve}}}},
@@ -717,7 +753,7 @@ void RyzenAdvanced::decide(bool keep) {
              const bool ended = r.value("trial_missing").toBool();
              if (ok || ended) id_.clear();
              invalidate();
-             status_->setText(ended     ? tr("This trial had already ended. Check the live values.")
+             say(ended     ? tr("This trial had already ended. Check the live values.")
                               : !ok     ? tr("Unverified. %1").arg(error)
                               : !keep   ? tr("Original values restored and verified.")
                               : approve && !r.value("approved").toBool() ? tr("Kept for this session, but scene approval failed: %1").arg(r.value("approval_warning").toString())

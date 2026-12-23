@@ -400,6 +400,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     tabs->addTab(smu, tr("SMU Telemetry"));
     auto *raw = smu->rawView();
     tabs->addTab(raw, tr("Raw PM Table"));
+    if (theme::experimentalEnabled())
+        theme::bindPresentation(tabs, [tabs] {
+            const char *const pictures[] = {"offset", "shaper", "pulse", "table"};
+            for (int i = 0; i < tabs->count() && i < 4; ++i) tabs->setTabIcon(i, glyphs::icon(QString::fromLatin1(pictures[i])));
+        });
     connect(&operations::events(), &operations::Events::changed, advanced_, &RyzenAdvanced::retryPending, Qt::QueuedConnection);
     auto &watcher=pp::Watcher::instance();
     advanced_->setMode(watcher.current().value_or(QString()));
@@ -490,6 +495,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     connect(liveCoRefresh_, &QPushButton::clicked, this, &RyzenTab::requestLiveOffsets);
 
     auto *resetBox = box(tr("Global"), "box_grey");
+    glyphs::title(resetBox, "sync");
     auto *rl = new QHBoxLayout(resetBox);
     if (experimental) rl->addWidget(trial_, 1);
     rl->addWidget(liveCoRefresh_);
@@ -506,6 +512,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     rl->addWidget(bReset);
     // All-core
     auto *acBox = box(experimental ? tr("All-Core Offset") : tr("All-Core Offset  (--set-coall)"), "box_yellow");
+    glyphs::title(acBox, "offset");
     auto *al = new QHBoxLayout(acBox);
     al->addWidget(new QLabel(tr("Offset:")));
     coall_ = new QLineEdit;
@@ -561,6 +568,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
 
     // Per-core
     auto *coreBox = box(experimental ? tr("Per-Core Offsets") : tr("Per-Core Offsets  (fixed SMU slot layout)"), "box_green");
+    glyphs::title(coreBox, "cores");
     if (experimental) coreBox->setToolTip(tr("Fixed SMU slot layout: a slot number is the hardware's own, not the OS core number."));
     navigationtargets::mark(coreBox, QStringLiteral("ryzen.coper"), QStringLiteral("Per-Core Offsets"), QStringLiteral("CCD SMU core çekirdek ofset"));
     auto *cl = new QVBoxLayout(coreBox);
@@ -589,17 +597,18 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     hdr->addStretch();
 
     auto *monitorBox = box(tr("Live telemetry"), "box_blue");
+    glyphs::title(monitorBox, "pulse");
     auto *monitor = new QVBoxLayout(monitorBox);
     monitor->setContentsMargins(theme::GAP_XS, 0, theme::GAP_XS, theme::GAP_XS);
     monitor->setSpacing(theme::GAP_XS);
     auto *readings = new QHBoxLayout;
     readings->setSpacing(theme::GAP_S);
-    tctl_ = telemetryui::addReading(readings, QStringLiteral("Tctl"));
-    boost_ = telemetryui::addReading(readings, tr("Boost"));
+    tctl_ = telemetryui::addReading(readings, QStringLiteral("Tctl"), {}, nullptr, "temp");
+    boost_ = telemetryui::addReading(readings, tr("Boost"), {}, nullptr, "boost");
     peakClock_ = telemetryui::addReading(readings, tr("Peak clock"),
-        tr("Highest effective clock across the displayed cores."));
+        tr("Highest effective clock across the displayed cores."), nullptr, "clock");
     packagePower_ = telemetryui::addReading(readings, tr("Package power"),
-        tr("Requires VID + power."));
+        tr("Requires VID + power."), nullptr, "power");
 
     auto *monitorActions = new QVBoxLayout;
     monitorActions->setSpacing(theme::GAP_XS);
@@ -622,10 +631,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto *limits = new QHBoxLayout;
     limits->setSpacing(theme::GAP_S);
     limitReadings_ = {
-        {QStringLiteral("PPT"), telemetryui::addReading(limits, QStringLiteral("PPT"))},
-        {QStringLiteral("TDC"), telemetryui::addReading(limits, QStringLiteral("TDC"))},
-        {QStringLiteral("EDC"), telemetryui::addReading(limits, QStringLiteral("EDC"))},
-        {QStringLiteral("THM"), telemetryui::addReading(limits, tr("Thermal limit"))},
+        {QStringLiteral("PPT"), telemetryui::addReading(limits, QStringLiteral("PPT"), {}, nullptr, "power")},
+        {QStringLiteral("TDC"), telemetryui::addReading(limits, QStringLiteral("TDC"), {}, nullptr, "pulse")},
+        {QStringLiteral("EDC"), telemetryui::addReading(limits, QStringLiteral("EDC"), {}, nullptr, "limit")},
+        {QStringLiteral("THM"), telemetryui::addReading(limits, tr("Thermal limit"), {}, nullptr, "temp")},
     };
     for (auto *reading : std::as_const(limitReadings_)) reading->setTextFormat(Qt::RichText);
     if (experimental)
@@ -646,7 +655,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         monitorActions->addStretch();
         monitorRow->addLayout(monitorActions);
     }
-    monitor->addLayout(monitorRow);
+    monitor->addLayout(monitorRow, 1);
     monitorDetails_ = new QLabel;
     monitorDetails_->setTextFormat(Qt::RichText);
     monitorDetails_->setProperty("tone", "dim");
@@ -663,7 +672,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     } else {
         monitor->addWidget(monitorDetails_);
     }
-    root->addWidget(monitorBox);
+    // Experimental: spare height goes to the traces and the log; the table of cores keeps its own.
+    root->addWidget(monitorBox, experimental ? 1 : 0);
 
     connect(msrOn_, &QCheckBox::toggled, this, &RyzenTab::refreshRecordButton);
     auto *bClear = new QPushButton(tr("Clear"));
@@ -740,9 +750,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     coreGrid_ = gridHost;
     fitCoreScroll();
     cl->addWidget(scroll, 1);
-    root->addWidget(coreBox, 1);
+    root->addWidget(coreBox, experimental ? 0 : 1);
 
     auto *logBox = box(tr("Output / Log"), "box_grey");
+    glyphs::title(logBox, "terminal");
     auto *ll = new QVBoxLayout(logBox);
     log_ = new QPlainTextEdit;
     log_->setReadOnly(true);
@@ -750,11 +761,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     log_->setMaximumBlockCount(2000);
     ll->addWidget(log_);
     log_->setMinimumHeight(54);
-    log_->setMaximumHeight(90);
-    if (theme::experimentalEnabled()) {
-        root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Diagnostics"), logBox));
-    }
-    root->addWidget(logBox, 0);
+    if (experimental) root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Diagnostics"), logBox, true));
+    else log_->setMaximumHeight(90);
+    root->addWidget(logBox, experimental ? 1 : 0);
 
     monTimer_ = new QTimer(this);
     monTimer_->setInterval(MONITOR_MS);
@@ -847,7 +856,7 @@ void RyzenTab::ensureCores() {
         auto *g = new QGridLayout(card);
         g->setContentsMargins(8, 6, 8, 6);
         g->setHorizontalSpacing(theme::experimentalEnabled() ? 6 : 14);
-        g->setVerticalSpacing(1);
+        g->setVerticalSpacing(theme::experimentalEnabled() ? 4 : 1);
 
         // Row 0: title + quick fill
         auto *title = new QLabel(ccdName(ccd));
@@ -969,14 +978,16 @@ void RyzenTab::ensureCores() {
         // Experimental: by what each column holds; the bars take the most.
         constexpr int wide[COLS] = {2, 3, 2, 3, 6, 2, 6};
         for (int c = 0; c < COLS; ++c) g->setColumnStretch(c, theme::experimentalEnabled() ? wide[c] : 1);
-        // Experimental: the rows share spare height too, instead of leaving it empty under the table.
-        if (theme::experimentalEnabled()) for (int s = 0; s < SLOTS_PER_CCD; ++s) g->setRowStretch(3 + s, 1);
-        else g->setRowStretch(3 + SLOTS_PER_CCD, 1);
+        g->setRowStretch(3 + SLOTS_PER_CCD, 1);
         ccdColumns_[ccd] = card;
         coreCards_->addWidget(card, 1);
     }
 
-    fitCoreScroll();
+    // Queued: the layout counts the new cards only once they are shown, which Qt does from its event loop.
+    QMetaObject::invokeMethod(this, [this] {
+        fitCoreScroll();
+        fitOffsetRow();
+    }, Qt::QueuedConnection);
     refreshLock_(unlock::Manager::instance().unlocked());
     updateParked();
 }
@@ -1547,7 +1558,9 @@ void RyzenTab::fitCoreScroll() {
     // them so the measurement is made in the current style.
     for (QWidget *w : coreGrid_->findChildren<QWidget *>()) w->updateGeometry();
     for (QLayout *l : coreGrid_->findChildren<QLayout *>()) l->invalidate();
-    coreScroll_->setMinimumHeight(std::min(coreGrid_->sizeHint().height(), 200));
+    // Experimental: exactly the table's height in every window; the page scrolls where it does not fit.
+    if (theme::experimentalEnabled() && coresBuilt_) coreScroll_->setFixedHeight(coreGrid_->sizeHint().height());
+    else coreScroll_->setMinimumHeight(std::min(coreGrid_->sizeHint().height(), 200));
 }
 
 void RyzenTab::fitOffsetRow() {
@@ -1561,6 +1574,14 @@ void RyzenTab::fitOffsetRow() {
     telemetryRows_->setDirection(oneRow ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
     // Two rows of tiles leave the cores less height, so each is lower.
     for (auto it = traces_.cbegin(); it != traces_.cend(); ++it) it.key()->parentWidget()->setMinimumHeight(oneRow ? 84 : 56);
+    if (theme::experimentalEnabled() && coresBuilt_) {  // no room side by side: the CCDs stand one under the other
+        const int cards = coreCards_->count() * (ccdColumns_.first()->minimumSizeHint().width() + coreCards_->spacing());
+        const auto direction = width() - 60 >= cards ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+        if (direction != coreCards_->direction()) {
+            coreCards_->setDirection(direction);
+            fitCoreScroll();
+        }
+    }
     const bool beside = width() >= pages_->tabBar()->sizeHint().width() + profileHost_->sizeHint().width() + 2 * theme::GAP_L;
     if (beside == (pages_->cornerWidget() == profileHost_)) return;
     if (beside) {

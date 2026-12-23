@@ -58,7 +58,7 @@ set(CENTURION_GUI_SOURCES
     src/deviceinfodialog.cpp src/deviceinfodialog.h
     src/fwattrtab.cpp    src/fwattrtab.h
     src/ryzentab.cpp     src/ryzentab.h src/cpuinventoryview.h src/ryzenadvanced.cpp src/ryzenadvanced.h
-    src/smutelemetrytab.cpp src/smutelemetrytab.h src/telemetryreadout.h
+    src/smutelemetrytab.cpp src/smutelemetrytab.h src/telemetryreadout.h src/glyphs.h
     src/smulayout.cpp src/smulayout.h
     src/livetiles.cpp src/livetiles.h
     src/quickpanel.cpp src/quickpanel.h

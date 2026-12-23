@@ -955,6 +955,8 @@ QGroupBox[title=""] { padding-top: @GAP_Spx; }
 QGroupBox::title { subcontrol-origin: border; subcontrol-position: top left;
     top: @TITLE_TOPpx; left: 4px; color: @FG; font-size: 10pt; font-weight: 700;
     border: 0; border-left: 2px solid transparent; padding: 0 0 0 6px; background: transparent; }
+/* Room for the picture glyphs::CardGlyph paints before the title. */
+QGroupBox[titleGlyph="true"]::title { padding-left: 24px; }
 QGroupBox#box_red::title { color: @DANGER; border-left-color: @DANGER; }
 QGroupBox#box_yellow::title { color: @WARN; border-left-color: @WARN; }
 QGroupBox#box_green::title, QGroupBox#box_blue::title, QGroupBox#box_purple::title,

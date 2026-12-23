@@ -13,6 +13,7 @@
 #include <QStackedWidget>
 #include <QTabWidget>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 #include <cstdio>
 #include <utility>
@@ -403,9 +404,15 @@ int main(int argc, char **argv) {
     oneLayout->addWidget(onePages);
     onePages->addTab(new QWidget, "CO");
     bool other = false;
+    int reports = 0;
     auto *merged = new RyzenAdvanced(
         onePages, oneLayout, "23",
         [&](QJsonObject req, RyzenAdvanced::Reply reply) {
+            if (req["op"] == "curve_capabilities") {
+                ++reports;
+                reply({{"ok", true}, {"bios", "FIXTURE"}}, {});
+                return;
+            }
             calls << req;
             pending = reply;
         },
@@ -425,6 +432,25 @@ int main(int argc, char **argv) {
     CHECK(feature() == "shaper");
     answer(shaper);
     CHECK(pptOne->isEnabled() && gpuOne->isEnabled() && all15->isEnabled() && all15->isVisible());
+    // The capabilities report is open with the page and read once; the ACPI ranges open above it.
+    auto *report = one.findChild<QTreeWidget *>("cpuCapabilitiesTree"), *ranges = one.findChild<QTreeWidget *>("acpiAodTree");
+    CHECK(report && report->isVisible() && report->topLevelItemCount() > 0 && reports == 1);
+    CHECK(ranges && !ranges->isVisible() && !one.findChild<QPushButton *>("readCpuCapabilities"));
+    auto *aod = one.findChild<QPushButton *>("readAcpiAodRanges");
+    aod->click();
+    CHECK(calls.last()["op"] == "aod_inventory");
+    answer({{"ok", true}});
+    CHECK(ranges->isVisible() && report->isVisible());
+    CHECK(ranges->mapTo(&one, QPoint()).y() < report->mapTo(&one, QPoint()).y());
+    aod->click();
+    CHECK(!ranges->isVisible() && report->isVisible());
+    // The tables keep their height when the window grows; the report takes the rest.
+    one.resize(1400, 900);
+    app.processEvents();
+    const int tables = all15->mapTo(&one, QPoint()).y(), tall = report->height();
+    one.resize(one.width(), one.height() + 300);
+    app.processEvents();
+    CHECK(all15->mapTo(&one, QPoint()).y() == tables && report->height() >= tall + 250);
     // One trial over both former pages.
     merged->load({{"ppt", 88}, {"igpu", -3}}, false);
     confirm();
@@ -438,6 +464,7 @@ int main(int argc, char **argv) {
     std::exchange(pending, {})({{"ok", false}}, "SMU rejected operation (0xfd)");
     app.processEvents();
     CHECK(all15->isVisible() && !all15->isEnabled() && pptOne->isEnabled());
+    CHECK(reports == 2);  // "Read live" reads the report again
     bool reason = false;
     for (auto *l : one.findChildren<QLabel *>()) reason |= l->isVisible() && l->text().contains("0xfd");
     CHECK(reason);

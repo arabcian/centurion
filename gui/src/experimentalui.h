@@ -54,6 +54,17 @@ inline QVBoxLayout *pagePart(QVBoxLayout *page, QTabWidget *&tabs, const QString
 // Purpose-drawn navigation symbols: consistent 18 px line icons in all
 // palettes, without icon-font or KDE-theme dependencies. One neutral stroke, or
 // per-page colours when the preference is on; the navigation button carries the selection marker.
+inline const char *pageColor(const QString &page) {
+    if (page == "Ryzen Curve" || page == "AMD GPU") return "#ED1C24";  // same vendor colour, different symbol
+    if (page == "NVIDIA Curve") return "#76B900";
+    if (page == "Intel Undervolt") return "#007DC3";
+    if (page == "Health" || page == "GPU") return theme::OK;
+    if (page == "Memory" || page == "Scenes") return theme::PURPLE;
+    if (page == "Firmware") return "#179A8C";  // teal: board-level code, apart from Optimizations' blue
+    if (page == "Optimizations") return theme::INFO;
+    if (page == "Lighting") return theme::WARN;
+    return theme::ACCENT;
+}
 inline QIcon navigationIcon(const QString &page) {
     const auto draw = [&page](const char *color) {
         QPixmap px(64, 64);
@@ -181,17 +192,39 @@ inline QIcon navigationIcon(const QString &page) {
         icon.addPixmap(draw(theme::ACCENT), QIcon::Normal, QIcon::On);  // the checked key: the current page
         return icon;
     }
-    const char *color = theme::ACCENT;
-    if (page == "Ryzen Curve" || page == "AMD GPU") color = "#ED1C24";  // same vendor colour, different symbol
-    else if (page == "NVIDIA Curve") color = "#76B900";
-    else if (page == "Intel Undervolt") color = "#007DC3";
-    else if (page == "Health" || page == "GPU") color = theme::OK;
-    else if (page == "Memory" || page == "Scenes") color = theme::PURPLE;
-    else if (page == "Firmware") color = "#179A8C";  // teal: board-level code, apart from Optimizations' blue
-    else if (page == "Optimizations") color = theme::INFO;
-    else if (page == "Lighting") color = theme::WARN;
-    return QIcon(draw(color));
+    return QIcon(draw(pageColor(page)));
 }
+
+// The current page's symbol on a tile of its colour, before the title in the top bar.
+class PageBadge final : public QWidget {
+public:
+    PageBadge() {
+        setFixedSize(34, 34);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    void setPage(const QString &page) {
+        if (page == page_) return;
+        page_ = page;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (page_.isEmpty()) return;
+        const QColor color(QLatin1String(theme::colorNavIcons() ? pageColor(page_) : theme::ACCENT));
+        const auto tint = [&color](int alpha) { return QColor(color.red(), color.green(), color.blue(), alpha); };
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        QLinearGradient face(0, 0, 0, height());
+        face.setColorAt(0, tint(64));
+        face.setColorAt(1, tint(20));
+        p.setPen(QPen(tint(96), 1));
+        p.setBrush(face);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9);
+        navigationIcon(page_).paint(&p, rect().adjusted(7, 7, -7, -7), Qt::AlignCenter, QIcon::Normal, QIcon::On);
+    }
+private:
+    QString page_;
+};
 
 // The current page's marker: a short rounded accent bar on the leading edge of its key.
 inline void paintPageMarker(QPainter &p, const QRect &key, Qt::LayoutDirection direction) {

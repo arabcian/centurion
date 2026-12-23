@@ -27,6 +27,7 @@ class QFrame;
 class QVBoxLayout;
 class QLabel;
 class QPushButton;
+namespace experimentalui { class PageBadge; }
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -113,6 +114,7 @@ private:
     int expExpandedWidth_ = 0;
     QVBoxLayout *expNavLayout_ = nullptr;
     QLabel *expBrandLabel_ = nullptr;
+    experimentalui::PageBadge *expBadge_ = nullptr;
     QLabel *expTitle_ = nullptr;
     QLabel *expPath_ = nullptr;
     QLabel *expHint_ = nullptr;              // top bar: one line on what the page is for

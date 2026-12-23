@@ -128,8 +128,7 @@ private:
     void updateClock(bool probe = true);
     void readVoltage();
     void probeClock();
-    void shapeCurve(int mode);
-    void compareCurves();
+    void planUndervolt();
     QProcess *voltageJob_ = nullptr, *clockJob_ = nullptr;
     int voltageFailures_ = 0;
     // Fixed, root-owned locations as in the helpers; Gentoo installs nvidia-smi in /opt/bin.

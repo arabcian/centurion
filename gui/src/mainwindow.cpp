@@ -641,6 +641,7 @@ void MainWindow::installExperimentalShell() {
     expHint_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     titleRow->addWidget(expHint_, 1, Qt::AlignBottom);
     titles->addLayout(titleRow);
+    topRow->addWidget(expBadge_ = new experimentalui::PageBadge, 0, Qt::AlignVCenter);
     topRow->addLayout(titles, 1);
     // What the machine is doing right now, on every page: the power profile and the
     // active scene. Read-only (same sources as the MangoHud line); a click opens the page.
@@ -1011,6 +1012,7 @@ void MainWindow::syncExperimentalNavigation() {
     if (id == QLatin1String("Home")) label = tr("Overview");
     if (id == QLatin1String("Health")) label = tr("Health Center");
     expTitle_->setText(label);
+    expBadge_->setPage(id);
     const QString group = id == QLatin1String("Home") || id == QLatin1String("Health") ? tr("MONITOR") :
         id == QLatin1String("Ryzen Curve") || id == QLatin1String("Intel Undervolt") ||
         id == QLatin1String("NVIDIA Curve") || id == QLatin1String("AMD GPU") ||
@@ -1191,6 +1193,7 @@ void MainWindow::resizeEvent(QResizeEvent *e) {
     fitTabs();
     placeHeaderControls();
     if (expRail_ && !expUserToggled_ && expCollapsed_ != (width() < 1010)) setExperimentalCollapsed(width() < 1010);
+    if (expBadge_) expBadge_->setVisible(width() >= 1010);  // a narrow top bar needs the width for the words
 }
 
 void MainWindow::showEvent(QShowEvent *e) {

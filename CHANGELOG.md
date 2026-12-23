@@ -5,6 +5,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Compact curve pages and an undervolt planner (Experimental)
+Classic keeps its layout; it shares the planner and the shorter button row under the Curve Shaper and PBO pages.
+- **CPU Curve:** the per-core table keeps its height in every window and only grows sideways. Spare height goes to the telemetry
+  tiles with their traces and to the activity log, which is open from the start and can be closed.
+- **Curve Shaper / PBO:** the tables keep a fixed, compact height. *CPU capabilities and factory limits* is always open below them,
+  is read with the page (once; *Read live* reads it again) and takes the rest of the window. *Read ACPI AOD ranges* opens and
+  closes above it. The notes and buttons under it fit into one row and a line of text.
+- **GPU Curve:** *Undervolt planner…* replaces *Curve tools*. *Undervolt target* and *Smart flatten* raised one point and left
+  the ones below it at stock, so a power-limited GPU gained nothing; smoothing and the profile overlay did not help tuning. The
+  planner lists, for a clock you choose, every lower voltage the GPU's own curve could hold it at, with the offset and the
+  estimated core power, moves the curve below that point by the same offset and writes a draft only. The activity log is open
+  from the start here too.
+- The page's symbol stands before its title in the top bar. Cards, tabs and telemetry tiles of the curve pages have small icons.
+
 ### Intel undervolt: address check and fixes
 Every register it writes was compared again with other open-source Intel tools. The table and what is still open:
 `docs/INTEL_UNDERVOLT_DENETIM_DEVIR_2026-12-23_TR.md`. None of this has run on an Intel CPU yet.
