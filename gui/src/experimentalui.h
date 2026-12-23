@@ -4,6 +4,7 @@ struct HomeTabTest;
 // Classic mode never instantiates these widgets.
 #include "glyphs.h"
 #include "theme.h"
+#include <numeric>
 #include <QEvent>
 #include <QFrame>
 #include <QGridLayout>
@@ -445,11 +446,18 @@ public:
     void fit(int width, int beside, bool widest = false) {
         int best = 1;
         for (int n = 2; n <= 3; ++n)
-            if (this->width(n) <= width && (widest || std::abs(height(n) - beside) < std::abs(height(best) - beside))) best = n;
+            // On a card of its own the pairs above and below may narrow; they do not decide how the switches stand.
+            if ((widest ? switchesWidth(n) : this->width(n)) <= width && (widest || std::abs(height(n) - beside) < std::abs(height(best) - beside))) best = n;
         if (best != across_) arrange(best);
     }
 
 private:
+    int switchesWidth(int across) const {
+        QList<int> column(across, 0);
+        for (qsizetype i = 0; i < switches_.size(); ++i)
+            column[i % across] = std::max(column[i % across], switches_[i]->minimumSizeHint().width());
+        return std::accumulate(column.cbegin(), column.cend(), (across - 1) * horizontalSpacing());
+    }
     static constexpr int UNITS = 6;  // divides by one, two and three
     void arrange(int across) {
         across_ = across;

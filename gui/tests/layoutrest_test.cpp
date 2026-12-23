@@ -1,6 +1,8 @@
 // Parts that place their children themselves must come to rest: an arrangement that asks for the next one keeps a
 // processor core busy while the window is only open.
 #include <QApplication>
+#include <QCheckBox>
+#include <QScrollBar>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -10,6 +12,9 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <cstdio>
+#include "../src/experimentalui.h"
+#include "../src/healthboard.h"
+#include "../src/homeparts.h"
 #include "../src/livetiles.h"
 #include "../src/shell.h"
 #include "../src/theme.h"
@@ -133,6 +138,59 @@ int main(int argc, char **argv) {
         CHECK(!all.intersects(under->geometry()));
         CHECK((all.height() < 2 * tools.first()->height()) == (size.width() == 1400));
     }
+    // Health: rows of one height while the page has the room, else each as high as its own cards.
+    healthboard::Board board(new QFrame);
+    QList<QFrame *> areas;
+    for (int i = 0; i < 8; ++i) {
+        areas << new QFrame;
+        auto *body = new QWidget;
+        body->setMinimumHeight(i < 4 ? 380 : 250);
+        auto *card = new QVBoxLayout(areas.last());
+        card->setContentsMargins(0, 0, 0, 0);
+        card->addWidget(body);
+    }
+    board.resize(1316, 712);
+    board.show();
+    board.arrange(areas, true, 900);
+    CHECK(board.grid()->rowMinimumHeight(0) == board.grid()->rowMinimumHeight(1) && board.minimumHeight() > 712);
+    board.arrange(areas, true, 712);
+    CHECK(board.minimumHeight() <= 712 && board.grid()->rowMinimumHeight(0) >= 380 && board.grid()->rowMinimumHeight(1) >= 250);
+    CHECK(unrest() == 0);
+
+    // Overview: the cards give up some height before the page scrolls.
+    QScrollArea dashboard;
+    auto *workspace = new homeparts::Workspace;
+    auto *stack = new QVBoxLayout(workspace);
+    auto *card1 = new QFrame;
+    auto *inside = new QVBoxLayout(card1);
+    auto *wrapped = new QLabel(QStringLiteral("One line where there is room for it"));
+    wrapped->setWordWrap(true);
+    inside->addWidget(wrapped);
+    inside->addWidget(new homeparts::PowerMedal);
+    stack->addWidget(card1);
+    dashboard.setWidgetResizable(true);
+    dashboard.setWidget(workspace);
+    dashboard.show();
+    const int ease = workspace->layout()->totalHeightForWidth(600);
+    for (const int height : {ease + 60, ease - 20}) {
+        dashboard.resize(620, height);
+        CHECK(unrest() == 0);
+        CHECK(dashboard.verticalScrollBar()->maximum() == 0);
+    }
+    dashboard.resize(620, 90);
+    CHECK(unrest() == 0);
+    CHECK(dashboard.verticalScrollBar()->maximum() > 0);
+
+    // Eleven switches stand three across on a card of their own, whatever the pair of lists under them would like.
+    experimentalui::ColumnBox columns(theme::GAP_M, true);
+    auto *switches = columns.addSwitches(QStringLiteral("Switches"), "switch");
+    QList<QCheckBox *> boxes;
+    for (int i = 0; i < 11; ++i) { boxes << new QCheckBox(QStringLiteral("Switch %1").arg(i)); switches->add(boxes.last()); }
+    for (int i = 0; i < 2; ++i) { auto *list = new QLabel(QStringLiteral("List")); list->setMinimumWidth(320); switches->add(list, true); }
+    columns.resize(560, 400);
+    columns.show();
+    CHECK(unrest() == 0);
+    CHECK(boxes[2]->y() == boxes[0]->y() && boxes[3]->y() > boxes[0]->y());
     std::puts("layout rest: ok");
     return 0;
 }

@@ -906,14 +906,14 @@ void OverviewPage::buildStudio(QVBoxLayout *root) {
     glyphs::title(checked, "checklist");
     auto *checkedLayout = new QVBoxLayout(checked);
     checkedLayout->setSpacing(theme::GAP_M);
-    checkRing_ = new dials::Ring(theme::OK, 104);
+    checkRing_ = new dials::Ring(theme::OK, 88);
     checkedLayout->addWidget(checkRing_, 0, Qt::AlignHCenter);
     checkList_ = new QWidget;
     checkList_->setObjectName(QStringLiteral("healthChecks"));
     checkList_->setAccessibleName(tr("What Was Checked"));
     auto *list = new QVBoxLayout(checkList_);
     list->setContentsMargins(0, 0, 4, 0);
-    list->setSpacing(7);
+    list->setSpacing(5);
     auto *listScroll = new QScrollArea;
     listScroll->setFrameShape(QFrame::NoFrame);
     listScroll->setWidgetResizable(true);
@@ -980,7 +980,8 @@ void OverviewPage::placeStudio() {
     }
     // Four words side by side, or the list it is anywhere else.
     if (const int filter = width() >= 1250 ? 440 : 190; areaFilter_->minimumWidth() != filter) areaFilter_->setFixedWidth(filter);
-    board_->arrange(cards_, isVisible() && scroll_->viewport()->width() > 0);
+    board_->arrange(cards_, isVisible() && scroll_->viewport()->width() > 0,
+                    scroll_->viewport()->height() - (recent_->isHidden() ? 0 : recent_->minimumSizeHint().height() + theme::GAP_M));
 }
 
 void OverviewPage::syncSeal() {
@@ -1013,8 +1014,8 @@ QFrame *OverviewPage::studioCard(const QJsonObject &c) {
     card->setProperty("tint", look.second);
     if (!acknowledged && level > kOk) card->setProperty("alert", level == kAttention ? "problem" : "watch");
     auto *col = new QVBoxLayout(card);
-    col->setContentsMargins(14, 14, 14, 14);
-    col->setSpacing(5);
+    col->setContentsMargins(14, 10, 14, 10);
+    col->setSpacing(4);
     const auto centred = [col](const QString &text) {
         auto *label = new QLabel(text);
         label->setTextFormat(Qt::PlainText);
@@ -1023,11 +1024,13 @@ QFrame *OverviewPage::studioCard(const QJsonObject &c) {
         col->addWidget(label);
         return label;
     };
-    col->addWidget(new dials::GlyphTile(QString::fromLatin1(look.first), 50), 0, Qt::AlignHCenter);
+    col->addWidget(new dials::GlyphTile(QString::fromLatin1(look.first), 44), 0, Qt::AlignHCenter);
     centred(cardTitle(id))->setProperty("role", "groupTitle");
     auto *figure = centred(cardFigure(c));
     figure->setObjectName(QStringLiteral("healthCardFigure"));
     figure->setProperty("role", "tileValue");
+    // A longer figure is set smaller, so that it stays on one line in the reference window.
+    if (figure->text().size() > 18) figure->setStyleSheet(QStringLiteral("font-size: 13pt;"));
     auto *tag = new QLabel(acknowledged && level > kOk ? tr("Reviewed · %1").arg(levelWord(level)) : acknowledged ? tr("Reviewed") : levelWord(level));
     tag->setObjectName(QStringLiteral("healthPill"));
     tag->setProperty("state", level == kAttention ? "problem" : level == kWatch ? "watch" : level == kOk ? "fine" : "none");

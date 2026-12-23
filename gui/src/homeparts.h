@@ -17,6 +17,24 @@ inline QColor profileInk(const QString &profile) {
     return dials::light() ? dials::blend(face, Qt::black, 0.42) : face;
 }
 
+/// The dashboard's cards ask for a comfortable height. In a window a little lower than that they give some of it up, down
+/// to their minimum, before the page scrolls.
+class Workspace final : public QWidget {
+public:
+    using QWidget::QWidget;
+    int heightForWidth(int width) const override {
+        if (!layout() || !layout()->hasHeightForWidth()) return QWidget::heightForWidth(width);
+        const int ease = layout()->totalHeightForWidth(width), room = parentWidget() ? parentWidget()->height() : 0;
+        // The cards' own minimum counts a wrapped text as one line; what it takes at the present width comes on top.
+        int lines = 0;
+        for (const QObject *child : children())
+            if (const auto *card = qobject_cast<const QWidget *>(child); card && !card->isHidden() && card->layout() && card->layout()->hasHeightForWidth())
+                lines = std::max(lines, card->layout()->totalMinimumHeightForWidth(card->width()) - card->minimumSizeHint().height());
+        const int least = layout()->totalMinimumSize().height() + lines;
+        return least <= room ? std::min(ease, room) : ease;
+    }
+};
+
 /// A coin with the active profile's picture inside a ring of ticks.
 class PowerMedal final : public QWidget {
 public:
