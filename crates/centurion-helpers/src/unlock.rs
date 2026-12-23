@@ -23,6 +23,7 @@
 //!     unlocked window (the GUI does that only for an apply the user started: Scenes tab, tray) adds its digest;
 //!     every other scene step (power source, login, resume, D-Bus, shortcut, or any step while the window is
 //!     closed) is accepted only if its digest is already in the list.
+//!     "scene_approvals" (tune-profile-helper) tells the user which of their steps are in it, without changing it.
 //!   * Not through pkexec (boot services, the daemon, root-run centurion-calibrate, sudo): nothing to gate.
 
 use serde_json::{json, Value};
@@ -236,6 +237,35 @@ pub fn status() -> Value {
            "disabled": f.disabled(), "wait_seconds": f.until.saturating_sub(now())})
 }
 
+/// Most payloads one "scene_approvals" request may ask about.
+const MAX_QUERIED: usize = 2048;
+
+/// {"op":"scene_approvals","payloads":[{..},..]}: for each scene-step request, whether the caller approved exactly
+/// these values. Read-only: nothing is recorded, and only the authenticated user's own list is consulted.
+pub fn approvals(req: &Value) -> Value {
+    let Some((_, uid)) = pkexec_caller() else { return json!({"ok": false, "error": "scene_approvals is only available through pkexec"}) };
+    let store = match read_private(APPROVED_FILE) {
+        Some(store) => store,
+        // Unreadable is not "nothing approved".
+        None => match std::path::Path::new(APPROVED_FILE).try_exists() {
+            Ok(false) => json!({}),
+            _ => return json!({"ok": false, "error": "existing scene approvals could not be read"}),
+        },
+    };
+    let mut reply = approvals_in(&store, uid, req);
+    if reply["ok"] == true { reply["pin_set"] = json!(std::path::Path::new(PIN_FILE).exists()); }
+    reply
+}
+
+fn approvals_in(store: &Value, uid: u32, req: &Value) -> Value {
+    let Some(payloads) = req["payloads"].as_array().filter(|p| p.len() <= MAX_QUERIED && p.iter().all(Value::is_object)) else {
+        return json!({"ok": false, "error": format!("payloads must be an array of at most {MAX_QUERIED} objects")});
+    };
+    if !store.is_object() { return json!({"ok": false, "error": "existing scene approvals could not be read"}); }
+    let known: std::collections::HashSet<&str> = store[uid.to_string()].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    json!({"ok": true, "approved": payloads.iter().map(|p| known.contains(payload_digest(p).as_str())).collect::<Vec<_>>()})
+}
+
 /// {"op":"unlock","pin":"1234"} through pkexec: the process that ran pkexec gets the grant.
 pub fn unlock(pin: &str) -> Value {
     let Some((ppid, uid)) = pkexec_caller() else { return json!({"ok": false, "error": "unlock is only available through pkexec"}) };
@@ -368,6 +398,21 @@ mod tests {
         assert!(decide(true, Some(&json!({"pid": 4242})), 1000, gui, &apply, none).is_err(), "malformed grant");
         let closed = json!({"pid": 4242, "start": 99, "uid": 1000, "scenes_only": true});
         assert!(decide(true, Some(&closed), 1000, gui, &apply, none).is_err(), "window closed: typed values refused");
+    }
+
+    #[test]
+    fn approval_query_matches_the_gate_and_stays_with_its_user() {
+        let step = json!({"op": "scene_command", "command": "/bin/true a"});
+        let mut sent = step.clone();
+        sent["scene"] = json!(true);
+        sent["approve"] = json!(true);
+        let store = json!({"1000": [payload_digest(&sent)]});
+        let query = json!({"op": "scene_approvals", "payloads": [step, {"op": "scene_command", "command": "/bin/true b"}]});
+        assert_eq!(approvals_in(&store, 1000, &query), json!({"ok": true, "approved": [true, false]}));
+        assert_eq!(approvals_in(&store, 1001, &query)["approved"], json!([false, false]));
+        assert_eq!(approvals_in(&json!([]), 1000, &query)["ok"], false);
+        assert_eq!(approvals_in(&store, 1000, &json!({"payloads": ["x"]}))["ok"], false);
+        assert_eq!(approvals_in(&store, 1000, &json!({}))["ok"], false);
     }
 
     #[test]

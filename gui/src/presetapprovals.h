@@ -6,17 +6,13 @@
 #include <QByteArray>
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <functional>
 
 class QObject;
 class QWidget;
 
 namespace presetapprovals {
-struct Stale {
-    QString name;
-    QString reason;  // tune-helper's words
-};
-
 enum class CheckResult { Complete, Partial, Failed };
 enum class CopyStatus { Current, Stale, Unknown };
 
@@ -26,8 +22,30 @@ void check(QObject *context, std::function<void(CheckResult)> done);
 CopyStatus status(const QString &name, const QByteArray &storeBytes);
 /// Retains known application blocks when a later scan fails.
 bool stale(const QString &name, const QByteArray &storeBytes);
-/// Verified stale copies from the most recent check.
-QList<Stale> list();
-/// Lists them with the steps to approve them again. `openOptimizations` opens the tab.
-void showList(QWidget *parent, std::function<void()> openOptimizations);
+/// Why the copy from the most recent check is not current, for the user. Empty: it is, or it was not checked.
+QString reason(const QString &name);
+/// Copies from the most recent check that are not current (stale or unreadable).
+QStringList notCurrent();
+/// The startup preset's own copy (tune-boot.json), which approving the preset again does not renew.
+struct BootCopy {
+    bool set = false;
+    QString preset;
+    QString reason;  // not empty: not current
+};
+BootCopy boot();
+
+/// Something that waits for the user's approval.
+struct Waiting {
+    enum Kind { Preset, Startup, Scene, CpuTrial } kind = Preset;
+    QString name, reason, usedBy;
+};
+struct Report {
+    QList<Waiting> waiting;
+    QStringList notes;  // what could not be checked
+};
+using Collect = std::function<void(std::function<void(const Report &)>)>;
+
+/// The list of everything waiting for approval, with the steps to approve it. `openPage` gets the page id: "Optimizations", "Scenes"
+/// or "Ryzen Curve". With `onlyIfWaiting` the window opens only when `collect` finds something, otherwise at once.
+void showList(QWidget *parent, Collect collect, std::function<void(const QString &page)> openPage, bool onlyIfWaiting = false);
 }  // namespace presetapprovals

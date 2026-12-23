@@ -312,8 +312,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     // The dGPU can come back after start-up (iGPU-only → Default, "Bring NVIDIA back").
     connect(home_, &HomeTab::dgpuRestored, this, &MainWindow::ensureNvidiaTab);
     connect(home_, &HomeTab::setupWizardRequested, this, [this] { FirstRunWizard::showFor(this); });
-    connect(home_, &HomeTab::whatsNewRequested, this, [this] { whatsnew::show(this); });
+    connect(home_, &HomeTab::whatsNewRequested, this, [this] { whatsnew::show(this, false, [this] { showApprovalList(false); }); });
     connect(optimize_, &OptimizeTab::presetApprovalCheckRequested, this, &MainWindow::checkPresetApprovals);
+    connect(optimize_, &OptimizeTab::waitingApprovalsRequested, this, [this] { showApprovalList(false); });
     QTimer::singleShot(0, this, &MainWindow::checkPresetApprovals);
 
     scenes_ = new SceneEngine(this);
@@ -1221,7 +1222,7 @@ void MainWindow::checkPresetApprovals() {
         return;
     }
     approvalsChecking_ = true;
-    approvalsChecked_ = false;
+    approvalsRead_ = false;
     optimize_->setPresetApprovalCheck(true, false);
     presetapprovals::check(this, [this](presetapprovals::CheckResult result) {
         approvalsChecking_ = false;
@@ -1230,8 +1231,8 @@ void MainWindow::checkPresetApprovals() {
             checkPresetApprovals();
             return;
         }
-        approvalsChecked_ = result == presetapprovals::CheckResult::Complete;
-        optimize_->setPresetApprovalCheck(false, approvalsChecked_);
+        approvalsRead_ = result != presetapprovals::CheckResult::Failed;  // one unreadable copy is an entry of the list
+        optimize_->setPresetApprovalCheck(false, result == presetapprovals::CheckResult::Complete);
         showUpdateNotes();
     });
 }
@@ -1239,14 +1240,80 @@ void MainWindow::checkPresetApprovals() {
 void MainWindow::showUpdateNotes() {
     if (!isVisible()) return;
     if (updateNotesPending_) {
-        whatsnew::show(this, true);
+        whatsnew::show(this, true, [this] { showApprovalList(false); });
         updateNotesPending_ = false;
     }
-    if (approvalListPending_ && approvalsChecked_) {
-        presetapprovals::showList(this, [this] { showTab(QStringLiteral("Optimizations")); });
+    if (approvalListPending_ && approvalsRead_) {
+        showApprovalList(true);
         whatsnew::approvalReviewShown();
         approvalListPending_ = false;
     }
+}
+
+void MainWindow::showApprovalList(bool onlyIfWaiting) {
+    presetapprovals::showList(this, [this](auto done) { collectApprovals(std::move(done)); },
+                              [this](const QString &page) { showTab(page); }, onlyIfWaiting);
+}
+
+void MainWindow::collectApprovals(std::function<void(const presetapprovals::Report &)> done) {
+    presetapprovals::check(this, [this, done = std::move(done)](presetapprovals::CheckResult result) {
+        using presetapprovals::Waiting;
+        presetapprovals::Report report;
+        if (!approvalsChecking_) optimize_->setPresetApprovalCheck(false, result == presetapprovals::CheckResult::Complete);
+        if (result == presetapprovals::CheckResult::Failed)
+            report.notes << tr("The approved copies of the presets could not be checked.");
+        struct Asked { QString scene; scenes::ApprovalRequest request; };
+        QList<Asked> asked;
+        QJsonArray payloads;
+        QMap<QString, QStringList> sceneUse;
+        const auto attributes = FwattrTab::discover();
+        for (const auto &name : scenes::names()) {
+            const auto saved = scenes::load(name);
+            const auto scene = saved ? scenes::resolve(*saved) : std::nullopt;
+            if (!scene) { report.notes << tr("Scene %1 could not be read.").arg(name); continue; }
+            if (scene->tuning.kind == scenes::Choice::Profile) sceneUse[scene->tuning.name] << name;
+            for (const auto &request : scenes_->approvalRequests(*scene, attributes)) {
+                asked.append({name, request});
+                payloads.append(request.payload);
+            }
+        }
+        report.waiting = optimize_->waitingApprovals(sceneUse);
+        if (asked.isEmpty()) { done(report); return; }
+        // Root keeps these approvals as digests only it can read: it answers yes or no for each exact request.
+        privileged::run(privileged::helperPath(QStringLiteral("tune-profile-helper")),
+                        QJsonObject{{"op", "scene_approvals"}, {"payloads", payloads}}, this,
+                        [report, asked, done](const privileged::Result &r) mutable {
+            const auto approved = r.json.value("approved").toArray();
+            if (!r.ok() || approved.size() != asked.size()) {
+                report.notes << tr("The approvals of the scenes could not be checked: %1").arg(r.message());
+                done(report);
+                return;
+            }
+            if (!r.json.value("pin_set").toBool()) report.notes << tr("No unlock PIN is set yet. Set one with the lock button at the top first.");
+            // One row per scene, and one for each trial, which is approved elsewhere.
+            QStringList order;
+            QMap<QString, QStringList> steps;
+            QList<Waiting> trials;
+            for (qsizetype i = 0; i < asked.size(); ++i) {
+                if (approved.at(i).toBool()) continue;
+                const auto &[scene, request] = asked.at(i);
+                if (request.tested) {
+                    const auto params = request.payload.value("params").toObject();
+                    trials.append({Waiting::CpuTrial, scene, tr("Not tested and approved for the power mode %1: %2")
+                        .arg(HomeTab::profileLabel(params.value("mode").toString()), params.value("target").toObject().keys().join(QStringLiteral(", "))),
+                        tr("Scene %1").arg(scene)});
+                    continue;
+                }
+                if (!order.contains(scene)) order << scene;
+                const auto label = scenes::stepLabel(request.step);
+                if (!steps[scene].contains(label)) steps[scene] << label;
+            }
+            for (const auto &scene : order)
+                report.waiting.append({Waiting::Scene, scene, tr("Not approved with these values: %1").arg(steps.value(scene).join(QStringLiteral(", "))), {}});
+            report.waiting += trials;
+            done(report);
+        });
+    });
 }
 
 void MainWindow::runSafeMode() {
