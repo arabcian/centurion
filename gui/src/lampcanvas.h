@@ -1,6 +1,7 @@
 #pragma once
-// The LampArray keyboard as keycaps: one cap per key, placed and sized from the lamp positions the live
-// stream reports, with legends from the HID key usage under each lamp. It fills the space it is given
+// The LampArray keyboard as keycaps: one cap per key, with legends from the HID key usage under each lamp. A
+// keyboard kblayout knows is drawn with its real key positions, as in the profile editor; any other is placed and
+// sized from the lamp positions the live stream reports. It fills the space it is given
 // (Ctrl+wheel zooms in, middle drag pans, double click fits it again), paints each key in the colour its
 // lamps get, and draws marks over keys (outlines, numbers) for the page that owns it. Clicks and drags
 // over keys are reported; what they do is up to the owner.
@@ -20,8 +21,20 @@ namespace lampcanvas {
 /// (rank counts those places top to bottom, left to right). Lamps with the same usage at the same
 /// place are one key. Lamps off the keys (usage 0) get id 0. Saved key choices use these ids.
 QVector<int> keyIds(const lighting::LampLayout &layout);
-/// The ids of the two light strips, each chosen as a whole. No key has them: their usage part is 0.
+/// The ids of the two light strips as a whole. No key has them: their usage part is 0.
 inline constexpr int RearStrip = 0x100, FrontStrip = 0x200;
+/// The lights one can tell apart in each strip (the Spectrum controller has a code for each): the lamp array reports
+/// several lamps per light. Lights are numbered from the left and picked one by one.
+inline constexpr int RearLights = 18, FrontLights = 6;
+constexpr int lightsOf(int strip) { return strip == RearStrip ? RearLights : strip == FrontStrip ? FrontLights : 0; }
+constexpr int lightId(int strip, int index) { return strip | (index + 1) << 16; }
+/// The strip a light's id belongs to, 0 for any other id.
+constexpr int stripOf(int id) {
+    const int strip = id & 0xffff, index = (id >> 16) - 1;
+    return id > 0 && index >= 0 && index < lightsOf(strip) ? strip : 0;
+}
+/// The ids of a strip's lights, left to right.
+QList<int> lightIds(int strip);
 /// The colour that tells indicator `index` apart from its neighbours (outlines, badges, swatches).
 QColor identity(int index);
 /// A short legend for a HID keyboard usage on a US keyboard ("Esc", "F5", "Q", "Num").
@@ -32,14 +45,16 @@ QHash<int, QString> localLegends();
 struct Key {
     int id = 0, usage = 0;
     QVector<int> lamps;
-    QRectF rect;  // in key layout units: x scaled by the aspect, the keyboard is 1 high
+    QRectF rect;  // any unit, the same across and down
+    QRectF foot{};  // the lower part of an ISO Enter
+    QRectF bounds() const { return rect | foot; }
 };
 /// One cap per key id. A cap reaches half way to its neighbours in the row (and to the edge of the
 /// keyboard at the ends of a row), and half way to the keys above and below it, so wide keys (space,
 /// shifts) and tall keys (numpad Enter, +) come out about the size they are.
 QList<Key> keys(const lighting::LampLayout &layout);
-/// The lamps off the keys (the light strips) as thin bars at their places; empty when no lamp is on a key.
-/// Lamps of the rear and the front strip carry its id, others id 0.
+/// The lamps off the keys as thin bars; empty when no lamp is on a key. With known strips there is one bar per light,
+/// as wide as the keyboard together, and one for lamps in neither strip (the lid logo, id 0); without, one per lamp.
 QList<Key> strips(const lighting::LampLayout &layout, const QList<Key> &keys);
 
 } // namespace lampcanvas
@@ -96,7 +111,7 @@ private:
 
     lighting::LampLayout layout_;
     QList<lampcanvas::Key> keys_, strips_;
-    QList<lampcanvas::Key> targets_;  // what can be picked: the keys, then each light strip as one
+    QList<lampcanvas::Key> targets_;  // what can be picked: the keys, then the lights of the strips
     QHash<int, QString> legends_;
     QRectF bounds_;
     QVector<QRgb> colors_;

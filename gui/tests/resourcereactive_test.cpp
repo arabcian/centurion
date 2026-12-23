@@ -252,32 +252,53 @@ int main(int argc, char **argv) {
     check(fillOrder(caps, {Two, One, W, Q}) == QList<QVector<int>>{{4}, {5}, {0}, {1}},
           "gauges fill the bottom row first, left to right");
     check(fillOrder(caps, {0x99}).isEmpty(), "unknown keys are skipped");
+    check(fillOrder(caps, {Two, One, Three, W, Q}, true) == QList<QVector<int>>{{4, 5}, {1}, {0, 2}},
+          "from the middle each row fills to both sides");
 
     {
         // The light strips: each a choice of its own, showing the whole gauge from left to right.
         const int Rear = lampcanvas::RearStrip, Front = lampcanvas::FrontStrip;
         const auto real = lighting::streamLayout(lamps319());
         const auto realCaps = lampcanvas::keys(real);
-        check(std::none_of(realCaps.cbegin(), realCaps.cend(), [&](const auto &c) { return c.id == Rear || c.id == Front; }),
-              "no key has the id of a strip");
+        const auto lights = lampcanvas::strips(real, realCaps);
+        const auto rear = lampcanvas::lightIds(Rear), front = lampcanvas::lightIds(Front);
+        check(rear.size() == 18 && front.size() == 6
+                  && std::none_of(realCaps.cbegin(), realCaps.cend(), [&](const auto &c) { return rear.contains(c.id) || front.contains(c.id); }),
+              "18 and 6 lights, and no key has the id of one");
         QList<QVector<int>> alone;
-        addStrips(alone, real, {Rear});
-        check(alone.size() == 142 && real.role(alone[0].first()) == lighting::LampRole::Rear, "a strip on its own fills lamp by lamp");
+        const auto lampsIn = [&](const QList<QVector<int>> &order, lighting::LampRole role) {
+            QSet<int> lamps;
+            for (const auto &part : order)
+                for (int lamp : part)
+                    if (real.role(lamp) == role) lamps.insert(lamp);
+            return lamps.size();
+        };
+        addStrips(alone, lights, rear);
+        check(alone.size() == 18 && lampsIn(alone, lighting::LampRole::Rear) == 142, "a strip on its own fills light by light");
         for (int i = 1; i < alone.size(); ++i)
-            check(alone[i].size() == 1 && real.lamps[alone[i - 1].first()].x() <= real.lamps[alone[i].first()].x(), "from left to right");
+            for (int before : alone[i - 1])
+                for (int after : alone[i]) check(real.lamps[before].x() < real.lamps[after].x(), "from left to right");
         auto both = fillOrder(realCaps, {One, Two, Three, Q});
-        addStrips(both, real, {One, Two, Three, Q, Front});
-        int front = 0;
-        for (const auto &part : both)
-            for (int lamp : part) front += real.role(lamp) == lighting::LampRole::Front;
-        check(both.size() == 4 && front == 56, "beside keys a strip is divided by them");
+        addStrips(both, lights, front);
+        check(both.size() == 4 && lampsIn(both, lighting::LampRole::Front) == 56, "beside keys a strip fills in their steps");
+        QList<QVector<int>> some;
+        addStrips(some, lights, {rear[3], rear[5], front[2]});
+        check(some.size() == 2 && lampsIn(some, lighting::LampRole::Rear) < 142 / 6 && lampsIn(some, lighting::LampRole::Front) < 56 / 4, "single lights make a gauge too");
+        QList<QVector<int>> middle;
+        addStrips(middle, lights, rear + front, true);
+        check(middle.size() == 9 && lampsIn(middle, lighting::LampRole::Rear) == 142 && lampsIn(middle, lighting::LampRole::Front) == 56, "from the middle: nine steps");
+        double inner = 0;
+        for (int lamp : middle.first()) inner = std::max(inner, std::abs(real.lamps[lamp].x() - 0.5));
+        check(inner < 0.08, "the first step lies in the middle");
         QList<QVector<int>> none;
-        addStrips(none, layout, {Rear, Front});
+        addStrips(none, lampcanvas::strips(layout, caps), rear + front);
         check(none.isEmpty(), "a keyboard without strips ignores them");
         const auto shared = fromJson(QJsonDocument::fromJson(
             R"({"indicators":[{"id":"cpu/usage","keys":[256,30]},{"id":"memory/usage","keys":[256,512,768]}]})").object());
-        check(shared.indicators[0].keys == QList<int>{Rear, One} && shared.indicators[1].keys == QList<int>{Front},
-              "strips are saved, each with one indicator");
+        check(shared.indicators[0].keys == rear + QList<int>{One} && shared.indicators[1].keys == front,
+              "a strip an older version saved becomes its lights, each with one indicator");
+        check(fromJson(QJsonDocument::fromJson(R"({"indicators":[{"id":"cpu/usage","keys":[1179904,1245440,459264,0]}]})").object()).indicators[0].keys
+                  == QList<int>{rear[17]}, "lights the strips do not have are dropped");
         check(fromJson(toJson(shared)) == shared, "and read back");
     }
 
@@ -593,12 +614,13 @@ int main(int argc, char **argv) {
         QCoreApplication::processEvents();
         check(!rear->isHidden() && !front->isHidden(), "strip buttons on a keyboard with strips");
         rear->click();
-        check(rr->config().indicators[0].keys.contains(lampcanvas::RearStrip), "the button gives the strip to the selected indicator");
-        Q_EMIT page->findChild<LampCanvas *>(QStringLiteral("rrCanvas"))->keyPressed(lampcanvas::FrontStrip);
+        check(rr->config().indicators[0].keys.contains(lampcanvas::lightId(lampcanvas::RearStrip, 17)), "the button gives the strip's lights to the selected indicator");
+        Q_EMIT page->findChild<LampCanvas *>(QStringLiteral("rrCanvas"))->keyPressed(lampcanvas::lightId(lampcanvas::FrontStrip, 2));
         const auto *count = page->findChild<QLabel *>(QStringLiteral("count"));
-        check(count->text().contains(QStringLiteral("2 strip")) && count->toolTip().contains(QStringLiteral("Rear strip")),
-              "the card names the strips");
+        check(count->text().contains(QStringLiteral("19 light")) && count->toolTip().contains(QStringLiteral("Rear strip: 18 of 18"))
+                  && count->toolTip().contains(QStringLiteral("Front strip: 1 of 6")), "the card counts the lights");
         rear->click();
+        front->click();
         front->click();
         check(rr->config() == before, "and takes them away again");
         rr->setLayout(lighting::streamLayout(keyboard()));

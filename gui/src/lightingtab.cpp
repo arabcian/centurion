@@ -51,7 +51,7 @@
 
 using namespace lighting;
 
-static constexpr double KEY_ASPECT = 0.86;  // key height / column width
+static constexpr double KEY_ASPECT = 0.86;  // key height / column width of the controller matrix
 static constexpr double LOGO_ROWS = 1.4;    // extra space under the grid for the logo
 static constexpr int BRIGHT_DEBOUNCE_MS = 300, MAX_COLORS = 8, MAX_EFFECTS = 64;
 
@@ -122,6 +122,7 @@ KeyboardView::KeyboardView(QWidget *parent) : QWidget(parent) {
 
 void KeyboardView::setKeyMap(const KeyMap &m) {
     map_ = m;
+    kblayout::setBoard(kblayout::formOf(m));
     phys_ = kblayout::forMap(m);
     legends_ = kblayout::legends(phys_);
     updateToolTip();
@@ -171,7 +172,7 @@ int KeyboardView::heightForWidth(int w) const {
     if (!phys_.isEmpty()) {
         const QRectF b = physBounds();
         const double u = double(w) / b.width();
-        return int(std::ceil(u * KEY_ASPECT * (b.height() + (logo ? LOGO_ROWS : 0)))) + 2;
+        return int(std::ceil(u * kblayout::KeyAspect * (b.height() + (logo ? LOGO_ROWS : 0)))) + 2;
     }
     const double u = double(w) / map_.cols;
     return int(std::ceil(u * KEY_ASPECT * (map_.rows + (logo ? LOGO_ROWS : 0)))) + 2;
@@ -199,8 +200,8 @@ void KeyboardView::layoutPhysical() {
     const bool logo = map_.extra.count(0) < map_.extra.size();
     const QRectF b = physBounds();
     const double rowsTotal = b.height() + (logo ? LOGO_ROWS : 0);
-    const double u = std::min(double(width()) / b.width(), double(std::max(0,height()-2)) / (rowsTotal * KEY_ASPECT));
-    const double rh = u * KEY_ASPECT, gap = std::min(u*0.20,std::max(1.5, u * 0.06));
+    const double u = std::min(double(width()) / b.width(), double(std::max(0,height()-2)) / (rowsTotal * kblayout::KeyAspect));
+    const double rh = u * kblayout::KeyAspect, gap = std::min(u*0.20,std::max(1.5, u * 0.06));
     const double x0 = (width() - u * b.width()) / 2.0, y0 = 1;
     auto px = [&](const QRectF &r) {
         return QRectF(x0 + (r.x() - b.x()) * u, y0 + (r.y() - b.y()) * rh, r.width() * u, r.height() * rh);
@@ -280,8 +281,7 @@ void KeyboardView::paintEvent(QPaintEvent *) {
     QFont f = font();
     double keyH = 20;  // a regular 1u key sets the legend size (the F-row and arrows are shorter)
     for (const Cell &c : cells_) if (!c.bar && c.code == 0x42) { keyH = c.rect.height(); break; }
-    f.setPixelSize(std::clamp(int(keyH * 0.34), 7, 13));
-    p.setFont(f);
+    const int legendSize = std::clamp(int(keyH * 0.34), 7, 13);
     for (const Cell &c : cells_) {
         const auto it = colors_.constFind(c.code);
         const bool lit = interactive && it != colors_.cend();
@@ -312,6 +312,9 @@ void KeyboardView::paintEvent(QPaintEvent *) {
         }
         if (!c.label.isEmpty()) {
             p.setPen(lit ? readable(fill) : QColor(QString::fromLatin1(theme::MUTED)));
+            f.setPixelSize(legendSize);
+            while (f.pixelSize() > 6 && QFontMetricsF(f).horizontalAdvance(c.label) > c.rect.width() * 0.88) f.setPixelSize(f.pixelSize() - 1);
+            p.setFont(f);
             p.drawText(c.rect, Qt::AlignCenter, c.label);
         }
         if (interactive && animated_.contains(c.code) && !c.bar) {  // animated effect: dotted line along the bottom edge
@@ -544,7 +547,7 @@ void LightingTab::buildUi() {
     logoCheck_ = new QCheckBox(tr("Lid logo"));
     logoCheck_->setToolTip(tr("Turns the LEGION logo on the lid on or off (its colour is set like a key below)."));
     reloadBtn_ = mini(tr("Reload"), tr("Read the current lighting settings from the keyboard"));
-    detectLayout_ = mini(tr("Detect layout again"), tr("Read the key map again if the keyboard has been replaced."));
+    detectLayout_ = mini(tr("Detect layout again"), tr("Read the key map and the keyboard language again, after the keyboard or the desktop's layout was changed."));
     dl->addWidget(muted(tr("Profile")));
     dl->addWidget(profile_);
     dl->addSpacing(12);
@@ -553,6 +556,26 @@ void LightingTab::buildUi() {
     dl->addWidget(brightLabel_);
     dl->addSpacing(12);
     dl->addWidget(logoCheck_);
+    dl->addSpacing(12);
+    legends_ = new QComboBox;
+    legends_->setObjectName(QStringLiteral("keyLegends"));
+    legends_->setToolTip(tr("What is printed on the keys, for the keyboard drawings on these pages. Automatic asks the desktop, the "
+                            "keyboard and the system settings; choose a layout if the drawing differs from your keyboard. "
+                            "This does not change what the keys type."));
+    legends_->addItem(QString(), QString());
+    for (const auto &[id, title] : kblayout::layoutChoices()) legends_->addItem(title, id);
+    legends_->setCurrentIndex(std::max(0, legends_->findData(kblayout::preferredLayout())));
+    const auto nameAutomatic = [this] {
+        const auto &active = kblayout::activeLayout();
+        const int known = legends_->findData(active.id());
+        legends_->setItemText(0, kblayout::preferredLayout().isEmpty()
+            ? tr("Automatic (%1)").arg(known > 0 ? legends_->itemText(known) : active.id()) : tr("Automatic"));
+    };
+    nameAutomatic();
+    connect(&kblayout::notifier(), &kblayout::Notifier::detected, legends_, nameAutomatic);
+    connect(legends_, &QComboBox::activated, this, [this] { kblayout::setPreferredLayout(legends_->currentData().toString()); });
+    dl->addWidget(muted(tr("Key legends")));
+    dl->addWidget(legends_);
     dl->addStretch(1);
     dl->addWidget(reloadBtn_);
     dl->addWidget(detectLayout_);
@@ -769,6 +792,7 @@ void LightingTab::buildUi() {
         if (confirmDiscard()) reload();
     });
     connect(detectLayout_, &QPushButton::clicked, this, [this] {
+        kblayout::redetect();
         if (confirmDiscard()) reload(true);
     });
     connect(profile_, &QComboBox::activated, this, [this] {
@@ -1540,7 +1564,8 @@ void LightingTab::fitToReport() {
         showStatus(tr("No static effects can be merged safely; remove an effect or some keys instead."), theme::WARN);
         return;
     }
-    const auto keyName = [](int code) { const QString l = keyLabel(code); return l.isEmpty() ? QStringLiteral("0x%1").arg(code, 0, 16) : l; };
+    const auto legends = kblayout::legends(kblayout::forMap(map_));
+    const auto keyName = [&legends](int code) { const QString l = legends.value(code, keyLabel(code)); return l.isEmpty() ? QStringLiteral("0x%1").arg(code, 0, 16) : l; };
     if (p.changedKeys.isEmpty()) {  // same-colour merges only: the keyboard looks the same
         work_ = p.effects;
         refreshAll();

@@ -33,6 +33,7 @@ BuildRequires:  qt6-qtsvg-devel
 BuildRequires:  qt6-qtmultimedia-devel
 BuildRequires:  qt6-linguist
 BuildRequires:  libxkbcommon-devel
+BuildRequires:  wayland-devel
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  desktop-file-utils
 

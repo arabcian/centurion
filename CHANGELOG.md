@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Lighting: the keyboard as it is
+- **Key legends** follow the layout the desktop really uses. On Wayland the compositor is asked for its keymap; before, only KDE's
+  settings and X11 were, and a Turkish keyboard could be drawn with US keys. Then come the country the keyboard reports, KDE,
+  `xorg.conf.d`, `vconsole.conf`, Debian's and OpenRC's files. A keyboard with the extra key beside the left Shift is not a US one:
+  if the desktop types US on it, the next layout or the region decides.
+- *Key legends* beside the lid logo switch chooses the layout by hand; *Detect layout again* also looks for the language again.
+- **The drawing** on all three pages has the key positions of the Legion Pro 7: straight edges, the L-shaped Enter, the arrows as a
+  T in their own row, the numpad in line with Home … PgDn, light strips as wide as the keys. Fn and Copilot have their names.
+- **Resource Reactive:** the 18 lights of the rear strip and the 6 of the front one can be chosen one by one, by click or drag, for
+  different indicators. A strip chosen in an older version becomes all of its lights. Which lamps the controller reports belong to
+  which light is computed from their positions and has not been checked on the hardware.
+- **Resource Reactive:** *Fill from the middle to both sides* (Colours and fill…) fills every key row and strip symmetrically.
+
 ### Scene pictures and notifications that show them
 - **Scenes:** the list is a grid of pictures with the names below. Sixteen drawn icons in the Gruvbox colours replace the emoji
   tiles; scenes keep the icon and colour they had, and other saved colours are drawn in the nearest tone
