@@ -64,6 +64,9 @@ bool saveColorNavIcons(bool on);
 QString accentPreference();
 bool applyLiveAccent(QApplication &app, const QString &color);
 struct Typography { QString family, numericFamily; int points = FONT_PT; };
+/// Titles of pages, cards and groups (Experimental): the accent, which every palette keeps readable on its
+/// surfaces. Light palettes keep the text colour.
+const char *heading();
 Typography typographyPreference();
 bool saveTypography(const Typography &value);
 /// Reads the saved choice (~/.config/centurion/gui.ini) and sets the tokens.

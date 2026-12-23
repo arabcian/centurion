@@ -505,6 +505,7 @@ static QColor textOnAccent() {
 static bool lightTheme() {
     return QColor(QString::fromLatin1(BG0)).lightnessF() > 0.62;
 }
+const char *heading() { return lightTheme() ? FG : ACCENT; }
 
 static QPalette palette() {
     QPalette p;
@@ -911,7 +912,7 @@ QToolButton#lockButton:focus, QPushButton#expChip:focus { border-color: @ACCENT_
 QFrame#expTopbar { background: @BG0; border: 0; }
 QFrame#expSignal { background: @TOP_LINE; border: 0; }
 QLabel#expTopPath { color: @MUTED; font-size: 8pt; font-weight: 600; letter-spacing: 1.2px; }
-QLabel#expTopTitle { color: @FG; font-size: 14pt; font-weight: 700; }
+QLabel#expTopTitle { color: @HEAD; font-size: 14pt; font-weight: 700; }
 QLabel#expTopHint { color: @MUTED; font-size: 8pt; padding-bottom: 2px; }
 /* Search field look-alike: opens the navigator (Ctrl+K). Same height as the chips beside it. */
 QPushButton#expSearch { background: @WELL; border: 1px solid @BORDER; border-radius: 11px;
@@ -955,19 +956,19 @@ QGroupBox { border: 1px solid @CARD_EDGE; border-top-color: @CARD_LIT; border-bo
     margin-top: 0; padding: @HEAD_PADpx @GAP_Spx @GAP_Spx @GAP_Spx; color: @FG; font-weight: 600; }
 QGroupBox[title=""] { padding-top: @GAP_Spx; }
 QGroupBox::title { subcontrol-origin: border; subcontrol-position: top left;
-    top: @TITLE_TOPpx; left: 4px; color: @FG; font-size: 10pt; font-weight: 700;
+    top: @TITLE_TOPpx; left: 4px; color: @HEAD; font-size: 10pt; font-weight: 700;
     border: 0; border-left: 2px solid transparent; padding: 0 0 0 6px; background: transparent; }
 /* Room for the picture glyphs::CardGlyph paints before the title. */
 QGroupBox[titleGlyph="true"]::title { padding-left: 24px; }
 QGroupBox#box_red::title { color: @DANGER; border-left-color: @DANGER; }
 QGroupBox#box_yellow::title { color: @WARN; border-left-color: @WARN; }
 QGroupBox#box_green::title, QGroupBox#box_blue::title, QGroupBox#box_purple::title,
-QGroupBox#box_grey::title { color: @FG; border-left-color: transparent; }
+QGroupBox#box_grey::title { color: @HEAD; border-left-color: transparent; }
 /* A section inside a section is not another card: a divider and a small heading. */
 QGroupBox QGroupBox { background: transparent; border: 0; border-top: 1px solid @BORDER_SOFT;
     border-radius: 0; padding: @SUB_HEADpx 0 0 0; }
-QGroupBox QGroupBox::title { left: 0; top: 6px; color: @FG_DIM; border-left: 0; padding: 0; font-size: 8pt; }
-QLabel[role="title"] { color: @FG; font-size: 13pt; font-weight: 700; }
+QGroupBox QGroupBox::title { left: 0; top: 6px; color: @HEAD; border-left: 0; padding: 0; font-size: 8pt; }
+QLabel[role="title"] { color: @HEAD; font-size: 13pt; font-weight: 700; }
 /* Live readings are the page's headline: the number first, its caption quiet above it. */
 QFrame#telemetryReading { background: @WELL_FACE; border: 1px solid @BORDER_SOFT; border-top-color: @BUMP_DROP; border-radius: 9px; }
 QLabel[role="telemetryValue"] { font-size: 14pt; }
@@ -978,8 +979,9 @@ QLabel[role="tileValue"] { color: @FG; font-size: 16pt; font-weight: 700; }
 QLabel#healthCardFigure { font-size: 11pt; }
 QLabel[role="dialValue"] { color: @FG; font-size: 24pt; font-weight: 700; }
 QLabel[role="rowValue"] { color: @FG; font-weight: 700; }
-QLabel[role="cardTitle"] { color: @FG; font-size: 10pt; font-weight: 700; }
-QLabel[role="groupTitle"] { color: @FG_DIM; font-weight: 600; }
+QLabel[role="cardTitle"] { color: @HEAD; font-size: 10pt; font-weight: 700; }
+QLabel[role="groupTitle"] { color: @HEAD; font-weight: 600; }
+QLabel[role="heading"] { color: @HEAD; font-weight: 700; }
 QGroupBox#homeTiles { background: transparent; border: 0; padding: 0; }
 QGroupBox QFrame#trialBar { background: transparent; border: 0; }
 QProgressBar#meterBar { background: @WELL; border: 0; border-radius: 3px; min-height: 6px; max-height: 6px; }
@@ -1108,8 +1110,11 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
         {"@HEAD_PAD", QString::number(titleTop + lineHeight(SECTION_PT, true) + GAP_XS)},
         {"@SUB_HEAD", QString::number(titleTop + lineHeight(SMALL_PT, true) + GAP_S - 2)},
         {"@TITLE_TOP", QString::number(titleTop)},
+        {"@HEAD", heading()},
         // Surface gradients and edges follow the active palette in both interface modes.
-        {"@PANEL_FACE", gradient(mix(panel, highlight, isLight ? 0.34 : studio ? 0.065 : 0.035),
+        // Experimental cards on a dark palette carry a breath of the accent on their upper edge.
+        {"@PANEL_FACE", gradient(studio && !isLight ? mix(QColor(mix(panel, highlight, 0.05)), accent, 0.07)
+                                                    : mix(panel, highlight, isLight ? 0.34 : 0.035),
                                  mix(panel, QColor(QString::fromLatin1(isLight ? BG2 : WELL)), 0.23))},
         {"@PANEL_SHADOW", isLight ? mix(BORDER, FG, 0.21) : mix(BORDER, WELL, 0.54)},
         {"@LIT_EDGE", isLight ? mix(BORDER, WELL, 0.52) : mix(BORDER, FG, 0.08)},

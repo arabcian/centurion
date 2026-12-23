@@ -1,4 +1,5 @@
 #include "zone4tab.h"
+#include "glyphs.h"
 #include "zone4canvas.h"
 #include "lighting.h"
 #include "lightingaccess.h"
@@ -30,6 +31,7 @@ Zone4Tab::Zone4Tab(LightingAccess &access, QWidget *parent) : QWidget(parent), a
     v->setSpacing(5);
 
     auto *box = new QGroupBox(tr("Keyboard Backlight (4 Zones)"));
+    glyphs::title(box, "keyboard");
     auto *g = new QGridLayout(box);
     g->setContentsMargins(10, 6, 10, 8);
     g->setHorizontalSpacing(10);

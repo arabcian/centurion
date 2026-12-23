@@ -1,4 +1,5 @@
 #include "unlock.h"
+#include "glyphs.h"
 #include "amdgputab.h"
 #include "reactivelighting.h"
 #include "platformprofile.h"
@@ -241,6 +242,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
 
     // ── left: scene list ──
     auto *listBox = new QGroupBox(tr("Scenes"));
+    glyphs::title(listBox, "list");
     left->addWidget(listBox, 1);
     auto *ll = new QVBoxLayout(listBox);
     sceneSearch_ = new QLineEdit;
@@ -1024,6 +1026,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     right->addWidget(empty_);
 
     auto *autoBox = new QGroupBox(tr("Automatic Switching"));
+    glyphs::title(autoBox, "sync");
     auto *ag = new QGridLayout(autoBox);
     ag->setHorizontalSpacing(10);
     ag->setVerticalSpacing(6);
@@ -1108,6 +1111,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     auto *result = right;
     if (below) {
         auto *resultBox = new QGroupBox(tr("Last Apply"));
+        glyphs::title(resultBox, "check");
         result = new QVBoxLayout(resultBox);
         result->setSpacing(theme::GAP_S);
         below->addPart(resultBox);

@@ -317,6 +317,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     auto sectionFont = areas->font();
     sectionFont.setBold(true);
     areas->setFont(sectionFont);
+    areas->setProperty("role", "heading");
     row->addWidget(areas);
     row->addStretch();
     row->addWidget(areaFilter_);

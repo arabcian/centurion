@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include <QPlainTextEdit>
 #include "unlock.h"
 #include "navigationtargets.h"
@@ -258,6 +259,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     // BIOS setup page; applied by the firmware at the next boot.
     {
         auto *oc = new QGroupBox(tr("CPU Overclocking (Firmware, Next Boot)"));
+        glyphs::title(oc, "boost");
         auto *ol = new QHBoxLayout(oc);
         ol->setSpacing(10);
         auto *note = new QLabel;
@@ -625,6 +627,7 @@ void FwattrTab::rebuild() {
             for (const FwAttr &a : *it) if (category(a.name) == group) items.append(a);
             if (items.isEmpty()) continue;
             auto *box = new QGroupBox(group);
+            glyphs::title(box, group == QLatin1String("CPU") ? "chip" : group == QLatin1String("GPU") ? "gpu" : "sliders");
             // Experimental: one card per limit in two equal columns; Classic: one row per limit.
             auto *cards = halves ? new QGridLayout(box) : nullptr;
             auto *g = halves ? new QGridLayout : new QGridLayout(box);

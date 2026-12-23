@@ -32,16 +32,16 @@ inline const char *color(const QString &name) {
     };
     if (any({"temp"})) return theme::DANGER;
     if (any({"offset", "power"})) return theme::WARN;
-    if (any({"pulse", "curve", "chip"})) return theme::OK;
-    if (any({"boost", "memory", "ranges"})) return theme::PURPLE;
-    if (any({"sync", "shaper", "clock", "sliders", "fan"})) return theme::INFO;
+    if (any({"pulse", "curve", "chip", "gpu", "check", "battery"})) return theme::OK;
+    if (any({"boost", "memory", "ranges", "keyboard", "list"})) return theme::PURPLE;
+    if (any({"sync", "shaper", "clock", "sliders", "fan", "switch", "save"})) return theme::INFO;
     if (any({"terminal"})) return theme::FG_DIM;
     // States: the word beside them says the same.
     if (any({"ok", "play", "plus"})) return theme::OK;
     if (any({"notice"})) return theme::WARN;
     if (any({"missing", "stop", "trash"})) return theme::DANGER;
     if (any({"off"})) return theme::MUTED;
-    if (any({"copy", "save", "list"})) return theme::INFO;
+    if (any({"copy"})) return theme::INFO;
     if (any({"compare", "export"})) return theme::PURPLE;
     return theme::ACCENT;
 }
@@ -339,6 +339,17 @@ inline void paint(QPainter &p, const QRectF &box, const QString &name, const QCo
         p.drawRoundedRect(QRectF(1.8, 2.6, 4.8, 10.8), 1, 1);
         p.drawRoundedRect(QRectF(9.4, 2.6, 4.8, 10.8), 1, 1);
         p.drawLine(QPointF(8, 1.6), QPointF(8, 14.4));
+    } else if (is("gpu")) {  // a card with its fan
+        p.drawRoundedRect(QRectF(1.5, 3.5, 13, 8), 1.4, 1.4);
+        p.drawEllipse(QPointF(8, 7.5), 2.3, 2.3);
+        p.drawLine(QPointF(4, 11.5), QPointF(4, 13.8));
+        p.drawLine(QPointF(8, 11.5), QPointF(8, 13.8));
+    } else if (is("switch")) {
+        p.drawRoundedRect(QRectF(1.5, 4, 13, 8), 4, 4);
+        dot(10.5, 8, 2.2);
+    } else if (is("check")) {
+        p.drawEllipse(QPointF(8, 8), 6.2, 6.2);
+        p.drawPolyline(QPolygonF{{5.2, 8.2}, {7.2, 10.2}, {10.9, 6}});
     } else {  // "table"
         p.drawRoundedRect(QRectF(2, 2.5, 12, 11), 1.5, 1.5);
         p.drawLine(QPointF(2, 6.4), QPointF(14, 6.4));

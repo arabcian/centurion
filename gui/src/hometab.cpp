@@ -784,6 +784,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     auto *profileBox = new QGroupBox(tr("Power Profile"));
     navigationtargets::mark(profileBox, QStringLiteral("home.power"), QStringLiteral("Power Profile"), QStringLiteral("platform profile güç profili"));
     profileBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    glyphs::title(profileBox, "power");
     grid_ = new QGridLayout(profileBox);
     grid_->setContentsMargins(6, 2, 6, 4);  // same inner inset as Device and Hardware
     grid_->setHorizontalSpacing(8);
@@ -1069,8 +1070,8 @@ QGroupBox *HomeTab::buildHardwareBox() {
         outer->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
         auto *columnBox = new experimentalui::ColumnBox;
         outer->addWidget(columnBox);
-        g = columnBox->addColumn(tr("Computer"));
-        second = columnBox->addColumn(tr("Processor and memory"));
+        g = columnBox->addColumn(tr("Computer"), "table");
+        second = columnBox->addColumn(tr("Processor and memory"), "chip");
     } else {
         g = new QGridLayout(box);
         g->setContentsMargins(6, 2, 6, 4);
@@ -1179,11 +1180,11 @@ QGroupBox *HomeTab::buildHardwareBox() {
 void HomeTab::buildProcessorCards() {
     using Series = livetiles::Sparkline::Series;
     const auto hidden = [](QLabel *l) { l->hide(); return l; };
-    cpuCard_ = new livetiles::SensorCard(tr("Processor"), Series::Cpu, new QLabel(QStringLiteral("—")));
+    cpuCard_ = new livetiles::SensorCard(tr("Processor"), "chip", Series::Cpu, new QLabel(QStringLiteral("—")));
     cpuCard_->setObjectName(QStringLiteral("homeCpuCard"));
     cpuCard_->trace()->setLimits(90, 97);
     if (dgpuRuntimeStatus_.isEmpty()) return;  // no NVIDIA dGPU: its card would stay empty
-    gpuCard_ = new livetiles::SensorCard(tr("Graphics"), Series::Gpu, new QLabel(QStringLiteral("—")));
+    gpuCard_ = new livetiles::SensorCard(tr("Graphics"), "gpu", Series::Gpu, new QLabel(QStringLiteral("—")));
     gpuCard_->setObjectName(QStringLiteral("homeGpuCard"));
     gpuLiveKey_ = new QLabel(QStringLiteral("NVIDIA"));
     gpuLiveValue_ = hidden(new QLabel);
@@ -1814,16 +1815,16 @@ QGroupBox *HomeTab::buildDeviceBox() {
     auto *box = new QGroupBox(tr("Device"));
     // Classic: one grid. Experimental: three equal columns, so the switches no longer stretch over the page.
     const bool columns = theme::experimentalEnabled();
-    QGridLayout *g = nullptr, *fanGrid = nullptr, *powerGrid = nullptr, *switchGrid = nullptr;
+    QGridLayout *g = nullptr, *fanGrid = nullptr, *powerGrid = nullptr;
+    experimentalui::SwitchBoard *board = nullptr;
     experimentalui::ColumnBox *columnBox = nullptr;
     if (columns) {
         auto *outer = new QVBoxLayout(box);
         outer->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
         outer->addWidget(columnBox = new experimentalui::ColumnBox);
-        fanGrid = columnBox->addColumn(tr("Fans"));
-        powerGrid = columnBox->addColumn(tr("Battery and graphics"));
-        switchGrid = columnBox->addColumn(tr("Switches"));
-        g = switchGrid;
+        fanGrid = columnBox->addColumn(tr("Fans"), "fan");
+        powerGrid = columnBox->addColumn(tr("Battery and graphics"), "battery");
+        board = columnBox->addSwitches(tr("Switches"), "switch");
     } else {
         g = new QGridLayout(box);
         g->setContentsMargins(6, 2, 6, 4);
@@ -1833,6 +1834,15 @@ QGroupBox *HomeTab::buildDeviceBox() {
     int row = 0;
     // Row labels never wrap: a wrapped "Battery charge" made column 0 jump in width.
     auto label = [](const QString &t) { QLabel *l = muted(t); l->setWordWrap(false); return l; };
+    // A caption and its reading or control as one cell of the switch board.
+    auto captioned = [](QLabel *caption, QWidget *control) {
+        auto *cell = new QWidget;
+        auto *h = new QHBoxLayout(cell);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->addWidget(caption);
+        h->addWidget(control, 1);
+        return cell;
+    };
 
     // The driver advertises the switch bit on the shared IdeaPad keymap. On
     // this Legion the physical switch and its WMI notifications are verified.
@@ -1857,9 +1867,15 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
                 settings.setValue(QStringLiteral("home/camera_switch_notifications"), enabled);
             });
-            g->addWidget(label(tr("Camera privacy switch")), row, 0);
-            g->addWidget(cameraSwitch_, row, 1);
-            g->addWidget(cameraNotify_, row++, 2, 1, 3);
+            if (board) {
+                board->add(captioned(label(tr("Camera privacy switch")), cameraSwitch_), true);
+                board->add(cameraNotify_, true);
+                ++row;
+            } else {
+                g->addWidget(label(tr("Camera privacy switch")), row, 0);
+                g->addWidget(cameraSwitch_, row, 1);
+                g->addWidget(cameraNotify_, row++, 2, 1, 3);
+            }
             onFirstShow_.append([this] { startCameraStream(); });
             if (cameraNotify_->isChecked()) QTimer::singleShot(0, this, &HomeTab::startCameraStream);
             break;
@@ -2064,12 +2080,11 @@ QGroupBox *HomeTab::buildDeviceBox() {
         });
     }
 
-    if (columns) g = switchGrid;
     if (!ideapadDir_.isEmpty()) {
         const QList<QPair<QString, QString>> spec{
             {"fn_lock", tr("Fn lock")}, {"camera_power", tr("Camera")}, {"usb_charging", tr("USB charging when off")}};
-        auto *h = new QHBoxLayout;
-        h->setSpacing(8);
+        auto *h = board ? nullptr : new QHBoxLayout;
+        if (h) h->setSpacing(8);
         // IdeaPad-style keyboards: the EC bit means "F1–F12 primary" there, the opposite of Fn lock.
         fnLockInverted_ = sysinfo::fnLockInverted();
         for (const auto &[key, label] : spec) {
@@ -2078,16 +2093,13 @@ QGroupBox *HomeTab::buildDeviceBox() {
             const bool inv = fnLockInverted_ && key == QLatin1String("fn_lock");
             connect(cb, &QCheckBox::clicked, this, [this, key, inv](bool on) { setDevice(key, (on != inv) ? "1" : "0"); });
             toggles_.insert(key, cb);
-            h->addWidget(cb);
+            if (board) { board->add(cb); ++row; }
+            else h->addWidget(cb);
         }
-        h->addStretch(1);
-        if (!toggles_.isEmpty()) {
-            if (columns) {  // the column's title already says it
-                g->addLayout(h, row++, 0, 1, 5);
-            } else {
-                g->addWidget(label(tr("Switches")), row, 0);
-                g->addLayout(h, row++, 1, 1, 4);
-            }
+        if (h) h->addStretch(1);
+        if (h && !toggles_.isEmpty()) {
+            g->addWidget(label(tr("Switches")), row, 0);
+            g->addLayout(h, row++, 1, 1, 4);
         }
     }
 
@@ -2106,8 +2118,13 @@ QGroupBox *HomeTab::buildDeviceBox() {
             else for (int i = 1; i <= max; ++i) kbdBl_->addItem(tr("Level %1").arg(i), i);
             kbdBl_->setToolTip("Keyboard backlight level (the same setting Fn+Space cycles).");
             connect(kbdBl_, &QComboBox::activated, this, [this](int i) { setDevice("kbd_backlight", QString::number(kbdBl_->itemData(i).toInt())); });
-            g->addWidget(label(tr("Keyboard light")), row, 0);
-            g->addWidget(kbdBl_, row++, 1, 1, 4);
+            if (board) {
+                board->add(captioned(label(tr("Keyboard light")), kbdBl_), true);
+                ++row;
+            } else {
+                g->addWidget(label(tr("Keyboard light")), row, 0);
+                g->addWidget(kbdBl_, row++, 1, 1, 4);
+            }
         }
     }
 
@@ -2313,23 +2330,23 @@ QGroupBox *HomeTab::buildDeviceBox() {
     // lock, USB charging on battery, power light sync): probed through the helper, shown only for what
     // the firmware reports.
     {
-        auto *wrap = new QWidget;
-        auto *wl = new QGridLayout(wrap);
-        wl->setContentsMargins(0, 0, 0, 0);
-        wl->setHorizontalSpacing(12);
-        wl->setVerticalSpacing(4);
-        auto *wLabel = label(tr("Firmware"));
-        wrap->hide(); wLabel->hide();
-        if (columns) {
-            g = switchGrid;
-            wLabel->setParent(box);
-            wLabel->setFixedSize(0, 0);
-            g->addWidget(wrap, row++, 0, 1, 5);
-        } else {
+        // Experimental: more cells of the switch board. Classic: a row of their own.
+        QWidget *wrap = nullptr;
+        QGridLayout *wl = nullptr;
+        QLabel *wLabel = nullptr;
+        if (!board) {
+            wrap = new QWidget;
+            wl = new QGridLayout(wrap);
+            wl->setContentsMargins(0, 0, 0, 0);
+            wl->setHorizontalSpacing(12);
+            wl->setVerticalSpacing(4);
+            wLabel = label(tr("Firmware"));
+            wrap->hide(); wLabel->hide();
             g->addWidget(wLabel, row, 0);
-            g->addWidget(wrap, row++, 1, 1, 4);
+            g->addWidget(wrap, row, 1, 1, 4);
         }
-        onFirstShow_.append([this, wrap, wl, wLabel] { privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, this, [this, wrap, wl, wLabel](const privileged::Result &r) {
+        ++row;
+        onFirstShow_.append([this, board, wrap, wl, wLabel] { privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, this, [this, board, wrap, wl, wLabel](const privileged::Result &r) {
             if (!r.ok()) return;
             const QJsonObject t = r.json.value("toggles").toObject();
             static const struct { const char *key, *text, *tip; } DEFS[] = {
@@ -2350,6 +2367,10 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 {"panel_logo", QT_TRANSLATE_NOOP("HomeTab", "Logo light (firmware)"),
                  QT_TRANSLATE_NOOP("HomeTab", "The light the firmware lists as the lid logo. On models whose logo is part of the\n"
                  "RGB lighting, the Lighting page controls it and this switch may do nothing visible.")},
+            };
+            const auto place = [board, wl](QWidget *cell, bool wide) {
+                if (board) board->add(cell, wide);
+                else wl->addWidget(cell, wl->count() / 3, wl->count() % 3);
             };
             for (const auto &d : DEFS) {
                 if (!t.contains(d.key)) continue;
@@ -2373,11 +2394,10 @@ QGroupBox *HomeTab::buildDeviceBox() {
                         else showStatus(tr("%1 → %2").arg(key, on ? tr("on") : tr("off")));
                     });
                 });
-                const int across = theme::experimentalEnabled() ? 2 : 3;
-                wl->addWidget(cb, wl->count() / across, wl->count() % across);
+                place(cb, false);
             }
-            addFirmwareLevels(wl, r.json.value("levels").toObject());
-            if (wl->count()) { wl->setColumnStretch(theme::experimentalEnabled() ? 1 : 3, 1); wrap->show(); wLabel->show(); }
+            addFirmwareLevels(place, r.json.value("levels").toObject());
+            if (wl && wl->count()) { wl->setColumnStretch(3, 1); wrap->show(); wLabel->show(); }
         }); });
     }
 
@@ -2393,8 +2413,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
 }
 
 // Firmware settings with more than two states: the profile's power sub-level and the white backlight level.
-void HomeTab::addFirmwareLevels(QGridLayout *grid, const QJsonObject &levels) {
-    const auto add = [this, grid](const QString &text, const QString &tip) {
+void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &place, const QJsonObject &levels) {
+    const auto add = [&place](const QString &text, const QString &tip) {
         auto *cell = new QWidget;
         auto *h = new QHBoxLayout(cell);
         h->setContentsMargins(0, 0, 0, 0);
@@ -2402,8 +2422,7 @@ void HomeTab::addFirmwareLevels(QGridLayout *grid, const QJsonObject &levels) {
         box->setToolTip(tip);
         h->addWidget(new QLabel(text));
         h->addWidget(box, 1);
-        const int across = theme::experimentalEnabled() ? 2 : 3;
-        grid->addWidget(cell, grid->count() / across, grid->count() % across);
+        place(cell, true);
         return box;
     };
     // Reads the state back after every write, refused or not; `show` puts it into the box.

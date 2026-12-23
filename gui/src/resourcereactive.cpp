@@ -1,4 +1,5 @@
 #include "resourcereactive.h"
+#include "glyphs.h"
 #include "lightingaccess.h"
 #include "onscreen.h"
 #include "theme.h"
@@ -754,6 +755,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
 
     // ── top: start / stop, response and background ──
     auto *top = new QGroupBox(tr("Resource Reactive"), page);
+    glyphs::title(top, "pulse");
     auto *topRow = new QHBoxLayout(top);
     topRow->setSpacing(theme::GAP_M);
     topRow->addWidget(header, 1);
@@ -798,6 +800,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     auto *body = new QHBoxLayout;
     body->setSpacing(theme::GAP_M);
     auto *left = new QGroupBox(tr("Indicators"), page);
+    glyphs::title(left, "list");
     left->setObjectName(QStringLiteral("rrIndicators"));
     left->setFixedWidth(400);
     auto *leftLayout = new QVBoxLayout(left);
@@ -826,6 +829,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     body->addWidget(left);
 
     auto *right = new QGroupBox(tr("Keys"), page);
+    glyphs::title(right, "keyboard");
     auto *rightLayout = new QVBoxLayout(right);
     rightLayout->setSpacing(theme::GAP_S);
     auto *editing = new QLabel(right);

@@ -2,6 +2,7 @@
 struct HomeTabTest;
 // Experimental UI primitives. Presentation only: no hardware access and no polling.
 // Classic mode never instantiates these widgets.
+#include "glyphs.h"
 #include "theme.h"
 #include <QEvent>
 #include <QFrame>
@@ -18,6 +19,7 @@ struct HomeTabTest;
 #include <QPen>
 #include <QPushButton>
 #include <QToolButton>
+#include <QSet>
 #include <QSettings>
 #include <QSplitter>
 #include <QStyledItemDelegate>
@@ -465,6 +467,69 @@ private:
     int rangeMinutes_ = 5;
 };
 
+// The switches of one column. They stand one, two or three across (ColumnBox picks the count whose height comes
+// closest to the neighbours'); wide cells, such as a caption with its combo box, always share a row in pairs.
+class SwitchBoard final : public QGridLayout {
+public:
+    SwitchBoard() {
+        setHorizontalSpacing(theme::GAP_S);
+        setVerticalSpacing(ROW_GAP);
+        for (int c = 0; c < UNITS; ++c) setColumnStretch(c, 1);
+    }
+    static constexpr int ROW_GAP = 6;
+    // Wide cells added before the first switch stay above the switches, later ones go below them.
+    void add(QWidget *cell, bool wide = false) {
+        (wide ? switches_.isEmpty() ? above_ : below_ : switches_).append(cell);
+        arrange(across_);
+    }
+    int width(int across) const {
+        int need = 0;
+        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)}) {
+            QList<int> column(count, 0);
+            for (qsizetype i = 0; i < cells.size(); ++i)
+                column[i % count] = std::max(column[i % count], cells[i]->minimumSizeHint().width());
+            int all = (count - 1) * horizontalSpacing();
+            for (int w : std::as_const(column)) all += w;
+            need = std::max(need, all);
+        }
+        return need;
+    }
+    int height(int across) const {
+        int all = -ROW_GAP;
+        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)})
+            for (qsizetype i = 0; i < cells.size(); i += count) {
+                int row = 0;
+                for (qsizetype j = i; j < std::min<qsizetype>(i + count, cells.size()); ++j)
+                    row = std::max(row, cells[j]->sizeHint().height());
+                all += row + ROW_GAP;
+            }
+        return std::max(0, all);
+    }
+    // The count that fits `width` with the height nearest to `beside`; without neighbours, the lowest board.
+    void fit(int width, int beside) {
+        int best = 1;
+        for (int n = 2; n <= 3; ++n)
+            if (this->width(n) <= width && std::abs(height(n) - beside) < std::abs(height(best) - beside)) best = n;
+        if (best != across_) arrange(best);
+    }
+
+private:
+    static constexpr int UNITS = 6;  // divides by one, two and three
+    void arrange(int across) {
+        across_ = across;
+        int row = 0;
+        for (const auto &[cells, count] : {std::pair(above_, 2), std::pair(switches_, across), std::pair(below_, 2)}) {
+            for (qsizetype i = 0; i < cells.size(); ++i) {
+                removeWidget(cells[i]);
+                addWidget(cells[i], row + int(i) / count, int(i) % count * (UNITS / count), 1, UNITS / count);
+            }
+            row += (int(cells.size()) + count - 1) / count;
+        }
+    }
+    int across_ = 2;
+    QList<QWidget *> above_, switches_, below_;
+};
+
 // Columns side by side while they fit, one under the other in a narrower page.
 class ColumnBox final : public QWidget {
 public:
@@ -477,38 +542,55 @@ public:
     }
     void addPart(QWidget *part, int stretch = 1) {
         row_->addWidget(part, stretch);
-        columns_.append(part);
+        columns_.append({part, nullptr, nullptr});
     }
     // A titled column of caption | control rows.
-    QGridLayout *addColumn(const QString &title) {
-        auto *host = new QWidget;
-        auto *column = new QVBoxLayout(host);
-        column->setContentsMargins(0, 0, 0, 0);
-        column->setSpacing(theme::GAP_S);
-        auto *head = new QLabel(title);
-        head->setProperty("role", "groupTitle");
-        column->addWidget(head);
+    QGridLayout *addColumn(const QString &title, const char *glyph) {
         auto *grid = new QGridLayout;
         grid->setHorizontalSpacing(theme::GAP_S);
-        grid->setVerticalSpacing(6);
+        grid->setVerticalSpacing(SwitchBoard::ROW_GAP);
         grid->setColumnStretch(1, 1);
-        column->addLayout(grid);
-        column->addStretch(1);
-        addPart(host);
+        addTitled(title, glyph, grid);
         return grid;
     }
-    // A machine without fans or switches has no use for the empty column.
+    SwitchBoard *addSwitches(const QString &title, const char *glyph) {
+        auto *board = new SwitchBoard;
+        addTitled(title, glyph, board);
+        columns_.last().board = board;
+        return board;
+    }
+    // A machine without fans or batteries has no use for the empty column. Switches can still arrive later.
     void dropEmpty() {
         for (qsizetype i = columns_.size() - 1; i >= 0; --i)
-            if (!static_cast<QVBoxLayout *>(columns_[i]->layout())->itemAt(1)->layout()->count()) delete columns_.takeAt(i);
+            if (!columns_[i].board && !columns_[i].grid->count()) delete columns_.takeAt(i).part;
     }
-    // Side by side where `width` has room for every part, else one under the other.
+    // Side by side where `width` has room for every part, else one under the other. Side by side, the columns
+    // end on one line: the switches take the count across that comes closest, the rest is shared between rows.
     void fit(int width) {
-        int all = -row_->spacing();
-        for (const QWidget *c : std::as_const(columns_))
-            if (!c->isHidden()) all += c->minimumSizeHint().width() + row_->spacing();
+        int all = -row_->spacing(), shown = 0;
+        for (const Column &c : std::as_const(columns_))
+            if (!c.part->isHidden()) { all += minimumWidth(c) + row_->spacing(); ++shown; }
         const auto want = !stacked_ && width >= all ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
         if (row_->direction() != want) { row_->setDirection(want); updateGeometry(); }
+        const bool across = want == QBoxLayout::LeftToRight;
+        const int share = across && shown ? (width - (shown - 1) * row_->spacing()) / shown : width;
+        int tallest = 0;
+        for (const Column &c : std::as_const(columns_))
+            if (across && c.grid && !c.board && !c.part->isHidden()) tallest = std::max(tallest, naturalHeight(c.grid));
+        for (const Column &c : std::as_const(columns_))
+            if (c.board) {
+                c.board->fit(share, tallest);
+                if (across) tallest = std::max(tallest, naturalHeight(c.grid));
+            }
+        for (const Column &c : std::as_const(columns_)) {
+            if (!c.grid) continue;
+            const int gaps = rows(c.grid) - 1;
+            const int extra = across && gaps > 0 ? std::clamp((tallest - naturalHeight(c.grid)) / gaps, 0, MAX_EXTRA) : 0;
+            if (c.grid->verticalSpacing() != SwitchBoard::ROW_GAP + extra) {
+                c.grid->setVerticalSpacing(SwitchBoard::ROW_GAP + extra);
+                updateGeometry();
+            }
+        }
     }
     // One under the other whatever the width (a neighbour has the other half of the page).
     void setStacked(bool on) {
@@ -518,11 +600,11 @@ public:
     QSize minimumSizeHint() const override {
         int width = 0, height = 0;
         const bool across = row_->direction() == QBoxLayout::LeftToRight;
-        for (const QWidget *c : columns_) {
-            if (c->isHidden()) continue;
-            const QSize need = c->minimumSizeHint();
-            width = std::max(width, need.width());
-            height = across ? std::max(height, need.height()) : height + need.height() + (height ? row_->spacing() : 0);
+        for (const Column &c : columns_) {
+            if (c.part->isHidden()) continue;
+            const int need = c.part->minimumSizeHint().height();
+            width = std::max(width, minimumWidth(c));
+            height = across ? std::max(height, need) : height + need + (height ? row_->spacing() : 0);
         }
         return {width, height};
     }
@@ -537,8 +619,44 @@ protected:
     }
 
 private:
+    struct Column { QWidget *part; QGridLayout *grid; SwitchBoard *board; };
+    static constexpr int MAX_EXTRA = 2 * theme::GAP_L;  // past this the rows no longer read as one group
+
+    void addTitled(const QString &title, const char *glyph, QGridLayout *grid) {
+        auto *host = new QWidget;
+        auto *column = new QVBoxLayout(host);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(theme::GAP_S);
+        auto *head = new glyphs::Caption(title, QString::fromLatin1(glyph), 14);
+        head->setProperty("role", "groupTitle");
+        column->addWidget(head);
+        column->addLayout(grid);
+        column->addStretch(1);
+        addPart(host);
+        columns_.last().grid = grid;
+    }
+    // Not what a board three across needs: it folds before the columns do.
+    static int minimumWidth(const Column &c) {
+        return c.board ? std::max(c.board->width(1), c.part->layout()->itemAt(0)->minimumSize().width())
+                       : c.part->minimumSizeHint().width();
+    }
+    static int rows(const QGridLayout *grid) {
+        QSet<int> used;
+        for (int i = 0; i < grid->count(); ++i) {
+            if (grid->itemAt(i)->isEmpty()) continue;  // hidden
+            int row, column, rowSpan, columnSpan;
+            grid->getItemPosition(i, &row, &column, &rowSpan, &columnSpan);
+            used.insert(row);
+        }
+        return int(used.size());
+    }
+    // Without the space fit() has put between the rows.
+    static int naturalHeight(const QGridLayout *grid) {
+        return grid->sizeHint().height() - std::max(0, rows(grid) - 1) * (grid->verticalSpacing() - SwitchBoard::ROW_GAP);
+    }
+
     QBoxLayout *row_;
     bool stacked_ = false;
-    QList<QWidget *> columns_;
+    QList<Column> columns_;
 };
 }

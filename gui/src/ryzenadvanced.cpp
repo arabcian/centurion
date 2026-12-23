@@ -152,7 +152,7 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         stack->addWidget(panel);
         shaperGrid_ = panel;
     }
-    auto scalarGrid = [](QWidget *panel) {
+    auto scalarGrid = [this](QWidget *panel) {
         auto *grid = new QGridLayout(panel);
         grid->setHorizontalSpacing(14);
         grid->setVerticalSpacing(8);
@@ -163,7 +163,7 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         const QStringList headers{tr("Include in profile"), tr("Live"), tr("Target"), tr("Trial range")};
         for (int i = 0; i < 4; ++i) {
             auto *header = label(headers[i]);
-            header->setProperty("role", "value");
+            header->setProperty("role", merged_ ? "heading" : "value");
             if (i) header->setAlignment(Qt::AlignCenter);
             if (i == 3)
                 header->setToolTip(tr("Centurion's window for one trial, set around the live value. "
