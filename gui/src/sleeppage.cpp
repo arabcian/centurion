@@ -146,8 +146,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(wake_, 1);
     sources_ = muted(QString());
     root->addWidget(sources_);
-    root->addWidget(muted(QStringLiteral(
-        "Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, "
+    root->addWidget(muted(tr("Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, "
         "or a PCIe port that ends sleep at once). The choice is remembered and restored at boot by the centurion-tune service. "
         "Keep the lid (LID*) and the power button enabled.")));
 

@@ -195,6 +195,21 @@ int main(int argc, char **argv) {
     CHECK(unrest() == 0);
     CHECK(boxes[2]->y() == boxes[0]->y() && boxes[3]->y() > boxes[0]->y());
 
+    // A note above the bar of a page grows with its text.
+    QWidget footed;
+    auto *lines = new QVBoxLayout(&footed);
+    auto *remark = new QLabel(QStringLiteral("One line"));
+    remark->setWordWrap(true);
+    lines->addWidget(new QWidget, 1);
+    lines->addWidget(remark);
+    pageparts::finish(lines, new pageparts::ActionBar(nullptr, new QPushButton(QStringLiteral("Refresh")), nullptr));
+    footed.resize(500, 400);
+    footed.show();
+    CHECK(unrest() == 0);
+    remark->setText(QStringLiteral("One line\nand a second\nand a third"));
+    CHECK(unrest() == 0);
+    CHECK(remark->height() >= remark->heightForWidth(remark->width()));
+
     // The dial turned past its top end stays there: through the open foot it must not land on the lowest offset.
     auto *offset = new QLineEdit;
     pageparts::FieldDial dial(offset, -50, 30);

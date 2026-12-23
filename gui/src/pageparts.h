@@ -278,8 +278,11 @@ inline void finish(QVBoxLayout *page, ActionBar *bar) {
         QLayoutItem *item = page->takeAt(0);
         if (QWidget *w = item->widget()) {
             if (qobject_cast<QAbstractScrollArea *>(w) && w->minimumHeight() < 130 && w->maximumHeight() > 130) w->setMinimumHeight(130);
-            column->addWidget(w, stretch, item->alignment());
+            // The old item goes first: a widget tells only the item it met first when its size changes, and the
+            // new one would keep the height the text had on the day the page was built.
+            const Qt::Alignment alignment = item->alignment();
             delete item;
+            column->addWidget(w, stretch, alignment);
         } else if (QLayout *l = item->layout()) {
             l->setParent(nullptr);
             column->addLayout(l, stretch);

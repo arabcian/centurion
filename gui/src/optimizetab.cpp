@@ -1354,14 +1354,14 @@ QWidget *OptimizeTab::buildLaunchPage() {
     v->setSpacing(5);
     // Experimental: three tabs instead of one long page.
     QTabWidget *parts = nullptr;
+    QList<QVBoxLayout *> partLayouts;
     const auto part = [&](const QString &title) {
         if (!theme::experimentalEnabled()) return v;
-        QVBoxLayout *layout = experimentalui::pagePart(v, parts, title);
-        layout->setAlignment(Qt::AlignTop);
-        return layout;
+        partLayouts << experimentalui::pagePart(v, parts, title);
+        return partLayouts.last();
     };
 
-    auto *runBox = box("Launch boost  (saved in the preset's \"run\" block)", "box_green");
+    auto *runBox = box(tr("Launch boost  (saved in the preset's \"run\" block)"), "box_green");
     auto *g = new QGridLayout(runBox);
     g->setHorizontalSpacing(10);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Nice")), 0, 0);
@@ -1370,7 +1370,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     nice_->setSpecialValueText("off");
     nice_->setFixedWidth(90);
     g->addWidget(nice_, 0, 1);
-    g->addWidget(muted("Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio."), 0, 2);
+    g->addWidget(muted(tr("Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio.")), 0, 2);
     autogroup_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Also renice the autogroup"));
     autogroup_->setChecked(true);
     g->addWidget(autogroup_, 1, 1, 1, 2);
@@ -1379,8 +1379,8 @@ QWidget *OptimizeTab::buildLaunchPage() {
     affinity_->setMinimumWidth(180);
     g->addWidget(affinity_, 2, 1);
     g->addWidget(muted(sysinfo::isIntel()
-        ? QStringLiteral("Pins the game to the P-cores (or E-cores). Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the E-cores.")
-        : QStringLiteral("Pins the game to one CCD. Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the other CCD.")), 2, 2);
+        ? tr("Pins the game to the P-cores (or E-cores). Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the E-cores.")
+        : tr("Pins the game to one CCD. Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the other CCD.")), 2, 2);
     preciseTimers_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Precise timers (timer slack 1 ns)"));
     preciseTimers_->setToolTip(QCoreApplication::translate("OptimizeTab", "The kernel may deliver a normal thread's sleep or wait time-out up to 50 µs late (default timer slack,\n"
                                               "used to batch wake-ups). With this on, the game's whole process tree gets 1 ns: frame limiters, audio\n"
@@ -1390,14 +1390,14 @@ QWidget *OptimizeTab::buildLaunchPage() {
     sliceUs_ = new QComboBox;
     for (const auto &[label, us] : std::initializer_list<std::pair<const char *, int>>{{"off", 0}, {"1 ms", 1000}, {"2 ms", 2000}, {"3 ms", 3000}}) sliceUs_->addItem(label, us);
     g->addWidget(sliceUs_, 4, 1);
-    g->addWidget(muted("EEVDF slice for the game's threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner\n"
-                       "(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP."), 4, 2);
+    g->addWidget(muted(tr("EEVDF slice for the game's threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner\n"
+                       "(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP.")), 4, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game CPU share")), 5, 0);
     gameShare_ = new QComboBox;
     for (const auto &[label, w] : std::initializer_list<std::pair<const char *, int>>{{"off", 0}, {"2× the rest", 200}, {"4× the rest", 400}, {"8× the rest", 800}}) gameShare_->addItem(label, w);
     g->addWidget(gameShare_, 5, 1);
-    g->addWidget(muted("The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work\n"
-                       "(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends."), 5, 2);
+    g->addWidget(muted(tr("The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work\n"
+                       "(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends.")), 5, 2);
     zramRecompress_ = new QCheckBox(QCoreApplication::translate("OptimizeTab", "Recompress cold zram pages after the game"));
     zramRecompress_->setToolTip(QCoreApplication::translate("OptimizeTab", "At game start every zram page is marked idle; when game mode ends, pages the session never touched are\n"
                                                "recompressed with the secondary algorithm (at most 64 MiB per device): more free RAM afterwards.\n"
@@ -1420,18 +1420,18 @@ QWidget *OptimizeTab::buildLaunchPage() {
     for (const auto &[label, mib] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"1 GiB", 1024}, {"2 GiB", 2048}, {"4 GiB", 4096}, {"8 GiB", 8192}}) memoryLow_->addItem(label, mib);
     g->addWidget(memoryLow_, 9, 1);
-    g->addWidget(muted("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required."), 9, 2);
+    g->addWidget(muted(tr("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required.")), 9, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Reserve L3 cache for the game")), 10, 0);
     l3Reserve_ = new QComboBox;
     for (const auto &[label, pct] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"50%", 50}, {"75%", 75}, {"90%", 90}}) l3Reserve_->addItem(label, pct);
     g->addWidget(l3Reserve_, 10, 1);
-    g->addWidget(muted("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status."), 10, 2);
+    g->addWidget(muted(tr("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status.")), 10, 2);
     g->setColumnStretch(2, 1);
     part(tr("Launch Boost"))->addWidget(runBox);
 
     // Global (tune.json), not per preset: takes effect on the next game start.
-    auto *uvBox = box(QStringLiteral("System at game start"), "box_purple");
+    auto *uvBox = box(tr("System at game start"), "box_purple");
     auto *ug = new QGridLayout(uvBox);
     ug->setHorizontalSpacing(10);
     ug->setVerticalSpacing(6);
@@ -1460,7 +1460,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     uvInfo_->setTextFormat(Qt::RichText);
     uvInfo_->setWordWrap(true);
     ug->addWidget(uvInfo_, 2, 2);
-    ug->addWidget(muted(QStringLiteral("With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, "
+    ug->addWidget(muted(tr("With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, "
                                        "the scene loads without touching the curves. Without a scene: the \"%1\" curve profiles "
                                        "are applied (CPU first, GPU 2 s later). Run by centurion-gamemode PRE / WRAP.").arg(UNDERVOLT_PROFILE)),
                    3, 0, 1, 3);
@@ -1533,9 +1533,9 @@ QWidget *OptimizeTab::buildLaunchPage() {
     const bool dev = QFileInfo::exists(QStringLiteral("/dev/ntsync"));
     const bool rw = dev && ::access("/dev/ntsync", R_OK | W_OK) == 0;
     auto *ntsyncState = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(rw ? theme::OK : theme::WARN,
-        rw ? QStringLiteral("/dev/ntsync ready")
-           : dev ? QStringLiteral("/dev/ntsync is not read / write for you: a udev rule KERNEL==\"ntsync\", MODE=\"0666\" (kernels before 6.14)")
-                 : QStringLiteral("/dev/ntsync missing: modprobe ntsync (or a kernel with CONFIG_NTSYNC)")));
+        rw ? tr("/dev/ntsync ready")
+           : dev ? tr("/dev/ntsync is not read / write for you: a udev rule KERNEL==\"ntsync\", MODE=\"0666\" (kernels before 6.14)")
+                 : tr("/dev/ntsync missing: modprobe ntsync (or a kernel with CONFIG_NTSYNC)")));
     ntsyncState->setTextFormat(Qt::RichText);
     ntsyncState->setWordWrap(true);
     ug->addWidget(ntsyncState, 6, 2);
@@ -1544,7 +1544,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     startPart->addWidget(uvBox);
     fillGameScenes();
 
-    auto *topo = box("CPU topology", "box_blue");
+    auto *topo = box(tr("CPU topology"), "box_blue");
     auto *tl = new QVBoxLayout(topo);
     topoLabel_ = new QLabel;
     topoLabel_->setTextFormat(Qt::RichText);
@@ -1552,7 +1552,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     tl->addWidget(topoLabel_);
     startPart->addWidget(topo);
 
-    auto *hooks = box("Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)", "box_yellow");
+    auto *hooks = box(tr("Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)"), "box_yellow");
     auto *hg = new QGridLayout(hooks);
     hg->setHorizontalSpacing(8);
     auto line = [&](int r, const QString &label, QLineEdit *&edit) {
@@ -1568,17 +1568,19 @@ QWidget *OptimizeTab::buildLaunchPage() {
         });
         hg->addWidget(copy, r, 2);
     };
-    line(0, "Lutris pre-game script", lutrisPre_);
-    line(1, "Lutris post-game script", lutrisPost_);
-    line(2, "Lutris command prefix", lutrisPrefix_);
-    line(3, "Steam launch options", steam_);
-    hg->addWidget(muted("Lutris: Configure → System options (per game or in Preferences for all games). Without a preset "
+    line(0, tr("Lutris pre-game script"), lutrisPre_);
+    line(1, tr("Lutris post-game script"), lutrisPost_);
+    line(2, tr("Lutris command prefix"), lutrisPrefix_);
+    line(3, tr("Steam launch options"), steam_);
+    hg->addWidget(muted(tr("Lutris: Configure → System options (per game or in Preferences for all games). Without a preset "
                         "name the ★ game preset is used; append a name to pin one per game, e.g. PRE \"Competitive\". "
                         "Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost "
-                        "(nice, affinity) comes from the RUN prefix / WRAP."), 4, 0, 1, 3);
+                        "(nice, affinity) comes from the RUN prefix / WRAP.")), 4, 0, 1, 3);
     hg->setColumnStretch(1, 1);
     part(tr("Lutris and Steam"))->addWidget(hooks);
     if (!parts) v->addStretch();
+    // A stretch, not Qt::AlignTop on the layout: that one takes no more than the size hint and cuts wrapped notes.
+    for (QVBoxLayout *l : std::as_const(partLayouts)) l->addStretch();
     scroll->setWidget(page);
 
     auto onRun = [this] { updateLaunchPreview(); };
@@ -1714,8 +1716,8 @@ void OptimizeTab::updateLaunchPreview() {
     lutrisPost_->setText(GAMEMODE + " POST");
     lutrisPrefix_->setText(GAMEMODE + " RUN");
     steam_->setText(QStringLiteral("centurion-gamemode WRAP -- %command%"));
-    const QString who = gp.isEmpty() ? QStringLiteral("⚠ no ★ game preset chosen yet — the hooks will refuse to run")
-                                     : QStringLiteral("uses ★ \"%1\"").arg(gp);
+    const QString who = gp.isEmpty() ? tr("⚠ no ★ game preset chosen yet — the hooks will refuse to run")
+                                     : tr("uses ★ \"%1\"").arg(gp);
     for (QLineEdit *e : {lutrisPre_, lutrisPrefix_, steam_}) e->setToolTip(who);
     autogroup_->setEnabled(nice_->value() < 0);
 
@@ -1738,7 +1740,7 @@ void OptimizeTab::updateLaunchPreview() {
         const bool gpu = QFileInfo(NVCURVE_PROFILES + '/' + UNDERVOLT_PROFILE + ".json").isFile();
         auto tag = [](const char *what, bool found, bool on) {
             const char *c = !on ? theme::MUTED : found ? theme::OK : theme::WARN;
-            return QStringLiteral("<span style='color:%1'>%2 %3</span>").arg(c, what, found ? "✓ found" : "✗ missing");
+            return QStringLiteral("<span style='color:%1'>%2 %3</span>").arg(c, what, found ? tr("✓ found") : tr("✗ missing"));
         };
         const QString cpuTag = sysinfo::isAmd() ? tag("Ryzen", cpu, uvCpu_->isChecked())
             : sysinfo::isIntel() ? tag("Intel", cpu, uvCpu_->isChecked())

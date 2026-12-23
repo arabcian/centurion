@@ -1123,8 +1123,8 @@ QGroupBox *HomeTab::buildHardwareBox() {
             g->removeWidget(sysVal);
             h->addWidget(sysVal, 1);
             auto *btn = new QPushButton(tr("Device info…"));
-            btn->setToolTip("Model series, firmware interfaces and the capability list this machine reports (read-only).\n"
-                            "Useful when reporting how Centurion behaves on another model.");
+            btn->setToolTip(tr("Model series, firmware interfaces and the capability list this machine reports (read-only).\n"
+                            "Useful when reporting how Centurion behaves on another model."));
             connect(btn, &QPushButton::clicked, this, [this] { (new DeviceInfoDialog(helperPath(), this))->show(); });
             h->addWidget(btn);
             if (BootLogoDialog::available()) {
@@ -1169,7 +1169,7 @@ QGroupBox *HomeTab::buildHardwareBox() {
             g->removeWidget(memVal);
             h->addWidget(memVal, 1);
             auto *btn = new QPushButton(tr("Timings…"));
-            btn->setToolTip("Show each module's JEDEC timings from its SPD chip (read-only).");
+            btn->setToolTip(tr("Show each module's JEDEC timings from its SPD chip (read-only)."));
             connect(btn, &QPushButton::clicked, this, [this] { (new MemoryDialog(helperPath(), this))->show(); });
             h->addWidget(btn);
             g->addWidget(w, row - 1, 1);
@@ -1944,8 +1944,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
     if (!chargeFile_.isEmpty()) {
         charge_ = columns ? new homeparts::SegmentCombo : new QComboBox;
         navigationtargets::mark(charge_, QStringLiteral("home.charge"), QStringLiteral("Battery charge mode"), QStringLiteral("battery conservation pil şarj"));
-        charge_->setToolTip("Battery charge mode.\nLong_Life = stop around 80% (conservation), best while mostly plugged in.\n"
-                            "Standard = full charge.  Fast = rapid charge, more heat and wear.");
+        charge_->setToolTip(tr("Battery charge mode.\nLong_Life = stop around 80% (conservation), best while mostly plugged in.\n"
+                            "Standard = full charge.  Fast = rapid charge, more heat and wear."));
         for (const QString &w : rdText(chargeFile_).split(' ', Qt::SkipEmptyParts)) {
             const QString o = QString(w).remove('[').remove(']');
             charge_->addItem(QString(o).replace('_', ' '), o);
@@ -2216,8 +2216,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
                                             "the RPM column shows what it really runs at.\n"
                                             "Fan targets are usually honoured only in the Custom profile.").arg(top).arg(lo));
             auto *autoBox = new QCheckBox(tr("Auto"));
-            autoBox->setToolTip("Hand the fan back to the EC (writes 0). The EC resumes its own curve only when\n"
-                                "every fan is on Auto; while another fan is manual this one keeps its last speed.");
+            autoBox->setToolTip(tr("Hand the fan back to the EC (writes 0). The EC resumes its own curve only when\n"
+                                "every fan is on Auto; while another fan is manual this one keeps its last speed."));
             auto *set = new QPushButton(tr("Set"));
             set->setFixedWidth(columns ? std::max(46, set->sizeHint().width()) : 46);
             auto *rpm = muted(QString());
@@ -2381,7 +2381,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
         // Entry point: one click puts every fan at max (and so into the mode above).
         maxAllBtn_ = new QPushButton(tr("Max all fans"));
         navigationtargets::mark(maxAllBtn_, QStringLiteral("home.fan.max"), QStringLiteral("Max all fans"), QStringLiteral("maximum RPM fan maksimum devir"));
-        maxAllBtn_->setToolTip("Set every fan to its maximum RPM. Controls lock until you press Disable max fans.");
+        maxAllBtn_->setToolTip(tr("Set every fan to its maximum RPM. Controls lock until you press Disable max fans."));
         connect(maxAllBtn_, &QPushButton::clicked, this, &HomeTab::setAllFansMax);
         QPushButton *curveBtn = nullptr;
         if (fanCurveSupported()) {

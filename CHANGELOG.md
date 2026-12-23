@@ -17,6 +17,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Overview and Health** fit a 1844×852 window without scrolling.
 - **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
 - **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.
+- **Fixed:** texts above the bar of a page (Kernel Log and other Health pages) were cut when they grew to more lines.
+- **Fixed:** at about 1280 pixels the readings on Overview ran over their dials, notes in Game Launch were cut, and rows of controls in Misc
+  and Backups were cut or needed sideways scrolling.
+- Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
 
 ## [0.9.1] - 2026-12-23
 
