@@ -437,7 +437,6 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     root->addWidget(liveNote_);
 
     // Reset clears both all-core and per-core offsets, so it belongs to Global.
-    constexpr int APPLY_W = 132;
 
     const bool experimental = theme::experimentalEnabled();
     // Experimental: the profile sits beside the page tabs where they leave room, else in a row above them
@@ -548,7 +547,6 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     al->addWidget(previewAll);
     auto *bAll = new QPushButton(tr("Apply All-Core"));
     bAll->setObjectName("btnAccent");
-    bAll->setMinimumWidth(APPLY_W);
     connect(bAll, &QPushButton::clicked, this, [this] { applyAllCore(); });
     al->addWidget(bAll);
     if (experimental) {
@@ -680,7 +678,6 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     bClear->setToolTip(tr("Empty every per-core field and untick Disable (nothing is sent)"));
     auto *bCores = new QPushButton(tr("Apply Per-Core"));
     bCores->setObjectName("btnAccent");
-    bCores->setMinimumWidth(APPLY_W);
     connect(bClear, &QPushButton::clicked, this, &RyzenTab::clearCores);
     connect(bCores, &QPushButton::clicked, this, [this] { applyPerCore(); });
     auto *previewCores = new QPushButton(tr("Preview"));

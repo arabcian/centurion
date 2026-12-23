@@ -17,6 +17,7 @@ Classic keeps its layout; it shares the planner and the shorter button row under
   planner lists, for a clock you choose, every lower voltage the GPU's own curve could hold it at, with the offset and the
   estimated core power, moves the curve below that point by the same offset and writes a draft only. The activity log is open
   from the start here too.
+- **Fixed:** the apply buttons on the CPU Curve page could get narrower than their text; the Turkish *Tüm çekirdeklere uygula* was cut off.
 - The page's symbol stands before its title in the top bar. Cards, tabs and telemetry tiles of the curve pages have small icons.
 
 ### Intel undervolt: address check and fixes

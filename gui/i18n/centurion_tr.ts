@@ -17944,7 +17944,7 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         </message>
         <message>
             <source>Same offset on every core. Negative = undervolt.</source>
-            <translation>Tüm çekirdekler için aynı ofset. Negatif değer voltajı düşürür.</translation>
+            <translation>Her çekirdeğe aynı ofset. Negatif = undervolt.</translation>
         </message>
         <message>
             <source>Apply All-Core</source>
