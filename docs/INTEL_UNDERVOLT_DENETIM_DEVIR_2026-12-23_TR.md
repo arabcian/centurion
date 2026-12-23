@@ -57,7 +57,7 @@ Performans:
 
 - `cargo test -p centurion-helpers` (kitaplık, ikililer, tümleşik testler) ve `cargo clippy --workspace -D warnings`: temiz.
 - GUI Qt 6 ile derlendi; `inteltrial`, `i18n` ve bütün `*_static_test.py` testleri geçti. GUI'nin öteki C++ testleri koşulmadı.
-- Intel sekmesinin ilk sayfası çevrimdışı görüntüyle denetlendi. *Limits & throttling* sayfasının görüntüsüne bakılmadı.
+- Intel sekmesinin iki sayfası, örnek değerlerle çizilen ekran görüntülerinde denetlendi.
 
 ## Açık maddeler
 
