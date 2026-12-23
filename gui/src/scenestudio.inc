@@ -226,14 +226,23 @@ static void sceneToast(const QString &name, const QJsonObject &options, bool suc
     if (options.value("adaptive").toBool()) detail<<QObject::tr("Adaptive cooling");
     const auto failed=options.value("failedStep").toString().simplified().left(48);
     if (!failed.isEmpty()) detail<<failed;
-    toast->setText(options.value("icon").toString("◆").left(6) + "   " + name.simplified().left(60)
+    toast->setText(name.simplified().left(60)
         + (detail.isEmpty()?QString():QStringLiteral("\n")+detail.join(" · ")));
     toast->setMaximumWidth(QGuiApplication::primaryScreen()->availableGeometry().width()*3/4);
     toast->setWordWrap(true);
-    QColor color(options.value("color").toString());
+    const auto accent = options.value("color").toString();
     toast->setStyleSheet(QStringLiteral("QLabel{background:#181b24;color:#f5f7ff;border-left:5px solid %1;"
-        "padding:14px 22px;font-size:16px;font-weight:600;}").arg(color.isValid() ? color.name() : "#69c7db"));
+        "padding:14px 22px 14px 76px;font-size:16px;font-weight:600;}").arg(sceneicons::tone(accent)));
+    toast->setMinimumHeight(68);
     toast->adjustSize();
+    const qreal dpr = QGuiApplication::primaryScreen()->devicePixelRatio();
+    auto picture = QPixmap::fromImage(sceneicons::scene(options.value("icon").toString(), accent, qRound(44 * dpr),
+                                                        success ? sceneicons::None : sceneicons::Partial));
+    picture.setDevicePixelRatio(dpr);
+    auto *tile = new QLabel(toast);
+    tile->setStyleSheet(QStringLiteral("QLabel{background:transparent;border:none;padding:0;}"));
+    tile->setPixmap(picture);
+    tile->setGeometry(18, (toast->height() - 44) / 2, 44, 44);
     const auto area = QGuiApplication::primaryScreen()->availableGeometry();
     toast->move(area.center().x() - toast->width()/2, area.top() + 48);
     toast->show();

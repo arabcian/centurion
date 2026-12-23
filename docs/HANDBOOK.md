@@ -60,6 +60,8 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 
 **Make one:** Scenes → *New…* → *Capture current* (copies firmware limits and the fan table) → pick profiles per component → *Save*. *Apply* tests it.
 
+**The scene panel** shows each scene as its picture and name; point at one for what it sets. Corner badges: lightning = the scene for AC, battery = the scene for battery, padlock = locked. Drag to reorder. *Scene options… → Card* picks the picture and its colour; any other colour is drawn in the nearest of the eight tones.
+
 **Automatic switching:** tick *Switch scenes with the power source*, choose a scene for AC and for battery. The tray has *Pause scenes* — while paused nothing is written automatically, even on plug / unplug.
 
 **Automatic app and game rules:** choose a running process or games that request Feral GameMode, then select a power-profile scene. On AC power, the first matching rule temporarily applies its power profile. Centurion returns to the AC scene when no rule matches. The editor can create scenes for the standard power profiles and activate the selected AC scene using the usual automatic switching checks.
@@ -334,9 +336,11 @@ The page reads the saved log when it is shown or its options change; nothing run
 
 ### Notifications…
 The **Notifications…** button on the Monitor's toolbar (Health) picks which alerts reach the desktop:
-- *Hardware and driver errors* (Health scan), *Blocked connections* (Network guard), *Backup reminders and finished backups*, *Curve guard* (suspect or reset curves), *Disk health* (SMART), *Lid closed while the machine stays awake* and *Cooling test reminders*. A switched-off category is hidden on the desktop; the event itself stays where it is listed (Monitor, Network, Curve stability, Backup, SMART, Cooling).
+- *Hardware and driver errors* (Health scan), *Blocked connections* (Network guard), *Backup reminders and finished backups*, *Curve guard* (suspect or reset curves), *Disk health* (SMART), *Lid closed while the machine stays awake*, *Cooling test reminders* and *Power mode changes*. A switched-off category is hidden on the desktop; the event itself stays where it is listed (Monitor, Network, Curve stability, Backup, SMART, Cooling).
 - *Hardware and driver alerts: critical only* — hides plain errors and keeps critical ones.
 - *While a game runs, hold these alerts* — the alerts that arrive during a game session wait, and when the session ends one summary notification lists them (the first five, then the count).
+
+A scene switch and a power mode change (Fn+Q, Centurion or the firmware) show the scene's or the mode's own picture. A scene that also changes the mode sends one notification, the scene's. Pressing Fn+Q several times sends one, for the last mode. Mode changes made during a game are not held for the summary.
 
 Other notifications (a game detected, a scene switched, fans put back to Auto) are not in these categories and always show. Settings are kept in `gui.ini` (`notify/…`).
 

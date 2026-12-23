@@ -166,6 +166,7 @@ set(CENTURION_GUI_SOURCES
     src/shortcuts.cpp    src/shortcuts.h
     src/fanassist.cpp    src/fanassist.h
     src/notify.cpp       src/notify.h
+    src/sceneicons.cpp   src/sceneicons.h
     src/firstrunwizard.cpp src/firstrunwizard.h
     src/whatsnew.cpp     src/whatsnew.h
     src/presetapprovals.cpp src/presetapprovals.h
@@ -406,7 +407,7 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-hometab-test PRIVATE
         $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
     set_source_files_properties(tests/sceneengine_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock hooks game amd policy rule inherit tab import rules log limits light ryzen options translate values source)
+    foreach(scenario lock hooks game amd policy rule inherit tab import rules log limits light ryzen options translate values source tray grid)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
@@ -884,8 +885,13 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-shortcuts-test PRIVATE Qt6::Gui Qt6::DBus)
     target_compile_definitions(centurion-shortcuts-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME shortcuts COMMAND centurion-shortcuts-test)
+    add_executable(centurion-sceneicons-test tests/sceneicons_test.cpp src/sceneicons.cpp src/sceneicons.h)
+    target_link_libraries(centurion-sceneicons-test PRIVATE Qt6::Svg)
+    target_compile_definitions(centurion-sceneicons-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME sceneicons COMMAND centurion-sceneicons-test)
+    set_tests_properties(sceneicons PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-notifyorder-test tests/notifyorder_test.cpp src/notify.cpp src/notify.h)
-    target_link_libraries(centurion-notifyorder-test PRIVATE Qt6::DBus)
+    target_link_libraries(centurion-notifyorder-test PRIVATE Qt6::DBus Qt6::Gui)
     target_compile_definitions(centurion-notifyorder-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME notifyorder COMMAND centurion-notifyorder-test)
     add_executable(centurion-sceneexternal-test tests/sceneexternal_test.cpp src/sceneexternal.h)
@@ -896,7 +902,7 @@ if(CENTURION_BUILD_TESTS)
     find_program(DBUS_RUN_SESSION dbus-run-session)
     if(DBUS_RUN_SESSION)
         add_executable(centurion-notify-test tests/notify_test.cpp src/notify.cpp src/notify.h)
-        target_link_libraries(centurion-notify-test PRIVATE Qt6::DBus)
+        target_link_libraries(centurion-notify-test PRIVATE Qt6::DBus Qt6::Gui)
         target_compile_definitions(centurion-notify-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME notify COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-notify-test>)
@@ -907,7 +913,7 @@ if(CENTURION_BUILD_TESTS)
                  -- $<TARGET_FILE:centurion-gamemodereply-test>)
         # Audit additions: real-bus ownership changes, first activation and sensor clients.
         add_executable(centurion-notifyowner-test tests/notifyowner_test.cpp src/notify.cpp src/notify.h)
-        target_link_libraries(centurion-notifyowner-test PRIVATE Qt6::DBus)
+        target_link_libraries(centurion-notifyowner-test PRIVATE Qt6::DBus Qt6::Gui)
         target_compile_definitions(centurion-notifyowner-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME notifyowner COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-notifyowner-test>)

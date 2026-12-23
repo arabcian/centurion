@@ -1,7 +1,9 @@
 #include "notify.h"
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDebug>
 #include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusServiceWatcher>
@@ -10,6 +12,21 @@
 
 static const QString SERVICE = QStringLiteral("org.freedesktop.Notifications");
 static const QString PATH = QStringLiteral("/org/freedesktop/Notifications");
+
+/// The specification's (iiibiiay): width, height, row stride, alpha, bits per sample, channels, RGBA bytes.
+struct ImageData { QImage image; };
+Q_DECLARE_METATYPE(ImageData)
+
+static QDBusArgument &operator<<(QDBusArgument &a, const ImageData &d) {
+    const QImage &i = d.image;
+    a.beginStructure();
+    a << i.width() << i.height() << int(i.bytesPerLine()) << true << 8 << 4
+      << QByteArray(reinterpret_cast<const char *>(i.constBits()), i.sizeInBytes());
+    a.endStructure();
+    return a;
+}
+
+static const QDBusArgument &operator>>(const QDBusArgument &a, ImageData &) { return a; }  // only sent, never read
 
 Notifier::Notifier(QObject *parent) : QObject(parent) {
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -30,12 +47,18 @@ void Notifier::ownerChanged(const QString &, const QString &, const QString &new
 }
 
 void Notifier::notify(const QString &topic, const QString &title, const QString &body, const QList<NotifyAction> &actions,
-                      int timeoutMs, std::function<void()> fallback) {
+                      int timeoutMs, std::function<void()> fallback, const QImage &image) {
     QStringList keys;
     for (int i = 0; i < actions.size(); ++i) keys << QString::number(i) << actions[i].label;
+    QVariantMap hints{{QStringLiteral("desktop-entry"), QStringLiteral("centurion")}};
+    if (!image.isNull()) {
+        static const auto type = qDBusRegisterMetaType<ImageData>();
+        Q_UNUSED(type)
+        hints.insert(QStringLiteral("image-data"), QVariant::fromValue(ImageData{image.convertToFormat(QImage::Format_RGBA8888)}));
+    }
     QDBusMessage m = QDBusMessage::createMethodCall(SERVICE, PATH, SERVICE, QStringLiteral("Notify"));
     m << QStringLiteral("Centurion") << 0u << QStringLiteral("centurion") << title << body << keys
-      << QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral("centurion")}}
+      << hints
       << (actions.isEmpty() ? timeoutMs : -1);  // buttons need time to be clicked: server default
     const auto serial = ++serial_;
     pending_.insert(topic, serial);

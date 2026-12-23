@@ -9,6 +9,7 @@
 #include <QDoubleSpinBox>
 #include "presetstorage.h"
 #include "scenestab.h"
+#include "sceneicons.h"
 #include "scenepolicy.h"
 #include "consolelog.h"
 #include "diagsources.h"
@@ -73,6 +74,8 @@
 #include <QToolButton>
 #include <QStyleOptionButton>
 #include <QToolTip>
+#include <QStyledItemDelegate>
+#include <QTextLayout>
 #include <QWidgetAction>
 #include <QMessageBox>
 #include <QPushButton>
@@ -218,6 +221,94 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
     });
 }
 
+namespace {
+// Data of a scene in the list. Its name is the item's text.
+enum SceneRole { ColorRole = Qt::UserRole + 1, IconRole, AccentRole, BadgeRole, SummaryRole };
+constexpr int TILE = 54, TILE_TOP = 7, TILE_GAP = 4;
+
+/// A scene as its picture with the name below, in up to two lines.
+class SceneTile final : public QStyledItemDelegate {
+public:
+    explicit SceneTile(QListView *list) : QStyledItemDelegate(list), list_(list) {}
+    QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &) const override { return list_->gridSize(); }
+    void paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyleOptionViewItem o = option;
+        initStyleOption(&o, index);  // the item's font and colour
+        const QRect cell = option.rect.adjusted(2, 2, -2, -2);
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        const bool selected = o.state & QStyle::State_Selected;
+        if (selected || o.state & QStyle::State_MouseOver) {
+            p->setPen(selected ? QPen(QColor(QLatin1String(theme::BORDER))) : QPen(Qt::NoPen));
+            p->setBrush(QColor(QLatin1String(selected ? theme::BG3 : theme::BG2)));
+            p->drawRoundedRect(QRectF(cell).adjusted(.5, .5, -.5, -.5), 7, 7);
+        }
+        const QImage tile = sceneicons::scene(index.data(IconRole).toString(), index.data(AccentRole).toString(),
+                                              qRound(TILE * p->device()->devicePixelRatioF()), index.data(BadgeRole).toInt());
+        p->drawImage(QRect(cell.center().x() - TILE / 2, cell.top() + TILE_TOP, TILE, TILE), tile);
+        p->setFont(o.font);
+        p->setPen(o.palette.color(QPalette::Text));
+        const QString name = index.data(Qt::DisplayRole).toString();
+        QTextLayout layout(name, o.font);
+        QTextOption wrap;
+        wrap.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(wrap);
+        layout.beginLayout();
+        QTextLine line = layout.createLine();
+        line.setLineWidth(cell.width() - 6);
+        const int first = line.textLength();
+        layout.endLayout();
+        const QFontMetrics metrics(o.font);
+        QRect row(cell.left() + 3, cell.top() + TILE_TOP + TILE + TILE_GAP, cell.width() - 6, metrics.height());
+        p->drawText(row, Qt::AlignCenter, name.left(first).trimmed());
+        if (first < name.size())
+            p->drawText(row.translated(0, metrics.height()), Qt::AlignCenter,
+                        metrics.elidedText(name.mid(first).trimmed(), Qt::ElideRight, row.width()));
+        p->restore();
+    }
+private:
+    const QListView *const list_;
+};
+
+/// Equal cells over the whole width. List mode that wraps, not icon mode: a drag changes the order.
+class SceneGrid final : public QListWidget {
+public:
+    SceneGrid() {
+        setFlow(QListView::LeftToRight);
+        setWrapping(true);
+        setResizeMode(QListView::Adjust);
+        setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        setMouseTracking(true);
+        setItemDelegate(new SceneTile(this));
+    }
+protected:
+    void doItemsLayout() override {
+        fit();
+        QListWidget::doItemsLayout();
+    }
+    void resizeEvent(QResizeEvent *event) override {
+        fit();
+        QListWidget::resizeEvent(event);
+    }
+    void changeEvent(QEvent *event) override {
+        QListWidget::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange) fit();
+    }
+private:
+    void fit() {
+        const QRect area = contentsRect();
+        const int columns = std::clamp(area.width() / 84, 2, 4), height = TILE_TOP + TILE + TILE_GAP + 2 * fontMetrics().height() + 9;
+        int shown = 0;
+        for (int i = 0; i < count(); ++i) shown += !isRowHidden(i);
+        // "As needed" keeps the bar's width free on the right even without a bar.
+        const auto bar = (shown + columns - 1) / columns * height > area.height() ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff;
+        if (bar != verticalScrollBarPolicy()) setVerticalScrollBarPolicy(bar);
+        // Qt wraps a row that would fill the width to the last pixel.
+        if (const QSize cell((viewport()->width() - 1) / columns, height); cell != gridSize()) setGridSize(cell);
+    }
+};
+}  // namespace
+
 ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(win->scenes()), state_(state) {
     auto *root = new QHBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
@@ -247,11 +338,9 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     sceneSearch_->setPlaceholderText(tr("Search scenes…"));
     sceneSearch_->setClearButtonEnabled(true);
     ll->addWidget(sceneSearch_);
-    list_ = new QListWidget;
+    list_ = new SceneGrid;
     list_->setDragDropMode(QAbstractItemView::InternalMove);
     list_->setDefaultDropAction(Qt::MoveAction);
-    list_->setIconSize(QSize(32,32));
-    list_->setSpacing(3);
     connect(list_->model(), &QAbstractItemModel::rowsMoved, this, [this] {
         if (filling_) return;
         QStringList order;
@@ -261,17 +350,12 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     connect(sceneSearch_, &QLineEdit::textChanged, this, &ScenesTab::filterList);
     list_->setFrameShape(QFrame::NoFrame);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // long names elide instead
-    list_->setTextElideMode(Qt::ElideRight);
-    theme::setLiveSheet(list_, [] { return QStringLiteral("QListWidget { background: transparent; border: none; padding: 0; outline: none; }"
-                                        "QListWidget::item { padding: 4px 6px; border-radius: 5px; }"
-                                        "QListWidget::item:selected { background: %1; }"
-                                        "QListWidget::item:hover:!selected { background: %2; }")
-                             .arg(theme::BG3, theme::BG2); });
+    list_->setStyleSheet(QStringLiteral("QListWidget { background: transparent; border: none; padding: 0; outline: none; }"));
     theme::bindPresentation(list_, [list=list_] {
         const QSignalBlocker blocker(list);
         for (int i=0; i<list->count(); ++i) {
             auto *item=list->item(i);
-            const int role=item->data(Qt::UserRole + 1).toInt();
+            const int role=item->data(ColorRole).toInt();
             if (role) item->setForeground(QColor(QLatin1String(role==1 ? theme::OK : role==2 ? theme::FG : theme::FG_DIM)));
         }
     });
@@ -1463,7 +1547,7 @@ void ScenesTab::filterList() {
     const QString query = sceneSearch_->text().trimmed();
     for (int i = 0; i < list_->count(); ++i) {
         auto *item = list_->item(i);
-        item->setHidden(item != list_->currentItem() && !item->text().contains(query, Qt::CaseInsensitive));
+        item->setHidden(item != list_->currentItem() && !(item->text() + QLatin1Char('\n') + item->data(SummaryRole).toString()).contains(query, Qt::CaseInsensitive));
     }
 }
 
@@ -1474,7 +1558,7 @@ void ScenesTab::colorList() {
         QListWidgetItem *it = list_->item(i);
         const char *c = it->data(Qt::UserRole).toString() == active && !active.isEmpty() ? theme::OK
                         : it == list_->currentItem() ? theme::FG : theme::FG_DIM;
-        it->setData(Qt::UserRole + 1, c == theme::OK ? 1 : c == theme::FG ? 2 : 3);
+        it->setData(ColorRole, c == theme::OK ? 1 : c == theme::FG ? 2 : 3);
         it->setForeground(QColor(QLatin1String(c)));
     }
 }
@@ -1486,13 +1570,11 @@ void ScenesTab::reloadList(const QString &selectName) {
     const QStringList names = scenes::cardOrder();
     const auto a = eng_->autoConfig();
     for (const QString &n : names) {
-        QStringList tags;
-        if (a.enabled && n == a.onAc) tags << QStringLiteral("AC");
-        if (a.enabled && n == a.onBattery) tags << tr("battery");
-        const QString label = presetstorage::label(n);
-        auto *it = new QListWidgetItem(tags.isEmpty() ? label : label + QStringLiteral("  ·  ") + tags.join('/'));
+        auto *it = new QListWidgetItem(n);
         it->setData(Qt::UserRole, n);
-        it->setToolTip(tr("✓ Saved scene"));
+        it->setData(BadgeRole, (a.enabled && n == a.onAc ? sceneicons::Ac : 0) | (a.enabled && n == a.onBattery ? sceneicons::Battery : 0));
+        const auto scene = scenes::load(n);
+        if (scene) decorateCard(it, *scene);
         if (n == eng_->active()) {
             QFont f = it->font(); f.setBold(true); it->setFont(f);
             const bool partial = scenes::activeScenePartial();
@@ -1500,7 +1582,6 @@ void ScenesTab::reloadList(const QString &selectName) {
             it->setToolTip(it->toolTip() + QLatin1Char('\n')
                            + (partial ? tr("Active, but its last apply had failed steps: only partly in effect") : tr("Active")));
         }
-        if (auto scene = scenes::load(n)) decorateCard(it,*scene);
         list_->addItem(it);
     }
     filling_ = false;

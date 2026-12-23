@@ -37,6 +37,8 @@ class ScenesTab : public QWidget {
 public:
     ScenesTab(MainWindow *win, SceneTabState *state);
     bool hasUnappliedChanges() const;
+    /// What a scene sets, in a few words ("Custom · RGB"); empty when nothing of note.
+    static QString summary(const scenes::Scene &scene);
     /// What *Capture current* stores: the writable firmware attributes as they read now. `wmiUnread`: the
     /// GPU cTGP / boost values (WMI) were not read back this session, so they are missing.
     static QMap<QString, int> firmwareSnapshot(MainWindow *win, bool *wmiUnread = nullptr);

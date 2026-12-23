@@ -10,6 +10,7 @@
 #include <cmath>
 #include "operationevents.h"
 #include "scenes.h"
+#include "sceneicons.h"
 #include "consolelog.h"
 #include "gamemodereply.h"
 #include "profileverify.h"
@@ -714,6 +715,11 @@ static bool calibrationHold() {
     if (!o.value(QStringLiteral("start")).isDouble()) return true;
     const auto start = procStart(pid);
     return start && *start == quint64(o.value(QStringLiteral("start")).toInteger());
+}
+
+bool scenes::profileInUse() {
+    return StateLock(QStringLiteral("scene-write.lock"), true).contended || gameStarting() || calibrationHold()
+           || privileged::coSearchActive();
 }
 
 SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadAuto()) {

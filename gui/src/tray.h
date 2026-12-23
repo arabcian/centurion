@@ -22,7 +22,14 @@ private:
     void rebuild();
     void addLightingMenu();
     bool claimCooldown();
-    void notify(const QString &title, const QString &msg, const QList<NotifyAction> &actions = {});
+    /// `image`: shown instead of the application's icon. `topic`: messages on the same one replace each other (default: the title).
+    void notify(const QString &title, const QString &msg, const QList<NotifyAction> &actions = {}, const QImage &image = {},
+                const QString &topic = {});
+    /// The power mode changed. Quiet when a scene, a CO search or a calibration did it; a quick series (Fn+Q) is one message.
+    void powerModeChanged(const QString &profile);
+    void notifyPowerMode();
+    /// The result of a scene, with its picture. It stands for the power mode the scene set, too.
+    void notifyScene(const QString &name, const QString &title, const QString &msg, const QList<NotifyAction> &actions, int badge);
     /// notify() through the Health → Notifications settings (notifyprefs): hidden, held while a game runs, or shown.
     void gatedNotify(const QString &category, const QString &severity, const QString &title, const QString &msg,
                      const QList<NotifyAction> &actions = {});
@@ -41,6 +48,8 @@ private:
     bool cooldown_ = false;
     QTimer adminRelease_;       // drops the keyboard's administrator rights 1 minute after the menu closes
     bool adminFromTray_ = false;
+    QTimer powerNotice_;
+    QString powerShown_;  // the mode the user knows of
     quint64 deferredCount_ = 0;
     QStringList deferred_;  // first alerts shown in the post-game summary
     QTimer coVerifyPoll_;

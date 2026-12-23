@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
 
     CHECK(decide(p, KERNEL, ERROR_LEVEL, false) == Verdict::Show);
     CHECK(decide(p, NETWORK, none, false) == Verdict::Show);
-    CHECK(ALL_CATEGORIES.size() == 7);
+    CHECK(ALL_CATEGORIES.size() == 8);
 
     // A switched-off category is hidden, whatever the game state; the others are unaffected.
     p.off = {BACKUP};

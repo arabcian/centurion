@@ -10,8 +10,12 @@
 // NotificationClosed), and a replacement takes over that state. It went to the history without a
 // popup, and so did every later message on the topic. Post a fresh notification and respect the desktop popup policy.
 //
+// `image` (a scene or power mode picture) travels in the call itself, as the "image-data" hint; without one the
+// server shows the application's icon.
+//
 // Actions only do their work; they never raise the window (the "Details" action does that itself).
 #include <QHash>
+#include <QImage>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -29,7 +33,7 @@ class Notifier : public QObject {
 public:
     explicit Notifier(QObject *parent = nullptr);
     void notify(const QString &topic, const QString &title, const QString &body, const QList<NotifyAction> &actions,
-                int timeoutMs, std::function<void()> fallback);
+                int timeoutMs, std::function<void()> fallback, const QImage &image = {});
 
 private Q_SLOTS:
     void ownerChanged(const QString &service, const QString &oldOwner, const QString &newOwner);

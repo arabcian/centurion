@@ -127,6 +127,10 @@ QStringList windowOnly(const Scene &resolved);
 /// Game sessions currently holding game mode (tune-helper's state).
 int gameSessions();
 
+/// A scene apply (here or in centurion-gamemode), a CO search or a calibration is running: a power mode change now is
+/// part of it, not somebody's choice.
+bool profileInUse();
+
 /// centurion-boot-guard state (/var/lib/centurion/boot-guard.json):
 /// non-empty reason = boot presets paused after a crashed boot.
 QString bootGuardReason();

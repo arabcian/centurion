@@ -1,30 +1,29 @@
 // Included by scenestab.cpp. Options remain a draft until the ordinary Save.
+QString ScenesTab::summary(const Scene &s) {
+    QStringList parts;
+    if (!s.platformProfile.isEmpty()) parts << HomeTab::profileLabel(s.platformProfile);
+    if (s.studio.contains("parent") || s.studio.contains("layers")) parts << tr("Layers");
+    if (s.studio.contains("adaptive")) parts << tr("Adaptive");
+    if (s.studio.contains("effect")) parts << "RGB";
+    if (s.studio.contains("amd")) parts << "AMD";
+    return parts.join(" · ");
+}
+
 void ScenesTab::decorateCard(QListWidgetItem *item, const Scene &s) {
-    if (!item->data(Qt::UserRole+2).isValid()) item->setData(Qt::UserRole+2,item->text());
-    const auto title = item->data(Qt::UserRole+2).toString();
     const bool locked = scenes::locked(s.name);
-    QStringList badges;
-    if (!s.platformProfile.isEmpty()) badges << HomeTab::profileLabel(s.platformProfile);
-    if (s.studio.contains("parent") || s.studio.contains("layers")) badges << tr("Layers");
-    if (s.studio.contains("adaptive")) badges << tr("Adaptive");
-    if (s.studio.contains("effect")) badges << "RGB";
-    if (s.studio.contains("amd")) badges << "AMD";
-    if (badges.isEmpty()) badges << tr("Scene");
-    item->setText((locked ? QStringLiteral("🔒 ") : QString()) + title + "\n" + badges.join(" · "));
-    item->setSizeHint(QSize(120,std::max(54,list_->fontMetrics().height()*2 + 14)));
-    QPixmap tile(64,64);
-    tile.fill(Qt::transparent);
-    QPainter paint(&tile);
-    paint.setRenderHint(QPainter::Antialiasing);
-    QColor accent(s.studio.value("color").toString());
-    if (!accent.isValid()) accent = QColor("#69c7db");
-    paint.setBrush(accent); paint.setPen(Qt::NoPen);
-    paint.drawRoundedRect(1,1,62,62,16,16);
-    paint.setPen(accent.lightness()>145 ? Qt::black : Qt::white);
-    auto font = list_->font(); font.setPixelSize(34); paint.setFont(font);
-    paint.drawText(tile.rect(),Qt::AlignCenter,s.studio.value("icon").toString("◆").left(4));
-    paint.end();
-    item->setIcon(QIcon(tile));
+    const int source = item->data(BadgeRole).toInt() & ~sceneicons::Locked;
+    item->setData(IconRole,s.studio.value("icon").toString());
+    item->setData(AccentRole,s.studio.value("color").toString());
+    item->setData(BadgeRole,source | (locked ? sceneicons::Locked : 0));
+    QStringList about;
+    if (const auto text = summary(s); !text.isEmpty()) about << text;
+    if (source & sceneicons::Ac) about << tr("On AC power");
+    if (source & sceneicons::Battery) about << tr("On battery");
+    if (locked) about << tr("Locked");
+    item->setData(SummaryRole,about.join(" · "));
+    // The picture's badges say it to the eye; this says it to a pointer and to a screen reader.
+    item->setToolTip(QStringList{item->text(),about.join(" · ")}.join('\n').trimmed());
+    item->setData(Qt::AccessibleTextRole,QStringList{item->text(),about.join(", ")}.join(", "));
     item->setFlags(item->flags() & ~Qt::ItemIsDropEnabled);
 }
 
@@ -76,9 +75,33 @@ void ScenesTab::editStudio() {
     };
 
     auto *card = page(tr("Card"),tr("Drag cards in the list to change their order. The overlay appears after desktop scene switches."));
-    choice(card,"icon",tr("Icon"),{"◆","★","☾","☀","⚡","♫","❄","🎮","💻","🔋","🎬","🎧"});
+    auto *icon = choice(card,"icon",tr("Icon"),sceneicons::icons());
+    for (const auto &stored : sceneicons::icons()) icon->setItemText(icon->findData(stored),sceneicons::label(stored));
+    icon->setIconSize(QSize(24,24));
     auto *color = field(card,"color",tr("Accent"));
-    color->setPlaceholderText("#69c7db");
+    color->setPlaceholderText("#8ec07c");
+    auto *swatches = new QHBoxLayout;
+    for (const auto &tone : sceneicons::tones()) {
+        auto *swatch = new QToolButton;
+        swatch->setIcon(sceneicons::sceneIcon({},tone));
+        swatch->setIconSize(QSize(24,24));
+        swatch->setAutoRaise(true);
+        swatch->setToolTip(tone);
+        swatch->setAccessibleName(tone);
+        swatches->addWidget(swatch);
+        connect(swatch,&QToolButton::clicked,color,[color,tone] { color->setText(tone); });
+    }
+    swatches->addStretch();
+    card->addRow(swatches);
+    const auto preview = [icon,color,swatches] {
+        const auto selected = icon->currentData().toString();
+        for (int i=0;i<icon->count();++i) icon->setItemIcon(i,sceneicons::sceneIcon(icon->itemData(i).toString(),color->text()));
+        const auto tones = sceneicons::tones();
+        for (int i=0;i<tones.size();++i) static_cast<QToolButton *>(swatches->itemAt(i)->widget())->setIcon(sceneicons::sceneIcon(selected,tones[i]));
+    };
+    connect(color,&QLineEdit::textChanged,&dialog,preview);
+    connect(icon,&QComboBox::currentIndexChanged,&dialog,preview);
+    preview();
     auto *pick = new QPushButton(tr("Pick a color…")); card->addRow(pick);
     connect(pick,&QPushButton::clicked,&dialog,[&] {
         const auto c = QColorDialog::getColor(QColor(color->text()),&dialog);
