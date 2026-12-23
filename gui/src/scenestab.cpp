@@ -344,6 +344,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         editorScroll->setWidgetResizable(true);
         editorScroll->setFrameShape(QFrame::NoFrame);
         work->addWidget(editorScroll);
+        work->setSizes({245, 900});  // while the page is empty: it measures every part
         auto *editorHost = new QWidget;
         editorScroll->setWidget(editorHost);
         editorHost->setLayout(right);
@@ -1100,7 +1101,6 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     if (theme::experimentalEnabled()) {
         work->setStretchFactor(0, 2);
         work->setStretchFactor(1, 8);
-        work->setSizes({245, 900});
         experimentalui::rememberSplitter(work, QStringLiteral("ui/studio/scenes_split"));
     }
 
