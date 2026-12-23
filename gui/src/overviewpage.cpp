@@ -36,7 +36,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QResizeEvent>
+#include <QEvent>
 #include <QFont>
 #include <algorithm>
 #include <QSettings>
@@ -379,6 +379,10 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         extra->show();
     }
     scroll_->setWidget(content);
+    // The viewport receives its final size after the page's own resize,
+    // and can resize independently when a scrollbar appears or disappears.
+    scroll_->viewport()->installEventFilter(this);
+    content->installEventFilter(this);
 
     auto *bottom = new QHBoxLayout;
     auto *hint = new QLabel(tr("Results reflect available logs and measurements, not a complete hardware test. "
@@ -411,6 +415,7 @@ OverviewPage::~OverviewPage() {
 
 void OverviewPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
+    scheduleCardLayout();
     if (!sensorContext_) sensorContext_ = std::make_unique<QObject>();
     sensorTimer_->start();
     refresh();
@@ -434,13 +439,31 @@ void OverviewPage::hideEvent(QHideEvent *e) {
 
 void OverviewPage::scheduleRefresh() { if (!debounce_->isActive()) debounce_->start(); }
 
-void OverviewPage::resizeEvent(QResizeEvent *e) {
-    QWidget::resizeEvent(e);
-    layoutCards();
+bool OverviewPage::eventFilter(QObject *watched, QEvent *event) {
+    if (scroll_ && ((watched == scroll_->viewport() &&
+                     (event->type() == QEvent::Resize || event->type() == QEvent::Show)) ||
+                    (watched == scroll_->widget() && event->type() == QEvent::LayoutRequest)))
+        scheduleCardLayout();
+    return QWidget::eventFilter(watched, event);
+}
+
+void OverviewPage::scheduleCardLayout() {
+    if (cardLayoutPending_ || !isVisible()) return;
+    cardLayoutPending_ = true;
+    QTimer::singleShot(0, this, [this] {
+        cardLayoutPending_ = false;
+        if (isVisible()) layoutCards();
+    });
 }
 
 void OverviewPage::layoutCards() {
-    if (!scroll_ || cards_.isEmpty()) return;
+    if (!scroll_) return;
+    if (cards_.isEmpty()) {
+        // QGridLayout retains explicit minima even when every item has been removed.
+        for (int r = 0; r < grid_->rowCount(); ++r)
+            if (grid_->rowMinimumHeight(r) != 0) grid_->setRowMinimumHeight(r, 0);
+        return;
+    }
     const int width = scroll_->viewport()->width();
     const bool cardsFill = theme::experimentalEnabled();
     const int columns = cardsFill && width >= 1100 ? 4 : width >= (cardsFill ? 560 : 760) ? 2 : 1;
@@ -452,12 +475,31 @@ void OverviewPage::layoutCards() {
         for (int c = 0; c < std::max(4, grid_->columnCount()); ++c) grid_->setColumnStretch(c, c < columns ? 1 : 0);
     }
     if (!cardsFill) return;
-    // Every row as tall as the tallest card: mirrored rows, whatever each one lists.
+    // Keep the grid populated even while hidden, but do not lock in heights
+    // computed using an unshown viewport or as-yet unpolished card widgets.
     const int rows = (int(cards_.size()) + columns - 1) / columns;
-    const int cardWidth = (width - 16 - (columns - 1) * grid_->horizontalSpacing()) / columns;
     int tallest = 0;
-    for (const QFrame *card : std::as_const(cards_)) tallest = std::max(tallest, card->layout()->heightForWidth(cardWidth));
-    for (int r = 0; r < std::max(rows, grid_->rowCount()); ++r) grid_->setRowMinimumHeight(r, r < rows ? tallest : 0);
+    if (isVisible() && width > 0) {
+        // Every row is as tall as the tallest card. Use the current content
+        // margins and Qt's own item height-for-width (including its minimum).
+        const auto outerMargins = scroll_->widget()->layout()->contentsMargins();
+        const auto gridMargins = grid_->contentsMargins();
+        const int available = width - outerMargins.left() - outerMargins.right()
+                            - gridMargins.left() - gridMargins.right();
+        const int cardWidth = std::max(1, (available - (columns - 1) * grid_->horizontalSpacing()) / columns);
+        for (int i = 0; i < grid_->count(); ++i) {
+            const QLayoutItem *item = grid_->itemAt(i);
+            const QSize minimum = item->minimumSize();
+            tallest = std::max(tallest, std::max(minimum.height(),
+                item->heightForWidth(std::max(cardWidth, minimum.width()))));
+        }
+    }
+    for (int r = 0; r < std::max(rows, grid_->rowCount()); ++r) {
+        const int height = r < rows ? tallest : 0;
+        // Setting an identical minimum invalidates the layout again in some Qt
+        // versions. Avoid a LayoutRequest/reflow feedback loop.
+        if (grid_->rowMinimumHeight(r) != height) grid_->setRowMinimumHeight(r, height);
+    }
 }
 
 
@@ -911,6 +953,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         }
     }
     layoutCards();
+    scheduleCardLayout();
 }
 
 void OverviewPage::markReviewed(QJsonObject card) {

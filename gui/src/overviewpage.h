@@ -21,7 +21,7 @@ class QPushButton;
 class QScrollArea;
 class QFrame;
 class QFutureWatcherBase;
-class QResizeEvent;
+class QEvent;
 class QHideEvent;
 
 class OverviewPage : public QWidget {
@@ -49,7 +49,7 @@ Q_SIGNALS:
 protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
-    void resizeEvent(QResizeEvent *e) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void startRefresh();
@@ -61,6 +61,7 @@ private:
     void rebuildCards(const QJsonArray &cards);
     void report();
     void layoutCards();
+    void scheduleCardLayout();
     void showRecommendation(const QJsonArray &cards);
     static QString cardTitle(const QString &id);
     static QString cardBody(const QJsonObject &card);
@@ -75,6 +76,7 @@ private:
     QFrame *advice_;
     QPushButton *refreshButton_;
     int columns_ = 0;
+    bool cardLayoutPending_ = false;
     QString checkedAt_;
     bool stale_ = false, kernelAvailable_ = false;
     bool cardsStale_ = false;  // the cards on screen were built while stale_ (each one carries the note)

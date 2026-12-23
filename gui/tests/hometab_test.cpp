@@ -18,6 +18,7 @@
 #include <QDialog>
 #include <QGridLayout>
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QPushButton>
 #include <QTreeWidget>
 #include "../src/dgpupage.h"
@@ -363,6 +364,84 @@ static void overviewTest() {
     backup["newest_verified"] = false;
     backup["verified"] = QJsonObject{{"name", "archive.tar.gz"}, {"when", "invalid"}, {"ok", false}};
     CHECK(bodyFor(backup).contains(QStringLiteral("verification of archive.tar.gz FAILED (Unknown)")));
+    // Reproduce startup preloading while another stacked page is visible.
+    // The next show must lay the cards out at the final viewport width even
+    // when the helper returns exactly the same data (no subsequent rebuild).
+    {
+        QStackedWidget host;
+        auto *other = new QWidget;
+        auto *overview = new OverviewPage;
+        host.addWidget(other);
+        host.addWidget(overview);
+        host.resize(1650, 850);
+        host.show();
+        QApplication::processEvents();
+
+        const QJsonArray areas{
+            QJsonObject{{"id", "cooling"}, {"level", -1}},
+            QJsonObject{{"id", "dgpu"}, {"level", -1}},
+            QJsonObject{{"id", "sleep"}, {"level", -1}},
+            QJsonObject{{"id", "kernel"}, {"level", 0}},
+            QJsonObject{{"id", "unclean"}, {"level", 0}, {"boots", 82}, {"reviewed", 8}},
+            QJsonObject{{"id", "battery"}, {"level", 0}, {"health", 100}, {"full_wh", 99.9}, {"date", "2026-12-23"}},
+            QJsonObject{{"id", "disk"}, {"level", 0}, {"disks", 2}, {"name", "Fixture NVMe SSD"}, {"date", "2026-12-23"}},
+            QJsonObject{{"id", "backup"}, {"level", 0}, {"age_days", 2}, {"newest_verified", false},
+                        {"verified", QJsonObject{{"name", "centurion-config-2026-12-14_214921-system-gentoo.tar.gz"},
+                                                 {"when", "2026-12-14T21:49:00"}, {"ok", true}}}}
+        };
+        overview->setKernelAvailable(true);
+        overview->refresh();
+        until([&] { return bool(reply); });
+        std::exchange(reply, {})({{"ok", true}, {"cards", areas}});
+        auto *areaScroll = overview->findChild<QScrollArea *>();
+        CHECK(areaScroll && areaScroll->widget());
+        auto *areaGrid = areaScroll->widget()->findChild<QGridLayout *>();
+        CHECK(areaGrid && areaGrid->count() == 8 && !overview->isVisible());
+        const QJsonArray beforeShow = overview->cards();
+        for (int r = 0; r < areaGrid->rowCount(); ++r) CHECK(areaGrid->rowMinimumHeight(r) == 0);
+
+        const auto usedColumns = [&] {
+            int used = 0;
+            for (int i = 0; i < areaGrid->count(); ++i) {
+                int row, column, rowSpan, columnSpan;
+                areaGrid->getItemPosition(i, &row, &column, &rowSpan, &columnSpan);
+                used = std::max(used, column + columnSpan);
+            }
+            return used;
+        };
+        host.setCurrentWidget(overview);
+        until([&] { return bool(reply); });
+        std::exchange(reply, {})({{"ok", true}, {"cards", areas}});
+        CHECK(overview->cards() == beforeShow && beforeShow.size() == areas.size());
+        until([&] {
+            return areaScroll->viewport()->width() >= 1100 && usedColumns() == 4 &&
+                   areaGrid->rowMinimumHeight(0) > 0 && areaGrid->rowMinimumHeight(0) == areaGrid->rowMinimumHeight(1);
+        });
+        const int firstHeight = areaGrid->rowMinimumHeight(0);
+        host.resize(1651, 850);
+        QApplication::processEvents();
+        QApplication::processEvents();
+        CHECK(usedColumns() == 4);
+        CHECK(qAbs(areaGrid->rowMinimumHeight(0) - firstHeight) <= overview->fontMetrics().height());
+
+        // A viewport can change even if OverviewPage itself does not (e.g.
+        // a scrollbar or a parent layout). Exercise that path independently.
+        const QSize before = overview->size();
+        areaScroll->viewport()->setFixedWidth(650);
+        until([&] { return usedColumns() == 2 && areaGrid->rowMinimumHeight(3) > 0; });
+        CHECK(overview->size() == before);
+        areaScroll->viewport()->setFixedWidth(1650);
+        until([&] { return usedColumns() == 4 && areaGrid->rowMinimumHeight(3) == 0; });
+
+        auto *areaFilter = overview->findChild<QComboBox *>("healthAreaFilter");
+        CHECK(areaFilter);
+        areaFilter->setCurrentIndex(1);  // no area needs review in this fixture
+        CHECK(areaGrid->count() == 0);
+        for (int r = 0; r < areaGrid->rowCount(); ++r) CHECK(areaGrid->rowMinimumHeight(r) == 0);
+        areaFilter->setCurrentIndex(0);
+        until([&] { return areaGrid->count() == 8 && usedColumns() == 4 && areaGrid->rowMinimumHeight(0) > 0; });
+        host.hide();
+    }
     testOverviewHelper = {};
     testOverviewGpu = {};
 }
