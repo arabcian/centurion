@@ -56,7 +56,7 @@ set(CENTURION_GUI_SOURCES
     src/memorydialog.cpp src/memorydialog.h
     src/bootlogodialog.cpp src/bootlogodialog.h
     src/deviceinfodialog.cpp src/deviceinfodialog.h
-    src/fwattrtab.cpp    src/fwattrtab.h
+    src/fwattrtab.cpp    src/fwattrtab.h src/limitrow.h
     src/ryzentab.cpp     src/ryzentab.h src/cpuinventoryview.h src/ryzenadvanced.cpp src/ryzenadvanced.h
     src/smutelemetrytab.cpp src/smutelemetrytab.h src/telemetryreadout.h src/glyphs.h
     src/smulayout.cpp src/smulayout.h

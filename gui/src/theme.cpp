@@ -1035,12 +1035,34 @@ QSlider::groove:horizontal { background: @BG4; border: 0; height: 6px; border-ra
 QSlider::sub-page:horizontal { background: @ACCENT; border-radius: 3px; }
 QSlider::handle:horizontal { background: @FG; border: 3px solid @ACCENT; width: 10px; height: 10px;
     margin: -5px 0; border-radius: 8px; }
-/* The one control of its card (Firmware): a rail that carries the card. */
-QSlider#boldSlider::groove:horizontal { background: @WELL; border: 1px solid @BUMP_SIDE; border-top-color: @BUMP_DROP; height: 12px; border-radius: 7px; }
-QSlider#boldSlider::sub-page:horizontal { border: 1px solid transparent; border-radius: 7px; }
-QSlider#boldSlider::handle:horizontal { width: 16px; height: 16px; margin: -5px 0; border-radius: 11px; }
-QFrame#limitCard { background: @BUMP_FACE; border: 1px solid @BUMP_SIDE; border-top-color: @BUMP_LIT; border-bottom: 2px solid @BUMP_DROP; border-radius: 9px; }
-QLabel[role="limitName"] { color: @FG; font-size: 10pt; font-weight: 600; }
+/* Firmware: one raised row per limit. The processor panel wears the accent, the graphics panel purple; names are
+   tinted and quiet, the number is the brightest thing in its row. */
+QGroupBox#limitPanel { padding-top: @GAP_XSpx; }
+QFrame#limitRow { background: @BUMP_FACE; border: 1px solid @CARD_EDGE; border-top-color: @BUMP_LIT; border-bottom: 2px solid @BUMP_DROP; border-radius: 10px; }
+QFrame#limitRow[dirty="true"] { border-color: @ACCENT_SOFT; border-bottom-color: @BUMP_DROP; }
+QFrame#limitRow[info="true"] { background: transparent; border: 1px dashed @BORDER; }
+QLabel[role="limitName"], QLabel[role="limitHead"] { font-weight: 600; font-size: 9pt; }
+QLabel[role="limitHead"] { font-size: 11pt; }
+QLabel[role="limitDelta"] { font-size: 8pt; }
+QLabel[domain="cpu"] { color: @CPU_TEXT; }
+QLabel[domain="gpu"] { color: @GPU_TEXT; }
+QLabel[domain="cpu"]:disabled, QLabel[domain="gpu"]:disabled { color: @MUTED; }
+QLabel#limitTag { color: @GPU_TEXT; border: 1px solid @GPU_LINE; border-radius: 4px; padding: 0 4px; font-size: 7pt; font-weight: 600; }
+QLabel#limitTag:disabled { color: @MUTED; border-color: @BORDER; }
+QSpinBox#limitValue { font-size: 11pt; font-weight: 600; }
+QSpinBox#limitValue:disabled { font-weight: 500; }
+QPushButton#limitKey { padding: 3px 0 2px 0; }
+QFrame#limitRow QPushButton#limitApply { color: @MUTED; }
+QFrame#limitRow QPushButton#limitApply:hover { color: @FG; }
+QFrame#limitRow[dirty="true"] QPushButton#limitApply:enabled { background: @ACCENT; color: @ON_ACCENT; font-weight: 600; border: 1px solid @ACCENT;
+    border-top-color: @ACCENT_TOP; border-bottom: 2px solid @ACCENT_DEEP; }
+QFrame#limitRow[dirty="true"] QPushButton#limitApply:enabled:hover { background: @ACCENT_HI; }
+QSlider#limitRail::groove:horizontal { background: @WELL; border: 0; height: 6px; border-radius: 3px; }
+QSlider#limitRail::sub-page:horizontal { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @CPU_DEEP, stop:1 @ACCENT); }
+QSlider#limitRail[domain="gpu"]::sub-page:horizontal { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @GPU_DEEP, stop:1 @PURPLE); }
+QSlider#limitRail[domain="gpu"]::handle:horizontal { border-color: @PURPLE; }
+QSlider#limitRail::sub-page:horizontal:disabled, QSlider#limitRail[domain="gpu"]::sub-page:horizontal:disabled { background: @BORDER; }
+QSlider#limitRail[domain="gpu"]::handle:horizontal:disabled { border-color: @MUTED; }
 QSlider::handle:horizontal:hover { background: @ACCENT_HI; border-color: @ACCENT_HI; }
 QSlider::handle:horizontal:disabled { background: @BG2; border-color: @MUTED; }
 QSlider#miniSlider::groove:horizontal { height: 4px; border-radius: 2px; }
@@ -1127,6 +1149,9 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
         {"@BUMP_LIT", isLight ? mix(BORDER, WELL, 0.75) : mix(BORDER, FG, 0.26)},
         {"@BUMP_SIDE", isLight ? mix(BORDER, FG, 0.06) : QString::fromLatin1(BORDER)},
         {"@BUMP_DROP", isLight ? mix(BORDER, FG, 0.30) : mix(WELL, "#000000", 0.45)},
+        // Firmware rows: names tinted with their panel's colour, and the dim start of a rail's fill.
+        {"@CPU_TEXT", mix(FG_DIM, ACCENT, 0.45)}, {"@GPU_TEXT", mix(FG_DIM, PURPLE, 0.55)}, {"@GPU_LINE", rgba(PURPLE, 0.45)},
+        {"@CPU_DEEP", mix(BG3, ACCENT, 0.50)}, {"@GPU_DEEP", mix(BG3, PURPLE, 0.50)},
         // Flat fills of the rail's lock key.
         {"@BTN_BG", button.name()}, {"@BTN_HI", mix(button, highlight, isLight ? 0.45 : 0.07)},
         {"@CARD_EDGE", mix(BORDER_SOFT, BORDER, 0.35)}, {"@CARD_LIT", isLight ? mix(BORDER, WELL, 0.75) : mix(BORDER, FG, 0.16)},

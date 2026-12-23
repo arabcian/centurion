@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Firmware page (Experimental)
+- One row per limit instead of a tall, mostly empty card: picture, name, slider, difference from the default, value and keys
+  stand in the same columns down the page. Names are tinted by panel (processor accent, graphics purple), not white.
+- The default value is marked on the slider where it lies. *Apply* lights up only on a row with an unsent change.
+- A scale over each panel shows the sustained, slow and fast CPU limits, and the graphics power with its boost, together.
+- New pictures for every limit. Rows grow with the window; in a narrow one the slider moves to a line of its own.
+- The range figures of the graphics power slider follow the range the helper reports.
+
 ### Warnings at start and exit
 - **Desktop portal:** with Qt 6.12 every start printed *Failed to register with host portal*, because Centurion and Qt both
   registered the app. Qt now does it first.

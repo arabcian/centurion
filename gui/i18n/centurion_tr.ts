@@ -34529,6 +34529,158 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <source>default %1</source>
         <translation>varsayılan %1</translation>
     </message>
+        <message>
+            <source>CPU overclocking</source>
+            <translation>CPU hız aşırtma</translation>
+        </message>
+        <message>
+            <source>BIOS switch</source>
+            <translation>BIOS anahtarı</translation>
+        </message>
+        <message>
+            <source>Sustained power</source>
+            <translation>Sürekli güç</translation>
+        </message>
+        <message>
+            <source>CPU sustained power limit</source>
+            <translation>CPU sürekli güç limiti (SPL)</translation>
+        </message>
+        <message>
+            <source>Slow package power</source>
+            <translation>Yavaş paket gücü</translation>
+        </message>
+        <message>
+            <source>Slow package power tracking limit</source>
+            <translation>Yavaş paket gücü izleme limiti</translation>
+        </message>
+        <message>
+            <source>Fast package power</source>
+            <translation>Hızlı paket gücü</translation>
+        </message>
+        <message>
+            <source>Fast package power tracking limit</source>
+            <translation>Hızlı paket gücü izleme limiti</translation>
+        </message>
+        <message>
+            <source>Cross loading power</source>
+            <translation>Çapraz yük gücü</translation>
+        </message>
+        <message>
+            <source>CPU cross loading power limit</source>
+            <translation>CPU çapraz yük güç limiti</translation>
+        </message>
+        <message>
+            <source>Thermal limit</source>
+            <translation>Sıcaklık limiti</translation>
+        </message>
+        <message>
+            <source>CPU thermal load limit</source>
+            <translation>CPU ısıl yük limiti</translation>
+        </message>
+        <message>
+            <source>GPU thermal load limit</source>
+            <translation>GPU ısıl yük limiti</translation>
+        </message>
+        <message>
+            <source>Graphics power</source>
+            <translation>Grafik gücü</translation>
+        </message>
+        <message>
+            <source>Configurable TGP</source>
+            <translation>Ayarlanabilir TGP</translation>
+        </message>
+        <message>
+            <source>Performance aware boost</source>
+            <translation>Performansa duyarlı artış</translation>
+        </message>
+        <message>
+            <source>Power aware boost limit</source>
+            <translation>Güce duyarlı artış limiti</translation>
+        </message>
+        <message>
+            <source>GPU to CPU boost</source>
+            <translation>GPU'dan CPU'ya aktarım</translation>
+        </message>
+        <message>
+            <source>Dynamic boost limit</source>
+            <translation>Dinamik artış limiti</translation>
+        </message>
+        <message>
+            <source>AC power baseline offset</source>
+            <translation>Adaptör güç tabanı farkı</translation>
+        </message>
+        <message>
+            <source>Total processing power on AC</source>
+            <translation>Adaptördeki toplam işlem gücü</translation>
+        </message>
+        <message>
+            <source>Difference from the default</source>
+            <translation>Varsayılandan fark</translation>
+        </message>
+        <message>
+            <source>Back to the default, %1</source>
+            <translation>Varsayılana dön: %1</translation>
+        </message>
+        <message>
+            <source>Graphics</source>
+            <translation>Grafik</translation>
+        </message>
+        <message>
+            <source>With boost</source>
+            <translation>Artışla</translation>
+        </message>
+        <message>
+            <source>Sustained</source>
+            <translation>Sürekli</translation>
+        </message>
+        <message>
+            <source>Slow</source>
+            <translation>Yavaş</translation>
+        </message>
+        <message>
+            <source>Fast</source>
+            <translation>Hızlı</translation>
+        </message>
+        <message>
+            <source>Other</source>
+            <translation>Diğer</translation>
+        </message>
+        <message>
+            <source>Graphics power and boost</source>
+            <translation>Grafik gücü ve artışı</translation>
+        </message>
+        <message>
+            <source>Package power limits</source>
+            <translation>Paket güç limitleri</translation>
+        </message>
+        <message>
+            <source>read-only</source>
+            <translation>salt okunur</translation>
+        </message>
+        <message>
+            <source>PL1 time window</source>
+            <translation>PL1 zaman penceresi</translation>
+        </message>
+        <message>
+            <source>CPU PL1 tau</source>
+            <translation>CPU PL1 tau</translation>
+        </message>
+        <message>
+            <source>Written through Lenovo WMI</source>
+            <translation>Lenovo WMI ile yazılır</translation>
+        </message>
+        <message>
+            <source>Limits marked</source>
+            <translation>İşaretli limitler</translation>
+        </message>
+        <message>
+            <source>Details</source>
+            <translation>Ayrıntılar</translation>
+        </message>
+        <message>
+            <source>The kernel gives no range for these three. They are written with acpi_call and read back after each write.</source>
+            <translation>Çekirdek bu üçü için aralık vermiyor. acpi_call ile yazılır ve her yazmadan sonra geri okunurlar.</translation>
+        </message>
 </context>
     <context>
         <name>FanCurveDialog</name>

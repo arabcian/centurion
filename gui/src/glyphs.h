@@ -26,7 +26,7 @@ inline const char *color(const QString &name) {
     if (any({"pulse", "curve", "chip"})) return theme::OK;
     if (any({"boost", "memory", "ranges"})) return theme::PURPLE;
     if (any({"sync", "shaper", "clock", "sliders", "fan"})) return theme::INFO;
-    if (any({"terminal"})) return theme::FG_DIM;
+    if (any({"terminal", "undo", "lock"})) return theme::FG_DIM;
     return theme::ACCENT;
 }
 
@@ -121,6 +121,19 @@ inline void paint(QPainter &p, const QRectF &box, const QString &name, bool enab
             p.restore();
         }
         dot(8, 8, 1.3);
+    } else if (is("undo")) {  // back to the factory value
+        p.drawPolyline(QPolygonF{{5.8, 2.6}, {2.6, 5.8}, {5.8, 9}});
+        QPainterPath path(QPointF(2.8, 5.8));
+        path.lineTo(9.4, 5.8);
+        path.arcTo(QRectF(5.6, 5.8, 7.8, 7.8), 90, -180);
+        path.lineTo(6.4, 13.6);
+        p.drawPath(path);
+    } else if (is("lock")) {
+        p.drawRoundedRect(QRectF(3.2, 7, 9.6, 7), 1.6, 1.6);
+        p.drawArc(QRectF(5, 2, 6, 6.6), 0, 180 * 16);
+        p.drawLine(QPointF(5, 5.3), QPointF(5, 7));
+        p.drawLine(QPointF(11, 5.3), QPointF(11, 7));
+        dot(8, 10.4, 1.1);
     } else if (is("limit")) {  // a line held under a ceiling
         p.drawLine(QPointF(2, 3), QPointF(14, 3));
         p.drawPolyline(QPolygonF{{2, 13}, {5.5, 9}, {8.5, 11}, {13.5, 6}});
