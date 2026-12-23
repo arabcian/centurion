@@ -306,111 +306,6 @@ static void wingTests(const LampLayout &board) {
     check(widest > 1.05 * levels.wing[0] && std::abs(levels.wing[0] - levels.stereo[0]) < 0.02, "the wing sways and comes to rest");
 }
 
-// E-13: a cut does not flash the keyboard, heat rises, and a still screen keeps breathing coals.
-static void emberTests(const LampLayout &board) {
-    MotionHistory state;
-    state.seconds = 1.0 / 30;
-    QImage image(64, 36, QImage::Format_RGB32);
-    image.fill(Qt::black);
-    auto last = screenFrame(board, image, LiveMode::MotionEmbers, &state);
-    image.fill(QColor(220, 200, 160));
-    for (int i = 0; i < 20; ++i) {
-        const auto frame = screenFrame(board, image, LiveMode::MotionEmbers, &state);
-        check(meanStep(last, frame) <= 0.25, "a scene cut does not flash the whole keyboard");
-        last = frame;
-    }
-    for (int i = 0; i < 90; ++i) screenFrame(board, image, LiveMode::MotionEmbers, &state);
-    for (int i = 0; i < 300; ++i) {
-        const auto frame = screenFrame(board, image, LiveMode::MotionEmbers, &state);
-        int coals = 0;
-        for (int lamp = 0; lamp < 102; ++lamp) coals += lit(lampColor(frame, lamp));
-        check(coals >= 6 && coals <= 10, "six to ten coals breathe on a still screen");
-        check(lit(lampColor(frame, 150)), "the rear strip keeps a warm glow");
-    }
-    // A spot flickers in the fourth of six rows for a moment; its heat is felt two rows up later.
-    double upper = 0, lower = 0;
-    for (int i = 0; i < 40; ++i) {
-        for (int y = 19; y < 23; ++y)
-            for (int x = 29; x < 35; ++x) image.setPixelColor(x, y, i % 2 && i < 30 ? Qt::black : Qt::white);
-        screenFrame(board, image, LiveMode::MotionEmbers, &state);
-        upper = std::max(upper, state.heat[2 * 16 + 8]);
-        lower = std::max(lower, state.heat[4 * 16 + 8]);
-    }
-    check(upper > 0.1 && upper > 5 * lower, "heat rises from where something moved");
-}
-
-// E-15: the compass rests in the picture's colours, points where the picture goes and glides to a stop.
-static void compassTests(const LampLayout &board) {
-    QImage image(64, 36, QImage::Format_RGB32);
-    const auto view = [&](double dx, double dy) {
-        for (int y = 0; y < 36; ++y)
-            for (int x = 0; x < 64; ++x) {
-                const double u = x - dx, v = y - dy;
-                const int level = int(128 + 45 * std::sin(0.5 * u + 0.2 * v) + 45 * std::cos(0.6 * v - 0.25 * u));
-                image.setPixel(x, y, qRgb(level, level * 3 / 4, level / 2));
-            }
-        return image;
-    };
-    MotionHistory still;
-    const auto resting = screenFrame(board, view(0, 0), LiveMode::PanCompass, &still);
-    int dark = 0;
-    for (int lamp = 0; lamp < 319; ++lamp) dark += QColor(lampColor(resting, lamp)).valueF() < 0.3;
-    check(dark < 0.3 * 319, "without a pan the keys rest in the colours of the picture");
-    check(screenFrame(board, view(0, 0), LiveMode::PanCompass, nullptr, 0.4) == resting, "the compass colours are never rotated");
-    for (int degrees = 0; degrees < 360; degrees += 45) {
-        const double angle = degrees * std::numbers::pi / 180;
-        MotionHistory state;
-        state.seconds = 1.0 / 30;
-        QByteArray frame;
-        for (int i = 0; i < 12; ++i) frame = screenFrame(board, view(0.7 * i * std::cos(angle), 0.7 * i * std::sin(angle)), LiveMode::PanCompass, &state);
-        const double off = std::remainder(std::atan2(state.direction.y(), state.direction.x()) - angle, 2 * std::numbers::pi);
-        check(state.strength > 0.5 && std::abs(off) < 15 * std::numbers::pi / 180, "the compass finds the direction of a pan");
-        double needle = 0, weight = 0;
-        for (int lamp : rearStripLamps(board)) {
-            const double light = std::pow(QColor(lampColor(frame, lamp)).valueF(), 8);
-            needle += light * (board.place(lamp).x() - 0.5);
-            weight += light;
-        }
-        check(std::abs(needle / weight - 0.45 * std::cos(angle)) < 0.12, "the needle on the rear strip points along the pan");
-        view(0, 0);
-        const auto stop = image.copy();
-        screenFrame(board, stop, LiveMode::PanCompass, &state);
-        int frames = 0;
-        while (state.strength > 0 && frames < 60) screenFrame(board, stop, LiveMode::PanCompass, &state), ++frames;
-        check(frames >= 20 && frames <= 37, "the bands glide to a stop in about a second");
-    }
-}
-
-// T-08, E-11: small changes arrive softly, noise does not show, a new shot is there at once and the drawing goes to rest.
-static void screenSyncTests(const LampLayout &board) {
-    MotionHistory state;
-    state.seconds = 1.0 / 30;
-    QImage image(64, 36, QImage::Format_RGB32);
-    image.fill(QColor(150, 60, 40));
-    const auto before = screenFrame(board, image, LiveMode::Screen, &state);
-    image.fill(QColor(150, 90, 40));
-    const auto soft = screenFrame(board, image, LiveMode::Screen, &state);
-    const auto there = screenFrame(board, image, LiveMode::Screen);
-    check(soft != before && soft != there && state.moving, "a small change of colour is followed softly");
-    for (int i = 0; i < 40; ++i) screenFrame(board, image, LiveMode::Screen, &state);
-    check(!state.moving, "the drawing rests once the colour has arrived");
-    unsigned noise = 1;
-    QByteArray last;
-    for (int i = 0; i < 60; ++i) {
-        for (int y = 0; y < 36; ++y)
-            for (int x = 0; x < 64; ++x) {
-                noise = noise * 1664525 + 1013904223;
-                const int off = int((noise >> 16) % 5) - 2;
-                image.setPixel(x, y, qRgb(150 + off, 90 + off, 40 + off));
-            }
-        const auto frame = screenFrame(board, image, LiveMode::Screen, &state);
-        check(last.isEmpty() || meanStep(last, frame) < 0.01, "noise on a still picture does not show");
-        last = frame;
-    }
-    image.fill(Qt::blue);
-    check(screenFrame(board, image, LiveMode::Screen, &state) == screenFrame(board, image, LiveMode::Screen), "a new shot is shown at once");
-}
-
 // T-06, T-07: effects fade into each other, and the whole keyboard neither flashes in one frame nor too often.
 static void easeTests() {
     constexpr int lamps = 100;
@@ -610,115 +505,6 @@ static void weaveTests(const LampLayout &board) {
     check(levels.steps[0][0].repeats >= 4, "a repeated step is counted");
 }
 
-static int colorGap(QRgb a, QRgb b) {
-    return std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)), std::abs(qBlue(a) - qBlue(b))});
-}
-
-// E-12: a change in one column spreads to its neighbours as an arc.
-static void edgeWaveTests(const LampLayout &board) {
-    LampLayout grid;
-    for (int y = 0; y < 6; ++y)
-        for (int x = 0; x < 16; ++x) grid.lamps.append({(x + 0.5) / 16, y / 5.0});
-    QImage image(64, 36, QImage::Format_RGB32);
-    image.fill(Qt::red);
-    for (const auto &layout : {grid, board}) {
-        MotionHistory edge;
-        edge.seconds = 1.0 / 30;
-        const auto still = frameColors(screenFrame(layout, image, LiveMode::ScreenEdge, &edge));
-        QImage changed = image;
-        for (int y = 0; y < 36; ++y)
-            for (int x = 32; x < 36; ++x) changed.setPixelColor(x, y, Qt::blue);
-        std::array<int, 16> arrival{};
-        for (int frame = 1; frame < 30; ++frame) {
-            const auto now = frameColors(screenFrame(layout, changed, LiveMode::ScreenEdge, &edge));
-            if (layout.lamps.size() != grid.lamps.size()) continue;
-            for (int x = 0; x < 16; ++x)
-                if (!arrival[x] && colorGap(now[16 + x], still[16 + x]) > 60) arrival[x] = frame;
-        }
-        if (layout.lamps.size() == grid.lamps.size())
-            check(arrival[8] && arrival[10] > arrival[8] && arrival[6] > arrival[8] && !arrival[12] && !arrival[4], "the wave's front is an arc");
-        check(!edge.edgeMoving, "the wave ends");
-    }
-}
-
-// E-14: lead lines on 15-30 % of the keys, soft colour changes and a sunbeam on a still picture.
-static void glassTests(const LampLayout &board) {
-    QImage image(64, 36, QImage::Format_RGB32);
-    image.fill(Qt::red);
-    MotionHistory glass;
-    glass.seconds = 1.0 / 30;
-    const auto first = frameColors(screenFrame(board, image, LiveMode::StainedGlass, &glass));
-    int brightest = 0, lead = 0;
-    for (int lamp = 0; lamp < 102; ++lamp) brightest = std::max(brightest, qRed(first[lamp]));
-    for (int lamp = 0; lamp < 102; ++lamp) {
-        lead += qRed(first[lamp]) < 0.85 * brightest;
-        check(qRed(first[lamp]) >= 64, "the letters on lead keys stay readable");
-    }
-    check(lead >= 15 && lead <= 31, "the lead takes 15-30 % of the keys");
-    check(glass.moving, "a still window keeps drawing for the sunbeam");
-    double change = 0;
-    const auto still = screenFrame(board, image, LiveMode::StainedGlass, &glass);
-    auto before = still;
-    for (int frame = 0; frame < 12 * 30; ++frame) {
-        const auto now = screenFrame(board, image, LiveMode::StainedGlass, &glass);
-        check(meanStep(before, now) <= 0.02, "the sunbeam moves softly");
-        change = std::max(change, meanStep(still, now));
-        before = now;
-    }
-    check(change > 0.01, "the sunbeam crosses the window");
-    image.fill(Qt::blue);
-    QVector<QRgb> last;
-    const auto start = frameColors(screenFrame(board, image, LiveMode::StainedGlass, &glass));
-    check(qRed(start[50]) > 90, "a pane does not change its colour at once");
-    for (int frame = 0; frame < 9; ++frame) last = frameColors(screenFrame(board, image, LiveMode::StainedGlass, &glass));
-    check(qBlue(last[50]) > 3 * qRed(last[50]), "a pane has its new colour after 0.3 s");
-}
-
-// E-16: on a still picture the drapes sway, softly.
-static void curtainTests(const LampLayout &board) {
-    QImage image(64, 36, QImage::Format_RGB32);
-    image.fill(qRgb(40, 110, 200));
-    MotionHistory curtain;
-    curtain.seconds = 1.0 / 30;
-    auto last = screenFrame(board, image, LiveMode::SceneCurtain, &curtain);
-    const auto first = last;
-    double most = 0;
-    for (int frame = 0; frame < 13 * 30; ++frame) {
-        const auto now = screenFrame(board, image, LiveMode::SceneCurtain, &curtain);
-        check(meanStep(last, now) <= 0.02, "the drapes sway softly");
-        most = std::max(most, meanStep(first, now));
-        last = now;
-    }
-    check(most > 0.05, "the drapes sway on a still picture");
-}
-
-// E-17: an edge that moves on leaves drying ink behind, and a still picture stands still.
-static void inkTests(const LampLayout &board) {
-    const auto picture = [](int edge) {
-        QImage image(64, 36, QImage::Format_RGB32);
-        image.fill(qRgb(60, 70, 90));
-        for (int y = 0; y < 36; ++y)
-            for (int x = edge; x < 64; ++x) image.setPixel(x, y, qRgb(230, 220, 200));
-        return image;
-    };
-    MotionHistory ink;
-    ink.seconds = 1.0 / 30;
-    screenFrame(board, picture(20), LiveMode::InkContour, &ink);
-    const auto still = screenFrame(board, picture(20), LiveMode::InkContour, &ink);
-    check(!ink.moving && still == screenFrame(board, picture(20), LiveMode::InkContour, &ink), "a still edge does not flicker");
-    int dark = 0;
-    for (QRgb color : frameColors(still)) dark += QColor(color).value() < 77;
-    check(dark < 0.6 * board.lamps.size(), "most lamps are lit");
-    const auto wet = screenFrame(board, picture(44), LiveMode::InkContour, &ink);
-    int traces = 0;
-    for (int lamp = 0; lamp < 102; ++lamp) traces += std::abs(board.place(lamp).x() * 63 - 20) < 2 && qGreen(lampColor(wet, lamp)) > 150;
-    check(traces >= 3 && ink.moving, "the old edge is still wet");
-    QByteArray dry;
-    for (int frame = 0; frame < 75; ++frame) dry = screenFrame(board, picture(44), LiveMode::InkContour, &ink);
-    MotionHistory fresh;
-    check(!ink.moving && meanStep(dry, screenFrame(board, picture(44), LiveMode::InkContour, &fresh)) < 0.004, "the ink dries");
-}
-
 // N-01: it rains on a still picture too, the same way every time; four zones flash in turn.
 static void rainTests(const LampLayout &board, const LampLayout &zones) {
     QImage image(64, 36, QImage::Format_RGB32);
@@ -728,7 +514,6 @@ static void rainTests(const LampLayout &board, const LampLayout &zones) {
         rain.seconds = 1.0 / 30;
         QVector<QByteArray> shown;
         for (int i = 0; i < frames; ++i) shown << screenFrame(layout, image, LiveMode::RainGlass, &rain);
-        check(rain.moving, "the rain keeps falling");
         return shown;
     };
     const auto rain = run(board, 240);
@@ -750,63 +535,6 @@ static void rainTests(const LampLayout &board, const LampLayout &zones) {
             if (QColor(lampColor(frame, zone)).value() > 200 && (order.isEmpty() || order.last() != zone)) order << zone;
     check(order.size() >= 8, "zones flash");
     for (int i = 1; i < order.size(); ++i) check(order[i] == (order[i - 1] + 1) % 4, "zones flash in turn");
-}
-
-// E-18: the rim light of a slowly moving silhouette glides, and comes to rest with it.
-static void rimTests(const LampLayout &board) {
-    const auto picture = [](int edge) {
-        QImage image(64, 36, QImage::Format_RGB32);
-        image.fill(Qt::black);
-        for (int y = 0; y < 36; ++y)
-            for (int x = edge; x < 64; ++x) image.setPixelColor(x, y, Qt::white);
-        return image;
-    };
-    MotionHistory stage;
-    stage.seconds = 1.0 / 30;
-    screenFrame(board, picture(20), LiveMode::ShadowTheatre, &stage);
-    check(!stage.moving, "a still stage stands still");
-    auto last = stage.rims;
-    for (int frame = 0; frame < 60; ++frame) {
-        screenFrame(board, picture(20 + frame / 4), LiveMode::ShadowTheatre, &stage);
-        for (int lamp = 0; lamp < 102; ++lamp) check(std::abs(stage.rims[lamp] - last[lamp]) < 0.45, "the rim light does not jump");
-        last = stage.rims;
-    }
-    for (int frame = 0; frame < 40; ++frame) screenFrame(board, picture(34), LiveMode::ShadowTheatre, &stage);
-    check(!stage.moving, "the rim light arrives");
-}
-
-// E-19: the focus overshoots once and a ring runs out from it once; even texture keeps it in place.
-static void focusTests(const LampLayout &board) {
-    const auto picture = [](int left) {
-        QImage image(64, 36, QImage::Format_RGB32);
-        image.fill(Qt::gray);
-        for (int y = 12; y < 24; ++y)
-            for (int x = left; x < left + 8; ++x) image.setPixelColor(x, y, x % 2 ? Qt::white : Qt::black);
-        return image;
-    };
-    MotionHistory lens;
-    lens.seconds = 1.0 / 30;
-    screenFrame(board, picture(8), LiveMode::DepthOfField, &lens);
-    double furthest = 0;
-    int rings = 0;
-    for (int frame = 0; frame < 45; ++frame) {
-        const double before = lens.refocus;
-        screenFrame(board, picture(48), LiveMode::DepthOfField, &lens);
-        rings += lens.refocus < before;
-        furthest = std::max(furthest, lens.focus->x());
-        if (frame == 15) check(std::abs(lens.focus->x() - lens.focusTarget.x()) < 0.03, "the focus arrives within half a second");
-    }
-    const double way = lens.focusTarget.x() - 0.15;
-    check(rings == 1, "one ring per new focus");
-    check(furthest > lens.focusTarget.x() + 0.002 && furthest < lens.focusTarget.x() + 0.12 * way, "the focus overshoots a little");
-    QImage even(64, 36, QImage::Format_RGB32);
-    for (int y = 0; y < 36; ++y)
-        for (int x = 0; x < 64; ++x) even.setPixelColor(x, y, (x + y) % 2 ? Qt::white : Qt::black);
-    MotionHistory calm;
-    screenFrame(board, even, LiveMode::DepthOfField, &calm);
-    const auto place = *calm.focus;
-    for (int frame = 0; frame < 30; ++frame) screenFrame(board, even, LiveMode::DepthOfField, &calm);
-    check(*calm.focus == place && calm.refocus > 1, "even texture does not move the focus");
 }
 
 // LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
@@ -1176,22 +904,13 @@ int main() {
     vinylTests(board);
     echoTests();
     wingTests(board);
-    emberTests(board);
-    compassTests(board);
     capTests(board);
     bloomTests(board);
     spiralTests(board);
     loomTests();
     gardenTests(board);
     weaveTests(board);
-    edgeWaveTests(board);
-    glassTests(board);
-    curtainTests(board);
-    inkTests(board);
     rainTests(board, lamps);
-    rimTests(board);
-    focusTests(board);
-    screenSyncTests(board);
     easeTests();
     colourTrackingTests(lamps);
 

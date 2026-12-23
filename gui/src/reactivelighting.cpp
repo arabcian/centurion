@@ -74,11 +74,11 @@ QString description(lighting::LiveMode mode) {
     case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows a stem with a blossom; the strips show the root of the chord.");
     case Mode::RhythmWeave: return ReactiveLighting::tr("A step sequencer: bass, snare and treble light their rows; repeated steps turn gold.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
-    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows, rises like fire and cools to breathing coals.");
-    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass between lead lines; a sunbeam crosses them.");
-    case Mode::PanCompass: return ReactiveLighting::tr("The keys rest in the picture's colors; camera pans send colored bands across them.");
-    case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks that dry slowly; the strips show their balance.");
-    case Mode::DepthOfField: return ReactiveLighting::tr("The focus glides to the sharpest part of the picture; bright spots around it blur into discs.");
+    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
+    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
+    case Mode::PanCompass: return ReactiveLighting::tr("Camera pans send colored bands across the keys.");
+    case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");
+    case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
     case Mode::RainGlass: return ReactiveLighting::tr("Drops in the picture's colors run down the keys; movement makes it rain harder.");
     case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
     case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");
@@ -1103,7 +1103,10 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    if (!screenDirty_ && !motion_.moving && !history_.moving && !rotates(mode_)) return;
+    const bool animated = rotates(mode_) || history_.moving || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass
+        || mode_ == Mode::SceneCurtain || (mode_ == Mode::ScreenEdge && motion_.edgeMoving) || mode_ == Mode::DepthOfField
+        || mode_ == Mode::RainGlass;
+    if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
     lighting::easeFrame(frame, history_, motion_.seconds);

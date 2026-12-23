@@ -126,17 +126,10 @@ struct MotionHistory {
     QImage previous;
     /// Seconds since the picture last changed: a shift over that time gives the pan's speed.
     double unchanged = 0;
-    /// Seconds since this effect started.
-    double clock = 0;
     std::array<double, 96> heat{};
-    /// Motion embers: seconds left in which a new scene kindles its scattered embers, and which scene it is.
-    double kindle = 0;
-    unsigned scene = 0;
     /// The curtain's drapes, one colour per screen column, and the drapes a wipe uncovers them from.
     std::array<Shade, 12> drapes{}, drapesFrom{};
     double curtain = 1;
-    /// How much the picture moves (0..1): the draught that sways the drapes.
-    double draught = 0;
     // Bottom-edge colour changes launch a wave from the hinge towards the space bar.
     // The colours are smoothed; a wave starts where they leave their recent average, and a hue family holds
     // until another clearly outweighs it, so two balanced colours do not flicker.
@@ -145,32 +138,14 @@ struct MotionHistory {
     std::array<int, 16> edgeFamily{};
     std::array<double, 16> waveAge{}, wavePower{};
     bool edgeReady = false, edgeMoving = false;
-    /// The effect still changes without a new picture: the caller keeps drawing.
-    bool moving = false;
-    /// Ink contour: how strong each key's stroke is (0..1), the ink that is still wet there, and its colour; and which
-    /// share of all strokes is horizontal.
-    struct Ink { double now = 0, wet = 0; QRgb stroke = 0; };
-    QVector<Ink> ink;
-    double balance = 0.5;
     /// Rain glass: the drops on their way (age and fall time in seconds), how many have fallen, the share of the next
     /// one, and how much the picture moves (0..1).
     struct Drop { double x = 0, age = 1000, fall = 1; };
     std::array<Drop, 24> drops{};
     unsigned dropCount = 0;
     double nextDrop = 0, gust = 0;
-    /// Shadow theatre: how strong the rim light is on each key, following the picture softly.
-    QVector<double> rims;
-    /// Stained glass: what each pane shows, and the pigment it is locked to (-1 = none).
-    std::array<Shade, 96> panes{};
-    std::array<int, 96> pigment{};
-    bool glazed = false;
-    /// Screen colour sync: what each lamp shows, following the picture within 120 ms.
-    QVector<Shade> shown;
     bool curtainFromRight = false;
-    /// Depth of field: where the focus is and how fast it moves, where it goes, and the seconds since it set off.
     std::optional<QPointF> focus;
-    QPointF focusSpeed, focusTarget;
-    double refocus = 1000;
     QPointF direction;
     /// The pan's band phase, its strength (0..1) and the picture's speed in thumbnail pixels per second.
     double drift = 0, strength = 0, speed = 0;

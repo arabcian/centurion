@@ -39399,24 +39399,24 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Tuşlar görüntünün renklerini alır.</translation>
     </message>
     <message>
-        <source>Movement on the screen glows, rises like fire and cools to breathing coals.</source>
-        <translation>Ekrandaki hareket köz gibi yanar, alev gibi yükselir ve nefes alan közlere soğur.</translation>
+        <source>Movement on the screen glows and cools.</source>
+        <translation>Ekrandaki hareket köz gibi yanar ve soğur.</translation>
     </message>
     <message>
-        <source>Screen colors become panes of glass between lead lines; a sunbeam crosses them.</source>
-        <translation>Ekran renkleri kurşun çizgili cam parçalarına dönüşür; üzerlerinden güneş huzmesi geçer.</translation>
+        <source>Screen colors become panes of glass.</source>
+        <translation>Ekran renkleri vitray camlarına dönüşür.</translation>
     </message>
     <message>
-        <source>The keys rest in the picture's colors; camera pans send colored bands across them.</source>
-        <translation>Tuşlar görüntünün renklerinde durur; kamera dönüşleri üstlerinden renkli bantlar geçirir.</translation>
+        <source>Camera pans send colored bands across the keys.</source>
+        <translation>Kamera dönüşleri tuşlardan renkli bantlar geçirir.</translation>
     </message>
     <message>
-        <source>Edges in the picture are drawn in two inks that dry slowly; the strips show their balance.</source>
-        <translation>Görüntüdeki kenarlar yavaş kuruyan iki mürekkeple çizilir; şeritler aralarındaki dengeyi gösterir.</translation>
+        <source>Edges in the picture are drawn in two inks.</source>
+        <translation>Görüntüdeki kenarlar iki renk mürekkeple çizilir.</translation>
     </message>
     <message>
-        <source>The focus glides to the sharpest part of the picture; bright spots around it blur into discs.</source>
-        <translation>Odak görüntünün en keskin yerine süzülür; çevresindeki parlak noktalar yumuşak dairelere dönüşür.</translation>
+        <source>The sharpest part of the picture stays in focus.</source>
+        <translation>Görüntünün en keskin yeri odakta kalır.</translation>
     </message>
     <message>
         <source>Restarting the live effect after sleep…</source>
