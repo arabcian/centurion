@@ -1,4 +1,5 @@
 #include "overviewpage.h"
+#include "glyphs.h"
 
 #include "advanceddiagnostics.h"
 #include "areaicon.h"
@@ -307,6 +308,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     auto sectionFont = areas->font();
     sectionFont.setBold(true);
     areas->setFont(sectionFont);
+    areas->setProperty("role", "heading");
     row->addWidget(areas);
     row->addStretch();
     row->addWidget(areaFilter_);
@@ -331,6 +333,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         noEvents_->setProperty("tone", "dim");
         noEvents_->setWordWrap(true);
         auto *recent = new QGroupBox(tr("Recent Events"));
+        glyphs::title(recent, "pulse");
         auto *recentLayout = new QVBoxLayout(recent);
         // Mirrored panels: one line of text over one list in each; what belongs to both stands below them.
         // Nothing went wrong: the panel says so and lists what each area reported instead of standing empty.
@@ -351,6 +354,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         recentLayout->addWidget(findings_, 1);
         events_->hide();
         auto *checked = new QGroupBox(tr("What Was Checked"));
+        glyphs::title(checked, "check");
         auto *checkedLayout = new QVBoxLayout(checked);
         auto *line = new QHBoxLayout;
         checkCount_ = new QLabel;

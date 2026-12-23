@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include "cpustressbox.h"
 #include "consolelog.h"
 #include "stresscoverage.h"
@@ -63,6 +64,7 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     auto *frame = new QGroupBox(tr("CPU Test"));
+    glyphs::title(frame, "chip");
     const bool card = theme::experimentalEnabled();  // one of three equal cards (testcard.h)
     frame->setObjectName(card ? QStringLiteral("box_grey") : QStringLiteral("box_yellow"));
     outer->addWidget(frame);

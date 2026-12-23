@@ -239,6 +239,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     font.setBold(true);
     font.setPointSize(font.pointSize() + 3);
     title->setFont(font);
+    title->setProperty("role", "heading");
     choices->addWidget(title);
     auto *hint = new QLabel(tr("Select a symptom to check existing records. These checks leave settings unchanged and let a sleeping GPU stay asleep."));
     hint->setWordWrap(true);

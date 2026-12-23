@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include "backuppage.h"
 #include "consolelog.h"
 #include "archiveidentity.h"
@@ -161,6 +162,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
 
     // ── Centurion configuration ──
     auto *cb = new QGroupBox(tr("Centurion Configuration"));
+    glyphs::title(cb, "save");
     auto *cv = new QGridLayout(cb);
     cv->setContentsMargins(8, 6, 8, 6);
     cv->setHorizontalSpacing(theme::GAP_S);
@@ -267,6 +269,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
 
     // ── System image ──
     auto *sb = new QGroupBox(tr("System Image (tar of /)"));
+    glyphs::title(sb, "save");
     auto *sv = new QVBoxLayout(sb);
     sv->setContentsMargins(8, 6, 8, 6);
     sv->setSpacing(4);

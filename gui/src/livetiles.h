@@ -78,7 +78,7 @@ private:
 // One processor on Home: the crest, a few readings beside it (below it in a narrow card) and the trace.
 class SensorCard : public QFrame {
 public:
-    SensorCard(const QString &title, Sparkline::Series series, QLabel *value, QWidget *parent = nullptr);
+    SensorCard(const QString &title, const char *glyph, Sparkline::Series series, QLabel *value, QWidget *parent = nullptr);
     CrestDial *dial() const { return dial_; }
     Sparkline *trace() const { return trace_; }
     // A row is shown while its labels are; `detail` is the small line under it.

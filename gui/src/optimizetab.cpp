@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include "presetapprovals.h"
 #include "presetstorage.h"
 #include "unlock.h"
@@ -1241,6 +1242,7 @@ void OptimizeTab::buildUi() {
     groups_->setDocumentMode(true);
     if (theme::experimentalEnabled()) {
         auto *box = new QGroupBox(tr("About This Setting"));
+        glyphs::title(box, "table");
         about_ = box;
         box->setObjectName(QStringLiteral("settingAbout"));
         auto *column = new QVBoxLayout(box);

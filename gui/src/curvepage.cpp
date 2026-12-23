@@ -1,4 +1,5 @@
 #include "curvepage.h"
+#include "glyphs.h"
 #include "curvevalues.h"
 #include "charts.h"
 #include "outputtables.h"
@@ -151,6 +152,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     table_->header()->setStretchLastSection(true);
     connect(table_, &QTreeWidget::currentItemChanged, this, &CurvePage::showCurve);
     detail_ = new QGroupBox(tr("Selected Curve"));
+    glyphs::title(detail_, "curve");
     auto *detail = new QVBoxLayout(detail_);
     detailText_ = new QLabel;
     detailText_->setWordWrap(true);
@@ -254,6 +256,7 @@ QWidget *CurvePage::testsPage(QWidget *cards) {
     page->setSpacing(theme::GAP_S);
     page->addWidget(cards);
     auto *group = new QGroupBox(tr("Test Results"));
+    glyphs::title(group, "check");
     auto *box = new QVBoxLayout(group);
     testResults_ = new QTreeWidget;
     testResults_->setAccessibleName(tr("Test Results"));

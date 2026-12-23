@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include "lightingtab.h"
 #include "spectrumzone4.h"
 #include "lightingfit.h"
@@ -525,6 +526,7 @@ void LightingTab::buildUi() {
 
     // ── device: profile / brightness / logo ──
     auto *dev = new QGroupBox(tr("Keyboard"));
+    glyphs::title(dev, "keyboard");
     auto *dl = new QHBoxLayout(dev);
     dl->setSpacing(5);
     profile_ = new QComboBox;
@@ -572,6 +574,7 @@ void LightingTab::buildUi() {
     mid->setSpacing(5);
 
     auto *kbBox = new QGroupBox(tr("Layout"));
+    glyphs::title(kbBox, "keyboard");
     layoutEditor_=kbBox;
     auto *kl = new QVBoxLayout(kbBox);
     kb_ = new KeyboardView;
@@ -628,6 +631,7 @@ void LightingTab::buildUi() {
     if (!theme::experimentalEnabled()) mid->addWidget(kbBox, 1);
 
     auto *fxBox = new QGroupBox(tr("Effects in This Profile"));
+    glyphs::title(fxBox, "list");
     effectsEditor_=fxBox;
     if (theme::experimentalEnabled()) {
         fxBox->setMinimumWidth(260);

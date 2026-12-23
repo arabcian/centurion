@@ -757,10 +757,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     log_->setObjectName("terminal");
     log_->setMaximumBlockCount(2000);
     ll->addWidget(log_);
-    log_->setMinimumHeight(54);
+    if (experimental) log_->setFixedHeight(log_->fontMetrics().lineSpacing() * 6 + theme::GAP_L);
+    else log_->setMinimumHeight(54);
     if (experimental) root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Diagnostics"), logBox, true));
     else log_->setMaximumHeight(90);
-    root->addWidget(logBox, experimental ? 1 : 0);
+    root->addWidget(logBox);
 
     monTimer_ = new QTimer(this);
     monTimer_->setInterval(MONITOR_MS);
