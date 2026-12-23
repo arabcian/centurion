@@ -45,7 +45,7 @@
 //! stdin:  {"op": "pm_limits"}   Drift detector: the SMU's present power, current and temperature limits from
 //!                               ryzen_smu's PM table. Read-only. See centurion_helpers::pmtable::sample.
 //!
-//! stdin:  {"op": "testing_knobs", "section": "pcie" | "nvme" | "nvidia" | "limits"}
+//! stdin:  {"op": "testing_knobs", "section": "pcie" | "nvme" | "limits"}
 //!                               Health → Advanced → Testing: discover the current values and
 //!                               ranges of the supported editors. Applies no settings.
 //!

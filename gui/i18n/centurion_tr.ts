@@ -3215,13 +3215,11 @@ Kernel uptime: %2
             <translation>Açtığınız araçlar burada görünecek.</translation>
         </message>
     <message>
-        <source>Controlled before-and-after experiments for PCIe, NVMe, NVIDIA, power limits, WMI and sleep.</source>
-        <translation>PCIe, NVMe, NVIDIA, güç limitleri, WMI ve uyku için denetimli öncesi-sonrası deneyleri.</translation>
-    </message>
-    <message>
         <source>Disk activity, delays, USB, Wi-Fi and audio, measured while a problem occurs.</source>
         <translation>Sorun yaşanırken ölçülen disk etkinliği, gecikmeler, USB, Wi-Fi ve ses.</translation>
     </message>
+        <message><source>Controlled before-and-after experiments for PCIe, NVMe, power limits, WMI and sleep, and presets for their settings.</source><translation>PCIe, NVMe, güç limitleri, WMI ve uyku için denetimli öncesi-sonrası deneyleri ve bu ayarların presetleri.</translation></message>
+        <message><source>Misc</source><translation>Misc</translation></message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -40374,8 +40372,6 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Starting the load test…</source><translation>Yük testi başlatılıyor…</translation></message>
         <message><source>%1 s</source><translation>%1 sn</translation></message>
         <message><source>Reading from %1 · %2 of %3 s · %4 °C, stops at %5 °C</source><translation>%1 okunuyor · %2 / %3 sn · %4 °C, %5 °C’de durur</translation></message>
-        <message><source>Experiment journal</source><translation>Deney günlüğü</translation></message>
-        <message><source>Show every finished A/B experiment and how often repeats agreed.</source><translation>Tamamlanan tüm A/B deneylerini ve tekrarların ne sıklıkla aynı sonucu verdiğini gösterir.</translation></message>
         <message><source>Saved experiments: %1</source><translation>Kayıtlı deney: %1</translation></message>
         <message><source>The run was not saved. %1</source><translation>Deney kaydedilemedi. %1</translation></message>
         <message><source>Measure drive latency</source><translation>Disk gecikmesini ölç</translation></message>
@@ -40387,14 +40383,10 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Stopped before completion.</source><translation>Tamamlanmadan durduruldu.</translation></message>
         <message><source>Restore all original values</source><translation>Tümünü başlangıca döndür</translation></message>
         <message><source>Dismiss</source><translation>Kapat</translation></message>
-        <message><source>An earlier session ended unexpectedly while Testing changes were in effect. The restart reset them.</source><translation>Test değişiklikleri etkinken önceki bir oturum beklenmedik şekilde sona erdi. Yeniden başlatma bu değişiklikleri sıfırladı.</translation></message>
         <message><source>Last change: %1</source><translation>Son değişiklik: %1</translation></message>
         <message><source>Also in effect: %1</source><translation>Etkin olan diğer değişiklikler: %1</translation></message>
-        <message><source>Testing has changed nothing that is still in effect.</source><translation>Test sayfasında yapılmış ve hâlâ etkin olan bir değişiklik yok.</translation></message>
         <message><source>Restoring the original values…</source><translation>İlk değerler geri yükleniyor…</translation></message>
         <message><source>All original values are back.</source><translation>Tüm ilk değerler geri yüklendi.</translation></message>
-        <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin. PCIe ve NVMe değişiklikleri, korumayı seçmezseniz 15 saniye sonra önceki değerine döner. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
-        <message><source>Unlock Centurion with your PIN to use Testing.</source><translation>Test sayfasını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
         <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events, the keys the desktop receives and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları, masaüstüne ulaşan tuşları ve varsa profil değişimini karşılaştırın.</translation></message>
         <message><source>Experimental</source><translation>Deneysel</translation></message>
         <message><source>Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Deneyler salt okunur modda başlar. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
@@ -40412,11 +40404,8 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Workload latency</source><translation>İş yükü gecikmesi</translation></message>
         <message><source>NVMe Thermal</source><translation>NVMe Isı Yönetimi</translation></message>
         <message><source>Read controllers</source><translation>Denetleyicileri oku</translation></message>
-        <message><source>NVIDIA Options</source><translation>NVIDIA Seçenekleri</translation></message>
         <message><source>Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücüyü veya bir modül seçeneğini değiştirmeden önce referansı kaydedin. Açılıştan sonra tekrar okuyun. Her deneyde tek değişkeni değiştirip uykudan dönüşü, profil oluşturucu erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
-        <message><source>Read running values</source><translation>Etkin değerleri oku</translation></message>
         <message><source>Save baseline</source><translation>Referansı kaydet</translation></message>
-        <message><source>A local NVIDIA baseline is saved.</source><translation>Yerel bir NVIDIA referansı kayıtlı.</translation></message>
         <message><source>Power Limit Drift</source><translation>Güç Limiti Değişimi</translation></message>
         <message><source>Sample firmware limits for one minute with the profile and charger steady. Repeat while deliberately changing the profile or charger to see expected transitions separately from unexplained drift.</source><translation>Profil ve şarj durumu sabitken firmware limitlerini bir dakika izleyin. Beklenen geçişleri görmek için profili veya şarj durumunu bilerek değiştirirken ölçümü tekrarlayın.</translation></message>
         <message><source>WMI Events</source><translation>WMI Olayları</translation></message>
@@ -40437,11 +40426,6 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>%1 · %2 samples</source><translation>%1 · %2 örnek</translation></message>
         <message><source>Capture stopped. Previous results are available.</source><translation>Ölçüm durduruldu. Önceki sonuçlar görüntülenebilir.</translation></message>
         <message><source>Reading controller capabilities and current thresholds…</source><translation>Denetleyici yetenekleri ve etkin eşikler okunuyor…</translation></message>
-        <message><source>Reading loaded module values…</source><translation>Yüklü modülün değerleri okunuyor…</translation></message>
-        <message><source>Saved as the comparison baseline.</source><translation>Karşılaştırma referansı olarak kaydedildi.</translation></message>
-        <message><source>Could not save the local baseline.</source><translation>Yerel referans kaydedilemedi.</translation></message>
-        <message><source>No readable options to save.</source><translation>Kaydedilecek okunabilir seçenek bulunamadı.</translation></message>
-        <message><source>Read complete.</source><translation>Okuma tamamlandı.</translation></message>
         <message><source>The WMI inventory changed. Capture a new quiet window.</source><translation>WMI envanteri değişti. Yeni bir sessiz kayıt alın.</translation></message>
         <message><source>ACPI netlink notifications are unavailable.</source><translation>ACPI netlink bildirimlerine erişilemiyor.</translation></message>
         <message><source>Keep the machine quiet for five seconds.</source><translation>Beş saniye boyunca cihazda işlem yapmayın.</translation></message>
@@ -40456,17 +40440,6 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
             <source>Adapter history (HC18)</source>
             <translation>Adaptör geçmişi (HC18)</translation>
         </message>
-        <message><source>Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücü güncellemesinden önce bir referans kaydedin. Buradaki düzenleyicide kaydedilen değişiklik, bir sonraki referansa kadar izlenir. Yeniden açılıştan sonra tekrar okuyun, her deneyde tek bir değişkeni değiştirin ve ilgili uyanma davranışını, profil aracı erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
-        <message><source>Tracked driver option changes: %1. Read the running values to see whether they were loaded.</source><translation>İzlenen sürücü seçeneği değişiklikleri: %1. Yüklenip yüklenmediklerini görmek için etkin değerleri okuyun.</translation></message>
-        <message><source>The change was saved, but it cannot be tracked after a restart.</source><translation>Değişiklik kaydedildi, ancak yeniden açılıştan sonra izlenemeyecek.</translation></message>
-        <message><source>Mark next sleep</source><translation>Sonraki uykuyu işaretle</translation></message>
-        <message><source>Notes the driver, kernel, GPU mode, options and video memory in use now, and matches them with the next time you put the computer to sleep. Starts no sleep and changes no setting.</source><translation>Şu anki sürücüyü, çekirdeği, GPU kipini, seçenekleri ve kullanılan görüntü belleğini kaydeder; bunları bilgisayarı bir sonraki uyutmanızla eşleştirir. Uyku başlatmaz ve ayar değiştirmez.</translation></message>
-        <message><source>Display returned</source><translation>Ekran geri geldi</translation></message>
-        <message><source>Display problem</source><translation>Ekran sorunu</translation></message>
-        <message><source>A sleep is marked. Read the running values after the computer wakes.</source><translation>Bir uyku işaretlendi. Bilgisayar uyandıktan sonra etkin değerleri okuyun.</translation></message>
-        <message><source>Cancel sleep mark</source><translation>Uyku işaretini kaldır</translation></message>
-        <message><source>The sleep trials could not be saved.</source><translation>Uyku denemeleri kaydedilemedi.</translation></message>
-        <message><source>Sleep mark removed.</source><translation>Uyku işareti kaldırıldı.</translation></message>
         <message><source>What is running now</source><translation>Şu anda çalışan yük</translation></message>
         <message><source>Choose this when you start or stop a load yourself. The report compares the readings under each load.</source><translation>Yükü kendiniz başlattığınızda veya durdurduğunuzda bunu seçin. Rapor her yükteki ölçümleri karşılaştırır.</translation></message>
         <message><source>Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone.</source><translation>Her örnekte NVML ile GPU gücünü, sürücünün sınırını, yükü ve sıcaklığı, ayrıca PCIe bağlantısının hızını ve hatalarını okur. Bunu yalnızca GPU zaten uyanıkken yapar. Bu çalışırken GPU uykuya geçemez. Kapalıyken GPU'ya dokunulmaz.</translation></message>
@@ -40482,7 +40455,6 @@ Test bitene kadar kapağı açık bırakın ve bilgisayara dokunmayın. Şimdi b
         <message><source>Shows the saved setup and what is different now, before anything starts.</source><translation>Hiçbir şey başlamadan önce kayıtlı düzeni ve şimdi neyin farklı olduğunu gösterir.</translation></message>
         <message><source>GPU power</source><translation>GPU gücü</translation></message>
         <message><source>CPU package power</source><translation>CPU paket gücü</translation></message>
-        <message><source>All original values are back. For NVIDIA options this is the saved value; the running module keeps its value until the driver is loaded again.</source><translation>Özgün değerlerin hepsi geri geldi. NVIDIA seçeneklerinde bu, kayıtlı değerdir. Çalışan modül, sürücü yeniden yüklenene kadar kendi değerini korur.</translation></message>
         <message><source>Restored Values</source><translation>Geri Alınan Değerler</translation></message>
         <message><source>Stop watching</source><translation>İzlemeyi durdur</translation></message>
         <message><source>%1 · %2, readings: %3</source><translation>%1 · %2, okuma: %3</translation></message>
@@ -40534,6 +40506,17 @@ Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya 
             <source>Saved watched runs: %1</source>
             <translation>Kayıtlı izleme koşusu: %1</translation>
         </message>
+        <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Misc?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. Önce çalışmalarınızı kaydedin. PCIe ve NVMe değişiklikleri, korumayı seçmezseniz 15 saniye sonra önceki değerine döner. Misc sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
+        <message><source>Links and Power</source><translation>Bağlantılar ve Güç</translation></message>
+        <message><source>Shows the speed, power state and error counters of every PCIe device, and which hardware is behind each address. Reading changes nothing.</source><translation>Her PCIe aygıtının hızını, güç durumunu, hata sayaçlarını ve her adresin hangi donanıma ait olduğunu gösterir. Okuma hiçbir şeyi değiştirmez.</translation></message>
+        <message><source>A/B Comparison</source><translation>A/B Karşılaştırması</translation></message>
+        <message><source>Drive Latency</source><translation>Sürücü Gecikmesi</translation></message>
+        <message><source>Experiment Journal</source><translation>Deney Günlüğü</translation></message>
+        <message><source>Every finished A/B experiment, and how often repeats agreed.</source><translation>Tamamlanan tüm A/B deneyleri ve tekrarların ne sıklıkla aynı sonucu verdiği.</translation></message>
+        <message><source>Presets</source><translation>Presetler</translation></message>
+        <message><source>An earlier session ended unexpectedly while Misc changes were in effect. The restart reset them.</source><translation>Misc sayfasındaki değişiklikler etkinken önceki bir oturum beklenmedik şekilde sona erdi. Yeniden başlatma bu değişiklikleri sıfırladı.</translation></message>
+        <message><source>The Misc tools have changed nothing that is still in effect.</source><translation>Misc sayfasında yapılmış ve hâlâ etkin olan bir değişiklik yok.</translation></message>
+        <message><source>Unlock Centurion with your PIN to use the Misc tools.</source><translation>Misc araçlarını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
     </context>
     <context>
         <name>TestingExperiment</name>
@@ -40568,13 +40551,11 @@ Centurion pil tüketimini A-B-B-A sırasıyla ölçer ve sonunda A değerine dö
 
 Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını değiştirmeyin, ekranın kararmasını engelleyin. B sorun çıkarırsa A en geç üç dakika içinde kendiliğinden geri gelir.</translation></message>
         <message><source>Restore original value</source><translation>İlk değeri geri yükle</translation></message>
-        <message><source>The value before the first change in Testing. All L1 states of a PCIe link are restored together.</source><translation>Test sayfasındaki ilk değişiklikten önceki değer. Bir PCIe bağlantısının tüm L1 durumları birlikte geri yüklenir.</translation></message>
         <message><source>Keep</source><translation>Koru</translation></message>
         <message><source>Revert now</source><translation>Şimdi geri al</translation></message>
         <message><source>Keep this change? The previous value returns in %1 s.</source><translation>Bu değişiklik korunsun mu? Önceki değer %1 sn içinde geri gelir.</translation></message>
         <message><source>Keeping the change…</source><translation>Değişiklik korunuyor…</translation></message>
         <message><source>Restoring the value…</source><translation>Değer geri yükleniyor…</translation></message>
-        <message><source>Kept. The original value can still be restored.</source><translation>Korundu. İlk değer daha sonra da geri yüklenebilir.</translation></message>
         <message><source>The previous value is back.</source><translation>Önceki değer geri yüklendi.</translation></message>
         <message><source>The trial has ended. The running value is shown.</source><translation>Deneme süresi doldu. Şu an geçerli olan değer gösteriliyor.</translation></message>
         <message><source>Temperatures are in Celsius. Select Off at the bottom of the range to disable a threshold. T1 must be below T2 when both are active.</source><translation>Sıcaklıklar santigrat cinsindendir. Eşiği devre dışı bırakmak için aralığın en altındaki Kapalı seçeneğini kullanın. İkisi de etkinse T1, T2’den düşük olmalıdır.</translation></message>
@@ -40609,19 +40590,18 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Disabled</source><translation>Kapalı</translation></message>
         <message><source>Enabled</source><translation>Açık</translation></message>
         <message><source>Temperatures are in kelvin. Set a threshold to 0 to disable it. Active thresholds must be within the controller range, and T1 must be below T2 when both are active.</source><translation>Sıcaklıklar Kelvin cinsindendir. Bir eşiği devre dışı bırakmak için 0 yazın. Etkin eşikler denetleyicinin aralığında olmalıdır. İkisi de etkinse T1, T2'den düşük olmalıdır.</translation></message>
-        <message><source>This saves a modprobe override for the next time NVIDIA loads. Leave the field blank to remove Centurion's override. Rebuild the initramfs first if it carries the module.</source><translation>Değer, NVIDIA modülünün sonraki yüklenmesi için modprobe yapılandırmasına kaydedilir. Centurion'un ayarını kaldırmak için alanı boş bırakın. Modül initramfs içinde yer alıyorsa önce initramfs'i yeniden oluşturun.</translation></message>
         <message><source>Use the firmware's Custom power profile. A profile change can replace a limit.</source><translation>Firmware'in Özel güç profilini kullanın. Profil değiştiğinde limitin üzerine yazılabilir.</translation></message>
         <message><source>Changes apply to the loaded PMF module. A module reload resets these values.</source><translation>Değişiklikler yüklü PMF modülüne uygulanır. Modül yeniden yüklendiğinde bu değerler sıfırlanır.</translation></message>
-        <message><source>No Centurion override</source><translation>Centurion ayarı yok</translation></message>
         <message><source>Running value</source><translation>Etkin değer</translation></message>
         <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
         <message><source>Allowed range %1–%2, step %3</source><translation>İzin verilen aralık %1–%2, adım %3</translation></message>
-        <message><source>Save for next load</source><translation>Sonraki yükleme için kaydet</translation></message>
         <message><source>Applying and checking the value…</source><translation>Değer uygulanıyor ve doğrulanıyor…</translation></message>
-        <message><source>Saved for the next module load.</source><translation>Modülün sonraki yüklenmesi için kaydedildi.</translation></message>
         <message><source>Applied and confirmed.</source><translation>Uygulandı ve doğrulandı.</translation></message>
         <message><source>The helper timed out and is still finishing. Refresh before retrying.</source><translation>Yardımcı işlem zaman aşımına uğradı ve hâlâ çalışıyor. Tekrar denemeden önce değerleri yenileyin.</translation></message>
-        <message><source>%1: original %2 · set in Testing %3 · now %4. %5</source><translation>%1: özgün %2 · Testing&apos;de yazılan %3 · şimdi %4. %5</translation></message>
+        <message><source>Connected hardware</source><translation>Bağlı donanım</translation></message>
+        <message><source>The value before the first change in Misc. All L1 states of a PCIe link are restored together.</source><translation>Misc sayfasındaki ilk değişiklikten önceki değer. Bir PCIe bağlantısının tüm L1 durumları birlikte geri yüklenir.</translation></message>
+        <message><source>%1: original %2 · set in Misc %3 · now %4. %5</source><translation>%1: özgün %2 · Misc'te yazılan %3 · şimdi %4. %5</translation></message>
+        <message><source>Kept until the next restart. Save it on the Presets tab to load it at startup.</source><translation>Yeniden başlatmaya kadar korunur. Açılışta yüklenmesi için Presetler sekmesinde kaydedin.</translation></message>
     </context>
     <context>
         <name>HelperStream</name>
@@ -40669,7 +40649,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Missing after sleep %1: %2.</source><translation>%1. uykudan sonra kayıp: %2.</translation></message>
         <message><source>Missing: %1</source><translation>Kayıp: %1</translation></message>
         <message><source>Only %1% of the sleep was deep.</source><translation>Uykunun yalnızca %%1 kadarı derindi.</translation></message>
-        <message><source>Restart to get them back. If it happens again, repeat the test without the settings changed in Testing.</source><translation>Geri gelmeleri için bilgisayarı yeniden başlatın. Tekrar olursa testi, Deneysel sayfasında değiştirilen ayarlar olmadan yineleyin.</translation></message>
         <message><source>Settings Changed by Sleep</source><translation>Uykuyla Değişen Ayarlar</translation></message>
         <message><source>Settings changed</source><translation>Ayarlar değişti</translation></message>
         <message><source>Sleep Cycles</source><translation>Uyku Döngüsü</translation></message>
@@ -40880,10 +40859,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Some PCIe values changed during a capture, were unreadable or belonged to a different device.</source><translation>Bazı PCIe değerleri ölçüm sırasında değişti, okunamadı veya farklı bir aygıta aitti.</translation></message>
         <message><source>Enter workload latency for both captures to compare it.</source><translation>Gecikmeyi karşılaştırmak için her iki ölçümün değerini girin.</translation></message>
         <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
-        <message><source>Compare suspend and resume with S0ix enabled, using the same VRAM load.</source><translation>S0ix açıkken, aynı VRAM yüküyle uykuya geçişi ve uykudan dönüşü karşılaştırın.</translation></message>
-        <message><source>Compare naturally occurring AER and Xid events across otherwise equivalent runs.</source><translation>Aynı koşullarda kendiliğinden oluşan AER ve Xid olaylarını karşılaştırın.</translation></message>
-        <message><source>Check the required profiler as your normal user. Relaxing the restriction grants wider access to GPU performance counters.</source><translation>Profil oluşturucuyu normal kullanıcı hesabıyla deneyin. Kısıtı gevşetmek GPU performans sayaçlarına erişimi genişletir.</translation></message>
-        <message><source>Check whether firmware messages add useful context to a repeatable GSP problem.</source><translation>Firmware mesajlarının tekrarlanabilen bir GSP sorununu açıklamaya yardım edip etmediğine bakın.</translation></message>
         <message><source>PCIe Link Experiment</source><translation>PCIe Bağlantı Deneyi</translation></message>
         <message><source>Target register read unavailable</source><translation>Hedef hız yazmacı okunamadı</translation></message>
         <message><source>Capture both A and B to compare readings.</source><translation>Karşılaştırmak için A ve B ölçümlerini alın.</translation></message>
@@ -40925,13 +40900,7 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Baseline</source><translation>Referans</translation></message>
         <message><source>Running</source><translation>Etkin</translation></message>
         <message><source>Source</source><translation>Kaynak</translation></message>
-        <message><source>How to test</source><translation>Test yöntemi</translation></message>
         <message><source>Unreadable</source><translation>Okunamıyor</translation></message>
-        <message><source>Running NVIDIA module version unavailable.</source><translation>Yüklü NVIDIA modülünün sürümü okunamadı.</translation></message>
-        <message><source>Driver version changed from %1 to %2.</source><translation>Sürücü sürümü %1 → %2 olarak değişti.</translation></message>
-        <message><source>Running driver %1</source><translation>Etkin sürücü %1</translation></message>
-        <message><source>Baseline and current values were read in the same boot.</source><translation>Referans ve etkin değerler aynı açılışta okundu.</translation></message>
-        <message><source>S0ix is disabled. This run cannot evaluate its VRAM threshold.</source><translation>S0ix kapalı. Bu ölçümde VRAM eşiği değerlendirilemez.</translation></message>
         <message><source>Module present</source><translation>Modül mevcut</translation></message>
         <message><source>D-Bus service present</source><translation>D-Bus hizmeti mevcut</translation></message>
         <message><source>D-Bus service absent</source><translation>D-Bus hizmeti görülmedi</translation></message>
@@ -41246,77 +41215,18 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
             <source>%1%</source>
             <translation>%%1</translation>
         </message>
-        <message><source>No override saved</source><translation>Kayıtlı değer yok</translation></message>
-        <message><source>Set by another source</source><translation>Başka bir kaynakta ayarlı</translation></message>
-        <message><source>Override removed before this boot</source><translation>Kayıt bu açılıştan önce kaldırıldı</translation></message>
-        <message><source>Override removed. Waiting for the next module load</source><translation>Kayıt kaldırıldı. Modülün yeniden yüklenmesi bekleniyor</translation></message>
-        <message><source>The tracked override is no longer in Centurion's file</source><translation>İzlenen değer artık Centurion dosyasında yok</translation></message>
-        <message><source>Saved. The running value cannot be read, so loading is not confirmed</source><translation>Kaydedildi. Etkin değer okunamadığı için yüklendiği doğrulanamıyor</translation></message>
-        <message><source>The same value was already running before the change</source><translation>Aynı değer değişiklikten önce de çalışıyordu</translation></message>
-        <message><source>Loaded. The running value matches</source><translation>Yüklendi. Etkin değer eşleşiyor</translation></message>
-        <message><source>Another source overrides the saved value</source><translation>Başka bir kaynak kayıtlı değeri geçersiz kılıyor</translation></message>
-        <message><source>Not loaded after a restart. Check whether the initramfs was rebuilt</source><translation>Yeniden açılıştan sonra yüklenmedi. initramfs'in yeniden oluşturulduğunu kontrol edin</translation></message>
-        <message><source>Saved. Waiting for the next module load</source><translation>Kaydedildi. Modülün yeniden yüklenmesi bekleniyor</translation></message>
-        <message><source>Saved, but not the running value</source><translation>Kaydedildi, ancak etkin değer farklı</translation></message>
-        <message><source>Option Changes</source><translation>Seçenek Değişiklikleri</translation></message>
-        <message><source>Saved by Centurion</source><translation>Centurion kaydı</translation></message>
         <message><source>Also set in</source><translation>Diğer kaynaklar</translation></message>
         <message><source>State</source><translation>Durum</translation></message>
-        <message><source>Before is the value that was running when a change was saved in the editor here. Without a tracked change it comes from the saved baseline.</source><translation>Önceki değer, buradaki düzenleyicide değişiklik kaydedildiği anda etkin değerdir. İzlenen bir değişiklik yoksa kaydedilmiş referanstan alınır.</translation></message>
         <message><source>Not set</source><translation>Ayarlı değil</translation></message>
-        <message><source>The saved configuration could not be read</source><translation>Kayıtlı yapılandırma okunamadı</translation></message>
-        <message><source>Related Driver Settings</source><translation>İlgili Sürücü Ayarları</translation></message>
-        <message><source>Shown for context only. Keep them unchanged during an experiment.</source><translation>Yalnızca bilgi içindir. Deney sırasında bunları değiştirmeyin.</translation></message>
-        <message><source>Came back</source><translation>Geri geldi</translation></message>
-        <message><source>not applicable</source><translation>uygulanmaz</translation></message>
-        <message><source>Sleep Trials</source><translation>Uyku Denemeleri</translation></message>
-        <message><source>Sleep started</source><translation>Uyku başlangıcı</translation></message>
         <message><source>Mode</source><translation>Kip</translation></message>
         <message><source>Duration</source><translation>Süre</translation></message>
-        <message><source>Hardware sleep</source><translation>Donanım uykusu</translation></message>
-        <message><source>Resume</source><translation>Uyanma</translation></message>
-        <message><source>Xid / GSP events</source><translation>Xid / GSP olayları</translation></message>
         <message><source>Display</source><translation>Ekran</translation></message>
-        <message><source>Differences after the wake</source><translation>Uyanma sonrası farklar</translation></message>
-        <message><source>Sleep Trials by Condition</source><translation>Koşula Göre Uyku Denemeleri</translation></message>
         <message><source>Driver</source><translation>Sürücü</translation></message>
         <message><source>GPU mode</source><translation>GPU kipi</translation></message>
-        <message><source>VRAM in use</source><translation>Kullanılan VRAM</translation></message>
-        <message><source>Options</source><translation>Seçenekler</translation></message>
-        <message><source>Trials</source><translation>Deneme</translation></message>
-        <message><source>Resumed</source><translation>Uyandı</translation></message>
-        <message><source>With GPU events</source><translation>GPU olaylı</translation></message>
-        <message><source>Display returned</source><translation>Ekran geri geldi</translation></message>
-        <message><source>Never resumed</source><translation>Hiç uyanmadı</translation></message>
-        <message><source>Sleep attempt failed</source><translation>Uyku girişimi başarısız</translation></message>
-        <message><source>No sleep recorded</source><translation>Kayıtlı uyku yok</translation></message>
-        <message><source>None saved</source><translation>Kayıtlı olay yok</translation></message>
         <message><source>Problem</source><translation>Sorun</translation></message>
-        <message><source>Not answered</source><translation>Yanıtlanmadı</translation></message>
         <message><source>Hybrid</source><translation>Hibrit</translation></message>
         <message><source>dGPU only</source><translation>Yalnızca dGPU</translation></message>
-        <message><source>Below 1 GiB</source><translation>1 GiB altı</translation></message>
-        <message><source>1 to 4 GiB</source><translation>1 - 4 GiB</translation></message>
-        <message><source>4 GiB or more</source><translation>4 GiB veya üzeri</translation></message>
-        <message><source>Waiting for your next sleep.</source><translation>Bir sonraki uykunuz bekleniyor.</translation></message>
-        <message><source>Put the computer to sleep as usual, then read the running values again after it wakes. Centurion does not start the sleep.</source><translation>Bilgisayarı her zamanki gibi uyutun, uyandıktan sonra etkin değerleri yeniden okuyun. Uykuyu Centurion başlatmaz.</translation></message>
-        <message><source>The marked sleep never resumed.</source><translation>İşaretlenen uykudan hiç uyanılmadı.</translation></message>
-        <message><source>The machine hung or lost power while asleep or while waking. This does not show that the GPU was the cause.</source><translation>Makine uykuda ya da uyanırken kilitlendi veya gücü kesildi. Bu, nedenin GPU olduğunu göstermez.</translation></message>
-        <message><source>The kernel counted a failed sleep attempt.</source><translation>Çekirdek başarısız bir uyku girişimi saydı.</translation></message>
-        <message><source>The computer may not have slept, so this trial says nothing about the resume.</source><translation>Bilgisayar uyumamış olabilir; bu deneme uyanma hakkında bir şey söylemez.</translation></message>
-        <message><source>No sleep was recorded for the last mark before the restart.</source><translation>Son işaret için yeniden başlatmadan önce kayıtlı uyku yok.</translation></message>
-        <message><source>A missing record is not counted as a failure. The sleep hook (centurion-sleep-log) must be installed.</source><translation>Eksik kayıt başarısızlık sayılmaz. Uyku kancası (centurion-sleep-log) kurulu olmalıdır.</translation></message>
-        <message><source>GPU events were saved around the last marked sleep.</source><translation>Son işaretlenen uyku çevresinde GPU olayları kaydedildi.</translation></message>
-        <message><source>The last marked sleep resumed.</source><translation>Son işaretlenen uykudan uyanıldı.</translation></message>
-        <message><source>Say whether the display returned. A resume record alone does not show that.</source><translation>Ekranın geri gelip gelmediğini belirtin. Uyanma kaydı tek başına bunu göstermez.</translation></message>
-        <message><source>GPU Errors by Driver Option</source><translation>Sürücü Seçeneğine Göre GPU Hataları</translation></message>
         <message><source>Periods</source><translation>Dönem</translation></message>
-        <message><source>GPU active</source><translation>GPU etkin süresi</translation></message>
-        <message><source>AER correctable</source><translation>AER düzeltilebilir</translation></message>
-        <message><source>AER uncorrectable</source><translation>AER düzeltilemez</translation></message>
-        <message><source>Log lines</source><translation>Günlük satırı</translation></message>
-        <message><source>%1 (%2 per hour)</source><translation>%1 (saatte %2)</translation></message>
-        <message><source>Each reading here extends the period of the running boot. Compare the rates per hour of GPU active time, not the counts, and only under a similar load. Lines less than five minutes apart are one event. Saved events can be missing for the time Centurion was not running.</source><translation>Buradaki her okuma, çalışan açılışın dönemini uzatır. Sayıları değil, GPU'nun etkin olduğu saat başına oranları ve yalnızca benzer yükte karşılaştırın. Aralarında beş dakikadan az olan satırlar tek olaydır. Centurion çalışmazken oluşan olaylar kayıtta olmayabilir.</translation></message>
         <message><source>CPU load (%)</source><translation>CPU yükü (%)</translation></message>
         <message><source>CPU load</source><translation>CPU yükü</translation></message>
         <message><source>CPU and GPU load</source><translation>CPU ve GPU yükü</translation></message>
@@ -41334,7 +41244,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>The firmware sets %1 W for the CPU alone and %2 W for CPU and GPU together.</source><translation>Firmware tek başına CPU için %1 W, CPU ve GPU birlikteyken %2 W belirliyor.</translation></message>
         <message><source>CPU load also fell from %1% to %2%, so lower demand can explain it.</source><translation>CPU yükü de %%1 değerinden %%2 değerine düştü; daha düşük talep bunu açıklayabilir.</translation></message>
         <message><source>The CPU used %1 W less with the GPU under load (%2 W → %3 W).</source><translation>GPU yük altındayken CPU %1 W daha az kullandı (%2 W → %3 W).</translation></message>
-        <message><source>GPU state</source><translation>GPU durumu</translation></message>
         <message><source>Reading source changed</source><translation>Okuma kaynağı değişti</translation></message>
         <message><source>Readings missing</source><translation>Okumalar eksik</translation></message>
         <message><source>Fan Response</source><translation>Fan Tepkisi</translation></message>
@@ -41399,12 +41308,9 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Other</source><translation>Diğer</translation></message>
         <message><source>Restored Values</source><translation>Geri Alınan Değerler</translation></message>
         <message><source>Original</source><translation>Özgün</translation></message>
-        <message><source>Set in Testing</source><translation>Testing&apos;de yazılan</translation></message>
         <message><source>Now</source><translation>Şimdi</translation></message>
         <message><source>Now was read after the restore. A value that something else has set since is left as it is.</source><translation>Şimdi sütunu geri almadan sonra okundu. Sonradan başka bir şeyin değiştirdiği değere dokunulmaz.</translation></message>
-        <message><source>Saved value restored. The running module keeps its value until the driver is loaded again.</source><translation>Kayıtlı değer geri alındı. Çalışan modül, sürücü yeniden yüklenene kadar kendi değerini korur.</translation></message>
         <message><source>Restored</source><translation>Geri alındı</translation></message>
-        <message><source>%1 (saved)</source><translation>%1 (kayıtlı)</translation></message>
         <message><source>A/B Summary</source><translation>A/B Özeti</translation></message>
         <message><source>Capture</source><translation>Ölçüm</translation></message>
         <message><source>Battery draw</source><translation>Pil tüketimi</translation></message>
@@ -41470,10 +41376,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>%1: only the APST latency tolerance changed.</source><translation>%1: yalnızca APST gecikme toleransı değişti.</translation></message>
         <message><source>%1: no setting changed, so the difference between them is chance or workload.</source><translation>%1: hiçbir ayar değişmedi. Aradaki fark rastlantı veya iş yükü farkıdır.</translation></message>
         <message><source>Repeat with the old value to confirm.</source><translation>Doğrulamak için eski değerle yineleyin.</translation></message>
-        <message><source>Selected mode</source><translation>Seçili kip</translation></message>
-        <message><source>Entered mode</source><translation>Girilen kip</translation></message>
-        <message><source>The selected mode is the setting when the sleep began, the entered mode is what the kernel logged. Hardware sleep is the measured share of the time; it stays unknown when nothing reports it. Events are searched until 5 minutes after the wake and need Centurion&apos;s saved event log.</source><translation>Seçili kip, uyku başladığındaki ayardır. Girilen kip, çekirdeğin günlüğe yazdığıdır. Donanım uykusu, sürenin ölçülen payıdır. Hiçbir kaynak bildirmezse bilinmiyor kalır. Olaylar uyanıştan 5 dakika sonrasına kadar aranır ve Centurion&apos;ın kayıtlı olay günlüğünü gerektirir.</translation></message>
-        <message><source>Mode is the entered one, or the selected one when the kernel&apos;s log did not show it. Each result is counted out of the trials where it is known. Compare two rows only when one condition differs. A few trials do not prove a difference. VRAM in use was read when the sleep was marked.</source><translation>Kip, girilen kiptir. Çekirdek günlüğü göstermediyse seçili kiptir. Her sonuç, bilindiği denemeler içinde sayılır. İki satırı yalnızca tek koşul farklıysa karşılaştırın. Birkaç deneme bir farkı kanıtlamaz. Kullanılan VRAM, uyku işaretlenirken okundu.</translation></message>
         <message><source>at least %1 s</source><translation>en az %1 sn</translation></message>
         <message><source>readings interrupted</source><translation>okuma kesildi</translation></message>
         <message><source>then back to %1</source><translation>sonra yine %1</translation></message>
@@ -41514,6 +41416,9 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Only the first %1 of %2 events are listed.</source><translation>%2 olaydan yalnızca ilk %1 tanesi listelendi.</translation></message>
         <message><source>Conditions</source><translation>Koşullar</translation></message>
         <message><source>Condition</source><translation>Koşul</translation></message>
+        <message><source>Hardware</source><translation>Donanım</translation></message>
+        <message><source>Set in Misc</source><translation>Misc'te yazılan</translation></message>
+        <message><source>Restart to get them back. If it happens again, repeat the test without the settings changed in Misc.</source><translation>Geri gelmeleri için bilgisayarı yeniden başlatın. Tekrar olursa testi, Misc sayfasında değiştirilen ayarlar olmadan yineleyin.</translation></message>
     </context>
     <context>
         <name>SmuTelemetryTab</name>
@@ -49000,4 +48905,64 @@ A scene that uses the preset can be approved the same way: apply it once from th
         <translation>kurulu, yüklenmemiş</translation>
     </message>
 </context>
+    <context>
+        <name>PciHardware</name>
+        <message><source>Port without a connected device</source><translation>Bağlı aygıtı olmayan port</translation></message>
+    </context>
+    <context>
+        <name>TestingPresets</name>
+        <message><source>System</source><translation>Sistem</translation></message>
+        <message><source>Hardware</source><translation>Donanım</translation></message>
+        <message><source>Setting</source><translation>Ayar</translation></message>
+        <message><source>Original</source><translation>Özgün</translation></message>
+        <message><source>Now</source><translation>Şimdi</translation></message>
+        <message><source>Preset / hardware</source><translation>Preset / donanım</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>Save as preset…</source><translation>Preset olarak kaydet…</translation></message>
+        <message><source>Apply now</source><translation>Şimdi uygula</translation></message>
+        <message><source>Load at startup</source><translation>Açılışta yükle</translation></message>
+        <message><source>Delete</source><translation>Sil</translation></message>
+        <message><source>A restart resets every setting changed here. Change settings on the other tabs, keep them, and save them as a preset. A preset can be applied by hand or loaded at every startup. It is written only to the hardware it was saved for.</source><translation>Yeniden başlatma, burada değiştirilen tüm ayarları sıfırlar. Ayarları diğer sekmelerde değiştirip koruyun, ardından preset olarak kaydedin. Preset elle uygulanabilir veya her açılışta yüklenebilir. Yalnızca kaydedildiği donanıma yazılır.</translation></message>
+        <message><source>Settings in Effect</source><translation>Etkin Ayarlar</translation></message>
+        <message><source>Saved Presets</source><translation>Kayıtlı Presetler</translation></message>
+        <message><source>No changed setting is in effect.</source><translation>Etkin bir ayar değişikliği yok.</translation></message>
+        <message><source>Settings: %1</source><translation>Ayar: %1</translation></message>
+        <message><source>Loaded at startup</source><translation>Açılışta yüklenir</translation></message>
+        <message><source>No preset is saved yet.</source><translation>Henüz kayıtlı preset yok.</translation></message>
+        <message><source>“%1” was loaded at this startup.</source><translation>“%1” bu açılışta yüklendi.</translation></message>
+        <message><source>“%1” was not loaded completely at this startup.</source><translation>“%1” bu açılışta tam olarak yüklenemedi.</translation></message>
+        <message><source>“%1” is set to load at startup. It was not loaded at this one.</source><translation>“%1” açılışta yüklenecek şekilde ayarlı. Bu açılışta yüklenmedi.</translation></message>
+        <message><source>Stop loading at startup</source><translation>Açılışta yüklemeyi bırak</translation></message>
+        <message><source>Unlock the experimental settings first.</source><translation>Önce deneysel ayarların kilidini açın.</translation></message>
+        <message><source>Working…</source><translation>İşleniyor…</translation></message>
+        <message><source>Save Preset</source><translation>Preseti Kaydet</translation></message>
+        <message><source>Name of the preset</source><translation>Presetin adı</translation></message>
+        <message><source>Replace the preset “%1” with the settings in effect now?</source><translation>“%1” preseti, şu anda etkin olan ayarlarla değiştirilsin mi?</translation></message>
+        <message><source>Saved “%1”. Settings in it: %2.</source><translation>“%1” kaydedildi. İçindeki ayar sayısı: %2.</translation></message>
+        <message><source>Left out, because something else changed them since: %1</source><translation>Sonradan başka bir şey değiştirdiği için kaydedilmeyenler: %1</translation></message>
+        <message><source>Apply Preset</source><translation>Preseti Uygula</translation></message>
+        <message><source>These settings are written now, without the 15-second trial:
+
+%1
+
+A device can be interrupted for a moment. Save your work first. Apply “%2”?</source><translation>Bu ayarlar, 15 saniyelik deneme olmadan hemen yazılır:
+
+%1
+
+Bir aygıt kısa süre kesintiye uğrayabilir. Önce çalışmalarınızı kaydedin. “%2” uygulansın mı?</translation></message>
+        <message><source>“%1” is in effect.</source><translation>“%1” etkin.</translation></message>
+        <message><source>“%1” was not applied completely.</source><translation>“%1” tam olarak uygulanamadı.</translation></message>
+        <message><source>Load at Startup</source><translation>Açılışta Yükle</translation></message>
+        <message><source>Centurion writes the settings of “%1” at every startup, after the Optimizations preset. This turns on the centurion-tune service and needs the administrator password.
+
+Use only settings that have run without problems. If the machine does not start properly, the boot guard pauses this preset together with the others. Continue?</source><translation>Centurion, “%1” presetindeki ayarları her açılışta, Optimizasyonlar presetinden sonra yazar. Bu işlem centurion-tune hizmetini açar ve yönetici parolası gerektirir.
+
+Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgisayar düzgün açılmazsa açılış koruması bu preseti diğerleriyle birlikte duraklatır. Devam edilsin mi?</translation></message>
+        <message><source>No preset is loaded at startup now.</source><translation>Artık açılışta preset yüklenmiyor.</translation></message>
+        <message><source>“%1” is loaded from the next startup on.</source><translation>“%1” bir sonraki açılıştan itibaren yüklenir.</translation></message>
+        <message><source>“%1” is chosen, but the centurion-tune service could not be turned on. Turn it on to load the preset.</source><translation>“%1” seçildi, ancak centurion-tune hizmeti açılamadı. Presetin yüklenmesi için hizmeti açın.</translation></message>
+        <message><source>Delete Preset</source><translation>Preseti Sil</translation></message>
+        <message><source>Delete “%1”? The settings in effect now do not change.</source><translation>“%1” silinsin mi? Şu anda etkin olan ayarlar değişmez.</translation></message>
+        <message><source>“%1” is deleted.</source><translation>“%1” silindi.</translation></message>
+    </context>
 </TS>

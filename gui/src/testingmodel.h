@@ -24,16 +24,18 @@ PowerSample powerSample(const QString &root = {});
 QList<double> newReadings(const QList<PowerSample> &samples);
 constexpr int MinReadings = 5;
 
-/// What Testing changed, from root's journal (centurion_helpers::testing_journal). Newest change first.
+/// What the Misc tools changed, from root's journal (centurion_helpers::testing_journal). Newest change first.
 struct ChangeLog {
     QStringList active;    // can be restored now
     QStringList crashed;   // in effect when an earlier session ended unexpectedly
     QString crashedBoot;
-    QList<QJsonObject> nvidia; // the saved driver overrides among them
+    QList<QJsonObject> changes; // the entries behind `active`
 };
 ChangeLog changeLog(const QString &root = {});
-/// The "results" of tune-helper testing_restore: the original value, the one set in Testing and the one read afterwards.
+/// The "results" of tune-helper testing_restore: the original value, the one set in Misc and the one read afterwards.
 diag::Report restoreReport(const QJsonArray &results);
+/// A journal or preset value as a reader needs it: "Gen 4", "Enabled", "70 °C / 80 °C".
+QString valueText(const QString &kind, const QJsonValue &value);
 
 /// Latencies the user measured with another program, one number per line.
 struct Workload {
@@ -121,35 +123,6 @@ QList<NvmeRun> savedNvmeRuns(const QJsonObject &saved);
 void nvmeCurve(const NvmeRun &run, diag::Report &out);
 /// Adds what the watched runs, oldest first, say about HCTM and APST.
 void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out);
-QJsonObject nvidiaSnapshot(const QString &root = {});
-/// Driver option changes saved in the Testing editor, by "NVreg_…" name, kept across restarts:
-/// {before: the running value then, old / saved: Centurion's override ("" = none), boot, version}.
-/// Returns `records` with this save added; a save that returns to the old override before it was loaded drops it.
-QJsonObject nvidiaTrack(QJsonObject records, const QString &name, const QString &old, const QString &saved, const QJsonObject &snapshot);
-/// `config`: tune-helper "nvreg_describe" (every modprobe.d and kernel command line source); empty = not read.
-diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now, const QJsonObject &config = {}, const QJsonObject &records = {});
-
-/// What is known about past sleeps, for the trials the user marked.
-struct SleepEvidence {
-    QList<QJsonObject> sleeps, died;   // sleep.log and sleep-failed.log, oldest first
-    QString inflight, boot;            // "<boot> <time> <kind>" of a sleep without a resume; the current boot
-    QList<diagsrc::LogLine> events;    // saved Xid and GSP events
-    bool eventsRead = false;           // false: no saved event log, so "none" would be a guess
-    struct Difference { qint64 before, after; QStringList text; };
-    QList<Difference> differences;     // HC13
-};
-/// Sleep trials, oldest first: {t, boot, driver, kernel, gpu_mode, options, vram_mib, fail} when marked; then `state`
-/// ("" waiting, "resumed", "refused", "lost", "unrecorded") with the matched sleep, its events and the user's `display`
-/// answer ("ok" / "problem"). A trial takes the first sleep of its own boot after the mark; a result once found is kept.
-QJsonArray sleepResolve(const QJsonArray &trials, const SleepEvidence &evidence);
-void sleepTrials(const QJsonArray &trials, diag::Report &out);
-
-/// GPU errors against GPU active time, one period per boot and set of driver options (T08). `now` is one reading: {t, boot,
-/// boot_t, driver, kernel, recovery, logs, active_ms, cor, unc: totals since boot, absent when unreadable; events: times (s) of
-/// this boot's saved Xid / GSP lines, absent when the log was not read}. The first reading of a boot counts from its start.
-QJsonArray errorPeriods(QJsonArray periods, const QJsonObject &now);
-void errorRates(const QJsonArray &periods, diag::Report &out);
-
 struct LimitSample {
     PowerSample power;
     QMap<QString, double> limits; // the name ends with the unit

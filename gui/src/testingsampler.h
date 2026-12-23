@@ -1,5 +1,5 @@
 #pragma once
-// Live readings for Testing (Power Limit Drift, NVIDIA sleep trials). Call from a worker thread, one call at a time.
+// Live readings for Testing (Power Limit Drift). Call from a worker thread, one call at a time.
 #include "lightingsources.h"
 #include "testingmodel.h"
 #include <memory>
@@ -20,11 +20,3 @@ private:
     QString address_;
     lightingsources::CpuTicks ticks_;
 };
-
-/// The conditions a sleep trial starts from: driver, kernel, GPU mode, options, and the video memory in use when
-/// the GPU is already awake (its driver session is closed again at once). Writes nothing and starts no sleep.
-QJsonObject sleepTrialStart();
-/// The sleep log, saved GPU events and before / after sleep differences.
-healthtesting::SleepEvidence sleepEvidence();
-/// One reading for healthtesting::errorPeriods. Reads sysfs and the saved event log only, so it never wakes the GPU.
-QJsonObject errorReading(const QJsonObject &nvidiaSnapshot);

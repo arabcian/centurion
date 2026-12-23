@@ -2,9 +2,11 @@
 
 #include "privileged.h"
 #include "operationevents.h"
+#include "pcihardware.h"
 #include "testingmodel.h"
 #include "trialbar.h"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -36,18 +38,12 @@ QLabel *label(const QString &text, QWidget *owner) {
     return out;
 }
 
-bool equalValues(const QJsonArray &a, const QJsonArray &b) {
-    if (a == b) return true;
-    // NVIDIA's writer normalizes hexadecimal/boolean text to decimal.
-    if (a.size() != 1 || b.size() != 1 || !a.at(0).isString() || !b.at(0).isString()) return false;
-    const auto parse = [](QString text, bool *ok) {
-        if (text.compare(QLatin1String("y"), Qt::CaseInsensitive) == 0) text = QStringLiteral("1");
-        if (text.compare(QLatin1String("n"), Qt::CaseInsensitive) == 0) text = QStringLiteral("0");
-        return text.toLongLong(ok, text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive) ? 16 : 10);
-    };
-    bool aOk = false, bOk = false;
-    const auto left = parse(a.at(0).toString(), &aOk), right = parse(b.at(0).toString(), &bOk);
-    return aOk && bOk && left == right;
+/// "Samsung SSD 990 PRO (nvme0) · ASPM L1 · 0000:00:01.1 → 0000:02:00.0": the hardware first, the address last.
+QString targetText(const QJsonObject &item) {
+    const auto text = item.value("label").toString(), hardware = pcihardware::title(item.value("id").toString());
+    if (hardware.isEmpty()) return text;
+    const auto split = text.lastIndexOf(QStringLiteral(" · "));
+    return split < 0 ? hardware : QStringLiteral("%1 · %2 · %3").arg(hardware, text.mid(split + 3), text.left(split));
 }
 
 QString choiceText(const QJsonValue &value) {
@@ -59,15 +55,19 @@ QString choiceText(const QJsonValue &value) {
 }
 
 TestingKnobDialog::TestingKnobDialog(const QString &section, QWidget *parent)
-    : QDialog(parent), section_(section), target_(new QComboBox(this)), status_(label({}, this)),
+    : QDialog(parent), section_(section), target_(new QComboBox(this)), hardware_(label({}, this)), status_(label({}, this)),
       hint_(label({}, this)), form_(new QFormLayout), trialRow_(new QWidget(this)),
       trialText_(label({}, trialRow_)), trialTimer_(new QTimer(this)) {
     setWindowTitle(tr("Experimental Settings"));
-    resize(580, 330);
+    resize(760, 380);
     auto *outer = new QVBoxLayout(this);
-    auto *selection = new QFormLayout;
-    selection->addRow(tr("Setting or device"), target_);
-    outer->addLayout(selection);
+    selection_ = new QFormLayout;
+    selection_->addRow(tr("Setting or device"), target_);
+    selection_->addRow(tr("Connected hardware"), hardware_);
+    selection_->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    // Long names must not stretch the window. The list opens as wide as its longest entry.
+    target_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    outer->addLayout(selection_);
     outer->addWidget(hint_);
     outer->addLayout(form_);
     if (section_ == QLatin1String("pcie")) {
@@ -110,7 +110,7 @@ TestingKnobDialog::TestingKnobDialog(const QString &section, QWidget *parent)
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     refresh_ = buttons->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
     undo_ = buttons->addButton(tr("Restore original value"), QDialogButtonBox::ActionRole);
-    undo_->setToolTip(tr("The value before the first change in Testing. All L1 states of a PCIe link are restored together."));
+    undo_->setToolTip(tr("The value before the first change in Misc. All L1 states of a PCIe link are restored together."));
     if (section_ == QLatin1String("pcie")) {
         compare_ = buttons->addButton(tr("Run A/B…"), QDialogButtonBox::ActionRole);
         compare_->setToolTip(tr("Measure battery draw with the running value (A) and the selected value (B), then return to A."));
@@ -158,9 +158,10 @@ void TestingKnobDialog::refresh(const QString &selected, const QString &confirme
                     const auto items = result.json.value("items").toArray();
                     for (const auto &entry : items) {
                         const auto row = entry.toObject();
-                        target_->addItem(row.value("label").toString(), row);
+                        target_->addItem(targetText(row), row);
                         if (token(row) == selected) target_->setCurrentIndex(target_->count() - 1);
                     }
+                    target_->view()->setMinimumWidth(target_->view()->sizeHintForColumn(0) + 32);
                 }
             }
             const QString problem = !result.ok() ? result.message() : target_->count() == 0
@@ -177,6 +178,14 @@ void TestingKnobDialog::showFields() {
     while (form_->rowCount()) form_->removeRow(0);
     selected_ = target_->currentData().toJsonObject();
     const QString kind = selected_.value("kind").toString();
+    QStringList hardware;
+    for (const auto &f : pcihardware::behind(selected_.value("id").toString())) {
+        QStringList parts{f.node.isEmpty() ? f.name : QStringLiteral("%1 (%2)").arg(f.name, f.node), f.type, f.driver, f.address};
+        parts.removeAll(QString());
+        hardware << parts.join(QStringLiteral(" · "));
+    }
+    hardware_->setText(hardware.join(QLatin1Char('\n')));
+    selection_->setRowVisible(hardware_, !hardware.isEmpty());
     if (observeTrace_) observeTrace_->setVisible(kind == QLatin1String("pcie") && selected_.value("trace_available").toBool());
     if (kind == QLatin1String("pcie"))
         hint_->setText(tr("A live speed change can retrain the link and temporarily interrupt the device. A GPU driving the display can briefly blank or freeze it."));
@@ -190,8 +199,6 @@ void TestingKnobDialog::showFields() {
         hint_->setText(tr("Enter a latency tolerance in microseconds, auto, or any. A value of 0 disables APST on this controller."));
     else if (kind == QLatin1String("nvme"))
         hint_->setText(tr("Temperatures are in Celsius. Select Off at the bottom of the range to disable a threshold. T1 must be below T2 when both are active."));
-    else if (kind == QLatin1String("nvidia"))
-        hint_->setText(tr("This saves a modprobe override for the next time NVIDIA loads. Leave the field blank to remove Centurion's override. Rebuild the initramfs first if it carries the module."));
     else if (kind == QLatin1String("firmware") || kind == QLatin1String("wmae"))
         hint_->setText(tr("Use the firmware's Custom power profile. A profile change can replace a limit."));
     else if (kind == QLatin1String("pmf"))
@@ -218,11 +225,6 @@ void TestingKnobDialog::showFields() {
         } else if (field.value("text").toBool()) {
             auto *input = new QLineEdit(current.at(i).toString(), this);
             input->setMaxLength(24);
-            if (kind != QLatin1String("nvme-apst")) {
-                input->setPlaceholderText(tr("No Centurion override"));
-                const auto running = field.value("running").toString();
-                form_->addRow(tr("Running value"), label(running.isEmpty() ? tr("Unknown") : running, this));
-            }
             form_->addRow(name, input);
             connect(input, &QLineEdit::textChanged, this, [this] { syncButtons(); });
             inputs_.append(input);
@@ -255,7 +257,6 @@ void TestingKnobDialog::showFields() {
             inputs_.append(input);
         }
     }
-    apply_->setText(kind == QLatin1String("nvidia") ? tr("Save for next load") : tr("Apply"));
     syncButtons();
 }
 
@@ -306,7 +307,7 @@ void TestingKnobDialog::syncButtons() {
     for (auto *input : inputs_) input->setEnabled(!locked && !stale_);
     if (observeTrace_) observeTrace_->setEnabled(!locked && !stale_);
     refresh_->setEnabled(!locked);
-    apply_->setEnabled(!locked && !stale_ && !edit.isEmpty() && edit.size() == now.size() && !equalValues(edit, now));
+    apply_->setEnabled(!locked && !stale_ && !edit.isEmpty() && edit.size() == now.size() && edit != now);
     if (compare_) compare_->setEnabled(apply_->isEnabled());
     undo_->setEnabled(!locked && !stale_ && selected_.contains("original"));
     keep_->setEnabled(allowed_ && !writing_ && !reading_);
@@ -343,18 +344,15 @@ void TestingKnobDialog::control(const QString &op) {
     status_->setText(op == QLatin1String("testing_keep") ? tr("Keeping the change…") : tr("Restoring the value…"));
     syncButtons();
     privileged::runUntilExit(privileged::helperPath(QStringLiteral("tune-helper")), request, this,
-        [this, op, restore](const privileged::Result &result) {
+        [this, op](const privileged::Result &result) {
             writing_ = false;
-            if (restore && result.ok() && selected_.value("kind") == QLatin1String("nvidia"))
-                Q_EMIT nvidiaSaved(selected_.value("id").toString(), selected_.value("values").toArray().at(0).toString(),
-                                   selected_.value("original").toArray().at(0).toString());
             if (!allowed_) { reject(); return; }
             QStringList restored;
             for (const auto &table : healthtesting::restoreReport(result.json.value("results").toArray()).tables)
                 for (const auto &row : table.rows)
-                    restored << tr("%1: original %2 · set in Testing %3 · now %4. %5").arg(row.at(0), row.at(1), row.at(2), row.at(3), row.at(4));
+                    restored << tr("%1: original %2 · set in Misc %3 · now %4. %5").arg(row.at(0), row.at(1), row.at(2), row.at(3), row.at(4));
             refresh(token(selected_), !restored.isEmpty() ? restored.join(QLatin1Char('\n')) : !result.ok() ? result.message()
-                : op == QLatin1String("testing_keep") ? tr("Kept. The original value can still be restored.")
+                : op == QLatin1String("testing_keep") ? tr("Kept until the next restart. Save it on the Presets tab to load it at startup.")
                 : result.json.value("already_ended").toBool() ? tr("The trial has ended. The running value is shown.")
                 : tr("The previous value is back."));
         }, 65000, [this] {
@@ -392,7 +390,7 @@ void TestingKnobDialog::apply() {
     const QString kind = selected_.value("kind").toString();
     const auto original = selected_.value("values").toArray();
     const auto values = editedValues();
-    if (values.isEmpty() || values.size() != original.size() || equalValues(values, original)) return;
+    if (values.isEmpty() || values.size() != original.size() || values == original) return;
 
     const auto id = selected_.value("id");
     QString helper = QStringLiteral("sysadmin-config-helper");
@@ -409,11 +407,9 @@ void TestingKnobDialog::apply() {
     status_->setText(kind == QLatin1String("pcie") ? tr("Applying and observing the PCIe link…")
                                                     : tr("Applying and checking the value…"));
     syncButtons();
-    privileged::runUntilExit(privileged::helperPath(helper), request, this, [this, key, kind, original, values](const privileged::Result &result) {
+    privileged::runUntilExit(privileged::helperPath(helper), request, this, [this, key](const privileged::Result &result) {
         writing_ = false;
         const auto operation = result.json.value("pcie_change").toObject();
-        if (result.ok() && kind == QLatin1String("nvidia"))
-            Q_EMIT nvidiaSaved(selected_.value("id").toString(), original.at(0).toString(), values.at(0).toString());
         if (!allowed_) {
             reject();
             return;
@@ -436,9 +432,7 @@ void TestingKnobDialog::apply() {
             if (!result.ok()) message += QLatin1Char('\n') + result.message();
             refresh(key, message);
         } else if (result.ok()) {
-            const auto confirmed = kind == QLatin1String("nvidia") ? tr("Saved for the next module load.")
-                                                                  : tr("Applied and confirmed.");
-            refresh(key, confirmed);
+            refresh(key, tr("Applied and confirmed."));
         } else {
             stale_ = true;
             const auto rows = result.json.value("results").toArray();

@@ -22,6 +22,7 @@ class QLabel;
 class QPushButton;
 class QTabWidget;
 class QTimer;
+class TestingPresets;
 
 class TestingPage : public QWidget {
     Q_OBJECT
@@ -42,9 +43,10 @@ private:
         QString guide;
         DiagReportView *view = nullptr;
     };
-    enum Index { Pcie, Nvme, Nvidia, Limits, Wmi, Sleep, TabCount };
+    /// The first four are the tabs of the PCIe page, in this order.
+    enum Index { PcieState, PcieCompare, PcieLatency, PcieJournal, Nvme, Limits, Wmi, Sleep, TabCount };
     enum class Capture { Idle, LinkA, LinkB, LinkRegisters, LinkState, Experiment, NvmeLoad };
-    Pane &addTab(Index index, const QString &name, const QString &guide);
+    Pane &addTab(Index index, const QString &name, const QString &guide, QTabWidget *tabs = nullptr);
     void showReport(Index index, diag::Report report);
     void capture(Capture mode);
     void tick();
@@ -59,13 +61,6 @@ private:
     void startNvmeWatch(bool besideLoad);
     void sampleNvme();
     void endNvmeWatch();
-    void readNvidia(bool baseline);
-    void showNvidia();
-    bool saveSleepTrials();
-    void moveSleepMark(qint64 from);
-    void markSleep();
-    void answerDisplay(const QString &answer);
-    void trackNvidia(const QString &name, const QString &old, const QString &saved);
     void startWmi(bool idle);
     void beginWmiWindow();
     void readWmiState(std::function<void()> opened);
@@ -92,14 +87,15 @@ private:
     void endSleep(const QString &error);
 
     Pane panes_[TabCount];
-    QTabWidget *tabs_;
+    QTabWidget *tabs_, *pcieTabs_;
+    TestingPresets *presets_;
     QCheckBox *enableWrites_;
     QList<QPushButton *> editButtons_;
     QPushButton *restoreAll_, *dismissCrash_;
     QLabel *notice_;
     healthtesting::ChangeLog changes_;
     bool restoring_ = false;
-    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *journal_, *nvmeRead_, *nvmePin_, *nvmeWatchButton_, *nvmeLoadStart_, *nvmeLoadStop_, *nvidiaRead_, *nvidiaBaselineButton_, *sleepMark_, *sleepOk_, *sleepProblem_;
+    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *nvmeRead_, *nvmePin_, *nvmeWatchButton_, *nvmeLoadStart_, *nvmeLoadStop_;
     QPushButton *linkLatency_[2];
     QComboBox *nvmeDrive_;
     QWidget *nvmeCharts_;
@@ -126,9 +122,10 @@ private:
     AcpiEvents *receiver_ = nullptr;
     HelperStream *hotkeys_ = nullptr;
     Capture mode_ = Capture::Idle;
+    Index measuring_ = PcieState; // the pane whose reading runs or ran last
     TestingExperiment *experiment_ = nullptr;
     quint64 samplingGeneration_ = 0;
-    bool samplingWorker_ = false, nvmeBusy_ = false, nvidiaBusy_ = false;
+    bool samplingWorker_ = false, nvmeBusy_ = false;
     QElapsedTimer clock_, wmiClock_;
     quint64 lockEpoch_ = 0;
     QList<healthtesting::PowerSample> power_;
@@ -144,8 +141,7 @@ private:
     QJsonObject sleepRun_;
     healthtesting::LinkRun linkRuns_[2];
     QDateTime nvmeReferenceAt_, nvmeReadAt_;
-    QJsonObject nvmeReference_, nvmeNow_, nvidiaBaseline_, nvidiaNow_, nvidiaRecords_, nvidiaConfig_;
-    QJsonArray sleepTrials_, nvidiaErrors_;
+    QJsonObject nvmeReference_, nvmeNow_;
     QMap<uint, QStringList> wmiInventory_;
     healthtesting::WmiWindow idleWindow_, currentWindow_;
     QList<healthtesting::WmiWindow> actionWindows_;

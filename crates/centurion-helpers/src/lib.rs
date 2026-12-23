@@ -33,6 +33,7 @@ pub mod health_nvme;
 mod testing_journal;
 pub mod testing_hotkeys;
 pub mod testing_knobs;
+pub mod testing_presets;
 pub mod testing_latency;
 pub mod testing_nvme_load;
 pub mod testing_sleep;

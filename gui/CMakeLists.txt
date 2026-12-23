@@ -118,6 +118,7 @@ set(CENTURION_GUI_SOURCES
     src/componentreports.cpp src/componentreports.h
     src/systemdiagnostics.cpp src/systemdiagnostics.h
     src/testingpage.cpp src/testingpage.h src/testingmodel.cpp src/testingmodel.h
+    src/testingpresets.cpp src/testingpresets.h src/pcihardware.cpp src/pcihardware.h
     src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h
     src/testingsampler.cpp src/testingsampler.h src/nvml.h src/acdrain.h
     src/distroprofile.cpp src/distroprofile.h
@@ -441,6 +442,7 @@ if(CENTURION_BUILD_TESTS)
     set_tests_properties(healthperf-enabled healthperf-disabled healthperf-no-log PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME sensorbatch COMMAND centurion-hometab-test --sensor-batch)
     add_test(NAME slowdisk COMMAND centurion-hometab-test --slow-disk)
+    set_tests_properties(optimizelazy slowdisk PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME sensorlifetime COMMAND centurion-hometab-test --sensor-lifetime)
     add_test(NAME quickpanel COMMAND centurion-hometab-test --quick-panel)
     add_test(NAME setupwizard COMMAND centurion-hometab-test --setup-wizard)
@@ -644,12 +646,12 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-diagnostictools-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME diagnostictools COMMAND centurion-diagnostictools-test)
     add_executable(centurion-testingmodel-test tests/testingmodel_test.cpp
-        src/testingmodel.cpp src/diagreport.cpp src/diagsources.cpp)
+        src/testingmodel.cpp src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp)
     target_link_libraries(centurion-testingmodel-test PRIVATE Qt6::Core Qt6::DBus)
     target_compile_definitions(centurion-testingmodel-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME health-testing-model COMMAND centurion-testingmodel-test)
     add_executable(centurion-testingknobdialog-test tests/testingknobdialog_test.cpp src/nvmeload.cpp src/nvmeload.h src/helperstream.cpp src/helperstream.h src/limitwatch.cpp src/limitwatch.h src/acpievents.cpp src/acpievents.h src/testingknobdialog.cpp src/testingknobdialog.h src/testingexperiment.cpp src/testingexperiment.h
-        src/testingmodel.cpp src/diagreport.cpp src/diagsources.cpp src/trialbar.cpp src/trialbar.h src/theme.cpp src/theme.h src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
+        src/testingmodel.cpp src/pcihardware.cpp src/diagreport.cpp src/diagsources.cpp src/trialbar.cpp src/trialbar.h src/theme.cpp src/theme.h src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-testingknobdialog-test PRIVATE Qt6::Widgets Qt6::DBus)
     target_compile_definitions(centurion-testingknobdialog-test PRIVATE QT_NO_KEYWORDS
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
@@ -892,6 +894,7 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-dgpuusage-test PRIVATE QT_NO_KEYWORDS CENTURION_DGPU_TEST)
     add_test(NAME dgpuwriter COMMAND centurion-dgpuusage-test --writer)
     add_test(NAME batterywriter COMMAND centurion-hometab-test --writer)
+    set_tests_properties(batterywriter PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME dgpuusage COMMAND centurion-dgpuusage-test)
     add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/runtimedeps.cpp src/runtimedeps.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp src/outputtables.cpp src/outputtables.h)
     target_link_libraries(centurion-cooling-test PRIVATE Qt6::Widgets)
@@ -959,6 +962,7 @@ if(CENTURION_BUILD_TESTS)
         add_test(NAME sensorclients COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-hometab-test> --sensor-clients)
         set_tests_properties(notifyowner notifyactivation sensorclients PROPERTIES TIMEOUT 60)
+        set_tests_properties(sensorclients PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         # Screen capture portal client against a fake ScreenCast portal and fake gst-launch-1.0 / gst-inspect-1.0.
         add_executable(centurion-screenportal-test tests/screenportal_test.cpp src/screenportal.cpp src/screenportal.h src/consolelog.cpp src/consolelog.h)
         target_link_libraries(centurion-screenportal-test PRIVATE Qt6::Gui Qt6::DBus)

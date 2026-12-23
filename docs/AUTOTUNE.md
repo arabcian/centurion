@@ -413,7 +413,7 @@ show it, at no cost while the machine runs (`/var/lib/centurion/exposure.json`):
 
 - exposure: which knobs were changed, to what, from when to when - tune-helper adds a
   segment after every apply/restore, centurion-boot-guard opens each boot, calibration time is
-  marked as its own (`@calibrate`), and so is time with a live Health → Testing change (`@testing`);
+  marked as its own (`@calibrate`), and so is time with a live Health → Misc change (`@testing`);
 - events: at a clean shutdown the boot's classified kernel events (Xid, GSP timeouts,
   uncorrectable AER and machine checks, lockups, D3cold wake failures, amdgpu resets); a
   boot centurion-boot-guard watched that never reached its shutdown counts as an unclean end

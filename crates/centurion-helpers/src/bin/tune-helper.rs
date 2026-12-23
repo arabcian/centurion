@@ -50,6 +50,9 @@
 //!   {"op":"testing_keep"|"testing_revert","trial":ID}  tune-helper only: end the trial of a Health → Testing change
 //!   {"op":"testing_restore","kind":..,"id":..,"identity":..} | {"op":"testing_restore","all":true}   tune-helper only:
 //!       back to the value(s) before Testing, from the root-owned journal (centurion_helpers::testing_journal)
+//!   {"op":"testing_preset_save"|"testing_preset_apply"|"testing_preset_delete","name":".."}   tune-helper only: presets of the
+//!       Health → Misc settings, taken from that journal (centurion_helpers::testing_presets)
+//!   {"op":"testing_preset_boot","name":".."|null}      tune-admin-helper only: the one that "boot" loads
 //!   {"op":"guard_reset"}                               resume boot presets paused by centurion-boot-guard
 //!   {"op":"calibrate_on_boot","sessions":N,"budget":MIN,"scene":"..","cancel":bool}   tune-helper only:
 //!       schedule (or cancel) centurion-calibrate sessions at the next boot (centurion-calibrate-boot service)
@@ -131,7 +134,7 @@ fn admin_role() -> bool { env!("CARGO_BIN_NAME") == "tune-admin-helper" }
 /// administrator password every time); root callers without pkexec (centurion-calibrate, the boot service) still
 /// reach them through tune-helper. The preset store (preset_save/preset_delete) goes through tune-helper like
 /// every other new value: password-free in polkit, refused unless the window was unlocked with the PIN.
-const ADMIN_OPS: &[&str] = &["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"];
+const ADMIN_OPS: &[&str] = &["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set", "testing_preset_boot"];
 
 /// The unlock PIN's own ops (centurion_helpers::unlock), served by every role.
 const UNLOCK_OPS: &[&str] = &["pin_status", "unlock", "lock"];
@@ -2365,7 +2368,7 @@ fn run() -> Value {
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }
     } else { None };
-    let out = match op {
+    let mut out = match op {
         "snapshot" => json!({"ok": true}),
         // A scene's own command line: nothing is written by root; the gate above (unlock.rs) is the point. The GUI
         // runs the command (as the user) only after this accepts it, so an edited scene file cannot launch a new one.
@@ -2411,6 +2414,7 @@ fn run() -> Value {
         },
         "preset_delete" => op_preset_delete(&req),
         "testing_keep" | "testing_revert" | "testing_restore" => centurion_helpers::testing_knobs::control(&req),
+        "testing_preset_save" | "testing_preset_apply" | "testing_preset_delete" | "testing_preset_boot" => centurion_helpers::testing_presets::control(&req),
         "calibrate_now" | "verify_now" | "calibrate_stop" => {
             let result = match op {
                 "calibrate_now" => centurion_helpers::caljob::start(&req),
@@ -2442,6 +2446,13 @@ fn run() -> Value {
     }
     if let Some(receipt) = boot_receipt {
         if let Err(e) = receipt.complete(&out) { eprintln!("tune-helper: boot receipt incomplete: {e}"); }
+    }
+    // After the receipt, which covers the Optimizations preset only.
+    if op == "boot" {
+        if let Some(misc) = centurion_helpers::testing_presets::apply_boot() {
+            if misc["ok"] != true { out["ok"] = json!(false); }
+            out["testing_preset"] = misc;
+        }
     }
     out
 }
@@ -2678,10 +2689,10 @@ mod tests {
     }
     #[test]
     fn boot_ops_need_the_password_and_the_preset_store_the_pin() {
-        for op in ["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"] {
+        for op in ["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set", "testing_preset_boot"] {
             assert!(ADMIN_OPS.contains(&op), "{op} must need the administrator password (tune-admin-helper)");
         }
-        for op in ["preset_save", "preset_delete", "testing_keep", "testing_revert", "testing_restore"] {
+        for op in ["preset_save", "preset_delete", "testing_keep", "testing_revert", "testing_restore", "testing_preset_save", "testing_preset_apply", "testing_preset_delete"] {
             assert!(!ADMIN_OPS.contains(&op) && !PROFILE_OPS.contains(&op), "{op} must stay in tune-helper, behind the PIN");
         }
     }

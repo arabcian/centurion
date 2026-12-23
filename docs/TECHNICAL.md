@@ -114,11 +114,15 @@ Calibration and its records: `/var/lib/centurion/{signature.json,exposure.json,c
 `calibrating.json` names a live process, the hardware helpers (profile, firmware attributes,
 GPU WMI, Curve Optimizer, Intel undervolt) refuse writes from anyone but that calibration and
 the scene engine defers automatic switches (docs/AUTOTUNE.md, *Measurement conditions*).
-Health → Advanced → Testing: `/var/lib/centurion/testing-changes.json` (root-owned, 0644) holds the first
+Health → Advanced → Misc (`testing` in code): `/var/lib/centurion/testing-changes.json` (root-owned, 0644) holds the first
 original and the last written value of every setting changed there. It is written before the hardware, so after
 a hang it names what was being tried. A live PCIe or NVMe change is a 15-second trial: a detached root process
 (`sysadmin-config-helper --testing-trial-worker`, refused through pkexec) puts the previous value back unless
-`tune-helper {"op":"testing_keep"}` arrives. `testing_write` takes `"trial_s"` (15 to 180) for the automatic A-B-B-A
+`tune-helper {"op":"testing_keep"}` arrives. A reboot resets the settings and empties the journal. Presets of kept changes are in
+`/etc/centurion/testing-presets.json` (`testing_presets.rs`; `tune-helper testing_preset_save | _apply | _delete`, `tune-admin-helper
+testing_preset_boot`): requests carry a name only, the values come from the journal. `centurion-tune` loads the chosen one after
+`tune-boot.json` and writes the outcome to `/var/lib/centurion/testing-preset-boot.json`. Every setting is matched by hardware IDs (drives by
+model and serial number), not by address alone. `testing_write` takes `"trial_s"` (15 to 180) for the automatic A-B-B-A
 experiment (`gui/src/testingexperiment.cpp`), which measures B during such a trial and ends it with `testing_revert`. Its latency part is
 `health-reader {"op":"disk_latency"}` (`testing_latency.rs`): `O_DIRECT` reads of random 4 KiB blocks after idle gaps, times only.
 A manual capture A or B reads the battery every 0.5 s and counts only values that differ from the one before, without the first
@@ -138,7 +142,7 @@ is `sysadmin-helper {"op":"sleep_cycles"}` (`testing_sleep.rs`), which asks for 
 until the machine is asleep, suspends through logind and compares devices and settings with those before the first sleep; stdin EOF ends
 it after the current cycle. `testing_revert` and `testing_restore` (one setting or all) also take
 their values from that file only. None of the three asks for a password; all need the unlock PIN. A value changed
-by something else is never overwritten. A restart resets everything except the saved NVIDIA overrides.
+by something else is never overwritten. A restart resets everything.
 
 ## Supported machines
 

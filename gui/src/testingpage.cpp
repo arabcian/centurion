@@ -9,13 +9,13 @@
 #include "diagsources.h"
 #include "helperstream.h"
 #include "limitwatch.h"
+#include "testingpresets.h"
 #include "testingsampler.h"
 #include "theme.h"
 #include "nvmeload.h"
 #include "privileged.h"
 #include "sysinfo.h"
 #include "systemdiagnostics.h"
-#include "userhelper.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -76,10 +76,7 @@ bool saveObject(const char *key, const QJsonObject &value) {
     settings.sync();
     return settings.status() == QSettings::NoError;
 }
-constexpr char NvidiaBaseline[] = "healthTesting/nvidiaBaseline", NvidiaChanges[] = "healthTesting/nvidiaChanges",
-               LimitsRecipe[] = "healthTesting/limitsRecipe", NvidiaSleep[] = "healthTesting/nvidiaSleep", NvidiaErrors[] = "healthTesting/nvidiaErrors",
-               NvmeRuns[] = "healthTesting/nvmeRuns";
-constexpr int MaxSleepTrials = 20;
+constexpr char LimitsRecipe[] = "healthTesting/limitsRecipe", NvmeRuns[] = "healthTesting/nvmeRuns";
 
 QLabel *note(const QString &text, QWidget *parent) {
     auto *label = new QLabel(text, parent);
@@ -126,7 +123,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     });
     connect(enableWrites_, &QCheckBox::toggled, this, [this](bool on) {
         if (on && QMessageBox::warning(this, tr("Experimental Settings"),
-            tr("These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Testing?"),
+            tr("These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Misc?"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
             enableWrites_->setChecked(false);
         }
@@ -142,16 +139,24 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         connect(b, &QPushButton::clicked, this, action);
         return b;
     };
-    auto &pcie = addTab(Pcie, tr("PCIe"),
-        tr("Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order. Run A/B in Edit settings does the whole sequence for one setting."));
-    linkRead_ = addButton(pcie, tr("Read PCIe state"), [this] { readLink(Capture::LinkState, false); });
+    pcieTabs_ = new QTabWidget(tabs_);
+    pcieTabs_->setDocumentMode(true);
+    tabs_->addTab(pcieTabs_, tr("PCIe"));
+    auto &state = addTab(PcieState, tr("Links and Power"),
+        tr("Shows the speed, power state and error counters of every PCIe device, and which hardware is behind each address. Reading changes nothing."), pcieTabs_);
+    linkRead_ = addButton(state, tr("Read PCIe state"), [this] { readLink(Capture::LinkState, false); });
+    auto &pcie = addTab(PcieCompare, tr("A/B Comparison"),
+        tr("Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order. Run A/B in Edit settings does the whole sequence for one setting."), pcieTabs_);
     linkA_ = addButton(pcie, tr("Capture A"), [this] { capture(Capture::LinkA); });
     linkB_ = addButton(pcie, tr("Capture B"), [this] { capture(Capture::LinkB); });
-    latency_ = addButton(pcie, tr("Measure drive latency"), [this] { measureLatency(); });
-    latency_->setToolTip(tr("Time small reads after short and long pauses on every NVMe drive. Takes up to 30 seconds and writes nothing."));
     linkStop_ = addButton(pcie, tr("Stop"), [this] { cancelSampling(); });
     linkA_->setToolTip(tr("Read the battery until it has reported enough new values, 12 to 45 seconds, and read PCIe settings and AER counters at both ends."));
     linkB_->setToolTip(linkA_->toolTip());
+    auto &latency = addTab(PcieLatency, tr("Drive Latency"),
+        tr("Time small reads after short and long pauses on every NVMe drive. Takes up to 30 seconds and writes nothing."), pcieTabs_);
+    latency_ = addButton(latency, tr("Measure drive latency"), [this] { measureLatency(); });
+    addTab(PcieJournal, tr("Experiment Journal"), tr("Every finished A/B experiment, and how often repeats agreed."), pcieTabs_);
+    connect(pcieTabs_, &QTabWidget::currentChanged, this, [this](int index) { if (index == PcieJournal) showJournal(); });
     auto *latencyForm = new QFormLayout;
     auto *latencies = new QHBoxLayout;
     for (int i = 0; i < 2; ++i) {
@@ -191,23 +196,6 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         nvme.status->setText(tr("Saved watched runs: %1").arg(nvmeRuns_.size()));
     }
 
-    auto &nvidia = addTab(Nvidia, tr("NVIDIA Options"),
-        tr("Save a baseline before a driver update. A change saved in the editor here is tracked until the next baseline. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events."));
-    nvidiaRead_ = addButton(nvidia, tr("Read running values"), [this] { readNvidia(false); });
-    nvidiaBaselineButton_ = addButton(nvidia, tr("Save baseline"), [this] { readNvidia(true); });
-    sleepMark_ = addButton(nvidia, tr("Mark next sleep"), [this] { markSleep(); });
-    sleepMark_->setToolTip(tr("Notes the driver, kernel, GPU mode, options and video memory in use now, and matches them with the next time you put the computer to sleep. Starts no sleep and changes no setting."));
-    sleepOk_ = addButton(nvidia, tr("Display returned"), [this] { answerDisplay(QStringLiteral("ok")); });
-    sleepProblem_ = addButton(nvidia, tr("Display problem"), [this] { answerDisplay(QStringLiteral("problem")); });
-    nvidiaBaseline_ = savedObject(NvidiaBaseline);
-    nvidiaRecords_ = savedObject(NvidiaChanges);
-    nvidiaErrors_ = savedObject(NvidiaErrors).value(QStringLiteral("periods")).toArray();
-    sleepTrials_ = savedObject(NvidiaSleep).value(QStringLiteral("trials")).toArray();
-    if (!sleepTrials_.isEmpty() && sleepTrials_.last().toObject().value(QStringLiteral("state")).toString().isEmpty())
-        nvidia.status->setText(tr("A sleep is marked. Read the running values after the computer wakes."));
-    else if (!nvidiaRecords_.isEmpty()) nvidia.status->setText(tr("Tracked driver option changes: %1. Read the running values to see whether they were loaded.").arg(QStringList(nvidiaRecords_.keys()).join(QStringLiteral(", "))));
-    else if (!nvidiaBaseline_.isEmpty()) nvidia.status->setText(tr("A local NVIDIA baseline is saved."));
-
     auto &limits = addTab(Limits, tr("Power Limit Drift"),
         tr("Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. For a change that comes rarely, observe for 30 or 60 minutes; the observation goes on while you use other pages."));
     limitsLength_ = new QComboBox(limits.widget);
@@ -237,16 +225,10 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     addButton(limits, tr("Adapter history (HC18)"), [this] { Q_EMIT openAdapterHistory(); });
 
     for (const auto &[index, section] : QList<QPair<Index, QString>>{
-            {Pcie, QStringLiteral("pcie")}, {Nvme, QStringLiteral("nvme")},
-            {Nvidia, QStringLiteral("nvidia")}, {Limits, QStringLiteral("limits")}}) {
+            {PcieState, QStringLiteral("pcie")}, {PcieCompare, QStringLiteral("pcie")},
+            {Nvme, QStringLiteral("nvme")}, {Limits, QStringLiteral("limits")}}) {
         editButtons_ << addButton(panes_[index], tr("Edit settings…"), [this, section] { openKnobs(section); });
     }
-    journal_ = new QPushButton(tr("Experiment journal"), pcie.widget);
-    glyphs::button(journal_, "note");
-    journal_->setToolTip(tr("Show every finished A/B experiment and how often repeats agreed."));
-    pcie.controls->addWidget(journal_);
-    connect(journal_, &QPushButton::clicked, this, &TestingPage::showJournal);
-
     auto &wmi = addTab(Wmi, tr("WMI Events"),
         tr("Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events, the keys the desktop receives and any resulting profile change."));
     wmiAction_ = new QComboBox(wmi.widget);
@@ -269,10 +251,13 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         sleepStop_->setEnabled(false);
         panes_[Sleep].status->setText(tr("Stopping. If the machine is already on its way to sleep, it still wakes itself."));
     });
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) {
+    presets_ = new TestingPresets(tabs_);
+    tabs_->addTab(presets_, tr("Presets"));
+    connect(presets_, &TestingPresets::changed, this, &TestingPage::readChanges);
+    connect(tabs_, &QTabWidget::currentChanged, this, [this] {
         cancelSampling();
         if (receiver_) stopWmi(false);
-        if (index == Wmi) showWmi();
+        if (tabs_->currentWidget() == panes_[Wmi].widget) showWmi();
     });
 
     auto *lockedAppearance = new QGraphicsOpacityEffect(this);
@@ -287,25 +272,25 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     connect(nvmeWatchTimer_, &QTimer::timeout, this, &TestingPage::sampleNvme);
     auto &lock = unlock::Manager::instance();
     connect(&lock, &unlock::Manager::changed, this, &TestingPage::setUnlocked);
-    // In the order of Index, then what each button does.
-    glyphs::tabs(tabs_, {"link", "disk", "card", "limit", "terminal", "moon"});
-    for (auto *b : {linkRead_, nvmeRead_, nvidiaRead_}) glyphs::button(b, "sync");
+    // In the order of the tabs, then what each button does.
+    glyphs::tabs(tabs_, {"link", "disk", "limit", "terminal", "moon", "star"});
+    glyphs::tabs(pcieTabs_, {"link", "compare", "clock", "note"});
+    for (auto *b : {linkRead_, nvmeRead_}) glyphs::button(b, "sync");
     for (auto *b : {linkStop_, nvmeLoadStop_, limitsStop_, wmiStop_, sleepStop_}) glyphs::button(b, "stop");
     for (auto *b : {nvmeLoadStart_, limitsStart_, wmiActionButton_, sleepStart_, limitsRepeat_}) glyphs::button(b, "play");
-    for (auto *b : {linkA_, linkB_, limitsSave_, nvidiaBaselineButton_}) glyphs::button(b, "save");
-    for (auto *b : {nvmePin_, sleepMark_}) glyphs::button(b, "star");
+    for (auto *b : {linkA_, linkB_, limitsSave_}) glyphs::button(b, "save");
+    glyphs::button(nvmePin_, "star");
     glyphs::button(latency_, "clock");
     glyphs::button(nvmeWatchButton_, "temp");
     glyphs::button(wmiIdleButton_, "moon");
-    glyphs::button(sleepOk_, "ok");
-    glyphs::button(sleepProblem_, "missing");
     for (auto *b : std::as_const(editButtons_)) glyphs::button(b, "sliders");
     setUnlocked(lock.unlocked());
 }
 
-TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const QString &guide) {
+TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const QString &guide, QTabWidget *tabs) {
+    if (!tabs) tabs = tabs_;
     auto &pane = panes_[index];
-    pane.widget = new QWidget(tabs_);
+    pane.widget = new QWidget(tabs);
     pane.guide = guide;
     auto *layout = new QVBoxLayout(pane.widget);
     layout->setContentsMargins(8, 8, 8, 4);
@@ -318,7 +303,7 @@ TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const Q
     pane.view = new DiagReportView(pane.widget);
     pane.view->setCompact(true);
     layout->addWidget(pane.view, 1);
-    tabs_->addTab(pane.widget, name);
+    tabs->addTab(pane.widget, name);
     return pane;
 }
 
@@ -358,7 +343,7 @@ void TestingPage::showEvent(QShowEvent *event) {
     notice_->setVisible(crash);
     dismissCrash_->setVisible(crash);
     if (!crash) return;
-    QStringList lines{tr("An earlier session ended unexpectedly while Testing changes were in effect. The restart reset them."),
+    QStringList lines{tr("An earlier session ended unexpectedly while Misc changes were in effect. The restart reset them."),
                       tr("Last change: %1").arg(changes_.crashed.first())};
     if (changes_.crashed.size() > 1) lines << tr("Also in effect: %1").arg(changes_.crashed.mid(1).join(QStringLiteral("; ")));
     notice_->setText(lines.join(QLatin1Char('\n')));
@@ -366,7 +351,8 @@ void TestingPage::showEvent(QShowEvent *event) {
 
 void TestingPage::readChanges() {
     changes_ = healthtesting::changeLog();
-    restoreAll_->setToolTip(changes_.active.isEmpty() ? tr("Testing has changed nothing that is still in effect.")
+    presets_->refresh(changes_);
+    restoreAll_->setToolTip(changes_.active.isEmpty() ? tr("The Misc tools have changed nothing that is still in effect.")
                                                       : changes_.active.join(QLatin1Char('\n')));
     updateControls();
 }
@@ -382,10 +368,7 @@ void TestingPage::restoreAll() {
         QJsonObject{{"op", "testing_restore"}, {"all", true}}, this, [this](const privileged::Result &result) {
             restoring_ = false;
             const auto results = result.json.value("results").toArray();
-            const bool saved = std::any_of(results.cbegin(), results.cend(), [](const QJsonValue &row) { return row.toObject().value("kind") == QLatin1String("nvidia"); });
-            notice_->setText(!result.ok() ? result.message() : saved
-                ? tr("All original values are back. For NVIDIA options this is the saved value; the running module keeps its value until the driver is loaded again.")
-                : tr("All original values are back."));
+            notice_->setText(!result.ok() ? result.message() : tr("All original values are back."));
             if (!results.isEmpty()) {
                 auto *dialog = new QDialog(this);
                 dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -397,12 +380,7 @@ void TestingPage::restoreAll() {
                 (new QVBoxLayout(dialog))->addWidget(view);
                 dialog->open();
             }
-            const auto overrides = changes_.nvidia;
             readChanges();
-            for (const auto &change : overrides)
-                if (!changes_.nvidia.contains(change))
-                    trackNvidia(change.value("id").toString(), change.value("applied").toArray().at(0).toString(),
-                                change.value("original").toArray().at(0).toString());
         }, 175000);
 }
 
@@ -431,18 +409,19 @@ void TestingPage::setUnlocked(bool unlocked) {
     graphicsEffect()->setEnabled(!unlocked);
     setEnabled(unlocked);
     updateControls();
-    setToolTip(unlocked ? QString() : tr("Unlock Centurion with your PIN to use Testing."));
+    setToolTip(unlocked ? QString() : tr("Unlock Centurion with your PIN to use the Misc tools."));
 }
 
 void TestingPage::updateControls() {
     const bool sampling = mode_ != Capture::Idle || samplingWorker_ || sleep_;
-    restoreAll_->setEnabled(!changes_.active.isEmpty() && !sampling && !restoring_);
-    for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !restoring_ && !sampling && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
+    const bool writable = enableWrites_->isChecked() && !restoring_ && !sampling && !nvmeBusy_ && !receiver_ && !presets_->operationActive();
+    restoreAll_->setEnabled(!changes_.active.isEmpty() && !sampling && !restoring_ && !presets_->operationActive());
+    for (auto *button : editButtons_) button->setEnabled(writable);
+    presets_->setWritable(writable);
     linkRead_->setEnabled(!sampling);
     linkA_->setEnabled(!sampling);
     linkB_->setEnabled(!sampling);
     latency_->setEnabled(!sampling);
-    journal_->setEnabled(!sampling);
     for (int i = 0; i < 2; ++i) linkLatency_[i]->setEnabled(!sampling && linkRuns_[i].captureOrder != 0);
     linkStop_->setEnabled(mode_ == Capture::LinkA || mode_ == Capture::LinkB || mode_ == Capture::LinkRegisters || mode_ == Capture::Experiment);
     limitsLength_->setEnabled(!watch_);
@@ -459,26 +438,18 @@ void TestingPage::updateControls() {
     nvmeDrive_->setEnabled(!sampling);
     nvmeLoadStart_->setEnabled(!sampling && !nvmeBusy_ && nvmeDrive_->count() > 0);
     nvmeLoadStop_->setEnabled(mode_ == Capture::NvmeLoad);
-    nvidiaRead_->setEnabled(!nvidiaBusy_);
-    nvidiaBaselineButton_->setEnabled(!nvidiaBusy_);
     sleepCount_->setEnabled(!sleep_);
     sleepStart_->setEnabled(!operationActive());
     sleepStop_->setEnabled(sleep_);
     wmiIdleButton_->setEnabled(!receiver_ && !sleep_);
     wmiActionButton_->setEnabled(!receiver_ && !sleep_ && idleWindow_.complete);
-    const auto trial = sleepTrials_.isEmpty() ? QJsonObject{} : sleepTrials_.last().toObject();
-    const QString state = trial.value(QStringLiteral("state")).toString(), display = trial.value(QStringLiteral("display")).toString();
-    sleepMark_->setText(!trial.isEmpty() && state.isEmpty() ? tr("Cancel sleep mark") : tr("Mark next sleep"));
-    sleepMark_->setEnabled(!nvidiaBusy_);
-    sleepOk_->setEnabled(!nvidiaBusy_ && state == QLatin1String("resumed") && display != QLatin1String("ok"));
-    sleepProblem_->setEnabled(!nvidiaBusy_ && state == QLatin1String("resumed") && display != QLatin1String("problem"));
     wmiStop_->setEnabled(receiver_);
     wmiAction_->setEnabled(!receiver_);
 }
 
 void TestingPage::openKnobs(const QString &section) {
     if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
-    if (!enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return;
+    if (!enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || receiver_ || presets_->operationActive()) return;
     auto *dialog = new TestingKnobDialog(section, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     connect(dialog, &QDialog::finished, this, &TestingPage::readChanges);
@@ -486,12 +457,11 @@ void TestingPage::openKnobs(const QString &section) {
     connect(enableWrites_, &QCheckBox::toggled, dialog, [dialog](bool unlocked) {
         if (!unlocked) dialog->revoke();
     });
-    connect(dialog, &TestingKnobDialog::nvidiaSaved, this, &TestingPage::trackNvidia);
     dialog->open();
 }
 
 bool TestingPage::operationActive() const {
-    if (mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_ || restoring_ || sleep_) return true;
+    if (mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || receiver_ || restoring_ || sleep_ || presets_->operationActive()) return true;
     for (auto *dialog : findChildren<TestingKnobDialog *>())
         if (dialog->operationActive()) return true;
     return false;
@@ -509,7 +479,7 @@ void TestingPage::tick() {
     if (samplingWorker_) {
         if (clock_.elapsed() < CaptureMaxMs) return;
         cancelSampling();
-        panes_[Pcie].status->setText(tr("Battery sampling timed out."));
+        panes_[PcieCompare].status->setText(tr("Battery sampling timed out."));
         return;
     }
     samplingWorker_ = true;
@@ -529,7 +499,7 @@ void TestingPage::tick() {
 }
 
 void TestingPage::showReadings() {
-    panes_[Pcie].status->setText(tr("Measuring, %1 s. New battery readings: %2, at least %3 needed.")
+    panes_[PcieCompare].status->setText(tr("Measuring, %1 s. New battery readings: %2, at least %3 needed.")
         .arg(clock_.elapsed() / 1000).arg(healthtesting::newReadings(power_).size()).arg(healthtesting::MinReadings));
 }
 
@@ -541,14 +511,15 @@ void TestingPage::readLink(Capture mode, bool start) {
     const auto seq = ++samplingGeneration_;
     samplingWorker_ = true;
     updateControls();
-    panes_[Pcie].status->setText(tr("Reading PCIe settings and state…"));
+    measuring_ = mode == Capture::LinkState ? PcieState : PcieCompare;
+    panes_[measuring_].status->setText(tr("Reading PCIe settings and state…"));
     snapshotLink(mode != Capture::LinkState, [this, mode, seq, start](healthtesting::LinkRun run, auto capturedAt) {
         samplingWorker_ = false;
         if (seq == samplingGeneration_) {
             mode_ = Capture::Idle;
             if (mode == Capture::LinkState) {
-                showReport(Pcie, healthtesting::pcieState(run));
-                panes_[Pcie].status->setText(tr("PCIe state read complete."));
+                showReport(PcieState, healthtesting::pcieState(run));
+                panes_[PcieState].status->setText(tr("PCIe state read complete."));
             } else if (start) {
                 linkStart_ = std::move(run.snapshot);
                 linkStartError_ = std::move(run.targetsError);
@@ -570,8 +541,8 @@ void TestingPage::readLink(Capture mode, bool start) {
                 const int index = mode == Capture::LinkA ? 0 : 1;
                 linkRuns_[index] = std::move(run);
                 showWorkloads();
-                showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
-                panes_[Pcie].status->setText(tr("Capture %1 complete. New battery readings: %2.")
+                showReport(PcieCompare, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
+                panes_[PcieCompare].status->setText(tr("Capture %1 complete. New battery readings: %2.")
                     .arg(index == 0 ? QStringLiteral("A") : QStringLiteral("B")).arg(healthtesting::newReadings(power_).size()));
             }
         }
@@ -637,7 +608,7 @@ void TestingPage::enterWorkload(int index) {
         if (linkRuns_[index].captureOrder != order) return; // another capture has taken its place
         linkRuns_[index].workload = read->values.isEmpty() ? std::nullopt : read;
         showWorkloads();
-        showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
+        showReport(PcieCompare, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
     });
     dialog->open();
 }
@@ -648,7 +619,8 @@ void TestingPage::measureLatency() {
     const auto seq = ++samplingGeneration_;
     samplingWorker_ = true;
     updateControls();
-    panes_[Pcie].status->setText(tr("Measuring drive latency. Leave the machine idle for about 30 seconds…"));
+    measuring_ = PcieLatency;
+    panes_[PcieLatency].status->setText(tr("Measuring drive latency. Leave the machine idle for about 30 seconds…"));
     privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "disk_latency"}}, this,
                     [this, seq](const privileged::Result &result) {
         samplingWorker_ = false;
@@ -656,11 +628,11 @@ void TestingPage::measureLatency() {
             mode_ = Capture::Idle;
             if (result.ok()) {
                 const auto disks = result.json.value(QStringLiteral("disks")).toArray();
-                showReport(Pcie, healthtesting::latencyReport(disks));
+                showReport(PcieLatency, healthtesting::latencyReport(disks));
                 healthtesting::attachLatency(nvmeRuns_, disks);
                 saveObject(NvmeRuns, healthtesting::saveNvmeRuns(nvmeRuns_));
             }
-            panes_[Pcie].status->setText(result.ok() ? tr("Drive latency read complete.") : result.message());
+            panes_[PcieLatency].status->setText(result.ok() ? tr("Drive latency read complete.") : result.message());
         }
         updateControls();
     }, 40000);
@@ -669,8 +641,8 @@ void TestingPage::measureLatency() {
 void TestingPage::showJournal() {
     bool readable = false;
     const auto runs = healthtesting::savedRuns(&readable);
-    showReport(Pcie, healthtesting::runJournal(runs, readable));
-    panes_[Pcie].status->setText(tr("Saved experiments: %1").arg(runs.size()));
+    showReport(PcieJournal, healthtesting::runJournal(runs, readable));
+    panes_[PcieJournal].status->setText(tr("Saved experiments: %1").arg(runs.size()));
 }
 
 void TestingPage::snapshotLink(bool power, std::function<void(healthtesting::LinkRun, std::chrono::steady_clock::time_point)> done) {
@@ -692,11 +664,13 @@ void TestingPage::snapshotLink(bool power, std::function<void(healthtesting::Lin
 void TestingPage::startExperiment(const QJsonObject &write, const QString &setting, const QString &valueA, const QString &valueB) {
     if (!unlock::Manager::instance().unlocked() || !enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_) return;
     mode_ = Capture::Experiment;
+    measuring_ = PcieCompare;
+    pcieTabs_->setCurrentIndex(PcieCompare);
     TestingExperiment::Readers readers;
     readers.power = [this](auto done) { readInBackground(this, [] { return healthtesting::powerSample(); }, std::move(done)); };
     readers.link = [this](auto done) { snapshotLink(false, [done](healthtesting::LinkRun run, auto) { done(std::move(run)); }); };
     experiment_ = new TestingExperiment(write, valueA, valueB, std::move(readers), {}, this);
-    connect(experiment_, &TestingExperiment::progress, panes_[Pcie].status, &QLabel::setText);
+    connect(experiment_, &TestingExperiment::progress, panes_[PcieCompare].status, &QLabel::setText);
     connect(experiment_, &TestingExperiment::finished, this, [this, setting, write](healthtesting::AbRun run) {
         std::exchange(experiment_, nullptr)->deleteLater();
         mode_ = Capture::Idle;
@@ -707,10 +681,10 @@ void TestingPage::startExperiment(const QJsonObject &write, const QString &setti
             const auto unsaved = healthtesting::saveRun(record, runs);
             auto report = healthtesting::abReport(run);
             report.findings.insert(1, healthtesting::repeatFinding(runs, record));
-            showReport(Pcie, std::move(report));
-            panes_[Pcie].status->setText(tr("A/B experiment complete. A · %1 is active again.").arg(run.valueA)
+            showReport(PcieCompare, std::move(report));
+            panes_[PcieCompare].status->setText(tr("A/B experiment complete. A · %1 is active again.").arg(run.valueA)
                 + (unsaved.isEmpty() ? QString() : QLatin1Char('\n') + tr("The run was not saved. %1").arg(unsaved)));
-        } else panes_[Pcie].status->setText(tr("A/B experiment stopped. %1").arg(run.error));
+        } else panes_[PcieCompare].status->setText(tr("A/B experiment stopped. %1").arg(run.error));
         readChanges();
     });
     updateControls();
@@ -727,7 +701,7 @@ void TestingPage::cancelSampling() {
     timer_->stop();
     mode_ = Capture::Idle;
     ++samplingGeneration_;
-    panes_[Pcie].status->setText(tr("Capture stopped. Previous results are available."));
+    panes_[measuring_].status->setText(tr("Capture stopped. Previous results are available."));
     updateControls();
 }
 
@@ -861,8 +835,6 @@ void TestingPage::startSleep() {
             tr("The machine goes to sleep and wakes itself %1 times. This takes about %2 minutes.\n\nSave your work first. If the machine does not wake, you have to hold the power button to switch it off, and unsaved work is lost.\n\nLeave the lid open and the machine alone until the test ends. Start now?")
                 .arg(count).arg(qRound(count * 1.3 + 0.2)),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes || operationActive()) return;
-    // The mark on the NVIDIA tab waits for the user's own sleep, not for these.
-    moveSleepMark(QDateTime::currentSecsSinceEpoch() + count * 78 + 12);
     sleepRun_ = {{"cycles", count}, {"runs", QJsonArray{}}};
     sleep_ = new HelperStream(this);
     connect(sleep_, &HelperStream::line, this, [this, count](const QJsonObject &line) {
@@ -887,7 +859,6 @@ void TestingPage::endSleep(const QString &error) {
     if (!sleepRun_.contains(QStringLiteral("ok"))) sleepRun_.insert(QStringLiteral("error"), error);
     showReport(Sleep, healthtesting::sleepReport(sleepRun_));
     panes_[Sleep].status->setText(tr("Sleep test ended."));
-    moveSleepMark(QDateTime::currentSecsSinceEpoch());
     std::exchange(sleep_, nullptr)->deleteLater();
     updateControls();
 }
@@ -1088,113 +1059,6 @@ void TestingPage::endNvmeWatch() {
         if (result.ok()) run.after = result.json;
         finish(std::move(run));
     }, 110000);
-}
-
-void TestingPage::readNvidia(bool baseline) {
-    if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
-    if (nvidiaBusy_) return;
-    nvidiaBusy_ = true;
-    panes_[Nvidia].status->setText(tr("Reading loaded module values…"));
-    updateControls();
-    const auto epoch = lockEpoch_;
-    readInBackground(this, [sleep = !sleepTrials_.isEmpty()] {
-        const auto snapshot = healthtesting::nvidiaSnapshot();
-        return std::make_tuple(snapshot, sleep ? sleepEvidence() : healthtesting::SleepEvidence{}, errorReading(snapshot));
-    }, [this, baseline, epoch](auto read) {
-        // The configured values: every modprobe.d file and the kernel command line. Read as the user.
-        userhelper::runProgram(privileged::helperPath(QStringLiteral("tune-helper")), {}, QJsonObject{{"op", "nvreg_describe"}}, this,
-                               [this, baseline, epoch, snapshot = std::get<0>(read), sleep = std::get<1>(read), errors = std::get<2>(read)](const QJsonObject &config) {
-            nvidiaBusy_ = false;
-            if (epoch != lockEpoch_) { updateControls(); return; }
-            nvidiaNow_ = snapshot;
-            nvidiaConfig_ = config;
-            if (baseline) {
-                bool readable = false;
-                const auto fields = nvidiaNow_.value(QStringLiteral("options")).toObject();
-                for (const auto &item : fields) readable |= !item.toObject().value(QStringLiteral("value")).toString().isEmpty();
-                if (readable) {
-                    if (saveObject(NvidiaBaseline, nvidiaNow_)) {
-                        nvidiaBaseline_ = nvidiaNow_;
-                        // A new starting point ends the experiments of earlier boots. A change saved in this boot still waits.
-                        for (const auto &name : nvidiaRecords_.keys())
-                            if (nvidiaRecords_.value(name).toObject().value(QStringLiteral("boot")) != nvidiaNow_.value(QStringLiteral("boot"))) nvidiaRecords_.remove(name);
-                        saveObject(NvidiaChanges, nvidiaRecords_);
-                        panes_[Nvidia].status->setText(tr("Saved as the comparison baseline."));
-                    } else panes_[Nvidia].status->setText(tr("Could not save the local baseline."));
-                } else panes_[Nvidia].status->setText(tr("No readable options to save."));
-            } else panes_[Nvidia].status->setText(tr("Read complete."));
-            if (const auto resolved = healthtesting::sleepResolve(sleepTrials_, sleep); resolved != sleepTrials_) {
-                sleepTrials_ = resolved;
-                saveSleepTrials();
-            }
-            nvidiaErrors_ = healthtesting::errorPeriods(nvidiaErrors_, errors);
-            saveObject(NvidiaErrors, QJsonObject{{"periods", nvidiaErrors_}});
-            showNvidia();
-            updateControls();
-        });
-    });
-}
-
-void TestingPage::showNvidia() {
-    auto report = healthtesting::nvidiaOptions(nvidiaBaseline_, nvidiaNow_, nvidiaConfig_, nvidiaRecords_);
-    healthtesting::errorRates(nvidiaErrors_, report);
-    healthtesting::sleepTrials(sleepTrials_, report);
-    showReport(Nvidia, report);
-}
-
-bool TestingPage::saveSleepTrials() {
-    while (sleepTrials_.size() > MaxSleepTrials) sleepTrials_.removeFirst();
-    if (saveObject(NvidiaSleep, QJsonObject{{"trials", sleepTrials_}})) return true;
-    panes_[Nvidia].status->setText(tr("The sleep trials could not be saved."));
-    return false;
-}
-
-/// A waiting mark takes no sleep before `from`, nor a failed attempt counted until now.
-void TestingPage::moveSleepMark(qint64 from) {
-    if (sleepTrials_.isEmpty()) return;
-    auto trial = sleepTrials_.last().toObject();
-    if (!trial.value(QStringLiteral("state")).toString().isEmpty()) return;
-    trial.insert(QStringLiteral("t"), from);
-    trial.insert(QStringLiteral("fail"), diagsrc::read(QStringLiteral("/sys/power/suspend_stats/fail"), 32));
-    sleepTrials_.replace(sleepTrials_.size() - 1, trial);
-    saveSleepTrials();
-}
-
-/// Leaves a mark for the user's next sleep, or takes a waiting one back. Never starts a sleep.
-void TestingPage::markSleep() {
-    if (!unlock::Manager::instance().unlocked() || !isEnabled() || nvidiaBusy_) return;
-    if (!sleepTrials_.isEmpty() && sleepTrials_.last().toObject().value(QStringLiteral("state")).toString().isEmpty()) {
-        sleepTrials_.removeLast();
-        panes_[Nvidia].status->setText(tr("Sleep mark removed."));
-        saveSleepTrials();
-        if (!nvidiaNow_.isEmpty()) showNvidia();
-        updateControls();
-        return;
-    }
-    nvidiaBusy_ = true;
-    updateControls();
-    readInBackground(this, sleepTrialStart, [this, epoch = lockEpoch_](QJsonObject trial) {
-        nvidiaBusy_ = false;
-        if (epoch != lockEpoch_) { updateControls(); return; }
-        sleepTrials_.append(trial);
-        if (saveSleepTrials()) readNvidia(false);
-        else updateControls();
-    });
-}
-
-void TestingPage::answerDisplay(const QString &answer) {
-    auto trial = sleepTrials_.last().toObject();
-    trial.insert(QStringLiteral("display"), answer);
-    sleepTrials_.replace(sleepTrials_.size() - 1, trial);
-    saveSleepTrials();
-    if (!nvidiaNow_.isEmpty()) showNvidia();
-    updateControls();
-}
-
-void TestingPage::trackNvidia(const QString &name, const QString &old, const QString &saved) {
-    nvidiaRecords_ = healthtesting::nvidiaTrack(nvidiaRecords_, name, old, saved, healthtesting::nvidiaSnapshot());
-    if (saveObject(NvidiaChanges, nvidiaRecords_)) readNvidia(false);
-    else panes_[Nvidia].status->setText(tr("The change was saved, but it cannot be tracked after a restart."));
 }
 
 void TestingPage::startWmi(bool idle) {

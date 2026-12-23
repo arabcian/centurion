@@ -327,7 +327,6 @@ fn discover(section: &str) -> Result<Vec<Value>, String> {
                 Some(row(&id, &id, "nvme", &controller.identity, json!(current), vec![field_for("TMT1"), field_for("TMT2")]))
             }).collect()
         }
-        "nvidia" => crate::nvreg::testing_rows()?,
         "limits" => {
             let mut rows = Vec::new();
             for key in PMF_FIELDS {
@@ -444,7 +443,7 @@ fn pmf_value(key: &str, text: &str) -> Option<i64> {
 fn target(req: &Value) -> Result<Change, String> {
     let text = |key: &str| req[key].as_str().map(str::to_owned).ok_or("Missing setting identity");
     let mut out = Change { kind: text("kind")?, id: text("id")?, identity: text("identity")?,
-        label: String::new(), original: Value::Null, applied: Value::Null };
+        label: String::new(), original: Value::Null, applied: Value::Null, boot: false };
     let l1 = out.id.split_once('/').filter(|(_, key)| out.kind == "pcie-aspm" && L1_STATES.contains(key))
         .map(|(bdf, _)| bdf.to_owned());
     if let Some(bdf) = l1 {
@@ -469,7 +468,6 @@ fn restorable(journal: &Journal, item: &Value) -> Option<Value> {
 fn section(kind: &str) -> &'static str {
     match kind {
         "nvme" => "nvme",
-        "nvidia" => "nvidia",
         "pmf" | "wmae" | "firmware" => "limits",
         _ => "pcie",
     }
@@ -505,6 +503,45 @@ impl Hardware for Sysfs {
         let detail = reply["results"][0]["error"].as_str().or(reply["error"].as_str());
         Err(detail.unwrap_or("The write failed").to_owned())
     }
+}
+
+/// Sysfs for presets: a link speed is watched for one second instead of five, because the boot waits for it.
+pub(crate) struct PresetWrites;
+
+impl Hardware for PresetWrites {
+    fn live(&self, change: &Change) -> Option<Value> { Sysfs.live(change) }
+    fn write(&self, change: &Change, from: &Value, to: &Value) -> Result<(), String> {
+        if change.kind != "pcie" { return Sysfs.write(change, from, to); }
+        let reply = set_pcie_generation(&json!({"id":change.id,"identity":change.identity,"expected":from,"values":to,"quick":true}))?;
+        if reply["ok"] == true { Ok(()) } else { Err(reply["error"].as_str().unwrap_or("The write failed").to_owned()) }
+    }
+}
+
+/// Names the hardware behind a setting in a way that survives a reboot. Empty for settings of the machine itself.
+fn fingerprint(root: &Path, kind: &str, id: &str) -> String {
+    let device = id.split('/').next().unwrap_or("");
+    let ids = |dir: &Path, files: &[&str]| files.iter().map(|f| read(&dir.join(f)).unwrap_or_default()).collect::<Vec<_>>().join(":");
+    let pci = |bdf: &str| ids(&root.join("sys/bus/pci/devices").join(bdf), &["vendor", "device", "subsystem_vendor", "subsystem_device"]);
+    match kind {
+        "nvme" | "nvme-apst" => ids(&root.join("sys/class/nvme").join(device), &["model", "serial"]),
+        // Ports of one chipset are alike: what hangs off the port tells them apart.
+        "pcie" => std::iter::once(pci(device)).chain(downstream_functions(&root.join("sys/bus/pci/devices").join(device)).iter().map(|f| pci(f)))
+            .collect::<Vec<_>>().join(" "),
+        L1_GROUP | "pcie-aspm" | "pcie-runtime" | "pcie-delay" => pci(device),
+        _ => String::new(),
+    }
+}
+
+/// Every setting this machine offers now. The L1 states of a link are one entry, as in the journal.
+pub(crate) fn candidates() -> Vec<crate::testing_presets::Candidate> {
+    let mut out: Vec<crate::testing_presets::Candidate> = Vec::new();
+    for item in ["pcie", "nvme", "limits"].iter().flat_map(|s| discover(s).unwrap_or_default()) {
+        let Ok(mut target) = target(&item) else { continue };
+        if out.iter().any(|c| c.target.same_target(&target)) { continue; }
+        target.label = item["label"].as_str().unwrap_or("").to_owned();
+        out.push(crate::testing_presets::Candidate { device: fingerprint(Path::new("/"), &target.kind, &target.id), target });
+    }
+    out
 }
 
 fn set(req: &Value) -> Result<(), String> {
@@ -544,7 +581,6 @@ fn set(req: &Value) -> Result<(), String> {
             if old == new { return Ok(()); }
             ctrl.set(new)
         }
-        Some("nvidia") => crate::nvreg::testing_set(id, &req["expected"], &req["values"]),
         Some("wmae") if !stamp.is_empty() && stamp == crate::bootguard::boot_id() => {
             let [old] = integers(&req["expected"])?;
             let [new] = integers(&req["values"])?;
@@ -599,7 +635,8 @@ fn set_pcie_generation(req: &Value) -> Result<Value, String> {
     });
     let started = std::time::Instant::now();
     let mut samples = Vec::new();
-    for offset in [0, 1000, 5000] {
+    let offsets: &[u64] = if req["quick"] == true { &[0, 1000] } else { &[0, 1000, 5000] };
+    for &offset in offsets {
         let deadline = std::time::Duration::from_millis(offset);
         std::thread::sleep(deadline.saturating_sub(started.elapsed()));
         samples.push(match load() {
@@ -799,6 +836,29 @@ mod tests {
         assert!(!runtime_pm_class("0x030000"));
         assert!(!runtime_pm_class("0x060400"));
         assert!(pcie_device("0000:02:00.0/../03:00.0").is_none());
+    }
+
+    #[test]
+    fn a_fingerprint_names_the_hardware_not_its_address() {
+        let root = std::env::temp_dir().join(format!("centurion-fingerprint-{}", std::process::id()));
+        let put = |path: &str, text: &str| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        for (bdf, device) in [("0000:00:01.1", "0x1111"), ("0000:00:01.1/0000:01:00.0", "0x2222"), ("0000:01:00.0", "0x2222"), ("0000:00:01.2", "0x1111")] {
+            put(&format!("sys/bus/pci/devices/{bdf}/vendor"), "0x10de\n");
+            put(&format!("sys/bus/pci/devices/{bdf}/device"), device);
+        }
+        put("sys/class/nvme/nvme1/model", "Drive   ");
+        put("sys/class/nvme/nvme1/serial", "S1");
+        let of = |kind: &str, id: &str| fingerprint(&root, kind, id);
+        assert_eq!(of("pcie-aspm", "0000:01:00.0/clkpm"), "0x10de:0x2222::");
+        assert_eq!(of(L1_GROUP, "0000:01:00.0"), of("pcie-runtime", "0000:01:00.0/control"));
+        assert_ne!(of("pcie", "0000:00:01.1"), of("pcie", "0000:00:01.2"), "the same port model with another device behind it");
+        assert_eq!((of("nvme", "nvme1"), of("nvme-apst", "nvme1")), ("Drive:S1".into(), "Drive:S1".into()));
+        assert_eq!(of("pmf", "pb_actions_ms"), "");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

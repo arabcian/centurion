@@ -1,6 +1,7 @@
 #include "testingmodel.h"
 
 #include "diagsources.h"
+#include "pcihardware.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -68,20 +69,6 @@ std::optional<Draw> draw(const QList<PowerSample> &samples) {
     const qsizetype mid = watts.size() / 2;
     return Draw{(watts.at(mid) + watts.at((watts.size() - 1) / 2)) / 2, watts.last() - watts.first()};
 }
-
-struct Parameter {
-    const char *key;
-    const char *purpose;
-};
-const Parameter parameters[] = {
-    {"S0ixPowerManagementVideoMemoryThreshold", QT_TRANSLATE_NOOP("HealthTesting", "Compare suspend and resume with S0ix enabled, using the same VRAM load.")},
-    {"EnablePCIeErrorRecovery", QT_TRANSLATE_NOOP("HealthTesting", "Compare naturally occurring AER and Xid events across otherwise equivalent runs.")},
-    {"RestrictProfilingToAdminUsers", QT_TRANSLATE_NOOP("HealthTesting", "Check the required profiler as your normal user. Relaxing the restriction grants wider access to GPU performance counters.")},
-    {"EnableGpuFirmwareLogs", QT_TRANSLATE_NOOP("HealthTesting", "Check whether firmware messages add useful context to a repeatable GSP problem.")},
-};
-/// Not edited here, but they decide what a suspend or power experiment can show.
-const char *const relatedParameters[] = {"UseKernelSuspendNotifiers", "PreserveVideoMemoryAllocations",
-                                         "EnableS0ixPowerManagement", "DynamicPowerManagement"};
 
 QString scalar(const QString &value) {
     static const QRegularExpression pattern(QStringLiteral(R"(^(?:[0-9]{1,20}|0[xX][0-9a-fA-F]{1,16}|[YNyn])$)"));
@@ -291,21 +278,36 @@ static QString changeText(const QJsonObject &change) {
     return change.value("label").toString() + QStringLiteral(" · ") + parts.join(QStringLiteral(", "));
 }
 
+QString valueText(const QString &kind, const QJsonValue &value) {
+    if (value.isObject()) { // the L1 states of a PCIe link
+        QStringList out;
+        const auto states = value.toObject();
+        for (auto it = states.begin(); it != states.end(); ++it) out << QStringLiteral("%1 %2").arg(controlLabel(it.key()), shownSetting(it.value().toString(), it.key()));
+        return out.join(QStringLiteral(" · "));
+    }
+    const auto values = value.toArray();
+    if (kind == QLatin1String("pcie")) return QStringLiteral("Gen %1").arg(values.at(0).toInt());
+    if (kind == QLatin1String("pcie-aspm")) return shownSetting(values.at(0).toString(), {});
+    if (kind == QLatin1String("nvme")) {
+        const auto celsius = [&](int i) { const int kelvin = values.at(i).toInt(); return kelvin ? QStringLiteral("%1 °C").arg(kelvin - 273.15, 0, 'f', 0) : Text::tr("Off"); };
+        return QStringLiteral("%1 / %2").arg(celsius(0), celsius(1));
+    }
+    return settingText(value);
+}
+
 diag::Report restoreReport(const QJsonArray &results) {
     auto out = report(QStringLiteral("restore"), Text::tr("Restored Values"));
     diag::Table table;
     table.title = out.title;
-    table.headers = {Text::tr("Setting"), Text::tr("Original"), Text::tr("Set in Testing"), Text::tr("Now"), Text::tr("Result")};
+    table.headers = {Text::tr("Setting"), Text::tr("Original"), Text::tr("Set in Misc"), Text::tr("Now"), Text::tr("Result")};
     table.note = Text::tr("Now was read after the restore. A value that something else has set since is left as it is.");
     for (const auto &item : results) {
         const auto row = item.toObject();
         const auto label = row.value("label").toString(), error = row.value("error").toString();
         const auto original = row.value("original"), applied = row.value("applied"), live = row.value("live");
-        const bool saved = row.value("kind") == QLatin1String("nvidia");
-        const auto result = !error.isEmpty() ? error
-            : saved ? Text::tr("Saved value restored. The running module keeps its value until the driver is loaded again.") : Text::tr("Restored");
+        const auto result = !error.isEmpty() ? error : Text::tr("Restored");
         const auto level = !error.isEmpty() ? diag::Level::Review : diag::Level::Info;
-        const auto now = [&](const QString &value) { return live.isNull() || value.isEmpty() ? Text::tr("Unknown") : saved ? Text::tr("%1 (saved)").arg(value) : value; };
+        const auto now = [&](const QString &value) { return live.isNull() || value.isEmpty() ? Text::tr("Unknown") : value; };
         if (original.isObject()) { // the L1 states of a PCIe link, restored together
             const auto old = original.toObject(), set = applied.toObject();
             for (auto it = old.begin(); it != old.end(); ++it)
@@ -330,11 +332,10 @@ ChangeLog changeLog(const QString &root) {
     }
     for (const auto &entry : journal.value("changes").toArray()) {
         const auto change = entry.toObject();
-        // Saved NVIDIA overrides outlive a restart. Everything else is reset by it.
-        const bool saved = change.value("kind") == QLatin1String("nvidia");
-        if (saved) out.nvidia << change;
-        if (thisBoot || saved) out.active.prepend(changeText(change));
-        else if (unclean) out.crashed.prepend(changeText(change));
+        if (thisBoot) {
+            out.active.prepend(changeText(change));
+            out.changes.prepend(change);
+        } else if (unclean) out.crashed.prepend(changeText(change)); // a restart resets every change
     }
     if (!out.crashed.isEmpty()) out.crashedBoot = boot;
     return out;
@@ -397,14 +398,14 @@ diag::Report pcieState(const LinkRun &run) {
     if (!run.targetsError.isEmpty()) out.add(diag::Level::Unknown, Text::tr("Target register read unavailable"), run.targetsError);
     diag::Table power;
     power.title = Text::tr("PCIe Power State");
-    power.headers = {Text::tr("PCI address"), Text::tr("Upstream port"), Text::tr("Runtime state"),
+    power.headers = {Text::tr("PCI address"), Text::tr("Hardware"), Text::tr("Upstream port"), Text::tr("Runtime state"),
                      Text::tr("PCI power state"), Text::tr("D3cold allowed")};
     power.note = Text::tr("D3cold depends on the device, other functions and the upstream port. Width is shown in the link tables.");
     const auto devices = run.snapshot.value("power_settings").toObject();
     for (auto it = devices.begin(); it != devices.end(); ++it) {
         const auto data = it.value().toObject();
         const auto allowed = data.value("settings").toObject().value("d3cold_allowed").toString();
-        power.add({it.key(), shown(data.value("port").toString()), shown(data.value("runtime_status").toString()),
+        power.add({it.key(), pcihardware::title(it.key()), shown(data.value("port").toString()), shown(data.value("runtime_status").toString()),
                    shown(data.value("power_state").toString()), shownSetting(allowed, QStringLiteral("d3cold_allowed"))});
     }
     if (!power.rows.isEmpty()) out.tables.prepend(power);
@@ -1424,399 +1425,6 @@ void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out) {
                 detail.join(QLatin1Char(' ')), thermal || apst ? Text::tr("Repeat with the old value to confirm.") : QString());
 }
 
-QJsonObject nvidiaSnapshot(const QString &root) {
-    QMap<QString, QString> proc;
-    for (const auto &line : diagsrc::read(root + QStringLiteral("/proc/driver/nvidia/params"), 16384).split(QLatin1Char('\n'))) {
-        const auto colon = line.indexOf(QLatin1Char(':'));
-        if (colon > 0) proc.insert(line.left(colon).trimmed(), scalar(line.mid(colon + 1).trimmed().remove(QLatin1Char('"'))));
-    }
-    const auto running = [&](const QString &key) {
-        const QString base = QStringLiteral("/sys/module/nvidia/parameters/");
-        QString value, source;
-        for (const QString &filename : {QStringLiteral("NVreg_") + key, key}) {
-            const QString path = base + filename;
-            if (value.isEmpty() && QFileInfo::exists(root + path)) {
-                value = scalar(rd(root, path));
-                source = value.isEmpty() ? QStringLiteral("unreadable") : QStringLiteral("sysfs");
-            }
-        }
-        if (value.isEmpty()) {
-            value = proc.value(key);
-            if (!value.isEmpty()) source = QStringLiteral("procfs");
-        }
-        return QJsonObject{{"value", value}, {"source", source}};
-    };
-    QJsonObject fields;
-    for (const auto &param : parameters) fields.insert(QLatin1String(param.key), running(QLatin1String(param.key)));
-    QJsonObject related;
-    for (const auto *key : relatedParameters) related.insert(QLatin1String(key), running(QLatin1String(key)));
-    return QJsonObject{{"version", rd(root, QStringLiteral("/sys/module/nvidia/version"))},
-                       {"boot", rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"))},
-                       {"s0ix", running(QStringLiteral("EnableS0ixPowerManagement")).value(QStringLiteral("value"))},
-                       {"options", fields}, {"related", related}};
-}
-
-namespace {
-bool sameOption(const QString &a, const QString &b) {
-    const auto x = scalar(a), y = scalar(b);
-    return x.isEmpty() || y.isEmpty() ? a == b : x == y;
-}
-
-/// Where one option is configured: Centurion's own file and everything else, in modprobe's order.
-struct OptionConfig {
-    QString saved, final;   // Centurion's override; the value of the last source
-    QStringList others;     // "file = value"
-    bool ours = false;      // Centurion's file is the last source
-};
-OptionConfig optionConfig(const QJsonObject &config, const QString &name) {
-    OptionConfig out;
-    const QString file = config.value(QStringLiteral("file")).toString();
-    for (const auto &item : config.value(QStringLiteral("params")).toArray()) {
-        const auto param = item.toObject();
-        if (param.value(QStringLiteral("name")).toString() != name || param.value(QStringLiteral("module")).toString() != QLatin1String("nvidia")) continue;
-        for (const auto &entry : param.value(QStringLiteral("sources")).toArray()) {
-            const QString source = entry.toObject().value(QStringLiteral("source")).toString();
-            out.final = entry.toObject().value(QStringLiteral("value")).toString();
-            out.ours = source == file;
-            if (out.ours) out.saved = out.final;
-            else out.others << QStringLiteral("%1 = %2").arg(source, out.final);
-        }
-    }
-    return out;
-}
-
-/// What can be said about one option. A saved value counts as applied only when the running value matches it.
-QString optionState(const QJsonObject &record, const OptionConfig &config, const QString &running, const QString &boot, diag::Level &level) {
-    level = diag::Level::Info;
-    const bool tracked = !record.isEmpty();
-    const QString then = record.value(QStringLiteral("boot")).toString(), before = record.value(QStringLiteral("before")).toString();
-    const bool known = !boot.isEmpty() && !then.isEmpty();
-    if (config.saved.isEmpty()) {
-        if (!tracked) return config.others.isEmpty() ? Text::tr("No override saved") : Text::tr("Set by another source");
-        if (record.value(QStringLiteral("saved")).toString().isEmpty())
-            return known && then != boot ? Text::tr("Override removed before this boot") : Text::tr("Override removed. Waiting for the next module load");
-        level = diag::Level::Review;
-        return Text::tr("The tracked override is no longer in Centurion's file");
-    }
-    if (running.isEmpty()) {
-        level = diag::Level::Unknown;
-        return Text::tr("Saved. The running value cannot be read, so loading is not confirmed");
-    }
-    if (sameOption(config.saved, running)) {
-        if (tracked && sameOption(before, running)) return Text::tr("The same value was already running before the change");
-        if (tracked) level = diag::Level::Ok;
-        return Text::tr("Loaded. The running value matches");
-    }
-    if (!config.ours && !sameOption(config.final, config.saved)) {
-        level = diag::Level::Review;
-        return Text::tr("Another source overrides the saved value");
-    }
-    if (known && then != boot) {
-        level = diag::Level::Review;
-        return Text::tr("Not loaded after a restart. Check whether the initramfs was rebuilt");
-    }
-    return known ? Text::tr("Saved. Waiting for the next module load") : Text::tr("Saved, but not the running value");
-}
-}
-
-QJsonObject nvidiaTrack(QJsonObject records, const QString &name, const QString &old, const QString &saved, const QJsonObject &snapshot) {
-    const QString running = snapshot.value(QStringLiteral("options")).toObject().value(name.mid(6)).toObject().value(QStringLiteral("value")).toString();
-    const auto boot = snapshot.value(QStringLiteral("boot"));
-    auto record = records.value(name).toObject();
-    // Saving again before the first change was loaded continues the same experiment.
-    if (record.isEmpty() || record.value(QStringLiteral("boot")) != boot || record.value(QStringLiteral("before")).toString() != running)
-        record = {{"before", running}, {"old", old}, {"boot", boot}, {"version", snapshot.value(QStringLiteral("version"))}};
-    record.insert(QStringLiteral("saved"), saved);
-    if (sameOption(record.value(QStringLiteral("old")).toString(), saved)) records.remove(name);
-    else records.insert(name, record);
-    return records;
-}
-
-diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now, const QJsonObject &config, const QJsonObject &records) {
-    auto out = report(QStringLiteral("nvidia"), Text::tr("NVIDIA Driver Options"));
-    diag::Table table, related, guide;
-    table.title = Text::tr("Option Changes");
-    table.headers = {Text::tr("Parameter"), Text::tr("Before"), Text::tr("Saved by Centurion"), Text::tr("Running"), Text::tr("Source"),
-                     Text::tr("Also set in"), Text::tr("State")};
-    table.note = Text::tr("Before is the value that was running when a change was saved in the editor here. Without a tracked change it comes from the saved baseline.");
-    guide.title = Text::tr("How to test");
-    guide.headers = {Text::tr("Parameter"), Text::tr("How to test")};
-    const bool configured = config.contains(QStringLiteral("params"));
-    const QString boot = now.value(QStringLiteral("boot")).toString();
-    const auto unset = [](const QString &v) { return v.isEmpty() ? Text::tr("Not set") : v; };
-    const auto sourceName = [](const QString &source) { return source == QLatin1String("unreadable") ? Text::tr("Unreadable") : shown(source); };
-    const auto a = before.value(QStringLiteral("options")).toObject(), b = now.value(QStringLiteral("options")).toObject();
-    for (const auto &p : parameters) {
-        const QString key = QLatin1String(p.key), name = QStringLiteral("NVreg_") + key;
-        const auto current = b.value(key).toObject();
-        const auto record = records.value(name).toObject();
-        const QString first = scalar(record.isEmpty() ? a.value(key).toObject().value(QStringLiteral("value")).toString()
-                                                      : record.value(QStringLiteral("before")).toString());
-        const QString last = scalar(current.value(QStringLiteral("value")).toString());
-        const auto options = optionConfig(config, name);
-        diag::Level level = diag::Level::Unknown;
-        const QString state = configured ? optionState(record, options, last, boot, level) : Text::tr("The saved configuration could not be read");
-        if (!record.isEmpty()) out.add(level, QStringLiteral("%1 · %2").arg(name, state));
-        else if (!first.isEmpty() && !last.isEmpty() && first != last) level = diag::Level::Review;
-        const QString saved = !configured ? Text::tr("Unknown")
-            : record.isEmpty() ? unset(options.saved) : QStringLiteral("%1 → %2").arg(unset(record.value(QStringLiteral("old")).toString()), unset(options.saved));
-        table.add({name, shown(first), saved, shown(last), sourceName(current.value(QStringLiteral("source")).toString()),
-                   !configured ? Text::tr("Unknown") : options.others.isEmpty() ? QStringLiteral("—") : options.others.join(QStringLiteral(" · ")), state}, level);
-        guide.add({name, Text::tr(p.purpose)});
-    }
-    related.title = Text::tr("Related Driver Settings");
-    related.headers = {Text::tr("Parameter"), Text::tr("Baseline"), Text::tr("Running"), Text::tr("Source")};
-    related.note = Text::tr("Shown for context only. Keep them unchanged during an experiment.");
-    const auto c = before.value(QStringLiteral("related")).toObject(), d = now.value(QStringLiteral("related")).toObject();
-    for (const auto *key : relatedParameters) {
-        const auto current = d.value(QLatin1String(key)).toObject();
-        const QString first = c.value(QLatin1String(key)).toObject().value(QStringLiteral("value")).toString(), last = current.value(QStringLiteral("value")).toString();
-        related.add({QStringLiteral("NVreg_") + QLatin1String(key), shown(first), shown(last), sourceName(current.value(QStringLiteral("source")).toString())},
-                    !first.isEmpty() && !last.isEmpty() && first != last ? diag::Level::Review : diag::Level::Info);
-    }
-    QString v0 = before.value(QStringLiteral("version")).toString();
-    const QString v1 = now.value(QStringLiteral("version")).toString();
-    for (const auto &record : records) {
-        const auto version = record.toObject().value(QStringLiteral("version")).toString();
-        if (!version.isEmpty() && version != v1) v0 = version;
-    }
-    if (v1.isEmpty()) out.add(diag::Level::Unknown, Text::tr("Running NVIDIA module version unavailable."));
-    else if (!v0.isEmpty() && v0 != v1) out.add(diag::Level::Review, Text::tr("Driver version changed from %1 to %2.").arg(v0, v1));
-    else out.add(diag::Level::Info, Text::tr("Running driver %1").arg(v1));
-    if (!boot.isEmpty() && boot == before.value(QStringLiteral("boot")).toString())
-        out.add(diag::Level::Info, Text::tr("Baseline and current values were read in the same boot."));
-    if (now.value(QStringLiteral("s0ix")).toString() == QLatin1String("0"))
-        out.add(diag::Level::Info, Text::tr("S0ix is disabled. This run cannot evaluate its VRAM threshold."));
-    out.tables << table << related << guide;
-    return out;
-}
-
-QJsonArray sleepResolve(const QJsonArray &trials, const SleepEvidence &evidence) {
-    constexpr qint64 AfterWake = 300;  // s: an Xid or GSP timeout from the resume can take a while to appear
-    const auto lost = evidence.inflight.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    QJsonArray out;
-    for (const auto &item : trials) {
-        auto trial = item.toObject();
-        const QString boot = trial.value(QStringLiteral("boot")).toString();
-        const qint64 marked = trial.value(QStringLiteral("t")).toInteger();
-        const auto ours = [&](const QJsonObject &o) {
-            return !boot.isEmpty() && o.value(QStringLiteral("boot")).toString() == boot && o.value(QStringLiteral("start")).toInteger() >= marked;
-        };
-        const auto sleep = std::find_if(evidence.sleeps.cbegin(), evidence.sleeps.cend(), ours);
-        if (sleep != evidence.sleeps.cend()) {
-            const qint64 start = sleep->value(QStringLiteral("start")).toInteger(), end = sleep->value(QStringLiteral("end")).toInteger();
-            const auto next = std::find_if(sleep + 1, evidence.sleeps.cend(), ours);
-            const qint64 until = next == evidence.sleeps.cend() ? end + AfterWake : std::min(end + AfterWake, next->value(QStringLiteral("start")).toInteger());
-            bool then = false, now = false;
-            const int failsThen = trial.value(QStringLiteral("fail")).toString().toInt(&then), failsNow = sleep->value(QStringLiteral("fail_total")).toString().toInt(&now);
-            trial.insert(QStringLiteral("state"), then && now && failsNow > failsThen ? QStringLiteral("refused") : QStringLiteral("resumed"));
-            for (const auto *key : {"start", "end", "kind", "mode", "entered", "hw_sleep_us", "dgpu_before", "dgpu_after"}) trial.insert(QLatin1String(key), sleep->value(QLatin1String(key)));
-            QStringList events;
-            for (const auto &seen : trial.value(QStringLiteral("events")).toArray()) events << seen.toString();
-            for (const auto &line : evidence.events) {
-                const auto at = QDateTime::fromString(line.time, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-                const QString title = line.title.left(100);
-                if (line.boot.size() >= 8 && boot.startsWith(line.boot, Qt::CaseInsensitive) && at.isValid() && at.toSecsSinceEpoch() >= start
-                    && at.toSecsSinceEpoch() <= until && !events.contains(title) && events.size() < 8) events << title;
-            }
-            trial.insert(QStringLiteral("events"), QJsonArray::fromStringList(events));
-            if (evidence.eventsRead) trial.insert(QStringLiteral("events_read"), true);
-            for (const auto &d : evidence.differences)  // taken when the desktop announces the sleep, up to a minute before the hook runs
-                if (d.before >= start - 60 && d.before <= end && d.after >= end && d.after <= until)
-                    trial.insert(QStringLiteral("differences"), QJsonArray::fromStringList(d.text.mid(0, 5)));
-        } else if (trial.value(QStringLiteral("state")).toString().isEmpty() || trial.value(QStringLiteral("state")) == QLatin1String("unrecorded")) {
-            const auto dead = std::find_if(evidence.died.cbegin(), evidence.died.cend(), ours);
-            const bool hung = lost.size() >= 2 && !evidence.boot.isEmpty() && lost.at(0) != evidence.boot && lost.at(0) == boot && lost.at(1).toLongLong() >= marked;
-            if (dead != evidence.died.cend() || hung) {
-                trial.insert(QStringLiteral("state"), QStringLiteral("lost"));
-                trial.insert(QStringLiteral("start"), hung ? QJsonValue(lost.at(1).toLongLong()) : dead->value(QStringLiteral("start")));
-                trial.insert(QStringLiteral("kind"), hung ? QJsonValue(lost.value(2)) : dead->value(QStringLiteral("kind")));
-            } else if (!evidence.boot.isEmpty() && evidence.boot != boot) trial.insert(QStringLiteral("state"), QStringLiteral("unrecorded"));
-        }
-        out.append(trial);
-    }
-    return out;
-}
-
-namespace {
-/// The state the kernel entered; when its log did not say, the one selected when the sleep began.
-QString sleepState(const QJsonObject &trial) {
-    const QString entered = trial.value(QStringLiteral("entered")).toString();
-    return entered.isEmpty() ? trial.value(QStringLiteral("mode")).toString() : entered;
-}
-
-QString stateName(const QString &state) { return state == QLatin1String("deep") ? QStringLiteral("S3 (deep)") : shown(state); }
-
-/// s2idle, S3 and hibernation are different tests.
-QString sleepMode(const QJsonObject &trial) {
-    const QString kind = trial.value(QStringLiteral("kind")).toString();
-    return !kind.isEmpty() && kind != QLatin1String("suspend") ? kind : stateName(sleepState(trial));
-}
-
-QString trialOptions(const QJsonObject &trial) {
-    const auto options = trial.value(QStringLiteral("options")).toObject();
-    const auto value = [&](const char *key) { const auto v = scalar(options.value(QLatin1String(key)).toString()); return v.isEmpty() ? QStringLiteral("?") : v; };
-    // The threshold does something only in an s2idle sleep with S0ix on, so it must not split or explain other trials.
-    const bool threshold = value("EnableS0ixPowerManagement") == QLatin1String("1") && trial.value(QStringLiteral("kind")) == QLatin1String("suspend")
-        && sleepState(trial) == QLatin1String("s2idle");
-    return QStringLiteral("S0ix=%1 · S0ixThreshold=%2 · PreserveVram=%3 · SuspendNotifiers=%4 · DynamicPM=%5")
-        .arg(value("EnableS0ixPowerManagement"), threshold ? value("S0ixPowerManagementVideoMemoryThreshold") : Text::tr("not applicable"),
-             value("PreserveVideoMemoryAllocations"), value("UseKernelSuspendNotifiers"), value("DynamicPowerManagement"));
-}
-
-QString joined(const QJsonValue &list) {
-    QStringList out;
-    for (const auto &v : list.toArray()) out << v.toString();
-    return out.join(QStringLiteral(" · "));
-}
-}
-
-void sleepTrials(const QJsonArray &trials, diag::Report &out) {
-    if (trials.isEmpty()) return;
-    diag::Table runs, groups;
-    runs.title = Text::tr("Sleep Trials");
-    runs.headers = {Text::tr("Sleep started"), Text::tr("Selected mode"), Text::tr("Entered mode"), Text::tr("Duration"), Text::tr("Hardware sleep"), Text::tr("Resume"), Text::tr("GPU state"),
-                    Text::tr("Xid / GSP events"), Text::tr("Display"), Text::tr("Differences after the wake")};
-    runs.note = Text::tr("The selected mode is the setting when the sleep began, the entered mode is what the kernel logged. Hardware sleep is the measured share of the time; it stays unknown when nothing reports it. Events are searched until 5 minutes after the wake and need Centurion's saved event log.");
-    groups.title = Text::tr("Sleep Trials by Condition");
-    groups.headers = {Text::tr("Mode"), Text::tr("Driver"), Text::tr("Kernel"), Text::tr("GPU mode"), Text::tr("VRAM in use"), Text::tr("Options"),
-                      Text::tr("Trials"), Text::tr("Resumed"), Text::tr("With GPU events"), Text::tr("Display returned")};
-    groups.note = Text::tr("Mode is the entered one, or the selected one when the kernel's log did not show it. Each result is counted out of the trials where it is known. Compare two rows only when one condition differs. A few trials do not prove a difference. VRAM in use was read when the sleep was marked.");
-    struct Count { int trials = 0, resumed = 0, events = 0, eventsKnown = 0, display = 0, answered = 0; };
-    QMap<QStringList, Count> counts;
-    for (qsizetype i = trials.size() - 1; i >= 0; --i) {
-        const auto t = trials.at(i).toObject();
-        const QString state = t.value(QStringLiteral("state")).toString();
-        if (state.isEmpty()) continue;
-        const bool resumed = state == QLatin1String("resumed"), slept = resumed || state == QLatin1String("lost");
-        const qint64 start = t.value(QStringLiteral("start")).toInteger(), length = t.value(QStringLiteral("end")).toInteger() - start;
-        const QString events = joined(t.value(QStringLiteral("events"))), display = t.value(QStringLiteral("display")).toString();
-        const bool eventsKnown = resumed && (!events.isEmpty() || t.value(QStringLiteral("events_read")).toBool());
-        bool measured = false;
-        const double hardware = t.value(QStringLiteral("hw_sleep_us")).toString().toDouble(&measured) / 1e6;
-        const bool s2idle = t.value(QStringLiteral("kind")) == QLatin1String("suspend") && sleepState(t) == QLatin1String("s2idle");
-        const bool suspend = t.value(QStringLiteral("kind")) == QLatin1String("suspend");
-        runs.add({diagsrc::when(start), !slept ? QStringLiteral("—") : suspend ? stateName(t.value(QStringLiteral("mode")).toString()) : sleepMode(t),
-                  !slept || !suspend ? QStringLiteral("—") : stateName(t.value(QStringLiteral("entered")).toString()), resumed ? diagsrc::duration(length) : QStringLiteral("—"),
-                  // The counter also reads 0 when no platform driver fills it.
-                  !resumed || !s2idle ? QStringLiteral("—") : measured && hardware > 0 && length > 0 ? QStringLiteral("%1 %").arg(std::min(100.0, 100 * hardware / double(length)), 0, 'f', 0) : Text::tr("Unknown"),
-                  resumed ? Text::tr("Resumed") : state == QLatin1String("lost") ? Text::tr("Never resumed")
-                      : state == QLatin1String("refused") ? Text::tr("Sleep attempt failed") : Text::tr("No sleep recorded"),
-                  resumed ? QStringLiteral("%1 → %2").arg(shown(t.value(QStringLiteral("dgpu_before")).toString()), shown(t.value(QStringLiteral("dgpu_after")).toString())) : QStringLiteral("—"),
-                  !resumed ? QStringLiteral("—") : !events.isEmpty() ? events : eventsKnown ? Text::tr("None saved") : Text::tr("Unknown"),
-                  !resumed ? QStringLiteral("—") : display == QLatin1String("ok") ? Text::tr("Came back") : display == QLatin1String("problem") ? Text::tr("Problem") : Text::tr("Not answered"),
-                  !t.contains(QStringLiteral("differences")) ? QStringLiteral("—") : t.value(QStringLiteral("differences")).toArray().isEmpty() ? Text::tr("None") : joined(t.value(QStringLiteral("differences")))},
-                 state == QLatin1String("lost") ? diag::Level::Attention : !events.isEmpty() || display == QLatin1String("problem") || state == QLatin1String("refused") ? diag::Level::Review : diag::Level::Info);
-        if (!slept) continue;
-        const auto vram = number(t.value(QStringLiteral("vram_mib")));
-        const QString mode = t.value(QStringLiteral("gpu_mode")).toString();
-        auto &c = counts[{sleepMode(t), shown(t.value(QStringLiteral("driver")).toString()), shown(t.value(QStringLiteral("kernel")).toString()),
-                          mode.isEmpty() ? shown(mode) : mode.startsWith(QLatin1String("Hybrid")) ? Text::tr("Hybrid") : Text::tr("dGPU only"),
-                          !vram ? shown({}) : *vram < 1024 ? Text::tr("Below 1 GiB") : *vram < 4096 ? Text::tr("1 to 4 GiB") : Text::tr("4 GiB or more"), trialOptions(t)}];
-        ++c.trials;
-        c.resumed += resumed;
-        c.eventsKnown += eventsKnown;
-        c.events += !events.isEmpty();
-        c.answered += !display.isEmpty();
-        c.display += display == QLatin1String("ok");
-    }
-    const auto of = [](int n, int known) { return known ? QStringLiteral("%1 / %2").arg(n).arg(known) : Text::tr("Unknown"); };
-    for (auto it = counts.cbegin(); it != counts.cend(); ++it)
-        groups.add(it.key() + QStringList{QString::number(it->trials), of(it->resumed, it->trials), of(it->events, it->eventsKnown), of(it->display, it->answered)});
-
-    const auto last = trials.last().toObject();
-    const QString state = last.value(QStringLiteral("state")).toString();
-    if (state.isEmpty()) out.add(diag::Level::Info, Text::tr("Waiting for your next sleep."), Text::tr("Put the computer to sleep as usual, then read the running values again after it wakes. Centurion does not start the sleep."));
-    else if (state == QLatin1String("lost")) out.add(diag::Level::Attention, Text::tr("The marked sleep never resumed."), Text::tr("The machine hung or lost power while asleep or while waking. This does not show that the GPU was the cause."));
-    else if (state == QLatin1String("refused")) out.add(diag::Level::Review, Text::tr("The kernel counted a failed sleep attempt."), Text::tr("The computer may not have slept, so this trial says nothing about the resume."));
-    else if (state == QLatin1String("unrecorded")) out.add(diag::Level::Unknown, Text::tr("No sleep was recorded for the last mark before the restart."), Text::tr("A missing record is not counted as a failure. The sleep hook (centurion-sleep-log) must be installed."));
-    else if (!last.value(QStringLiteral("events")).toArray().isEmpty()) out.add(diag::Level::Review, Text::tr("GPU events were saved around the last marked sleep."), joined(last.value(QStringLiteral("events"))));
-    else out.add(diag::Level::Info, Text::tr("The last marked sleep resumed."), last.value(QStringLiteral("display")).toString().isEmpty() ? Text::tr("Say whether the display returned. A resume record alone does not show that.") : QString());
-    if (!groups.rows.isEmpty()) out.tables.insert(1, groups);
-    if (!runs.rows.isEmpty()) out.tables.insert(1, runs);
-}
-
-QJsonArray errorPeriods(QJsonArray periods, const QJsonObject &now) {
-    constexpr int MaxPeriods = 40;
-    constexpr qint64 SameEvent = 300; // s, as in HC12: one failure logs a burst of lines
-    const auto last = periods.isEmpty() ? QJsonObject{} : periods.last().toObject();
-    if (now.value(QStringLiteral("boot")).toString().isEmpty() || now.value(QStringLiteral("driver")).toString().isEmpty()) return periods;
-    const bool sameBoot = last.value(QStringLiteral("boot")) == now.value(QStringLiteral("boot"));
-    bool goesOn = sameBoot;
-    for (const auto *key : {"driver", "recovery", "logs"}) goesOn &= last.value(QLatin1String(key)) == now.value(QLatin1String(key));
-    const char *const counters[] = {"active_ms", "cor", "unc"};
-    for (const auto *key : counters) { // a lower total means the device was set up again
-        const auto before = number(last.value(QLatin1String(key))), after = number(now.value(QLatin1String(key)));
-        goesOn &= !before || !after || *after >= *before;
-    }
-    auto period = goesOn ? last : now;
-    if (!goesOn) {
-        period.insert(QStringLiteral("from"), sameBoot ? now.value(QStringLiteral("t")) : now.value(QStringLiteral("boot_t")));
-        for (const auto *key : counters) period.insert(QStringLiteral("from_") + QLatin1String(key), sameBoot ? now.value(QLatin1String(key)) : QJsonValue(0));
-        period.remove(QStringLiteral("boot_t"));
-        period.remove(QStringLiteral("events"));
-    }
-    period.insert(QStringLiteral("t"), now.value(QStringLiteral("t")));
-    for (const auto *key : counters) period.insert(QLatin1String(key), now.value(QLatin1String(key)));
-    if (const auto times = now.value(QStringLiteral("events")); times.isArray()) {
-        int lines = 0, events = 0;
-        qint64 previous = 0;
-        for (const auto &time : times.toArray()) {
-            const qint64 at = time.toInteger();
-            if (at < period.value(QStringLiteral("from")).toInteger()) continue;
-            if (!lines++ || at - previous > SameEvent) ++events;
-            previous = at;
-        }
-        // The saved log rotates: what was counted once stays counted.
-        period.insert(QStringLiteral("lines"), std::max(lines, period.value(QStringLiteral("lines")).toInt()));
-        period.insert(QStringLiteral("events"), std::max(events, period.value(QStringLiteral("events")).toInt()));
-    }
-    if (goesOn) periods.removeLast();
-    periods.append(period);
-    while (periods.size() > MaxPeriods) periods.removeFirst();
-    return periods;
-}
-
-void errorRates(const QJsonArray &periods, diag::Report &out) {
-    if (periods.isEmpty()) return;
-    struct Sum {
-        std::optional<double> value = 0;
-        void add(const std::optional<double> &v) { value = value && v ? std::optional(*value + *v) : std::nullopt; }
-    };
-    struct Row { int periods = 0; Sum activeMs, cor, unc, events, lines; };
-    QMap<QStringList, Row> rows;
-    for (const auto &item : periods) {
-        const auto period = item.toObject();
-        const auto text = [&](const char *key) { return shown(period.value(QLatin1String(key)).toString()); };
-        const auto increase = [&](const QString &key) -> std::optional<double> {
-            const auto from = number(period.value(QStringLiteral("from_") + key)), to = number(period.value(key));
-            return from && to ? std::optional(*to - *from) : std::nullopt;
-        };
-        auto &row = rows[{text("recovery"), text("logs"), text("driver"), text("kernel")}];
-        ++row.periods;
-        row.activeMs.add(increase(QStringLiteral("active_ms")));
-        row.cor.add(increase(QStringLiteral("cor")));
-        row.unc.add(increase(QStringLiteral("unc")));
-        row.events.add(number(period.value(QStringLiteral("events"))));
-        row.lines.add(number(period.value(QStringLiteral("lines"))));
-    }
-    diag::Table t;
-    t.title = Text::tr("GPU Errors by Driver Option");
-    t.headers = {QStringLiteral("EnablePCIeErrorRecovery"), QStringLiteral("EnableGpuFirmwareLogs"), Text::tr("Driver"), Text::tr("Kernel"), Text::tr("Periods"),
-                 Text::tr("GPU active"), Text::tr("AER correctable"), Text::tr("AER uncorrectable"), Text::tr("Xid / GSP events"), Text::tr("Log lines")};
-    t.note = Text::tr("Each reading here extends the period of the running boot. Compare the rates per hour of GPU active time, not the counts, and only under a similar load. Lines less than five minutes apart are one event. Saved events can be missing for the time Centurion was not running.");
-    for (auto it = rows.cbegin(); it != rows.cend(); ++it) {
-        const auto count = [](const std::optional<double> &n) { return n ? QString::number(*n, 'f', 0) : Text::tr("Unknown"); };
-        const auto rate = [&](const std::optional<double> &n) {
-            return n && it->activeMs.value.value_or(0) > 0 ? Text::tr("%1 (%2 per hour)").arg(*n, 0, 'f', 0).arg(*n * 3.6e6 / *it->activeMs.value, 0, 'g', 2) : count(n);
-        };
-        t.add(it.key() + QStringList{QString::number(it->periods), it->activeMs.value ? diagsrc::duration(qint64(*it->activeMs.value / 1000)) : Text::tr("Unknown"),
-              rate(it->cor.value), rate(it->unc.value), rate(it->events.value), count(it->lines.value)},
-              it->unc.value.value_or(0) > 0 || it->events.value.value_or(0) > 0 ? diag::Level::Review : diag::Level::Info);
-    }
-    out.tables.insert(std::min<qsizetype>(1, out.tables.size()), t);
-}
-
 LimitSample limitSample() {
     LimitSample out;
     out.power = powerSample();
@@ -2665,7 +2273,7 @@ diag::Report sleepReport(const QJsonObject &run) {
     if (!missing.isEmpty())
         out.add(Level::Attention, Text::tr("Missing after sleep %1: %2.").arg(runs.size()).arg(missing),
                 Text::tr("They had not come back 15 seconds after waking, so the test ended there."),
-                Text::tr("Restart to get them back. If it happens again, repeat the test without the settings changed in Testing."));
+                Text::tr("Restart to get them back. If it happens again, repeat the test without the settings changed in Misc."));
     if (!events.rows.isEmpty())
         out.add(severe ? Level::Attention : Level::Review, Text::tr("The kernel logged %1 hardware events during the sleeps.").arg(events.rows.size()),
                 Text::tr("They were logged while the machine went to sleep, slept or woke."));

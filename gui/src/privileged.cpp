@@ -79,7 +79,7 @@ bool coSearchBlocks(const QString &helper, const QJsonObject &request) {
         }
         static const QStringList blocked{"apply_preset", "apply_scene_preset", "restore", "restore_defaults",
             "boot", "set_boot", "snapshot", "preset_save", "preset_delete", "boost", "isolate_join",
-            "release", "prune", "calibrate_on_boot", "testing_restore"};
+            "release", "prune", "calibrate_on_boot", "testing_restore", "testing_preset_apply"};
         return blocked.contains(op);
     }
     return helper == QLatin1String("backup-helper");
