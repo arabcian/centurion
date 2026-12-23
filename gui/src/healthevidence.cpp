@@ -10,6 +10,7 @@
 #include "theme.h"
 #include "healthboard.h"
 
+#include <QCoreApplication>
 #include <QComboBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -115,6 +116,12 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
         auto *column = new QVBoxLayout(page);
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(theme::GAP_S);
+        // Guided checks has its group picker here; the board starts at the same height on both tabs.
+        auto *lead = new QLabel(QCoreApplication::translate("DiagnosticsPage", "Scan this session for hardware and driver errors."));
+        lead->setAlignment(Qt::AlignCenter);
+        lead->setProperty("role", "muted");
+        lead->setMinimumHeight(pageparts::HEAD_ROW + theme::GAP_S);
+        column->addWidget(lead);
         column->addWidget(deck_, 5);
         // Under it the report of the chosen one, with the filter over all reports.
         auto *panel = new QFrame;

@@ -5,6 +5,8 @@
 #include "pcihardware.h"
 #include "privileged.h"
 
+#include "pageparts.h"
+#include "theme.h"
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -107,6 +109,12 @@ TestingPresets::TestingPresets(QWidget *parent) : QWidget(parent),
     status_->setProperty("role", "muted");
     layout->addWidget(status_);
 
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        for (QLabel *text : findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) text->setAlignment(Qt::AlignCenter);
+        delete_->setObjectName(QStringLiteral("btnDanger"));
+        tablePage(layout, nullptr, {guide, status_}, new ActionBar(delete_, new Keys(save_, apply_, boot_), nullptr));
+    }
     glyphs::button(save_, "save");
     glyphs::button(apply_, "play");
     glyphs::button(boot_, "power");

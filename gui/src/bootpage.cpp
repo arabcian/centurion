@@ -166,7 +166,7 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     menu->addAction(tr("Save report…"), this, &BootPage::saveReport);
     exportButton->setMenu(menu);
     tools->addWidget(exportButton);
-    root->addLayout(tools);
+    if (!theme::experimentalEnabled()) root->addLayout(tools);
 
     auto *split = new QSplitter(Qt::Vertical);
     list_ = new QTreeWidget;
@@ -219,6 +219,11 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     if (theme::experimentalEnabled()) {
         using namespace pageparts;
         centred({info_, patterns_, hint});
+        root->insertLayout(0, tools);
+        root->setContentsMargins(8, 7, 8, 6);
+        root->setSpacing(theme::GAP_S);
+        for (QLabel *remark : {info_, patterns_, hint}) root->addWidget(remark);
+        filter_->setMinimumHeight(HEAD_ROW - 4);
         tools->insertStretch(0, 1);
         tools->addStretch(1);
         filter_->setMinimumWidth(300);

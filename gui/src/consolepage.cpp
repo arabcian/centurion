@@ -86,7 +86,7 @@ ConsolePage::ConsolePage(QWidget *parent) : QWidget(parent) {
         centred({hint});
         search_->setFixedWidth(420);
         search_->setProperty("pill", true);
-        v->addWidget((new ActionBar(matches_, strip({previous, search_, next}), clear))->bare());
+        v->insertWidget(0, (new ActionBar(matches_, strip({previous, search_, next}), clear))->bare(HEAD_ROW));
         delete bar;
     } else {
     bar->addWidget(search_, 1);
@@ -106,6 +106,7 @@ ConsolePage::ConsolePage(QWidget *parent) : QWidget(parent) {
     view_->setMaximumBlockCount(consolelog::MAX_LINES);
     view_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     v->addWidget(view_, 1);
+    if (theme::experimentalEnabled()) v->addWidget(hint);  // what the page is follows what it shows
 
     rehighlight_ = new QTimer(this);
     rehighlight_->setSingleShot(true);

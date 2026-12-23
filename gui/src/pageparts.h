@@ -16,11 +16,15 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QHeaderView>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTextDocument>
+#include <QTreeWidget>
 #include <QWheelEvent>
 
 namespace pageparts {
@@ -190,10 +194,11 @@ public:
         }
     }
     /// The same three groups without the bar behind them: a row of a page or a card.
-    ActionBar *bare() {
+    /// `low` is its least height, for pages whose parts must start at one height on every tab.
+    ActionBar *bare(int low = 0) {
         setObjectName(QStringLiteral("trio"));
         side_ = edge_ = 0;
-        low_ = 0;
+        low_ = low;
         return this;
     }
     QSize minimumSizeHint() const override {
@@ -297,6 +302,65 @@ inline void finish(QVBoxLayout *page, ActionBar *bar) {
     page->addWidget(scroll, 1);
     page->addWidget(bar);
 }
+
+/// The height every tab of a table page keeps for the row over its table, so the table does not move between tabs.
+inline constexpr int HEAD_ROW = 38;
+
+/// The one order of a table page: the row of choices, the table as it stands in `page`, the remarks on the middle
+/// axis, the bar. `head` may be plain text.
+inline void tablePage(QVBoxLayout *page, QWidget *head, std::initializer_list<QLabel *> remarks, ActionBar *bar) {
+    if (head) {
+        if (auto *text = qobject_cast<QLabel *>(head)) text->setAlignment(Qt::AlignCenter);
+        head->setMinimumHeight(HEAD_ROW);
+        page->insertWidget(0, head);
+    }
+    for (QLabel *remark : remarks) {
+        remark->setAlignment(Qt::AlignCenter);
+        remark->setWordWrap(true);
+        page->addWidget(remark);
+    }
+    if (bar) page->addWidget(bar);
+}
+
+/// "Label: value" lines as a table of two columns. A line without a label stands in the second one.
+class Facts final : public QTreeWidget {
+public:
+    explicit Facts(const QStringList &headers) {
+        setColumnCount(2);
+        setHeaderLabels(headers);
+        setRootIsDecorated(false);
+        setAlternatingRowColors(true);
+        setUniformRowHeights(true);
+        setSelectionMode(QAbstractItemView::ExtendedSelection);
+        header()->setStretchLastSection(true);
+        header()->setSectionResizeMode(0, QHeaderView::Fixed);
+        header()->resizeSection(0, 260);
+    }
+    /// Rich text lines divided by <br>; a colour in a line colours its value. Rows are kept while their number is.
+    void setLines(const QString &html) {
+        const QStringList lines = html.split(QStringLiteral("<br>"), Qt::SkipEmptyParts);
+        while (topLevelItemCount() > lines.size()) delete takeTopLevelItem(topLevelItemCount() - 1);
+        while (topLevelItemCount() < lines.size()) addTopLevelItem(new QTreeWidgetItem);
+        static const QRegularExpression ink(QStringLiteral("color:(#[0-9A-Fa-f]{6})"));
+        for (int i = 0; i < lines.size(); ++i) {
+            QTextDocument text;
+            text.setHtml(lines.at(i));
+            QString label, value = text.toPlainText().simplified();
+            const qsizetype cut = value.indexOf(QStringLiteral(": "));
+            if (cut > 0) { label = value.left(cut); value = value.mid(cut + 2); }
+            QTreeWidgetItem *row = topLevelItem(i);
+            const int column = cut > 0 ? 1 : 0;  // a line without a label takes the whole row
+            row->setFirstColumnSpanned(column == 0);
+            row->setText(0, column ? label : value);
+            row->setText(1, column ? value : QString());
+            const auto colour = ink.match(lines.at(i));
+            row->setForeground(0, QBrush());
+            row->setForeground(1, QBrush());
+            if (colour.hasMatch()) row->setForeground(column, QBrush(QColor(colour.captured(1))));
+            row->setToolTip(column, value);
+        }
+    }
+};
 
 /// "56 °C" with a small unit, as rich text. No number: a dash alone.
 inline QString figure(const QString &reading) {

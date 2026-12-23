@@ -163,8 +163,11 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     if (theme::experimentalEnabled()) {
         using namespace pageparts;
         bag->insertStretch(0, 1);
-        centred({summary_, hint_});
-        for (QPushButton *key : {diag_, hib_}) if (key->parentWidget() && key->parentWidget()->layout()) key->parentWidget()->layout()->setAlignment(key, Qt::AlignHCenter);
+        centred({summary_});
+        auto *sleepsPart = static_cast<QVBoxLayout *>(tabs->widget(0)->layout());
+        sleepsPart->insertWidget(sleepsPart->indexOf(diagOut_), (new ActionBar(nullptr, strip({diag_, hib_}), nullptr))->bare());
+        for (int i = 0; i < tabs->count(); ++i)
+            for (QLabel *text : tabs->widget(i)->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) text->setAlignment(Qt::AlignCenter);
         finish(page, new ActionBar(modeBox_, primary(bRefresh), history));
     }
 

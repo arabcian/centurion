@@ -30,6 +30,8 @@ public:
     /// evidence tools go into one "More" menu next to Copy / Save, the search box (the page's focus drives it) and the
     /// report's description line are hidden, and the "Showing …" line appears only while something is filtered out.
     void setCompact(bool compact);
+    /// Experimental: the page's own controls join the view's: `run` in the middle of the bar, `more` over the report.
+    void setRunControls(class QPushButton *run, const QList<class QPushButton *> &more, const QList<class QLabel *> &remarks);
 
 Q_SIGNALS:
     /// A finding's fix button changed the system: the owner reads the report again.
@@ -51,6 +53,7 @@ private:
     QLabel *filterInfo_, *snapshot_;
     QPushButton *preview_, *pin_, *compare_, *archive_, *evidence_, *crossBoot_;
     QWidget *more_ = nullptr;
+    QWidget *head_ = nullptr, *bar_ = nullptr;  // Experimental: the row over the report and the bar under it
     class QHBoxLayout *actions_ = nullptr;
     bool compact_ = false;
     QString capturedAt_, captureBoot_;

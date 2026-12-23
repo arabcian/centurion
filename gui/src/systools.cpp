@@ -14,6 +14,7 @@
 #include "panelcontrols.h"
 #include "pipewireconfig.h"
 #include "sysadmin.h"
+#include "pageparts.h"
 #include "theme.h"
 #include "wraprow.h"
 #include "structuredtools.h"
@@ -435,11 +436,13 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
     auto *label = new QLabel(tl("Quick actions:"));
     label->setProperty("role", "muted");
     h->addWidget(label);
+    if (theme::experimentalEnabled()) { label->hide(); h->insertStretch(0, 1); }
     // The answer of the last action, in place of a dialog; before that, how long a change lasts.
     auto *status = new QLabel;
     status->setProperty("role", "muted");
     status->setWordWrap(true);
     outer->addWidget(status);
+    if (theme::experimentalEnabled()) status->setAlignment(Qt::AlignCenter);
     if (QStringList{"CPU", "Memory", "USB", "PCIe detail", "Kernel"}.contains(key))
         status->setText(tl("Changes here last until the next boot. To keep one, use Configuration Files."));
     auto after = [rerun](bool ok) { if (ok) rerun(); };
@@ -869,6 +872,14 @@ public:
             v->addWidget(tables_, 1);
             connect(tables_, &outputtables::View::hiddenClicked, this, [this](int i) { toggleSerial(i); });
         }
+        if (theme::experimentalEnabled()) {
+            using namespace pageparts;
+            if (find_) { find_->setFixedWidth(420); find_->setProperty("pill", true); }
+            when_->setMinimumWidth(when_->fontMetrics().horizontalAdvance(QStringLiteral("0")));
+            tablePage(v, find_ ? (new ActionBar(nullptr, find_, findCount_))->bare(HEAD_ROW) : nullptr, {when_, about},
+                      new ActionBar(serialsBtn_, structured_ ? static_cast<QWidget *>(new Keys(copy, primary(run), structured_)) : primary(run), structured_ ? nullptr : copy));
+            delete top;
+        }
         if (s.manual) text_->setPlainText(QCoreApplication::translate("systools", "Not run yet: press \"Run again\" to read this page."));
         connect(text_, &QTextBrowser::anchorClicked, this, [this](const QUrl &u) {
             bool ok = false;
@@ -1210,6 +1221,16 @@ public:
         v->addWidget(status_);
         view_ = new DiagReportView;
         v->addWidget(view_, 1);
+        if (theme::experimentalEnabled()) {
+            QList<QPushButton *> more;
+            for (int i = 0; i < top->count(); ++i)
+                if (auto *key = qobject_cast<QPushButton *>(top->itemAt(i)->widget()); key && key != run_) more << key;
+            a->hide();  // the report says it itself
+            when_->setParent(this);  // the report has its own time
+            when_->hide();
+            view_->setRunControls(run_, more, {status_});
+            delete top;
+        }
         connect(run_, &QPushButton::clicked, this, [this] { start(); });
         connect(view_, &DiagReportView::fixApplied, this, [this] { start(); });
     }

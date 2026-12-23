@@ -21,6 +21,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Fixed:** at about 1280 pixels the readings on Overview ran over their dials, notes in Game Launch were cut, and rows of controls in Misc
   and Backups were cut or needed sideways scrolling.
 - **Fixed:** the fan card on Overview changed its width, and moved its buttons, when a fan's speed grew by a digit.
+- **Health pages share one layout:** filters, chart, table, notes and a bar with the buttons, each at the same height on every tab of a page.
+  Wi-Fi is the last tab of Network Protection and shows its readings in tables. System Tools reports follow the same layout.
+- **CO Search** has the new layout: search, controls and conditions in three cards, the actions in a bar at the bottom.
+- **Fixed:** tabs were cut and got scroll arrows although there was room (Optimizations: Memory, Scheduler, Storage, Devices).
+- **Fixed:** Calibration on Optimizations made the whole page scroll and cut its column names.
 - Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
 
 ## [0.9.1] - 2026-12-23

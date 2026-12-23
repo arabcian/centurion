@@ -206,6 +206,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
             box->setToolTip(box->toolTip().isEmpty() ? box->text() : box->text() + QLatin1Char('\n') + box->toolTip());
             box->setText(brief);
         }
+        root->insertWidget(root->indexOf(note_) + 1, intro);
         finish(root, new ActionBar(gpuReset_, primary(bRefresh), cpuReset_));
     }
     if (!theme::experimentalEnabled()) root->addWidget(tests, 1);

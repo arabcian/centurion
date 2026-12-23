@@ -963,6 +963,14 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
     <context>
         <name>CoolingPage</name>
         <message>
+            <source>Set as Baseline</source>
+            <translation>Referans Yap</translation>
+        </message>
+        <message>
+            <source>Forget Results</source>
+            <translation>Sonuçları Unut</translation>
+        </message>
+        <message>
             <source>The fan sensors changed or could not be read. No reference was stored.</source>
             <translation>Fan sensörleri değişti veya okunamadı. Referans kaydedilmedi.</translation>
         </message>
@@ -5777,6 +5785,134 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
 </context>
     <context>
         <name>NetPage</name>
+        <message>
+            <source>All users (root)</source>
+            <translation>Tüm kullanıcılar (root)</translation>
+        </message>
+        <message>
+            <source>IP info</source>
+            <translation>IP bilgisi</translation>
+        </message>
+        <message>
+            <source>Details</source>
+            <translation>Ayrıntılar</translation>
+        </message>
+        <message>
+            <source>Whitelist program</source>
+            <translation>Programı beyaz listeye al</translation>
+        </message>
+        <message>
+            <source>Kill connection</source>
+            <translation>Bağlantıyı kes</translation>
+        </message>
+        <message>
+            <source>Blacklist IP</source>
+            <translation>IP’yi kara listeye al</translation>
+        </message>
+        <message>
+            <source>Export…</source>
+            <translation>Dışa aktar…</translation>
+        </message>
+        <message>
+            <source>Local</source>
+            <translation>Yerel</translation>
+        </message>
+        <message>
+            <source>Remote</source>
+            <translation>Uzak</translation>
+        </message>
+        <message>
+            <source>State</source>
+            <translation>Durum</translation>
+        </message>
+        <message>
+            <source>Whitelist folder</source>
+            <translation>Klasörü beyaz listeye al</translation>
+        </message>
+        <message>
+            <source>Clear log</source>
+            <translation>Kaydı temizle</translation>
+        </message>
+        <message>
+            <source>Last seen</source>
+            <translation>Son görülme</translation>
+        </message>
+        <message>
+            <source>Destination</source>
+            <translation>Hedef</translation>
+        </message>
+        <message>
+            <source>DNS name</source>
+            <translation>DNS adı</translation>
+        </message>
+        <message>
+            <source>Hits</source>
+            <translation>Sayı</translation>
+        </message>
+        <message>
+            <source>Blocked</source>
+            <translation>Engellenenler</translation>
+        </message>
+        <message>
+            <source>Blocked (%1)</source>
+            <translation>Engellenenler (%1)</translation>
+        </message>
+        <message>
+            <source>Time</source>
+            <translation>Zaman</translation>
+        </message>
+        <message>
+            <source>Dir</source>
+            <translation>Yön</translation>
+        </message>
+        <message>
+            <source>Remote Address</source>
+            <translation>Uzak adres</translation>
+        </message>
+        <message>
+            <source>Note</source>
+            <translation>Not</translation>
+        </message>
+        <message>
+            <source>Log</source>
+            <translation>Kayıt</translation>
+        </message>
+        <message>
+            <source>Whitelist — Windows programs allowed online</source>
+            <translation>Beyaz liste — çevrimiçi olabilen Windows programları</translation>
+        </message>
+        <message>
+            <source>Browse…</source>
+            <translation>Gözat…</translation>
+        </message>
+        <message>
+            <source>Blocked Linux programs — kept off the internet</source>
+            <translation>Engelli Linux programları — internete çıkamaz</translation>
+        </message>
+        <message>
+            <source>Blacklist — addresses blocked for every program</source>
+            <translation>Kara liste — her programa kapalı adresler</translation>
+        </message>
+        <message>
+            <source>Add many…</source>
+            <translation>Toplu ekle…</translation>
+        </message>
+        <message>
+            <source>Subscriptions…</source>
+            <translation>Abonelikler…</translation>
+        </message>
+        <message>
+            <source>Rules</source>
+            <translation>Kurallar</translation>
+        </message>
+        <message>
+            <source>Reading</source>
+            <translation>Okuma</translation>
+        </message>
+        <message>
+            <source>Value</source>
+            <translation>Değer</translation>
+        </message>
         <message><source>Only observations within 60 s</source><translation>Yalnızca son 60 saniyedeki gözlemler</translation></message>
         <message>
             <source>Adapter: %1 · Cached scan received: %2. Ages are lower bounds at dialog opening. Width is unknown; markers do not establish channel overlap.</source>
@@ -14809,6 +14945,10 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message>
+            <source>Apply at Boot</source>
+            <translation>Açılışta Uygula</translation>
+        </message>
         <message><source>Launch boost  (saved in the preset&apos;s &quot;run&quot; block)</source><translation>Başlatma desteği  (ön ayarın &quot;run&quot; bloğunda saklanır)</translation></message>
         <message><source>Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio.</source><translation>Oyunun süreç ağacının önceliği. -5 makul bir başlangıçtır; -15…-20 birleştiriciyi ve sesi aç bırakabilir.</translation></message>
         <message><source>Pins the game to the P-cores (or E-cores). Pair it with &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; on the E-cores.</source><translation>Oyunu P çekirdeklerine (ya da E çekirdeklerine) sabitler. E çekirdeklerinde &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; ile birlikte kullanın.</translation></message>
@@ -24564,6 +24704,30 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
 </context>
     <context>
         <name>CoSearchDialog</name>
+        <message>
+            <source>What the search does is listed here.</source>
+            <translation>Aramanın yaptıkları burada listelenir.</translation>
+        </message>
+        <message>
+            <source>Repeat confirmation until unchecked</source>
+            <translation>İşaret kaldırılana kadar doğrulamayı yinele</translation>
+        </message>
+        <message>
+            <source>Search</source>
+            <translation>Arama</translation>
+        </message>
+        <message>
+            <source>Mode</source>
+            <translation>Kip</translation>
+        </message>
+        <message>
+            <source>Search Controls</source>
+            <translation>Arama Denetimleri</translation>
+        </message>
+        <message>
+            <source>Conditions</source>
+            <translation>Koşullar</translation>
+        </message>
         <message>
             <source>Refine by 1</source>
             <translation>1 adım hassaslaştır</translation>

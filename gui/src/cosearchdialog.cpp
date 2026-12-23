@@ -7,6 +7,8 @@
 #include "corecovery.h"
 #include "profilediff.h"
 #include "cohistory.h"
+#include "pageparts.h"
+#include "glyphs.h"
 #include <QTabWidget>
 #include <QBrush>
 #include <set>
@@ -596,6 +598,80 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
         QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(splitterKey, split->saveState());
     });
     v->addWidget(split, 1);
+    if (theme::experimentalEnabled()) {
+        // Three equal cards of settings, the state, the cores beside the log, and the bar with the one primary action.
+        using namespace pageparts;
+        resize(1240, 800);
+        v->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+        v->setSpacing(theme::GAP_S);
+        const auto card = [this](const QString &title, const char *glyph, const QList<std::pair<QString, QWidget *>> &fields) {
+            auto *box = new QGroupBox(title);
+            glyphs::title(box, glyph);
+            auto *grid = new QGridLayout(box);
+            grid->setContentsMargins(theme::GAP_L, theme::GAP_S, theme::GAP_L, theme::GAP_M);
+            grid->setHorizontalSpacing(theme::GAP_M);
+            grid->setVerticalSpacing(theme::GAP_S);
+            grid->setColumnStretch(1, 1);
+            int line = 0;
+            for (const auto &[name, field] : fields) {
+                if (name.isEmpty()) grid->addWidget(field, line, 0, 1, 2);
+                else {
+                    auto *label = new QLabel(QString(name).remove(QLatin1Char(':')));
+                    label->setBuddy(field);
+                    grid->addWidget(label, line, 0);
+                    grid->addWidget(field, line, 1);
+                }
+                grid->setRowMinimumHeight(line, HEAD_ROW - 4);
+                ++line;
+            }
+            grid->setRowStretch(line, 1);
+            return box;
+        };
+        auto *step = new QWidget;
+        auto *stepRow = new QHBoxLayout(step);
+        stepRow->setContentsMargins(0, 0, 0, 0);
+        stepRow->addWidget(step_, 1);
+        stepRow->addWidget(refine_);
+        ownCommand_->setAccessibleName(tr("Own test:"));
+        table_->setShowGrid(false);
+        table_->setAlternatingRowColors(true);
+        log_->setPlaceholderText(tr("What the search does is listed here."));
+        for (QComboBox *choice : {preset_, scene_}) {
+            choice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            choice->setMinimumContentsLength(12);
+        }
+        // The label's own words go into the tooltip; the row has room for the short form.
+        continuous_->setAccessibleName(continuous_->text());
+        continuous_->setToolTip(continuous_->text() + QLatin1Char('\n') + continuous_->toolTip());
+        continuous_->setText(tr("Repeat confirmation until unchecked"));
+        auto *cards = new Triptych(
+            card(tr("Search"), "lens", {{tr("Mode"), mode_}, {tr("Level:"), level_}, {tr("Limit:"), limit_}, {tr("All-core start:"), allStart_}}),
+            card(tr("Search Controls"), "sliders", {{tr("Preset:"), preset_}, {tr("Step:"), step}, {QString(), applyTuning_}}),
+            card(tr("Conditions"), "load", {{tr("CO search scene:"), scene_}, {tr("Own test:"), ownMinutes_}, {QString(), ownCommand_}, {QString(), continuous_}}));
+        glyphs::button(go_, "play");
+        glyphs::button(resume_, "play");
+        glyphs::button(stop_, "stop");
+        glyphs::button(saveResult_, "save");
+        glyphs::button(loadResult_, "copy");
+        glyphs::button(verifyBtn_, "shield");
+        glyphs::button(guardsBtn_, "missing");
+        glyphs::button(history, "history");
+        glyphs::button(archive, "archive");
+        glyphs::button(mapToggle, "cores");
+        glyphs::button(readme, "note");
+        centred({status_, estimate_});
+        for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) old->setEnabled(false);
+        const auto labels = findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly);
+        for (QLabel *label : labels) if (label != status_ && label != estimate_) label->hide();  // the form's; the cards name the fields
+        for (QLayout *old : std::initializer_list<QLayout *>{form, row, actions}) delete old;
+        v->insertWidget(0, cards);
+        v->insertWidget(1, status_);
+        v->insertWidget(2, coreProgress_);
+        v->insertWidget(3, (new ActionBar(strip({mapToggle, history, archive}), nullptr, strip({guardsBtn_, readme})))->bare(HEAD_ROW));
+        v->addWidget(estimate_);
+        v->addWidget(new ActionBar(strip({stop_, resume_}), new Keys(verifyBtn_, primary(go_), loadResult_), saveResult_));
+        split->setHandleWidth(theme::GAP_M);
+    }
 
     loadSettings();
     connect(refine_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
