@@ -86,7 +86,7 @@ void DbusApi::ApplyKeyboardLighting(const QString &request) {
     const auto msg = message();
     const auto bus = connection();
     setDelayedReply(true);
-    lighting::run(req, this, [this, msg, bus](const privileged::Result &result) {
+    lighting::runScene(req, this, [this, msg, bus](const privileged::Result &result) {
         if (!result.ok()) {
             const auto error = result.message();
             bus.send(msg.createErrorReply(QDBusError::Failed, error.isEmpty() ? QStringLiteral("keyboard lighting failed") : error));
@@ -94,7 +94,7 @@ void DbusApi::ApplyKeyboardLighting(const QString &request) {
         }
         if (auto *tab = win_->lighting()) tab->refreshIfClean();
         bus.send(msg.createReply());
-    }, win_->lightingAccess());
+    });
 }
 
 QStringList DbusApi::PowerProfiles() { return win_->home()->offeredProfiles(); }

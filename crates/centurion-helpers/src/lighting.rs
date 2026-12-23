@@ -511,7 +511,7 @@ fn drop_stream_privileges() -> std::io::Result<bool> {
 /// A scene's "lighting" object: {"profile"?, "brightness"?, "logo"?}.
 /// Returns the request to send (op "set"), or None when it changes nothing.
 /// `live_effect`: the scene also selects a live effect. Its brightness then only dims that stream (the GUI's
-/// usesLiveLighting); it is no stored Spectrum write and needs no unlocked lighting session.
+/// usesLiveLighting); it is no stored Spectrum write.
 pub fn scene_request(v: &Value, live_effect: bool) -> Option<Value> {
     let o = v.as_object()?;
     let mut req = Map::new();

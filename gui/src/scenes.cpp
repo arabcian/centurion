@@ -24,7 +24,6 @@
 #include "inteltab.h"
 #include "lighting.h"
 #include "lightingtab.h"
-#include "lightingaccess.h"
 #include "mainwindow.h"
 #include "nvidiatab.h"
 #include "optimizetab.h"
@@ -1887,7 +1886,7 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
             break;
         }
         case PlanStep::FanCurve: {QStringList levels;for(int n:s.fanTable)levels<<QString::number(n);row={tr("Fan curve"),unknown,levels.join(QLatin1Char(' ')),custom};break;}
-        case PlanStep::Spectrum: row={tr("Lighting"),unknown,tr("Profile %1 / brightness %2").arg(s.lightProfile<0?tr("Unchanged"):QString::number(s.lightProfile),usesLiveLighting(s)||s.lightBrightness<0?tr("Unchanged"):QString::number(s.lightBrightness)),tr("Stored keyboard settings require lighting access")};break;
+        case PlanStep::Spectrum: row={tr("Lighting"),unknown,tr("Profile %1 / brightness %2").arg(s.lightProfile<0?tr("Unchanged"):QString::number(s.lightProfile),usesLiveLighting(s)||s.lightBrightness<0?tr("Unchanged"):QString::number(s.lightBrightness)),tr("Written to the keyboard; no lighting unlock needed")};break;
         case PlanStep::Zone4: row={tr("4-zone lighting"),unknown,QString::fromUtf8(QJsonDocument(s.zone4).toJson(QJsonDocument::Compact)),tr("Keyboard capability checked at execution")};break;
         case PlanStep::Keyboard: row={tr("Keyboard light"),unknown,QString::number(s.kbdLevel),QString()};break;
         case PlanStep::PanelOd: row={tr("Panel Over Drive"),unknown,s.panelOd?tr("On"):tr("Off"),QString()};break;
@@ -2484,37 +2483,31 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         });
     }
 
-    // Bind RGB to the grant that was active when this scene started.
-    auto *lightingAccess = win_->lightingAccess();
-    const auto lightingSession = lightingAccess ? lightingAccess->session() : 0;
-    const auto sceneLightingAccess = [lightingAccess, lightingSession] {
-        return lightingAccess && lightingAccess->session() == lightingSession ? lightingAccess : nullptr;
-    };
     // 6. Spectrum keyboard lighting.
     if (has(PlanStep::Spectrum)) {
-        addSoftStep("Lighting", [this, sceneLightingAccess, p = s.lightProfile, b = usesLiveLighting(s) ? -1 : s.lightBrightness](Done done) {
+        addSoftStep("Lighting", [this, p = s.lightProfile, b = usesLiveLighting(s) ? -1 : s.lightBrightness](Done done) {
             if (!lighting::present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, tr("no Spectrum keyboard here; skipped")); return; }
             QJsonObject req{{"op", "set"}};
             if (p >= 0) req["profile"] = p;
             if (b >= 0) req["brightness"] = b;
-            lighting::run(req, this, [this, done](const privileged::Result &r) {
+            lighting::runScene(req, this, [this, done](const privileged::Result &r) {
                 if (!r.ok()) { done(false, r.message().isEmpty() ? tr("failed") : r.message()); return; }
                 if (LightingTab *lt = win_->lighting()) lt->refreshIfClean();
                 done(true, tr("profile %1 · brightness %2").arg(r.json.value("profile").toInt())
                                .arg(r.json.value("brightness").toInt()));
-            }, sceneLightingAccess());
+            });
         });
     }
 
     // 6a. 4-zone RGB keyboard — the same request as the Lighting tab's Apply.
     if (has(PlanStep::Zone4)) {
-        addSoftStep("4-zone lighting", [this, sceneLightingAccess, z = s.zone4](Done done) {
+        addSoftStep("4-zone lighting", [this, z = s.zone4](Done done) {
             if (!lighting::zone4Present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, tr("no 4-zone keyboard here; skipped")); return; }
             QJsonObject req = z;
             req["op"] = "z4_set";
-            lighting::run(req, this, [done, eff = z.value("effect").toString()](const privileged::Result &r) {
+            lighting::runScene(req, this, [done, eff = z.value("effect").toString()](const privileged::Result &r) {
                 done(r.ok(), r.ok() ? eff : (r.message().isEmpty() ? tr("failed") : r.message()));
-            }, sceneLightingAccess());
+            });
         });
     }
 
