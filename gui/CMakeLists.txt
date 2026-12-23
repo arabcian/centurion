@@ -465,6 +465,13 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-helperdrain-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME helperdrain COMMAND centurion-helperdrain-test)
     set_tests_properties(helperdrain PROPERTIES TIMEOUT 60)
+    add_executable(centurion-presetapprovals-test tests/presetapprovals_test.cpp src/presetapprovals.cpp src/presetapprovals.h
+        src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
+    target_link_libraries(centurion-presetapprovals-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-presetapprovals-test PRIVATE QT_NO_KEYWORDS
+        CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/presetapprovals-fixture" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
+    add_test(NAME presetapprovals COMMAND centurion-presetapprovals-test)
+    set_tests_properties(presetapprovals PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-privileged-lifecycle-test tests/privileged_lifecycle_test.cpp src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-privileged-lifecycle-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-privileged-lifecycle-test PRIVATE QT_NO_KEYWORDS

@@ -10,6 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   registered the app. Qt now does it first.
 - **Exit:** the camera switch and EC sensor helpers get up to a second to end before the app does; every exit printed
   *QProcess: Destroyed while process is still running* for them.
+- **Exit during the preset approval check:** the answer could reach the Optimizations page after it was deleted and crash the
+  app. The check no longer belongs to the window; one that is still running then ends without an answer.
 
 ### Compact curve pages and an undervolt planner (Experimental)
 Classic keeps its layout; it shares the planner and the shorter button row under the Curve Shaper and PBO pages.

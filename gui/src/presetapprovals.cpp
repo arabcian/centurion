@@ -72,8 +72,11 @@ bool matches(const Entry &entry, const QByteArray &bytes) {
 }  // namespace
 
 void check(QObject *context, std::function<void(CheckResult)> done) {
-    auto *p = new QProcess(context);
+    // Not a child of `context`: a window deletes its children after its pages, and ~QProcess waits for the program, so
+    // its finished() reached `done` with those pages gone. The connections below end with `context`.
+    auto *p = new QProcess(QCoreApplication::instance());
     consolelog::watch(p);
+    QObject::connect(p, &QProcess::finished, p, &QObject::deleteLater);  // also when `context` is gone
     auto finish = std::make_shared<bool>(false);
     auto timedOut = std::make_shared<bool>(false);
     auto complete = [p, done, finish](const QByteArray &out) {

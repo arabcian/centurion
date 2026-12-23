@@ -111,6 +111,9 @@ int main(int argc, char **argv) {
         }
         if (!dialog || !dialog->isVisible()) return;
         dialog->selectFile(csvPath);
+        // Once the dialog is visible with the focus in its name field, selectFile() leaves that field as it is: with no
+        // name in it, accept() keeps the dialog open.
+        if (auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) name->setText(csvPath);
         static_cast<QDialog *>(dialog)->accept();
         if (!dialog->isVisible()) picker.stop();
     });

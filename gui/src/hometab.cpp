@@ -2475,7 +2475,7 @@ HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
     DeviceSnap s;
 #ifdef CENTURION_HOME_TEST
     extern std::function<QString()> testCharge;
-    s.charge = testCharge();
+    if (testCharge) s.charge = testCharge();  // unset in the tests that do not look at it
     return s;
 #endif
     if (!p.chargeFile.isEmpty()) s.charge = rdText(p.chargeFile);
