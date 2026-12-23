@@ -40,6 +40,7 @@ No setting, reading or picture changes.
   the instructions it needed before.
 - The temperature, fan and power readings check that a sensor is still the same one without resolving its whole path each time.
 - The previews of the 66 colour themes are drawn when the list is first used, not at every start.
+- **Scenes** opens for the first time in about three quarters of the time (Experimental).
 - Health reports compile their search patterns once, and the check after a fix goes through the saved errors once instead of
   once per fix.
 - Fixed: a health report and the window asking for a PCI device's name at the same moment could crash Centurion.
