@@ -9,13 +9,12 @@ pkgdesc='Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo L
 arch=('x86_64')
 url='https://github.com/arabcian/centurion'
 license=('GPL-3.0-or-later' 'OFL-1.1')
-depends=('qt6-base' 'qt6-svg' 'qt6-multimedia-ffmpeg' 'polkit' 'libxkbcommon' 'wayland' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
+depends=('qt6-base' 'qt6-svg' 'qt6-multimedia-ffmpeg' 'polkit' 'libxkbcommon' 'wayland' 'libpipewire' 'layer-shell-qt' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'cmake' 'qt6-tools' 'git')
 provides=('centurion')
 conflicts=('centurion')
 optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'libpulse: audio-reactive keyboard lighting via parec'
-            'gst-plugin-pipewire: screen-synced keyboard lighting on Wayland (remembers the screen choice)'
             'nvidia-utils: NVIDIA Curve tab'
             'nftables: Health → Network (centurion-netguard)'
             'mangohud: active scene / power profile in games'
@@ -31,10 +30,10 @@ sha256sums=('SKIP')
 
 pkgver() {
   cd centurion
-  # Version from gui/CMakeLists.txt (the project's single version), plus commits since it last changed.
+  # Version from Cargo.toml (the project's single version), plus commits since it last changed.
   local v c
   v=$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml)
-  c=$(git log -1 --format=%H -G'^project.centurion VERSION' -- gui/CMakeLists.txt)
+  c=$(git log -1 --format=%H -G'^version = "' -- Cargo.toml)
   printf '%s.r%s.g%s' "$v" "$(git rev-list --count "$c"..HEAD)" "$(git rev-parse --short=7 HEAD)"
 }
 

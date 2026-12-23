@@ -34,6 +34,8 @@ BuildRequires:  qt6-qtmultimedia-devel
 BuildRequires:  qt6-linguist
 BuildRequires:  libxkbcommon-devel
 BuildRequires:  wayland-devel
+BuildRequires:  pkgconfig(libpipewire-0.3) >= 0.3.40
+BuildRequires:  cmake(LayerShellQt) >= 6.6
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  desktop-file-utils
 
@@ -44,7 +46,6 @@ Recommends:     pigz
 Recommends:     zstd
 Recommends:     vulkan-loader
 Recommends:     pulseaudio-utils
-Recommends:     pipewire-gstreamer
 Suggests:       mangohud
 
 %description
@@ -150,6 +151,7 @@ fi
 %changelog
 * Mon Dec 21 2026 Cihan <arabcian@users.noreply.github.com> - 1:0.9.0-1
 - Renumber to 0.9.0 (Epoch 1 keeps it an upgrade over 2.0.0)
+- Build with libpipewire (Wayland screen capture without GStreamer) and LayerShellQt (Quick Settings on Plasma)
 
 * Sat Oct 24 2026 Cihan <arabcian@users.noreply.github.com> - 2.0.0-1
 - First package
