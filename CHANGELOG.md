@@ -13,6 +13,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Exit during the preset approval check:** the answer could reach the Optimizations page after it was deleted and crash the
   app. The check no longer belongs to the window; one that is still running then ends without an answer.
 
+### Optimizations tooltips
+- **Beside the *About This Setting* panel** the tooltip of a setting's name and editor no longer repeats the panel. It lists the
+  value each preset gives the setting, marks the live one and shows the allowed range. Where the panel is not shown (Classic,
+  a narrow window, the System tools pages) the tooltip still explains the setting.
+- The live value's tooltip no longer repeats the *Saved for boot* and *State* columns.
+
 ### Compact curve pages and an undervolt planner (Experimental)
 Classic keeps its layout; it shares the planner and the shorter button row under the Curve Shaper and PBO pages.
 - **CPU Curve:** the per-core table keeps its height in every window and only grows sideways. Spare height goes to the telemetry

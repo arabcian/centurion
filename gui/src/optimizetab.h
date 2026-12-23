@@ -145,6 +145,8 @@ private:
     // Experimental: what the setting under the pointer (or being edited) does, in a panel beside the list.
     void showAbout(const QString &key);
     void placeAbout();
+    /// Tooltip beside that panel: the value each preset gives this setting, and the allowed range.
+    QString presetTip(const Row &r) const;
     QWidget *about_ = nullptr;
     QLabel *aboutTitle_ = nullptr, *aboutText_ = nullptr;
     QString aboutKey_;

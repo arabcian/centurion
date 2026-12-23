@@ -11,6 +11,8 @@
 #include "../src/smartwatch.h"
 #include <QCheckBox>
 #include <QSpinBox>
+#include <QToolTip>
+#include <QHelpEvent>
 #include "../src/scenes.h"
 #include "../src/smartpage.h"
 #include "../src/overviewpage.h"
@@ -2494,6 +2496,42 @@ static void optimizeLazyTest() {
         QCoreApplication::processEvents();
         CHECK(tab.findChild<QTabWidget *>()->tabText(tab.findChild<QTabWidget *>()->currentIndex()).startsWith(QStringLiteral("Memory")));
         CHECK(includes() == 4);
+        for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
+    }
+    {   // Beside the explanation panel the tooltip says what the presets set; without the panel it explains the setting.
+        CHECK(QDir().mkpath(OptimizeTab::presetsDir()));
+        for (const auto &[name, value] : {std::pair{"Mine", "60"}, std::pair{"Other", "35"}, std::pair{"Third", "35"}}) {
+            QFile preset(OptimizeTab::presetsDir() + QStringLiteral("/%1.json").arg(QLatin1String(name)));
+            CHECK(preset.open(QIODevice::WriteOnly));
+            preset.write(QByteArray(R"({"values":{"vm.swappiness":)") + value + "}}");
+        }
+        OptimizeTab tab;
+        tab.resize(1700, 700);
+        tab.show();
+        QCoreApplication::processEvents();
+        auto *groups = tab.findChild<QTabWidget *>();
+        for (int i = 0; i < groups->count(); ++i)
+            if (groups->tabText(i).startsWith(QStringLiteral("Memory"))) groups->setCurrentIndex(i);
+        QCoreApplication::processEvents();
+        QWidget *editor = nullptr;
+        for (auto *spin : tab.findChildren<QAbstractSpinBox *>())
+            if (spin->property("settingKey").toString() == QStringLiteral("vm.swappiness")) editor = spin;
+        CHECK(editor && editor->toolTip().contains(QStringLiteral("vm.swappiness")));
+        const auto hover = [&] {
+            QToolTip::hideText();
+            const QPoint at = editor->rect().center();
+            QHelpEvent help(QEvent::ToolTip, at, editor->mapToGlobal(at));
+            QApplication::sendEvent(editor, &help);
+            return QToolTip::text();
+        };
+        const QString presets = hover();
+        CHECK(!presets.contains(QStringLiteral("vm.swappiness")));
+        CHECK(presets.contains(QStringLiteral("<b>60 (live)</b>")) && presets.contains(QStringLiteral("Mine</td>")));  // built-in presets come first
+        CHECK(presets.contains(QStringLiteral("<b>35</b></td><td>Other, Third")));
+        CHECK(presets.contains(QStringLiteral("Allowed range: 0 – 200")));
+        tab.resize(900, 700);
+        QCoreApplication::processEvents();
+        CHECK(hover() == editor->toolTip());
         for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
     }
     qunsetenv("CENTURION_TUNE_FAKE");
