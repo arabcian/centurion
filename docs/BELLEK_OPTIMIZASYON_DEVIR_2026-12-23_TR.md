@@ -40,17 +40,13 @@ Eski ve yeni derleme üçer kez, dönüşümlü çalıştırıldı. Tablodaki de
 
 ## Açık maddeler
 
-1. **Karar gerekiyor: pencere kapanınca stil belleğini geri vermek.** Prototipte özel bellek 36,6 → 27,0 MiB düştü. Bedeli:
-   pencerenin her açılışı 10 → 150 ms, her kapanışta yaklaşık 100 ms CPU. Kodda yok. Yapılırsa: `hideEvent`'teki 2 sn'lik zamanlayıcıda
-   `qApp->setStyleSheet({})`, geri açarken gösterimden önce `theme::applySheet`. Pencere bir kez stillendiği için `SheetOnFirstWindow` burada
-   tetiklenmez; Hızlı Ayarlar, tepsi menüsü ve tepsiden açılan iletişim kutuları ayrıca ele alınmalı.
-2. **Gerçek makinede ölçüm.** Konteynerde NVIDIA kitaplıkları, ışık donanımı, KDE eklentileri ve HiDPI ekran yok. Centurion tepsiden kapatıldıktan
+1. **Gerçek makinede ölçüm.** Konteynerde NVIDIA kitaplıkları, ışık donanımı, KDE eklentileri ve HiDPI ekran yok. Centurion tepsiden kapatıldıktan
    sonra `9b8b8f5` ve bu dal için `tools/perf-measure.sh <binary> <çıktı klasörü>` çalıştırılıp `summary.md` içindeki tray ve window RSS
    değerleri karşılaştırılmalı. KDE Wayland'da elle bakılacaklar: oturum açılışından sonra ilk pencere, Hızlı Ayarlar, tepsi sağ tık menüsü.
-3. **Pencere açıkken bellek.** En büyük pay, gizli sayfaların da stillenmesi. Sağlık sekmesi tek başına yaklaşık 490 widget; Yedekler (106),
+2. **Pencere açıkken bellek.** En büyük pay, gizli sayfaların da stillenmesi. Sağlık sekmesi tek başına yaklaşık 490 widget; Yedekler (106),
    Kernel Log (39), Curve Stability (37) ve Cooling (31) sayfaları açılışta kuruluyor. Bunları ilk gösterimde kurmak, iş mantığını arayüzden ayırmayı gerektiriyor
    (önceki notun 3. maddesi, onay bekliyor).
-4. **Rust servisleri** (`centurion-netguard`, `centurion-intel-uv daemon`) çalıştırılıp ölçülmedi. `netguard.rs` okundu: bakılan tablolar
+3. **Rust servisleri** (`centurion-netguard`, `centurion-intel-uv daemon`) çalıştırılıp ölçülmedi. `netguard.rs` okundu: bakılan tablolar
    sınırlı ya da düzenli boşaltılıyor.
 
 ## Denenip bırakılanlar
@@ -58,3 +54,5 @@ Eski ve yeni derleme üçer kez, dönüşümlü çalıştırıldı. Tablodaki de
 - `mallopt` ile sabit mmap/trim eşikleri: sekme turundan sonra RSS yaklaşık 8 MiB düştü. Ama büyük görüntü tamponları her seferinde çekirdekten
   yeniden alınır; ekran efektlerinde kare başına CPU artabilir (ölçülmedi). Pencere gizlenince zaten `malloc_trim` çalışıyor.
 - `arena_max=2` ve pencere gizlenince `QPixmapCache::clear()`: ölçülebilir kazanç yok.
+- Pencere kapanınca stil belleğini geri vermek: prototipte özel bellek 36,6 → 27,0 MiB düştü, ama pencerenin her açılışı 10 → 150 ms oldu ve
+  her kapanış yaklaşık 100 ms CPU harcadı. **Kullanıcı kararı: yapılmayacak, pencere hızlı kalsın.**
