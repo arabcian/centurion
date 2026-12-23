@@ -41,7 +41,6 @@ fn config() -> Config {
 
 fn profile_file(name: &str) -> PathBuf { Path::new(PROFILES_DIR).join(format!("{name}.json")) }
 
-/// What the curve journal keeps of a profile: its settings without the name (renaming is not a new curve).
 fn name_param<'a>(p: &'a Obj, key: &str) -> Result<&'a str, String> {
     p.get(key).and_then(Value::as_str).filter(|n| is_canonical_profile_name(n))
         .ok_or_else(|| "Invalid profile name".to_string())

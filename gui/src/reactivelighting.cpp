@@ -127,11 +127,11 @@ constexpr int RestoreDelayMs = 1000, RestoreRetryMs = 3000;
 // A running effect that lost its keyboard or sound source is tried again after these delays, then given up.
 constexpr int RecoverDelaysMs[] = {2000, 5000, 10000};
 constexpr int RecoverTries = int(std::size(RecoverDelaysMs));
-// A stream that ran this long was a working one: losing it later gets all tries again.
 /// What the screen effects look at.
 QImage thumbnail(const QImage &image) {
     return image.isNull() ? image : image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
+// A stream that ran this long was a working one: losing it later gets all tries again.
 constexpr int RecoverResetMs = 30000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
 // until the controller is ready, while waiting for the next timer tick would cost a whole interval.

@@ -994,6 +994,10 @@ fn overlay_line(scene: Option<&str>, profile: Option<&str>) -> String {
     [scene.filter(|s| !s.is_empty()).map(str::to_owned), label].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
+/// The state of a firmware-limits step whose writes all succeeded: "skipped" (the scene is partial, not failed) when
+/// values were left out because this machine has no such limit or the NVIDIA GPU is off.
+fn firmware_state(unknown: usize, gpu_off: bool) -> &'static str { if unknown > 0 || gpu_off { "skipped" } else { "ok" } }
+
 /// Whether the scene's Optimizations step must run before its CPU curve: a CCD is parked, the scene applies a curve
 /// profile, and its preset (or "restore originals") does not park one again. A scene that parks keeps the curve first.
 fn unparks_before_curve(s: &Value, parked: bool, preset: impl FnOnce(&str) -> Option<Value>) -> bool {
@@ -1229,17 +1233,17 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
 
     if superseded() { return false; }
     // 2. firmware limits
+    let mut limits_left_out = false;
     if let Some(fw) = s["firmware"].as_object().filter(|m| !m.is_empty()) {
-        let r = (|| -> Result<String, String> {
+        let r = (|| -> Result<(&'static str, String), String> {
             if current_platform_profile().as_deref() != Some("custom") {
                 return Err("needs the Custom power profile (set it in this scene)".into());
             }
-            let (mut batch, mut wmi, mut unknown) = (Vec::new(), serde_json::Map::new(), 0);
+            let (mut batch, mut wmi, mut unknown, mut read_only) = (Vec::new(), serde_json::Map::new(), 0, 0);
             for (attr, val) in fw {
                 let Some(v) = val.as_i64() else { unknown += 1; continue };
-                // Never written (the GUI skips them the same way): an older scene that captured one used to
-                // fail this whole step here, and the GPU (WMI) limits below were then not applied either.
-                if centurion_helpers::FW_READ_ONLY.contains(&attr.as_str()) { unknown += 1; continue; }
+                // Never written (the GUI skips them the same way), so an older scene that captured one is still complete.
+                if centurion_helpers::FW_READ_ONLY.contains(&attr.as_str()) { read_only += 1; continue; }
                 // Match GUI discovery: prefer valid kernel ranges, use the same WMI keys
                 // for unranged GPU attributes. Canonical device order is important for approval digests.
                 let mut dirs: Vec<_> = std::fs::read_dir("/sys/class/firmware-attributes").into_iter().flatten().flatten()
@@ -1273,7 +1277,8 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 }
                 unknown += 1;
             }
-            let note = if unknown > 0 { format!(" ({unknown} not present here)") } else { String::new() };
+            let mut note = if unknown > 0 { format!(" ({unknown} not present here)") } else { String::new() };
+            if read_only > 0 { note += &format!(" ({read_only} read-only left alone)"); }
             let mut details = Vec::new();
             let sysfs = (|| -> Result<(), String> {
                 if batch.is_empty() { return Ok(()); }
@@ -1289,19 +1294,21 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
             // the same with the GPU on and off.
             let (cpu, gpu) = split_wmi(wmi);
             let send = |label: &str, values: &serde_json::Map<String, Value>| -> Result<String, String> {
-                if label == "GPU" && !nvidia_usable() {
-                    return Err(format!("{} value(s) skipped (NVIDIA dGPU is off)", values.len()));
-                }
                 let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "apply", "values": values, "scene": true}))?;
                 if v["ok"] != true { return Err(firmware_error(&v)); }
                 Ok(format!("{} {label} value(s) (WMI)", values.len()))
             };
-            let mut ok = sysfs.is_ok() && unknown == 0;
+            let (mut ok, mut gpu_off) = (sysfs.is_ok(), false);
             if !(cpu.is_empty() && gpu.is_empty()) && !sysfs.is_ok() {
                 details.push("WMI phase not sent because sysfs did not verify".into());
             } else {
                 for (label, values) in [("CPU", &cpu), ("GPU", &gpu)] {
                     if values.is_empty() { continue; }
+                    if label == "GPU" && !nvidia_usable() {
+                        gpu_off = true;
+                        details.push(format!("{} GPU value(s) {GPU_OFF}", values.len()));
+                        continue;
+                    }
                     match send(label, values) {
                         Ok(msg) => details.push(msg),
                         Err(e) => { ok = false; details.push(format!("{label} (WMI): {e}")); break; }
@@ -1309,9 +1316,12 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 }
             }
             let summary = details.join("; ") + &note;
-            if ok { Ok(summary) } else { Err(summary) }
+            if ok { Ok((firmware_state(unknown, gpu_off), summary)) } else { Err(summary) }
         })();
-        line("firmware limits", r);
+        match r {
+            Ok((state, msg)) => { limits_left_out = state == "skipped"; record("firmware limits", state, msg); }
+            Err(e) => record("firmware limits", "failed", e),
+        }
     }
 
     if superseded() { return false; }
@@ -1491,7 +1501,8 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     if !missing.is_empty() { record("Scene options", "skipped", format!("only the Centurion window applies: {}", missing.join(", "))); }
     if !later.is_empty() { line("Scene options (window)", Ok(format!("left to the Centurion window: {}", later.join(", ")))); }
 
-    if !ok.get() {
+    // As in the GUI (scenepolicy.h, blocksDeferredGpu): no GPU curve on top of limits that are not the scene's.
+    if !ok.get() || limits_left_out {
         if let Some(n) = deferred_gpu.take() {
             let cause = problems.borrow().first().cloned().unwrap_or_default();
             record("GPU curve", "skipped", format!("'{n}' not applied: a prerequisite did not complete ({cause})"));
@@ -2178,7 +2189,7 @@ fn log_config(user: Option<&str>, hud: bool, dir: &str) -> Option<String> {
     let has = |key: &str| user.is_some_and(|u| u.split(',').any(|p| p.split('=').next().is_some_and(|k| k.trim() == key)));
     if has("autostart_log") || has("output_folder") || dir.contains(',') { return None; }
     let base = match user.filter(|u| !u.trim().is_empty()) {
-        Some(u) => u.to_owned(),
+        Some(u) => format!("{u}{}", if hud || has("no_display") { "" } else { ",no_display" }),
         None => format!("read_cfg{}", if hud { "" } else { ",no_display" }),
     };
     Some(format!("{base},autostart_log=30,log_duration=600,log_interval=0,output_folder={dir}"))
@@ -2486,6 +2497,12 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn left_out_firmware_limits_make_a_scene_partial_not_failed() {
+        assert_eq!(firmware_state(0, false), "ok");
+        assert_eq!(firmware_state(1, false), "skipped");
+        assert_eq!(firmware_state(0, true), "skipped");
+    }
     #[test]
     fn a_scene_unparks_before_its_cpu_curve_only_when_the_preset_does_not_park() {
         let first = |tuning: Value, cpu: Value, parked: bool, park: Value|
@@ -2912,7 +2929,9 @@ mod tests {
         let log = "autostart_log=30,log_duration=600,log_interval=0,output_folder=/s/frametimes";
         assert_eq!(log_config(None, false, "/s/frametimes").unwrap(), format!("read_cfg,no_display,{log}"));
         assert_eq!(log_config(None, true, "/s/frametimes").unwrap(), format!("read_cfg,{log}"), "a HUD the user asked for stays");
-        assert_eq!(log_config(Some("fps_limit=60"), false, "/s/frametimes").unwrap(), format!("fps_limit=60,{log}"));
+        assert_eq!(log_config(Some("fps_limit=60"), false, "/s/frametimes").unwrap(), format!("fps_limit=60,no_display,{log}"));
+        assert_eq!(log_config(Some("fps_limit=60"), true, "/s/frametimes").unwrap(), format!("fps_limit=60,{log}"));
+        assert_eq!(log_config(Some("no_display=0"), false, "/s/frametimes").unwrap(), format!("no_display=0,{log}"), "their own choice stays");
         for own in ["output_folder=/mine", "read_cfg, autostart_log=5"] { assert_eq!(log_config(Some(own), true, "/s/frametimes"), None); }
         assert_eq!(log_config(None, true, "/a,b"), None);
         assert!(ab_on(&json!({"field_ab": ["x"]}), "x") && !ab_on(&json!({"field_ab": ["x"]}), "y") && !ab_on(&json!({}), "x"));

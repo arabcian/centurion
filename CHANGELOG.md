@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Fixed: findings of the 2026-12-23 review
+- **Scenes:** a captured read-only firmware value (`gpu_mode`, `dgpu_enable`, `dgpu_didvid`) no longer makes a scene partial, so its
+  GPU curve is applied. In `centurion-gamemode`, a limit this machine lacks or an NVIDIA GPU that is off makes the scene partial, as
+  in the window, instead of failed.
+- **Calibration report:** opened through the verification history, it also loads the model, effects, coverage and baseline tabs.
+- **Frame-time recording:** a HUD nobody asked for also stays hidden when `MANGOHUD_CONFIG` is set.
+- **Intel undervolt search:** a recovery cut off by a reboot names the way out, `centurion-intel-uv uvsearch clear`.
+- **cTGP limit:** placeholder identifiers of a GPU the driver has not started are never stored with the cached limit.
+
 ### Scenes: keyboard settings without unlocking lighting
 - A scene's stored keyboard settings (Spectrum profile / brightness, 4-zone effect) no longer fail with "Unlock keyboard
   lighting before making changes" when the Lighting page's administrator rights are off. Like other scene values they

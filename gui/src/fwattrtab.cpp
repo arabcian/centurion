@@ -131,7 +131,7 @@ static const WmiKnob WMI_KNOBS[] = {
 // GameZone NotifyDGPUStatus — a write runs \_SB.GZFD.HTPL, which ejects the dGPU from the
 // bus or bus-checks it back (a hot-unplug, not a setting); dgpu_didvid is an identifier;
 // gpu_mode is computed by the firmware from the GPU limits (and its read pokes the EC).
-static bool readOnlyAttr(const QString &n) {
+bool readOnlyAttr(const QString &n) {
     return n == QLatin1String("dgpu_enable") || n == QLatin1String("dgpu_didvid") || n == QLatin1String("gpu_mode");
 }
 

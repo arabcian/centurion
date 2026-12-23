@@ -1817,7 +1817,7 @@ void ScenesTab::captureFirmware() {
 }
 
 // The active Custom-mode fan curve (EC table) belongs to the same snapshot; machines without
-// the fan-table interface answer "unsupported" and simply keep it tr("unchanged").
+// the fan-table interface answer "unsupported" and simply keep it unchanged.
 void ScenesTab::captureFanTable(const QString &note) {
     privileged::run(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_table", "get"}}, this,
                     [this, note, revision = editorRevision_](const privileged::Result &r) {

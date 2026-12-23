@@ -436,8 +436,6 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     liveNote_->hide();
     root->addWidget(liveNote_);
 
-    // Reset clears both all-core and per-core offsets, so it belongs to Global.
-
     const bool experimental = theme::experimentalEnabled();
     // Experimental: the profile sits beside the page tabs where they leave room, else in a row above them
     // (fitOffsetRow), so the cores get the height of a whole card.
@@ -789,8 +787,6 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     if (!profilesReady_) log(tr("Profile directory is not writable: %1").arg(ryzen::profilesDir()), "err");
 }
 
-// Builds the CCD cards once (see the constructor): the slot rows replace their search anchors, then the cards
-// take the lock, parking and CPPC state the rest of the page already shows.
 namespace {
 // A number with a bar beside it: its share of the highest one read so far.
 class MeterLabel : public QLabel {
@@ -828,6 +824,8 @@ void meter(QLabel *label, double value, double peak) {
 }
 }
 
+// Builds the CCD cards once (see the constructor): the slot rows replace their search anchors, then the cards
+// take the lock, parking and CPPC state the rest of the page already shows.
 void RyzenTab::ensureCores() {
     if (coresBuilt_) return;
     coresBuilt_ = true;

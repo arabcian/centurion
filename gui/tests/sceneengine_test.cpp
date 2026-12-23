@@ -518,6 +518,12 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(!sent.isEmpty() && sent.first() == QJsonObject({{"spl", 55}}));  // CPU limits alone, whatever the GPU does
         if (QDir("/proc/driver/nvidia/gpus").isEmpty())
             CHECK(sent.size() == 1 && step(e, "Firmware limits") == "partial" && messages.last().contains("1 GPU value(s) skipped"));
+        for (const auto &[limits, partial] : {std::pair(R"("dgpu_enable":0,"gpu_mode":1)", false), std::pair(R"("dgpu_enable":0,"unknown_limit":1)", true)}) {
+            scene("B", QStringLiteral(R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55,%1}})").arg(QLatin1String(limits)).toUtf8().constData());
+            e.apply("B", "manual");
+            idle(e);
+            CHECK((step(e, "Firmware limits") == "partial") == partial && step(e, "Firmware limits") != "failed");
+        }
         put(profileFile(), "balanced");
         scene("B", R"({"platform_profile":"custom","firmware":{"dgpu_enable":0,"unknown_limit":1},"studio":{"recover":true},"display":{"brightness":50}})");
         const auto preview = e.preview(*scenes::load("B")).join('\n');

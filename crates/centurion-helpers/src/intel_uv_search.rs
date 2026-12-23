@@ -310,7 +310,7 @@ fn recover(s: &mut Search, good: f64, boot: &str, mut active: impl FnMut(f64) ->
            apply: impl FnMut(f64) -> Value) -> Result<(), String> {
     if active(good).is_err() {
         let Some(cand) = s.testing.filter(|_| s.boot == boot) else {
-            return Err("Recovery has no same-boot candidate; no offset written".into());
+            return Err("Recovery has no same-boot candidate; no offset written. To drop this search: centurion-intel-uv uvsearch clear".into());
         };
         match restore_with(cand, good, active, apply) {
             Ok(Restore::Done) => {},
@@ -418,7 +418,7 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
     let lock = intel_uv::probe_uv_lock();
     if lock["uv_locked"] != false { eprintln!("voltage offsets are not writable here: {}", lock["message"].as_str().or(lock["error"].as_str()).unwrap_or("?")); return 1; }
     let mut s = match (fresh, load()) {
-        (Some(_), Some(s)) if s.recovery.is_some() => { eprintln!("Recover the previous search before starting a new one"); return 1; }
+        (Some(_), Some(s)) if s.recovery.is_some() => { eprintln!("Recover the previous search before starting a new one (centurion-intel-uv uvsearch), or drop it: centurion-intel-uv uvsearch clear"); return 1; }
         (Some(f), _) => f,
         (None, Some(s)) => s,
         (None, None) => { eprintln!("no search in progress — start one with: centurion-intel-uv uvsearch start"); return 2; }

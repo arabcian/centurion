@@ -130,6 +130,12 @@ int main(int argc,char **argv){
     page->showVerifyHistory("0123456789abcdef0123456789abcdee");
     CHECK(until([&]{return result->toPlainText().contains("No measurement record for run");}));
     CHECK(objectives->rowCount()==0);
+    // Opened straight at the history: the page's own model request waits for it instead of being lost.
+    const auto modelJson=tmp.filePath("model.json");CHECK(write(modelJson,blob));
+    CHECK(write(program,"#!/bin/sh\ncase \"$1\" in --show) exec cat '"+modelJson.toUtf8()+"';; --verify-history) exec cat '"+json.toUtf8()+"';; esac\nexit 2\n"));
+    auto *direct=new CalibrationReportPage(nullptr,program);direct->showVerifyHistory(runId);
+    CHECK(until([&]{return direct->findChild<QTableWidget*>("calibrationVerifyTable")->rowCount()==2&&direct->findChild<QTableWidget*>("calibrationModelTable")->rowCount()==1;}));
+    delete direct;
     // Destroy with a running request; no synchronous wait on a hung fitter.
     CHECK(write(program,"#!/bin/sh\nexec sleep 10\n"));refresh->click();
     QCoreApplication::processEvents();timer.restart();delete page;CHECK(timer.elapsed()<1000);

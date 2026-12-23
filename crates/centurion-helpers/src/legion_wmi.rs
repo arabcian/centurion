@@ -41,6 +41,9 @@ pub const CTGP_FALLBACK_MAX: i64 = 150;
 const DYN_BOOST_MAX: i64 = 25;
 const CTGP_CACHE: &str = "/var/cache/centurion/ctgp_max_v2.json";
 
+/// The driver prints '?' in place of an identifier it has not read yet: that names no GPU.
+fn known_id(v: &str) -> bool { !v.contains('?') }
+
 fn ctgp_identity() -> Option<String> {
     // A single NVIDIA display controller, exact PCI identity and current system BIOS.
     let mut cards = Vec::new();
@@ -50,8 +53,8 @@ fn ctgp_identity() -> Option<String> {
         if rd("vendor").as_deref() != Some("0x10de") || !rd("class").is_some_and(|v| v.starts_with("0x03")) { continue; }
         let slot = e.file_name().into_string().ok()?;
         let info = std::fs::read_to_string(format!("/proc/driver/nvidia/gpus/{slot}/information")).ok()?;
-        let uuid = info.lines().find_map(|line| line.strip_prefix("GPU UUID:")).map(str::trim).filter(|v| v.starts_with("GPU-"))?;
-        let vbios = info.lines().find_map(|line| line.strip_prefix("Video BIOS:")).map(str::trim).filter(|v| !v.is_empty() && *v != "N/A")?;
+        let uuid = info.lines().find_map(|line| line.strip_prefix("GPU UUID:")).map(str::trim).filter(|v| v.starts_with("GPU-") && known_id(v))?;
+        let vbios = info.lines().find_map(|line| line.strip_prefix("Video BIOS:")).map(str::trim).filter(|v| !v.is_empty() && *v != "N/A" && known_id(v))?;
         cards.push(format!("{slot}|{}|{}|{}|{}|{uuid}|{vbios}", rd("device")?, rd("subsystem_vendor")?, rd("subsystem_device")?, rd("revision")?));
     }
     if cards.len() != 1 { return None; }
@@ -1122,6 +1125,7 @@ mod tests {
 
     #[test]
     fn ctgp_cache_requires_matching_identity_and_safe_cap() {
+        assert!(known_id("GPU-0a1b") && !known_id("GPU-????????-????") && !known_id("??.??.??.??.??"));
         let v = json!({"identity":"83RU|SMCN19WW|GPU-A","cap":150});
         assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-A"), Some(150));
         assert_eq!(cache_cap_for(&v, "83RU|SMCN20WW|GPU-A"), None);

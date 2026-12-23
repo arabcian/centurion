@@ -2267,8 +2267,9 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             QMap<QString, FwAttr> byName;
             for (const FwAttr &a : FwattrTab::discover()) byName.insert(a.name, a);
             for (auto it = fw.cbegin(); it != fw.cend(); ++it) {
+                if (readOnlyAttr(it.key())) continue;  // never written: a scene that captured one is still complete
                 const auto a = byName.constFind(it.key());
-                if (a == byName.cend() || a->readOnly) { ++unknown; continue; }
+                if (a == byName.cend()) { ++unknown; continue; }
                 if (a->viaWmi()) wmi[a->wmiKey] = it.value();
                 else if (a->ranged) batch.append(QJsonObject{{"path", a->path}, {"value", it.value()}});
                 else ++unknown;

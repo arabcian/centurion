@@ -28,6 +28,9 @@ struct FwAttr {
     bool viaWmi() const { return !wmiKey.isEmpty(); }
 };
 
+/// Shown, never written, not even by a scene (centurion_helpers::FW_READ_ONLY).
+bool readOnlyAttr(const QString &name);
+
 class FwattrTab : public QWidget {
     Q_OBJECT
 public:
