@@ -60,6 +60,7 @@
 
 // Limits mirror intel_uv.rs; the helper re-checks everything.
 static constexpr double UV_MIN = -200.0;  // intel_uv.rs UV_MIN_MV; the CPU's own floor (-50 mV on Core Ultra) arrives with the status
+static constexpr double ICC_MIN = 5.0;      // intel_uv::ICC_MIN_A
 static constexpr double ICC_MAX = 511.75;  // 11-bit field (not throttled's 10-bit 255.75)
 static constexpr double UV_MAX_POSITIVE = 50.0;  // helper cap for allow_positive
 static constexpr int MONITOR_MS = 2000;
@@ -134,8 +135,9 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     connect(bRead, &QPushButton::clicked, this, &IntelTab::readStatus);
     auto *bReset = new QPushButton(tr("Reset voltages"));
     bReset->setObjectName("btnDanger");
-    bReset->setToolTip("Write 0 mV to all five voltage planes. IccMax, TCC offset and power limits are left alone\n"
-                       "(their stock values are set by firmware and cannot be known).");
+    bReset->setToolTip("Every voltage plane back to 0 mV (or to the positive offset the BIOS had set). IccMax, TCC offset,\n"
+                       "power limits, BD PROCHOT, cTDP, C1E and turbo ratios go back to the values read before\n"
+                       "Centurion first changed them since this boot.");
     connect(bReset, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Reset voltages"), tr("Set every voltage offset back to 0 mV?"),
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
@@ -199,7 +201,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         vg->addWidget(planeInfo_.last(), 0, c);
     }
     const QList<QPair<QString, QString>> planes{{"core", "CPU Core"}, {"cache", "CPU Cache"}, {"gpu", "Integrated GPU"},
-                                                {"uncore", "System Agent"}, {"analogio", "Analog I/O"},
+                                                {"uncore", "iGPU Unslice"}, {"analogio", "System Agent"},
                                                 {"memss", "Memory Subsystem (MemSS)"}, {"ngu", "NGU fabric"}};
     for (int i = 0; i < planes.size(); ++i) {
         auto *on = new QCheckBox(planes[i].second);
@@ -420,13 +422,14 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     lg->addWidget(muted("IccMax (A)"), r++, 0, 1, 4);
     for (const auto &[k, label] : QList<QPair<QString, QString>>{{"core", "Core"}, {"cache", "Cache"}, {"gpu", "iGPU"}}) {
         auto *on = new QCheckBox(label);
-        auto *sp = dspin(1.0, ICC_MAX, 1.0, 2, " A");
+        auto *sp = dspin(ICC_MIN, ICC_MAX, 1.0, 2, " A");
         navigationtargets::mark(sp, QStringLiteral("intel.iccmax.") + k, QStringLiteral("IccMax / ") + label, QStringLiteral("VR current akım limiti"));
         sp->setValue(100.0);
         auto *cur = new QLabel("–");
         connect(on, &QCheckBox::toggled, sp, &QWidget::setEnabled);
-        on->setToolTip("Maximum current of this VR domain (0.25 A steps, floored, up to 511.75 A). Raising it can stop\n"
+        on->setToolTip("Maximum current of this VR domain (0.25 A steps, floored, from 5 A). Raising it can stop\n"
                        "current-limit throttling; the stock value on the right gives it back.\n"
+                       "Cache and iGPU are raised above stock only when they share the core's rail.\n"
                        "Supported by fewer CPUs than voltage offsets.");
         lg->addWidget(on, r, 0);
         lg->addWidget(sp, r, 1);
@@ -1405,7 +1408,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
     bool anyPlane = false;
     for (Row &r : volt_) {
         const QJsonObject o = v.value(r.key).toObject();
-        // Only planes the CPU answers for (status 0) are shown: System Agent on
+        // Only planes the CPU answers for (status 0) are shown: iGPU Unslice on
         // Arrow Lake, MemSS/NGU everywhere else, are not offered at all.
         const bool supported = o.contains("mv") && o.value("status").toInt(-1) == 0;
         for (QWidget *w : {static_cast<QWidget *>(r.on), static_cast<QWidget *>(r.val), static_cast<QWidget *>(r.cur)})
@@ -1433,7 +1436,10 @@ void IntelTab::showStatus(const QJsonObject &s) {
     const QJsonObject t = s.value("temp").toObject();
     if (t.contains("tjmax")) {
         tjCur_->setText(QStringLiteral("%1 − %2 = %3 °C").arg(t.value("tjmax").toInt()).arg(t.value("offset").toInt()).arg(t.value("target").toInt()));
-        tjOn_->setEnabled(t.value("programmable").toBool(true));
+        const bool tccLocked = t.value("locked").toBool();  // MSR 0x1A2 bit 31: until reset
+        if (tccLocked) tjCur_->setText(tjCur_->text() + QStringLiteral(" · locked"));
+        if (t.contains("max_offset")) tj_->setMaximum(t.value("max_offset").toInt());
+        tjOn_->setEnabled(t.value("programmable").toBool(true) && !tccLocked);
         if (!tjOn_->isEnabled()) tjOn_->setChecked(false);
     } else tjCur_->setText(tr("n/a"));
     const QJsonObject turboSt = s.value("turbo_ratio").toObject();

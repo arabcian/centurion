@@ -50,8 +50,9 @@ fn monitor_stream(obj: &serde_json::Map<String, Value>) -> Value {
     let interval = obj.get("interval_ms").and_then(Value::as_u64).unwrap_or(2000).clamp(500, 10_000);
     let mut clear = obj.get("clear_logs").and_then(Value::as_bool).unwrap_or(false);
     let mut pending = Vec::new();
+    let mut cpus = intel_uv::CpuMsrs::default();
     loop {
-        if !emit_line(&intel_uv::monitor_sample(&msr, std::mem::take(&mut clear))) { break; }
+        if !emit_line(&intel_uv::monitor_sample(&msr, std::mem::take(&mut clear), Some(&mut cpus))) { break; }
         if std::time::Instant::now() >= stop_at { break; }
         match wait_stdin(interval, &mut pending) {
             Some(c) => clear = c,
@@ -123,7 +124,7 @@ fn run() -> Value {
             }
         }
         Some("monitor") => match intel_uv::Msr::open(true) {
-            Ok(m) => intel_uv::monitor_sample(&m, obj.get("clear_logs").and_then(Value::as_bool).unwrap_or(false)),
+            Ok(m) => intel_uv::monitor_sample(&m, obj.get("clear_logs").and_then(Value::as_bool).unwrap_or(false), Some(&mut Default::default())),
             Err(e) => json!({"ok": false, "error": format!("/dev/cpu/0/msr: {e}")}),
         },
         Some("monitor_stream") => return monitor_stream(obj),
