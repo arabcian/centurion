@@ -16,6 +16,7 @@
 #include "ryzentab.h"
 #include "systemdiagnostics.h"
 #include "theme.h"
+#include "healthboard.h"
 #include "workspacestate.h"
 #include "toolcatalog.h"
 
@@ -185,6 +186,8 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
         section_->addItem(healthcenter::sectionName(section), QString::number(int(section)));
     section_->addItem(tr("Presets"), QStringLiteral("presets"));
     glyphs::items(section_, {"lens", "note", "star", "notice", "checklist", "overview", "moon", "history", "wrench", "save"});
+    // Experimental: alone in its row the group picker stands in the middle.
+    if (theme::experimentalEnabled()) { top->addStretch(0); section_->setMaximumWidth(280); section_->setMinimumWidth(220); }
     top->addWidget(section_);
     feature_ = new QComboBox;
     feature_->setObjectName(QStringLiteral("healthCheck"));
@@ -203,6 +206,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     scan_ = new QPushButton(tr("Run"));
     glyphs::button(scan_, "play");
     top->addWidget(scan_);
+    if (theme::experimentalEnabled()) top->addStretch(0);
     v->addLayout(top);
     auto *actions = new QHBoxLayout;
     gpuQuery_ = new QPushButton(tr("Query ECC (wakes the GPU)"));
@@ -239,6 +243,24 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     auto *start = new QScrollArea;
     start->setWidgetResizable(true);
     start->setFrameShape(QFrame::NoFrame);
+    if (theme::experimentalEnabled()) {
+        // The symptoms around the question; each of them runs its check.
+        const auto symptoms = advanceddiagnostics::triageCategories();
+        static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
+        QList<std::pair<QString, QString>> subjects;
+        for (const auto &c : symptoms)
+            subjects.append({QString::fromLatin1(pictures[std::min<int>(int(subjects.size()), 6)]), QCoreApplication::translate("advanceddiagnostics", c.shortLabel)});
+        auto *deck = new healthboard::Deck(subjects, tr("What is happening?"),
+            tr("Select a symptom to check existing records. These checks leave settings unchanged and let a sleeping GPU stay asleep."), nullptr);
+        for (int i = 0; i < symptoms.size(); ++i) {
+            auto *cell = deck->cells().at(i);
+            cell->setMaximumHeight(i == symptoms.size() - 1 && symptoms.size() % 2 ? 58 : 240);
+            cell->setToolTip(QCoreApplication::translate("advanceddiagnostics", symptoms.at(i).label));
+            connect(cell, &QPushButton::clicked, this, [this, key = symptoms.at(i).key] { startTriage(key); });
+        }
+        start->setWidget(deck);
+        pageparts::even(start);
+    } else {
     auto *panel = new QWidget;
     auto *choices = new QVBoxLayout(panel);
     choices->setSpacing(10);
@@ -263,11 +285,6 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
         button->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
         button->setCursor(Qt::PointingHandCursor);
         button->setMinimumHeight(42);
-        if (theme::experimentalEnabled()) {
-            static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
-            button->setIcon(glyphs::icon(QString::fromLatin1(pictures[std::min<int>(index, 6)]), glyphs::Engine::Tile));
-            button->setIconSize({26, 26});
-        }
         connect(button, &QPushButton::clicked, this, [this, key = c.key] { startTriage(key); });
         const bool lastAlone = index == categories.size() - 1 && index % 2 == 0;
         grid->addWidget(button, index / 2, lastAlone ? 1 : (index % 2) * 2, 1, 2);
@@ -276,6 +293,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     choices->addLayout(grid);
     choices->addStretch();
     start->setWidget(panel);
+    }
     symptoms_ = start;
     stack_->addWidget(symptoms_);
     // H17: incidents on the left, what one means and its note on the right.

@@ -1,4 +1,5 @@
 #include "experimentalui.h"
+#include "dials.h"
 #include "glyphs.h"
 #include "insights.h"
 #include "healthtab.h"
@@ -276,11 +277,14 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto *split = new QSplitter(Qt::Horizontal, this);
     split->setChildrenCollapsible(false);
     outer->addWidget(split);
-    auto *rail = new QWidget;
-    rail->setMinimumWidth(158);
-    rail->setMaximumWidth(230);
+    const bool studio = theme::experimentalEnabled();
+    QWidget *rail = studio ? new QFrame : new QWidget;
+    if (studio) rail->setObjectName(QStringLiteral("healthRail"));
+    rail->setMinimumWidth(studio ? 200 : 158);
+    rail->setMaximumWidth(studio ? 300 : 230);
     auto *railLayout = new QVBoxLayout(rail);
     railLayout->setContentsMargins(6, 7, 5, 6);
+    if (studio) railLayout->setContentsMargins(11, 12, 11, 12);
     auto *railTitle = new QLabel(tr("HEALTH CENTER"));
     theme::setLiveSheet(railTitle, [] { return QStringLiteral("color:%1;font-weight:700;letter-spacing:1px;padding:5px").arg(theme::FG_DIM); });
     railLayout->addWidget(railTitle);
@@ -307,6 +311,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     }
     navSearch_ = new QLineEdit;
     auto *navSearch = navSearch_;
+    if (studio) navSearch->setProperty("pill", true);
     navSearch->setPlaceholderText(tr("Search…"));
     navSearch->setToolTip(tr("Searches page and tool names and the words around them: error codes (Xid 79), symptoms (flicker, overheating), "
                              "parts (fan, battery). Turkish or English."));
@@ -331,8 +336,8 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     split->addWidget(rail);
     auto *pageArea = new QWidget;
     auto *pageLayout = new QVBoxLayout(pageArea);
-    pageLayout->setContentsMargins(0, 0, 0, 0);
-    pageLayout->setSpacing(0);
+    pageLayout->setContentsMargins(studio ? 4 : 0, 0, 0, 0);
+    pageLayout->setSpacing(studio ? theme::GAP_S : 0);
     coSearchNotice_ = new QLabel(privileged::coSearchUnavailable());
     coSearchNotice_->setProperty("tone", "warn");
     coSearchNotice_->setContentsMargins(8, 4, 8, 4);
@@ -347,7 +352,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     pageLayout->addWidget(pages_, 1);
     split->addWidget(pageArea);
     split->setStretchFactor(1, 1);
-    split->setSizes({202, 880});
+    split->setSizes({studio ? 236 : 202, 1290});
     workspace::rememberSplitter(split, workspace::key(theme::experimentalEnabled(), QStringLiteral("health/navigation")));
 
     // Remember the manual expansion state while search temporarily reveals matches.
@@ -358,17 +363,17 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     };
     connect(navigation_, &QTreeWidget::itemExpanded, this, syncHeading);
     connect(navigation_, &QTreeWidget::itemCollapsed, this, syncHeading);
-    auto addGroup = [this, syncHeading](const QString &label, bool expanded = false) {
+    auto addGroup = [this, syncHeading, studio](const QString &label, bool expanded = false) {
         // Locale-aware: Turkish "Gelişmiş" is "GELİŞMİŞ", not QString::toUpper's "GELIŞMIŞ".
-        const QString heading = QLocale(i18n::effective()).toUpper(label);
+        const QString heading = studio ? label : QLocale(i18n::effective()).toUpper(label);
         auto *group = new QTreeWidgetItem(navigation_, {heading});
         group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
         QFont font = group->font(0);
         font.setBold(true);
-        font.setPointSize(std::max(8, font.pointSize() - 1));
+        if (!studio) font.setPointSize(std::max(8, font.pointSize() - 1));
         group->setFont(0, font);
         group->setData(0, Qt::UserRole + 1, heading);
-        group->setExpanded(expanded);
+        group->setExpanded(expanded || studio);  // Experimental: the list has the height of the page
         syncHeading(group);
         return group;
     };
@@ -2166,7 +2171,8 @@ void HealthTab::updateRelated(const QString &pageKey) {
         auto *about = new QLabel(pageAbout(pageKey));
         about->setProperty("tone", "muted");
         about->setWordWrap(true);
-        row->addWidget(new glyphs::Tile(pageGlyph(pageKey)));
+        row->addWidget(new dials::GlyphTile(pageGlyph(pageKey), 34));
+        name->setProperty("role", "title");
         row->addWidget(name);
         row->addWidget(about, 1);
         if (targets.isEmpty()) return;

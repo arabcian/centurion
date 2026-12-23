@@ -180,6 +180,7 @@ void TopBar::apply(int level) {
             b->setProperty("bare", on);
             b->style()->unpolish(b);
             b->style()->polish(b);
+            b->updateGeometry();  // the width it asks for now, not the one before
         }
     };
     bare(health_, level >= 2, "fullText");
@@ -226,6 +227,7 @@ void TopBar::refit() {
     navRow_->invalidate();
     nav_->setGeometry(x, (height() - 1 - 50) / 2, middle, 50);
     navRow_->activate();
+    for (QWidget *w : {left_, right_}) w->layout()->activate();  // a group of the same width still moves its parts
     fitting_ = false;
 }
 

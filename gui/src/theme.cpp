@@ -1038,7 +1038,25 @@ QWidget#liveTiles QLabel[role="telemetryValue"] { font-size: 12pt; font-weight: 
 QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
 QLabel[role="tileValue"] { color: @FG; font-size: 16pt; font-weight: 600;@DISPLAYFONT }
 QWidget#liveTiles QLabel[role="tileValue"] { font-size: 16pt; }
-QLabel#healthCardFigure { font-size: 11pt; }
+QFrame#healthCard, QFrame#healthEmblem, QFrame#healthRail { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
+QFrame#healthCard[tint="cpu"] { background: @TINT_CPU; }
+QFrame#healthCard[tint="gpu"], QFrame#healthEmblem[tint="gpu"] { background: @TINT_GPU; }
+QFrame#healthCard[tint="purple"] { background: @TINT_PURPLE; }
+QFrame#healthCard[tint="accent"] { background: @TINT_ACCENT; }
+QFrame#healthCard[tint="warn"], QFrame#healthEmblem[tint="warn"] { background: @TINT_WARN; }
+QFrame#healthCard[tint="danger"], QFrame#healthEmblem[tint="danger"] { background: @TINT_DANGER; }
+QFrame#healthCard[alert="watch"] { border: 1px solid @WARN; }
+QFrame#healthCard[alert="problem"] { border: 1px solid @DANGER; }
+QPushButton#scanCell { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 16px; min-height: 0; padding: 0; }
+QPushButton#scanCell:hover { background: @HILITE2; }
+QPushButton#scanCell:focus { border-color: @ACCENT; }
+QPushButton#scanCell:checked { background: @TINT_PURPLE; border-color: @PURPLE; }
+QFrame#healthFact { border: 0; border-top: 1px solid @HILITE; background: transparent; }
+QLabel#healthPill { border-radius: 8px; padding: 2px 11px; font-size: 8pt; font-weight: 600; color: @FG_DIM; background: @HILITE2; }
+QLabel#healthPill[state="fine"] { color: @OK; background: @PILL_OK; }
+QLabel#healthPill[state="watch"] { color: @WARN; background: @PILL_WARN; }
+QLabel#healthPill[state="problem"] { color: @DANGER; background: @PILL_DANGER; }
+QPushButton#btnAccent[pill="true"] { min-height: 34px; padding: 1px 30px; border-radius: 19px; font-size: 11pt;@DISPLAYFONT }
 QLabel[role="dialValue"] { color: @FG; font-size: 30pt; font-weight: 600;@DISPLAYFONT }
 QLabel[role="wingValue"] { color: @FG; font-size: 16pt; font-weight: 600;@DISPLAYFONT }
 QLabel[role="wingValue"][domain="cpu"] { color: @INFO; }
@@ -1221,7 +1239,8 @@ QFrame[homeCard="true"][tint="gpu"] { background: @TINT_GPU; }
 QFrame[homeCard="true"][tint="accent"] { background: @TINT_ACCENT; }
 
 /* Page lists inside a tab (Health): the current page wears the same light as a top bar key. */
-QTreeWidget#healthNav { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-radius: @PANEL_Rpx; padding: 8px; }
+QTreeWidget#healthNav { background: transparent; border: 0; padding: 0; }
+QLineEdit[pill="true"] { border-radius: 14px; padding: 4px 11px; }
 QTreeWidget#healthNav::item { border-radius: 10px; margin: 1px 0; }
 QTreeWidget#healthNav::item:hover:!selected { background: @HILITE; color: @FG; }
 QTreeWidget#healthNav::item:selected { color: @FG; background: @NAV_ON; }
@@ -1286,7 +1305,8 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         // Glass, wells and keys: light laid over whatever is behind, as strong as the palette's text allows.
         {"@GLASS_LIT", wash(g.light, isLight ? 1.0 : 0.30)}, {"@GLASS_LINE", isLight ? rgba(BORDER, 0.55) : wash(g.light, 0.13)},
         {"@GLASS_DROP", isLight ? rgba(BORDER, 0.95) : QStringLiteral("rgba(0, 0, 0, 0.38)")}, {"@GLASS", lit(g.top, g.bottom)},
-        {"@TINT_CPU", tint(INFO)}, {"@TINT_GPU", tint(OK)}, {"@TINT_ACCENT", tint(ACCENT)}, {"@TINT_PURPLE", tint(PURPLE)}, {"@TINT_WARN", tint(WARN)},
+        {"@TINT_CPU", tint(INFO)}, {"@TINT_GPU", tint(OK)}, {"@TINT_ACCENT", tint(ACCENT)}, {"@TINT_PURPLE", tint(PURPLE)}, {"@TINT_WARN", tint(WARN)}, {"@TINT_DANGER", tint(DANGER)},
+        {"@PILL_OK", rgba(OK, 0.16)}, {"@PILL_WARN", rgba(WARN, 0.16)}, {"@PILL_DANGER", rgba(DANGER, 0.16)},
         {"@TOPBAR", lit(g.top * 0.55, g.bottom * 0.35)},
         {"@PIT_EDGE", isLight ? rgba(BORDER, 0.9) : QStringLiteral("rgba(0, 0, 0, 0.42)")},
         {"@PIT", isLight ? rgba(WELL, 0.72) : QStringLiteral("rgba(0, 0, 0, 0.32)")},
