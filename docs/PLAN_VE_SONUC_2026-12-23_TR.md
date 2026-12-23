@@ -18,11 +18,11 @@
 
 ## 2. Son denetim (bulut)
 
-`main` (`ee44023`, Intel undervolt düzeltmeleri) alındıktan sonra koşuldu.
+`main` (`2036908`, Intel undervolt üçüncü turu) alındıktan sonra koşuldu.
 
 | Kontrol | Sonuç |
 |---|---|
-| `cargo test --workspace --locked` | 1249 geçti, 0 kaldı, 21 atlandı (uzun simülasyonlar, `#[ignore]`) |
+| `cargo test --workspace --locked` | 1257 geçti, 0 kaldı, 21 atlandı (uzun simülasyonlar, `#[ignore]`) |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | Temiz |
 | GUI derlemesi ve CTest (Qt 6.4.2) | 183/183 |
 | CI'daki Python testleri ve `tests/*static.py` | 60/60 |

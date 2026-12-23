@@ -84,13 +84,31 @@ Bu sırada bulunan iki hata da düzeltildi:
 Denetimler: `cargo test -p centurion-helpers` ve `cargo clippy --workspace --all-targets -- -D warnings` temiz; GUI derlendi; `report-features`,
 `inteltrial`, `i18n`, bütün `*_static_test.py` ve çeviri testi geçti; sekmenin iki sayfası Türkçe çizilip bakıldı. Gerçek donanımda denenmedi.
 
+## Üçüncü tur: donanım beklemeyen özellikler
+
+- **MSR yazması engelliyken** (Secure Boot / lockdown, `msr.allow_writes=off`) PL1/PL2 `powercap`, TCC ofseti çekirdek sürücüsü
+  üzerinden yazılıyor; geri alma, sıfırlama ve sıcaklık alarmı da aynı yolu kullanıyor. Voltaj, IccMax, turbo, cTDP, C1E, BD PROCHOT,
+  C-state için çekirdekte böyle bir yol yok. `powercap` clamp, etkinleştirme ve kilit bitlerini değiştiremez: istenirse hiçbir şey
+  yazılmadan reddedilir. Kesirli zaman pencereleri (ör. 2,44 ms) çekirdekte yuvarlanır; bu, uyarı olarak görünür. MCHBAR kopyası
+  bu durumda yazılmaz, daha düşük sınırlıyorsa uyarı verilir.
+- **Geçerli sınır satırı:** min(MSR, MCHBAR) ve hangisinin kıstığı; GUI'de ve `centurion-intel-uv read` çıktısında.
+- **Stok ve şimdiki değerler** penceresi (Intel sekmesi, alt düğmeler).
+- **`uvsearch --idle S`** (varsayılan 60 s, 0 = yok): her adımda yük testinden sonra sürenin yarısı çekirdekten çekirdeğe kısa yükler,
+  yarısı boşta bekleme. Eski sürümde başlamış bir arama bu evre olmadan sürer.
+- **`uvsearch start --plane gpu`:** iGPU düzlemi `centurion-gpustress core` ile aranıyor; GPU kilitlenmesi de adımı düşürür.
+  Yalnızca "iGPU" düzlemi yazılır, "iGPU Unslice" değil.
+- Düzeltildi: `uvsearch start`, doğrulanmamış bir geri dönüş kaydını silip geçiyordu; artık önce onun kurtarılmasını istiyor.
+- Düzeltildi: GUI'de C-state sınırı bir kez düşürülünce kutu eski sınıra çıkarılamıyordu.
+
+Birim testleri ve lavapipe ile (yazılım Vulkan) denendi; Intel donanımında ve lockdown altında denenmedi.
+
 ## Açık maddeler
 
 Hepsi 255HX'i bekliyor.
 
 1. **Gerçek donanım denemesi.** Sırayla: `centurion-intel-uv read`; `probe-fabric` (3. düzlemin durum kodu 2 ya da 5 olmalı,
    başkaysa `uvsearch` yine başlamaz); küçük ofsetle uygula ve sıfırla; `/run/centurion/intel-stock.json` içeriği; PP0, EPP, uncore
-   ve C-state için uygula ve sıfırla, `read` çıktısı başlangıçla aynı olmalı; sıcaklık alarmını düşük eşikle dene; `uvsearch start`.
+   ve C-state için uygula ve sıfırla, `read` çıktısı başlangıçla aynı olmalı; sıcaklık alarmını düşük eşikle dene; `uvsearch start`; `uvsearch start --plane gpu`; Secure Boot açıkken PL1/PL2 ve TCC yaz, sıfırla.
 2. **IccMax parametresi.** `probe-fabric` çıktısındaki `iccmax` bölümü, yazılan 0, 1, 2 numaralarının düzlem mi VR adresi mi olduğunu
    göstermeli. VR adresiyse "cache" satırı kaldırılmalı.
 3. **Düzlem 5** (L2 Atom / E-çekirdek) hibrit işlemcilerde yazılmıyor. `probe-fabric` okuyor; doğrulanınca eklenebilir.
@@ -102,9 +120,4 @@ Hepsi 255HX'i bekliyor.
 | E-çekirdek turbo sınırı (`0x650`) | `0x1AD` hibritte yalnızca P-çekirdekleri sınırlar | Bayt düzeninin gerçek işlemcide doğrulanması |
 | E-çekirdek/L2 voltaj ofseti (düzlem 5) | 12. kuşak ve sonrası için en büyük eksik | Madde 3 |
 | V/F noktası başına ofset (`0x11`, nokta 1..N) | Boşta kararlı, yükte derin ofset | 10. kuşak HX/K ve sonrası; nokta tablosu okunmalı |
-| MSR kilitliyken `powercap` ve `tcc_offset_degree_celsius` ile yazma | Secure Boot altında güç ve sıcaklık sınırı çalışır (throttled'da var) | Yok |
-| Etkin sınır satırı: min(MSR, MCHBAR) | Hangi kopyanın kıstığı tek bakışta görünür | Yok |
-| Stok ile şimdiki değer tablosu | `intel-stock.json` zaten tutuluyor | Yok |
-| Aramaya boşta/hafif yük evresi | Düşük voltajlı çökmeler çoğunlukla boşta olur | Süre ayarı |
-| Aramada iGPU düzlemi | Şimdi yalnızca çekirdek ve önbellek | GPU yükü üreten ve sonucu denetleyen test |
 | AVX oran ofseti (`0x1A`/`0x1B`) | AVX yükünde güç ve ısı düşer | Komutun kuşağa göre anlamı doğrulanmalı |

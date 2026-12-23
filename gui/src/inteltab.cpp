@@ -4,6 +4,7 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "inteltab.h"
+#include "intelstock.h"
 #include "uvtransitions.h"
 #include <QDialog>
 #include <QTreeWidget>
@@ -509,6 +510,12 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     };
     pl1_ = mkPl("PL1", 55, 28, tr("Long-term package power limit and its time window (nearest encodable window is used)."));
     pl2_ = mkPl("PL2", 90, 0.002, tr("Short-term package power limit and its time window."));
+    auto *inForce = new QLabel(tr("In force"));
+    inForce->setToolTip(tr("The CPU obeys the lower of the MSR limit and its MCHBAR copy. In brackets: which of the two that is."));
+    effCur_ = new QLabel("–");
+    effCur_->setToolTip(inForce->toolTip());
+    lg->addWidget(inForce, r, 0);
+    lg->addWidget(effCur_, r++, 1, 1, 3);
     mchbar_ = new QCheckBox(tr("Mirror to MCHBAR (MMIO)"));
     mchbar_->setChecked(true);
     mchbar_->setToolTip(tr("Write the same value to MCHBAR+0x59A0 (via /dev/mem) as well:\n"
@@ -770,8 +777,13 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     bTrans->setToolTip(tr("What the boot service wrote at boot, on AC ↔ battery switches, after resume and for scenes, "
                           "with each value read back. Values the firmware refused (lock bit) are marked."));
     connect(bTrans, &QPushButton::clicked, this, &IntelTab::showTransitions);
+    auto *bStock = new QPushButton(tr("Stock and current values…"));
+    bStock->setToolTip(tr("Every setting of this page: the value the firmware had set, recorded before Centurion first changed it\n"
+                          "since this boot, beside the value at the last Read current."));
+    connect(bStock, &QPushButton::clicked, this, &IntelTab::showStock);
     bootLbl_ = muted(tr(""));
     al->addWidget(bootLbl_, 1);
+    al->addWidget(bStock);
     al->addWidget(bTrans);
     al->addWidget(bClear);
     al->addWidget(bBoot);
@@ -1387,7 +1399,32 @@ void IntelTab::domainOverview() {
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons); dlg.exec();
 }
 
+void IntelTab::showStock() {
+    diag::Report report;
+    report.code = QStringLiteral("IntelStock"); report.title = tr("Stock and current values");
+    report.about = tr("Stock is what the firmware had set, recorded before Centurion first changed the value since this boot. Reset voltages puts it back.");
+    QList<QPair<QString, QString>> planes, currents;
+    for (const Row &r : volt_) planes << qMakePair(r.key, r.on->text());
+    for (const Row &r : icc_) currents << qMakePair(r.key, r.on->text());
+    diag::Table table; table.title = report.title;
+    table.headers = {tr("Setting"), tr("Stock"), tr("Now"), tr("State")};
+    int changed = 0;
+    for (const auto &r : intelstock::rows(status_, planes, currents)) {
+        changed += r.changed;
+        table.add({r.name, r.stock.isEmpty() ? QStringLiteral("–") : r.stock, r.now,
+                   r.stock.isEmpty() ? tr("not written since boot") : r.changed ? tr("changed") : tr("at stock")},
+                  r.changed ? diag::Level::Review : diag::Level::Info);
+    }
+    if (table.rows.isEmpty()) report.add(diag::Level::Unknown, tr("Nothing has been read yet: press Read current."));
+    else report.add(diag::Level::Info, tr("%1 of %2 settings differ from stock (read at %3)").arg(changed).arg(table.rows.size()).arg(voltageSnapshotTime_));
+    report.tables << table;
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("intelStockValues")); dlg.setWindowTitle(report.title); dlg.resize(900, 640);
+    auto *layout = new QVBoxLayout(&dlg); auto *view = new DiagReportView; view->setReport(report); layout->addWidget(view, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons); dlg.exec();
+}
+
 void IntelTab::showStatus(const QJsonObject &s) {
+    status_ = s;
     QStringList bits;
     const QJsonObject cpu = s.value("cpu").toObject();
     if (!cpu.isEmpty())
@@ -1398,6 +1435,11 @@ void IntelTab::showStatus(const QJsonObject &s) {
         bits << tr("<span style='color:%1'>kernel lockdown: %2 — MSR writes are blocked</span>").arg(theme::DANGER, lock);
     if (s.contains("allow_writes") && s.value("allow_writes").toString() != "on")
         bits << QStringLiteral("<span style='color:%1'>msr.allow_writes=%2</span>").arg(theme::WARN, s.value("allow_writes").toString());
+
+    const QJsonObject kw = s.value("kernel_writes").toObject();
+    if (((!lock.isEmpty() && lock != "none") || s.value("allow_writes").toString() == "off") && kw.value("power").toBool())
+        bits << (kw.value("tcc").toBool() ? tr("PL1/PL2 and the TCC offset are written through the kernel's own drivers instead.")
+                                          : tr("PL1/PL2 are written through the kernel's own driver instead."));
 
     // This CPU's floor (intel_uv::uv_floor_mv): -200 mV, -50 mV on Core Ultra. The helper refuses anything deeper.
     if (s.contains("uv_floor_mv")) {
@@ -1495,7 +1537,8 @@ void IntelTab::showStatus(const QJsonObject &s) {
     if (cs.contains("limit")) {
         const bool locked = cs.value("locked").toBool();
         cstCur_->setText(QStringLiteral("now %1%2").arg(cs.value("limit").toInt()).arg(locked ? " · locked" : ""));
-        cst_->setMaximum(cs.value("limit").toInt());
+        // Lowered by a profile before: back up to the firmware's limit is allowed.
+        cst_->setMaximum(qMax(cs.value("limit").toInt(), s.value("stock").toObject().value("cstate").toObject().value("0").toInt()));
         if (!cstOn_->isChecked()) cst_->setValue(cs.value("limit").toInt());
         cstOn_->setEnabled(!locked);
         if (locked) cstOn_->setChecked(false);
@@ -1507,6 +1550,17 @@ void IntelTab::showStatus(const QJsonObject &s) {
     };
     pl1_.cur->setText(pw.contains("pl1") ? term(pw.value("pl1").toObject()) : "n/a");
     pl2_.cur->setText(pw.contains("pl2") ? term(pw.value("pl2").toObject()) : "n/a");
+    QStringList inForce;
+    bool copyRead = true;
+    for (const char *k : {"pl1", "pl2"}) {
+        const QJsonObject e = pw.value("effective").toObject().value(k).toObject();
+        const QString by = e.value("by").toString();
+        copyRead &= e.value("copy_read").toBool();
+        if (e.value("watts").isDouble())
+            inForce << QStringLiteral("%1 %2 W (%3)").arg(QString::fromLatin1(k).toUpper()).arg(e.value("watts").toDouble(), 0, 'f', 1)
+                           .arg(by == "both" ? QStringLiteral("MSR = MCHBAR") : by == "mchbar" ? QStringLiteral("MCHBAR") : QStringLiteral("MSR"));
+    }
+    effCur_->setText(inForce.isEmpty() ? tr("n/a") : inForce.join(QStringLiteral(" · ")) + (copyRead ? QString() : tr(" · MCHBAR copy not read")));
     const bool plLocked = pw.value("locked").toBool();
     for (PlRow *p : {&pl1_, &pl2_}) { p->on->setEnabled(!plLocked); if (plLocked) p->on->setChecked(false); }
     const QJsonObject mc = pw.value("mchbar").toObject();

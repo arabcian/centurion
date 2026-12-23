@@ -6,6 +6,7 @@
 #include "../src/coolcompare.h"
 #include "../src/fieldverify.h"
 #include "../src/incidentfocus.h"
+#include "../src/intelstock.h"
 #include "../src/stresscoverage.h"
 #include "../src/uvtransitions.h"
 #include "../src/vfcoveragehistory.h"
@@ -104,6 +105,27 @@ int main(int argc, char **argv) {
     CHECK(warned.size() == 1 && warned[0].ok && warned[0].failed.isEmpty() && warned[0].warnings.size() == 1);
     CHECK(uvtransitions::parse(R"({"version":2,"entries":[{"ok":true}]})").isEmpty());
     CHECK(uvtransitions::parse("not json").isEmpty());
+
+    // ── Intel undervolt: stock and current values ──
+    const auto status = obj(R"({"voltage":{"core":{"mv":-50.78,"status":0},"uncore":{"mv":0,"status":2}},
+        "iccmax":{"core":{"amps":90,"unlimited":false}},"temp":{"offset":5},"bdprochot":{"enabled":false},
+        "power":{"pl1":{"watts":55,"seconds":28,"enabled":true},"pl2":{"watts":160,"seconds":0.00244,"enabled":true},"pp0":{"watts":40,"enabled":true}},
+        "turbo_ratio":{"stock":[54,52,0],"current":[50,50,0]},"hwp":{"min_pct":9,"max_pct":100,"epp":"power"},
+        "stock":{"uv":{"core":0},"icc":{"core":0},"icc_unlimited":{"core":true},"tcc":5,"bdprochot_disabled":false,"turbo_raw":13366,
+                 "pl1":{"watts":160,"seconds":28,"clamp":true},"pp0":{"uw":0,"enabled":false},"epp":{"policy0":"balance_performance"}}})");
+    QHash<QString, intelstock::Row> cells;
+    for (const auto &r : intelstock::rows(status, {{"core", "CPU Core"}, {"uncore", "iGPU Unslice"}}, {{"core", "Core"}})) cells.insert(r.name, r);
+    CHECK(cells["CPU Core"].stock == QStringLiteral("0.0 mV") && cells["CPU Core"].now == QStringLiteral("-50.8 mV") && cells["CPU Core"].changed);
+    CHECK(!cells.contains("iGPU Unslice"));  // a plane this CPU does not have
+    CHECK(cells["IccMax Core"].stock == QStringLiteral("0.00 A (unlimited)") && cells["IccMax Core"].changed);
+    CHECK(cells["TCC offset"].stock == QStringLiteral("5 °C") && !cells["TCC offset"].changed);
+    CHECK(cells["PL1"].changed && cells["PL1"].now == QStringLiteral("55.0 W · 28 s"));
+    CHECK(cells["PL2"].stock.isEmpty() && !cells["PL2"].changed);  // nothing recorded: never called changed
+    CHECK(cells["PP0 (cores)"].stock == QStringLiteral("0.0 W (off)") && cells["PP0 (cores)"].changed);
+    CHECK(cells["Turbo ratios"].stock == QStringLiteral("54 52") && cells["Turbo ratios"].changed);
+    CHECK(cells["BD PROCHOT"].stock == QStringLiteral("on") && cells["BD PROCHOT"].now == QStringLiteral("off"));
+    CHECK(cells["EPP"].changed && cells["Speed Shift"].stock.isEmpty() && !cells.contains("C1E"));
+    CHECK(intelstock::rows({}, {{"core", "CPU Core"}}, {{"core", "Core"}}).isEmpty());
 
     // ── AMD GPU: revert read-back ──
     const auto v = fieldverify::compare(obj(R"({"sclk_max":2400,"voltage_offset":0,"power_cap_w":100})"), obj(R"({"sclk_max":2400,"voltage_offset":-30})"));
