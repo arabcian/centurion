@@ -78,7 +78,12 @@ void Backdrop::paintEvent(QPaintEvent *event) {
         pool(hue.centre, {w * 0.50, h * 0.04}, w * 0.42, h * 0.52, 0.52);
         pool(theme::ACCENT, {w * 0.50, h * 1.10}, w * 0.62, h * 0.46, 0.40);
         p.end();
-        QImage full = image.scaled(pixels, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+        QImage full(pixels, QImage::Format_RGB32);
+        QPainter scale(&full);
+        scale.setRenderHint(QPainter::SmoothPixmapTransform);
+        scale.setCompositionMode(QPainter::CompositionMode_Source);
+        scale.drawImage(full.rect(), image);
+        scale.end();
         // A trace of fixed grain keeps the long gradients from showing steps on an 8-bit panel.
         static const std::array<signed char, 4096> grain = [] {
             std::array<signed char, 4096> g{};
@@ -86,19 +91,38 @@ void Backdrop::paintEvent(QPaintEvent *event) {
             for (auto &v : g) v = static_cast<signed char>(random.bounded(3) - 1);
             return g;
         }();
+        // No channel can leave its byte where none is at an end of the range: one addition per pixel then.
+        const bool roomy = [&image] {
+            for (int y = 0; y < image.height(); ++y) {
+                const auto *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                for (int x = 0; x < image.width(); ++x)
+                    for (const int v : {qRed(line[x]), qGreen(line[x]), qBlue(line[x])})
+                        if (v < 2 || v > 253) return false;
+            }
+            return true;
+        }();
         for (int y = 0; y < full.height(); ++y) {
             auto *line = reinterpret_cast<QRgb *>(full.scanLine(y));
-            for (int x = 0; x < full.width(); ++x) {
-                const int d = grain[size_t(((y * 61) ^ (x * 7 + (y >> 3))) & 4095)];
+            const int row = y * 61, shift = y >> 3;
+            const auto at = [row, shift](int x) { return grain[size_t((row ^ (x * 7 + shift)) & 4095)]; };
+            if (roomy) for (int x = 0; x < full.width(); ++x) line[x] += QRgb(int(at(x)) * 0x010101);
+            else for (int x = 0; x < full.width(); ++x) {
+                const int d = at(x);
                 line[x] = qRgb(std::clamp(qRed(line[x]) + d, 0, 255), std::clamp(qGreen(line[x]) + d, 0, 255), std::clamp(qBlue(line[x]) + d, 0, 255));
             }
         }
-        scene_ = QPixmap::fromImage(full);
+        scene_ = QPixmap::fromImage(std::move(full));
         scene_.setDevicePixelRatio(devicePixelRatioF());
     }
     QPainter p(this);
     p.setClipRegion(event->region());
     p.drawPixmap(0, 0, scene_);
+}
+
+// A window in the tray does not need a picture of its full size.
+void Backdrop::hideEvent(QHideEvent *event) {
+    QWidget::hideEvent(event);
+    scene_ = {};
 }
 
 TopBar::TopBar(QWidget *parent)

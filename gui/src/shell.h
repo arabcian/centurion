@@ -21,6 +21,7 @@ public:
     void setPage(const QString &page);
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 private:
     QString page_;
     QPixmap scene_;
