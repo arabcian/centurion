@@ -1,4 +1,5 @@
 #include "bootpage.h"
+#include "glyphs.h"
 #include "curvevalues.h"
 #include "flightrec.h"
 #include "klogview.h"
@@ -88,9 +89,11 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     info_->setProperty("tone", "muted");
     top->addWidget(info_, 1);
     bClear_ = new QPushButton(tr("Archive and clear pstore…"));
+    glyphs::button(bClear_, "archive");
     bClear_->setVisible(false);
     connect(bClear_, &QPushButton::clicked, this, &BootPage::clearPstore);
     auto *settings = new QPushButton(tr("Recording options"));
+    glyphs::button(settings, "sliders");
     settings->setCheckable(true);
     top->addWidget(settings);
     auto *panel = new QWidget;
@@ -111,6 +114,7 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     panel->hide();
     connect(settings, &QPushButton::toggled, panel, &QWidget::setVisible);
     auto *bRefresh = new QPushButton(tr("Refresh"));
+    glyphs::button(bRefresh, "sync");
     connect(bRefresh, &QPushButton::clicked, this, &BootPage::reload);
     top->addWidget(bRefresh);
     root->addLayout(top);
@@ -126,6 +130,7 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     highlightText_->setWordWrap(true);
     highlightRow->addWidget(highlightText_, 1);
     auto *bClearHighlight = new QPushButton(tr("Clear highlight"));
+    glyphs::button(bClearHighlight, "off");
     connect(bClearHighlight, &QPushButton::clicked, this, [this] { highlight_.clear(); applyHighlight(false); });
     highlightRow->addWidget(bClearHighlight);
     root->addWidget(highlightBar_);
@@ -142,6 +147,7 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     filter_->setMinimumContentsLength(11);
     tools->addWidget(filter_, 1);
     bKlog_ = new QPushButton(tr("Kernel log of this boot"));
+    glyphs::button(bKlog_, "list");
     bKlog_->setToolTip(tr("Open the saved kernel log filtered to the selected boot."));
     connect(bKlog_, &QPushButton::clicked, this, [this] {
         if (auto *it = list_->currentItem(); it && !it->isHidden() && klogview::fullBootId(it->data(0, ROLE_BOOT).toString()))
@@ -149,9 +155,11 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     });
     tools->addWidget(bKlog_);
     auto *compare = new QPushButton(tr("Compare boots…"));
+    glyphs::button(compare, "compare");
     connect(compare, &QPushButton::clicked, this, &BootPage::compareSelectedBoots);
     tools->addWidget(compare);
     auto *exportButton = new QPushButton(tr("Export"));
+    glyphs::button(exportButton, "export");
     auto *menu = new QMenu(exportButton);
     menu->addAction(tr("Copy details"), this, [this] { QApplication::clipboard()->setText(detail_->toPlainText()); });
     menu->addAction(tr("Save report…"), this, &BootPage::saveReport);
@@ -263,6 +271,10 @@ void BootPage::apply(const QJsonObject &r) {
         const char *c = state == QLatin1String("unclean") ? theme::DANGER : state == QLatin1String("running") ? theme::OK
                         : state == QLatin1String("unknown") ? theme::MUTED : nullptr;
         if (c) for (int i = 0; i < 5; ++i) it->setForeground(i, QColor(QLatin1String(c)));
+        glyphs::cell(it, 2, state == QLatin1String("unclean") ? QStringLiteral("missing") : state == QLatin1String("running") ? QStringLiteral("play")
+                            : state == QLatin1String("unknown") ? QStringLiteral("off") : QStringLiteral("ok"));
+        if (b.value(QStringLiteral("event_total")).toInt()) glyphs::cell(it, 3, QStringLiteral("notice"));
+        if (!curves.isEmpty()) glyphs::cell(it, 4, QStringLiteral("curve"));
         list_->addTopLevelItem(it);
         if (!previous.isEmpty() && it->data(0, ROLE_BOOT).toString() == previous) { retained = it; ++retainedMatches; }
         if (state == QLatin1String("unclean")) ++unclean;

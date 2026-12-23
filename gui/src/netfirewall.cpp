@@ -1,4 +1,5 @@
 #include "netfirewall.h"
+#include "glyphs.h"
 #include "outputtables.h"
 
 #include "netrules.h"
@@ -196,18 +197,26 @@ FirewallTab::FirewallTab(QWidget *parent) : QWidget(parent) {
     auto *row = new QHBoxLayout;
     auto button = [row](const QString &text) { auto *b = new QPushButton(text); row->addWidget(b); return b; };
     auto *bAdd = button(tr("Add rule…"));
+    glyphs::button(bAdd, "checklist");
     auto *bEdit = button(tr("Edit…"));
+    glyphs::button(bEdit, "sliders");
     auto *bToggle = button(tr("On / off"));
+    glyphs::button(bToggle, "power");
     auto *bUp = button(tr("Move up"));
+    glyphs::button(bUp, "up");
     auto *bDown = button(tr("Move down"));
+    glyphs::button(bDown, "down");
     auto *bDel = button(tr("Remove"));
+    glyphs::button(bDel, "trash");
     bDel->setObjectName(QStringLiteral("btnDanger"));
     row->addStretch(1);
     v->addLayout(row);
     auto *reviewRow = new QHBoxLayout;
     auto reviewButton = [reviewRow](const QString &text) { auto *b = new QPushButton(text); reviewRow->addWidget(b); return b; };
     auto *pin = reviewButton(tr("Pin rules"));
+    glyphs::button(pin, "star");
     auto *diff = reviewButton(tr("Compare rules…"));
+    glyphs::button(diff, "compare");
     diff->setEnabled(false);
     connect(pin, &QPushButton::clicked, this, [this, diff] { if (status_.contains("config_error") || !fw_.value("rules").isArray()) return; pinnedFw_ = fw_; diff->setEnabled(true); });
     connect(diff, &QPushButton::clicked, this, [this] {
@@ -220,8 +229,10 @@ FirewallTab::FirewallTab(QWidget *parent) : QWidget(parent) {
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons); connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); dlg.exec();
     });
     auto *impact = reviewButton(tr("Connection preview…"));
+    glyphs::button(impact, "lens");
     connect(impact, &QPushButton::clicked, this, [this] { previewConnection(); });
     auto *bCheck = reviewButton(tr("Check live rules…"));
+    glyphs::button(bCheck, "pulse");
     bCheck->setToolTip(tr("Asks the kernel what is really loaded: hit counters for every rule, and other firewalls on this machine that can override these rules. Needs the administrator password."));
     reviewRow->addStretch(1);
     v->addLayout(reviewRow);

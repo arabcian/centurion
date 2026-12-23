@@ -1,4 +1,5 @@
 #include "dgpupage.h"
+#include "glyphs.h"
 #include "privileged.h"
 #include "sysadmin.h"
 #include "theme.h"
@@ -375,9 +376,11 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     verdict_->setWordWrap(true);
     top->addWidget(verdict_, 1);
     auto *bRefresh = new QPushButton(tr("Refresh"));
+    glyphs::button(bRefresh, "sync");
     connect(bRefresh, &QPushButton::clicked, this, [this] { refresh(true); });
     top->addWidget(bRefresh, 0, Qt::AlignTop);
     auto *bCopy = new QPushButton(tr("Copy report"));
+    glyphs::button(bCopy, "copy");
     connect(bCopy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(shown_); });
     top->addWidget(bCopy, 0, Qt::AlignTop);
     root->addLayout(top);
@@ -393,6 +396,7 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     awakeRow->addWidget(awake_);
     // Runtime PM switched off by hand or by a tool, while "Keep the dGPU awake" is not on: one button puts it back.
     enablePm_ = new QPushButton(tr("Enable runtime PM"));
+    glyphs::button(enablePm_, "power");
     enablePm_->setToolTip(tr("Sets power/control = auto on the GPU, its sibling functions and the upstream port, so the card can power down "
                              "when idle. Until reboot: a udev rule (or the driver's own) decides at boot."));
     enablePm_->setVisible(false);
@@ -426,6 +430,7 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     root->addLayout(awakeRow);
 
     closeProcess_ = new QPushButton(tr("Close selected GPU process…"));
+    glyphs::button(closeProcess_, "stop");
     closeProcess_->setEnabled(false);
     closeProcess_->setToolTip(tr("Select a process with an open handle to this GPU. Only processes owned by your user can be closed."));
     awakeRow->addWidget(closeProcess_);
@@ -649,6 +654,10 @@ void DgpuPage::apply(const Report &sysfs) {
             name = row.section;
             sec = new QTreeWidgetItem(tree_, {name});
             sec->setFirstColumnSpanned(true);
+            glyphs::cell(sec, 0, name.startsWith(QLatin1String("GPU")) ? QStringLiteral("card")
+                                 : name.startsWith(QLatin1String("Upstream")) ? QStringLiteral("link")
+                                 : name.startsWith(QLatin1String("NVIDIA")) ? QStringLiteral("chip")
+                                 : name.startsWith(QLatin1String("Open handles")) ? QStringLiteral("list") : QStringLiteral("battery"));
             QFont f = sec->font(0);
             f.setBold(true);
             sec->setFont(0, f);
@@ -660,6 +669,7 @@ void DgpuPage::apply(const Report &sysfs) {
             if (row.pid == selectedPid && row.started == selectedStart) tree_->setCurrentItem(it);
         }
         it->setToolTip(1, row.value);
+        if (row.level) glyphs::cell(it, 1, row.level == 1 ? QStringLiteral("ok") : QStringLiteral("notice"));
         if (row.level) it->setForeground(1, QColor(QLatin1String(row.level == 1 ? theme::OK : theme::WARN)));
     }
     tree_->expandAll();

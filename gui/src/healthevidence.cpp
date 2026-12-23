@@ -1,4 +1,5 @@
 #include "healthevidence.h"
+#include "glyphs.h"
 
 #include "advancedhealth.h"
 #include "diagreportview.h"
@@ -9,6 +10,7 @@
 #include "theme.h"
 
 #include <QComboBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QSettings>
 #include <QLabel>
@@ -52,6 +54,7 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     }
     auto *row = new QHBoxLayout;
     scan_ = new QPushButton(tr("Scan this boot"));
+    glyphs::button(scan_, "lens");
     row->addWidget(scan_);
     component_ = new QComboBox;
     component_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -60,6 +63,7 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     component_->setAccessibleName(tr("Component report"));
     row->addWidget(component_, 1);
     nextFinding_ = new QPushButton(tr("Next finding"));
+    glyphs::button(nextFinding_, "notice");
     nextFinding_->hide();
     row->addWidget(nextFinding_);
     layout->addLayout(row);
@@ -86,6 +90,28 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
         reports_->addWidget(view);
         component_->addItem(tr(c.name), QString::fromLatin1(c.code));
         component_->setItemData(component_->count() - 1, QString::fromLatin1(c.code), Qt::ToolTipRole);
+    }
+    static constexpr const char *pictures[] = {"cores", "terminal", "memory", "link", "disk", "folder", "card", "display", "temp", "usb", "audio", "wifi", "chip"};
+    if (experimental) {
+        // Before a scan the page shows what it covers, in rows of 4, 5 and 4: a component starts the scan with its report chosen.
+        preview_ = new QWidget;
+        auto *grid = new QGridLayout(preview_);
+        grid->setContentsMargins(0, theme::GAP_XS, 0, 0);
+        grid->setSpacing(theme::GAP_S);
+        for (int c = 0; c < 20; ++c) grid->setColumnStretch(c, 1);
+        for (int i = 0; i < component_->count(); ++i) {
+            const auto picture = QString::fromLatin1(pictures[i]);
+            component_->setItemIcon(i, glyphs::icon(picture));
+            auto *card = new QPushButton(glyphs::icon(picture, glyphs::Engine::Tile), QString(component_->itemText(i)).replace(QLatin1Char('&'), QStringLiteral("&&")));
+            card->setIconSize({30, 30});
+            card->setMinimumHeight(52);
+            card->setCursor(Qt::PointingHandCursor);
+            connect(card, &QPushButton::clicked, this, [this, i] { component_->setCurrentIndex(i); collect(); });
+            const int row = i < 4 ? 0 : i < 9 ? 1 : 2, at = i - (row == 0 ? 0 : row == 1 ? 4 : 9), span = row == 1 ? 4 : 5;
+            grid->addWidget(card, row, at * span, 1, span);
+        }
+        grid->setRowStretch(3, 1);
+        layout->addWidget(preview_, 1);
     }
     layout->addWidget(reports_, 1);
     // Keep filters and export controls out of the way until there is evidence to inspect.
@@ -191,6 +217,7 @@ void HealthEvidencePage::display(const QJsonObject &r) {
     if (first >= 0 && views_.at(component_->currentIndex())->report().verdict() < diag::Level::Review)
         component_->setCurrentIndex(first);
     layout()->setAlignment(Qt::Alignment());
+    if (preview_) preview_->hide();
     component_->show();
     focus_->show();
     reports_->show();

@@ -1,4 +1,5 @@
 #include "testingpage.h"
+#include "glyphs.h"
 #include "testingknobdialog.h"
 #include "unlock.h"
 
@@ -102,6 +103,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     layout->addWidget(note(tr("Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit."), this));
     enableWrites_ = new QCheckBox(tr("Unlock experimental settings"), this);
     restoreAll_ = new QPushButton(tr("Restore all original values"), this);
+    glyphs::button(restoreAll_, "history");
     auto *writes = new QHBoxLayout;
     writes->addWidget(enableWrites_);
     writes->addStretch(1);
@@ -109,6 +111,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     layout->addLayout(writes);
     notice_ = note({}, this);
     dismissCrash_ = new QPushButton(tr("Dismiss"), this);
+    glyphs::button(dismissCrash_, "off");
     auto *notices = new QHBoxLayout;
     notices->addWidget(notice_, 1);
     notices->addWidget(dismissCrash_);
@@ -239,6 +242,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         editButtons_ << addButton(panes_[index], tr("Edit settings…"), [this, section] { openKnobs(section); });
     }
     journal_ = new QPushButton(tr("Experiment journal"), pcie.widget);
+    glyphs::button(journal_, "note");
     journal_->setToolTip(tr("Show every finished A/B experiment and how often repeats agreed."));
     pcie.controls->addWidget(journal_);
     connect(journal_, &QPushButton::clicked, this, &TestingPage::showJournal);
@@ -283,6 +287,19 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     connect(nvmeWatchTimer_, &QTimer::timeout, this, &TestingPage::sampleNvme);
     auto &lock = unlock::Manager::instance();
     connect(&lock, &unlock::Manager::changed, this, &TestingPage::setUnlocked);
+    // In the order of Index, then what each button does.
+    glyphs::tabs(tabs_, {"link", "disk", "card", "limit", "terminal", "moon"});
+    for (auto *b : {linkRead_, nvmeRead_, nvidiaRead_}) glyphs::button(b, "sync");
+    for (auto *b : {linkStop_, nvmeLoadStop_, limitsStop_, wmiStop_, sleepStop_}) glyphs::button(b, "stop");
+    for (auto *b : {nvmeLoadStart_, limitsStart_, wmiActionButton_, sleepStart_, limitsRepeat_}) glyphs::button(b, "play");
+    for (auto *b : {linkA_, linkB_, limitsSave_, nvidiaBaselineButton_}) glyphs::button(b, "save");
+    for (auto *b : {nvmePin_, sleepMark_}) glyphs::button(b, "star");
+    glyphs::button(latency_, "clock");
+    glyphs::button(nvmeWatchButton_, "temp");
+    glyphs::button(wmiIdleButton_, "moon");
+    glyphs::button(sleepOk_, "ok");
+    glyphs::button(sleepProblem_, "missing");
+    for (auto *b : std::as_const(editButtons_)) glyphs::button(b, "sliders");
     setUnlocked(lock.unlocked());
 }
 

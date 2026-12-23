@@ -44,6 +44,8 @@ class QPushButton;
 class QScrollArea;
 class QToolButton;
 
+namespace glyphs { class Tile; }
+
 class HealthTab : public QWidget {
     Q_OBJECT
 public:
@@ -173,6 +175,7 @@ private:
     QList<Tool> tools_;
     QLineEdit *toolSearch_ = nullptr;
     QLabel *toolTerms_ = nullptr, *toolPath_ = nullptr, *toolBadges_ = nullptr;
+    glyphs::Tile *toolTile_ = nullptr;  // Studio only: the open tool's picture
     QPushButton *toolPin_ = nullptr;
     QScrollArea *toolScroll_ = nullptr;
     QWidget *toolCatalog_ = nullptr;

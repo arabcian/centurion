@@ -1,6 +1,7 @@
 // Offline, hardware-independent regression tests for the six-feature analysis views.
 #include "../src/insights.h"
 #include "../src/diagsources.h"
+#include "../src/runtimedeps.h"
 #include <QApplication>
 #include <QJsonDocument>
 #include <QDateTime>
@@ -46,6 +47,38 @@ int main(int argc, char **argv) {
     const QString cap = joined(insights::capabilities());
     CHECK(cap.contains("CAPABILITY DOCTOR"));
     CHECK(cap.contains("READ ONLY"));
+    // The runtime dependencies are part of the same report: this program runs on Qt, so Qt is there.
+    CHECK(cap.contains("RUNTIME DEPENDENCIES"));
+    CHECK(cap.contains("[Installed] Qt 6"));
+    CHECK(insights::capabilities().last().startsWith("A missing interface"));
+    int required = 0;
+    bool ordered = true;
+    auto need = runtimedeps::Need::Required;
+    for (const auto &d : runtimedeps::scan()) {
+        CHECK(!d.name.isEmpty() && !d.purpose.isEmpty() && !d.glyph.isEmpty());
+        ordered = ordered && d.need >= need;
+        need = d.need;
+        required += d.need == runtimedeps::Need::Required;
+    }
+    CHECK(ordered && required >= 3);
+    CHECK(runtimedeps::listsModule("kernel/drivers/platform/x86/lenovo/lenovo-wmi-other.ko.zst: x", "lenovo_wmi_other"));
+    CHECK(runtimedeps::listsModule("extra/ryzen_smu.ko:", "ryzen_smu"));
+    CHECK(!runtimedeps::listsModule("extra/ryzen_smu_extra.ko:", "ryzen_smu"));
+    // A library counts when its file is there and of this program's word size.
+    QTemporaryDir libraries;
+    const auto library = [&libraries](const char *name, char wordSize) {
+        const QString path = libraries.filePath(QString::fromLatin1(name));
+        QFile file(path);
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(QByteArray("\x7f" "ELF") + wordSize) == 5);
+        return path;
+    };
+    const char own = sizeof(void *) == 8 ? 2 : 1;
+    const QString good = library("libgood.so.1", own), foreign = library("libforeign.so.1", char(3 - own));
+    const QByteArray cache = QByteArray("header") + '\0' + "libgood.so.1" + '\0' + good.toUtf8() + '\0' + foreign.toUtf8() + '\0' + "/nowhere/libgone.so.1" + '\0';
+    CHECK(runtimedeps::libraryInCache(cache, "libgood.so.1") == good);
+    CHECK(runtimedeps::libraryInCache(cache, "libforeign.so.1").isEmpty());
+    CHECK(runtimedeps::libraryInCache(cache, "libgone.so.1").isEmpty());
+    CHECK(runtimedeps::libraryInCache(cache, "good.so.1").isEmpty());
     const QString inc = joined(insights::incident(QJsonObject{{"kind", "xid"}, {"title", "GPU fault"}}, QString()));
     CHECK(inc.contains("Boot ID absent"));
     CHECK(inc.contains("Time proximity"));

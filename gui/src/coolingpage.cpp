@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "glyphs.h"
 #include "privileged.h"
 #include "consolelog.h"
 #include "insights.h"
@@ -166,16 +167,20 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
 
     auto *row = new QHBoxLayout;
     run_ = new QPushButton(tr("Run cooling test"));
+    glyphs::button(run_, "play");
     run_->setToolTip(tr("Loads every CPU thread for the chosen time (after a short cool-down). The fans will run loud."));
     cancel_ = new QPushButton(tr("Cancel"));
+    glyphs::button(cancel_, "stop");
     cancel_->setVisible(false);
     length_ = new QComboBox;
     length_->addItem(tr("2 minutes (short)"), 120);
     length_->addItem(tr("4 minutes (recommended)"), 240);
     length_->addItem(tr("8 minutes (thorough)"), 480);
+    glyphs::items(length_, {"clock", "clock", "clock"});
     length_->setCurrentIndex(1);
     length_->setToolTip(tr("Use the same length every time you compare."));
     fanMax_ = new QPushButton(tr("Fan max test…"));
+    glyphs::button(fanMax_, "fan");
     fanMax_->setToolTip(tr("Puts every fan at maximum for %1 seconds to measure its peak speed. The fans go back to their Home-tab setting afterwards.")
                             .arg(FAN_SPIN_S));
     fanMax_->setEnabled(false);
@@ -184,6 +189,7 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
     row->addWidget(length_);
     row->addWidget(fanMax_);
     auto *pareto = new QPushButton(tr("Pareto Lab…"));
+    glyphs::button(pareto, "curve");
     pareto->setToolTip(tr("Compare clean test runs under the same context and duration; no hardware writes."));
     connect(pareto, &QPushButton::clicked, this, [this] {
         const QJsonObject store = QJsonDocument::fromJson([&] { QFile f(coolingreminder::storePath());
@@ -228,9 +234,12 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
 
     auto *foot = new QHBoxLayout;
     baseline_ = new QPushButton(tr("Use the latest run as baseline"));
+    glyphs::button(baseline_, "star");
     baseline_->setToolTip(tr("Make the newest clean run the reference for these firmware settings, e.g. after cleaning the fans."));
     forget_ = new QPushButton(tr("Forget results for these settings"));
+    glyphs::button(forget_, "trash");
     compare_ = new QPushButton(tr("Compare two runs"));
+    glyphs::button(compare_, "compare");
     compare_->setToolTip(tr("Select two runs (e.g. one per fan curve) to see temperature, fan speed, time at the temperature limit and "
                             "clock (the work done) side by side. Only runs under the same settings, both clean, with the same length "
                             "and a similar starting temperature are compared."));

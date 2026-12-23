@@ -1,4 +1,5 @@
 #include "batterypage.h"
+#include "glyphs.h"
 #include "batteryadvice.h"
 #include "diagsources.h"
 #include "charts.h"
@@ -141,10 +142,12 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(capacity_, 1);
 
     root = experimentalui::pagePart(page, tabs, tr("<b>Charger Use</b>"));
+    if (tabs) glyphs::tabs(tabs, {"battery", "history", "plug"});
     advice_ = new QLabel;
     advice_->setWordWrap(true);
     root->addWidget(advice_);
     longLife_ = new QPushButton(tr("Set charge mode to Long_Life…"));
+    glyphs::button(longLife_, "battery");
     longLife_->setVisible(false);
     connect(longLife_, &QPushButton::clicked, this, &BatteryPage::setLongLife);
     root->addWidget(longLife_, 0, Qt::AlignLeft);
@@ -171,6 +174,7 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     auto *row = new QHBoxLayout;
     row->addStretch(1);
     auto *reset = new QPushButton(tr("Reset scene statistics"));
+    glyphs::button(reset, "trash");
     connect(reset, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Battery"), tr("Forget the per-scene battery statistics? The capacity history is kept.")) != QMessageBox::Yes) return;
         resetScenes();

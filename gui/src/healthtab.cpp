@@ -1,4 +1,5 @@
 #include "experimentalui.h"
+#include "glyphs.h"
 #include "insights.h"
 #include "healthtab.h"
 #include "uinavigator.h"
@@ -121,6 +122,11 @@ static const char *levelColor(const QString &l) {
     return theme::FG_DIM;
 }
 
+static QString levelGlyph(const QString &l) {
+    if (l == QLatin1String("critical")) return QStringLiteral("missing");
+    return l == QLatin1String("error") ? QStringLiteral("notice") : QStringLiteral("bell");
+}
+
 static QSettings guiSettings() {
     return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
 }
@@ -139,6 +145,49 @@ static QStringList &collapsedToolGroups() {
 static QString uptime(quint64 us) {
     const quint64 s = us / 1000000;
     return QStringLiteral("%1:%2:%3").arg(s / 3600).arg(s / 60 % 60, 2, 10, QLatin1Char('0')).arg(s % 60, 2, 10, QLatin1Char('0'));
+}
+
+// The pictures of the pages, the tool areas and the tools (glyphs.h).
+static QString pageGlyph(const QString &key) {
+    static const QHash<QString, const char *> GLYPHS = {
+        {QStringLiteral("overview"), "overview"}, {QStringLiteral("diagnostics"), "lens"}, {QStringLiteral("investigations"), "checklist"},
+        {QStringLiteral("evidence"), "clock"}, {QStringLiteral("runtimehealth"), "pulse"}, {QStringLiteral("boot"), "history"},
+        {QStringLiteral("monitor"), "bell"}, {QStringLiteral("capabilities"), "plug"}, {QStringLiteral("curves"), "curve"},
+        {QStringLiteral("klog"), "list"}, {QStringLiteral("kernelparams"), "sliders"}, {QStringLiteral("console"), "terminal"},
+        {QStringLiteral("sleep"), "moon"}, {QStringLiteral("battery"), "battery"}, {QStringLiteral("dgpu"), "card"},
+        {QStringLiteral("cooling"), "fan"}, {QStringLiteral("tools"), "wrench"}, {QStringLiteral("smart"), "disk"},
+        {QStringLiteral("network"), "shield"}, {QStringLiteral("backup"), "archive"}, {QStringLiteral("testing"), "flask"}};
+    return QString::fromLatin1(GLYPHS.value(key, "table"));
+}
+
+static QString areaGlyph(toolcatalog::Area area) {
+    using A = toolcatalog::Area;
+    switch (area) {
+    case A::Cpu: return QStringLiteral("cores");
+    case A::Graphics: return QStringLiteral("card");
+    case A::Storage: return QStringLiteral("disk");
+    case A::Network: return QStringLiteral("wifi");
+    case A::Power: return QStringLiteral("battery");
+    case A::Devices: return QStringLiteral("usb");
+    case A::Firmware: return QStringLiteral("shield");
+    case A::System: break;
+    }
+    return QStringLiteral("folder");
+}
+
+static QString toolGlyph(const QString &key) {
+    static const QHash<QString, const char *> GLYPHS = {
+        {QStringLiteral("Memory"), "memory"}, {QStringLiteral("Memory Architecture Explorer"), "ranges"}, {QStringLiteral("DMI"), "chip"},
+        {QStringLiteral("NVIDIA module parameters"), "sliders"}, {QStringLiteral("Graphics"), "pulse"}, {QStringLiteral("EDID / VRR"), "display"},
+        {QStringLiteral("SMART details"), "overview"}, {QStringLiteral("Storage tuning"), "sliders"}, {QStringLiteral("Network tuning"), "globe"},
+        {QStringLiteral("Sensors"), "temp"}, {QStringLiteral("Thermal"), "fan"}, {QStringLiteral("Power Limit Source Map"), "limit"},
+        {QStringLiteral("USB-C PD / Charger Inspector"), "plug"}, {QStringLiteral("PCI"), "chip"}, {QStringLiteral("PCIe detail"), "list"},
+        {QStringLiteral("PCIe Link Negotiation Lab"), "link"}, {QStringLiteral("Kernel"), "terminal"},
+        {QStringLiteral("Kernel Feature & Firmware Check"), "checklist"}, {QStringLiteral("ACPI / WMI Firmware Browser"), "table"},
+        {QStringLiteral("Firmware updates"), "sync"}, {QStringLiteral("Security"), "lock"}, {QStringLiteral("Kernel tuning"), "sliders"},
+        {QStringLiteral("Hardware snapshot"), "save"}, {QStringLiteral("PipeWire Audio Doctor"), "audio"}};
+    const char *own = GLYPHS.value(key);
+    return own ? QString::fromLatin1(own) : areaGlyph(toolcatalog::tool(key).area);
 }
 
 // A System tool's tooltip: what it shows, then its badges.
@@ -207,6 +256,8 @@ static QString pageAbout(const QString &key) {
         {QStringLiteral("curves"), QT_TRANSLATE_NOOP("HealthTab", "Stability of the CPU/GPU curves: faults seen while each was in effect.")},
         {QStringLiteral("klog"), QT_TRANSLATE_NOOP("HealthTab", "Kernel warnings and errors saved across reboots, with filters and explanations.")},
         {QStringLiteral("tools"), QT_TRANSLATE_NOOP("HealthTab", "Detailed device reports: sensors, CPU, memory, PCI, USB, firmware.")},
+        {QStringLiteral("runtimehealth"), QT_TRANSLATE_NOOP("HealthTab", "Disk activity, delays, USB, Wi-Fi and audio, measured while a problem occurs.")},
+        {QStringLiteral("testing"), QT_TRANSLATE_NOOP("HealthTab", "Controlled before-and-after experiments for PCIe, NVMe, NVIDIA, power limits, WMI and sleep.")},
         {QStringLiteral("kernelparams"), QT_TRANSLATE_NOOP("HealthTab", "Live values of kernel settings, scheduler debugfs included (read-only).")},
     };
     const auto it = ABOUT.constFind(key);
@@ -327,6 +378,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         auto *item = new QTreeWidgetItem(group, {label});
         item->setData(0, Qt::UserRole, key);
         item->setToolTip(0, pageAbout(key));
+        glyphs::cell(item, 0, pageGlyph(key));
         pageItems_.insert(page, item);
     };
     auto *general = addGroup(tr("Start"), true);
@@ -344,6 +396,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     connect(diagnostics_, &DiagnosticsPage::sectionChanged, this, [this](const QString &key) {
         if (pages_->currentWidget() != diagnostics_) return;
         record(QStringLiteral("page:") + key);
+        updateRelated(key);
     });
     connect(diagnostics_, &DiagnosticsPage::openTarget, this, [this](const QString &target) { followNavigationTarget(target); });
     connect(overview_, &OverviewPage::triage, this, [this](const QString &category) {
@@ -395,6 +448,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     directoryFont.setPointSize(directoryFont.pointSize() + 4);
     directoryHeader->setFont(directoryFont);
     catalogLayout->addWidget(directoryHeader);
+    directoryHeader->setVisible(!theme::experimentalEnabled());  // Studio: the line above every page names it
     auto *directoryHint = new QLabel(tr("Choose a category or search by symptom. Opening a tool may start a check."));
     directoryHint->setWordWrap(true);
     directoryHint->setProperty("role", "muted");
@@ -427,6 +481,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     toolScope->addItem(tr("Recent"), QStringLiteral("recent"));
     toolScope->addItem(tr("Read-only"), QStringLiteral("safe"));
     toolScope->addItem(tr("Changes settings"), QStringLiteral("changes"));
+    glyphs::items(toolScope, {"wrench", "star", "history", "lock", "sliders"});
     filters->addWidget(toolScope);
     auto *areaBox = new QComboBox;
     areaBox->setObjectName(QStringLiteral("healthToolAreaFilter"));
@@ -434,11 +489,16 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     areaBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     areaBox->setMinimumContentsLength(12);
     areaBox->addItem(tr("All categories"), -1);
-    for (const auto area : toolcatalog::areas()) areaBox->addItem(toolcatalog::areaName(area), int(area));
+    glyphs::items(areaBox, {"list"});
+    for (const auto area : toolcatalog::areas()) {
+        areaBox->addItem(toolcatalog::areaName(area), int(area));
+        if (theme::experimentalEnabled()) areaBox->setItemIcon(areaBox->count() - 1, glyphs::icon(areaGlyph(area)));
+    }
     filters->addWidget(areaBox, 1);
     groupsButton_ = new QPushButton;
     filters->addWidget(groupsButton_);
     resetTools_ = new QPushButton(tr("Clear filters"));
+    glyphs::button(resetTools_, "filter");
     resetTools_->hide();
     filters->addWidget(resetTools_);
     catalogLayout->addLayout(filters);
@@ -495,6 +555,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     allTools->setToolTip(tr("Back to the tool catalog. The open tool keeps its results."));
     connect(allTools, &QToolButton::clicked, this, [this] { showToolCatalog(); });
     toolBar->addWidget(allTools);
+    if (theme::experimentalEnabled()) toolBar->addWidget(toolTile_ = new glyphs::Tile(QStringLiteral("wrench")));
     toolPath_ = new QLabel;
     toolPath_->setWordWrap(true);
     QFont pathFont = toolPath_->font();
@@ -559,6 +620,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         auto *item = new QTreeWidgetItem(toolResults_, {diagnostics_->tabTitle(DiagnosticsPage::tabForKey(key))});
         item->setData(0, Qt::UserRole, QStringLiteral("page:") + key);
         item->setToolTip(0, targetLabel(QStringLiteral("page:") + key));
+        glyphs::cell(item, 0, pageGlyph(key));
     }
     toolResults_->setHidden(true);
     // The group headings use the accent colour in Studio.
@@ -570,6 +632,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         auto *item = new QTreeWidgetItem(toolResults_, {t.label});
         item->setData(0, Qt::UserRole, QStringLiteral("tool:") + t.key);
         item->setToolTip(0, toolDescription(t.page, t.key));
+        glyphs::cell(item, 0, toolGlyph(t.key));
         item->setHidden(true);
     }
     connect(navigation_, &QTreeWidget::currentItemChanged, this,
@@ -612,6 +675,9 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     connect(&operations::events(), &operations::Events::changed, this, &HealthTab::refreshCoSearchLock);
     connect(pages_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
     connect(toolMode_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
+    connect(toolMode_, &QStackedWidget::currentChanged, this, [this] {
+        if (pages_->currentWidget() == toolDirectory_) updateRelated(QStringLiteral("tools"));
+    });
     connect(toolPages_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
     refreshCoSearchLock();
 
@@ -632,9 +698,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     bandText_->setWordWrap(true);
     bandRow->addWidget(bandText_, 1);
     auto *bBandShow = new QPushButton(tr("Show"));
+    glyphs::button(bBandShow, "history");
     connect(bBandShow, &QPushButton::clicked, this, [this] { showDiagnostics(DiagnosticsPage::Boots); });
     bandRow->addWidget(bBandShow);
     auto *bBandHide = new QPushButton(tr("Dismiss"));
+    glyphs::button(bBandHide, "off");
     connect(bBandHide, &QPushButton::clicked, this, [this] {
         guiSettings().setValue(QStringLiteral("health/dismissed_unclean"), bandBoot_);
         band_->setVisible(false);
@@ -663,13 +731,16 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     summary_->setFont(monitorFont);
     top->addWidget(summary_, 1);
     auto *bScan = new QPushButton(tr("Check now"));
+    glyphs::button(bScan, "sync");
     connect(bScan, &QPushButton::clicked, this, &HealthTab::scan);
     top->addWidget(bScan);
     auto *bSeen = review_ = new QPushButton(tr("Mark all reviewed"));
+    glyphs::button(bSeen, "ok");
     bSeen->setToolTip(tr("Acknowledge existing event notifications without deleting logs or fixing the underlying causes."));
     connect(bSeen, &QPushButton::clicked, this, &HealthTab::markSeen);
     top->addWidget(bSeen);
     auto *bNotify = new QPushButton(tr("Notifications…"));
+    glyphs::button(bNotify, "bell");
     bNotify->setToolTip(tr("Which alerts reach the desktop, and whether they wait for the end of a game."));
     connect(bNotify, &QPushButton::clicked, this, [this] { NotifyDialog(this).exec(); });
     top->addWidget(bNotify);
@@ -696,9 +767,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     scope->addWidget(dayInfo_, 1);
     componentFilter_ = new QComboBox;
     componentFilter_->addItem(tr("All components"), QString());
+    glyphs::items(componentFilter_, {"list"});
     connect(componentFilter_, &QComboBox::currentIndexChanged, this, [this] { applyDayFilter(); });
     scope->addWidget(componentFilter_);
     clearFilters_ = new QPushButton(tr("Clear filters"));
+    glyphs::button(clearFilters_, "filter");
     clearFilters_->hide();
     connect(clearFilters_, &QPushButton::clicked, this, [this] {
         const QSignalBlocker blockSearch(eventSearch_), blockLevel(severityFilter_), blockKind(componentFilter_);
@@ -725,6 +798,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     technicalEvents_->setToolTip(tr("Show raw event titles, kernel read mode, PCIe counters and saved-log controls."));
     filterRow->addWidget(technicalEvents_);
     auto *timelineButton = new QPushButton(tr("Incident Timeline…"));
+    glyphs::button(timelineButton, "clock");
     timelineButton->setToolTip(tr("Correlate the selected incident with boot-matched sensor and scene history."));
     timelineButton->setEnabled(false);  // until an event is selected
     filterRow->addWidget(timelineButton);
@@ -754,6 +828,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     filterTimer->setSingleShot(true);
     connect(filterTimer, &QTimer::timeout, this, &HealthTab::applyDayFilter);
     connect(eventSearch_, &QLineEdit::textChanged, this, [filterTimer] { filterTimer->start(90); });
+    glyphs::items(severityFilter_, {"list", "missing", "notice", "bell"});
     connect(severityFilter_, &QComboBox::currentIndexChanged, this, [this](int) { applyDayFilter(); });
     connect(technicalEvents_, &QCheckBox::toggled, this, [this](bool technical) {
         source_->setVisible(technical);
@@ -817,9 +892,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     logInfo_->setProperty("tone", "muted");
     logRow->addWidget(logInfo_, 1);
     auto *bOpen = new QPushButton(tr("Open saved log"));
+    glyphs::button(bOpen, "folder");
     connect(bOpen, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl::fromLocalFile(logPath())); });
     logRow->addWidget(bOpen);
     auto *bClear = new QPushButton(tr("Clear saved log"));
+    glyphs::button(bClear, "trash");
     connect(bClear, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Clear saved log"),
                 tr("Delete all locally saved kernel errors from previous and current boots?")) != QMessageBox::Yes) return;
@@ -1244,6 +1321,8 @@ void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
     it->setData(0, Qt::UserRole + 2, eventTime.date().toString(Qt::ISODate));  // its day, for the day chart
     const QColor c(levelColor(e.value(QStringLiteral("level")).toString()));
     for (int i = 0; i < 4; ++i) it->setForeground(i, c);
+    glyphs::cell(it, 1, levelGlyph(level));
+    glyphs::cell(it, 2, glyphs::eventKind(kind));
     list_->insertTopLevelItem(0, it);  // newest first
     groups_[key] = Group{it, title, eventTime, tsUs, 1};
     while (list_->topLevelItemCount() - historyRows_.size() > MAX_ROWS) {
@@ -1301,6 +1380,7 @@ void HealthTab::addToolPage(QWidget *page, const QString &label, const QString &
         auto *item = new QTreeWidgetItem(toolResults_, {label});
         item->setData(0, Qt::UserRole, QStringLiteral("tool:") + key);
         item->setToolTip(0, toolDescription(page, key));
+        glyphs::cell(item, 0, toolGlyph(key));
         item->setHidden(true);
     }
     rebuildToolCatalog();
@@ -1356,6 +1436,7 @@ void HealthTab::openTool(QWidget *page) {
     const toolcatalog::Info info = toolcatalog::tool(t->key);
     toolPath_->setText(tr("System Tools › %1 › %2").arg(toolcatalog::areaName(info.area), t->label));
     toolBadges_->setText(toolcatalog::badges(info.flags).join(QStringLiteral(" · ")));
+    if (toolTile_) toolTile_->setName(toolGlyph(t->key));
     const bool pinned = guiSettings().value(QStringLiteral("health/pinned_tools")).toStringList().contains(t->key);
     toolPin_->setChecked(pinned);
     toolPin_->setText(pinned ? tr("★ In Favorites") : tr("☆ Add to Favorites"));
@@ -1418,6 +1499,7 @@ QWidget *HealthTab::toolButton(const Tool &t, bool featured, bool pinned) {
     auto *row = new QHBoxLayout(card);
     row->setContentsMargins(featured ? 12 : 10, featured ? 11 : 9, 9, featured ? 11 : 9);
     row->setSpacing(7);
+    if (theme::experimentalEnabled()) row->addWidget(new glyphs::Tile(toolGlyph(t.key), 32), 0, Qt::AlignTop);
     auto *textArea = new QWidget;
     textArea->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     // No inner button: let the frame receive a click anywhere on the card body.
@@ -1563,6 +1645,7 @@ void HealthTab::rebuildToolCatalog() {
             if (!entry.target.startsWith(QLatin1String("page:")) || entry.target == QStringLiteral("page:tools")
                 || !toolcatalog::matches(query, entry.label, entry.keywords)) continue;
             auto *b = new QPushButton(QString(entry.label).replace(QLatin1Char('&'), QStringLiteral("&&")));
+            glyphs::button(b, pageGlyph(entry.target.mid(5)).toLatin1().constData());
             b->setCursor(Qt::PointingHandCursor);
             connect(b, &QPushButton::clicked, this, [this, target = entry.target] { followNavigationTarget(target); });
             links->addWidget(b, count / toolFeaturedColumns_, count % toolFeaturedColumns_);
@@ -1614,6 +1697,10 @@ void HealthTab::rebuildToolCatalog() {
         auto *group = new QPushButton(QStringLiteral("%1   %2")
                                       .arg(expanded ? QStringLiteral("▾") : QStringLiteral("▸"), caption));
         group->setObjectName(QStringLiteral("healthToolCategory"));
+        if (theme::experimentalEnabled()) {
+            group->setIcon(glyphs::icon(areaGlyph(area), glyphs::Engine::Tile));
+            group->setIconSize({24, 24});
+        }
         group->setAccessibleName(tr("%1 category, %2 tools, %3")
                                   .arg(title).arg(list.size()).arg(expanded ? tr("expanded") : tr("collapsed")));
         group->setCursor(Qt::PointingHandCursor);
@@ -1926,6 +2013,8 @@ void HealthTab::populateHistory(const diagsrc::LogTail &tail) {
         item->setData(0, Qt::UserRole, QJsonDocument(e).toJson(QJsonDocument::Compact));
         item->setData(0, Qt::UserRole + 5, original);
         for (int c = 0; c < 4; ++c) item->setForeground(c, QColor(levelColor(level)));
+        glyphs::cell(item, 1, levelGlyph(level));
+        glyphs::cell(item, 2, glyphs::eventKind(it->kind));
         list_->addTopLevelItem(item);
         historyRows_.append(item);
     }
@@ -1962,8 +2051,10 @@ void HealthTab::applyDayFilter() {
             break;
         }
     }
-    for (int i = componentFilter_->count() - 1; i < names.size(); ++i)
+    for (int i = componentFilter_->count() - 1; i < names.size(); ++i) {
         componentFilter_->addItem(names.at(i), names.at(i));
+        if (theme::experimentalEnabled()) componentFilter_->setItemIcon(componentFilter_->count() - 1, glyphs::icon(glyphs::eventKind(names.at(i))));
+    }
     componentFilter_->setCurrentIndex(component.isEmpty() ? 0 : names.indexOf(component) + 1);
     if (list_->currentItem() && list_->currentItem()->isHidden()) list_->setCurrentItem(nullptr);
     clearFilters_->setVisible(!component.isEmpty() || !dayFilter_.isEmpty() || !needle.isEmpty() || severity != QLatin1String("all"));
@@ -2063,8 +2154,29 @@ void HealthTab::updateRelated(const QString &pageKey) {
         delete item;
     }
     const auto targets = toolcatalog::relatedForPage(pageKey);
+    // Studio: every page opens with its picture, its name and what it answers; the related tools stand at the right.
+    // The overview has its verdict there, a tool its own bar.
+    if (theme::experimentalEnabled()) {
+        const bool own = pageKey == QLatin1String("overview") || (pageKey == QLatin1String("tools") && toolMode_->currentIndex() == 1);
+        relatedBar_->setVisible(!own);
+        row->setSpacing(theme::GAP_S);
+        QString title;
+        if (auto *page = pageByKey(pageKey)) title = pageItems_.value(page)->text(0);
+        auto *name = new QLabel(title);
+        QFont bold = name->font();
+        bold.setBold(true);
+        name->setFont(bold);
+        auto *about = new QLabel(pageAbout(pageKey));
+        about->setProperty("tone", "muted");
+        about->setWordWrap(true);
+        row->addWidget(new glyphs::Tile(pageGlyph(pageKey)));
+        row->addWidget(name);
+        row->addWidget(about, 1);
+        if (targets.isEmpty()) return;
+    }
     if (targets.isEmpty()) { relatedBar_->hide(); return; }
     auto *button = new QPushButton(pageKey == QLatin1String("kernelparams") ? tr("Change settings") : tr("Related tools"));
+    glyphs::button(button, "wrench");
     auto *menu = new QMenu(button);
     for (const QString &target : targets) {
         QString name = targetLabel(target);
@@ -2073,14 +2185,17 @@ void HealthTab::updateRelated(const QString &pageKey) {
             const auto notes = toolcatalog::badges(toolcatalog::tool(target.mid(5)).flags);
             if (!notes.isEmpty()) name += QStringLiteral(" · ") + notes.join(QStringLiteral(" · "));
         }
-        menu->addAction(name.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, target] {
+        auto *action = menu->addAction(name.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, target] {
             QTimer::singleShot(0, this, [this, target] { followNavigationTarget(target); });
         });
+        if (theme::experimentalEnabled())
+            action->setIcon(glyphs::icon(target.startsWith(QLatin1String("tool:")) ? toolGlyph(target.mid(5)) : pageGlyph(target.mid(5))));
     }
     button->setMenu(menu);
-    row->addStretch(1);
+    if (!theme::experimentalEnabled()) row->addStretch(1);
     row->addWidget(button);
-    relatedBar_->setVisible(!menu->isEmpty());
+    if (theme::experimentalEnabled()) button->setVisible(!menu->isEmpty());
+    else relatedBar_->setVisible(!menu->isEmpty());
 }
 
 void HealthTab::explainEvent(const QJsonObject &e) {

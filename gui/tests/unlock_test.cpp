@@ -2,6 +2,7 @@
 #include "../src/privileged.h"
 #include "../src/unlock.h"
 
+#include <QColor>
 #include <QApplication>
 #include <QComboBox>
 #include <QEventLoop>
@@ -26,6 +27,7 @@ void reply(QJsonObject json) {
 
 namespace theme {
 bool experimentalEnabled() { return false; }
+QColor contrastingTextColor(const QColor &) { return Qt::white; }
 }
 
 namespace privileged {

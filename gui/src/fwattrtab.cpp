@@ -852,6 +852,7 @@ void FwattrTab::rebuild() {
                 tauSpin_->setEnabled(false);
                 tauNote_ = halves ? new glyphs::Caption(tr("read-only"), QStringLiteral("lock")) : new QLabel(tr("🔒 read-only"));
                 tauNote_->setProperty("role", "muted");
+                tauNote_->setEnabled(!halves);  // a quiet lock: nothing to press here
                 tauNote_->setAlignment(Qt::AlignCenter);
                 for (QWidget *w : {static_cast<QWidget *>(tauLabel_), static_cast<QWidget *>(tauSlider_),
                                    static_cast<QWidget *>(tauSpin_), static_cast<QWidget *>(tauNote_)})

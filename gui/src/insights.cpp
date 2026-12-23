@@ -1,6 +1,8 @@
 #include "insights.h"
 #include "theme.h"
+#include "glyphs.h"
 #include "outputtables.h"
+#include "runtimedeps.h"
 #ifndef CENTURION_HELPER_DIR
 #define CENTURION_HELPER_DIR "/usr/libexec/centurion"
 #endif
@@ -22,12 +24,16 @@
 #include <QLabel>
 #include <QPointer>
 #include <QPlainTextEdit>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QThreadPool>
 #include <QScrollArea>
 #include <QSet>
 #include <QStandardPaths>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <array>
+#include <utility>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -175,6 +181,59 @@ QStringList pareto(const QJsonArray &runs) {
     return out;
 }
 
+namespace {
+QString needName(runtimedeps::Need need) {
+    switch (need) {
+    case runtimedeps::Need::Required: return Insights::tr("Required");
+    case runtimedeps::Need::Recommended: return Insights::tr("Recommended");
+    case runtimedeps::Need::Optional: break;
+    }
+    return Insights::tr("Optional");
+}
+// What a dependency's row says, and the picture that says it.
+std::pair<QString, QString> dependencyState(const runtimedeps::Dependency &d) {
+    if (d.installed()) return {Insights::tr("Installed"), QStringLiteral("ok")};
+    if (!d.relevant) return {Insights::tr("Not needed here"), QStringLiteral("off")};
+    if (d.need == runtimedeps::Need::Optional) return {Insights::tr("Not installed"), QStringLiteral("off")};
+    return {Insights::tr("Not found"), d.need == runtimedeps::Need::Required ? QStringLiteral("missing") : QStringLiteral("notice")};
+}
+// Installed ones, of those that this computer has a use for.
+std::pair<int, int> dependencyCount(const QList<runtimedeps::Dependency> &all, runtimedeps::Need need) {
+    std::pair<int, int> n{0, 0};
+    for (const auto &d : all)
+        if (d.need == need && (d.installed() || d.relevant)) { n.first += d.installed(); ++n.second; }
+    return n;
+}
+QStringList dependencyLines(const QList<runtimedeps::Dependency> &all) {
+    QStringList o;
+    for (const auto need : {runtimedeps::Need::Required, runtimedeps::Need::Recommended, runtimedeps::Need::Optional}) {
+        const auto [there, of] = dependencyCount(all, need);
+        o << QStringLiteral("%1 · %2/%3").arg(needName(need)).arg(there).arg(of);
+        for (const auto &d : all) {
+            if (d.need != need) continue;
+            o << QStringLiteral("[%1] %2").arg(dependencyState(d).first, d.name);
+            if (d.installed()) o << QStringLiteral("    ") + d.found;
+            o << QStringLiteral("    ") + Insights::tr("Used for: %1").arg(d.purpose);
+        }
+    }
+    return o;
+}
+// The groups below the features, in the same table: component, state, where it is, what it is for.
+void addDependencyRows(outputtables::Table &t, const QList<runtimedeps::Dependency> &all) {
+    for (const auto need : {runtimedeps::Need::Required, runtimedeps::Need::Recommended, runtimedeps::Need::Optional}) {
+        const auto [there, of] = dependencyCount(all, need);
+        const int group = int(t.rows.size());
+        t.rows.append({{QStringLiteral("%1: %2 · %3/%4").arg(Insights::tr("Runtime dependencies"), needName(need)).arg(there).arg(of)}, -1, true, {QStringLiteral("plug")}});
+        for (const bool installed : {true, false})  // what is there first
+            for (const auto &d : all) {
+                if (d.need != need || d.installed() != installed) continue;
+                const auto [state, glyph] = dependencyState(d);
+                t.rows.append({{d.name, state, installed ? d.found : QStringLiteral("—"), d.purpose}, group, false, {d.glyph, glyph}});
+            }
+    }
+}
+}  // namespace
+
 QStringList capabilities() {
     QStringList o{Insights::tr("CAPABILITY DOCTOR · READ ONLY"),
         Insights::tr("This probes sysfs, procfs and installed executables. No device is woken or written."), QString()};
@@ -219,6 +278,7 @@ QStringList capabilities() {
         report(program, QFileInfo::exists(p) && QFileInfo(p).isExecutable(), p,
                Insights::tr("install Centurion's compiled helper binaries with matching version"));
     }
+    o << QString() << Insights::tr("RUNTIME DEPENDENCIES") << dependencyLines(runtimedeps::scan());
     o << QString() << Insights::tr("A missing interface is not proof the hardware lacks that capability. Some files are only visible after driver load, and installed helpers may use a custom prefix.");
     return o;
 }
@@ -237,33 +297,112 @@ void showIncident(QWidget *parent, const QString &title, const QJsonObject &even
     });
 }
 
+namespace {
+// How many of a kind are there: picture, name, count and a bar.
+class CountTile final : public QFrame {
+public:
+    CountTile(const char *glyph, const QString &name) : value_(new QLabel), bar_(new QProgressBar) {
+        setProperty("card", true);
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
+        row->setSpacing(theme::GAP_S);
+        row->addWidget(new glyphs::Tile(QString::fromLatin1(glyph)));
+        auto *column = new QVBoxLayout;
+        column->setSpacing(theme::GAP_XS);
+        auto *line = new QHBoxLayout;
+        auto *caption = new QLabel(name);
+        caption->setProperty("tone", "dim");
+        value_->setProperty("role", "rowValue");
+        line->addWidget(caption, 1);
+        line->addWidget(value_);
+        column->addLayout(line);
+        bar_->setObjectName(QStringLiteral("meterBar"));
+        bar_->setTextVisible(false);
+        bar_->setAccessibleName(name);
+        column->addWidget(bar_);
+        row->addLayout(column, 1);
+    }
+    void set(std::pair<int, int> n) {
+        value_->setText(QStringLiteral("%1 / %2").arg(n.first).arg(n.second));
+        bar_->setRange(0, std::max(1, n.second));
+        bar_->setValue(n.first);
+    }
+private:
+    QLabel *value_;
+    QProgressBar *bar_;
+};
+}  // namespace
+
 QWidget *capabilityPage(QWidget *parent) {
     auto *page = new QWidget(parent);
     auto *v = new QVBoxLayout(page);
     auto *intro = new QLabel(QObject::tr("Read-only diagnosis of why hardware controls may be unavailable. No root prompts or GPU wake-up."));
     intro->setWordWrap(true);
-    v->addWidget(intro);
-    auto *text = new outputtables::View;
-    v->addWidget(text, 1);
-    const auto scan = [text] {
-        // "[state] feature", then its source and, where it is missing, what to check.
-        const QStringList lines = capabilities();
-        outputtables::Table t{Insights::tr("Features"), {QStringLiteral("Feature"), QStringLiteral("State"), QStringLiteral("Source"), QStringLiteral("What to check")}, {}};
-        for (const QString &line : lines) {
-            if (line.startsWith(QLatin1Char('['))) t.rows.append({{line.section(QStringLiteral("] "), 1), line.section(QLatin1Char(']'), 0, 0).mid(1)}, -1, false});
-            else if (line.startsWith(QLatin1String("    ")) && !t.rows.isEmpty()) t.rows.last().cells << (t.rows.last().cells.size() == 3 ? line.section(QStringLiteral(": "), 1) : line.trimmed());
-        }
-        text->setTables({t}, lines.join(QLatin1Char('\n')));
-    };
     auto *refresh = new QPushButton(QObject::tr("Scan capabilities"));
-    QObject::connect(refresh, &QPushButton::clicked, page, scan);
-    v->addWidget(refresh);
-    if (theme::experimentalEnabled()) {
-        auto *note = new QLabel(capabilities().last());
-        note->setWordWrap(true);
-        note->setProperty("role", "muted");
-        v->insertWidget(2, note);
+    glyphs::button(refresh, "sync");
+    auto *view = new outputtables::View;
+    if (!theme::experimentalEnabled()) {
+        v->addWidget(intro);
+        v->addWidget(view, 1);
+        v->addWidget(refresh);
+        const auto scan = [view] { view->setTables({}, capabilities().join(QLatin1Char('\n'))); };
+        QObject::connect(refresh, &QPushButton::clicked, page, scan);
+        scan();
+        return page;
     }
+    v->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
+    v->setSpacing(theme::GAP_S);
+    refresh->setToolTip(intro->text());  // the line above the page says what it answers
+    delete intro;
+    auto *counts = new QHBoxLayout;
+    counts->setSpacing(theme::GAP_S);
+    using runtimedeps::Need;
+    const std::array tiles{new CountTile("checklist", Insights::tr("Features available")), new CountTile("shield", needName(Need::Required)),
+                           new CountTile("star", needName(Need::Recommended)), new CountTile("plug", needName(Need::Optional))};
+    for (auto *tile : tiles) counts->addWidget(tile, 1);
+    v->addLayout(counts);
+    v->addWidget(view, 1);
+    auto *note = new QLabel;
+    note->setWordWrap(true);
+    note->setProperty("role", "muted");
+    auto *foot = new QHBoxLayout;
+    foot->addWidget(note, 1);
+    foot->addWidget(refresh);
+    v->addLayout(foot);
+    const auto scan = [view, note, tiles] {
+        // "[state] feature", then its source and, where it is missing, what to check; the dependencies follow.
+        const QStringList lines = capabilities();
+        const QStringList own = lines.mid(0, lines.indexOf(Insights::tr("RUNTIME DEPENDENCIES")));
+        // In the order capabilities() reports them.
+        static constexpr const char *pictures[] = {"cores", "temp", "limit", "card", "power", "clock", "link", "history", "load", "fan", "wrench"};
+        outputtables::Table t{Insights::tr("Features"), {QStringLiteral("Feature"), QStringLiteral("State"), QStringLiteral("Source"), QStringLiteral("Used for / what to check")}, {}};
+        t.rows.append({{}, -1, true, {QStringLiteral("checklist")}});  // its count is known below
+        int available = 0;
+        for (const QString &line : own) {
+            if (line.startsWith(QLatin1Char('['))) {
+                const QString state = line.section(QLatin1Char(']'), 0, 0).mid(1);
+                const bool ok = state == Insights::tr("available");
+                available += ok;
+                t.rows.append({{line.section(QStringLiteral("] "), 1), state}, 0, false,
+                               {QString::fromLatin1(pictures[std::min<qsizetype>(t.rows.size() - 1, std::size(pictures) - 1)]),
+                                ok ? QStringLiteral("ok") : QStringLiteral("missing")}});
+            } else if (line.startsWith(QLatin1String("    ")) && t.rows.size() > 1) {
+                t.rows.last().cells << (t.rows.last().cells.size() == 3 ? line.section(QStringLiteral(": "), 1) : line.trimmed());
+            }
+        }
+        const int features = int(t.rows.size()) - 1;
+        t.rows.first().cells = {QStringLiteral("%1 · %2/%3").arg(Insights::tr("Features")).arg(available).arg(features)};
+        const auto all = runtimedeps::scan();
+        addDependencyRows(t, all);
+        t.fill = true;
+        view->setTables({t}, lines.join(QLatin1Char('\n')));
+        tiles[0]->set({available, features});
+        tiles[1]->set(dependencyCount(all, Need::Required));
+        tiles[2]->set(dependencyCount(all, Need::Recommended));
+        tiles[3]->set(dependencyCount(all, Need::Optional));
+        note->setText(lines.last());
+    };
+    QObject::connect(refresh, &QPushButton::clicked, page, scan);
     scan();
     return page;
 }

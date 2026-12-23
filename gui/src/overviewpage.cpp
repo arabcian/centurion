@@ -1,4 +1,5 @@
 #include "overviewpage.h"
+#include "glyphs.h"
 
 #include "advanceddiagnostics.h"
 #include "areaicon.h"
@@ -165,8 +166,10 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         summary_->setStyleSheet(QStringLiteral("color:%1").arg(stale_ ? theme::WARN : levelColor(worst_)));
     });
     auto *headline = new QHBoxLayout;
+    if (theme::experimentalEnabled()) headline->addWidget(new glyphs::Tile(QStringLiteral("overview"), 32));
     headline->addWidget(summary_, 1);
     refreshButton_ = new QPushButton(tr("Check now"));
+    glyphs::button(refreshButton_, "sync");
     connect(refreshButton_, &QPushButton::clicked, this, &OverviewPage::refresh);
     if (!theme::experimentalEnabled()) headline->addWidget(refreshButton_);
     heroLayout->addLayout(headline);
@@ -252,11 +255,16 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
 
     // Keep every guided check accessible without pushing findings below the fold.
     auto *triageButton = new QPushButton(tr("Diagnose a symptom…"));
+    glyphs::button(triageButton, "lens");
     auto *menu = new QMenu(triageButton);
     menu->setToolTipsVisible(true);
     for (const auto &c : advanceddiagnostics::triageCategories()) {
         auto *action = menu->addAction(QCoreApplication::translate("advanceddiagnostics", c.shortLabel));
         action->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
+        if (theme::experimentalEnabled()) {
+            static constexpr const char *pictures[] = {"card", "cores", "bug", "disk", "wifi", "moon", "usb"};  // triageCategories()
+            action->setIcon(glyphs::icon(QString::fromLatin1(pictures[std::min<int>(menu->actions().size() - 1, 6)])));
+        }
         connect(action, &QAction::triggered, this, [this, key = c.key] { Q_EMIT triage(key); });
     }
     triageButton->setMenu(menu);
@@ -292,6 +300,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     recommendation_->setTextFormat(Qt::PlainText);
     adviceLayout->addWidget(recommendation_, 1);
     recommendButton_ = new QPushButton(tr("Inspect"));
+    glyphs::button(recommendButton_, "lens");
     connect(recommendButton_, &QPushButton::clicked, this, [this] {
         if (!recommendedTarget_.isEmpty()) Q_EMIT openPage(recommendedTarget_);
     });
@@ -302,6 +311,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     areaFilter_ = new QComboBox;
     areaFilter_->setObjectName(QStringLiteral("healthAreaFilter"));
     areaFilter_->addItems({tr("All areas"), tr("Needs review"), tr("Not checked"), tr("Reviewed")});
+    glyphs::items(areaFilter_, {"list", "notice", "off", "ok"});
     connect(areaFilter_, &QComboBox::currentIndexChanged, this, [this] { rebuildCards(shown_); });
     auto *areas = new QLabel(tr("Health by area"));
     auto sectionFont = areas->font();
@@ -331,6 +341,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         noEvents_->setProperty("tone", "dim");
         noEvents_->setWordWrap(true);
         auto *recent = new QGroupBox(tr("Recent Events"));
+        glyphs::title(recent, "bell");
         auto *recentLayout = new QVBoxLayout(recent);
         // Mirrored panels: one line of text over one list in each; what belongs to both stands below them.
         // Nothing went wrong: the panel says so and lists what each area reported instead of standing empty.
@@ -351,6 +362,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         recentLayout->addWidget(findings_, 1);
         events_->hide();
         auto *checked = new QGroupBox(tr("What Was Checked"));
+        glyphs::title(checked, "checklist");
         auto *checkedLayout = new QVBoxLayout(checked);
         auto *line = new QHBoxLayout;
         checkCount_ = new QLabel;
@@ -392,10 +404,12 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     if (checks_) bottom->addWidget(hint, 1);
     else more->addWidget(hint);
     auto *bTools = new QPushButton(tr("Browse System Tools"));
+    glyphs::button(bTools, "wrench");
     bTools->setToolTip(tr("Open the searchable tool directory without running any diagnostic."));
     connect(bTools, &QPushButton::clicked, this, [this] { Q_EMIT openPage(QStringLiteral("tools")); });
     bottom->addWidget(bTools);
     auto *bReport = new QPushButton(tr("Diagnostic report…"));
+    glyphs::button(bReport, "note");
     connect(bReport, &QPushButton::clicked, this, &OverviewPage::report);
     bottom->addWidget(bReport);
     if (!checks_) bottom->addStretch();
@@ -540,6 +554,7 @@ void OverviewPage::startRefresh() {
             for (const auto &check : inputs.checks) {
                 auto *item = new QTreeWidgetItem(checks_, {check.name, check.running ? tr("Running") : tr("Not covered"),
                                                            check.running ? QStringLiteral("—") : check.reason});
+                glyphs::cell(item, 1, check.running ? QStringLiteral("ok") : QStringLiteral("notice"));
                 item->setForeground(1, QColor(QLatin1String(check.running ? theme::OK : theme::WARN)));
             }
         }
@@ -924,6 +939,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         if (!theme::experimentalEnabled()) buttons->addStretch(1);
         if (level > kOk && !acknowledged) {
             auto *reviewed = new QPushButton(tr("Mark reviewed"));
+            glyphs::button(reviewed, "ok");
             reviewed->setObjectName(QStringLiteral("healthMarkReviewed"));
             if (id == QLatin1String("unclean") && !uncleanReviewTime(c)) {
                 const QString text = tr("A valid shutdown event time is required to mark this warning as reviewed.");
@@ -939,6 +955,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
             buttons->addWidget(reviewed);
         }
         auto *show = new QPushButton(tr("View details"));
+        glyphs::button(show, "list");
         const QString target = targetFor(id);
         connect(show, &QPushButton::clicked, this, [this, target] { Q_EMIT openPage(target); });
         buttons->addWidget(show);
@@ -948,6 +965,8 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         if (findings_) {
             auto *item = new QTreeWidgetItem(findings_, {cardTitle(id), tag->text(), body->text()});
             item->setData(0, Qt::UserRole, target);
+            glyphs::cell(item, 1, level == kAttention ? QStringLiteral("missing") : level == kWatch ? QStringLiteral("notice")
+                                  : level == kOk ? QStringLiteral("ok") : QStringLiteral("off"));
             item->setForeground(1, QColor(QLatin1String(levelColor(level))));
             item->setToolTip(2, body->text());
         }

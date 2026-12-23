@@ -13,6 +13,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - New pictures for every limit. Rows grow with the window; in a narrow one the slider moves to a line of its own.
 - The range figures of the graphics power slider follow the range the helper reports.
 
+### Health Center: runtime dependencies and icons
+- **Feature support** also lists what Centurion uses at run time (Qt, polkit, kernel modules, libraries, command-line tools), in
+  groups *Required*, *Recommended* and *Optional*: whether each is installed, where it was found and what needs it. Parts for
+  hardware the computer does not have read *Not needed here*. Only files are read: nothing is started and a sleeping GPU stays asleep.
+- **Experimental:** every page of the Health Center opens with its icon, its name and what it answers, with *Related tools* on the
+  same line. The page list, tabs, buttons, drop-downs, event, boot, sleep and backup rows, report findings and the tool catalog
+  have small icons, a colour for each part of the computer; states have an icon beside the word. They follow the theme.
+- **Experimental:** *This boot* shows the 13 components it covers before the first scan; each of them starts it.
+
 ### Warnings at start and exit
 - **Desktop portal:** with Qt 6.12 every start printed *Failed to register with host portal*, because Centurion and Qt both
   registered the app. Qt now does it first.
