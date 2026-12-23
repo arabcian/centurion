@@ -979,6 +979,9 @@ QLabel[role="tileValue"] { color: @FG; font-size: 16pt; font-weight: 700; }
 QLabel#healthCardFigure { font-size: 11pt; }
 QLabel[role="dialValue"] { color: @FG; font-size: 24pt; font-weight: 700; }
 QLabel[role="rowValue"] { color: @FG; font-weight: 700; }
+QLabel[role="sensorName"] { color: @FG; font-size: 11pt; }
+QLabel[role="sensorValue"] { color: @FG; font-size: 11pt; font-weight: 700; }
+QLabel[role="sensorDetail"] { color: @MUTED; font-size: 9pt; }
 QLabel[role="cardTitle"] { color: @HEAD; font-size: 10pt; font-weight: 700; }
 QLabel[role="groupTitle"] { color: @HEAD; font-weight: 600; }
 QLabel[role="heading"] { color: @HEAD; font-weight: 700; }

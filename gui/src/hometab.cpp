@@ -16,6 +16,7 @@
 #include "fancurvedialog.h"
 #include "lighting.h"
 #include "memorydialog.h"
+#include "sceneicons.h"
 #include "scenes.h"
 #include "prewrite.h"
 #include "privileged.h"
@@ -332,39 +333,21 @@ static QLabel *muted(const QString &text, QWidget *parent = nullptr) {
     return l;
 }
 
-/// The profile's colour as a small dot (the Legion power-button LED, in miniature).
-static QIcon profileDot(const QString &accent) {
-    QIcon icon;
-    for (const qreal dpr : {1.0, 2.0}) {
-        QPixmap pm(QSize(10, 10) * dpr);
-        pm.setDevicePixelRatio(dpr);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(accent));
-        p.drawEllipse(QRectF(1, 1, 8, 8));
-        p.end();
-        icon.addPixmap(pm);
-    }
-    return icon;
-}
-
 static QPushButton *profileButton(const QString &label, const QString &profile) {
     auto *b = new QPushButton(label);
     b->setCheckable(true);
     b->setCursor(Qt::PointingHandCursor);
-    b->setIconSize(QSize(10, 10));
+    b->setIcon(sceneicons::powerIcon(profile));  // as in the tray menu and the notifications
+    b->setIconSize(QSize(22, 22));
     // Rows grow a little into the card's height instead of leaving it empty.
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     b->setMinimumHeight(28);
     b->setMaximumHeight(theme::experimentalEnabled() ? 56 : 38);
     theme::bindPresentation(b, [b, profile] {
         const QString accent = theme::profileAccent(profile);
-        b->setIcon(profileDot(accent));
         const QByteArray a = accent.toLatin1();
         if (theme::experimentalEnabled()) {
-            // Flat keys: the dot carries the profile's colour; the active key is lit in it.
+            // Flat keys: the active one is lit in the profile's colour.
             b->setStyleSheet(QStringLiteral(
                 "QPushButton { background: %1; color: %2; border: 1px solid %3; border-radius: 9px;"
                 " padding: 3px 12px; font-weight: 500; text-align: left; }"

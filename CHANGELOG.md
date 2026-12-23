@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Home: larger processor readings, icons on the power profiles
+- The readings beside the processor and graphics dials (CPU power, CCD0 / CCD1, the NVIDIA GPU's state) are in larger type.
+- The power profiles show the drawn icons of the tray menu and the notifications instead of coloured dots.
+
 ### Fixed: findings of the 2026-12-23 review
 - **Scenes:** a captured read-only firmware value (`gpu_mode`, `dgpu_enable`, `dgpu_didvid`) no longer makes a scene partial, so its
   GPU curve is applied. In `centurion-gamemode`, a limit this machine lacks or an NVIDIA GPU that is off makes the scene partial, as

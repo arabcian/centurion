@@ -262,8 +262,8 @@ SensorCard::SensorCard(const QString &title, const char *glyph, Sparkline::Serie
     side->addLayout(rows_);
     side->addStretch(1);
     body_->setSpacing(theme::GAP_L);
-    body_->addWidget(dial_, 11);
-    body_->addLayout(side, 9);
+    body_->addWidget(dial_, 21);
+    body_->addLayout(side, 19);
     outer->addLayout(body_, 1);
     trace_->setSeries(series);
     trace_->setScale(10);
@@ -277,13 +277,14 @@ SensorCard::SensorCard(const QString &title, const char *glyph, Sparkline::Serie
 
 void SensorCard::addRow(QLabel *name, QLabel *value, QLabel *detail) {
     const int row = rows_->rowCount();
+    name->setProperty("role", "sensorName");
     name->setWordWrap(false);
-    value->setProperty("role", "rowValue");
+    value->setProperty("role", "sensorValue");
     value->setAlignment(Qt::AlignTrailing | Qt::AlignVCenter);
     rows_->addWidget(name, row, 0);
     rows_->addWidget(value, row, 1);
     if (!detail) return;
-    detail->setProperty("role", "muted");
+    detail->setProperty("role", "sensorDetail");
     detail->setWordWrap(true);
     detail->setContentsMargins(0, 0, 0, theme::GAP_S);
     rows_->addWidget(detail, row + 1, 0, 1, 2);
