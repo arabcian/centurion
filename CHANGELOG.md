@@ -5,6 +5,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [0.9.0] - 2026-12-21
 
+### Intel undervolt: address check and fixes
+Every register it writes was compared again with other open-source Intel tools. The table and what is still open:
+`docs/INTEL_UNDERVOLT_DENETIM_DEVIR_2026-12-23_TR.md`. None of this has run on an Intel CPU yet.
+- **Names.** Voltage planes 3 and 4 are now called *iGPU Unslice* and *System Agent*; they were *System Agent* and *Analog I/O*.
+  Saved profiles still write the same planes.
+- **IccMax** for the cache and the iGPU is no longer raised above stock unless they share the core's rail. The lowest value
+  is 5 A; a saved profile with less is refused. A CPU of unknown class can go back to its stock IccMax after lowering it.
+- **TCC offset** locked by the firmware is shown as locked and not written.
+- **Reset** and a change of power source also restore cTDP, C1E, PL4, the turbo ratios, PP0, the Speed Shift range and EPP, the
+  uncore range, the package C-state limit, the MCHBAR power-limit copy and an "unlimited" IccMax. "0 mV" keeps a positive offset the
+  BIOS had set instead of removing it.
+- The daemon no longer writes registers that already hold the wanted value, and it and the GUI no longer write at the same time.
+- **Temperature alarm:** checked every 2 seconds whatever the re-apply interval, not lifted for a moment by the re-apply, ends at
+  the limits of the current power source, and gives the limits back when the daemon stops.
+- `uvsearch` starts on Arrow Lake, where one plane does not exist.
+- AC and battery profiles with different package C-state limits can be switched; going back up was refused and undid the
+  whole profile.
+- An MCHBAR copy that keeps a lower power limit is shown as a warning, with the limit that rules, instead of as a success.
+- `centurion-intel-uv probe-fabric` also reads the VR topology and the IccMax of each VR address. It writes nothing.
+- The hints and status lines of the Intel tab are translated to Turkish.
+- The MCHBAR power-limit copy is known on more 8th to 11th generation host bridges.
+- The live monitor keeps the per-CPU registers open between samples.
+
 ### Less work while idle and at start
 No setting, reading or picture changes.
 - **Home** repaints a temperature dial only when its picture changes. With steady temperatures the open window took a tenth of

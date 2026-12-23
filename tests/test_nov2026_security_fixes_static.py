@@ -72,8 +72,9 @@ class Audit20261119(unittest.TestCase):
     def test_cen05_failed_intel_profile_does_not_commit_applied(self):
         s = source(UV)
         self.assertIn('fn fully_applied(', s)
-        self.assertIn('if fully_applied(&result) { hold_live = true; hold_retry.reset(); }', s)
-        self.assertEqual(s.count('if fully_applied(&result) { applied = Some(ac); retry.reset(); }'), 2)
+        self.assertIn('if fully_applied(&result) { rebase_alarm(&mut alarm_saved, p); hold_live = true; hold_retry.reset(); }', s)
+        for written in ('full', 'reset'):
+            self.assertIn('if fully_applied(&result) { rebase_alarm(&mut alarm_saved, &%s); applied = Some(ac); retry.reset(); }' % written, s)
         self.assertIn('self.exhausted = self.n >= Self::TRIES || result["state"] == "unknown";', s)
 
     def test_cen06_restore_tar_nonzero_is_error(self):

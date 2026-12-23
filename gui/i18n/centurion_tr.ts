@@ -13445,6 +13445,173 @@ temel çarpan (turbo dışı) × %1</translation>
             <source>Trial revert dropped: a newer write replaced that trial.</source>
             <translation>Deneme geri alınması atlandı: daha yeni bir yazma o denemenin yerini aldı.</translation>
         </message>
+        <message><source>Read every value back from the CPU (MSR 0x150 mailbox, 0x1A2, 0x610, MCHBAR).</source><translation>Bütün değerleri CPU'dan yeniden okur (MSR 0x150 mailbox, 0x1A2, 0x610, MCHBAR).</translation></message>
+        <message><source>Every voltage plane back to 0 mV (or to the positive offset the BIOS had set). Everything else set on this
+page goes back to the values read before Centurion first changed it since this boot.
+A power limit locked until reboot stays.</source><translation>Bütün voltaj düzlemleri 0 mV'a (ya da BIOS'un koyduğu pozitif ofsete) döner. Bu sayfadaki öteki ayarlar,
+bu açılışta Centurion onları ilk kez değiştirmeden önce okunan değerlere döner.
+Yeniden başlatana kadar kilitlenmiş güç sınırı kalır.</translation></message>
+        <message><source>Detect the BIOS undervolt lock the way it really behaves: move the CPU Core offset one
+step (~1 mV, towards 0) through the OC mailbox, check the readback, restore it.
+OC Lock (MSR 0x194 bit 20) is shown by Read current without writing anything.</source><translation>BIOS'un voltaj kilidini gerçek davranışından anlar: CPU Core ofsetini OC mailbox üzerinden bir adım
+(~1 mV, 0'a doğru) oynatır, geri okur ve eski değerine döndürür.
+OC Lock (MSR 0x194 bit 20) hiçbir şey yazmadan "Geçerli değerleri oku" ile görülür.</translation></message>
+        <message><source>Every 2 s read the throttle reasons (IA32_THERM_STATUS), VCore
+(IA32_PERF_STATUS) and RAPL energy counters. One pkexec call per sample, only while this tab is visible.</source><translation>2 saniyede bir kısıtlama nedenlerini (IA32_THERM_STATUS), VCore'u (IA32_PERF_STATUS)
+ve RAPL enerji sayaçlarını okur. Yalnızca bu sekme görünürken çalışır.</translation></message>
+        <message><source>Unchecked = this plane is not written.</source><translation>İşaretli değilse bu düzlem yazılmaz.</translation></message>
+        <message><source>Skylake and later: core and cache are one voltage plane. The SMALLER of the two offsets is
+applied to both, so they should always be written with the same value.</source><translation>Skylake ve sonrası: çekirdek ve önbellek tek bir voltaj düzlemidir. İki ofsetten KÜÇÜK olanı
+ikisine de uygulanır; bu yüzden ikisi hep aynı değerle yazılmalıdır.</translation></message>
+        <message><source>Negative = undervolt. Start around −50 mV, test (Health → Curve stability → CPU test, idle, suspend/resume), then step down 10 mV at a time. Too far = freezes / MCEs; the offset is lost on reboot and S3, so a bad value is recovered by a power cycle.</source><translation>Negatif = voltaj düşürme. −50 mV civarında başlayın, sınayın (Sağlık → Eğri kararlılığı → CPU testi, boşta bekleme, uyku/uyanma), sonra 10 mV'luk adımlarla inin. Fazlası donmaya ya da MCE hatalarına yol açar. Ofset yeniden başlatınca ve S3 uykusunda silinir; kötü bir değerden kapatıp açarak kurtulunur.</translation></message>
+        <message><source>No voltage plane has answered yet. Press Read current; on a CPU without Intel's OC mailbox (any AMD CPU, or a BIOS that hides it) nothing can be offered here.</source><translation>Henüz hiçbir voltaj düzlemi yanıt vermedi. "Geçerli değerleri oku"ya basın; Intel'in OC mailbox'ı olmayan bir CPU'da (her AMD CPU ya da onu gizleyen bir BIOS) burada bir şey sunulamaz.</translation></message>
+        <message><source>Force mode: only for stabilising a marginal chip. Positive offsets raise voltage, heat and wear.</source><translation>Zorlama modu: yalnızca sınırda çalışan bir yongayı kararlı yapmak için. Pozitif ofset voltajı, ısıyı ve yıpranmayı artırır.</translation></message>
+        <message><source>Disable_BDPROCHOT (MSR_POWER_CTL bit 0). Bi-directional PROCHOT lets the EC/charger
+throttle the CPU to minimum clocks. Disabling it removes that safety net: only for machines that
+throttle wrongly (bad charger/sensor). The EC may turn it back on; the daemon re-applies it.</source><translation>Disable_BDPROCHOT (MSR_POWER_CTL bit 0). İki yönlü PROCHOT, EC'nin ya da şarj cihazının CPU'yu
+en düşük hıza kısmasını sağlar. Kapatmak bu güvenlik önlemini kaldırır: yalnızca yanlış yere kısılan
+makineler için (bozuk şarj cihazı/algılayıcı). EC yeniden açabilir; servis tekrar uygular.</translation></message>
+        <message><source>cTDP (MSR_CONFIG_TDP_CONTROL). Only levels the CPU advertises in PLATFORM_INFO are accepted.</source><translation>cTDP (MSR_CONFIG_TDP_CONTROL). Yalnızca CPU'nun PLATFORM_INFO içinde bildirdiği seviyeler kabul edilir.</translation></message>
+        <message><source>MSR_POWER_CTL bit 1 (ThrottleStop C1E). Disabled keeps idle clocks higher at more idle power;
+keep it enabled on battery.</source><translation>MSR_POWER_CTL bit 1 (ThrottleStop C1E). Kapalıyken boştaki hız ve boştaki güç tüketimi yüksek kalır;
+pilde açık bırakın.</translation></message>
+        <message><source>MSR_PKG_CST_CONFIG_CONTROL bits 3:0 on every CPU. Lower only (a shallower deepest package
+C-state: less wake-up latency, more idle power); refused when the BIOS locked it (bit 15).
+Only on CPUs whose encoding is verified (Haswell .. Arrow Lake).</source><translation>Her CPU'da MSR_PKG_CST_CONFIG_CONTROL bit 3:0. Yalnızca düşürülebilir (daha sığ en derin paket
+C durumu: daha kısa uyanma gecikmesi, boşta daha çok güç); BIOS kilitlediyse (bit 15) reddedilir.
+Yalnızca kodlaması doğrulanmış CPU'larda (Haswell .. Arrow Lake).</translation></message>
+        <message><source>Lock power limit: sets bit 63 of MSR_PKG_POWER_LIMIT after writing, so neither
+firmware nor software (including this tool) can change it until the next reset.</source><translation>Güç sınırını kilitler: yazdıktan sonra MSR_PKG_POWER_LIMIT bit 63'ü ayarlar; bir sonraki yeniden
+başlatmaya kadar ne firmware ne yazılım (bu araç dahil) sınırı değiştirebilir.</translation></message>
+        <message><source>Read FIVRVoltage offsets from a ThrottleStop profile.</source><translation>Bir ThrottleStop profilinden FIVRVoltage ofsetlerini okur.</translation></message>
+        <message><source>Reason</source><translation>Neden</translation></message>
+        <message><source>External PROCHOT# (EC, charger, VRM) forced the minimum frequency.</source><translation>Harici PROCHOT# (EC, şarj cihazı, VRM) en düşük frekansa zorladı.</translation></message>
+        <message><source>Die temperature reached the TCC target (TjMax − TCC offset).</source><translation>Yonga sıcaklığı TCC hedefine ulaştı (TjMax − TCC ofseti).</translation></message>
+        <message><source>Running-average thermal limit.</source><translation>Hareketli ortalama sıcaklık sınırı.</translation></message>
+        <message><source>Voltage regulator over-temperature.</source><translation>Voltaj düzenleyici aşırı ısındı.</translation></message>
+        <message><source>VR thermal design current limit.</source><translation>Voltaj düzenleyicinin ısıl tasarım akımı sınırı.</translation></message>
+        <message><source>Electrical design point: the IccMax current limit (or other electrical limit) was hit.</source><translation>Elektriksel tasarım noktası: IccMax akım sınırına (ya da başka bir elektriksel sınıra) ulaşıldı.</translation></message>
+        <message><source>Package long-term power limit.</source><translation>Paketin uzun süreli güç sınırı.</translation></message>
+        <message><source>Package short-term power limit.</source><translation>Paketin kısa süreli güç sınırı.</translation></message>
+        <message><source>Core: multi-core turbo ratio limit. iGPU: inefficient-operation limit.</source><translation>Çekirdek: çok çekirdekli turbo çarpanı sınırı. iGPU: verimsiz çalışma sınırı.</translation></message>
+        <message><source>Turbo transition attenuation (frequent turbo changes damped).</source><translation>Turbo geçişlerinin yumuşatılması (sık turbo değişimleri bastırılır).</translation></message>
+        <message><source>Residency state regulation (C-state based).</source><translation>Kalış süresi düzenlemesi (C durumuna dayalı).</translation></message>
+        <message><source>Counts samples (every 2 s) in which each reason limited the frequency. Red = limiting now, amber = happened (sticky log bit or counted).</source><translation>Her nedenin frekansı sınırladığı örnekleri sayar (2 saniyede bir). Kırmızı = şu anda sınırlıyor, kehribar = daha önce oldu (kalıcı günlük biti ya da sayım).</translation></message>
+        <message><source>Zero the counters and clear the CPU's sticky log bits.</source><translation>Sayaçları sıfırlar ve CPU'nun kalıcı günlük bitlerini temizler.</translation></message>
+        <message><source>Live monitor, per CPU: MHz = base × ΔAPERF/ΔMPERF, C0 % = ΔMPERF/ΔTSC (busy share),
+°C = TjMax − DTS reading of that core (shared by its sibling threads).</source><translation>Canlı izleme, CPU başına: MHz = taban × ΔAPERF/ΔMPERF, C0 % = ΔMPERF/ΔTSC (meşgul olma payı),
+°C = TjMax − o çekirdeğin DTS okuması (aynı çekirdeğin iş parçacıklarında ortaktır).</translation></message>
+        <message><source>Last 5 minutes of the live monitor.</source><translation>Canlı izlemenin son 5 dakikası.</translation></message>
+        <message><source>Append every live-monitor sample to a CSV file you choose (time, package/core W, package °C,
+VCore, throttle flags). Pauses while this tab is hidden (no samples then); stops when unticked.
+An existing file is appended to only if it is such a log.</source><translation>Canlı izlemenin her örneğini seçtiğiniz CSV dosyasına ekler (zaman, paket/çekirdek W, paket °C,
+VCore, kısıtlama bayrakları). Bu sekme gizliyken duraklar (o sırada örnek alınmaz); işareti kaldırınca durur.
+Var olan bir dosyaya yalnızca bu biçimde bir günlükse eklenir.</translation></message>
+        <message><source>IccMax (A)</source><translation>IccMax (A)</translation></message>
+        <message><source>Maximum current of this VR domain (0.25 A steps, floored, from 5 A). Raising it can stop
+current-limit throttling; the stock value on the right gives it back.
+Cache and iGPU are raised above stock only when they share the core's rail.
+Supported by fewer CPUs than voltage offsets.</source><translation>Bu VR alanının en yüksek akımı (0,25 A adımlarla, aşağı yuvarlanır, en az 5 A). Artırmak akım sınırı
+kısıtlamasını durdurabilir; sağdaki stok değer eski hâline döndürür.
+Cache ve iGPU, yalnızca çekirdekle aynı hattı paylaşıyorsa stokun üstüne çıkarılır.
+Voltaj ofsetlerine göre daha az CPU'da desteklenir.</translation></message>
+        <message><source>Thermal</source><translation>Sıcaklık</translation></message>
+        <message><source>MSR 0x1A2 bits 29:24: throttle at TjMax − offset (read-modify-write, target kept ≥ 40 °C).
+Same register as Optimizations → CPU → TCC offset (intel_tcc_cooling).</source><translation>MSR 0x1A2 bit 29:24: TjMax − ofset sıcaklığında kısar (oku-değiştir-yaz, hedef en az 40 °C'de tutulur).
+Optimizations → CPU → TCC offset (intel_tcc_cooling) ile aynı yazmaç.</translation></message>
+        <message><source>MSR 0x1AD: caps every turbo ratio (× 100 MHz) — less heat and fan noise, lower peak clocks.
+Lower only: never above the stock ratios; the maximum gives stock back. P-cores only on hybrid
+CPUs. Needs an unlocked multiplier (PLATFORM_INFO bit 28); lost on reboot.</source><translation>MSR 0x1AD: bütün turbo çarpanlarını sınırlar (× 100 MHz) — daha az ısı ve fan sesi, daha düşük tepe hızı.
+Yalnızca düşürür: stok çarpanların üstüne çıkmaz; en yüksek değer stoku geri verir. Hibrit CPU'larda
+yalnızca P-çekirdekleri. Kilitsiz çarpan gerekir (PLATFORM_INFO bit 28); yeniden başlatınca silinir.</translation></message>
+        <message><source>MSR 0x1AD per group (ThrottleStop turbo ratio table): one ratio per active-core group, group 1
+first. Each stays between the base ratio and stock, and the table must not rise from one group to
+the next. Replaces 'Max turbo ratio' (both write the same register).</source><translation>Grup başına MSR 0x1AD (ThrottleStop turbo çarpanı tablosu): etkin çekirdek grubu başına bir çarpan, ilki
+grup 1. Her biri taban çarpan ile stok arasında kalır ve tablo bir gruptan sonrakine yükselemez.
+"En yüksek turbo çarpanı" yerine geçer (ikisi de aynı yazmaca yazar).</translation></message>
+        <message><source>Read current to show the CPU's groups.</source><translation>CPU'nun gruplarını görmek için "Geçerli değerleri oku"ya basın.</translation></message>
+        <message><source>Package power (MSR 0x610)</source><translation>Paket gücü (MSR 0x610)</translation></message>
+        <message><source>Long-term package power limit and its time window (nearest encodable window is used).</source><translation>Paketin uzun süreli güç sınırı ve zaman penceresi (kodlanabilen en yakın pencere kullanılır).</translation></message>
+        <message><source>Short-term package power limit and its time window.</source><translation>Paketin kısa süreli güç sınırı ve zaman penceresi.</translation></message>
+        <message><source>Write the same value to MCHBAR+0x59A0 (via /dev/mem) as well:
+the effective limit is the lower of the MSR and MMIO copies. Skipped automatically if the
+host bridge is unknown or /dev/mem is blocked.</source><translation>Aynı değeri MCHBAR+0x59A0'a da yazar (/dev/mem üzerinden):
+etkin sınır, MSR ve MMIO kopyalarının düşük olanıdır. Host bridge tanınmıyorsa ya da /dev/mem
+engelliyse kendiliğinden atlanır.</translation></message>
+        <message><source>MSR 0x610 clamp bit (ThrottleStop TPL 'Clamp'): allow throttling below the OS-requested
+P-state to hold the limit. Partially checked = untouched. Written together with that PL row.</source><translation>MSR 0x610 clamp biti (ThrottleStop TPL 'Clamp'): sınırı tutmak için işletim sisteminin istediği
+P-durumunun altına kısmaya izin verir. Yarı işaretli = dokunulmaz. O PL satırıyla birlikte yazılır.</translation></message>
+        <message><source>Peak power limit through the kernel's powercap 'peak_power' constraint (MSR 0x601).
+Lower only: it protects the adapter and battery from current spikes, so a value above this boot's stock
+PL4 is refused.</source><translation>Çekirdeğin powercap 'peak_power' kısıtı üzerinden tepe güç sınırı (MSR 0x601).
+Yalnızca düşürülebilir: adaptörü ve pili akım sıçramalarından korur; bu açılıştaki stok PL4'ün
+üstündeki değer reddedilir.</translation></message>
+        <message><source>Core-domain long-term limit through powercap intel-rapl:0:0 (MSR 0x638),
+enabled when written. A cap: it can only lower power. Some newer CPUs ignore it.</source><translation>powercap intel-rapl:0:0 üzerinden çekirdek alanının uzun süreli sınırı (MSR 0x638),
+yazılınca etkinleşir. Üst sınırdır: gücü yalnızca düşürebilir. Bazı yeni CPU'lar dikkate almaz.</translation></message>
+        <message><source>Clears the enable bits of the MCHBAR copy of PL1/PL2, so only the MSR limits apply (ThrottleStop
+'MMIO Lock' clears them by writing 0; only the two enable bits are touched here). Refused when the
+copy is locked. Not together with mirroring.</source><translation>PL1/PL2'nin MCHBAR kopyasındaki etkinleştirme bitlerini siler; yalnızca MSR sınırları geçerli olur
+(ThrottleStop 'MMIO Lock' bunu 0 yazarak yapar; burada yalnızca o iki bite dokunulur). Kopya
+kilitliyse reddedilir. MCHBAR'a yazma ile birlikte kullanılmaz.</translation></message>
+        <message><source>On a Legion the EC re-programs PL1/PL2 on every platform-profile change — prefer the Firmware Attributes tab (Custom) for lasting limits.</source><translation>Legion'da EC, her platform profili değişiminde PL1/PL2'yi yeniden programlar — kalıcı sınırlar için Firmware Attributes sekmesini (Custom) tercih edin.</translation></message>
+        <message><source>Frequency (kernel drivers)</source><translation>Frekans (çekirdek sürücüleri)</translation></message>
+        <message><source>intel_pstate min_perf_pct / max_perf_pct (the kernel turns them into the HWP min/max ratio —
+ThrottleStop's Speed Shift Min/Max), as % of the highest turbo P-state.</source><translation>intel_pstate min_perf_pct / max_perf_pct (çekirdek bunları HWP en düşük/en yüksek çarpanına çevirir —
+ThrottleStop'un Speed Shift Min/Max'ı), en yüksek turbo P-durumunun %'si olarak.</translation></message>
+        <message><source>intel_uncore_frequency min/max for every uncore domain (MSR 0x620), kept inside each domain's stock range.
+100 MHz steps (the driver stores a ratio).</source><translation>Her uncore alanı için intel_uncore_frequency en düşük/en yüksek (MSR 0x620), her alanın stok aralığında tutulur.
+100 MHz adımlar (sürücü çarpan saklar).</translation></message>
+        <message><source>energy_performance_preference on every policy (ThrottleStop Speed Shift EPP). Not together with
+EPP switching (hwphint), which writes the same files.</source><translation>Bütün cpufreq ilkelerinde energy_performance_preference (ThrottleStop Speed Shift EPP). Aynı dosyalara
+yazan EPP geçişi (hwphint) ile birlikte kullanılmaz.</translation></message>
+        <message><source>[AC]/[BATTERY]: separate profiles per power source. The other slot in the
+stored file is kept; the daemon switches when the charger is plugged or unplugged.</source><translation>[AC]/[BATTERY]: güç kaynağı başına ayrı profil. Kayıtlı dosyadaki öteki
+yuva korunur; şarj cihazı takılıp çıkarılınca servis geçiş yapar.</translation></message>
+        <message><source>Daemon only (Update_Rate_s): re-write power limits (PL1/PL2,
+PL4, PP0, MMIO disable), TCC, BD PROCHOT, cTDP, C1E, Speed Shift %, EPP and uncore each interval —
+the EC restores its own PL1/PL2 on profile changes. Values set here therefore win over the same
+settings in Optimizations (EPP, perf %, uncore) within one interval.
+Voltages, turbo ratios and the C-state limit are written on start, power-source change and resume.</source><translation>Yalnızca servis (Update_Rate_s): güç sınırlarını (PL1/PL2,
+PL4, PP0, MMIO kapatma), TCC, BD PROCHOT, cTDP, C1E, Speed Shift %, EPP ve uncore'u her aralıkta yeniden yazar —
+EC, profil değişiminde kendi PL1/PL2'sini geri koyar. Bu yüzden buradaki değerler, Optimizations'taki aynı
+ayarları (EPP, perf %, uncore) bir aralık içinde geçersiz kılar.
+Voltajlar, turbo çarpanları ve C durumu sınırı başlangıçta, güç kaynağı değişiminde ve uyanmada yazılır.</translation></message>
+        <message><source>hwphint, run by the daemon: switch energy_performance_preference between two
+hints by CPU load or RAPL power. 'switch' only touches CPUs whose EPP is already one of the two
+(so Optimizations settings are respected); 'force' always writes.</source><translation>hwphint, servis çalıştırır: energy_performance_preference değerini CPU yüküne ya da RAPL gücüne göre
+iki ipucu arasında değiştirir. 'switch' yalnızca EPP'si zaten bu ikisinden biri olan CPU'lara dokunur
+(Optimizations ayarları korunur); 'force' her zaman yazar.</translation></message>
+        <message><source>load: unchecked = busiest single CPU, checked = average over all CPUs.</source><translation>yük: işaretsiz = en meşgul tek CPU, işaretli = bütün CPU'ların ortalaması.</translation></message>
+        <message><source>Daemon only (ThrottleStop failsafe alarm): when the package reaches this temperature, PL1/PL2 are
+lowered to the values on the right — never raised: if the live limit is already lower it stays.
+The limits from before the alarm are written back once the package is 10 °C cooler.</source><translation>Yalnızca servis (ThrottleStop güvenlik alarmı): paket bu sıcaklığa ulaşınca PL1/PL2 sağdaki değerlere
+düşürülür — hiç yükseltilmez: geçerli sınır zaten düşükse öyle kalır.
+Paket 10 °C soğuyunca alarmdan önceki sınırlar geri yazılır.</translation></message>
+        <message><source>Periodic re-apply, EPP switching and the alarm need the daemon: rc-update add centurion-intel-uv-daemon default (systemd: centurion-intel-uv-daemon.service). Without it, centurion-intel-uv applies once at boot and after resume.</source><translation>Düzenli yeniden uygulama, EPP geçişi ve alarm için servis gerekir: rc-update add centurion-intel-uv-daemon default (systemd: centurion-intel-uv-daemon.service). Servis yoksa centurion-intel-uv açılışta ve uyanmadan sonra bir kez uygular.</translation></message>
+        <message><source>Store these values as /etc/centurion/intel-uv-boot.json. The centurion-intel-uv service
+applies it at boot, and the elogind / systemd sleep hook re-applies it after resume
+(offsets are lost on S3 suspend). Test the values with Apply first.</source><translation>Bu değerleri /etc/centurion/intel-uv-boot.json olarak saklar. centurion-intel-uv servisi
+açılışta uygular, elogind / systemd uyku kancası uyanmadan sonra yeniden uygular
+(ofsetler S3 uykusunda silinir). Değerleri önce Uygula ile sınayın.</translation></message>
+        <message><source>limiting now</source><translation>şu anda sınırlıyor</translation></message>
+        <message><source>happened since the last reset (sticky log bit)</source><translation>son sıfırlamadan beri oldu (kalıcı günlük biti)</translation></message>
+        <message><source>%1 samples (~%2 s). Red = limiting now, amber = happened since reset.</source><translation>%1 örnek (~%2 sn). Kırmızı = şu anda sınırlıyor, kehribar = sıfırlamadan beri oldu.</translation></message>
+        <message><source>&lt;span style='color:%1'&gt;kernel lockdown: %2 — MSR writes are blocked&lt;/span&gt;</source><translation>&lt;span style='color:%1'&gt;çekirdek kilidi (lockdown): %2 — MSR yazmaları engelli&lt;/span&gt;</translation></message>
+        <message><source> (= MSR)</source><translation> (= MSR)</translation></message>
+        <message><source> (≠ MSR, the lower one wins)</source><translation> (≠ MSR, düşük olan geçerli)</translation></message>
+        <message><source>MSR power limit is LOCKED by firmware. </source><translation>MSR güç sınırını firmware KİLİTLEDİ. </translation></message>
+        <message><source>. The EC may re-program PL1/PL2 on profile changes.</source><translation>. EC, profil değişiminde PL1/PL2'yi yeniden programlayabilir.</translation></message>
+        <message><source> — above the %1 W editor maximum: ticking lowers it to %1 W</source><translation> — düzenleyicinin üst sınırı %1 W'ın üstünde: işaretlemek onu %1 W'a düşürür</translation></message>
+        <message><source>Now: enabled</source><translation>Şu an: etkin</translation></message>
+        <message><source>Now: disabled</source><translation>Şu an: devre dışı</translation></message>
+        <message><source>&lt;span style='color:%1'&gt;&lt;b&gt;OC Lock: ON&lt;/b&gt; (BIOS "Overclocking Lock", MSR 0x194 bit 20) — voltage offsets cannot be changed until it is disabled in the BIOS.&lt;/span&gt;</source><translation>&lt;span style='color:%1'&gt;&lt;b&gt;OC Lock: AÇIK&lt;/b&gt; (BIOS'ta "Overclocking Lock", MSR 0x194 bit 20) — BIOS'ta kapatılana kadar voltaj ofsetleri değiştirilemez.&lt;/span&gt;</translation></message>
+        <message><source>&lt;span style='color:%1'&gt;&lt;b&gt;OC Lock: off&lt;/b&gt;&lt;/span&gt; (MSR 0x194 %2)</source><translation>&lt;span style='color:%1'&gt;&lt;b&gt;OC Lock: kapalı&lt;/b&gt;&lt;/span&gt; (MSR 0x194 %2)</translation></message>
+        <message><source>OC Lock: unreadable (%1)</source><translation>OC Lock: okunamıyor (%1)</translation></message>
+        <message><source>&lt;span style='color:%1'&gt;&lt;b&gt;Undervolt: LOCKED&lt;/b&gt; by the BIOS (write test rejected — Undervolt Protection / CVE-2019-11157).&lt;/span&gt;</source><translation>&lt;span style='color:%1'&gt;&lt;b&gt;Voltaj düşürme: BIOS KİLİTLEDİ&lt;/b&gt; (yazma sınaması reddedildi — Undervolt Protection / CVE-2019-11157).&lt;/span&gt;</translation></message>
+        <message><source>&lt;span style='color:%1'&gt;&lt;b&gt;Undervolt: unlocked&lt;/b&gt;&lt;/span&gt; (write test accepted).</source><translation>&lt;span style='color:%1'&gt;&lt;b&gt;Voltaj düşürme: kilitsiz&lt;/b&gt;&lt;/span&gt; (yazma sınaması kabul edildi).</translation></message>
+        <message><source>Undervolt protection: not tested — press &lt;b&gt;Test UV lock&lt;/b&gt; (a 1 mV write, restored).</source><translation>Voltaj düşürme koruması: sınanmadı — &lt;b&gt;Voltaj kilidini sına&lt;/b&gt;'ya basın (1 mV'luk yazma, geri alınır).</translation></message>
+        <message><source>applied, with %1 warning(s)</source><translation>uygulandı, %1 uyarı var</translation></message>
 </context>
     <context>
         <name>NvidiaTab</name>
@@ -36510,8 +36677,8 @@ Dalga ve Yumuşak geçiş klavyenin kendi renklerini dolaşır.</translation>
       <translation>System Agent</translation>
     </message>
     <message>
-      <source>Analog I/O</source>
-      <translation>Analog G/Ç</translation>
+      <source>iGPU Unslice</source>
+      <translation>iGPU Unslice</translation>
     </message>
     <message>
       <source>Memory Subsystem (MemSS)</source>

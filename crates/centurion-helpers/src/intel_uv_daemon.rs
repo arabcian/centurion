@@ -28,6 +28,8 @@ pub struct BootConfig { pub ac: Option<Profile>, pub battery: Option<Profile>, p
 #[derive(Debug, Clone, PartialEq)]
 pub struct Alarm { pub temp_c: u64, pub pl1_w: f64, pub pl2_w: f64 }
 pub const ALARM_BAND_C: u64 = 10;
+/// Longest time between two temperature checks while an alarm is configured (the re-apply interval may be minutes).
+const ALARM_POLL_MS: u64 = 2000;
 
 /// Some(new state) when the alarm switches on or off at this package temperature.
 pub fn alarm_transition(active: bool, temp_c: u64, a: &Alarm) -> Option<bool> {
@@ -38,6 +40,20 @@ pub fn alarm_transition(active: bool, temp_c: u64, a: &Alarm) -> Option<bool> {
 
 /// The alarm's PL1/PL2 given the live ones: each the lower of the two.
 pub fn alarm_limits(live: (f64, f64), a: &Alarm) -> (f64, f64) { (live.0.min(a.pl1_w), live.1.min(a.pl2_w)) }
+
+/// The periodic re-apply while an alarm is on: without PL1/PL2, which it would raise again for a moment.
+fn without_pl(mut part: Profile, alarm_on: bool) -> Profile {
+    if alarm_on { part.pl1 = None; part.pl2 = None; }
+    part
+}
+
+/// A full apply that wrote power limits while an alarm is on: they are the ones to restore later.
+fn rebase_alarm(saved: &mut Option<u64>, p: &Profile) {
+    if p.pl1.is_none() && p.pl2.is_none() { return; }
+    if let (Some(raw), Some((live, ..))) = (saved.as_mut(), intel_uv::live_pl()) {
+        *raw = intel_uv::merge_terms(*raw, live, p.pl1.is_some(), p.pl2.is_some());
+    }
+}
 
 fn restore_alarm(saved: &mut Option<u64>, restore: impl FnOnce(u64) -> Result<(), String>) -> Result<(), String> {
     if let Some(raw) = *saved {
@@ -151,8 +167,8 @@ impl BootConfig {
     /// and BD PROCHOT have no stock of their own here: see `full_apply_with`.
     pub fn full_apply(&self, ac: bool) -> Option<Profile> { self.full_apply_with(ac, &json!({})) }
 
-    /// `full_apply`, plus the firmware's own PL1/PL2, IccMax, TCC offset and BD PROCHOT (`stock`, as
-    /// `intel_uv::stock_load` recorded them before this boot's first write) for every one of those
+    /// `full_apply`, plus the firmware's own value of every other field `stock_profile` knows (`stock`, as
+    /// `intel_uv::stock_load` recorded them before this boot's first write) that
     /// the *other* source sets and this one leaves out.
     pub fn full_apply_with(&self, ac: bool, stock: &Value) -> Option<Profile> {
         let mine = self.for_source(ac);
@@ -168,7 +184,18 @@ impl BootConfig {
             if p.pl2.is_none() && s.pl2.is_some() { p.pl2 = s.pl2; filled = true; }
             if p.tjoffset.is_none() && s.tjoffset.is_some() { p.tjoffset = s.tjoffset; filled = true; }
             if p.disable_bdprochot.is_none() && s.disable_bdprochot.is_some() { p.disable_bdprochot = s.disable_bdprochot; filled = true; }
-            for i in s.iccmax { if !p.iccmax.iter().any(|m| m.0 == i.0) { p.iccmax.push(i); filled = true; } }
+            if p.ctdp.is_none() && s.ctdp.is_some() { p.ctdp = s.ctdp; filled = true; }
+            if p.c1e.is_none() && s.c1e.is_some() { p.c1e = s.c1e; filled = true; }
+            if p.pl4.is_none() && s.pl4.is_some() { p.pl4 = s.pl4; filled = true; }
+            if p.turbo_ratio_max.is_none() && p.turbo_ratios.is_empty() && s.turbo_ratio_max.is_some() { p.turbo_ratio_max = s.turbo_ratio_max; filled = true; }
+            for i in s.iccmax {
+                if p.iccmax.iter().any(|m| m.0 == i.0) { continue; }
+                if s.icc_unlimited.contains(&i.0) { p.icc_unlimited.push(i.0); }
+                p.iccmax.push(i);
+                filled = true;
+            }
+            // After the power limits above: a mirrored PL1/PL2 rewrites the MCHBAR copy anyway.
+            for g in s.restore { if !p.covers_group(g) { p.restore.push(g); filled = true; } }
         }
         (mine.is_some() || !p.voltage.is_empty() || filled).then_some(p)
     }
@@ -452,7 +479,7 @@ pub fn transition_entry(t: u64, event: &str, source: &str, v: &Value) -> Value {
     let fields: Vec<Value> = v["results"].as_array().into_iter().flatten().map(|r| {
         let msg = r["message"].as_str().unwrap_or("");
         let lower = msg.to_ascii_lowercase();
-        json!({"what": r["what"], "ok": r["ok"] == true, "message": msg,
+        json!({"what": r["what"], "ok": r["ok"] == true, "warn": r["warn"] == true, "message": msg,
                "locked": r["ok"] != true && (lower.contains("locked") || lower.contains("lockdown") || lower.contains("blocked"))})
     }).collect();
     let mut e = json!({"t": t, "event": event, "source": source, "ok": fully_applied(v), "fields": fields});
@@ -479,10 +506,11 @@ fn report(tag: &str, v: &Value, periodic: bool) {
         None => {
             lines.push((tag.to_owned(), true, String::new()));  // a whole-request error is gone
             for r in v["results"].as_array().into_iter().flatten() {
-                let ok = r["ok"] == true;
+                // A warning is logged like a failure: once, and again when it clears.
+                let (ok, warn) = (r["ok"] == true, r["warn"] == true);
                 let what = r["what"].as_str().unwrap_or("");
-                lines.push((format!("{tag} {what}"), ok, format!("centurion-intel-uv: {tag}: {} {} {}",
-                    if ok { "OK " } else { "ERR" }, what, r["message"].as_str().unwrap_or(""))));
+                lines.push((format!("{tag} {what}"), ok && !warn, format!("centurion-intel-uv: {tag}: {} {} {}",
+                    if !ok { "ERR" } else if warn { "WRN" } else { "OK " }, what, r["message"].as_str().unwrap_or(""))));
             }
         }
     }
@@ -536,6 +564,7 @@ pub fn run_daemon() -> i32 {
     let mut last_ac: Option<bool> = None;
     let mut quarantined: Option<String> = None;  // fingerprint of a boot file that cut an earlier boot short
     let mut guard_settle: Option<Instant> = None;
+    let mut next_periodic = Instant::now();  // the re-apply and hwphint keep their interval when an alarm polls faster
     if cfg.is_some() {
         let bid = crate::bootguard::boot_id();
         if let (Some(fp), false) = (fingerprint(), bid.is_empty()) {
@@ -587,6 +616,8 @@ pub fn run_daemon() -> i32 {
         slept = s;
 
         let interval = cfg.as_ref().map(|c| c.interval_ms).unwrap_or(5000);
+        let periodic = Instant::now() >= next_periodic;
+        if periodic { next_periodic = Instant::now() + Duration::from_millis(interval); }
         let reapply = cfg.as_ref().map(|c| c.reapply).unwrap_or(true);
         let ac = source.poll();
         if last_ac != Some(ac) { last_ac = Some(ac); retry.reset(); }
@@ -600,18 +631,18 @@ pub fn run_daemon() -> i32 {
                         report("SCENE", &result, true);
                         record_transition(&mut journal, if why == "resume" { "resume" } else { "scene" }, if ac { "AC" } else { "BATTERY" }, &result);
                         why = "scene";
-                        if fully_applied(&result) { hold_live = true; hold_retry.reset(); }
+                        if fully_applied(&result) { rebase_alarm(&mut alarm_saved, p); hold_live = true; hold_retry.reset(); }
                         else if hold_retry.failed(&result) {
                             eprintln!("centurion-intel-uv: the scene's profile was not applied — not retrying until a resume or a new scene");
                         }
                     }
-                } else if reapply && !hold_retry.exhausted {
-                    let part = intel_uv::periodic_part(p);
+                } else if reapply && periodic && !hold_retry.exhausted {
+                    let part = without_pl(intel_uv::periodic_part(p), alarm_saved.is_some());
                     if intel_uv::has_periodic(&part) {
                         report("SCENE", &intel_uv::apply(&part), true);
                     }
                 }
-                for l in hwp.update(&p.hwphint) { eprintln!("centurion-intel-uv: hwphint: {l}"); }
+                if periodic { for l in hwp.update(&p.hwphint) { eprintln!("centurion-intel-uv: hwphint: {l}"); } }
             }
             // A scene reset (None) needs no full profile write; a failed scene apply is retried a few
             // times (each one rolled back), then left.
@@ -627,7 +658,7 @@ pub fn run_daemon() -> i32 {
                         report(src, &result, true);
                         record_transition(&mut journal, why, src, &result);
                         why = "power source";
-                        if fully_applied(&result) { applied = Some(ac); retry.reset(); }
+                        if fully_applied(&result) { rebase_alarm(&mut alarm_saved, &full); applied = Some(ac); retry.reset(); }
                         else if retry.failed(&result) {
                             eprintln!("centurion-intel-uv: {src}: profile not applied — not retrying until the configuration, power source or a resume changes");
                         }
@@ -635,9 +666,10 @@ pub fn run_daemon() -> i32 {
                 }
                 // Waiting for the next try, or given up: no periodic writes of a profile that is not in force.
                 Some(_) if applied != Some(ac) || retry.exhausted => {}
+                Some(_) if !periodic => {}
                 Some(p) => {
                     if c.reapply {
-                        let part = intel_uv::periodic_part(p);
+                        let part = without_pl(intel_uv::periodic_part(p), alarm_saved.is_some());
                         if intel_uv::has_periodic(&part) {
                             report(src, &intel_uv::apply(&part), true);
                         }
@@ -652,7 +684,7 @@ pub fn run_daemon() -> i32 {
                                 eprintln!("centurion-intel-uv: no profile for {src} — back to the firmware's values");
                                 let result = intel_uv::apply_atomic(&reset);
                                 report(src, &result, true);
-                                if fully_applied(&result) { applied = Some(ac); retry.reset(); }
+                                if fully_applied(&result) { rebase_alarm(&mut alarm_saved, &reset); applied = Some(ac); retry.reset(); }
                                 else { retry.failed(&result); }
                             }
                             None => {
@@ -704,11 +736,14 @@ pub fn run_daemon() -> i32 {
                 report_alarm_restore(&mut alarm_restore_error, result);
             }
         }
+        let interval = if cfg.as_ref().is_some_and(|c| c.alarm.is_some()) { interval.min(ALARM_POLL_MS) } else { interval };
         // A power-source change waiting out its debounce: look again as soon as it can be committed.
         let nap = source.pending().map_or(interval, |d| (d.as_millis() as u64 + 50).min(interval));
         let nap = guard_settle.map_or(nap, |t| nap.min(t.saturating_duration_since(Instant::now()).as_millis() as u64 + 50));
         wait(rd, nap);
     }
+    // Nobody else would undo the alarm's lower limits.
+    if let Err(e) = restore_alarm(&mut alarm_saved, |raw| intel_uv::restore_pl(raw, (None, None))) { eprintln!("centurion-intel-uv: alarm restore: {e}"); }
     eprintln!("centurion-intel-uv: daemon stopped");
     0
 }
@@ -859,6 +894,40 @@ mod tests {
             assert!(parse_boot(&json!({"voltage": {"core": -50}, "daemon": {"alarm": bad}})).is_err(), "{bad}");
         }
     }
+    #[test]
+    fn active_alarm_is_not_raised_by_the_periodic_part() {
+        let p = intel_uv::parse_profile(&json!({"tjoffset": 5, "power": {"pl1": {"watts": 90}, "pl2": {"watts": 120}}})).unwrap();
+        let on = without_pl(intel_uv::periodic_part(&p), true);
+        assert!(on.pl1.is_none() && on.pl2.is_none() && on.tjoffset == Some(5));
+        assert!(without_pl(intel_uv::periodic_part(&p), false).pl1.is_some());
+    }
+    #[test]
+    fn source_switch_restores_turbo_ctdp_and_c1e() {
+        let c = parse_boot(&json!({"ac": {"turbo_ratios": [48], "ctdp": 1, "c1e": false, "power": {"pl4": 100}}, "battery": {"turbo_ratio_max": 30}})).unwrap();
+        let stock = json!({"turbo_raw": 0x2D2E_2F30_3132u64, "ctdp": 0, "c1e": true, "pl4_uw": 120_000_000});
+        let bat = c.full_apply_with(false, &stock).unwrap();
+        assert_eq!((bat.turbo_ratio_max, bat.ctdp, bat.c1e, bat.pl4), (Some(30), Some(0), Some(true), Some(120.0)));
+        // The per-group table is this source's own: the stock cap must not be added to it.
+        let ac = c.full_apply_with(true, &stock).unwrap();
+        assert_eq!((ac.turbo_ratio_max, ac.turbo_ratios), (None, vec![48]));
+    }
+    #[test]
+    fn source_switch_restores_firmware_groups() {
+        let stock = json!({"pp0": {"uw": 0, "enabled": false}, "hwp": {"min": 9, "max": 100}, "epp": {"policy0": "balance_performance"},
+                           "cstate": {"0": 8}, "mchbar": 0x0042_8168_00DD_8168u64, "icc": {"core": 0.0}, "icc_unlimited": {"core": true}});
+        let c = parse_boot(&json!({
+            "ac": {"power": {"pp0": 40, "pl1": {"watts": 45}}, "hwp": {"max_pct": 80, "epp": "performance"}, "pkg_cstate_limit": 3, "iccmax": {"core": 90}},
+            "battery": {"hwp": {"min_pct": 10, "epp": "power"}, "pkg_cstate_limit": 5}})).unwrap();
+        // Battery sets its own EPP and C-state limit; its minimum alone does not undo AC's maximum.
+        let bat = c.full_apply_with(false, &stock).unwrap();
+        assert_eq!(bat.restore, ["pp0", "hwp", "mchbar"]);
+        assert_eq!(bat.icc_unlimited, ["core"]);
+        assert_eq!(c.full_apply_with(true, &stock).unwrap().restore, ["hwp"]);
+        // No profile for the other source: every group this one wrote.
+        let only = parse_boot(&json!({"ac": {"power": {"pp0": 40}}, "battery": null})).unwrap();
+        assert_eq!(only.full_apply_with(false, &stock).unwrap().restore, ["pp0"]);
+    }
+
     #[test]
     fn alarm_never_raises() {
         let a = Alarm { temp_c: 90, pl1_w: 25.0, pl2_w: 35.0 };
