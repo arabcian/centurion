@@ -15,8 +15,10 @@
 //!   centurion-intel-uv measure [--csv] [--sleep S]   powercap power, coretemp, per-core MHz
 //!   centurion-intel-uv throttlestop FILE.ini [INDEX] [--apply]
 //!   centurion-intel-uv turbo on|off              intel_pstate/no_turbo
-//!   centurion-intel-uv uvsearch start [--step MV] [--floor MV] [--seconds S]
-//!                                                automatic core+cache undervolt search (stress per core)
+//!   centurion-intel-uv uvsearch start [--plane core|gpu] [--step MV] [--floor MV] [--seconds S] [--idle S]
+//!                                                automatic undervolt search: core+cache (stress per core, S s each)
+//!                                                or the iGPU (Vulkan stress, S s); then --idle S s (default 60,
+//!                                                0 = none) of light load and idle, per step
 //!   centurion-intel-uv uvsearch                  continue the search (also after a crash / reboot)
 //!   centurion-intel-uv uvsearch status|clear
 //!
@@ -82,6 +84,13 @@ fn print_status(v: &Value) {
         else { println!("MCHBAR {}: PL1 {:.1} W, PL2 {:.1} W{}", m["base"].as_str().unwrap_or("?"),
             m["pl1"]["watts"].as_f64().unwrap_or(0.0), m["pl2"]["watts"].as_f64().unwrap_or(0.0),
             if m["matches_msr"] == true { " (matches MSR)" } else { " (differs from MSR)" }); }
+    }
+    for k in ["pl1", "pl2"] {
+        let e = &p["effective"][k];
+        let Some(w) = e["watts"].as_f64() else { continue };
+        println!("Effective {}: {w:.1} W ({}{})", k.to_uppercase(),
+            match e["by"].as_str() { Some("mchbar") => "MCHBAR is lower", Some("both") => "MSR = MCHBAR", _ => "MSR" },
+            if e["copy_read"] == true { "" } else { "; the MCHBAR copy could not be read" });
     }
     if let Some(b) = v["bdprochot"]["enabled"].as_bool() { println!("BD PROCHOT: {}", if b { "enabled" } else { "disabled" }); }
     let c = &v["ctdp"];
@@ -213,8 +222,11 @@ fn main() {
             let opt = |k: &str, d: f64| args.iter().position(|a| a == k).map(|i| f(args.get(i + 1))).unwrap_or(d);
             match args.get(1).map(String::as_str) {
                 None => uvs::run(None, &STOP),
-                Some("start") => match uvs::Search::new(opt("--step", 5.0), opt("--floor", -100.0), opt("--seconds", 20.0) as u64) {
-                    Ok(s) => { uvs::clear(); uvs::run(Some(s), &STOP) }
+                Some("start") => match uvs::Target::parse(args.iter().position(|a| a == "--plane").map_or("core", |i| args.get(i + 1).map_or("", String::as_str)))
+                    .ok_or_else(|| "--plane must be core or gpu".to_string())
+                    .and_then(|t| uvs::Search::new(opt("--step", 5.0), opt("--floor", -100.0), opt("--seconds", if t == uvs::Target::Gpu { 120.0 } else { 20.0 }) as u64)?
+                        .with(t, opt("--idle", 60.0) as u64)) {
+                    Ok(s) => uvs::run(Some(s), &STOP),
                     Err(e) => { eprintln!("{e}"); 2 }
                 },
                 Some("status") => match uvs::load() { Some(s) => { println!("{}", s.to_json()); 0 } None => { println!("no search state"); 0 } },

@@ -2,7 +2,10 @@
 //!
 //! Core + cache (one plane since Skylake) are lowered together in `step` mV steps. Each step runs
 //! centurion-cpustress core by core (AVX2, SSE when the CPU has none) and fails on a wrong result,
-//! a machine check or a lockup in the kernel log. The value under test is written to disk (and
+//! a machine check or a lockup in the kernel log. A light phase follows (`idle` seconds: short bursts
+//! hopping between the cores, then nothing at all), because low offsets often fail at idle voltage only.
+//! The iGPU plane is searched the same way with centurion-gpustress (computed values checked) on the
+//! Intel GPU; there a GPU hang in the kernel log fails the step too. The value under test is written to disk (and
 //! synced) before it is applied: if the machine dies, the next run sees a test left over from an
 //! earlier boot and counts that value as failed. The result is the last passing value plus a
 //! MARGIN_MV safety margin; it is applied, never stored as the boot profile by itself. Every other
@@ -14,7 +17,7 @@
 //! fails the step (and stops a run before it starts).
 //!
 //!   /var/lib/centurion/intel-uv-search.json  (root-owned)
-//!   {"step", "floor", "seconds", "good", "testing"?, "failed"?, "boot"}
+//!   {"plane", "step", "floor", "seconds", "idle", "good", "testing"?, "failed"?, "boot"}
 
 use crate::intel_uv::{self, Profile};
 use serde_json::{json, Value};
@@ -24,8 +27,22 @@ pub const STATE_FILE: &str = "/var/lib/centurion/intel-uv-search.json";
 /// Added back (towards 0 mV) to the last passing offset.
 pub const MARGIN_MV: f64 = 10.0;
 
+/// What is searched: the planes written together.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Target { Core, Gpu }
+
+impl Target {
+    pub fn parse(s: &str) -> Option<Target> { match s { "core" => Some(Target::Core), "gpu" => Some(Target::Gpu), _ => None } }
+    fn key(self) -> &'static str { match self { Target::Core => "core", Target::Gpu => "gpu" } }
+    fn planes(self) -> &'static [(&'static str, u64)] { match self { Target::Core => &[("core", 0), ("cache", 2)], Target::Gpu => &[("gpu", 1)] } }
+    fn label(self) -> &'static str { match self { Target::Core => "core and cache", Target::Gpu => "the iGPU" } }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Search {
+    pub target: Target,
+    /// Seconds of light load and idle after each step's stress run; 0 = none.
+    pub idle: u64,
     pub step: f64, pub floor: f64, pub seconds: u64, pub good: f64, pub testing: Option<f64>, pub failed: Option<f64>, pub boot: String,
     /// A return to `good` that could not be verified: the next run restores it before anything else.
     pub recovery: Option<f64>,
@@ -40,7 +57,13 @@ impl Search {
         let lo = crate::intel_uv::uv_floor_mv();
         if !(lo..=-5.0).contains(&floor) { return Err(format!("floor must be {lo}..-5 mV on this CPU")); }
         if !(5..=600).contains(&seconds) { return Err("seconds per core must be 5..600".into()); }
-        Ok(Search { step, floor, seconds, good: 0.0, testing: None, failed: None, boot: String::new(), recovery: None })
+        Ok(Search { target: Target::Core, idle: 0, step, floor, seconds, good: 0.0, testing: None, failed: None, boot: String::new(), recovery: None })
+    }
+
+    pub fn with(mut self, target: Target, idle: u64) -> Result<Search, String> {
+        if idle != 0 && !(10..=600).contains(&idle) { return Err("idle must be 0 or 10..600 seconds".into()); }
+        (self.target, self.idle) = (target, idle);
+        Ok(self)
     }
 
     /// What to do now. A test still marked in the state belongs either to an earlier boot (the
@@ -69,12 +92,15 @@ impl Search {
     pub fn result(&self) -> f64 { (self.good + MARGIN_MV).min(0.0) }
 
     pub fn to_json(&self) -> Value {
-        json!({"step": self.step, "floor": self.floor, "seconds": self.seconds, "good": self.good,
+        json!({"plane": self.target.key(), "idle": self.idle, "step": self.step, "floor": self.floor, "seconds": self.seconds, "good": self.good,
                "testing": self.testing, "failed": self.failed, "boot": self.boot, "recovery": self.recovery})
     }
 
     pub fn from_json(v: &Value) -> Option<Search> {
         let mut s = Search::new(v["step"].as_f64()?, v["floor"].as_f64()?, v["seconds"].as_u64()?).ok()?;
+        // Both are missing in a search started by an older version: core + cache, no light phase.
+        let target = if v["plane"].is_null() { Target::Core } else { Target::parse(v["plane"].as_str()?)? };
+        s = s.with(target, if v["idle"].is_null() { 0 } else { v["idle"].as_u64()? }).ok()?;
         s.good = v["good"].as_f64().filter(|g| (s.floor..=0.0).contains(g))?;
         // `testing` is applied again as it is (same boot): it, like `failed`, must lie in floor..0 too.
         let offset = |k: &str| match &v[k] {
@@ -102,18 +128,18 @@ fn save(s: &Search) -> Result<(), String> {
 
 pub fn clear() { let _ = std::fs::remove_file(STATE_FILE); }
 
-/// Core + cache at `mv`; every other plane keeps the offset it had when the search started
+/// The searched planes at `mv`; every other plane keeps the offset it had when the search started
 /// (`apply_ex` would otherwise put the planes a profile leaves out back to 0 mV).
-fn core_cache(mv: f64, others: &[(&'static str, u64, f64)]) -> Profile {
-    let mut voltage = vec![("core", 0, mv), ("cache", 2, mv)];
+fn profile(t: Target, mv: f64, others: &[(&'static str, u64, f64)]) -> Profile {
+    let mut voltage: Vec<_> = t.planes().iter().map(|&(k, i)| (k, i, mv)).collect();
     voltage.extend_from_slice(others);
     Profile { voltage, allow_positive: others.iter().any(|o| o.2 > 0.0), ..Default::default() }
 }
 
 /// Current offsets of the planes the search does not touch (non-zero ones only).
-fn other_planes() -> Result<Vec<(&'static str, u64, f64)>, String> {
+fn other_planes(t: Target) -> Result<Vec<(&'static str, u64, f64)>, String> {
     let msr = intel_uv::Msr::open(true).map_err(|e| format!("/dev/cpu/0/msr: {e}"))?;
-    let planes: Vec<(&'static str, u64)> = intel_uv::cpu_planes().filter(|p| p.0 != "core" && p.0 != "cache").map(|p| (p.0, p.1)).collect();
+    let planes: Vec<(&'static str, u64)> = intel_uv::cpu_planes().filter(|p| !t.planes().iter().any(|q| q.0 == p.0)).map(|p| (p.0, p.1)).collect();
     other_planes_from(&planes, |idx| msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| e.to_string()))
 }
 
@@ -138,9 +164,9 @@ fn other_planes_from(planes: &[(&'static str, u64)], mut read: impl FnMut(u64) -
 }
 
 /// apply_atomic + the curve journal (Health → Curve stability attributes kernel errors to it).
-fn apply_cc(mv: f64, others: &[(&'static str, u64, f64)], what: &str) -> Value {
-    let out = intel_uv::apply_atomic(&core_cache(mv, others));
-    if out["ok"] == true { crate::ocjournal::record("cpu_uv", &format!("uvsearch {what}:{mv}")); }
+fn apply_mv(t: Target, mv: f64, others: &[(&'static str, u64, f64)], what: &str) -> Value {
+    let out = intel_uv::apply_atomic(&profile(t, mv, others));
+    if out["ok"] == true { crate::ocjournal::record("cpu_uv", &format!("uvsearch {} {what}:{mv}", t.key())); }
     out
 }
 
@@ -159,11 +185,11 @@ impl std::fmt::Display for OwnershipError {
         match self { Self::Different(e) | Self::Unreadable(e) => f.write_str(e) }
     }
 }
-fn candidate_active(mv: f64) -> Result<(), OwnershipError> {
+fn candidate_active(t: Target, mv: f64) -> Result<(), OwnershipError> {
     let msr = intel_uv::Msr::open(true).map_err(|e| OwnershipError::Unreadable(format!("/dev/cpu/0/msr: {e}")))?;
     let mut mismatch = None;
     let stock = intel_uv::stock_load();
-    for (name, idx) in [("core", 0u64), ("cache", 2u64)] {
+    for &(name, idx) in t.planes() {
         let r = msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| OwnershipError::Unreadable(format!("{name}: {e}")))?;
         if intel_uv::mb_status(r) != 0 {
             return Err(OwnershipError::Unreadable(format!("{name}: mailbox status {:#04x}", intel_uv::mb_status(r))));
@@ -202,7 +228,7 @@ fn klog_seq() -> Result<u64, String> { klog_end(crate::health::scan) }
 /// Machine checks / lockups logged after `since`, over every page. Err (= not verified, never a pass)
 /// when the log cannot be read, records after `since` were lost or overwritten, the cursor stops
 /// advancing or the page budget runs out.
-fn bad_events_in(since: u64, mut scan: impl FnMut(u64) -> Value) -> Result<Vec<String>, String> {
+fn bad_events_in(t: Target, since: u64, mut scan: impl FnMut(u64) -> Value) -> Result<Vec<String>, String> {
     let (mut cursor, mut bad) = (since, Vec::new());
     for _ in 0..KLOG_PAGE_BUDGET {
         let s = scan(cursor);
@@ -210,7 +236,7 @@ fn bad_events_in(since: u64, mut scan: impl FnMut(u64) -> Value) -> Result<Vec<S
         if s["lost"].as_u64().unwrap_or(0) > 0 { return Err(format!("{} kernel log records were lost during the step", s["lost"])); }
         if s["overrun"] == true { return Err("the kernel log overran during the step".into()); }
         bad.extend(s["events"].as_array().into_iter().flatten()
-            .filter(|e| matches!(e["kind"].as_str(), Some("mce" | "lockup" | "oops")))
+            .filter(|e| matches!(e["kind"].as_str(), Some("mce" | "lockup" | "oops")) || (t == Target::Gpu && e["kind"] == "igpu"))
             .map(|e| e["title"].as_str().unwrap_or("").to_owned()));
         let last = s["last_seq"].as_u64().ok_or("kernel log cursor missing")?;
         if s["more"] != true { return Ok(bad); }
@@ -220,7 +246,7 @@ fn bad_events_in(since: u64, mut scan: impl FnMut(u64) -> Value) -> Result<Vec<S
     Err("kernel log page budget exhausted during the step".into())
 }
 
-fn bad_events(since: u64) -> Result<Vec<String>, String> { bad_events_in(since, crate::health::scan) }
+fn bad_events(t: Target, since: u64) -> Result<Vec<String>, String> { bad_events_in(t, since, crate::health::scan) }
 
 /// Result of putting the last good offset back after a step.
 #[derive(Debug, PartialEq)]
@@ -249,8 +275,8 @@ fn restore_with(cand: f64, good: f64, mut active: impl FnMut(f64) -> Result<(), 
 /// Back to the last good value after a step that gave no verdict. Prints the outcome; on an unverified
 /// return the state keeps a recovery marker and the exit code is 1.
 fn back_to_good(s: &mut Search, cand: f64, others: &[(&'static str, u64, f64)], why: &str) -> i32 {
-    let good = s.good;
-    match restore_with(cand, good, candidate_active, |mv| apply_cc(mv, others, "back")) {
+    let (t, good) = (s.target, s.good);
+    match restore_with(cand, good, |mv| candidate_active(t, mv), |mv| apply_mv(t, mv, others, "back")) {
         Ok(Restore::Done) => {
             s.testing = None;
             s.recovery = None;
@@ -281,44 +307,82 @@ fn verdict(code: i32, events: Result<Vec<String>, String>) -> (bool, String) {
         (0, Ok(e)) if e.is_empty() => (true, "pass".into()),
         (0, Ok(e)) => (false, format!("kernel: {}", e.join(", "))),
         (0, Err(e)) => (false, format!("kernel log unreadable ({e}) — counted as failed")),
+        (2, _) => (false, "the GPU was lost".into()),  // centurion-gpustress only
         _ => (false, "wrong results".into()),
     }
 }
 
-/// centurion-cpustress next to this binary (where every package installs it), else in a system
+/// A stress tool next to this binary (where every package installs it), else in a system
 /// directory. Run as root: only a binary that passes trusted_path, never one found through PATH.
-fn stress_bin() -> Option<std::path::PathBuf> {
-    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("centurion-cpustress")));
-    beside.into_iter().chain(["/usr/bin", "/usr/local/bin"].iter().map(|d| std::path::Path::new(d).join("centurion-cpustress")))
+fn stress_bin(name: &str) -> Option<std::path::PathBuf> {
+    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(name)));
+    beside.into_iter().chain(["/usr/bin", "/usr/local/bin"].iter().map(|d| std::path::Path::new(d).join(name)))
         .find(|p| crate::trusted_path(p))
+}
+
+/// centurion-gpustress without the caller's environment: as root, a Vulkan driver or layer must not come from
+/// a variable or a user's home directory.
+fn gpustress() -> Option<std::process::Command> {
+    let mut c = std::process::Command::new(stress_bin("centurion-gpustress")?);
+    c.env_clear().env("PATH", "/usr/bin:/bin").env("MESA_SHADER_CACHE_DISABLE", "true");
+    Some(c)
+}
+
+/// PCI address of the integrated Intel GPU in `centurion-gpustress list`.
+fn igpu_in(list: &Value) -> Option<String> {
+    list.as_array()?.iter().find(|g| g["vendor_id"] == 0x8086 && g["type"] == "integrated")?["pci"].as_str().map(str::to_owned)
+}
+
+fn igpu() -> Result<String, String> {
+    let out = gpustress().ok_or("centurion-gpustress is not installed (or not in a root-owned directory)")?
+        .arg("list").output().map_err(|e| format!("centurion-gpustress: {e}"))?;
+    serde_json::from_slice(&out.stdout).ok().as_ref().and_then(igpu_in)
+        .ok_or_else(|| "centurion-gpustress lists no integrated Intel GPU (Vulkan driver missing?)".into())
 }
 
 // A signal during an unstable offset is a failure, even if SSE would pass.
 fn exit_code(status: std::process::ExitStatus) -> i32 { status.code().unwrap_or(1) }
 
-/// Exit code of one per-core pass: 0 pass, 1 errors, 3 cannot run, 4 stopped. AVX2 first, SSE
-/// when AVX2 cannot run here. `stop` (the caller's signal flag) ends the stressor too: it does not
-/// get a terminal's SIGINT when the search runs under ssh -T, a service or `kill`.
-fn stress(seconds: u64, stop: &AtomicBool) -> i32 {
-    let run = |load: &str| -> i32 {
-        let Some(bin) = stress_bin() else { return 3 };
-        let Ok(mut child) = std::process::Command::new(bin)
-            .args(["percore", "--load", load, "--seconds", &seconds.to_string()])
-            .stdout(std::process::Stdio::null()).spawn() else { return 3 };
-        loop {
-            match child.try_wait() {
-                Ok(Some(s)) => return exit_code(s),
-                Ok(None) if stop.load(Ordering::SeqCst) => {
-                    unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };  // it stops after the chunk
-                    let _ = child.wait();
-                    return 4;
-                }
-                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
-                Err(_) => { let _ = child.kill(); let _ = child.wait(); return 3; }
+/// Exit code of a stress tool: 0 pass, 1 errors, 2 GPU lost, 3 cannot run, 4 stopped. `stop` (the caller's
+/// signal flag) ends it too: it does not get a terminal's SIGINT when the search runs under ssh -T, a
+/// service or `kill`.
+fn run_tool(cmd: Option<std::process::Command>, args: &[&str], stop: &AtomicBool) -> i32 {
+    let Some(mut cmd) = cmd else { return 3 };
+    let Ok(mut child) = cmd.args(args).stdout(std::process::Stdio::null()).spawn() else { return 3 };
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return exit_code(s),
+            Ok(None) if stop.load(Ordering::SeqCst) => {
+                unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };  // it stops after the chunk
+                let _ = child.wait();
+                return 4;
             }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(_) => { let _ = child.kill(); let _ = child.wait(); return 3; }
         }
+    }
+}
+
+/// One step's load: the stress run, then the light phase. Exit codes as `run_tool`.
+fn stress(s: &Search, gpu: Option<&str>, stop: &AtomicBool) -> i32 {
+    let cpu = |load: &str, secs: u64| run_tool(stress_bin("centurion-cpustress").map(std::process::Command::new),
+        &["percore", "--load", load, "--seconds", &secs.to_string()], stop);
+    let code = match gpu {
+        Some(pci) => run_tool(gpustress(), &["core", "--device", pci, "--seconds", &s.seconds.to_string()], stop),
+        // AVX2 first, SSE when AVX2 cannot run here.
+        None => match cpu("avx2", s.seconds) { 3 if !stop.load(Ordering::SeqCst) => cpu("sse", s.seconds), c => c },
     };
-    match run("avx2") { 3 if !stop.load(Ordering::SeqCst) => run("sse"), c => c }
+    if code != 0 || s.idle == 0 { return code; }
+    // The iGPU has no light load to run: all of its phase is idle.
+    let hop = if gpu.is_none() { s.idle / 2 } else { 0 };
+    let code = if hop > 0 { cpu("hop", hop) } else { 0 };
+    if code != 0 { return code; }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(s.idle - hop);
+    while std::time::Instant::now() < end {
+        if stop.load(Ordering::SeqCst) { return 4; }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    0
 }
 
 /// Runs (or resumes) the search; prints progress. Returns the process exit code. `stop` is set by
@@ -332,22 +396,23 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
     if let Err(e) = klog_seq() { eprintln!("kernel log unreadable ({e}) — machine checks could not be seen, no search"); return 1; }
     let lock = intel_uv::probe_uv_lock();
     if lock["uv_locked"] != false { eprintln!("voltage offsets are not writable here: {}", lock["message"].as_str().or(lock["error"].as_str()).unwrap_or("?")); return 1; }
-    let others = match other_planes() { Ok(o) => o, Err(e) => { eprintln!("reading the other voltage planes: {e}"); return 1; } };
-    if !others.is_empty() {
-        println!("kept as they are: {}", others.iter().map(|o| format!("{} {:.1} mV", o.0, o.2)).collect::<Vec<_>>().join(", "));
-    }
     let mut s = match (fresh, load()) {
         (Some(_), Some(s)) if s.recovery.is_some() => { eprintln!("Recover the previous search before starting a new one"); return 1; }
         (Some(f), _) => f,
         (None, Some(s)) => s,
         (None, None) => { eprintln!("no search in progress — start one with: centurion-intel-uv uvsearch start"); return 2; }
     };
+    let t = s.target;
+    let others = match other_planes(t) { Ok(o) => o, Err(e) => { eprintln!("reading the other voltage planes: {e}"); return 1; } };
+    if !others.is_empty() {
+        println!("kept as they are: {}", others.iter().map(|o| format!("{} {:.1} mV", o.0, o.2)).collect::<Vec<_>>().join(", "));
+    }
     if let Some(good) = s.recovery {
-        if candidate_active(good).is_err() {
+        if candidate_active(t, good).is_err() {
             let Some(cand) = s.testing.filter(|_| s.boot == boot) else {
                 eprintln!("Recovery has no same-boot candidate; no offset written"); return 1;
             };
-            match restore_with(cand, good, candidate_active, |mv| apply_cc(mv, &others, "recover")) {
+            match restore_with(cand, good, |mv| candidate_active(t, mv), |mv| apply_mv(t, mv, &others, "recover")) {
                 Ok(Restore::Done) => {},
                 other => { eprintln!("Recovery not verified; no further writes: {other:?}"); return 1; }
             }
@@ -357,15 +422,17 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
         if let Err(e) = save(&s) { eprintln!("state: {e}"); return 1; }
         println!("restored {good} mV from an earlier interrupted step.");
     }
+    // After a recovery: that must not depend on a Vulkan driver.
+    let gpu = if t == Target::Gpu { match igpu() { Ok(p) => Some(p), Err(e) => { eprintln!("{e}"); return 1; } } } else { None };
     loop {
         match s.next(&boot) {
             Next::Done(why) => {
                 if let Err(e) = save(&s) { eprintln!("state: {e}"); }
                 let r = s.result();
-                println!("search finished: {why}. Last passing offset {} mV; applying {r} mV (+{MARGIN_MV} mV margin) to core and cache.", s.good);
-                let out = apply_cc(r, &others, "result");
+                println!("search finished: {why}. Last passing offset {} mV; applying {r} mV (+{MARGIN_MV} mV margin) to {}.", s.good, t.label());
+                let out = apply_mv(t, r, &others, "result");
                 if out["ok"] != true { eprintln!("apply failed: {out}"); return 1; }
-                if let Err(e) = candidate_active(r) { eprintln!("the result was written but could not be verified: {e}"); return 1; }
+                if let Err(e) = candidate_active(t, r) { eprintln!("the result was written but could not be verified: {e}"); return 1; }
                 println!("Test it in normal use (idle, suspend/resume), then store it in the Intel tab (Apply at boot & resume).");
                 return 0;
             }
@@ -377,27 +444,28 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
                 s.testing = Some(mv);
                 s.boot = boot.clone();
                 if let Err(e) = save(&s) { eprintln!("state not saved, stopping: {e}"); return 1; }
-                println!("testing {mv} mV ({} s per core)…", s.seconds);
+                println!("testing {mv} mV on {} ({} s{}{})…", t.label(), s.seconds, if gpu.is_none() { " per core" } else { "" },
+                         if s.idle > 0 { format!(", then {} s light load and idle", s.idle) } else { String::new() });
                 // The window starts at the end of the log right before the write: a machine check
                 // caused by the write itself belongs to this step. Checked at the start, so a
                 // failure here is counted against the step (verdict).
                 let seq = klog_seq();
-                let out = apply_cc(mv, &others, "test");
+                let out = apply_mv(t, mv, &others, "test");
                 if out["ok"] != true {
                     // apply_atomic rolled back (or reports "unknown"): verify the last good value is in force.
                     eprintln!("could not apply {mv} mV: {out}");
-                    if candidate_active(s.good).is_err() {
+                    if candidate_active(t, s.good).is_err() {
                         s.recovery = Some(s.good);
                         eprintln!("the offset after the failed write is not the last good {} mV; the next run checks ownership first", s.good);
                     } else { s.testing = None; }
                     let _ = save(&s);
                     return 1;
                 }
-                let code = stress(s.seconds, stop);
-                let events = seq.and_then(bad_events);
+                let code = stress(&s, gpu.as_deref(), stop);
+                let events = seq.and_then(|q| bad_events(t, q));
                 // Before any verdict: if another writer changed the offset, this result is not about `mv`.
                 if code != 4 && code != 3 {
-                    if let Err(e) = candidate_active(mv) {
+                    if let Err(e) = candidate_active(t, mv) {
                         // A changed or unreadable offset cannot provide a valid verdict.
                         eprintln!("the offset under test could not be confirmed ({e}) — step discarded, search stopped, no rollback write");
                         match e {
@@ -414,7 +482,7 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
                         if rc == 0 { println!("Run 'uvsearch' again to continue."); return 4; }
                         return rc;
                     }
-                    3 => { return back_to_good(&mut s, mv, &others, "centurion-cpustress could not run").max(1); }
+                    3 => { return back_to_good(&mut s, mv, &others, "the stress tool could not run").max(1); }
                     _ => {}
                 }
                 let (pass, what) = verdict(code, events);
@@ -501,7 +569,7 @@ mod tests {
         // 300 unrelated classified events fill the first page; the MCE is the 301st.
         let first: Vec<&str> = vec!["usb"; 300];
         let mut pages = vec![page(&first, 1300, true), page(&["mce"], 1301, false)].into_iter();
-        let bad = bad_events_in(1000, |_| pages.next().unwrap()).unwrap();
+        let bad = bad_events_in(Target::Core, 1000, |_| pages.next().unwrap()).unwrap();
         assert!(!verdict(0, Ok(bad)).0);
     }
 
@@ -512,20 +580,20 @@ mod tests {
         let mut pages = vec![page(&["mce"], 500, true), json!({"ok": true, "events": [], "last_seq": 900, "more": false, "lost": 7, "overrun": true})].into_iter();
         let end = klog_end(|c| { seen.push(c); pages.next().unwrap() }).unwrap();
         assert_eq!((end, seen), (900, vec![0, 500]));
-        let clean = bad_events_in(end, |_| page(&[], 950, false)).unwrap();
+        let clean = bad_events_in(Target::Core, end, |_| page(&[], 950, false)).unwrap();
         assert!(verdict(0, Ok(clean)).0);
     }
 
     #[test]
     fn lost_records_or_an_overrun_in_the_step_are_never_a_pass() {
         let lost = json!({"ok": true, "events": [], "last_seq": 990, "more": false, "lost": 3, "overrun": false});
-        assert!(!verdict(0, bad_events_in(900, |_| lost.clone())).0);
+        assert!(!verdict(0, bad_events_in(Target::Core, 900, |_| lost.clone())).0);
         let epipe = json!({"ok": true, "events": [], "last_seq": 990, "more": false, "lost": 0, "overrun": true});
-        assert!(!verdict(0, bad_events_in(900, |_| epipe.clone())).0);
+        assert!(!verdict(0, bad_events_in(Target::Core, 900, |_| epipe.clone())).0);
         // A cursor that does not advance and an endless log stop as "not verified".
-        assert!(bad_events_in(900, |_| page(&[], 900, true)).is_err());
+        assert!(bad_events_in(Target::Core, 900, |_| page(&[], 900, true)).is_err());
         let mut n = 900;
-        assert!(bad_events_in(900, |_| { n += 1; page(&[], n, true) }).is_err());
+        assert!(bad_events_in(Target::Core, 900, |_| { n += 1; page(&[], n, true) }).is_err());
     }
 
     #[test]
@@ -619,5 +687,51 @@ mod tests {
         let mut none = s.to_json();
         none["testing"] = Value::Null;
         assert_eq!(Search::from_json(&none).map(|x| x.testing), Some(None));
+    }
+
+    #[test]
+    fn plane_and_light_phase_survive_a_restart() {
+        let s = Search::new(5.0, -100.0, 120).unwrap();
+        for idle in [9, 601] { assert!(s.clone().with(Target::Gpu, idle).is_err()); }
+        let g = s.with(Target::Gpu, 60).unwrap();
+        assert_eq!(Search::from_json(&g.to_json()), Some(g.clone()));
+        // A search of an older version: core + cache without the light phase.
+        let mut old = g.to_json();
+        old.as_object_mut().unwrap().retain(|k, _| k != "plane" && k != "idle");
+        assert_eq!(Search::from_json(&old).map(|s| (s.target, s.idle)), Some((Target::Core, 0)));
+        // An unknown plane is not resumed as core.
+        for (k, v) in [("plane", json!("dram")), ("plane", json!(1)), ("idle", json!(-1)), ("idle", json!(5000))] {
+            let mut bad = g.to_json();
+            bad[k] = v;
+            assert_eq!(Search::from_json(&bad), None, "{k}");
+        }
+        // Only the searched planes move.
+        let p = profile(Target::Gpu, -30.0, &[("core", 0, -50.0), ("cache", 2, -50.0)]);
+        assert_eq!(p.voltage, [("gpu", 1, -30.0), ("core", 0, -50.0), ("cache", 2, -50.0)]);
+    }
+
+    #[test]
+    fn a_gpu_hang_fails_only_the_gpu_search() {
+        let scan = |_| page(&["igpu"], 10, false);
+        assert_eq!(bad_events_in(Target::Gpu, 1, scan).unwrap().len(), 1);
+        assert!(bad_events_in(Target::Core, 1, scan).unwrap().is_empty());
+        assert!(!verdict(2, Ok(vec![])).0);
+    }
+
+    #[test]
+    fn the_integrated_intel_gpu_is_chosen() {
+        let g = |pci: &str, vendor: u32, kind: &str| json!({"pci": pci, "vendor_id": vendor, "type": kind});
+        let list = json!([g("0000:01:00.0", 0x10DE, "discrete"), g("0000:03:00.0", 0x8086, "discrete"), g("0000:00:02.0", 0x8086, "integrated")]);
+        assert_eq!(igpu_in(&list).as_deref(), Some("0000:00:02.0"));
+        assert_eq!(igpu_in(&json!([g("0000:01:00.0", 0x10DE, "discrete")])), None);
+        assert_eq!(igpu_in(&json!([])), None);
+    }
+
+    #[test]
+    fn a_stop_signal_ends_the_tool() {
+        let sleep = || Some(std::process::Command::new("sleep"));
+        assert_eq!(run_tool(sleep(), &["0"], &AtomicBool::new(false)), 0);
+        assert_eq!(run_tool(sleep(), &["30"], &AtomicBool::new(true)), 4);
+        assert_eq!(run_tool(None, &[], &AtomicBool::new(false)), 3);
     }
 }
