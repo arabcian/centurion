@@ -1092,6 +1092,44 @@ QList<Incident> incidents(const QList<diagsrc::LogLine> &events, const QJsonObje
 
 int incidentNoteCount() { return int(incidentNotes().size()); }
 
+QList<diagsrc::LogLine> lostIncidentEvents(const QList<diagsrc::LogLine> &events, const QJsonObject &notes) {
+    QSet<QString> present;
+    for (const diagsrc::LogLine &l : events) {
+        if (l.kind.isEmpty()) continue;
+        present.insert(l.key());
+        if (const QString legacy = legacyKey(l.key()); !legacy.isEmpty()) present.insert(legacy);
+    }
+    QList<diagsrc::LogLine> out;
+    for (auto it = notes.constBegin(); it != notes.constEnd(); ++it) {
+        if (!validKey(it.key()) || present.contains(it.key())) continue;
+        const QJsonObject n = it.value().toObject(), e = n.value(QStringLiteral("event")).toObject();
+        diagsrc::LogLine l;
+        const qsizetype slash = it.key().indexOf(QLatin1Char('/'));
+        l.boot = it.key().left(slash);
+        l.seq = it.key().mid(slash + 1).toULongLong();
+        if (!e.isEmpty()) {
+            l.time = e.value(QStringLiteral("time")).toString();
+            l.level = e.value(QStringLiteral("level")).toString();
+            l.kind = e.value(QStringLiteral("kind")).toString();
+            l.title = e.value(QStringLiteral("title")).toString();
+            l.text = e.value(QStringLiteral("text")).toString();
+            l.fields = e.value(QStringLiteral("fields")).toObject();
+        } else {
+            const QString status = n.value(QStringLiteral("status")).toString(QStringLiteral("New"));
+            if (n.value(QStringLiteral("note")).toString().isEmpty() && status == QStringLiteral("New")) continue;
+            const QDateTime edited = QDateTime::fromString(n.value(QStringLiteral("edited")).toString(), Qt::ISODate);
+            l.time = edited.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+            l.kind = QStringLiteral("note");
+            l.title = tr("Event no longer in the saved log (time of the last change shown)");
+        }
+        if (!l.kind.isEmpty()) out << l;
+    }
+    std::sort(out.begin(), out.end(), [](const diagsrc::LogLine &a, const diagsrc::LogLine &b) {
+        return a.time != b.time ? a.time < b.time : a.seq < b.seq;
+    });
+    return out;
+}
+
 static QString notesArchivePath() { return diagsrc::dataDir() + QStringLiteral("/incident-notes-archive.json"); }
 
 // Loads the store for a change; an unreadable store is never overwritten (every other note would be lost).
@@ -1203,6 +1241,29 @@ QString setIncidentsReviewed(const QStringList &keys, bool reviewed) {
         items.insert(key, item);
     }
     return saveStore(all, items);
+}
+
+QString keepIncidentEvents(const QList<diagsrc::LogLine> &events) {
+    QJsonObject all;
+    QString error;
+    if (!loadStore(&all, &error)) return error;
+    QJsonObject items = all.value(QStringLiteral("items")).toObject();
+    bool changed = false;
+    for (const diagsrc::LogLine &l : events) {
+        if (l.kind.isEmpty() || l.kind == QStringLiteral("note")) continue;
+        QString key = l.key();
+        if (!items.contains(key)) key = legacyKey(key);
+        if (key.isEmpty() || !items.contains(key)) continue;
+        QJsonObject item = items.value(key).toObject();
+        if (item.contains(QStringLiteral("event"))) continue;
+        QJsonObject e{{QStringLiteral("time"), l.time}, {QStringLiteral("level"), l.level}, {QStringLiteral("kind"), l.kind},
+                      {QStringLiteral("title"), l.title.left(200)}, {QStringLiteral("text"), l.text.left(300)}};
+        if (!l.fields.isEmpty()) e.insert(QStringLiteral("fields"), l.fields);
+        item.insert(QStringLiteral("event"), e);
+        items.insert(key, item);
+        changed = true;
+    }
+    return changed ? saveStore(all, items) : QString();
 }
 
 // ── H18 Guided triage ─────────────────────────────────────────────────────────

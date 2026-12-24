@@ -630,7 +630,16 @@ void AdvancedHealthPage::refreshIncidents() {
     const quint64 mine = ++incidentGeneration_;
     QPointer<AdvancedHealthPage> self(this);
     QThreadPool::globalInstance()->start([self, mine] {
-        auto list = advanceddiagnostics::incidents(diagsrc::savedEvents(), advanceddiagnostics::incidentNotes());
+        const QJsonObject notes = advanceddiagnostics::incidentNotes();
+        QList<diagsrc::LogLine> events = diagsrc::savedEvents();
+        // A note outlives its log line: those incidents are listed from the note store, in time order.
+        const QList<diagsrc::LogLine> lost = advanceddiagnostics::lostIncidentEvents(events, notes);
+        if (!lost.isEmpty()) {
+            events = lost + events;
+            std::stable_sort(events.begin(), events.end(),
+                             [](const diagsrc::LogLine &x, const diagsrc::LogLine &y) { return x.time < y.time; });
+        }
+        auto list = advanceddiagnostics::incidents(events, notes);
         const int stored = advanceddiagnostics::incidentNoteCount();
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, mine, list = std::move(list), stored] {
             if (self && self->incidentGeneration_ == mine) self->populateIncidents(list, stored);
@@ -772,7 +781,10 @@ void AdvancedHealthPage::markReviewed(bool family) {
     if (keys.isEmpty()) return;
     const QString err = advanceddiagnostics::setIncidentsReviewed(keys, true);
     message_->setText(err.isEmpty() ? tr("%n incident(s) marked reviewed.", nullptr, int(keys.size())) : tr("Not marked: %1").arg(err));
-    if (err.isEmpty()) refreshIncidents();
+    if (err.isEmpty()) {
+        advanceddiagnostics::keepIncidentEvents(diagsrc::savedEvents());
+        refreshIncidents();
+    }
 }
 
 void AdvancedHealthPage::saveNote() {
@@ -784,6 +796,7 @@ void AdvancedHealthPage::saveNote() {
     const QString err = advanceddiagnostics::saveIncident(it->data(0, Qt::UserRole).toString(), status, note_->toPlainText(), stamp);
     message_->setText(err.isEmpty() ? tr("Note saved.") : tr("Not saved: %1").arg(err));
     if (err.isEmpty()) {
+        advanceddiagnostics::keepIncidentEvents(diagsrc::savedEvents());
         it->setText(3, incidentStatus_->currentText());
         updateStoreInfo();
         originalIncident_ = {note_->toPlainText(), incidentStatus_->currentData().toString()};

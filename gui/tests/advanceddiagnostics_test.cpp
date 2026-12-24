@@ -226,6 +226,19 @@ int main(int argc, char **argv) {
         CHECK(health->fields.isEmpty());
         CHECK(diagsrc::eventFieldsSuffix(QJsonObject{{"kind", "oops"}, {"title", "t"}}).isEmpty());
 
+        // A noted incident stays listed after its log line is gone.
+        {
+            CHECK(ad::keepIncidentEvents({*health}).isEmpty());
+            const auto lost = ad::lostIncidentEvents({}, ad::incidentNotes());
+            bool kept = false, bare = false;
+            for (const auto &l : lost) {
+                kept |= l.key() == health->key() && l.title == health->title && l.time == health->time;
+                bare |= l.key() == QStringLiteral("aaaabbbb/7") && l.kind == QStringLiteral("note");
+            }
+            CHECK(kept && bare);
+            CHECK(ad::lostIncidentEvents({*health}, ad::incidentNotes()).size() == lost.size() - 1);
+        }
+
         // Feature 7: occurrences that differ only in PID, process, address or timestamp are one family.
         diagsrc::LogLine a{QStringLiteral("2026-11-20 10:00:00"), QStringLiteral("b1"), QStringLiteral("error"), QStringLiteral("xid"), QStringLiteral("Xid 13"),
                            QStringLiteral("NVRM: Xid (PCI:0000:01:00): 13, pid=4242, name=game.exe, Graphics Exception at 0xffff88812345"), 1};

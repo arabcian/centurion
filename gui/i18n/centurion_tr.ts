@@ -2634,8 +2634,10 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
         </message>
         <message>
             <location filename="../src/healthtab.cpp" line="503"/>
-            <source>Delete all locally saved kernel errors from previous and current boots?</source>
-            <translation>Önceki ve geçerli açılışlara ait yerel kayıtlı tüm çekirdek hataları silinsin mi?</translation>
+            <source>Delete all locally saved kernel errors from previous and current boots?
+Events you noted or marked reviewed stay in the Incident notebook.</source>
+            <translation>Önceki ve geçerli açılışlara ait yerel kayıtlı tüm çekirdek hataları silinsin mi?
+Not düştüğün veya incelendi olarak işaretlediğin olaylar Olay defterinde kalır.</translation>
         </message>
         <message>
             <location filename="../src/healthtab.cpp" line="629"/>
@@ -3344,6 +3346,58 @@ Kernel uptime: %2
     </message>
         <message><source>Controlled before-and-after experiments for PCIe, NVMe, power limits, WMI and sleep, and presets for their settings.</source><translation>PCIe, NVMe, güç limitleri, WMI ve uyku için denetimli öncesi-sonrası deneyleri ve bu ayarların presetleri.</translation></message>
         <message><source>Misc</source><translation>Misc</translation></message>
+        <message>
+            <source>Health Center</source>
+            <translation>Sağlık Merkezi</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n hardware or driver error(s) since start-up. Open Events &amp; Alerts for details.</source>
+            <translation>
+                <numerusform>Açılıştan beri %n donanım veya sürücü hatası var. Ayrıntılar için Olaylar ve Uyarılar sayfasını açın.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>%1 new errors: %2</source>
+            <translation>%1 yeni hata: %2</translation>
+        </message>
+        <message>
+            <source> (+%1 related in the last minutes)</source>
+            <translation> (+son dakikalarda %1 ilgili hata)</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n more related hardware or driver error(s) in the last minutes. Open Events &amp; Alerts for details.</source>
+            <translation>
+                <numerusform>Son dakikalarda %n ilgili donanım veya sürücü hatası daha var. Ayrıntılar için Olaylar ve Uyarılar sayfasını açın.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>1 tool</source>
+            <translation>1 araç</translation>
+        </message>
+        <message>
+            <source>What this computer is: model, firmware, kernel, processor, memory, graphics, displays, drives, network and battery.</source>
+            <translation>Bu bilgisayarın bilgileri: model, donanım yazılımı, çekirdek, işlemci, bellek, grafik, ekranlar, diskler, ağ ve pil.</translation>
+        </message>
+        <message>
+            <source>Searches page and tool names and the words around them: error codes (Xid 79), symptoms (flicker, overheating), parts (fan, battery). Turkish or English. Enter opens the best match.</source>
+            <translation>Sayfa ve araç adlarında ve ilgili sözcüklerde arar: hata kodları (Xid 79), belirtiler (titreme, ısınma), parçalar (fan, pil). Türkçe veya İngilizce. Enter en iyi eşleşmeyi açar.</translation>
+        </message>
+        <message>
+            <source>Nothing matches. Try a part, a symptom or an error code.</source>
+            <translation>Eşleşme yok. Bir parça, belirti veya hata kodu deneyin.</translation>
+        </message>
+        <message>
+            <source>System Information</source>
+            <translation>Sistem bilgisi</translation>
+        </message>
+        <message>
+            <source>Click a tool to open it, or a category to read what its tools do. Opening a tool may start a check.</source>
+            <translation>Açmak için bir araca, araçların ne yaptığını okumak için bir kategoriye tıklayın. Araç açmak bir denetim başlatabilir.</translation>
+        </message>
+        <message>
+            <source>The log was not cleared: the noted events could not be kept (%1).</source>
+            <translation>Log temizlenmedi: not düşülen olaylar saklanamadı (%1).</translation>
+        </message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -28554,6 +28608,10 @@ kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&
         <message>
             <source>This is not a clean result for the whole category: the checks listed as not accessible or failed were not examined.</source>
             <translation>Bu, kategorinin tamamı için temiz bir sonuç değil: erişilemeyen veya başarısız olarak listelenen kontroller incelenmedi.</translation>
+        </message>
+        <message>
+            <source>Event no longer in the saved log (time of the last change shown)</source>
+            <translation>Olay artık kayıtlı logda yok (son değişiklik zamanı gösteriliyor)</translation>
         </message>
     </context>
     <context>
