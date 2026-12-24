@@ -86,7 +86,7 @@ pub struct Metrics {
 
 fn mean(it: impl Iterator<Item = f64>) -> Option<f64> {
     let (s, n) = it.fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
-    (n > 0).then(|| s / n as f64)
+    (n > 0).then_some(s / n as f64)
 }
 
 /// Mean speed of each fan over the samples, by fan identity. A fan missing from a sample is left out

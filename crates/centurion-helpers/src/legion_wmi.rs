@@ -1038,213 +1038,6 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
            "note": if in_custom() { Value::Null } else { json!("Not in the Custom platform profile — the firmware overwrites these on the next profile change.") }})
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn power_baseline_refuses_the_entire_batch_if_any_original_is_unusable() {
-        let baseline = [("gpu_nv_ctgp", Some(80), 90), ("gpu_nv_ppab", Some(20), 25)];
-        assert!(power_baseline_refusal(&baseline).is_none());
-        for (value, issue) in [(Some(0), "zero"), (Some(-1), "invalid"), (None, "unreadable")] {
-            let mut batch = baseline;
-            batch[1].1 = value;
-            let refused = power_baseline_refusal(&batch).unwrap();
-            assert_eq!(refused["written"], false);
-            assert_eq!(refused["state"], "original");
-            assert_eq!(refused["code"], "power_baseline_unavailable");
-            let results = refused["results"].as_array().unwrap();
-            assert_eq!(results.len(), 1);
-            assert_eq!(results[0]["what"], "gpu_nv_ppab");
-            assert_eq!(results[0]["baseline_issue"], issue);
-        }
-    }
-    #[test]
-    fn fan_limits_from_wqab() {
-        // \_SB.GZFD.WQAB 0x0 on a 16AFR10H (SMCN19WW).
-        let words = [3u32, 1, 2, 4, 5200, 5400, 6500, 1700, 1700, 1500];
-        let b: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        let r = parse_fan_limits(&b).unwrap();
-        assert_eq!(r.len(), 3);
-        assert_eq!(r[0], json!({"id": 1, "name": "cpu", "max_rpm": 5200, "min_rpm": 1700}));
-        assert_eq!(r[2], json!({"id": 4, "name": "pch", "max_rpm": 6500, "min_rpm": 1500}));
-        assert!(parse_fan_limits(&b[..36]).is_none());
-        assert!(parse_fan_limits(&[0; 40]).is_none());
-        assert!(parse_fan_limits(&[]).is_none());
-    }
-
-    #[test]
-    fn battery_counters_follow_the_dsdt_layout() {
-        let es30 = vec![3, 0, 0, 0, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0, 0x50, 0, 0, 0];
-        let mut es60 = 8u32.to_le_bytes().to_vec();
-        for v in 1..=8u32 { es60.extend(v.to_le_bytes()); }
-        let es3e = vec![1, 0, 0, 0, 0x05, 0x40, 0, 0];  // (BTSB 2 << 13) | LSSP 5
-        let r = parse_battery_counters([Some(es30), Some(vec![1, 0, 0, 0, 7, 0, 0, 0]), Some(es60), Some(vec![0; 20]), Some(es3e)]).unwrap();
-        assert_eq!(r["TTCG"], 0x10);
-        assert_eq!(r["HIHV"], 0x50);
-        assert_eq!(r["NTCG"], 7);
-        assert_eq!(r["BBA1"], 1);
-        assert_eq!(r["BBH1"], 8);
-        assert!(r.get("BB61").is_none(), "a reply without its count is not parsed");
-        assert_eq!((r["BTSB"].as_u64(), r["LSSP"].as_u64()), (Some(2), Some(5)));
-        assert!(parse_battery_counters([None, None, None, None, None]).is_none());
-    }
-
-    #[test]
-    fn kernel_74_zero_bounds_route_only_the_confirmed_gpu_attributes() {
-        assert!(zero_firmware_range(0, 0));
-        assert!(!zero_firmware_range(0, 25));
-        assert!(!zero_firmware_range(50, 140));
-        let path = "\\_SB.GZFD.WMAE";
-        for (attr, key, id, value, get_tail, set_tail) in [
-            ("gpu_nv_ctgp", "ctgp", 0x0202_0000, 135, "{0x00, 0x00, 0x02, 0x02}", "{0x00,0x00,0x02,0x02,0x87,0x00,0x00,0x00}"),
-            ("gpu_nv_ppab", "boost_up", 0x0201_0000, 15, "{0x00, 0x00, 0x01, 0x02}", "{0x00,0x00,0x01,0x02,0x0f,0x00,0x00,0x00}"),
-            ("gpu_nv_cpu_boost", "boost_down", 0x020b_0000, 1, "{0x00, 0x00, 0x0b, 0x02}", "{0x00,0x00,0x0b,0x02,0x01,0x00,0x00,0x00}"),
-        ] {
-            assert_eq!(gpu_wmae_key(attr), Some(key));
-            assert_eq!(feat(key).unwrap().id, id);
-            assert_eq!(wmae_get_expr(path, id), format!("{path} 0x0 0x11 {get_tail}"));
-            assert_eq!(wmae_set_expr(path, id, value), format!("{path} 0x0 0x12 {set_tail}"));
-        }
-        assert_eq!(gpu_wmae_key("ppt_pl1_spl"), None);
-        assert_eq!(gpu_wmae_key("gpu_temp"), None);
-        assert_eq!(gpu_wmae_key("dgpu_enable"), None);
-    }
-
-    #[test]
-    fn numeric_power_capability_uses_kernel_evidence_only_for_missing_records() {
-        let id = 0x0202_0000;
-        let unrelated = Cap { id: 0x10000, flags: 7, default: 0 };
-        let denied = Cap { id, flags: CAP_VALID | CAP_GET, default: 0 };
-        let allowed = Cap { id, flags: CAP_VALID | CAP_GET | CAP_SET, default: 0 };
-        assert!(power_capability(Some(&[unrelated]), id, true));
-        assert!(!power_capability(Some(&[unrelated]), id, false));
-        assert!(!power_capability(Some(&[denied]), id, true));
-        assert!(power_capability(Some(&[allowed]), id, false));
-    }
-
-    #[test]
-    fn ctgp_cache_requires_matching_identity_and_safe_cap() {
-        assert!(known_id("GPU-0a1b") && !known_id("GPU-????????-????") && !known_id("??.??.??.??.??"));
-        let v = json!({"identity":"83RU|SMCN19WW|GPU-A","cap":150});
-        assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-A"), Some(150));
-        assert_eq!(cache_cap_for(&v, "83RU|SMCN20WW|GPU-A"), None);
-        assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-B"), None);
-        assert_eq!(cache_cap_for(&json!({"identity":"x","cap":151}),"x"), None);
-    }
-
-    #[test]
-    fn power_limits_are_finite_and_from_one_gpu() {
-        let limits = "GPU 00000000:01:00.0\n Min Power Limit : 50.00 W\n Max Power Limit : 175.00 W\n Current Power Limit : 125.50 W";
-        assert_eq!(parse_power_limits(limits), Some((50, 175, Some(125.5))));
-        assert_eq!(parse_power_limits(&limits.replace("125.50 W", "N/A")), Some((50, 175, None)));
-        for bad in ["NaN W", "inf W", "N/A", "40.00 W", "175 mW"] {
-            assert!(parse_power_limits(&limits.replace("175.00 W", bad)).is_none());
-        }
-        let mixed = "GPU 0000:01:00.0\nMin Power Limit : 50 W\nGPU 0000:02:00.0\nMax Power Limit : 175 W";
-        assert!(parse_power_limits(mixed).is_none());
-    }
-
-    #[test]
-    fn feature_map() {
-        assert_eq!(feat("ctgp").unwrap().id, 0x0202_0000);
-        assert_eq!(feat("boost_up").unwrap().id, 0x0201_0000);
-        assert_eq!(feat("boost_down").unwrap().id, 0x020B_0000);
-        assert!(feat("ctgp").unwrap().via_acpi);
-        assert!(!feat("ac_offset").unwrap().via_acpi);
-        assert_eq!(feat("ac_offset").unwrap().attr, "gpu_nv_ac_offset");
-        assert_eq!(feat("boost_down").unwrap().attr, "gpu_nv_cpu_boost");
-        assert_eq!(feat("spl").unwrap().id, 0x0102_0000);
-        assert_eq!(feat("sppt").unwrap().attr, "ppt_pl2_sppt");
-        assert!(FEATURES.iter().all(|f| f.lo >= 1), "no knob may allow 0");
-    }
-
-    #[test]
-    fn testing_gpu_limits_require_write_capability_when_reported() {
-        let gpu = testing_gpu_feature("ctgp").unwrap();
-        assert!(testing_gpu_feature("spl").is_none());
-        let readable = Cap { id: gpu.id, flags: CAP_VALID | CAP_GET, default: 100 };
-        assert!(!testing_gpu_access(Some(&[readable]), gpu.id));
-        let writable = Cap { id: gpu.id, flags: CAP_VALID | CAP_GET | CAP_SET, default: 100 };
-        assert!(testing_gpu_access(Some(&[writable]), gpu.id));
-        assert!(testing_gpu_access(None, gpu.id));
-    }
-    #[test]
-    fn battery_info_fields() {
-        assert_eq!(wmi_text("\"SMP\""), Some("SMP".into()));
-        assert_eq!(wmi_text("{0x42, 0x59, 0x44, 0x00, 0x00}"), Some("BYD".into()));
-        assert_eq!(wmi_text("0x134fec8"), Some("20250312".into()), "integers print as decimal");
-        assert_eq!(wmi_text("\"\""), None);
-        assert_eq!(wmi_text("{0x01, 0x02}"), None, "control bytes are not text");
-        assert_eq!(mfg_date("20250312").as_deref(), Some("2025-03-12"));
-        assert_eq!(mfg_date("2025/03/12").as_deref(), Some("2025-03-12"));
-        for bad in ["20251312", "19990101", "2025031", "2025-03-1a", "20250300"] { assert_eq!(mfg_date(bad), None, "{bad}"); }
-    }
-    #[test]
-    fn capability_list() {
-        let c = parse_capdata00("{0x01, 0x00, 0x01, 0x03, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}").unwrap();
-        assert_eq!(c, Cap { id: 0x0301_0001, flags: 7, default: 0 });
-        assert_eq!(parse_capdata00("[0x30000, 0x1, 0x0]"), Some(Cap { id: 0x0003_0000, flags: 1, default: 0 }));
-        assert_eq!(parse_capdata00("{0x01, 0x00}"), None);
-        assert_eq!(parse_capdata00("0x0"), None);
-        let list = [c, Cap { id: 0x0003_0000, flags: CAP_VALID | CAP_GET, default: 0 }, Cap { id: 0x0402_0000, flags: 6, default: 0 }];
-        assert!(cap_usable_in(Some(&list), 0x0301_0001, CAP_GET | CAP_SET));
-        assert!(cap_usable_in(Some(&list), 0x0003_0000, CAP_GET));
-        assert!(!cap_usable_in(Some(&list), 0x0003_0000, CAP_GET | CAP_SET), "listed read-only: never written");
-        assert!(!cap_usable_in(Some(&list), 0x0402_0000, CAP_GET), "listed but not valid");
-        assert!(!cap_usable_in(Some(&list), 0x001A_0000, 0));
-        assert!(!cap_usable_in(None, 0x0301_0001, 0), "no list: nothing new is offered");
-    }
-    #[test]
-    fn switch_tables() {
-        // GameZone method numbers: Lenovo MOF WmiMethodId (IsSupport / Get / Set).
-        let w = GZ_TOGGLES.iter().find(|t| t.key == "super_key_lock").unwrap();
-        assert_eq!((w.sup, w.get, w.set), (21, 23, 22));
-        let t = GZ_TOGGLES.iter().find(|t| t.key == "touchpad_lock").unwrap();
-        assert_eq!((t.sup, t.get, t.set), (24, 26, 25));
-        let f = GZ_TOGGLES.iter().find(|t| t.key == "fan_cooling").unwrap();
-        assert_eq!((f.sup, f.get, f.set), (12, 20, 13));
-        assert_eq!(WMAE_TOGGLES.iter().find(|t| t.key == "flip_to_start").map(|t| (t.id, t.verified)), Some((0x0003_0000, false)));
-        assert_eq!((HALS_USB_SUPPORT, HALS_USB_STATE, HALS_USB_BATTERY), (0x40, 0x80, 0x8000));
-        assert_eq!((FANM_GET_FULLSPEED, FANM_SET_FULLSPEED), (1, 2));
-        assert_eq!(first_value("0x1"), Some(1));
-        assert_eq!(first_value("{0x00, 0x00, 0x00, 0x00}"), Some(0));
-        assert_eq!(first_value("garbage"), None);
-        assert_eq!(cap_name(0x0101_FF00), Some("CPU short-term power limit"));
-        assert_eq!(cap_name(0x0403_0004), Some("PCH fan speed"));
-        assert_eq!(cap_name(0x0403_0005), Some("Extra system fan speed"));
-        assert_eq!(power_modes(0b1_0000_0000_0001_0111), vec!["quiet", "balanced", "performance", "extreme", "custom"]);
-    }
-    #[test]
-    fn fan_read_faults() {
-        // Fault simulation for the EC fan stream: every reply the firmware or acpi_call can give.
-        let read = |id: u32| -> Result<i64, String> {
-            match id {
-                0x0403_0001 => Ok(3150),                    // plausible
-                0x0403_0002 => Err("acpi_call: AE_NOT_FOUND".into()),
-                0x0403_0004 => Ok(0xFFFF_FFFF),             // all-ones dword (unset EC field)
-                0x0403_0005 => Ok(20_001),                  // past any laptop fan
-                _ => Ok(-1),
-            }
-        };
-        let m = fans_from(EC_FANS, read);
-        assert_eq!(m.len(), 1, "{m:?}");
-        assert_eq!(m.get("cpu"), Some(&json!(3150)));
-        // The second system fan comes through when it reads sanely, and 0 RPM (fan stopped) is kept.
-        let m = fans_from(EC_FANS, |id| Ok(if id == 0x0403_0005 { 2800 } else { 0 }));
-        assert_eq!(m.get("sys2"), Some(&json!(2800)));
-        assert_eq!(m.get("pch"), Some(&json!(0)));
-        assert!(fans_from(EC_FANS, |_| Ok(-5)).is_empty());
-        // Read-only: every id in the stream is a fan-speed getter (0x0403xxxx), never a setter.
-        assert!(EC_FANS.iter().all(|&(_, id)| id >> 16 == 0x0403));
-    }
-    #[test]
-    fn wmae_id_le() {
-        assert_eq!(0x0202_0000u32.to_le_bytes(), [0, 0, 2, 2]);
-        assert_eq!(0x020B_0000u32.to_le_bytes(), [0, 0, 0x0b, 2]);
-    }
-}
-
 // ── GameZone extras (DSDT of SMCN19/20WW, \_SB.GZFD.WMAA) ──────────────────────
 //   0x31 IsSupportOD : 1 only if the panel has Over Drive (PANT bit 1) — the firmware
 //                      itself says no on panels without it (e.g. OLED), so we never
@@ -2208,4 +2001,211 @@ pub fn device_report() -> Value {
         })).collect());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_baseline_refuses_the_entire_batch_if_any_original_is_unusable() {
+        let baseline = [("gpu_nv_ctgp", Some(80), 90), ("gpu_nv_ppab", Some(20), 25)];
+        assert!(power_baseline_refusal(&baseline).is_none());
+        for (value, issue) in [(Some(0), "zero"), (Some(-1), "invalid"), (None, "unreadable")] {
+            let mut batch = baseline;
+            batch[1].1 = value;
+            let refused = power_baseline_refusal(&batch).unwrap();
+            assert_eq!(refused["written"], false);
+            assert_eq!(refused["state"], "original");
+            assert_eq!(refused["code"], "power_baseline_unavailable");
+            let results = refused["results"].as_array().unwrap();
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0]["what"], "gpu_nv_ppab");
+            assert_eq!(results[0]["baseline_issue"], issue);
+        }
+    }
+    #[test]
+    fn fan_limits_from_wqab() {
+        // \_SB.GZFD.WQAB 0x0 on a 16AFR10H (SMCN19WW).
+        let words = [3u32, 1, 2, 4, 5200, 5400, 6500, 1700, 1700, 1500];
+        let b: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let r = parse_fan_limits(&b).unwrap();
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0], json!({"id": 1, "name": "cpu", "max_rpm": 5200, "min_rpm": 1700}));
+        assert_eq!(r[2], json!({"id": 4, "name": "pch", "max_rpm": 6500, "min_rpm": 1500}));
+        assert!(parse_fan_limits(&b[..36]).is_none());
+        assert!(parse_fan_limits(&[0; 40]).is_none());
+        assert!(parse_fan_limits(&[]).is_none());
+    }
+
+    #[test]
+    fn battery_counters_follow_the_dsdt_layout() {
+        let es30 = vec![3, 0, 0, 0, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0, 0x50, 0, 0, 0];
+        let mut es60 = 8u32.to_le_bytes().to_vec();
+        for v in 1..=8u32 { es60.extend(v.to_le_bytes()); }
+        let es3e = vec![1, 0, 0, 0, 0x05, 0x40, 0, 0];  // (BTSB 2 << 13) | LSSP 5
+        let r = parse_battery_counters([Some(es30), Some(vec![1, 0, 0, 0, 7, 0, 0, 0]), Some(es60), Some(vec![0; 20]), Some(es3e)]).unwrap();
+        assert_eq!(r["TTCG"], 0x10);
+        assert_eq!(r["HIHV"], 0x50);
+        assert_eq!(r["NTCG"], 7);
+        assert_eq!(r["BBA1"], 1);
+        assert_eq!(r["BBH1"], 8);
+        assert!(r.get("BB61").is_none(), "a reply without its count is not parsed");
+        assert_eq!((r["BTSB"].as_u64(), r["LSSP"].as_u64()), (Some(2), Some(5)));
+        assert!(parse_battery_counters([None, None, None, None, None]).is_none());
+    }
+
+    #[test]
+    fn kernel_74_zero_bounds_route_only_the_confirmed_gpu_attributes() {
+        assert!(zero_firmware_range(0, 0));
+        assert!(!zero_firmware_range(0, 25));
+        assert!(!zero_firmware_range(50, 140));
+        let path = "\\_SB.GZFD.WMAE";
+        for (attr, key, id, value, get_tail, set_tail) in [
+            ("gpu_nv_ctgp", "ctgp", 0x0202_0000, 135, "{0x00, 0x00, 0x02, 0x02}", "{0x00,0x00,0x02,0x02,0x87,0x00,0x00,0x00}"),
+            ("gpu_nv_ppab", "boost_up", 0x0201_0000, 15, "{0x00, 0x00, 0x01, 0x02}", "{0x00,0x00,0x01,0x02,0x0f,0x00,0x00,0x00}"),
+            ("gpu_nv_cpu_boost", "boost_down", 0x020b_0000, 1, "{0x00, 0x00, 0x0b, 0x02}", "{0x00,0x00,0x0b,0x02,0x01,0x00,0x00,0x00}"),
+        ] {
+            assert_eq!(gpu_wmae_key(attr), Some(key));
+            assert_eq!(feat(key).unwrap().id, id);
+            assert_eq!(wmae_get_expr(path, id), format!("{path} 0x0 0x11 {get_tail}"));
+            assert_eq!(wmae_set_expr(path, id, value), format!("{path} 0x0 0x12 {set_tail}"));
+        }
+        assert_eq!(gpu_wmae_key("ppt_pl1_spl"), None);
+        assert_eq!(gpu_wmae_key("gpu_temp"), None);
+        assert_eq!(gpu_wmae_key("dgpu_enable"), None);
+    }
+
+    #[test]
+    fn numeric_power_capability_uses_kernel_evidence_only_for_missing_records() {
+        let id = 0x0202_0000;
+        let unrelated = Cap { id: 0x10000, flags: 7, default: 0 };
+        let denied = Cap { id, flags: CAP_VALID | CAP_GET, default: 0 };
+        let allowed = Cap { id, flags: CAP_VALID | CAP_GET | CAP_SET, default: 0 };
+        assert!(power_capability(Some(&[unrelated]), id, true));
+        assert!(!power_capability(Some(&[unrelated]), id, false));
+        assert!(!power_capability(Some(&[denied]), id, true));
+        assert!(power_capability(Some(&[allowed]), id, false));
+    }
+
+    #[test]
+    fn ctgp_cache_requires_matching_identity_and_safe_cap() {
+        assert!(known_id("GPU-0a1b") && !known_id("GPU-????????-????") && !known_id("??.??.??.??.??"));
+        let v = json!({"identity":"83RU|SMCN19WW|GPU-A","cap":150});
+        assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-A"), Some(150));
+        assert_eq!(cache_cap_for(&v, "83RU|SMCN20WW|GPU-A"), None);
+        assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-B"), None);
+        assert_eq!(cache_cap_for(&json!({"identity":"x","cap":151}),"x"), None);
+    }
+
+    #[test]
+    fn power_limits_are_finite_and_from_one_gpu() {
+        let limits = "GPU 00000000:01:00.0\n Min Power Limit : 50.00 W\n Max Power Limit : 175.00 W\n Current Power Limit : 125.50 W";
+        assert_eq!(parse_power_limits(limits), Some((50, 175, Some(125.5))));
+        assert_eq!(parse_power_limits(&limits.replace("125.50 W", "N/A")), Some((50, 175, None)));
+        for bad in ["NaN W", "inf W", "N/A", "40.00 W", "175 mW"] {
+            assert!(parse_power_limits(&limits.replace("175.00 W", bad)).is_none());
+        }
+        let mixed = "GPU 0000:01:00.0\nMin Power Limit : 50 W\nGPU 0000:02:00.0\nMax Power Limit : 175 W";
+        assert!(parse_power_limits(mixed).is_none());
+    }
+
+    #[test]
+    fn feature_map() {
+        assert_eq!(feat("ctgp").unwrap().id, 0x0202_0000);
+        assert_eq!(feat("boost_up").unwrap().id, 0x0201_0000);
+        assert_eq!(feat("boost_down").unwrap().id, 0x020B_0000);
+        assert!(feat("ctgp").unwrap().via_acpi);
+        assert!(!feat("ac_offset").unwrap().via_acpi);
+        assert_eq!(feat("ac_offset").unwrap().attr, "gpu_nv_ac_offset");
+        assert_eq!(feat("boost_down").unwrap().attr, "gpu_nv_cpu_boost");
+        assert_eq!(feat("spl").unwrap().id, 0x0102_0000);
+        assert_eq!(feat("sppt").unwrap().attr, "ppt_pl2_sppt");
+        assert!(FEATURES.iter().all(|f| f.lo >= 1), "no knob may allow 0");
+    }
+
+    #[test]
+    fn testing_gpu_limits_require_write_capability_when_reported() {
+        let gpu = testing_gpu_feature("ctgp").unwrap();
+        assert!(testing_gpu_feature("spl").is_none());
+        let readable = Cap { id: gpu.id, flags: CAP_VALID | CAP_GET, default: 100 };
+        assert!(!testing_gpu_access(Some(&[readable]), gpu.id));
+        let writable = Cap { id: gpu.id, flags: CAP_VALID | CAP_GET | CAP_SET, default: 100 };
+        assert!(testing_gpu_access(Some(&[writable]), gpu.id));
+        assert!(testing_gpu_access(None, gpu.id));
+    }
+    #[test]
+    fn battery_info_fields() {
+        assert_eq!(wmi_text("\"SMP\""), Some("SMP".into()));
+        assert_eq!(wmi_text("{0x42, 0x59, 0x44, 0x00, 0x00}"), Some("BYD".into()));
+        assert_eq!(wmi_text("0x134fec8"), Some("20250312".into()), "integers print as decimal");
+        assert_eq!(wmi_text("\"\""), None);
+        assert_eq!(wmi_text("{0x01, 0x02}"), None, "control bytes are not text");
+        assert_eq!(mfg_date("20250312").as_deref(), Some("2025-03-12"));
+        assert_eq!(mfg_date("2025/03/12").as_deref(), Some("2025-03-12"));
+        for bad in ["20251312", "19990101", "2025031", "2025-03-1a", "20250300"] { assert_eq!(mfg_date(bad), None, "{bad}"); }
+    }
+    #[test]
+    fn capability_list() {
+        let c = parse_capdata00("{0x01, 0x00, 0x01, 0x03, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}").unwrap();
+        assert_eq!(c, Cap { id: 0x0301_0001, flags: 7, default: 0 });
+        assert_eq!(parse_capdata00("[0x30000, 0x1, 0x0]"), Some(Cap { id: 0x0003_0000, flags: 1, default: 0 }));
+        assert_eq!(parse_capdata00("{0x01, 0x00}"), None);
+        assert_eq!(parse_capdata00("0x0"), None);
+        let list = [c, Cap { id: 0x0003_0000, flags: CAP_VALID | CAP_GET, default: 0 }, Cap { id: 0x0402_0000, flags: 6, default: 0 }];
+        assert!(cap_usable_in(Some(&list), 0x0301_0001, CAP_GET | CAP_SET));
+        assert!(cap_usable_in(Some(&list), 0x0003_0000, CAP_GET));
+        assert!(!cap_usable_in(Some(&list), 0x0003_0000, CAP_GET | CAP_SET), "listed read-only: never written");
+        assert!(!cap_usable_in(Some(&list), 0x0402_0000, CAP_GET), "listed but not valid");
+        assert!(!cap_usable_in(Some(&list), 0x001A_0000, 0));
+        assert!(!cap_usable_in(None, 0x0301_0001, 0), "no list: nothing new is offered");
+    }
+    #[test]
+    fn switch_tables() {
+        // GameZone method numbers: Lenovo MOF WmiMethodId (IsSupport / Get / Set).
+        let w = GZ_TOGGLES.iter().find(|t| t.key == "super_key_lock").unwrap();
+        assert_eq!((w.sup, w.get, w.set), (21, 23, 22));
+        let t = GZ_TOGGLES.iter().find(|t| t.key == "touchpad_lock").unwrap();
+        assert_eq!((t.sup, t.get, t.set), (24, 26, 25));
+        let f = GZ_TOGGLES.iter().find(|t| t.key == "fan_cooling").unwrap();
+        assert_eq!((f.sup, f.get, f.set), (12, 20, 13));
+        assert_eq!(WMAE_TOGGLES.iter().find(|t| t.key == "flip_to_start").map(|t| (t.id, t.verified)), Some((0x0003_0000, false)));
+        assert_eq!((HALS_USB_SUPPORT, HALS_USB_STATE, HALS_USB_BATTERY), (0x40, 0x80, 0x8000));
+        assert_eq!((FANM_GET_FULLSPEED, FANM_SET_FULLSPEED), (1, 2));
+        assert_eq!(first_value("0x1"), Some(1));
+        assert_eq!(first_value("{0x00, 0x00, 0x00, 0x00}"), Some(0));
+        assert_eq!(first_value("garbage"), None);
+        assert_eq!(cap_name(0x0101_FF00), Some("CPU short-term power limit"));
+        assert_eq!(cap_name(0x0403_0004), Some("PCH fan speed"));
+        assert_eq!(cap_name(0x0403_0005), Some("Extra system fan speed"));
+        assert_eq!(power_modes(0b1_0000_0000_0001_0111), vec!["quiet", "balanced", "performance", "extreme", "custom"]);
+    }
+    #[test]
+    fn fan_read_faults() {
+        // Fault simulation for the EC fan stream: every reply the firmware or acpi_call can give.
+        let read = |id: u32| -> Result<i64, String> {
+            match id {
+                0x0403_0001 => Ok(3150),                    // plausible
+                0x0403_0002 => Err("acpi_call: AE_NOT_FOUND".into()),
+                0x0403_0004 => Ok(0xFFFF_FFFF),             // all-ones dword (unset EC field)
+                0x0403_0005 => Ok(20_001),                  // past any laptop fan
+                _ => Ok(-1),
+            }
+        };
+        let m = fans_from(EC_FANS, read);
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(m.get("cpu"), Some(&json!(3150)));
+        // The second system fan comes through when it reads sanely, and 0 RPM (fan stopped) is kept.
+        let m = fans_from(EC_FANS, |id| Ok(if id == 0x0403_0005 { 2800 } else { 0 }));
+        assert_eq!(m.get("sys2"), Some(&json!(2800)));
+        assert_eq!(m.get("pch"), Some(&json!(0)));
+        assert!(fans_from(EC_FANS, |_| Ok(-5)).is_empty());
+        // Read-only: every id in the stream is a fan-speed getter (0x0403xxxx), never a setter.
+        assert!(EC_FANS.iter().all(|&(_, id)| id >> 16 == 0x0403));
+    }
+    #[test]
+    fn wmae_id_le() {
+        assert_eq!(0x0202_0000u32.to_le_bytes(), [0, 0, 2, 2]);
+        assert_eq!(0x020B_0000u32.to_le_bytes(), [0, 0, 0x0b, 2]);
+    }
 }

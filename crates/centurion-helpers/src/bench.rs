@@ -710,7 +710,7 @@ pub fn battery_energy_uwh() -> Option<f64> { battery_energy_uwh_in(std::path::Pa
 /// for the window) or went up.
 pub fn energy_watts(e0_uwh: f64, e1_uwh: f64, secs: f64) -> Option<f64> {
     let d = e0_uwh - e1_uwh;
-    (d > 0.0 && secs > 0.0).then(|| d * 3600.0 / secs / 1e6)
+    (d > 0.0 && secs > 0.0).then_some(d * 3600.0 / secs / 1e6)
 }
 
 /// The power reading and the energy difference disagree by more than 20 %.
@@ -1629,7 +1629,7 @@ pub fn jobs_per_sec(exe: &std::path::Path, dur: Duration) -> Option<f64> {
     }).collect();
     let n: u64 = hs.into_iter().map(|h| h.join().unwrap_or(0)).sum();
     let secs = t0.elapsed().as_secs_f64();
-    (n > 0 && secs > 0.0).then(|| n as f64 / secs)
+    (n > 0 && secs > 0.0).then_some(n as f64 / secs)
 }
 
 #[cfg(test)]
