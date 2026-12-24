@@ -62,6 +62,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Scenes:** *Last Apply* names rejected and unconfirmed options on one small key; it opens a window with the full reasons.
 - **Scenes:** *Last Apply* has its ring at the top in the middle, the results below it and the rejected options at the bottom edge. The panels
   on both sides share one width of labels, fields and keys and one height of rows.
+- Calibration > Verification > Preset tests stands on one grid: equal columns, names over their cells, the record and its drawing side by side.
+- SMU Telemetry and Raw PM Table: the heading, messages and Groups are in one box that stands still.
+- Fan Curve: the measurement after Apply has its own box, so the chart no longer moves while it runs.
 - **Health:** Diagnostics has its check and *Run* in the middle of one row, Curve Stability shows its list and the chosen curve in two equal
   cards and marks the curves in effect, and the charts of Misc fill the page while a test runs. Charts have round numbers at their axes.
 - Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
