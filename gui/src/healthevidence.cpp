@@ -10,7 +10,6 @@
 #include "theme.h"
 #include "healthboard.h"
 
-#include <QCoreApplication>
 #include <QComboBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -71,7 +70,8 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     nextFinding_->hide();
     row->addWidget(nextFinding_);
     if (!experimental) layout->addLayout(row);
-    status_ = new QLabel(tr("Scan once to check all components. Select a component to read its report."));
+    status_ = experimental ? new pageparts::Line : new QLabel;
+    status_->setText(tr("Scan once to check all components. Select a component to read its report."));
     status_->setWordWrap(true);
     status_->setAlignment(Qt::AlignLeft | Qt::AlignTop);  // before a scan it is the only content: keep it under the button
     status_->setProperty("role", "muted");
@@ -107,7 +107,6 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
         status_->setAlignment(Qt::AlignCenter);
         deck_->note()->hide();
         deck_->say(tr("Nothing scanned yet"), {});
-        deck_->addStatus(status_);
         for (int i = 0; i < subjects.size(); ++i) {
             deck_->cells().at(i)->setCheckable(true);
             connect(deck_->cells().at(i), &QPushButton::clicked, this, [this, i] { choose(i); });
@@ -117,27 +116,22 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(theme::GAP_S);
         // Guided checks has its group picker here; the board starts at the same height on both tabs.
-        auto *lead = new QLabel(QCoreApplication::translate("DiagnosticsPage", "Scan this session for hardware and driver errors."));
-        lead->setAlignment(Qt::AlignCenter);
-        lead->setProperty("role", "muted");
-        lead->setMinimumHeight(pageparts::HEAD_ROW + theme::GAP_S);
-        column->addWidget(lead);
-        column->addWidget(deck_, 5);
+        status_->setFixedHeight(pageparts::HEAD_ROW);
+        column->addWidget(status_);
+        column->addWidget(deck_);
         // Under it the report of the chosen one, with the filter over all reports.
         auto *panel = new QFrame;
         panel->setObjectName(QStringLiteral("healthRail"));
         auto *inside = new QVBoxLayout(panel);
         inside->setContentsMargins(16, 10, 16, 10);
         inside->setSpacing(theme::GAP_S);
-        filterRow->addWidget(component_);
+        component_->setParent(panel);  // the cells choose; it only keeps the choice
         filterRow->addWidget(focus_, 1);
         filterRow->addWidget(nextFinding_);
         inside->addLayout(filterRow);
         inside->addWidget(reports_, 1);
-        detail_ = panel;
-        detail_->hide();
-        detail_->setMinimumHeight(270);
-        column->addWidget(detail_, 4);
+        panel->setMinimumHeight(270);
+        column->addWidget(panel, 1);
         auto *scroll = new QScrollArea;
         scroll->setFrameShape(QFrame::NoFrame);
         scroll->setWidgetResizable(true);
@@ -149,7 +143,7 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
         layout->addWidget(reports_, 1);
     }
     // Keep filters and export controls out of the way until there is evidence to inspect.
-    reports_->hide();
+    if (!experimental) reports_->hide();
     focus_->hide();
     component_->hide();
     if (!experimental) layout->setAlignment(Qt::AlignTop);
@@ -252,12 +246,11 @@ void HealthEvidencePage::display(const QJsonObject &r) {
     if (first >= 0 && views_.at(component_->currentIndex())->report().verdict() < diag::Level::Review)
         component_->setCurrentIndex(first);
     layout()->setAlignment(Qt::Alignment());
-    component_->show();
+    component_->setVisible(!deck_);
     focus_->show();
     reports_->show();
     nextFinding_->setVisible(count > 1);
     if (!deck_) return;
-    detail_->show();
     int messages = 0, read = 0;
     bool attention = false;
     for (int i = 0; i < views_.size(); ++i) {
@@ -282,11 +275,11 @@ void HealthEvidencePage::display(const QJsonObject &r) {
 
 void HealthEvidencePage::choose(int component) {
     component_->setCurrentIndex(component);
-    if (detail_->isHidden()) collect();
+    if (focus_->isHidden()) collect();
     syncDeck();
 }
 
 void HealthEvidencePage::syncDeck() {
-    const bool open = !detail_->isHidden();
+    const bool open = !focus_->isHidden();
     for (int i = 0; i < deck_->cells().size(); ++i) deck_->cells().at(i)->setChecked(open && i == component_->currentIndex());
 }

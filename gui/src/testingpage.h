@@ -22,6 +22,7 @@ class QLabel;
 class QPushButton;
 class QTabWidget;
 class QTimer;
+class QVBoxLayout;
 class TestingPresets;
 
 class TestingPage : public QWidget {
@@ -63,6 +64,8 @@ private:
     QWidget *addCharts(Pane &pane, const QList<QPair<LineChart **, QLabel *>> &charts);
     void showNvmeCharts(const QVector<LineChart::Point> &temperature, const QVector<LineChart::Point> &speed, const QString &speedName, double limit);
     void splitNvme();
+    void splitLimits();
+    QVBoxLayout *addPart(QTabWidget *tabs, const QString &name, const QString &guide);
     void readNvme();
     void showNvme();
     void startNvmeWatch(bool besideLoad);
@@ -94,7 +97,8 @@ private:
     void endSleep(const QString &error);
 
     Pane panes_[TabCount];
-    QTabWidget *tabs_, *pcieTabs_, *nvmeTabs_ = nullptr;
+    QTabWidget *tabs_, *pcieTabs_, *nvmeTabs_ = nullptr, *limitsTabs_ = nullptr;
+    QList<DiagReportView *> limitsViews_;  // Experimental: the tabs beside Summary
     DiagReportView *nvmeRunsView_ = nullptr;
     TestingPresets *presets_;
     QCheckBox *enableWrites_;

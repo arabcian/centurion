@@ -30,7 +30,6 @@ private:
     QComboBox *focus_ = nullptr;
     QStackedWidget *reports_ = nullptr;
     healthboard::Deck *deck_ = nullptr;  // Experimental: the components around the scan emblem
-    QWidget *detail_ = nullptr;          // Experimental: the report of the chosen one
     void choose(int component);
     void syncDeck();
     QComboBox *component_ = nullptr;

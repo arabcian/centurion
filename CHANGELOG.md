@@ -50,6 +50,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Backups:** both tabs have the same lines at the same height, a list at the right and a note under it. Nothing moves when the tab changes.
 - **Misc → PCIe:** *Links and Power* is three tabs, *Links*, *Power State* and *Ports*, each with one table. One reading fills all three.
 - **Misc → NVMe Thermal** has the tabs *Charts*, *Readings* and *Watched Runs*. The charts are drawn anew and show the drive's temperature limit.
+- **Misc → Power Limit Drift** has the tabs *Summary*, *Limits*, *Timeline* and *Readings*. Copy and Save still take the whole report.
+- **Diagnostics is compact:** Guided checks and This boot have one low board of keys at the same height, with the report right under it. A
+  symptom's report no longer replaces the symptoms.
 - **Every window** (PIN, Memory timings, Typography, Palette Contrast Audit, Monitoring, messages, …) stands on the ground of its page, with
   even buttons. The PIN is typed into four boxes and accepted at the fourth digit; a new one is repeated in the same window.
 - **Memory timings:** the editor names every value that will be written, marks what differs, and *Reset changes* takes it back.

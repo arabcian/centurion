@@ -21,6 +21,8 @@ class QStackedWidget;
 class QTextBrowser;
 class QTreeWidget;
 
+namespace healthboard { class Deck; }
+
 namespace investigations {
 /// The health-reader operations a report needs ("boots", "diagnostics", "nvme_deep").
 QStringList opsFor(const QString &code);
@@ -50,6 +52,7 @@ Q_SIGNALS:
 private:
     void showRelated(const QStringList &targets);
     void updateMode();
+    void markSymptom(int index);
     void run();
     void present(const QString &code, const QString &category, const QHash<QString, QJsonObject> &data,
                  const QStringList &failed, const diag::Report &report);
@@ -76,7 +79,9 @@ private:
     void setBusy(bool busy);
     void populateChecks(const QString &preferred = {});
     QComboBox *section_;
-    QWidget *symptoms_;
+    QWidget *symptoms_ = nullptr;         // Classic: the page of symptoms, which a report replaces
+    healthboard::Deck *deck_ = nullptr;  // Experimental: the symptoms over the report
+    int symptom_ = -1;
     bool incidentReport_ = false;
     QPushButton *hcAction_, *newPreset_, *deletePreset_, *incidentReportButton_;
     void updateStoreInfo(int used = -1);
