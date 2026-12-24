@@ -30,6 +30,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   scenes are new; a scene keeps its tone, or its own exact colour. Classic keeps the Gruvbox pictures.
 - **Fixed:** tabs were cut and got scroll arrows although there was room (Optimizations: Memory, Scheduler, Storage, Devices).
 - **Fixed:** Calibration on Optimizations made the whole page scroll and cut its column names.
+- **Fan curve editor** has the new look and more to work with: the ready-made curves and your own saved ones in one row (*My curves* also
+  copies a curve as text and pastes one), *Quieter* / *Cooler* move the whole curve, undo and redo, *Revert*, arrow keys, and the
+  temperature the CPU has now on the chart. It says when a curve was not applied before it closes, and offers the way to the Custom
+  profile when the curve would not take effect.
+- **Every window** (PIN, Memory timings, Typography, Palette Contrast Audit, Monitoring, messages, …) stands on the ground of its page, with
+  even buttons. The PIN is typed into four boxes and accepted at the fourth digit; a new one is repeated in the same window.
+- **Memory timings:** the editor names every value that will be written, marks what differs, and *Reset changes* takes it back.
+- **Monitoring** opens with the temperatures of the last hour instead of an empty chart, and shows the lowest, mean and highest reading.
+- **Lighting:** the keyboard keeps one place, size and look on Profile editor, Live effects and Resource Reactive, between panels of equal
+  width. All three share one drawing that repaints only the keys that changed; drawing a whole frame takes about a seventh of the time.
+  Indicator cards are no longer cut at the right. A lit key group belongs to the chosen indicator as a whole.
+- **Health:** Diagnostics has its check and *Run* in the middle of one row, Curve Stability shows its list and the chosen curve in two equal
+  cards and marks the curves in effect, and the charts of Misc fill the page while a test runs. Charts have round numbers at their axes.
 - Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
 
 ### Autotune

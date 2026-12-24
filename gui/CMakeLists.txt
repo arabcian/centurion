@@ -468,6 +468,8 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME setupwizard COMMAND centurion-hometab-test --setup-wizard)
     add_test(NAME homedashboard COMMAND centurion-hometab-test --dashboard)
     add_test(NAME livetiles COMMAND centurion-hometab-test --live-tiles)
+    add_test(NAME studiowidgets COMMAND centurion-hometab-test --studio-widgets)
+    set_tests_properties(studiowidgets PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;CENTURION_UI=experimental")
     add_test(NAME batterylive COMMAND centurion-hometab-test --battery-live)
     add_test(NAME dgpulifetime COMMAND centurion-hometab-test --dgpu)
     add_test(NAME batteryminute COMMAND centurion-hometab-test --minute)
@@ -613,6 +615,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME nvregdialog COMMAND centurion-nvregdialog-test)
     set_tests_properties(nvregdialog PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-memorydialog-test tests/memorydialog_test.cpp src/memorydialog.cpp src/memorydialog.h
+        src/livetiles.cpp src/livetiles.h
         src/theme.cpp src/theme.h)
     target_link_libraries(centurion-memorydialog-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-memorydialog-test PRIVATE QT_NO_KEYWORDS

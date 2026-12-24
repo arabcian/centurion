@@ -5,6 +5,7 @@
 #include "theme.h"
 #include "unlock.h"
 
+#include <QCoreApplication>
 #include <QDialog>
 #include <QKeyEvent>
 #include <QLabel>
@@ -76,7 +77,7 @@ bool easy(const QString &pin) {
 }  // namespace
 
 QString ask(QWidget *parent, const QString &note, bool create) {
-    const auto tr = [](const char *text) { return unlock::Manager::tr(text); };
+    const auto tr = [](const char *text) { return QCoreApplication::translate("pindialog", text); };
     QDialog dialog(parent);
     dialog.setObjectName(QStringLiteral("pinPrompt"));
     dialog.setWindowTitle(create ? tr("Set unlock PIN") : tr("Unlock Centurion"));

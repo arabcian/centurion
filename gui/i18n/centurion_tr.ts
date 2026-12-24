@@ -4728,6 +4728,70 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         <message><source>iGPU + NVIDIA</source><translation>iGPU + NVIDIA</translation></message>
         <message><source>MUX · iGPU off</source><translation>MUX · iGPU kapalı</translation></message>
         <message><source>Dimmed controls need the administrator unlock</source><translation>Soluk denetimler için yönetici kilidini açın</translation></message>
+    <message>
+        <source>Pairs checked</source>
+        <translation>Denetlenen çift</translation>
+    </message>
+    <message>
+        <source>Lowest contrast</source>
+        <translation>En düşük kontrast</translation>
+    </message>
+    <message>
+        <source>Show all pairs</source>
+        <translation>Bütün çiftleri göster</translation>
+    </message>
+    <message>
+        <source>Every pair of every palette meets its target.</source>
+        <translation>Bütün paletlerdeki bütün çiftler hedefini karşılıyor.</translation>
+    </message>
+    <message>
+        <source>Every pair of %1 meets its target.</source>
+        <translation>%1 paletindeki bütün çiftler hedefini karşılıyor.</translation>
+    </message>
+    <message>
+        <source>Fonts</source>
+        <translation>Yazı Tipleri</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Önizleme</translation>
+    </message>
+    <message>
+        <source>The new fonts are used after a restart of Centurion.</source>
+        <translation>Yeni yazı tipleri Centurion yeniden başlatılınca kullanılır.</translation>
+    </message>
+    <message>
+        <source>Lowest, mean and highest reading of the shown range.</source>
+        <translation>Gösterilen aralıktaki en düşük, ortalama ve en yüksek değer.</translation>
+    </message>
+    <message>
+        <source>CPU now</source>
+        <translation>CPU şu an</translation>
+    </message>
+    <message>
+        <source>GPU now</source>
+        <translation>GPU şu an</translation>
+    </message>
+    <message>
+        <source>CPU low · mean · high</source>
+        <translation>CPU düşük · ortalama · yüksek</translation>
+    </message>
+    <message>
+        <source>GPU low · mean · high</source>
+        <translation>GPU düşük · ortalama · yüksek</translation>
+    </message>
+    <message>
+        <source>The EC&apos;s reading while the graphics processor is awake. It is not woken for this chart.</source>
+        <translation>Ekran kartı uyanıkken EC’nin okuduğu değer. Kart bu grafik için uyandırılmaz.</translation>
+    </message>
+    <message>
+        <source>Temperatures</source>
+        <translation>Sıcaklıklar</translation>
+    </message>
+    <message>
+        <source>Edit the Custom-mode fan curve the EC follows (all fans, 10 temperature steps).</source>
+        <translation>EC’nin izlediği Özel kip fan eğrisini düzenler (bütün fanlar, 10 sıcaklık adımı).</translation>
+    </message>
 </context>
     <context>
         <name>KlogPage</name>
@@ -22111,7 +22175,35 @@ Düzen: %1 · harfler: %2</translation>
             <source>Fan curve editor</source>
             <translation>Fan eğrisi düzenleyici</translation>
         </message>
-    </context>
+        <message>
+        <source>temperature step →</source>
+        <translation>sıcaklık adımı →</translation>
+    </message>
+    <message>
+        <source>Level %1</source>
+        <translation>Seviye %1</translation>
+    </message>
+    <message>
+        <source>Level</source>
+        <translation>Seviye</translation>
+    </message>
+    <message>
+        <source>RPM</source>
+        <translation>dev/dk</translation>
+    </message>
+    <message>
+        <source>Step %1</source>
+        <translation>Adım %1</translation>
+    </message>
+    <message>
+        <source>%1 °C</source>
+        <translation>%1 °C</translation>
+    </message>
+    <message>
+        <source>CPU %1 °C now</source>
+        <translation>CPU şu an %1 °C</translation>
+    </message>
+</context>
     <context>
         <name>QObject</name>
         <message>
@@ -35053,7 +35145,293 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Assistant…</source>
             <translation>Yardımcı…</translation>
         </message>
-    </context>
+        <message>
+        <source>Fan Curve (Custom Mode)</source>
+        <translation>Fan Eğrisi (Özel Kip)</translation>
+    </message>
+    <message>
+        <source>Read the table the EC holds now.</source>
+        <translation>EC&apos;deki geçerli tabloyu okur.</translation>
+    </message>
+    <message>
+        <source>Propose a curve for a noise level and set the firmware&apos;s temperature limits with it.</source>
+        <translation>Seçtiğiniz gürültü seviyesine göre bir eğri önerir ve donanım yazılımının sıcaklık sınırlarını buna göre ayarlar.</translation>
+    </message>
+    <message>
+        <source>Put the factory table in the editor (press Apply to write it).</source>
+        <translation>Fabrika tablosunu düzenleyiciye koyar (yazmak için Uygula düğmesine basın).</translation>
+    </message>
+    <message>
+        <source>Switch to Custom</source>
+        <translation>Özel profile geç</translation>
+    </message>
+    <message>
+        <source>Changes the power profile. The EC follows this curve only there.</source>
+        <translation>Güç profilini değiştirir. EC bu eğriyi yalnızca o profilde izler.</translation>
+    </message>
+    <message>
+        <source>Stock</source>
+        <translation>Varsayılan</translation>
+    </message>
+    <message>
+        <source>Levels %1. Nothing is written until you press Apply.</source>
+        <translation>Seviyeler: %1. Uygula düğmesine basana kadar hiçbir şey yazılmaz.</translation>
+    </message>
+    <message>
+        <source>%1 is in the editor. Press Apply to write it.</source>
+        <translation>%1 düzenleyicide. Yazmak için Uygula düğmesine basın.</translation>
+    </message>
+    <message>
+        <source>Quieter</source>
+        <translation>Daha sessiz</translation>
+    </message>
+    <message>
+        <source>The whole curve one level down (Page Down). The three hottest steps keep their floor.</source>
+        <translation>Bütün eğriyi bir seviye düşürür (Page Down). En sıcak üç adım kendi alt sınırının altına inmez.</translation>
+    </message>
+    <message>
+        <source>Cooler</source>
+        <translation>Daha serin</translation>
+    </message>
+    <message>
+        <source>The whole curve one level up (Page Up).</source>
+        <translation>Bütün eğriyi bir seviye yükseltir (Page Up).</translation>
+    </message>
+    <message>
+        <source>My curves</source>
+        <translation>Eğrilerim</translation>
+    </message>
+    <message>
+        <source>Keep curves under a name, or copy one as text to share it.</source>
+        <translation>Eğrileri adıyla saklayın ya da paylaşmak için metin olarak kopyalayın.</translation>
+    </message>
+    <message>
+        <source>Level at Each Temperature Step</source>
+        <translation>Her Sıcaklık Adımındaki Seviye</translation>
+    </message>
+    <message>
+        <source>Speed and temperature of every fan at every step</source>
+        <translation>Her adımda bütün fanların hızı ve sıcaklığı</translation>
+    </message>
+    <message>
+        <source>Drag a point or use the arrow keys. Dashed: what the EC holds. Dotted: the CPU now. Shaded: too low, not allowed. Click a fan to see its temperatures.</source>
+        <translation>Bir noktayı sürükleyin veya ok tuşlarını kullanın. Kesik çizgi: EC’deki eğri. Noktalı çizgi: CPU’nun şu anki sıcaklığı. Taralı alan: izin verilmeyecek kadar düşük. Sıcaklıklarını görmek için bir fana tıklayın.</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>Geri al</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>Yinele</translation>
+    </message>
+    <message>
+        <source>Revert</source>
+        <translation>Değişiklikleri bırak</translation>
+    </message>
+    <message>
+        <source>Back to the curve the EC holds.</source>
+        <translation>EC’deki eğriye döner.</translation>
+    </message>
+    <message>
+        <source>The curve in the editor was not applied. Apply it before closing?</source>
+        <translation>Düzenleyicideki eğri uygulanmadı. Kapatmadan önce uygulansın mı?</translation>
+    </message>
+    <message>
+        <source>The %1 profile is on. The curve is stored, but takes effect only in Custom.</source>
+        <translation>%1 profili açık. Eğri saklanır ama yalnızca Özel profilde etkili olur.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n step(s) differ from the EC. Press Apply to write them.</source>
+        <translation>
+            <numerusform>%n adım EC’dekinden farklı. Yazmak için Uygula düğmesine basın.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>The same curve the EC holds.</source>
+        <translation>EC’deki eğrinin aynısı.</translation>
+    </message>
+    <message>
+        <source>The assistant&apos;s curve is in the editor. Press Apply to write it.</source>
+        <translation>Yardımcının eğrisi düzenleyicide. Yazmak için Uygula düğmesine basın.</translation>
+    </message>
+    <message>
+        <source>No saved curve yet</source>
+        <translation>Henüz kayıtlı eğri yok</translation>
+    </message>
+    <message>
+        <source>Save this curve as…</source>
+        <translation>Bu eğriyi farklı kaydet…</translation>
+    </message>
+    <message>
+        <source>Save Curve</source>
+        <translation>Eğriyi Kaydet</translation>
+    </message>
+    <message>
+        <source>Name of the curve:</source>
+        <translation>Eğrinin adı:</translation>
+    </message>
+    <message>
+        <source>Replace the saved curve &quot;%1&quot;?</source>
+        <translation>Kayıtlı &quot;%1&quot; eğrisinin yerine geçsin mi?</translation>
+    </message>
+    <message>
+        <source>Saved as %1.</source>
+        <translation>%1 adıyla kaydedildi.</translation>
+    </message>
+    <message>
+        <source>The curve could not be saved.</source>
+        <translation>Eğri kaydedilemedi.</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Sil</translation>
+    </message>
+    <message>
+        <source>%1 deleted.</source>
+        <translation>%1 silindi.</translation>
+    </message>
+    <message>
+        <source>Copy as text</source>
+        <translation>Metin olarak kopyala</translation>
+    </message>
+    <message>
+        <source>Copied: %1</source>
+        <translation>Kopyalandı: %1</translation>
+    </message>
+    <message>
+        <source>Paste from text</source>
+        <translation>Metinden yapıştır</translation>
+    </message>
+    <message>
+        <source>The clipboard holds no curve: ten levels from 1 to 10 that never go down, the last three at least 3, 5 and 7.</source>
+        <translation>Panoda eğri yok. Eğri, 1 ile 10 arasında hiç azalmayan on seviyedir; son üçü en az 3, 5 ve 7 olmalıdır.</translation>
+    </message>
+    <message>
+        <source>The pasted curve is in the editor. Press Apply to write it.</source>
+        <translation>Yapıştırılan eğri düzenleyicide. Yazmak için Uygula düğmesine basın.</translation>
+    </message>
+    <message>
+        <source>Unlock to Edit</source>
+        <translation>Düzenlemek için kilidi aç</translation>
+    </message>
+    <message>
+        <source>Write this curve to the EC.</source>
+        <translation>Bu eğriyi EC’ye yazar.</translation>
+    </message>
+    <message>
+        <source>The curve can be changed after you enter your PIN.</source>
+        <translation>Eğri, PIN’inizi girdikten sonra değiştirilebilir.</translation>
+    </message>
+    <message>
+        <source>CPU now</source>
+        <translation>CPU şu an</translation>
+    </message>
+    <message>
+        <source>The CPU&apos;s own sensor. The EC may read a different one, so its step can be one away.</source>
+        <translation>CPU’nun kendi sensörü. EC başka bir sensör okuyor olabilir, bu yüzden adımı bir kayabilir.</translation>
+    </message>
+    <message>
+        <source>Fan %1 now</source>
+        <translation>Fan %1 şu an</translation>
+    </message>
+    <message>
+        <source>Reading the EC fan table…</source>
+        <translation>EC fan tablosu okunuyor…</translation>
+    </message>
+    <message>
+        <source>Table read; per-fan data unavailable: %1</source>
+        <translation>Tablo okundu, fanlara özel veriler alınamadı: %1</translation>
+    </message>
+    <message>
+        <source>Read from the EC.</source>
+        <translation>EC’den okundu.</translation>
+    </message>
+    <message>
+        <source>Read failed: %1</source>
+        <translation>Okunamadı: %1</translation>
+    </message>
+    <message>
+        <source>%1 °C</source>
+        <translation>%1 °C</translation>
+    </message>
+    <message>
+        <source>%1 RPM</source>
+        <translation>%1 dev/dk</translation>
+    </message>
+    <message>
+        <source>Writing the fan table…</source>
+        <translation>Fan tablosu yazılıyor…</translation>
+    </message>
+    <message>
+        <source>Written and verified. The EC follows it now.</source>
+        <translation>Yazıldı ve doğrulandı. EC artık bu eğriyi izliyor.</translation>
+    </message>
+    <message>
+        <source>Written and verified. The EC follows it in the Custom profile.</source>
+        <translation>Yazıldı ve doğrulandı. EC bu eğriyi Özel profilde izler.</translation>
+    </message>
+    <message>
+        <source>Write failed: %1</source>
+        <translation>Yazılamadı: %1</translation>
+    </message>
+    <message>
+        <source>Sensor %1</source>
+        <translation>Sensör %1</translation>
+    </message>
+    <message>
+        <source>%1 RPM is outside the firmware&apos;s range for this fan (%2–%3 RPM): the table data may not match this machine.</source>
+        <translation>%1 dev/dk, donanım yazılımının bu fan için verdiği aralığın (%2–%3 dev/dk) dışında: tablo verileri bu bilgisayara uymuyor olabilir.</translation>
+    </message>
+    <message>
+        <source>This fan&apos;s sensor never reaches this step (127 °C).</source>
+        <translation>Bu fanın sensörü bu adıma hiç ulaşmaz (127 °C).</translation>
+    </message>
+    <message>
+        <source>Level</source>
+        <translation>Seviye</translation>
+    </message>
+    <message>
+        <source>RPM range</source>
+        <translation>Hız aralığı</translation>
+    </message>
+    <message>
+        <source>What the firmware allows for this fan.</source>
+        <translation>Donanım yazılımının bu fan için izin verdiği aralık.</translation>
+    </message>
+    <message>
+        <source>Its temperatures stand under the chart.</source>
+        <translation>Sıcaklıkları grafiğin altında gösteriliyor.</translation>
+    </message>
+    <message>
+        <source>Click to put this fan&apos;s temperatures under the chart.</source>
+        <translation>Bu fanın sıcaklıklarını grafiğin altında göstermek için tıklayın.</translation>
+    </message>
+    <message>
+        <source>Fan %1</source>
+        <translation>Fan %1</translation>
+    </message>
+    <message>
+        <source>Step</source>
+        <translation>Adım</translation>
+    </message>
+    <message>
+        <source>Fan %1 (sensor %2)</source>
+        <translation>Fan %1 (sensör %2)</translation>
+    </message>
+    <message>
+        <source>%1–%2 RPM</source>
+        <translation>%1–%2 dev/dk</translation>
+    </message>
+    <message>
+        <source>The firmware&apos;s RPM range for this fan (WMI fan limits): the EC table&apos;s lowest and highest level should stay inside it.</source>
+        <translation>Donanım yazılımının bu fan için hız aralığı (WMI fan sınırları): EC tablosunun en düşük ve en yüksek seviyesi bu aralıkta kalmalıdır.</translation>
+    </message>
+    <message>
+        <source>%1 RPM @ %2</source>
+        <translation>%1 dev/dk @ %2</translation>
+    </message>
+</context>
     <context>
         <name>LightingAccess</name>
         <message><source>Unlock keyboard lighting before making changes.</source><translation>Değişiklik yapmak için klavye aydınlatmasının kilidini açın.</translation></message>
@@ -38896,6 +39274,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <source>The two PINs differ.</source>
             <translation>İki PIN birbirinden farklı.</translation>
         </message>
+    <message>
+        <source>Writing new values (undervolt, curves, power limits, kernel tunables) needs an unlock PIN. The administrator password is asked once to store it.</source>
+        <translation>Yeni değerler (undervolt, eğriler, güç sınırları, çekirdek ayarları) yazmak için kilit PIN’i gerekir. PIN’i kaydetmek için yönetici parolası bir kez sorulur.</translation>
+    </message>
 </context>
     <context>
         <name>DiagnosticsPage</name>
@@ -40410,6 +40792,26 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     <message>
         <source>Restarting the live effect after sleep…</source>
         <translation>Uykudan sonra canlı efekt yeniden başlatılıyor…</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Sığdır</translation>
+    </message>
+    <message>
+        <source>Zoom out (Ctrl+wheel)</source>
+        <translation>Uzaklaştır (Ctrl+tekerlek)</translation>
+    </message>
+    <message>
+        <source>Zoom in (Ctrl+wheel)</source>
+        <translation>Yakınlaştır (Ctrl+tekerlek)</translation>
+    </message>
+    <message>
+        <source>Show the whole keyboard (double click beside the keys)</source>
+        <translation>Klavyenin tamamını göster (tuşların yanına çift tıklayın)</translation>
+    </message>
+    <message>
+        <source>The keyboard as the running effect lights it</source>
+        <translation>Çalışan efektin klavyedeki görüntüsü</translation>
     </message>
 </context>
 <context>
@@ -42052,6 +42454,48 @@ Etkin kaldığı süre %3 · %4 hata</translation>
     </message>
         <message><source>GPU curve back to stock after an Xid</source><translation>Xid sonrası GPU eğrisini varsayılana al</translation></message>
         <message><source>CPU curve back to stock after a machine check</source><translation>Donanım hatası sonrası CPU eğrisini varsayılana al</translation></message>
+    <message>
+        <source>unsaved edits (Apply in the tab)</source>
+        <translation>kaydedilmemiş düzenleme (sekmede Uygula ile)</translation>
+    </message>
+    <message>
+        <source>stock</source>
+        <translation>varsayılan</translation>
+    </message>
+    <message>
+        <source>Recorded Curves</source>
+        <translation>Kayıtlı Eğriler</translation>
+    </message>
+    <message>
+        <source>Off: such an error only raises a notification naming the curve.</source>
+        <translation>Kapalı: böyle bir hata yalnızca eğrinin adını veren bir bildirim gösterir.</translation>
+    </message>
+    <message>
+        <source>GPU (NVIDIA)</source>
+        <translation>GPU (NVIDIA)</translation>
+    </message>
+    <message>
+        <source>CPU (undervolt)</source>
+        <translation>CPU (undervolt)</translation>
+    </message>
+    <message>
+        <source>CPU (Curve Optimizer)</source>
+        <translation>CPU (Curve Optimizer)</translation>
+    </message>
+    <message>
+        <source>%1 · in effect now</source>
+        <translation>%1 · şu an etkin</translation>
+    </message>
+    <message>
+        <source>Now: GPU curve %1 · CPU curve %2</source>
+        <translation>Şu an: GPU eğrisi %1 · CPU eğrisi %2</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n older error(s) outside the recorded curve history</source>
+        <translation>
+            <numerusform>kayıtlı eğri geçmişinin dışında %n eski hata</numerusform>
+        </translation>
+    </message>
 </context>
     <context>
         <name>FanAssistDialog</name>
@@ -42071,7 +42515,91 @@ Etkin kaldığı süre %3 · %4 hata</translation>
             <source>Cancel</source>
             <translation>İptal</translation>
         </message>
-    </context>
+        <message>
+        <source>Quiet</source>
+        <translation>Sessiz</translation>
+    </message>
+    <message>
+        <source>Balanced</source>
+        <translation>Dengeli</translation>
+    </message>
+    <message>
+        <source>Performance</source>
+        <translation>Performans</translation>
+    </message>
+    <message>
+        <source>Max</source>
+        <translation>Azami</translation>
+    </message>
+    <message>
+        <source>CPU limit</source>
+        <translation>CPU sınırı</translation>
+    </message>
+    <message>
+        <source>GPU limit</source>
+        <translation>GPU sınırı</translation>
+    </message>
+    <message>
+        <source>not exposed by the firmware</source>
+        <translation>donanım yazılımı sunmuyor</translation>
+    </message>
+    <message>
+        <source>%1 — fan level %2 at the CPU limit, CPU %3–%4 °C</source>
+        <translation>%1: CPU sınırında fan seviyesi %2, CPU %3–%4 °C</translation>
+    </message>
+    <message>
+        <source>%1, CPU %2–%3 °C</source>
+        <translation>%1, CPU %2–%3 °C</translation>
+    </message>
+    <message>
+        <source>Fan noise</source>
+        <translation>Fan gürültüsü</translation>
+    </message>
+    <message>
+        <source>Limits and Noise</source>
+        <translation>Sınırlar ve Gürültü</translation>
+    </message>
+    <message>
+        <source>Proposed Curve</source>
+        <translation>Önerilen Eğri</translation>
+    </message>
+    <message>
+        <source>Proposed fan curve</source>
+        <translation>Önerilen fan eğrisi</translation>
+    </message>
+    <message>
+        <source>Presets: %1 — edit it and reopen the assistant.</source>
+        <translation>Hazır eğriler: %1. Dosyayı düzenleyip yardımcıyı yeniden açın.</translation>
+    </message>
+    <message>
+        <source>Built-in presets. To use your own, create %1.</source>
+        <translation>Yerleşik hazır eğriler. Kendi eğrileriniz için %1 dosyasını oluşturun.</translation>
+    </message>
+    <message>
+        <source>&lt;span style=&apos;color:%1&apos;&gt;%2: %3 — using the built-in presets.&lt;/span&gt;</source>
+        <translation>&lt;span style=&apos;color:%1&apos;&gt;%2: %3. Yerleşik hazır eğriler kullanılıyor.&lt;/span&gt;</translation>
+    </message>
+    <message>
+        <source>Proposed curve: &lt;b&gt;%1&lt;/b&gt;</source>
+        <translation>Önerilen eğri: &lt;b&gt;%1&lt;/b&gt;</translation>
+    </message>
+    <message>
+        <source>%1 (on the steps of fan %2, sensor %3)</source>
+        <translation>%1 (fan %2, sensör %3 adımlarına göre)</translation>
+    </message>
+    <message>
+        <source>%1 (no per-fan temperature steps from the EC: generic spacing)</source>
+        <translation>%1 (EC fanlara özel sıcaklık adımı vermiyor: genel aralıklar kullanıldı)</translation>
+    </message>
+    <message>
+        <source>Switch to the Custom power profile first: the firmware takes these limits only there.</source>
+        <translation>Önce Özel güç profiline geçin: donanım yazılımı bu sınırları yalnızca orada kabul eder.</translation>
+    </message>
+    <message>
+        <source>Could not set the limits: %1</source>
+        <translation>Sınırlar ayarlanamadı: %1</translation>
+    </message>
+</context>
     <context>
         <name>MemoryDialog</name>
         <message>
@@ -42218,7 +42746,259 @@ Etkin kaldığı süre %3 · %4 hata</translation>
             <source>Refresh mode</source>
             <translation>Yenileme modu</translation>
         </message>
-    </context>
+        <message>
+        <source>Memory Timings</source>
+        <translation>Bellek Zamanlamaları</translation>
+    </message>
+    <message>
+        <source>&lt;b&gt;SPD&lt;/b&gt;: the JEDEC timings each module is rated for (stored on the module, never changed by BIOS tuning). &lt;b&gt;Running&lt;/b&gt;: what the memory controller actually uses now, read from the AMD UMC through ryzen_smu. The timing table is read-only. Recovery writes a saved BIOS backup.</source>
+        <translation>&lt;b&gt;SPD&lt;/b&gt;: her modülün üretici değeri olan JEDEC zamanlamaları (modülde saklanır, BIOS ayarları değiştirmez). &lt;b&gt;Çalışan&lt;/b&gt;: bellek denetleyicisinin şu anda kullandığı değerler, ryzen_smu ile AMD UMC’den okunur. Zamanlama tablosu salt okunurdur. Kurtarma, kayıtlı bir BIOS yedeğini yazar.</translation>
+    </message>
+    <message>
+        <source>Running at</source>
+        <translation>Çalışma hızı</translation>
+    </message>
+    <message>
+        <source>Memory clock</source>
+        <translation>Bellek hızı</translation>
+    </message>
+    <message>
+        <source>FCLK · UCLK</source>
+        <translation>FCLK · UCLK</translation>
+    </message>
+    <message>
+        <source>Infinity Fabric and memory controller clocks, as the SMU reports them.</source>
+        <translation>SMU’nun bildirdiği Infinity Fabric ve bellek denetleyicisi hızları.</translation>
+    </message>
+    <message>
+        <source>Modules</source>
+        <translation>Modüller</translation>
+    </message>
+    <message>
+        <source>Timings</source>
+        <translation>Zamanlamalar</translation>
+    </message>
+    <message>
+        <source>Item</source>
+        <translation>Öğe</translation>
+    </message>
+    <message>
+        <source>Value</source>
+        <translation>Değer</translation>
+    </message>
+    <message>
+        <source>BIOS &amp;&amp; Clocks</source>
+        <translation>BIOS ve Hızlar</translation>
+    </message>
+    <message>
+        <source>Change BIOS memory timings (Legion Pro 7 16AFR10H only). Applied on next boot.</source>
+        <translation>BIOS bellek zamanlamalarını değiştirir (yalnızca Legion Pro 7 16AFR10H). Sonraki açılışta uygulanır.</translation>
+    </message>
+    <message>
+        <source>Part</source>
+        <translation>Parça</translation>
+    </message>
+    <message>
+        <source>Module maker</source>
+        <translation>Modül üreticisi</translation>
+    </message>
+    <message>
+        <source>DRAM maker</source>
+        <translation>DRAM üreticisi</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>Tür</translation>
+    </message>
+    <message>
+        <source>Speed</source>
+        <translation>Hız</translation>
+    </message>
+    <message>
+        <source>SPD base CRC</source>
+        <translation>SPD temel CRC</translation>
+    </message>
+    <message>
+        <source>DDR4 organization</source>
+        <translation>DDR4 düzeni</translation>
+    </message>
+    <message>
+        <source>Supported CAS</source>
+        <translation>Desteklenen CAS</translation>
+    </message>
+    <message>
+        <source>Profiles (CL / RCD / RP)</source>
+        <translation>Profiller (CL / RCD / RP)</translation>
+    </message>
+    <message>
+        <source>Profile timings (cycles)</source>
+        <translation>Profil zamanlamaları (çevrim)</translation>
+    </message>
+    <message>
+        <source>XMP header</source>
+        <translation>XMP başlığı</translation>
+    </message>
+    <message>
+        <source>EXPO profile</source>
+        <translation>EXPO profili</translation>
+    </message>
+    <message>
+        <source>present</source>
+        <translation>var</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>yok</translation>
+    </message>
+    <message>
+        <source>SPD %1</source>
+        <translation>SPD %1</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>Çalışan</translation>
+    </message>
+    <message>
+        <source>SPD: %1</source>
+        <translation>SPD: %1</translation>
+    </message>
+    <message>
+        <source>Running: %1</source>
+        <translation>Çalışan: %1</translation>
+    </message>
+    <message>
+        <source>Channel 1 runs different timings from channel 0 (showing channel 0).</source>
+        <translation>Kanal 1, kanal 0’dan farklı zamanlamalarla çalışıyor (kanal 0 gösteriliyor).</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n module(s) read, live timings from the memory controller.</source>
+        <translation>
+            <numerusform>%n modül okundu, çalışan zamanlamalar bellek denetleyicisinden alındı.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>In this colour: tighter than the module&apos;s JEDEC profile.</source>
+        <translation>Bu renkteki değerler modülün JEDEC profilinden daha sıkı.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n module(s) read.</source>
+        <translation>
+            <numerusform>%n modül okundu.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Edit Timings</source>
+        <translation>Zamanlamaları Düzenle</translation>
+    </message>
+    <message>
+        <source>Editing is not available here:
+
+%1</source>
+        <translation>Burada düzenleme yapılamıyor:
+
+%1</translation>
+    </message>
+    <message>
+        <source>Edit Memory Timings</source>
+        <translation>Bellek Zamanlamalarını Düzenle</translation>
+    </message>
+    <message>
+        <source>Currently Auto in BIOS; setting it makes it Manual.</source>
+        <translation>BIOS’ta şu anda Otomatik. Değer girilirse Elle olur.</translation>
+    </message>
+    <message>
+        <source>Safe minimum: %1 (from the modules&apos; SPD at this speed, or the value running now). Lower values are possible but may not train; they ask for a separate confirmation.</source>
+        <translation>Güvenli alt sınır: %1 (modüllerin bu hızdaki SPD değeri ya da şu an çalışan değer). Daha düşük değerler girilebilir ama bellek eğitimi başarısız olabilir. Bunlar için ayrıca onay istenir.</translation>
+    </message>
+    <message>
+        <source>Timings in Clock Cycles</source>
+        <translation>Saat Çevrimi Olarak Zamanlamalar</translation>
+    </message>
+    <message>
+        <source>Reset changes</source>
+        <translation>Değişiklikleri sıfırla</translation>
+    </message>
+    <message>
+        <source>Every field back to the value stored now.</source>
+        <translation>Bütün alanları şu an kayıtlı değere döndürür.</translation>
+    </message>
+    <message>
+        <source>AMD Variable Protection is on: the firmware would refuse the write.</source>
+        <translation>AMD Variable Protection açık: donanım yazılımı yazmayı reddeder.</translation>
+    </message>
+    <message>
+        <source>Write back the variable as it was before the last change (%1).
+The current state is backed up first. Takes effect on the next boot.</source>
+        <translation>Değişkeni son değişiklikten (%1) önceki hâline döndürür.
+Önce şu anki durum yedeklenir. Sonraki açılışta etkili olur.</translation>
+    </message>
+    <message>
+        <source>Restore Timings</source>
+        <translation>Zamanlamaları Geri Yükle</translation>
+    </message>
+    <message>
+        <source>Write back the BIOS timing variable saved in
+%1
+
+It takes effect on the next boot.</source>
+        <translation>Şu dosyada saklanan BIOS zamanlama değişkeni geri yazılsın mı?
+%1
+
+Sonraki açılışta etkili olur.</translation>
+    </message>
+    <message>
+        <source>Restored. Reboot to apply.</source>
+        <translation>Geri yüklendi. Uygulanması için bilgisayarı yeniden başlatın.</translation>
+    </message>
+    <message>
+        <source>The variable already matches that backup — nothing changed.</source>
+        <translation>Değişken zaten bu yedekle aynı. Hiçbir şey değişmedi.</translation>
+    </message>
+    <message>
+        <source>Nothing changed yet.</source>
+        <translation>Henüz bir değişiklik yok.</translation>
+    </message>
+    <message>
+        <source>To be written: %1</source>
+        <translation>Yazılacak: %1</translation>
+    </message>
+    <message>
+        <source>%1: %2  (safe minimum %3)</source>
+        <translation>%1: %2  (güvenli alt sınır %3)</translation>
+    </message>
+    <message>
+        <source>Below the Safe Minimum</source>
+        <translation>Güvenli Alt Sınırın Altında</translation>
+    </message>
+    <message>
+        <source>These values are tighter than the installed memory modules declare in their SPD and than what the machine runs now:
+
+%1
+
+Memory training can fail with them: the machine may not start at all on the next boot (recovery: hold the power button 8–15 s to reset the overclocking settings).
+
+Write them anyway?</source>
+        <translation>Bu değerler hem takılı bellek modüllerinin SPD’de bildirdiğinden hem de bilgisayarın şu an kullandığından daha sıkı:
+
+%1
+
+Bellek eğitimi bu değerlerle başarısız olabilir ve bilgisayar sonraki açılışta hiç başlamayabilir (kurtarma: hız aşırtma ayarlarını sıfırlamak için güç düğmesini 8–15 sn basılı tutun).
+
+Yine de yazılsın mı?</translation>
+    </message>
+    <message>
+        <source>Written. Reboot to apply, then check the Running column.
+
+Backup: %1</source>
+        <translation>Yazıldı. Uygulanması için bilgisayarı yeniden başlatın, ardından Çalışan sütununu denetleyin.
+
+Yedek: %1</translation>
+    </message>
+    <message>
+        <source>Nothing changed.</source>
+        <translation>Hiçbir şey değişmedi.</translation>
+    </message>
+</context>
     <context>
         <name>DeviceInfoDialog</name>
         <message>
@@ -42959,6 +43739,10 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <translation>Her tuş sırası ve her ışık şeridi ortasından iki yana simetrik dolar.</translation>
     </message>
         <message><source>Key groups</source><translation>Tuş grupları</translation></message>
+    <message>
+        <source>Click keys or strip lights to add or remove them, or drag across several. Numbers show the fill order.</source>
+        <translation>Eklemek veya çıkarmak için tuşlara ya da şerit ışıklarına tıklayın veya birkaçının üzerinden sürükleyin. Sayılar dolma sırasını gösterir.</translation>
+    </message>
 </context>
 <context>
     <name>TrayMenu</name>
@@ -49375,4 +50159,67 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
         <message><source>Delete “%1”? The settings in effect now do not change.</source><translation>“%1” silinsin mi? Şu anda etkin olan ayarlar değişmez.</translation></message>
         <message><source>“%1” is deleted.</source><translation>“%1” silindi.</translation></message>
     </context>
+<context>
+    <name>pindialog</name>
+    <message>
+        <source>Set unlock PIN</source>
+        <translation>Kilit PIN&apos;ini belirle</translation>
+    </message>
+    <message>
+        <source>Unlock Centurion</source>
+        <translation>Centurion kilidini aç</translation>
+    </message>
+    <message>
+        <source>Choose a 4-Digit PIN</source>
+        <translation>4 Haneli Bir PIN Seçin</translation>
+    </message>
+    <message>
+        <source>Enter Your PIN</source>
+        <translation>PIN’inizi Girin</translation>
+    </message>
+    <message>
+        <source>The administrator password is asked once to store it.</source>
+        <translation>PIN’i kaydetmek için yönetici parolası bir kez sorulur.</translation>
+    </message>
+    <message>
+        <source>Unlocks writing until you lock Centurion or leave it idle.</source>
+        <translation>Centurion’u kilitleyene veya boşta bırakana kadar yazmanın kilidini açar.</translation>
+    </message>
+    <message>
+        <source>New PIN (4 digits):</source>
+        <translation>Yeni PIN (4 hane):</translation>
+    </message>
+    <message>
+        <source>PIN (4 digits):</source>
+        <translation>PIN (4 hane):</translation>
+    </message>
+    <message>
+        <source>The same PIN again</source>
+        <translation>Aynı PIN, bir kez daha</translation>
+    </message>
+    <message>
+        <source>The same PIN again:</source>
+        <translation>Aynı PIN tekrar:</translation>
+    </message>
+    <message>
+        <source>Save PIN</source>
+        <translation>PIN’i kaydet</translation>
+    </message>
+    <message>
+        <source>Unlock</source>
+        <translation>Kilidi aç</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>İptal</translation>
+    </message>
+    <message>
+        <source>The two PINs differ. Type the second one again.</source>
+        <translation>İki PIN farklı. İkincisini yeniden yazın.</translation>
+    </message>
+    <message>
+        <source>This PIN is easy to guess. You can use it, but another one is safer.</source>
+        <translation>Bu PIN kolay tahmin edilir. Kullanabilirsiniz ama başka bir PIN daha güvenli olur.</translation>
+    </message>
+</context>
 </TS>
