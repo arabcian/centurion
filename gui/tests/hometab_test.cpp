@@ -1010,6 +1010,12 @@ struct HomeTabTest {
         CHECK(home.keepEcStream());
         home.lowManualFans_.clear();
         CHECK(!home.keepEcStream());
+        // Temperatures that stay unreadable end the fixed speed as well; one missed reading does not.
+        for (int i = 0; i < 4; ++i) CHECK(!home.fanGuardBlind(false));
+        CHECK(!home.fanGuardBlind(true));
+        for (int i = 0; i < 4; ++i) CHECK(!home.fanGuardBlind(false));
+        CHECK(home.fanGuardBlind(false) && !home.fanGuardBlind(false));
+        home.fanGuardMisses_ = 0;
         // Just above the one-row cutoff, switch modes without issuing any hardware command.
         int required = 840;
         for (auto *card : top())
@@ -2656,26 +2662,34 @@ static void studioWidgetsTest() {
     type(Qt::Key_Up);
     CHECK(chart.levels() == held);
 
-    // Four digits are accepted without a key press; a new PIN is asked twice in the same window.
+    // An older four-digit PIN still unlocks, a new one needs six digits; both wait for the button, because a PIN
+    // may be longer. A new PIN is asked twice in the same window.
     const auto enter = [](const QStringList &pins, bool create) {
         QTimer::singleShot(50, qApp, [pins] {
             QWidget *window = QApplication::activeModalWidget();
             CHECK(window);
             const auto boxes = window->findChildren<QLineEdit *>(QStringLiteral("pinField"));
             CHECK(boxes.size() == pins.size());
-            for (const QChar c : pins.join(QString())) {
-                QWidget *at = window->focusWidget();
-                CHECK(at);
-                QKeyEvent down(QEvent::KeyPress, Qt::Key_0 + c.digitValue(), Qt::NoModifier, QString(c));
-                QApplication::sendEvent(at, &down);
-            }
+            CHECK(boxes.first() == window->focusWidget());
+            for (int i = 0; i < pins.size(); ++i)
+                for (const QChar c : pins[i]) {
+                    QKeyEvent down(QEvent::KeyPress, Qt::Key_0 + c.digitValue(), Qt::NoModifier, QString(c));
+                    QApplication::sendEvent(boxes[i], &down);
+                }
+            QPushButton *go = nullptr;
+            for (auto *button : window->findChildren<QPushButton *>()) if (button->isDefault()) go = button;
+            CHECK(go && window->isVisible());
+            if (go->isEnabled()) { go->click(); return; }
             // What was refused stays open.
             if (window->isVisible()) QTimer::singleShot(0, window, [window] { static_cast<QDialog *>(window)->reject(); });
         });
         return pindialog::ask(nullptr, {}, create);
     };
     CHECK(enter({QStringLiteral("2580")}, false) == QStringLiteral("2580"));
-    CHECK(enter({QStringLiteral("2580"), QStringLiteral("2581")}, true).isEmpty());
+    CHECK(enter({QStringLiteral("258")}, false).isEmpty() && enter({QStringLiteral("25803")}, false).isEmpty());
+    CHECK(enter({QStringLiteral("2580"), QStringLiteral("2580")}, true).isEmpty());
+    CHECK(enter({QStringLiteral("258014"), QStringLiteral("258015")}, true).isEmpty());
+    CHECK(enter({QStringLiteral("258014"), QStringLiteral("258014")}, true) == QStringLiteral("258014"));
 
     // A keyboard whose colours changed in part looks like one that was drawn at once, and a hidden one keeps no drawing.
     const auto layout = lighting::streamLayout(lamps319());
