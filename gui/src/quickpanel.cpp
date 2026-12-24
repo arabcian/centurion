@@ -10,7 +10,6 @@
 #include "presetstorage.h"
 #include "sceneicons.h"
 #include "tray.h"
-#include "traypopup.h"
 #include "privileged.h"
 #include "scenes.h"
 #include "sysinfo.h"
@@ -122,7 +121,11 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     v->setSpacing(theme::GAP_M);
     fresh_ = theme::experimentalEnabled();
     if (fresh_) {
-        setObjectName(QStringLiteral("trayCard"));
+        // Round corners: the window is see-through, and a frame behind the contents draws the card.
+        setObjectName(QStringLiteral("quickPanel"));
+        setAttribute(Qt::WA_TranslucentBackground);
+        ground_ = new QFrame(this);
+        ground_->setObjectName(QStringLiteral("trayCard"));
         v->setContentsMargins(theme::GAP_M, theme::GAP_M, theme::GAP_M, theme::GAP_M);
         v->setSpacing(theme::GAP_S);
         setFixedWidth(CARD_WIDTH);
@@ -143,7 +146,7 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     header->addWidget(title, 1);
     auto *open = new QPushButton(tr("Open Centurion"));
     open->setObjectName(QStringLiteral("btnAccent"));
-    connect(open, &QPushButton::clicked, this, [this, openWindow] { dismiss(); openWindow(); });
+    connect(open, &QPushButton::clicked, this, [this, openWindow] { hide(); openWindow(); });
     if (fresh_) {  // the key is at the bottom; the title stays in the middle
         auto *side = new QWidget;
         side->setFixedSize(34, 34);
@@ -278,7 +281,6 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
         if (v->count() > settings) v->insertWidget(settings, rule());
         v->addWidget(rule());
         v->addWidget(open);
-        if (TrayPopup::supported()) host_ = new TrayPopup(this);
     }
     connect(home_, &HomeTab::profileChanged, this, [this] { if (isVisible()) refresh(); });
     liveTimer_.setInterval(LIVE_MS);
@@ -293,12 +295,6 @@ void QuickPanel::popup(const QPoint &anchor) {
     }
     for (Meter *meter : meters_) if (meter) meter->setShare(0);
     refreshLimiter();
-    if (host_) {
-        ensurePolished();
-        layout()->activate();
-        host_->popup(anchor, {width(), sizeHint().height()});  // showEvent starts the readings
-        return;
-    }
     adjustSize();
     // Wayland has no reliable global cursor for a StatusNotifierItem activation.
     // Ask Plasma to center this surface on the active output, even on an empty desktop.
@@ -329,26 +325,16 @@ void QuickPanel::popup(const QPoint &anchor) {
     }
     show();
     if (!isVisible()) return;
-    startLive();
+    if (!liveSession_) liveSession_ = std::make_unique<QObject>();
+    liveTimer_.start();
+    refreshLive();
     raise();
     activateWindow();
 }
 
-void QuickPanel::startLive() {
-    if (!liveSession_) liveSession_ = std::make_unique<QObject>();
-    liveTimer_.start();
-    refreshLive();
-}
-
-void QuickPanel::dismiss() {
-    if (host_) host_->hide();
-    else hide();
-}
-
 bool QuickPanel::event(QEvent *e) {
     // Closes like a menu: when it loses focus.
-    if (e->type() == QEvent::WindowDeactivate) dismiss();
-    if (host_ && e->type() == QEvent::Show) QTimer::singleShot(0, this, [this] { if (isVisible()) startLive(); });
+    if (e->type() == QEvent::WindowDeactivate) hide();
     if (e->type() == QEvent::Hide) {
         liveTimer_.stop();
         liveSession_.reset();
@@ -359,8 +345,13 @@ bool QuickPanel::event(QEvent *e) {
     return QFrame::event(e);
 }
 
+void QuickPanel::resizeEvent(QResizeEvent *e) {
+    QFrame::resizeEvent(e);
+    if (ground_) ground_->setGeometry(rect());
+}
+
 void QuickPanel::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Escape) { dismiss(); return; }
+    if (e->key() == Qt::Key_Escape) { hide(); return; }
     QFrame::keyPressEvent(e);
 }
 

@@ -2,7 +2,6 @@
 #include "privileged.h"
 #include "tray.h"
 #include "quickpanel.h"
-#include "traymenu.h"
 
 #include <QCursor>
 #include "experimentalui.h"
@@ -138,7 +137,7 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
             if (!access->granted()) {
                 adminFromTray_ = false;
                 adminRelease_.stop();
-            } else if (!menuOpen() && !(quick_ && quick_->isVisible())) {
+            } else if (!menu_->isVisible() && !(quick_ && quick_->isVisible())) {
                 adminRelease_.start();
             }
         });
@@ -154,23 +153,14 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
     quick_ = new QuickPanel(win_, [this] { return claimCooldown(); }, [this] { if (!win_->isVisible() || win_->isMinimized()) toggleWindow(); else { win_->raise(); win_->activateWindow(); } });
     connect(this, &QSystemTrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger) {
-            if (quick_->isVisible()) quick_->dismiss();
+            if (quick_->isVisible()) quick_->hide();
             else if (!quick_->justHidden()) {
                 adminRelease_.stop();  // rights granted from the tray stay while the panel is open
                 const QRect icon = geometry();
                 quick_->popup(icon.isValid() ? icon.center() : QCursor::pos());
             }
-        } else if (r == Context && card_) {  // no menu was handed to the desktop: it asks for one
-            if (card_->isVisible()) card_->hide();
-            else if (!card_->justHidden()) {
-                quick_->dismiss();
-                adminRelease_.stop();
-                rebuild();
-                const QRect icon = geometry();
-                card_->popup(icon.isValid() ? icon.center() : QCursor::pos());
-            }
         } else if (r == DoubleClick || r == MiddleClick) {
-            quick_->dismiss();
+            quick_->hide();
             toggleWindow();
         }
     });
@@ -181,10 +171,11 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
             access->grant();
         });
         connect(quick_, &QuickPanel::closed, this, [this, access] {
-            if (adminFromTray_ && access->granted() && !menuOpen()) adminRelease_.start();
+            if (adminFromTray_ && access->granted() && !menu_->isVisible()) adminRelease_.start();
         });
     }
-    setUpMenu();
+    // Handed to the desktop, which draws it. A card of our own instead never appeared on a real Plasma.
+    setContextMenu(menu_);
     rebuild();
 
     // Hardware/driver faults found by the Health tab's background scan.
@@ -299,18 +290,6 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
     // An overdue cooling test: checked once, a few minutes after start-up (as the backup reminder's first check); nothing repeats.
     QTimer::singleShot(COOLING_CHECK_MS, this, [this] { coolingReminder(); });
 }
-
-void Tray::setUpMenu() {
-    if (!theme::experimentalEnabled() || !TrayPopup::supported()) { setContextMenu(menu_); return; }
-    card_ = new TrayMenu(menu_);
-    connect(this, &QObject::destroyed, card_, &QObject::deleteLater);
-    if (auto *access = win_->lightingAccess())
-        connect(card_, &TrayMenu::closed, this, [this, access] {
-            if (adminFromTray_ && access->granted() && !(quick_ && quick_->isVisible())) adminRelease_.start();
-        });
-}
-
-bool Tray::menuOpen() const { return menu_->isVisible() || (card_ && card_->isVisible()); }
 
 void Tray::coolingReminder() {
     const QSettings st(coolingreminder::settingsPath(), QSettings::IniFormat);
@@ -621,22 +600,19 @@ void Tray::addLightingMenu() {
     });
 }
 
-/// Classic marks a saved entry with a tick; on the card a tick is the current choice.
+/// Classic marks a saved entry with a tick. Beside a drawn icon it reads as the current choice.
 static QString savedName(const QString &name) { return theme::experimentalEnabled() ? name : presetstorage::label(name); }
 
 void Tray::rebuild() {
     // clear() removes actions but leaves the submenu widgets parented to menu_.
     qDeleteAll(menu_->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     menu_->clear();
-    menu_->setProperty(TrayMenu::VALUE, QVariant());
 
     // Scenes: the whole machine in one click; the component menus below stay
     // for one-off changes.
     SceneEngine *eng = win_->scenes();
     const QStringList sceneNames = scenes::names();
     if (!sceneNames.isEmpty()) {
-        const QString active = eng->active().isEmpty() ? QString() : savedName(eng->active());
-        menu_->setProperty(TrayMenu::VALUE, active.isEmpty() ? tr("No active scene") : tr("Scene: %1").arg(active));
         QMenu *sm = menu_->addMenu(sceneMenuIcon(), tr("Scene"));
         for (const QString &n : sceneNames) {
             const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
@@ -652,7 +628,6 @@ void Tray::rebuild() {
                 eng->apply(n, QStringLiteral("tray"));
             });
         }
-        sm->menuAction()->setProperty(TrayMenu::VALUE, active);
         sm->addSeparator();
         QAction *au = sm->addAction(tr("Switch with power source"));
         au->setCheckable(true);
@@ -681,7 +656,6 @@ void Tray::rebuild() {
     const QStringList profiles = home->offeredProfiles();
     if (profiles.isEmpty()) disabledEntry(pm, tr("(no platform-profile driver)"));
     const auto current = home->currentProfile();
-    if (current) pm->menuAction()->setProperty(TrayMenu::VALUE, HomeTab::profileLabel(*current));
     for (const QString &name : profiles) {
         QAction *a = pm->addAction(sceneicons::powerIcon(name), HomeTab::profileLabel(name));
         a->setCheckable(true);
@@ -790,8 +764,6 @@ void Tray::rebuild() {
     if (!fans.isEmpty()) {
         QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, theme::FG_DIM, "checklist"), tr("Fans"));
         const bool maxMode = home->fansMaxMode();
-        fm->menuAction()->setProperty(TrayMenu::VALUE, maxMode ? tr("Max") : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target > 0; })
-                                                                              ? QString() : tr("Auto"));
         QAction *mx = fm->addAction(tr("Max all fans"));
         mx->setCheckable(true);
         mx->setChecked(maxMode);
@@ -852,10 +824,8 @@ void Tray::rebuild() {
         win_->runSafeMode();
     });
     QAction *window = menu_->addAction(areaIcon(glyph::WINDOW, theme::FG_DIM, "globe"), win_->isVisible() ? tr("Hide window") : tr("Show window"));
-    window->setProperty(TrayMenu::FOOTER, true);
     connect(window, &QAction::triggered, this, &Tray::toggleWindow);
     QAction *quit = menu_->addAction(areaIcon(glyph::QUIT, theme::FG_DIM, "bug"), tr("Quit"));
-    quit->setProperty(TrayMenu::FOOTER, true);
     connect(quit, &QAction::triggered, this, [this] {
         if (!win_->canQuit()) return;
         win_->setForceQuit(true);

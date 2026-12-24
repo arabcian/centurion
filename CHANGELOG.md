@@ -24,8 +24,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Health pages share one layout:** filters, chart, table, notes and a bar with the buttons, each at the same height on every tab of a page.
   Wi-Fi is the last tab of Network Protection and shows its readings in tables. System Tools reports follow the same layout.
 - **CO Search** has the new layout: search, controls and conditions in three cards, the actions in a bar at the bottom.
-- **Tray:** the icon, its right-click menu and Quick Settings have the new look and follow the theme. The menu opens beside the icon, with
-  pages instead of submenus. Plasma only (on Wayland with LayerShellQt); other desktops draw the menu themselves and show the new icons.
+- **Tray:** Quick Settings has the new look and follows the theme. The right-click menu has the new icons; the desktop draws it.
 - **Application icon** drawn anew: the same helmet in profile, with a layered crest, shaded metal and a raised frame. The tray shows the helmet
   without the frame, larger and simpler, readable on light and dark panels. In the window and the tray it follows the theme's accent. The menu
   entry is one file for both interfaces and changes for Classic too; inside, Classic keeps its icon.

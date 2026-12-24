@@ -9800,14 +9800,6 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
-        <message>
-            <source>No active scene</source>
-            <translation>Etkin sahne yok</translation>
-        </message>
-        <message>
-            <source>Max</source>
-            <translation>Azami</translation>
-        </message>
         <message><source>Applying…</source><translation>Uygulanıyor…</translation></message>
         <message><source>Power mode: %1</source><translation>Güç modu: %1</translation></message>
         <message><source>Previously: %1</source><translation>Önceki: %1</translation></message>
@@ -42959,13 +42951,6 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <translation>Her tuş sırası ve her ışık şeridi ortasından iki yana simetrik dolar.</translation>
     </message>
         <message><source>Key groups</source><translation>Tuş grupları</translation></message>
-</context>
-<context>
-    <name>TrayMenu</name>
-        <message>
-            <source>Back</source>
-            <translation>Geri</translation>
-        </message>
 </context>
 <context>
     <name>QuickPanel</name>
