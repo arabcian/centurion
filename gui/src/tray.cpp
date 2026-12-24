@@ -2,6 +2,7 @@
 #include "privileged.h"
 #include "tray.h"
 #include "quickpanel.h"
+#include "traymenu.h"
 
 #include <QCursor>
 #include "experimentalui.h"
@@ -53,6 +54,7 @@ static constexpr int MAX_ALERT_PREVIEWS = 5;
 static constexpr int APPLY_COOLDOWN_MS = 2500;
 static constexpr int COOLING_CHECK_MS = 3 * 60 * 1000;  // after login settles
 static constexpr int CO_VERIFY_POLL_MS = 5000;
+static constexpr int CARD_CHECK_MS = 1500;  // the card of the menu is on the screen by then, or never
 static constexpr int POWER_SETTLE_MS = 700;  // Fn+Q steps through the modes: only the last one counts
 static constexpr int PICTURE_PX = 128;
 static const QString SCENE_TOPIC = QStringLiteral("scene"), POWER_TOPIC = QStringLiteral("power");
@@ -137,7 +139,7 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
             if (!access->granted()) {
                 adminFromTray_ = false;
                 adminRelease_.stop();
-            } else if (!menu_->isVisible() && !(quick_ && quick_->isVisible())) {
+            } else if (!menuOpen() && !(quick_ && quick_->isVisible())) {
                 adminRelease_.start();
             }
         });
@@ -171,11 +173,10 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
             access->grant();
         });
         connect(quick_, &QuickPanel::closed, this, [this, access] {
-            if (adminFromTray_ && access->granted() && !menu_->isVisible()) adminRelease_.start();
+            if (adminFromTray_ && access->granted() && !menuOpen()) adminRelease_.start();
         });
     }
-    // Handed to the desktop, which draws it. A card of our own instead never appeared on a real Plasma.
-    setContextMenu(menu_);
+    setUpMenu();
     rebuild();
 
     // Hardware/driver faults found by the Health tab's background scan.
@@ -290,6 +291,54 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_
     // An overdue cooling test: checked once, a few minutes after start-up (as the backup reminder's first check); nothing repeats.
     QTimer::singleShot(COOLING_CHECK_MS, this, [this] { coolingReminder(); });
 }
+
+/// Plasma draws a menu it is given in its own style, and with Plasma's Qt integration a tray icon without a menu is not
+/// told about a right click at all. So Plasma gets an empty menu: it asks that menu to get ready on every right click,
+/// finds nothing to show, and Centurion opens its card.
+void Tray::setUpMenu() {
+    shell_ = menu_;
+    if (theme::experimentalEnabled() && TrayPopup::supported()) {
+        card_ = new TrayMenu(menu_);
+        connect(this, &QObject::destroyed, card_, &QObject::deleteLater);
+        if (auto *access = win_->lightingAccess())
+            connect(card_, &TrayMenu::closed, this, [this, access] {
+                if (adminFromTray_ && access->granted() && !(quick_ && quick_->isVisible())) adminRelease_.start();
+            });
+        shell_ = new QMenu;
+        connect(shell_, &QMenu::aboutToShow, this, &Tray::openCard);
+        cardCheck_.setSingleShot(true);
+        cardCheck_.setInterval(CARD_CHECK_MS);
+        connect(&cardCheck_, &QTimer::timeout, this, [this] { if (card_ && !card_->drawn()) giveMenuToDesktop(); });
+    }
+    setContextMenu(shell_);
+}
+
+void Tray::openCard() {
+    // Queued: the desktop waits for the answer to the call that brought us here.
+    if (card_) QTimer::singleShot(0, card_, [this] {
+        if (card_->isVisible() || card_->justHidden()) return;
+        quick_->hide();
+        adminRelease_.stop();
+        rebuild();
+        const QRect icon = geometry();
+        card_->popup(icon.isValid() ? icon.center() : QCursor::pos());
+        cardCheck_.start();
+    });
+}
+
+void Tray::giveMenuToDesktop() {
+    qWarning("The tray menu could not be shown as a card; the desktop draws it from now on.");
+    card_->hide();
+    card_->deleteLater();
+    card_ = nullptr;
+    shell_->disconnect(this);
+    connect(shell_, &QMenu::aboutToShow, this, &Tray::rebuild);
+    menu_->deleteLater();
+    menu_ = shell_;  // the desktop keeps the menu it has, now with the entries
+    rebuild();
+}
+
+bool Tray::menuOpen() const { return menu_->isVisible() || (card_ && card_->isVisible()); }
 
 void Tray::coolingReminder() {
     const QSettings st(coolingreminder::settingsPath(), QSettings::IniFormat);
@@ -410,7 +459,7 @@ static void markCurrent(QAction *a) {
 static void disabledEntry(QMenu *m, const QString &t) { m->addAction(t)->setEnabled(false); }
 
 /// Small interface glyph: `body` is SVG content on a 24x24 grid, drawn with `color` as stroke ("@") and, where a
-/// shape asks for it, fill ("@" too). Plasma renders the tray menu itself (DBusMenu): icons are the one
+/// shape asks for it, fill ("@" too). A desktop that renders the tray menu itself (DBusMenu) takes icons as the one
 /// styling it carries, so colours sit in the glyphs, not in the menu text.
 static QIcon glyphIcon(const char *body, const char *color) {
     // Experimental: the lit tile of the pages (dials::tile).
@@ -607,13 +656,17 @@ void Tray::rebuild() {
     // clear() removes actions but leaves the submenu widgets parented to menu_.
     qDeleteAll(menu_->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     menu_->clear();
+    menu_->setProperty(TrayMenu::VALUE, QVariant());
 
     // Scenes: the whole machine in one click; the component menus below stay
     // for one-off changes.
     SceneEngine *eng = win_->scenes();
     const QStringList sceneNames = scenes::names();
     if (!sceneNames.isEmpty()) {
+        const QString active = eng->active().isEmpty() ? QString() : savedName(eng->active());
+        menu_->setProperty(TrayMenu::VALUE, active.isEmpty() ? tr("No active scene") : tr("Scene: %1").arg(active));
         QMenu *sm = menu_->addMenu(sceneMenuIcon(), tr("Scene"));
+        sm->menuAction()->setProperty(TrayMenu::VALUE, active);
         for (const QString &n : sceneNames) {
             const auto studio = scenes::load(n).value_or(scenes::Scene{}).studio;
             QAction *a = sm->addAction(sceneicons::sceneIcon(studio.value("icon").toString(), sceneicons::color(studio)),
@@ -656,6 +709,7 @@ void Tray::rebuild() {
     const QStringList profiles = home->offeredProfiles();
     if (profiles.isEmpty()) disabledEntry(pm, tr("(no platform-profile driver)"));
     const auto current = home->currentProfile();
+    if (current) pm->menuAction()->setProperty(TrayMenu::VALUE, HomeTab::profileLabel(*current));
     for (const QString &name : profiles) {
         QAction *a = pm->addAction(sceneicons::powerIcon(name), HomeTab::profileLabel(name));
         a->setCheckable(true);
@@ -764,6 +818,8 @@ void Tray::rebuild() {
     if (!fans.isEmpty()) {
         QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, theme::FG_DIM, "checklist"), tr("Fans"));
         const bool maxMode = home->fansMaxMode();
+        fm->menuAction()->setProperty(TrayMenu::VALUE, maxMode ? tr("Max") : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target > 0; })
+                                                                              ? QString() : tr("Auto"));
         QAction *mx = fm->addAction(tr("Max all fans"));
         mx->setCheckable(true);
         mx->setChecked(maxMode);
@@ -824,8 +880,10 @@ void Tray::rebuild() {
         win_->runSafeMode();
     });
     QAction *window = menu_->addAction(areaIcon(glyph::WINDOW, theme::FG_DIM, "globe"), win_->isVisible() ? tr("Hide window") : tr("Show window"));
+    window->setProperty(TrayMenu::FOOTER, true);
     connect(window, &QAction::triggered, this, &Tray::toggleWindow);
     QAction *quit = menu_->addAction(areaIcon(glyph::QUIT, theme::FG_DIM, "bug"), tr("Quit"));
+    quit->setProperty(TrayMenu::FOOTER, true);
     connect(quit, &QAction::triggered, this, [this] {
         if (!win_->canQuit()) return;
         win_->setForceQuit(true);

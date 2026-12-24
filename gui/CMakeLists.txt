@@ -64,6 +64,8 @@ set(CENTURION_GUI_SOURCES
     src/smulayout.cpp src/smulayout.h
     src/livetiles.cpp src/livetiles.h
     src/quickpanel.cpp src/quickpanel.h
+    src/traymenu.cpp src/traymenu.h
+    src/traypopup.cpp src/traypopup.h
     src/cosearchdialog.cpp src/cosearchdialog.h
     src/costrategy.cpp src/costrategy.h
     src/coevidence.cpp src/coevidence.h
@@ -208,6 +210,7 @@ qt_add_resources(centurion theme
         data/theme/chev-up.png data/theme/chev-up@2x.png
         data/theme/chev-down-off.png data/theme/chev-down-off@2x.png
         data/theme/chev-up-off.png data/theme/chev-up-off@2x.png
+        data/theme/chev-right.png data/theme/chev-right@2x.png data/theme/chev-right-off.png data/theme/chev-right-off@2x.png
         data/theme/knob-off.png data/theme/knob-off@2x.png data/theme/knob-on.png data/theme/knob-on@2x.png
         data/theme/knob-mid.png data/theme/knob-mid@2x.png data/theme/knob-off-dim.png data/theme/knob-off-dim@2x.png
         data/theme/knob-on-dim.png data/theme/knob-on-dim@2x.png)
@@ -323,7 +326,7 @@ target_link_libraries(centurion PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::
 find_package(LayerShellQt 6.6 QUIET)
 if(TARGET LayerShellQt::Interface)
     target_link_libraries(centurion PRIVATE LayerShellQt::Interface)
-    set_property(SOURCE src/quickpanel.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_LAYER_SHELL)
+    set_property(SOURCE src/quickpanel.cpp src/traypopup.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_LAYER_SHELL)
 endif()
 if(TARGET Qt6::Multimedia)
     target_link_libraries(centurion PRIVATE Qt6::Multimedia)

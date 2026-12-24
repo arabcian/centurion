@@ -20,6 +20,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QLabel>
+#include <QMenu>
 #include <QVBoxLayout>
 #include <QProxyStyle>
 #include <QSettings>
@@ -1183,7 +1184,6 @@ QSlider#miniSlider::handle:horizontal { border-width: 2px; width: 6px; height: 6
 QPushButton#expRound[arrow="true"] { font-size: 16pt; padding: 0 0 3px 0; }
 QLineEdit#pillSearch { border-radius: 15px; min-height: 30px; padding: 0 14px; }
 QLabel#emptyPage { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-radius: 20px; padding: 40px; font-size: 11pt; }
-QLabel#troubleNote { background: @WELL_FACE; border: 1px solid @WARN; border-radius: 14px; padding: 10px 14px; }
 QLabel#countBadge { background: @ACCENT; color: @ON_ACCENT; font-weight: 700; min-width: 22px; min-height: 22px; border-radius: 11px; }
 
 QFrame#limitRow { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 18px; }
@@ -1277,7 +1277,8 @@ QTreeWidget#healthNav::item:selected { color: @FG; background: @NAV_ON; }
 QMenu { background: @BG1; border: 1px solid @BORDER; border-radius: 12px; padding: @GAP_XSpx; }
 QMenu::item { padding: 5px 24px 5px 10px; margin: 0 3px; border-radius: 6px; }
 QMenu::item:selected { background: @ACCENT_TINT; color: @FG; }
-/* Quick Settings from the tray icon: a card of its own over other windows, so its ground is not see-through. */
+QMenu::right-arrow { image: url(:/theme/chev-right.png); width: 10px; height: 10px; }
+/* Quick Settings and the menu of the tray icon: a card of its own over other windows, so its ground is not see-through. */
 QFrame#trayCard { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BG2, stop:1 @BG0); border: 1px solid @RIM;
     border-top-color: @GLASS_LIT; border-radius: @PANEL_Rpx; }
 QFrame#trayRule { background: @BORDER_SOFT; border: 0; }
@@ -1394,9 +1395,9 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
     // The marks are pictures drawn for dark palettes. Light surfaces take the darker chevrons (and the light ones
     // for "off"); a deep accent takes the light check mark.
     if (isLight) {
-        for (const auto &way : {QStringLiteral("chev-down"), QStringLiteral("chev-up")})
+        for (const auto &way : {QStringLiteral("chev-down"), QStringLiteral("chev-up"), QStringLiteral("chev-right")})
             s.replace(way + QStringLiteral("-off.png)"), way + QStringLiteral("-OFF.png)"));
-        for (const auto &way : {QStringLiteral("chev-down"), QStringLiteral("chev-up")})
+        for (const auto &way : {QStringLiteral("chev-down"), QStringLiteral("chev-up"), QStringLiteral("chev-right")})
             s.replace(way + QStringLiteral(".png)"), way + QStringLiteral("-off.png)"));
         s.replace(QStringLiteral("-OFF.png)"), QStringLiteral(".png)"));
     }
@@ -1493,6 +1494,8 @@ public:
         if (auto *card = qobject_cast<QGroupBox *>(w); card && !card->findChild<QWidget *>(QStringLiteral("cardTitle"), Qt::FindDirectChildrenOnly))
             new CardTitle(card);
         dressDialog(w);
+        // The corners outside a menu's rounded edge show what is behind it, not a square of its ground.
+        if (qobject_cast<QMenu *>(w)) w->setAttribute(Qt::WA_TranslucentBackground);
     }
     /// Every dialog closes and explains itself on its middle axis, as the pages do.
     static void dressDialog(QWidget *w) {
@@ -1652,15 +1655,15 @@ static void watchPlasma(QApplication &app) {
     }
 }
 
-static QPointer<QWidget> g_sheetWindow;  // carries the sheet itself until the application does
+static QList<QPointer<QWidget>> g_sheetWindows;  // carry the sheet themselves until the application does
 
 void applySheetTo(QWidget *window) {
-    g_sheetWindow = window;
+    g_sheetWindows << window;
     window->setStyleSheet(stylesheet());
 }
 
 void applySheet(QApplication &app) {
-    if (g_sheetWindow) std::exchange(g_sheetWindow, nullptr)->setStyleSheet(QString());
+    for (const auto &window : std::exchange(g_sheetWindows, {})) if (window) window->setStyleSheet(QString());
     const QString sheet = stylesheet();
     if (app.styleSheet() != sheet) {
         // A new application sheet also re-applies the sheet of every polished widget below a widget with

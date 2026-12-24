@@ -8531,6 +8531,10 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Rejected or unconfirmed options</source><translation>Reddedilen veya doğrulanmayan seçenekler</translation></message>
+        <message><source>Rejected or unconfirmed: %1…</source><translation>Reddedilen veya doğrulanmayan: %1…</translation></message>
+        <message><source>Click for the reasons</source><translation>Nedenleri için tıklayın</translation></message>
+        <message><source>Why it was rejected…</source><translation>Neden reddedildi…</translation></message>
         <message><source>Use exactly this color (off: the nearest of the eight tones)</source><translation>Tam olarak bu rengi kullan (kapalı: sekiz tondan en yakını)</translation></message>
         <message><source>On AC power</source><translation>Şebeke gücünde</translation></message>
         <message><source>Locked</source><translation>Kilitli</translation></message>
@@ -9920,6 +9924,8 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>No active scene</source><translation>Etkin sahne yok</translation></message>
+        <message><source>Max</source><translation>Azami</translation></message>
         <message><source>Applying…</source><translation>Uygulanıyor…</translation></message>
         <message><source>Power mode: %1</source><translation>Güç modu: %1</translation></message>
         <message><source>Previously: %1</source><translation>Önceki: %1</translation></message>
@@ -35642,8 +35648,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <translation>Taslak önizlemesini canlandır</translation>
     </message>
     <message>
-        <source>Approximate software animation only. Reactive and host effects remain static; no keyboard commands are sent.</source>
-        <translation>Yalnızca yaklaşık yazılım animasyonu. Tepkisel ve ana sistem efektleri sabit kalır; klavyeye komut gönderilmez.</translation>
+        <source>Shows roughly what the effects do on the keyboard. Ripple and Type lighting answer your key presses there; here some typing is made up. Sound and Aurora effects stay still. Nothing is sent to the keyboard.</source>
+        <translation>Efektlerin klavyede yaklaşık olarak ne yaptığını gösterir. Halka dalga ve Yazarken ışık klavyede tuşlara basınca çalışır; burada örnek tuş vuruşları gösterilir. Ses ve Aurora efektleri sabit kalır. Klavyeye hiçbir şey gönderilmez.</translation>
     </message>
     <message>
         <source>Speed: %1</source>
@@ -35666,8 +35672,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <translation>Ana sistem efekti — değiştirilmeden korunur; yazılım animasyonu kullanılamıyor.</translation>
     </message>
     <message>
-        <source>Reactive effect — static preview only.</source>
-        <translation>Tepkisel efekt — yalnızca sabit önizleme.</translation>
+        <source>Lights up when you press a key; the animation makes up some typing.</source>
+        <translation>Tuşa basınca yanar; animasyon örnek tuş vuruşları gösterir.</translation>
     </message>
     <message>
         <source>Profile %1 sent (%2 / %3 bytes); independent readback not verified.</source>
@@ -43799,6 +43805,10 @@ Yedek: %1</translation>
         <source>Click keys or strip lights to add or remove them, or drag across several. Numbers show the fill order.</source>
         <translation>Eklemek veya çıkarmak için tuşlara ya da şerit ışıklarına tıklayın veya birkaçının üzerinden sürükleyin. Sayılar dolma sırasını gösterir.</translation>
     </message>
+</context>
+<context>
+    <name>TrayMenu</name>
+        <message><source>Back</source><translation>Geri</translation></message>
 </context>
 <context>
     <name>QuickPanel</name>

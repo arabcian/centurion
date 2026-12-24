@@ -56,6 +56,7 @@ using namespace lighting;
 static constexpr double KEY_ASPECT = 0.86;  // key height / column width of the controller matrix
 static constexpr double LOGO_ROWS = 1.4;    // extra space under the grid for the logo
 static constexpr int BRIGHT_DEBOUNCE_MS = 300, MAX_COLORS = 8, MAX_EFFECTS = 64;
+static constexpr int PREVIEW_MS = 60;
 
 static QString keyMapCachePath() {
     return diagsrc::stateDir() + QStringLiteral("/lighting-keymap.json");
@@ -499,6 +500,43 @@ void KeyboardView::keyPressEvent(QKeyEvent *e) {
 
 // ── tab ─────────────────────────────────────────────────────────────────────
 
+namespace {
+/// Experimental: what just happened, in the keyboard's own box at its lower edge. It lies over the page and takes no
+/// room in it, so nothing moves when it comes and goes.
+class KeyboardNote final : public QLabel {
+public:
+    explicit KeyboardNote(QWidget *keyboard) : QLabel(keyboard->parentWidget()), keyboard_(keyboard) {
+        setWordWrap(true);
+        setAlignment(Qt::AlignCenter);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        keyboard->installEventFilter(this);
+        hide();
+    }
+    void pop() {
+        setVisible(!text().isEmpty());
+        place();
+    }
+protected:
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (isVisible() && (e->type() == QEvent::Resize || e->type() == QEvent::Move)) place();
+        return false;
+    }
+private:
+    void place() {
+        if (isHidden()) return;
+        ensurePolished();
+        const QRect area = keyboard_->geometry();
+        const int widest = std::max(200, area.width() * 3 / 4), pad = 2 * 17 + 2;
+        const int line = fontMetrics().horizontalAdvance(text()) + pad;
+        const int wide = std::min(line, widest);
+        const int high = heightForWidth(wide);
+        setGeometry(area.center().x() - wide / 2, area.bottom() - high - 2, wide, high);
+        raise();
+    }
+    QWidget *const keyboard_;
+};
+}
+
 LightingTab::LightingTab(LightingAccess &access, QWidget *parent) : QWidget(parent), access_(access) {
     buildUi();
     brightDebounce_ = new QTimer(this);
@@ -642,7 +680,7 @@ void LightingTab::buildUi() {
     auto *kl = new QVBoxLayout(kbBox);
     kb_ = new KeyboardView;
     animatePreview_=new QCheckBox(tr("Animate draft preview"));
-    animatePreview_->setToolTip(tr("Approximate software animation only. Reactive and host effects remain static; no keyboard commands are sent."));
+    animatePreview_->setToolTip(tr("Shows roughly what the effects do on the keyboard. Ripple and Type lighting answer your key presses there; here some typing is made up. Sound and Aurora effects stay still. Nothing is sent to the keyboard."));
     auto *zoomOut=mini(QStringLiteral("−"),tr("Zoom keyboard out"));
     auto *zoomIn=mini(QStringLiteral("+"),tr("Zoom keyboard in"));
     auto *fit=mini(tr("Fit keyboard"));
@@ -685,7 +723,7 @@ void LightingTab::buildUi() {
         paintColor_->setFixedSize(34, 32);
         auto *paint = strip({zonePreview, savedColors, paintColor_, paintBtn, offBtn});
         kl->addWidget((new ActionBar(nullptr, paint, nullptr))->bare(HEAD_ROW));
-        editParts_ = {kb_, select, groupsBtn, zoomOut, zoomIn, fit, paint, animatePreview_};
+        editParts_ = {kb_, select, groupsBtn, zoomOut, zoomIn, fit, paint};
     } else {
         auto *viewControls = new QHBoxLayout;
         viewControls->addWidget(animatePreview_);
@@ -919,10 +957,12 @@ void LightingTab::buildUi() {
         for (QPushButton *b : {fit_, undo_, redo_, reset_, revert_, apply_}) bottom->addWidget(b);
         editor->addLayout(bottom);
     }
-    status_ = new QLabel;
-    status_->setWordWrap(true);
-    if (studio) { status_->setAlignment(Qt::AlignCenter); status_->hide(); }
-    root->addWidget(status_);
+    if (studio) status_ = new KeyboardNote(kb_);
+    else {
+        status_ = new QLabel;
+        status_->setWordWrap(true);
+        root->addWidget(status_);
+    }
 
     // ── wiring ──
     connect(reloadBtn_, &QPushButton::clicked, this, [this] {
@@ -1128,7 +1168,7 @@ void LightingTab::buildUi() {
     connect(apply_, &QPushButton::clicked, this, &LightingTab::write);
     connect(reset_, &QPushButton::clicked, this, &LightingTab::factoryReset);
 
-    previewTimer_=new QTimer(this);previewTimer_->setInterval(80);
+    previewTimer_=new QTimer(this);previewTimer_->setInterval(PREVIEW_MS);
     connect(previewTimer_,&QTimer::timeout,this,&LightingTab::refreshPreview);
     connect(animatePreview_,&QCheckBox::toggled,this,[this]{syncPreviewTimer();refreshPreview();});
     refreshAll();
@@ -1149,7 +1189,7 @@ void LightingTab::hideEvent(QHideEvent *e) {
 void LightingTab::syncPreviewTimer() {
     if(!previewTimer_)return;
     const bool supported=std::any_of(work_.cbegin(),work_.cend(),[](const Effect &e){return lightingpreview::animated(e.type);});
-    if(isVisible() && canEditEffects() && animatePreview_->isChecked() && supported){
+    if(isVisible() && !map_.isEmpty() && animatePreview_->isChecked() && supported){
         if(!previewTimer_->isActive()){previewClock_.start();previewTimer_->start();}
     } else previewTimer_->stop();
 }
@@ -1192,9 +1232,14 @@ void LightingTab::setBusy(bool b) {
 }
 
 void LightingTab::showStatus(const QString &msg, const char *color) {
-    theme::setLiveSheet(status_, [color] { return color ? QStringLiteral("color: %1;").arg(color) : QString(); });
+    const bool studio = theme::experimentalEnabled();
+    theme::setLiveSheet(status_, [color, studio] {
+        if (studio) return QStringLiteral("QLabel { color: %1; background: %2; border: 1px solid %3; border-radius: 13px; padding: 5px 16px; }")
+            .arg(QLatin1String(color ? color : theme::FG), QLatin1String(theme::BG2), QLatin1String(color ? color : theme::BORDER));
+        return color ? QStringLiteral("color: %1;").arg(color) : QString();
+    });
     status_->setText(msg);
-    if (theme::experimentalEnabled()) status_->setVisible(!msg.isEmpty());
+    if (studio) static_cast<KeyboardNote *>(status_)->pop();
     statusTimer_->start(color == theme::DANGER ? 15000 : 5000);
 }
 
@@ -1555,7 +1600,7 @@ void LightingTab::refreshList() {
         if(hasClockwise(e.type))details<<tr("Rotation code: %1").arg(e.clockwise);
         if(e.colorMode==ColorList)details<<tr("Colors: %1").arg(e.colors.size());
         if(needsHost(e.type))details<<tr("Host effect — kept unchanged; software animation unavailable.");
-        else if(!lightingpreview::animated(e.type)&&e.type!=Static)details<<tr("Reactive effect — static preview only.");
+        else if(e.type==Ripple||e.type==TypeLighting)details<<tr("Lights up when you press a key; the animation makes up some typing.");
         if(!details.isEmpty())it->setToolTip(details.join(QLatin1Char('\n')));
         list_->addItem(it);
     }
@@ -1675,12 +1720,13 @@ void LightingTab::refreshPreview() {
                     c=QColor::fromRgbF(between(from.redF(),to.redF()),between(from.greenF(),to.greenF()),between(from.blueF(),to.blueF()));
                 }
                 else c=QColor::fromHsvF(frame.hue,.75,.92);
-                if(c.isValid())c=QColor::fromRgbF(c.redF()*frame.brightness,c.greenF()*frame.brightness,c.blueF()*frame.brightness);
+                // In whole steps: a key that looks the same as in the frame before is not painted again.
+                if(c.isValid())c=QColor::fromRgb(qRound(c.redF()*frame.brightness*255),qRound(c.greenF()*frame.brightness*255),qRound(c.blueF()*frame.brightness*255));
             } else if (e.colorMode == ColorList && !e.colors.isEmpty()) c = e.colors[n % std::max<qsizetype>(1, e.type == Static ? 1 : e.colors.size())];
             else c = QColor::fromHsv(int(position*360.)%360,190,235);
             if(!c.isValid())c=Qt::black;
             colors.insert(k, c);  // later effects draw over earlier ones
-            if (e.type != Static) animated.insert(k); else animated.remove(k);
+            if (e.type != Static && !moving) animated.insert(k); else animated.remove(k);  // the mark is for keys that stand still here
         }
     }
     kb_->setPreview(colors, animated);
