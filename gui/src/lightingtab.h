@@ -183,7 +183,7 @@ private:
     QColor paint_ = QColor(0xe0, 0xa4, 0x58);
 
     QLabel *banner_, *status_, *brightLabel_, *selLabel_, *budget_, *keysLabel_;
-    QLabel *layoutNote_;
+    QLabel *layoutNote_, *noteBalance_ = nullptr;
     QPushButton *apply_, *revert_, *reset_, *reloadBtn_, *fit_ = nullptr;
     QPushButton *detectLayout_;
     QComboBox *profile_, *legends_;

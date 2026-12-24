@@ -611,11 +611,11 @@ void FanCurveDialog::buildStudio() {
     });
     connect(curve_, &FanCurveWidget::stepChanged, this, &FanCurveDialog::refreshTable);
     column->addWidget(table_);
-    auto *hint = new Note(980);
+    auto *hint = new Note(960);
     hint->setText(tr("Drag a point or use the arrow keys. Dashed: what the EC holds. Dotted: the CPU now. Shaded: too low, not allowed. Click a fan to see its temperatures."));
     hint->setProperty("role", "muted");
     hint->setAlignment(Qt::AlignCenter);
-    column->addWidget(hint, 0, Qt::AlignHCenter);
+    column->addWidget(hint);
     v->addWidget(card, 1);
 
     response_->setAlignment(Qt::AlignCenter);

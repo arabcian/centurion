@@ -675,6 +675,9 @@ void LightingTab::buildUi() {
         layoutNote_->setAlignment(Qt::AlignCenter);
         kl->addWidget(layoutNote_);
         kl->addWidget(kb_, 1);
+        // As much room under the keys as the note takes above them: they do not move when the note goes.
+        noteBalance_ = muted(QStringLiteral(" "));
+        kl->addWidget(noteBalance_);
         for (QPushButton *b : {paintBtn, offBtn, zoomOut, zoomIn, fit}) b->setObjectName(QString());
         fit->setText(tr("Fit"));
         fit->setToolTip(tr("Fit keyboard"));
@@ -1184,6 +1187,7 @@ void LightingTab::setBusy(bool b) {
     }
     layoutNote_->setText(note);
     layoutNote_->setVisible(!note.isEmpty());
+    if (noteBalance_) noteBalance_->setVisible(!note.isEmpty());
     syncPreviewTimer();refreshBudget();
 }
 
