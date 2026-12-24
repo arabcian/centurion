@@ -14,12 +14,14 @@ def read(path):
 
 class Security(unittest.TestCase):
     def test_boot_guard_arm_failure_blocks_watcher(self):
-        source = read("packaging/openrc/centurion-boot-guard")
+        # dash (/bin/sh on Debian and Ubuntu) takes no function name with a hyphen: the double has its own.
+        source = read("packaging/openrc/centurion-boot-guard").replace("start-stop-daemon --start", "fake_daemon --start")
+        self.assertIn("fake_daemon --start", source)
         fixture = r'''
 ebegin() { :; }
 eend() { return "$1"; }
 fake_guard() { [ "$1" = arm ] && return "$ARM_RESULT"; return 99; }
-start-stop-daemon() { echo "watcher"; return 0; }
+fake_daemon() { echo "watcher"; return 0; }
 '''
         for code in (0, 1, 2):
             script = source + fixture + f'\nGUARD=fake_guard\nARM_RESULT={code}\nstart\n'
