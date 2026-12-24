@@ -19,6 +19,7 @@ namespace onscreen { class PollPause; }
 #include <QStringList>
 #include <QWidget>
 #include <functional>
+#include <optional>
 
 class QAction;
 class QEvent;
@@ -35,10 +36,8 @@ class SceneEngine;
 class Int64SpinBox;
 class QTabWidget;
 class QTimer;
-class QStringListModel;
 class QVBoxLayout;
-namespace tunerail { class Rail; }
-namespace dials { class Ring; }
+namespace optimizestudio { class Page; }
 
 /// Whether two presets hold the same values: a number or switch equals its text form (60 and "60", true and "1").
 bool sameVerificationValues(const QJsonObject &a, const QJsonObject &b);
@@ -106,11 +105,13 @@ Q_SIGNALS:
 protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
-    void resizeEvent(QResizeEvent *e) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    friend class optimizestudio::Page;
+    optimizestudio::Page *studio_ = nullptr;  // the Experimental face of this tab; Classic has none
     bool settingsShown() const;
+    static bool onBattery();
     onscreen::PollPause *pause_ = nullptr;
     struct Option { QString value, label; };
     struct Row {
@@ -124,13 +125,12 @@ private:
         bool userSwitch = false;  // radio on/off (rf.*): never filled in from the boot snapshot
         bool storageBound = false;
         bool touched = false;  // user edited the editor since the last sync
+        QString liveTip;       // more about the live value: files, garbage collection, the NPU
         QString shadowedBy;    // label of the checked global row that covers this one (tune::SHADOWS)
         QCheckBox *include = nullptr;
         QLabel *name = nullptr, *cur = nullptr, *bootValue = nullptr, *baseline = nullptr, *viewState = nullptr;
         bool cached = false;
         QComboBox *filter = nullptr;
-        QTabBar *parts = nullptr;  // Experimental: a long list is split into tabs; this row is on tab `part`
-        int part = 0;
         QGridLayout *grid = nullptr;
         QWidget *stripe = nullptr, *target = nullptr;  // target: the storage "verify" button
         int gridLine = -1;
@@ -148,9 +148,6 @@ private:
         QWidget *page = nullptr;
         QGridLayout *grid = nullptr;
         bool built = false;
-        QList<QLabel *> heads = {};
-        QWidget *parts = nullptr, *filter = nullptr;  // Experimental: they stand in the head of the table panel
-        mutable int partsWidth = -1;                  // what its tabs will take before the page is built
     };
 
     void buildUi();
@@ -161,31 +158,15 @@ private:
     void onDescribe(const QJsonObject &d, bool light = false);
     void buildRows(const QJsonArray &rows);
     void buildSection(int index);
+    QWidget *makeEditor(Row &r, QWidget *page);
     void buildAllRows();
+    bool editable(const Row &r) const;
+    static bool ccdRole(const QString &key);
+    static bool inBytes(const QString &key) { return key == QLatin1String("vm.dirty_bytes") || key == QLatin1String("vm.dirty_background_bytes"); }
+    static QString shortLabel(const Row &r);
+    static QString rowPart(const QString &group, const QString &home, const QString &key);
+    static bool isBuiltin(const QString &name);  // and nobody edited it
     QString includeTip(const Row &r) const;
-    // Experimental: what the setting under the pointer (or being edited) does, in a panel beside the list.
-    void showAbout(const QString &key);
-    void placeAbout();
-    /// Tooltip beside that panel: the value each preset gives this setting, and the allowed range.
-    QString presetTip(const Row &r) const;
-    QWidget *about_ = nullptr;
-    QLabel *aboutTitle_ = nullptr, *aboutText_ = nullptr, *aboutKeyLine_ = nullptr;
-    QFrame *aboutRows_[5] = {};
-    QHash<QWidget *, QTabBar *> pageTabs_;  // Experimental: the tabs of the pages without settings, by page
-    void hostTabs();
-    void fitParts();
-    void aboutPage();
-    QLabel *aboutFacts_[5] = {};           // live, boot default, saved for boot, new value, state
-    tunerail::Rail *rail_ = nullptr;       // Experimental: the groups beside the table; a narrow window shows the tabs instead
-    dials::Ring *changed_ = nullptr;       // Experimental: how many settings are changed now
-    QWidget *partsHost_ = nullptr, *filterHost_ = nullptr;
-    QPushButton *conflictKey_ = nullptr;
-    bool wideColumns_ = true;              // all columns of the table: the panel beside it is away
-    void fitColumns(const RowSection &section);
-    void countChecked();
-    QTimer *countTimer_ = nullptr;
-    QString aboutKey_;
-    void jumpToSetting(const QString &query);
     bool focusSettingKey(const QString &key);
     static void revealRow(const Row &r);
     QString pendingNavigationKey_;
@@ -197,6 +178,7 @@ private:
     void updateLaunchPreview();
     void updateGameSceneNote();
     void saveUndervolt();
+    static QString draftFile();
     void draftWorkspace();
     void restoreStartupDraft();
     bool startupDraftChecked_ = false;
@@ -226,6 +208,10 @@ private:
     QJsonObject collectValues() const;
     QJsonObject valuesToApply(const QString &home = {}) const;  // what Apply takes: home as in applySelected()
     QJsonObject collectRun() const;
+    void loadRun(const QJsonObject &run);
+    void loadGameRun();
+    std::optional<QJsonObject> savedRun_;  // the launch page as the game preset holds it
+    QString runPreset_;
     /// How a preset's rows were filled by loadPresetObject.
     struct Fill { int preset = 0, boot = 0, live = 0, unchecked = 0, radios = 0; };
     /// Loads a preset into the rows. With `fillDefaults` every row the preset leaves out is checked
@@ -278,6 +264,7 @@ private:
     void watchCalibration(const QString &id);
     void stopCalibrationNow();
     void verifyPresetNow();
+    void verifyPreset(const QString &name);
     void startPresetVerification(const QString &name, const QJsonObject &values, const QJsonObject &criteria);
     void showVerificationHistory();
     /// Status line of a scheduled / running / finished boot calibration (world-readable files, no helper call).
@@ -319,7 +306,7 @@ private:
     QLabel *banner_ = nullptr, *bannerDetail_ = nullptr, *status_ = nullptr, *bootLabel_ = nullptr;
     QJsonArray reportedConflicts_;
     QStringList reportedDrift_;
-    QString reportedDriftCandidates_;
+    QString reportedDriftCandidates_, firmware_, swapTiers_;
     QLabel *conflictBanner_ = nullptr;  // hardware policy and swap tier diagnostics (read-only)
     SceneEngine *scenes_ = nullptr;
     QPushButton *defaultsBtn_ = nullptr;
@@ -358,8 +345,6 @@ private:
     QHash<QString, QWidget *> homeHolders_;
     QHash<QString, QLabel *> homeBootStatus_;
     QHash<QString, QPushButton *> homeBootLoad_;
-    QLineEdit *settingSearch_ = nullptr;
-    QStringListModel *settingSearchModel_ = nullptr;
     QTimer *poll_ = nullptr, *statusTimer_ = nullptr;
     QString loadedPreset_;
     /// Autotune record ("autotune", "summary") of what the editor was last filled from; empty for a preset

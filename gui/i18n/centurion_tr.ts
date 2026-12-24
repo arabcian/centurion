@@ -18888,6 +18888,14 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message><source>CCD0 only</source><translation>Yalnızca CCD0</translation></message>
         <message><source>All CCDs</source><translation>Bütün CCD’ler</translation></message>
         <message><source>Apply to all</source><translation>Hepsine uygula</translation></message>
+        <message><source>The values written at boot wait here now. Press Apply to write them.</source><translation>Açılışta yazılan değerler şimdi burada bekliyor. Yazmak için Uygula'ya bas.</translation></message>
+        <message><source>This page already has the values written at boot.</source><translation>Bu sayfadaki değerler zaten açılışta yazılanlarla aynı.</translation></message>
+        <message><source>Also at boot</source><translation>Açılışta da</translation></message>
+        <message><source>Write the changed settings of this page at every start of the system too? The rest of what is written at boot stays as it is.</source><translation>Bu sayfanın değişen ayarları sistemin her açılışında da yazılsın mı? Açılışta yazılan diğer değerler olduğu gibi kalır.</translation></message>
+        <message><source>Risky settings are among them: %1. A bad value would be written before you can sign in.</source><translation>Aralarında riskli ayarlar var: %1. Kötü bir değer, sen oturum açamadan yazılır.</translation></message>
+        <message><source>Write at boot</source><translation>Açılışta yaz</translation></message>
+        <message><source>The power profile changed meanwhile, so the proposal no longer fits. Work it out again.</source><translation>Bu arada güç profili değişti, öneri artık uymuyor. Yeniden hesaplat.</translation></message>
+        <message><source>Everything Centurion changed is back at its stock value.</source><translation>Centurion'un değiştirdiği her şey stok değerine döndü.</translation></message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -51964,5 +51972,452 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>memory use rises a lot</source><translation>bellek kullanımı çok artar</translation></message>
         <message><source>Close to stock</source><translation>Stoka yakın</translation></message>
         <message><source>%1 %2</source><translation>%1 %2</translation></message>
+    </context>
+    <context>
+        <name>knobs</name>
+        <message><source>Measured as a group</source><translation>Grup olarak ölçüldü</translation></message>
+        <message><source>Not measured</source><translation>Ölçülmedi</translation></message>
+    </context>
+    <context>
+        <name>knobs::ChangeRow</name>
+        <message><source>%1 to %2</source><translation>%1, yeni değer %2</translation></message>
+    </context>
+    <context>
+        <name>knobs::Heads</name>
+        <message><source>Effects were not measured on this computer.</source><translation>Etkiler bu bilgisayarda ölçülmedi.</translation></message>
+        <message><source>Calibrate…</source><translation>Kalibre et…</translation></message>
+        <message><source>Setting</source><translation>Ayar</translation></message>
+        <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>Take</source><translation>Al</translation></message>
+        <message><source>Now → proposed</source><translation>Şimdi → önerilen</translation></message>
+        <message><source>Now → then</source><translation>Şimdi → sonra</translation></message>
+        <message><source>Why</source><translation>Neden</translation></message>
+        <message><source>What it does</source><translation>Ne yapar</translation></message>
+        <message><source>Based on</source><translation>Dayanağı</translation></message>
+    </context>
+    <context>
+        <name>knobs::Row</name>
+        <message><source>Take the waiting change back</source><translation>Bekleyen değişiklikten vazgeç</translation></message>
+        <message><source>Put the stock value in the editor</source><translation>Stok değeri kutuya yaz</translation></message>
+        <message><source>waiting</source><translation>bekliyor</translation></message>
+        <message><source>Stock: %1
+Now: %2</source><translation>Stok: %1
+Şimdi: %2</translation></message>
+        <message><source>unknown</source><translation>bilinmiyor</translation></message>
+    </context>
+    <context>
+        <name>optimizestudio::Page</name>
+        <message><source>Nothing was measured on this computer yet. Press to calibrate.</source><translation>Bu bilgisayarda henüz ölçüm yok. Kalibre etmek için bas.</translation></message>
+        <message><source>The bar compares the running settings with the stock ones, the white line shows where the waiting changes lead. It is the calibration's model of your computer, not FPS and not percent.</source><translation>Çubuk çalışan ayarları stok ayarlarla karşılaştırır, beyaz çizgi bekleyen değişikliklerin nereye götürdüğünü gösterir. Bu, kalibrasyonun bilgisayarın için kurduğu modeldir; FPS ya da yüzde değildir.</translation></message>
+        <message><source>Undo last change</source><translation>Son değişikliği geri al</translation></message>
+        <message><source>Back to stock</source><translation>Stoka dön</translation></message>
+        <message><source>Everything Centurion changed</source><translation>Centurion'un değiştirdiği her şey</translation></message>
+        <message><source>Write every setting as it was at boot…</source><translation>Her ayarı açılıştaki haline getir…</translation></message>
+        <message><source>Writes back the value every changed setting had before Centurion touched it.</source><translation>Değişen her ayarın Centurion dokunmadan önceki değerini geri yazar.</translation></message>
+        <message><source>The ways back to the values this computer started with.</source><translation>Bu bilgisayarın açıldığı değerlere dönmenin yolları.</translation></message>
+        <message><source>Settings</source><translation>Ayarlar</translation></message>
+        <message><source>Autotune</source><translation>Otomatik ayar</translation></message>
+        <message><source>Presets</source><translation>Ön ayarlar</translation></message>
+        <message><source>History</source><translation>Geçmiş</translation></message>
+        <message><source>Essential</source><translation>Önemli</translation></message>
+        <message><source>Changed</source><translation>Değişen</translation></message>
+        <message><source>All</source><translation>Tümü</translation></message>
+        <message><source>Essential: the settings most people need, and those that matter on this computer.
+Changed: waiting and away from stock, in every group.
+All: everything this computer offers.</source><translation>Önemli: çoğu kişiye gereken ve bu bilgisayarda fark yaratan ayarlar.
+Değişen: bütün gruplarda bekleyenler ve stoktan farklı olanlar.
+Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
+        <message><source>Details</source><translation>Ayrıntılar</translation></message>
+        <message><source>Find a preset</source><translation>Ön ayar ara</translation></message>
+        <message><source>Find a setting in the history</source><translation>Geçmişte ayar ara</translation></message>
+        <message><source>Find a setting or a problem</source><translation>Ayar ya da sorun ara</translation></message>
+        <message><source>just now</source><translation>az önce</translation></message>
+        <message><source>%1 min ago</source><translation>%1 dk önce</translation></message>
+        <message><source>%1 h ago</source><translation>%1 saat önce</translation></message>
+        <message numerus="yes"><source>Trying: %n new setting(s)</source><translation><numerusform>Deneniyor: %n yeni ayar</numerusform></translation></message>
+        <message><source>Trying new settings</source><translation>Yeni ayarlar deneniyor</translation></message>
+        <message><source>Keep them if everything runs well. Are sound, picture and mouse smooth?</source><translation>Her şey yolundaysa tut. Ses, görüntü ve fare akıcı mı?</translation></message>
+        <message><source>The helper is not installed</source><translation>Yardımcı program kurulu değil</translation></message>
+        <message><source>Expected at %1. Run install.sh or the ebuild.</source><translation>Beklenen yer: %1. install.sh ya da ebuild'i çalıştır.</translation></message>
+        <message><source>The saved originals cannot be read</source><translation>Kaydedilen özgün değerler okunamıyor</translation></message>
+        <message><source>Do not assume that the system runs with its original values.</source><translation>Sistemin özgün değerleriyle çalıştığını varsayma.</translation></message>
+        <message><source>Game mode</source><translation>Oyun modu</translation></message>
+        <message><source>Game mode: %1</source><translation>Oyun modu: %1</translation></message>
+        <message><source>Taken back when the game closes</source><translation>Oyun kapanınca geri alınır</translation></message>
+        <message><source>Everything is at its stock value</source><translation>Her şey stok değerinde</translation></message>
+        <message><source>Centurion changes no setting</source><translation>Centurion hiçbir ayarı değiştirmiyor</translation></message>
+        <message numerus="yes"><source>%n setting(s) changed by hand</source><translation><numerusform>%n ayar elle değiştirildi</numerusform></translation></message>
+        <message><source>%1, changed by hand</source><translation>%1, elle değiştirilmiş</translation></message>
+        <message><source>%1 is active</source><translation>%1 etkin</translation></message>
+        <message numerus="yes"><source>%n setting(s) away from stock</source><translation><numerusform>%n ayar stoktan farklı</numerusform></translation></message>
+        <message><source>, all in place</source><translation>, hepsi yerinde</translation></message>
+        <message><source>by hand</source><translation>elle</translation></message>
+        <message><source>by Autotune</source><translation>Otomatik ayar ile</translation></message>
+        <message><source>by a scene</source><translation>bir sahne ile</translation></message>
+        <message><source>by game mode</source><translation>oyun modu ile</translation></message>
+        <message><source>at boot</source><translation>açılışta</translation></message>
+        <message><source>by the guard</source><translation>koruma tarafından</translation></message>
+        <message numerus="yes"><source>Another program changed %n setting(s) afterwards</source><translation><numerusform>Başka bir program sonradan %n ayarı değiştirdi</numerusform></translation></message>
+        <message><source>Show</source><translation>Göster</translation></message>
+        <message><source>Apply again</source><translation>Yeniden uygula</translation></message>
+        <message numerus="yes"><source>%n conflict(s)</source><translation><numerusform>%n çakışma</numerusform></translation></message>
+        <message><source>Running or enabled: %1</source><translation>Çalışan ya da açık: %1</translation></message>
+        <message numerus="yes"><source>%n setting(s) changed</source><translation><numerusform>%n ayar değişti</numerusform></translation></message>
+        <message><source>Nothing was changed since this boot.</source><translation>Bu açılıştan beri bir şey değiştirilmedi.</translation></message>
+        <message numerus="yes"><source>Takes back: %1 (%n setting(s)). This can be undone as well.</source><translation><numerusform>Geri alınacak: %1 (%n ayar). Bu da geri alınabilir.</numerusform></translation></message>
+        <message><source>Decided by “%1”</source><translation>“%1” belirliyor</translation></message>
+        <message><source>The stock value of this setting is not known.</source><translation>Bu ayarın stok değeri bilinmiyor.</translation></message>
+        <message><source>Writing…</source><translation>Yazılıyor…</translation></message>
+        <message><source>The helper is not installed.</source><translation>Yardımcı program kurulu değil.</translation></message>
+        <message><source>A calibration is running. Its measurements need the settings as they are.</source><translation>Kalibrasyon sürüyor. Ölçümler için ayarların olduğu gibi kalması gerekiyor.</translation></message>
+        <message><source>Risky settings can be tried when the game is closed.</source><translation>Riskli ayarlar oyun kapanınca denenebilir.</translation></message>
+        <message><source>The settings changed meanwhile. Look again, then apply.</source><translation>Bu arada ayarlar değişti. Yeniden bak, sonra uygula.</translation></message>
+        <message><source>“%1” belongs to a drive that could not be identified. Nothing was written.</source><translation>“%1” tanınamayan bir diske ait. Hiçbir şey yazılmadı.</translation></message>
+        <message><source>Apply</source><translation>Uygula</translation></message>
+        <message><source>“%1” is in place already.</source><translation>“%1” zaten yerinde.</translation></message>
+        <message><source>Apply preset</source><translation>Ön ayarı uygula</translation></message>
+        <message><source>“%1” changes settings that can make the computer unstable: %2.</source><translation>“%1” bilgisayarı kararsız yapabilecek ayarları değiştiriyor: %2.</translation></message>
+        <message><source>The kernel or another program put a different value there.</source><translation>Çekirdek ya da başka bir program oraya farklı bir değer koydu.</translation></message>
+        <message><source>Nothing changed: %1</source><translation>Hiçbir şey değişmedi: %1</translation></message>
+        <message><source>the helper gave no reason</source><translation>yardımcı program neden bildirmedi</translation></message>
+        <message><source>Nothing changed: the kernel did not accept “%1”.</source><translation>Hiçbir şey değişmedi: çekirdek “%1” ayarını kabul etmedi.</translation></message>
+        <message><source>Not every old value could be written back. Use “Back to stock”.</source><translation>Eski değerlerin hepsi geri yazılamadı. “Stoka dön”ü kullan.</translation></message>
+        <message><source>Applying failed and not every old value could be written back. Check the values, then use “Back to stock”.</source><translation>Uygulama başarısız oldu ve eski değerlerin hepsi geri yazılamadı. Değerlere bak, sonra “Stoka dön”ü kullan.</translation></message>
+        <message numerus="yes"><source>%n setting(s) written, </source><translation><numerusform>%n ayar yazıldı, </numerusform></translation></message>
+        <message numerus="yes"><source>%n not accepted by the kernel</source><translation><numerusform>%n ayarı çekirdek kabul etmedi</numerusform></translation></message>
+        <message numerus="yes"><source>Undone: %n setting(s) as before.</source><translation><numerusform>Geri alındı: %n ayar eskisi gibi.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) written, all read back.</source><translation><numerusform>%n ayar yazıldı, hepsi okunup doğrulandı.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) written.</source><translation><numerusform>%n ayar yazıldı.</numerusform></translation></message>
+        <message><source>No answer came: the old values are back.</source><translation>Yanıt gelmedi: eski değerler geri geldi.</translation></message>
+        <message><source>Keep</source><translation>Tut</translation></message>
+        <message><source>Take back</source><translation>Geri al</translation></message>
+        <message><source>The time was over: the old values are back.</source><translation>Süre dolmuştu: eski değerler geri geldi.</translation></message>
+        <message><source>Taking it back failed: %1</source><translation>Geri alınamadı: %1</translation></message>
+        <message numerus="yes"><source>Kept: %n setting(s).</source><translation><numerusform>%n ayar kalıcı oldu.</numerusform></translation></message>
+        <message><source>The old values are back.</source><translation>Eski değerler geri geldi.</translation></message>
+        <message><source>Those values are back already.</source><translation>O değerler zaten yerinde.</translation></message>
+        <message numerus="yes"><source>Apply %n change(s)</source><translation><numerusform>%n değişikliği uygula</numerusform></translation></message>
+        <message><source>Take back now</source><translation>Şimdi geri al</translation></message>
+        <message><source>Keep these settings · %1</source><translation>Bu ayarları tut · %1</translation></message>
+        <message><source>Taking back…</source><translation>Geri alınıyor…</translation></message>
+        <message numerus="yes"><source>Without an answer the old values are written back in %n second(s)</source><translation><numerusform>Yanıt vermezsen eski değerler %n saniye sonra geri yazılır</numerusform></translation></message>
+        <message><source>The old values are being written back</source><translation>Eski değerler geri yazılıyor</translation></message>
+        <message><source>Discard</source><translation>Vazgeç</translation></message>
+        <message><source>Save as preset…</source><translation>Ön ayar olarak kaydet…</translation></message>
+        <message><source>Also at boot…</source><translation>Açılışta da…</translation></message>
+        <message><source>No waiting changes</source><translation>Bekleyen değişiklik yok</translation></message>
+        <message numerus="yes"><source>%n change(s) waited here last time</source><translation><numerusform>Geçen sefer burada %n değişiklik bekliyordu</numerusform></translation></message>
+        <message><source>Bring back</source><translation>Geri getir</translation></message>
+        <message><source>Change a value: it waits here. Nothing is written before you press Apply.</source><translation>Bir değeri değiştir, burada bekler. Sen Uygula'ya basmadan hiçbir şey yazılmaz.</translation></message>
+        <message><source>Forecast: %1</source><translation>Tahmin: %1</translation></message>
+        <message><source>None of these values was measured on this computer</source><translation>Bu değerlerin hiçbiri bu bilgisayarda ölçülmedi</translation></message>
+        <message><source>tried for 20 seconds first</source><translation>önce 20 saniye denenir</translation></message>
+        <message><source>%1/%2 measured</source><translation>%1/%2 ölçülü</translation></message>
+        <message><source>Risky settings are among them: they are tried for 20 seconds first.</source><translation>Aralarında riskli ayarlar var: önce 20 saniye denenir.</translation></message>
+        <message><source>Working out what this does…</source><translation>Ne değişeceği hesaplanıyor…</translation></message>
+        <message><source>Written at once, and easy to undo.</source><translation>Hemen yazılır, geri alması kolaydır.</translation></message>
+        <message><source>Save to the preset</source><translation>Ön ayara kaydet</translation></message>
+        <message><source>These options are read once, when the system starts. Copy the line into your boot loader.</source><translation>Bu seçenekler yalnız sistem açılırken okunur. Satırı önyükleyicine kopyala.</translation></message>
+        <message><source>No preset is chosen for games</source><translation>Oyunlar için ön ayar seçilmedi</translation></message>
+        <message><source>Choose one</source><translation>Birini seç</translation></message>
+        <message><source>The launch boost is saved in “%1”</source><translation>Başlatma ayarları “%1” içinde saklanıyor</translation></message>
+        <message><source>Edit in Settings</source><translation>Ayarlar'da düzenle</translation></message>
+        <message><source>Working it out…</source><translation>Hesaplanıyor…</translation></message>
+        <message><source>Work out a proposal</source><translation>Öneri hesapla</translation></message>
+        <message><source>This only reads. Nothing is written.</source><translation>Bu yalnız okur. Hiçbir şey yazılmaz.</translation></message>
+        <message><source>Nothing to change</source><translation>Değişecek bir şey yok</translation></message>
+        <message><source>Tried for 20 seconds first. Not proven yet: saved as a preset, it can be measured against stock.</source><translation>Önce 20 saniye denenir. Henüz kanıtlanmadı: ön ayar olarak kaydedersen stokla karşılaştırmalı ölçülebilir.</translation></message>
+        <message><source>This computer already runs with the proposal.</source><translation>Bilgisayar zaten önerilen ayarlarla çalışıyor.</translation></message>
+        <message><source>Save the current state…</source><translation>Şu anki durumu kaydet…</translation></message>
+        <message><source>Already in place</source><translation>Zaten yerinde</translation></message>
+        <message numerus="yes"><source>%n risky setting(s): tried for 20 seconds first</source><translation><numerusform>%n riskli ayar: önce 20 saniye denenir</numerusform></translation></message>
+        <message><source>Afterwards the system is exactly this preset: other changes go back to stock.</source><translation>Sonunda sistem tam olarak bu ön ayar olur: diğer değişiklikler stoka döner.</translation></message>
+        <message><source>These records stay on this computer.</source><translation>Bu kayıtlar bu bilgisayarda kalır.</translation></message>
+        <message numerus="yes"><source>%n change(s) already wait in Settings. Replace them?</source><translation><numerusform>Ayarlar'da zaten %n değişiklik bekliyor. Yerlerine bunlar mı gelsin?</numerusform></translation></message>
+        <message><source>Replace</source><translation>Değiştir</translation></message>
+        <message numerus="yes"><source>%n of these settings are on the pages of System tools and were left out.</source><translation><numerusform>Bu ayarların %n tanesi Sistem araçları sayfalarında, onlar alınmadı.</numerusform></translation></message>
+        <message><source>Everything is at its stock value: there is nothing to save.</source><translation>Her şey stok değerinde: kaydedilecek bir şey yok.</translation></message>
+        <message><source>Save as preset</source><translation>Ön ayar olarak kaydet</translation></message>
+        <message><source>Name (letters, digits, space, _ - .):</source><translation>Ad (harf, rakam, boşluk, _ - .):</translation></message>
+        <message><source>This name cannot be used for a preset.</source><translation>Bu ad ön ayar için kullanılamaz.</translation></message>
+        <message><source>“%1” exists already. Overwrite it?</source><translation>“%1” zaten var. Üzerine yazılsın mı?</translation></message>
+        <message><source>Overwrite</source><translation>Üzerine yaz</translation></message>
+        <message><source>Could not save: %1</source><translation>Kaydedilemedi: %1</translation></message>
+        <message numerus="yes"><source>“%1” saved with %n setting(s).</source><translation><numerusform>“%1” %n ayarla kaydedildi.</numerusform></translation></message>
+        <message><source>not measured</source><translation>ölçülmedi</translation></message>
+        <message><source>not worked out</source><translation>hesaplanamadı</translation></message>
+        <message><source>working out…</source><translation>hesaplanıyor…</translation></message>
+        <message><source>How fast the cores run and how deeply they sleep. More speed costs heat, noise and battery life.</source><translation>Çekirdeklerin ne kadar hızlı çalıştığı ve ne kadar derin uyuduğu. Daha çok hız ısı, gürültü ve pil ömrüne mal olur.</translation></message>
+        <message><source>When memory is given up, compressed or written to disk. Most short freezes under load start here.</source><translation>Belleğin ne zaman bırakılacağı, sıkıştırılacağı ya da diske yazılacağı. Yük altındaki kısa donmaların çoğu burada başlar.</translation></message>
+        <message><source>Which program runs next, on which core and for how long. This decides how quickly the computer answers while it is busy.</source><translation>Sırada hangi programın, hangi çekirdekte ve ne kadar çalışacağı. Bilgisayar meşgulken ne kadar çabuk yanıt vereceğini belirler.</translation></message>
+        <message><source>How requests to the drives are ordered and bundled. NVMe drives need little help, slow drives need more.</source><translation>Disk isteklerinin nasıl sıralanıp birleştirildiği. NVMe diskler az, yavaş diskler çok yardım ister.</translation></message>
+        <message><source>How packets are queued and sent. Matters for ping and Wi-Fi, hardly for download speed.</source><translation>Paketlerin nasıl sıraya konup gönderildiği. Ping ve Wi-Fi için önemlidir, indirme hızını pek etkilemez.</translation></message>
+        <message><source>How PCIe, USB, sound and graphics devices save power. Too much saving causes crackling and slow wake-ups.</source><translation>PCIe, USB, ses ve grafik aygıtlarının nasıl güç tasarrufu yaptığı. Fazla tasarruf cızırtıya ve yavaş uyanmaya yol açar.</translation></message>
+        <message><source>Which devices may sleep while they are idle.</source><translation>Boştayken hangi aygıtların uyuyabileceği.</translation></message>
+        <message><source>How often the kernel looks for hardware errors. Useful while an undervolt is being tested.</source><translation>Çekirdeğin donanım hatalarına ne sıklıkla baktığı. Voltaj düşürme denenirken işe yarar.</translation></message>
+        <message><source>Keep Wi-Fi and Bluetooth power management off</source><translation>Wi-Fi ve Bluetooth güç yönetimi kapalı kalsın</translation></message>
+        <message><source>applied at once, before every preset and scene</source><translation>hemen uygulanır, her ön ayar ve sahneden önce gelir</translation></message>
+        <message><source>Game Launch</source><translation>Oyun başlatma</translation></message>
+        <message><source>Boot Options</source><translation>Açılış seçenekleri</translation></message>
+        <message><source>Waiting for Apply</source><translation>Uygulanmayı bekleyenler</translation></message>
+        <message><source>Changed by another program afterwards</source><translation>Sonradan başka bir programın değiştirdikleri</translation></message>
+        <message><source>Away from stock</source><translation>Stoktan farklı olanlar</translation></message>
+        <message><source>Nothing was found. You can also type a problem, such as “stutter”, “battery” or “sound”.</source><translation>Bir şey bulunamadı. “Takılma”, “pil” ya da “ses” gibi bir sorun da yazabilirsin.</translation></message>
+        <message><source>Every setting of this page is at its stock value, and nothing is waiting.</source><translation>Bu sayfadaki her ayar stok değerinde, bekleyen bir şey de yok.</translation></message>
+        <message numerus="yes"><source>%n more changed setting(s) on the pages of System tools.</source><translation><numerusform>Sistem araçları sayfalarında %n değişen ayar daha var.</numerusform></translation></message>
+        <message numerus="yes"><source>%n more setting(s) for experts in %1.</source><translation><numerusform>%1 içinde %n uzman ayarı daha var.</numerusform></translation></message>
+        <message><source>Show all</source><translation>Tümünü göster</translation></message>
+        <message numerus="yes"><source>%n more setting(s) do not exist on this kernel or hardware.</source><translation><numerusform>%n ayar daha bu çekirdekte ya da donanımda yok.</numerusform></translation></message>
+        <message><source>Also offered by this kernel, unknown to Centurion and shown only: %1</source><translation>Bu çekirdeğin sunduğu ama Centurion'un tanımadığı, yalnız gösterilenler: %1</translation></message>
+        <message><source>Conflicts</source><translation>Çakışmalar</translation></message>
+        <message><source>Limits set by the firmware</source><translation>Aygıt yazılımının koyduğu sınırlar</translation></message>
+        <message><source>Swap, in the order of use</source><translation>Takas alanları, kullanım sırasıyla</translation></message>
+        <message><source>Press a setting to see what it does, what was measured here and where its value comes from.</source><translation>Ne yaptığını, burada ne ölçüldüğünü ve değerinin nereden geldiğini görmek için bir ayara bas.</translation></message>
+        <message><source>More</source><translation>Devamı</translation></message>
+        <message><source>The last write failed: %1</source><translation>Son yazma başarısız: %1</translation></message>
+        <message><source>“%1” decides over this setting while it waits.</source><translation>“%1” beklerken bu ayarı o belirler.</translation></message>
+        <message><source>Can cost stability, heat or idle power. It is tried for 20 seconds first.</source><translation>Kararlılığa, ısıya ya da boştaki güce mal olabilir. Önce 20 saniye denenir.</translation></message>
+        <message><source>On this computer</source><translation>Bu bilgisayarda</translation></message>
+        <message numerus="yes"><source>Measured against stock · %n run(s) · Linux %1</source><translation><numerusform>Stoka göre ölçüldü · %n koşu · Linux %1</numerusform></translation></message>
+        <message><source>Measured only together with: %1</source><translation>Yalnız bununla birlikte ölçüldü: %1</translation></message>
+        <message><source>This value was not measured.</source><translation>Bu değer ölçülmedi.</translation></message>
+        <message><source>Not measured.</source><translation>Ölçülmedi.</translation></message>
+        <message><source>Nothing was measured on this computer yet.</source><translation>Bu bilgisayarda henüz ölçüm yok.</translation></message>
+        <message><source>Calibrate…</source><translation>Kalibre et…</translation></message>
+        <message><source>Measured values · press to use one</source><translation>Ölçülen değerler · seçmek için bas</translation></message>
+        <message><source>(stock)</source><translation>(stok)</translation></message>
+        <message><source>Where the value comes from</source><translation>Değer nereden geliyor</translation></message>
+        <message><source>Not present on this kernel or hardware.</source><translation>Bu çekirdekte ya da donanımda yok.</translation></message>
+        <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>Now</source><translation>Şimdi</translation></message>
+        <message><source>readable by root only</source><translation>yalnız root okuyabilir</translation></message>
+        <message><source>Written at boot</source><translation>Açılışta yazılan</translation></message>
+        <message><source>Waiting</source><translation>Bekleyen</translation></message>
+        <message><source>Written to</source><translation>Yazılan yer</translation></message>
+        <message><source>Copy the path</source><translation>Yolu kopyala</translation></message>
+        <message numerus="yes"><source>%n file(s)</source><translation><numerusform>%n dosya</numerusform></translation></message>
+        <message><source>The drive behind this setting could not be identified, so it is not written.</source><translation>Bu ayarın diski tanınamadı, bu yüzden yazılmaz.</translation></message>
+        <message><source>The drive is known for this boot only. A preset asks again after a restart.</source><translation>Disk yalnız bu açılış için tanınıyor. Yeniden başlatınca ön ayar tekrar sorar.</translation></message>
+        <message><source>Bound to this very drive, also after a restart.</source><translation>Yeniden başlatsan da tam bu diske bağlı kalır.</translation></message>
+        <message><source>At its stock value</source><translation>Stok değerinde</translation></message>
+        <message><source>Saved in “%1”. The next game start uses it.</source><translation>“%1” içine kaydedildi. Bir sonraki oyun başlangıcı bunu kullanır.</translation></message>
+        <message><source>Gaming</source><translation>Oyun</translation></message>
+        <message><source>steady frames, quick input</source><translation>düzgün kareler, çabuk girdi</translation></message>
+        <message><source>Desktop</source><translation>Masaüstü</translation></message>
+        <message><source>quick and cool every day</source><translation>her gün çevik ve serin</translation></message>
+        <message><source>Throughput</source><translation>İş hacmi</translation></message>
+        <message><source>compiling, encoding, computing</source><translation>derleme, kodlama, hesaplama</translation></message>
+        <message><source>Battery</source><translation>Pil</translation></message>
+        <message><source>long battery life, little heat</source><translation>uzun pil ömrü, az ısı</translation></message>
+        <message><source>What should get better?</source><translation>Ne iyileşsin?</translation></message>
+        <message><source>What the proposal rests on</source><translation>Öneri neye dayanıyor</translation></message>
+        <message><source>Calibration</source><translation>Kalibrasyon</translation></message>
+        <message><source>measured on this computer</source><translation>bu bilgisayarda ölçüldü</translation></message>
+        <message><source>Game measurements</source><translation>Oyun ölçümleri</translation></message>
+        <message><source>frame times of your games</source><translation>oyunlarının kare süreleri</translation></message>
+        <message><source>How it is worked out</source><translation>Nasıl hesaplansın</translation></message>
+        <message><source>Power profile</source><translation>Güç profili</translation></message>
+        <message><source>Depth of the search</source><translation>Arama derinliği</translation></message>
+        <message><source>What counts how much…</source><translation>Neyin ne kadar önemi var…</translation></message>
+        <message><source>Weights</source><translation>Ağırlıklar</translation></message>
+        <message><source>A benchmark is not a game. With this comparison every other start of a game skips the game preset, so your own games show whether the preset helps. Autotune then trusts the settings more that also helped here.</source><translation>Kıyaslama programı oyun değildir. Bu karşılaştırma açıkken bir oyunun her ikinci başlangıcı oyun ön ayarını atlar; ön ayarın işe yarayıp yaramadığını kendi oyunların gösterir. Otomatik ayar da burada işe yarayan ayarlara daha çok güvenir.</translation></message>
+        <message><source>Read recorded frame times…</source><translation>Kaydedilen kare sürelerini oku…</translation></message>
+        <message><source>Work out again</source><translation>Yeniden hesapla</translation></message>
+        <message><source>not measured yet</source><translation>henüz ölçülmedi</translation></message>
+        <message numerus="yes"><source>%n session(s)</source><translation><numerusform>%n oturum</numerusform></translation></message>
+        <message numerus="yes"><source>%n run(s)</source><translation><numerusform>%n koşu</numerusform></translation></message>
+        <message numerus="yes"><source>%n game(s) compared</source><translation><numerusform>%n oyun karşılaştırıldı</numerusform></translation></message>
+        <message><source>no game compared yet</source><translation>henüz oyun karşılaştırılmadı</translation></message>
+        <message><source>The best of the values measured on this computer for this goal.</source><translation>Bu bilgisayarda ölçülen değerler arasında bu amaca en uygunu.</translation></message>
+        <message><source>Working out a proposal for %1…</source><translation>%1 için öneri hesaplanıyor…</translation></message>
+        <message><source>No proposal for %1 yet</source><translation>%1 için henüz öneri yok</translation></message>
+        <message><source>The measurements of this computer and the rules for its hardware are weighed. This takes from a second to a few minutes.</source><translation>Bu bilgisayarın ölçümleri ve donanımının kuralları tartılıyor. Bir saniye ile birkaç dakika arası sürer.</translation></message>
+        <message><source>%1: nothing to change</source><translation>%1: değişecek bir şey yok</translation></message>
+        <message numerus="yes"><source>%n change(s) proposed for %1</source><translation><numerusform>%1 için %n değişiklik öneriliyor</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) are right already.</source><translation><numerusform>%n ayar zaten doğru.</numerusform></translation></message>
+        <message><source>%1 of the changes rest on measurements, %2 on rules for this hardware.</source><translation>Değişikliklerin %1 tanesi ölçüme, %2 tanesi bu donanımın kurallarına dayanıyor.</translation></message>
+        <message><source>worked out %1</source><translation>hesaplandı: %1</translation></message>
+        <message><source>You can go on working meanwhile.</source><translation>Bu sırada çalışmaya devam edebilirsin.</translation></message>
+        <message><source>Autotune looks at your processor, memory, drives and at what the calibration measured, then proposes only the settings worth changing for this goal. You see each one with its reason and decide. Nothing is written before you press Apply, and the result is tried for 20 seconds first.</source><translation>Otomatik ayar işlemcine, belleğine, disklerine ve kalibrasyonun ölçtüklerine bakar, sonra yalnız bu amaç için değiştirmeye değer ayarları önerir. Her birini nedeniyle görür, kararı sen verirsin. Sen Uygula'ya basmadan hiçbir şey yazılmaz, sonuç da önce 20 saniye denenir.</translation></message>
+        <message><source>unknown</source><translation>bilinmiyor</translation></message>
+        <message><source>stock</source><translation>stok</translation></message>
+        <message><source>Not part of this proposal, so it goes back.</source><translation>Bu öneride yok, o yüzden eskiye döner.</translation></message>
+        <message><source>Measured</source><translation>Ölçüm</translation></message>
+        <message><source>Rule</source><translation>Kural</translation></message>
+        <message><source>Going back to stock</source><translation>Stoka dönüyor</translation></message>
+        <message><source>Every setting of this proposal is in place already.</source><translation>Bu önerideki her ayar zaten yerinde.</translation></message>
+        <message><source>In place already</source><translation>Zaten yerinde</translation></message>
+        <message><source>Not possible here, and why</source><translation>Burada olmayanlar ve nedeni</translation></message>
+        <message><source>What will happen</source><translation>Ne olacak</translation></message>
+        <message><source>1. The proposal is worked out. This only reads.
+2. You look at the changes and switch off what you do not want.
+3. Apply writes them for 20 seconds. Without your answer the old values come back.</source><translation>1. Öneri hesaplanır. Bu yalnız okur.
+2. Değişikliklere bakar, istemediğini kapatırsın.
+3. Uygula onları 20 saniyeliğine yazar. Yanıt vermezsen eski değerler geri gelir.</translation></message>
+        <message><source>Would you like another balance?</source><translation>Başka bir denge ister misin?</translation></message>
+        <message numerus="yes"><source>%n different</source><translation><numerusform>%n farklı</numerusform></translation></message>
+        <message><source>memory</source><translation>bellek</translation></message>
+        <message><source>The proposal</source><translation>Öneri</translation></message>
+        <message><source>More performance</source><translation>Daha çok performans</translation></message>
+        <message><source>Less memory</source><translation>Daha az bellek</translation></message>
+        <message><source>Cooler and quieter</source><translation>Daha serin ve sessiz</translation></message>
+        <message><source>No other balance was worked out. A deeper search finds them.</source><translation>Başka denge hesaplanmadı. Daha derin bir arama bulur.</translation></message>
+        <message><source>Nothing was measured on this computer, so everything here rests on rules.</source><translation>Bu bilgisayarda ölçüm yok, buradaki her şey kurallara dayanıyor.</translation></message>
+        <message numerus="yes"><source>%n choice(s) rest on rules. Measuring longer can put measurements in their place.</source><translation><numerusform>%n seçim kurallara dayanıyor. Daha uzun ölçüm bunların yerine ölçüm koyabilir.</numerusform></translation></message>
+        <message><source>Results</source><translation>Sonuçlar</translation></message>
+        <message><source>No game was compared yet. It takes at least two starts without and one with the preset, and their recorded frame times.</source><translation>Henüz oyun karşılaştırılmadı. Ön ayarsız en az iki, ön ayarlı bir başlangıç ve kaydedilmiş kare süreleri gerekir.</translation></message>
+        <message><source>%1 starts without, %2 with the preset. Shorter frame times are better.</source><translation>Ön ayarsız %1, ön ayarlı %2 başlangıç. Kısa kare süresi daha iyidir.</translation></message>
+        <message><source>Frame time shorter by</source><translation>Kare süresi şu kadar kısaldı</translation></message>
+        <message><source>Slowest 1% shorter by</source><translation>En yavaş %1 şu kadar kısaldı</translation></message>
+        <message><source>Steadier by</source><translation>Şu kadar düzgünleşti</translation></message>
+        <message><source>Against now</source><translation>Şimdiye göre</translation></message>
+        <message><source>Against stock</source><translation>Stoka göre</translation></message>
+        <message numerus="yes"><source>%n setting(s)</source><translation><numerusform>%n ayar</numerusform></translation></message>
+        <message><source>active</source><translation>etkin</translation></message>
+        <message><source>Mine</source><translation>Benimkiler</translation></message>
+        <message><source>Ready-made</source><translation>Hazır olanlar</translation></message>
+        <message><source>Waiting for approval</source><translation>Onay bekliyor</translation></message>
+        <message><source>No preset</source><translation>Ön ayar yok</translation></message>
+        <message><source>No preset has this name.</source><translation>Bu adda ön ayar yok.</translation></message>
+        <message numerus="yes"><source>%n setting(s) differ from now</source><translation><numerusform>%n ayar şimdikinden farklı</numerusform></translation></message>
+        <message><source>This is how the computer runs now</source><translation>Bilgisayar şimdi zaten böyle çalışıyor</translation></message>
+        <message><source>Not in this preset, so back to stock</source><translation>Bu ön ayarda yok, stoka döner</translation></message>
+        <message numerus="yes"><source>%n more setting(s) of this preset have the stock value.</source><translation><numerusform>Bu ön ayarın %n ayarı daha stok değerinde.</numerusform></translation></message>
+        <message numerus="yes"><source>%n more setting(s) already have the value of this preset.</source><translation><numerusform>%n ayar daha zaten bu ön ayarın değerinde.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) of this preset do not exist on this computer.</source><translation><numerusform>Bu ön ayarın %n ayarı bu bilgisayarda yok.</numerusform></translation></message>
+        <message><source>Not finished</source><translation>Bitmedi</translation></message>
+        <message><source>The last measurement (%1) did not finish.</source><translation>Son ölçüm (%1) bitmedi.</translation></message>
+        <message><source>Proven</source><translation>Kanıtlandı</translation></message>
+        <message><source>Better than stock for %1, measured %2.</source><translation>%1 için stoktan iyi, ölçüm: %2.</translation></message>
+        <message><source>Made it worse</source><translation>Kötüleştirdi</translation></message>
+        <message><source>Worse than stock for %1, measured %2.</source><translation>%1 için stoktan kötü, ölçüm: %2.</translation></message>
+        <message><source>No difference found</source><translation>Fark bulunamadı</translation></message>
+        <message><source>Measured %1 for %2: no difference from stock that can be relied on.</source><translation>Ölçüm: %1, amaç: %2. Stoktan güvenilir bir farkı yok.</translation></message>
+        <message><source>Not measured yet</source><translation>Henüz ölçülmedi</translation></message>
+        <message><source>Four rounds of stock and preset in turn show whether it helps.</source><translation>Stok ve ön ayar sırayla dört tur ölçülünce işe yarayıp yaramadığı görülür.</translation></message>
+        <message><source>Where it is used</source><translation>Nerede kullanılıyor</translation></message>
+        <message><source>Written at every boot</source><translation>Her açılışta yazılır</translation></message>
+        <message><source>Stored for the start of the system. Asks for the administrator password.</source><translation>Sistemin açılışı için saklanır. Yönetici parolasını sorar.</translation></message>
+        <message><source>When a game starts</source><translation>Oyun başlayınca</translation></message>
+        <message><source>Applied when the first game starts, and taken back when the last one closes.</source><translation>İlk oyun başlayınca uygulanır, sonuncusu kapanınca geri alınır.</translation></message>
+        <message><source>No scene uses it.</source><translation>Hiçbir sahne kullanmıyor.</translation></message>
+        <message><source>Scenes: %1</source><translation>Sahneler: %1</translation></message>
+        <message><source>Does it help?</source><translation>İşe yarıyor mu?</translation></message>
+        <message><source>Measure…</source><translation>Ölç…</translation></message>
+        <message><source>Measure again…</source><translation>Yeniden ölç…</translation></message>
+        <message><source>Only an approved preset can be measured.</source><translation>Yalnız onaylı ön ayar ölçülebilir.</translation></message>
+        <message><source>Approval</source><translation>Onay</translation></message>
+        <message><source>Approved: it can be applied without the PIN, by scenes and by game mode.</source><translation>Onaylı: PIN istemeden, sahneler ve oyun modu tarafından uygulanabilir.</translation></message>
+        <message><source>Not approved yet. Scenes and game mode apply approved presets only.</source><translation>Henüz onaylı değil. Sahneler ve oyun modu yalnız onaylı ön ayarları uygular.</translation></message>
+        <message><source>Changed since it was approved.</source><translation>Onaylandıktan sonra değişti.</translation></message>
+        <message><source>Approve…</source><translation>Onayla…</translation></message>
+        <message><source>“%1” is approved.</source><translation>“%1” onaylandı.</translation></message>
+        <message><source>Check the approvals again</source><translation>Onayları yeniden denetle</translation></message>
+        <message><source>Copy…</source><translation>Kopyala…</translation></message>
+        <message><source>Delete</source><translation>Sil</translation></message>
+        <message><source>Ready-made presets cannot be deleted.</source><translation>Hazır ön ayarlar silinemez.</translation></message>
+        <message><source>Copy preset</source><translation>Ön ayarı kopyala</translation></message>
+        <message><source>This name is taken or cannot be used.</source><translation>Bu ad kullanılıyor ya da uygun değil.</translation></message>
+        <message><source>“%1” was made. It needs approval before it can be applied.</source><translation>“%1” oluşturuldu. Uygulanabilmesi için onay gerekiyor.</translation></message>
+        <message><source>“%1” is then written early at every start of the system.</source><translation>Böylece “%1” sistemin her açılışında erkenden yazılır.</translation></message>
+        <message><source>It takes the place of “%1”.</source><translation>“%1” yerine geçer.</translation></message>
+        <message><source>unnamed</source><translation>adsız</translation></message>
+        <message><source>Risky settings are among them: %1. A bad value would be written before you can sign in.</source><translation>Aralarında riskli ayarlar var: %1. Kötü bir değer, sen oturum açamadan yazılır.</translation></message>
+        <message><source>Write at boot</source><translation>Açılışta yaz</translation></message>
+        <message><source>Not stored: %1</source><translation>Saklanmadı: %1</translation></message>
+        <message><source>Stored without %1: the safety check refused them.</source><translation>Şunlar olmadan saklandı: %1. Güvenlik denetimi onları reddetti.</translation></message>
+        <message><source>“%1” is written at every boot.</source><translation>“%1” her açılışta yazılacak.</translation></message>
+        <message><source>Nothing is written at boot any more.</source><translation>Artık açılışta hiçbir şey yazılmıyor.</translation></message>
+        <message><source>Everything</source><translation>Hepsi</translation></message>
+        <message><source>You</source><translation>Sen</translation></message>
+        <message><source>Scenes</source><translation>Sahneler</translation></message>
+        <message><source>Boot</source><translation>Açılış</translation></message>
+        <message><source>Taken back by itself</source><translation>Kendiliğinden geri alınan</translation></message>
+        <message><source>Who changed it?</source><translation>Kim değiştirdi?</translation></message>
+        <message><source>Trial taken back</source><translation>Deneme geri alındı</translation></message>
+        <message><source>The guard took values back</source><translation>Koruma değerleri geri aldı</translation></message>
+        <message><source>Undone</source><translation>Geri alındı</translation></message>
+        <message><source>Written as at boot</source><translation>Açılıştaki haline getirildi</translation></message>
+        <message><source>Everything back to stock</source><translation>Her şey stoka döndü</translation></message>
+        <message><source>“%1” written at boot</source><translation>“%1” açılışta yazıldı</translation></message>
+        <message><source>Game mode ended</source><translation>Oyun modu bitti</translation></message>
+        <message><source>Game mode started</source><translation>Oyun modu başladı</translation></message>
+        <message><source>Game mode started with “%1”</source><translation>Oyun modu “%1” ile başladı</translation></message>
+        <message><source>A scene took the settings back</source><translation>Bir sahne ayarları geri aldı</translation></message>
+        <message><source>A scene applied “%1”</source><translation>Bir sahne “%1” uyguladı</translation></message>
+        <message><source>Autotune applied</source><translation>Otomatik ayar uygulandı</translation></message>
+        <message><source>Changed by hand</source><translation>Elle değiştirildi</translation></message>
+        <message><source>“%1” applied</source><translation>“%1” uygulandı</translation></message>
+        <message><source>Taken back</source><translation>Geri alındı</translation></message>
+        <message numerus="yes"><source>%n not accepted</source><translation><numerusform>%n kabul edilmedi</numerusform></translation></message>
+        <message><source>Done</source><translation>Tamam</translation></message>
+        <message><source>Tried</source><translation>Denendi</translation></message>
+        <message><source>Incomplete</source><translation>Eksik</translation></message>
+        <message><source>Today</source><translation>Bugün</translation></message>
+        <message><source>Yesterday</source><translation>Dün</translation></message>
+        <message><source>nothing changed</source><translation>hiçbir şey değişmedi</translation></message>
+        <message numerus="yes"><source>%n setting(s): %1</source><translation><numerusform>%n ayar: %1</numerusform></translation></message>
+        <message><source>Nothing was changed yet. Every change of these settings is noted here, whoever makes it.</source><translation>Henüz bir şey değiştirilmedi. Bu ayarlardaki her değişiklik, kim yaparsa yapsın, buraya yazılır.</translation></message>
+        <message><source>Nothing here for this choice.</source><translation>Bu seçim için kayıt yok.</translation></message>
+        <message><source>The new values were tried and not kept, so the old ones were written back.</source><translation>Yeni değerler denendi ama tutulmadı, eskileri geri yazıldı.</translation></message>
+        <message><source>Every program had to wait too long after the change, so the values were taken back.</source><translation>Değişiklikten sonra bütün programlar çok uzun bekledi, bu yüzden değerler geri alındı.</translation></message>
+        <message><source>Not accepted by the kernel: %1</source><translation>Çekirdeğin kabul etmedikleri: %1</translation></message>
+        <message><source>What changed</source><translation>Ne değişti</translation></message>
+        <message numerus="yes"><source>and %n more</source><translation><numerusform>ve %n tane daha</numerusform></translation></message>
+        <message><source>Autotune remembers that this had to be taken back and is more careful with these settings.</source><translation>Otomatik ayar bunun geri alındığını hatırlar ve bu ayarlarda daha dikkatli olur.</translation></message>
+        <message><source>Press an entry to see what it changed.</source><translation>Neyi değiştirdiğini görmek için bir kayda bas.</translation></message>
+        <message><source>Technical details</source><translation>Teknik ayrıntılar</translation></message>
+        <message><source>Transaction journal…</source><translation>İşlem günlüğü…</translation></message>
+        <message><source>Sources and conflicts…</source><translation>Kaynaklar ve çakışmalar…</translation></message>
+        <message><source>Compare two saved states…</source><translation>Kayıtlı iki durumu karşılaştır…</translation></message>
+        <message><source>Go back to before this</source><translation>Bunun öncesine dön</translation></message>
+        <message><source>Open the old values</source><translation>Eski değerleri aç</translation></message>
+        <message><source>The values from before are put into Settings. Nothing is written before you press Apply there.</source><translation>Önceki değerler Ayarlar'a konur. Orada Uygula'ya basmadan hiçbir şey yazılmaz.</translation></message>
+        <message><source>This computer offers none of these settings.</source><translation>Bu bilgisayar bu ayarların hiçbirini sunmuyor.</translation></message>
+        <message><source>Everything in this preset is the stock value.</source><translation>Bu ön ayardaki her şey stok değerinde.</translation></message>
+        <message><source>Every value of this preset is in place.</source><translation>Bu ön ayarın bütün değerleri yerinde.</translation></message>
+        <message numerus="yes"><source>%n go(es) back to stock.</source><translation><numerusform>%n tanesi stoka dönüyor.</numerusform></translation></message>
+    </context>
+    <context>
+        <name>TuneReasons</name>
+        <message><source>64 KB folios off (kernel default): no partially used large folios.</source><translation>64 KB sayfa öbekleri kapalı (çekirdek varsayılanı): yarım kullanılan büyük öbek kalmaz.</translation></message>
+        <message><source>APST off: an idle NVMe never needs to wake from a deep state; ~0.5-1 W more at idle.</source><translation>APST kapalı: boştaki NVMe derin uykudan uyanmak zorunda kalmaz; boşta 0,5-1 W fazla harcar.</translation></message>
+        <message><source>All C-states enabled: sleeping cores give their share of the power budget to the busy ones (boost headroom).</source><translation>Bütün uyku düzeyleri açık: uyuyan çekirdekler güç paylarını meşgul olanlara bırakır.</translation></message>
+        <message><source>Arch/Fedora value: some Proton games exceed the old 65530 mapping limit; only a per-process count, no memory is reserved.</source><translation>Arch ve Fedora'nın değeri: bazı Proton oyunları eski 65530 sınırını aşar. Yalnız bir sayaç sınırıdır, bellek ayırmaz.</translation></message>
+        <message><source>BBR models bandwidth/RTT instead of reacting to loss: steadier latency on Wi-Fi and long routes.</source><translation>BBR paket kaybına tepki vermek yerine hattı modeller: Wi-Fi'de ve uzak sunucularda gecikme daha düzgün olur.</translation></message>
+        <message><source>CCD0 carries the 3D V-Cache and hosts the game (see launch affinity): most aggressive boost.</source><translation>3D V-Cache CCD0'da ve oyun orada çalışıyor: en istekli hızlanma.</translation></message>
+        <message><source>CCD1 is the frequency die: during a game it only runs IRQs, kernel work and background tasks, so it gets an efficient EPP and leaves package power to the V-Cache die.</source><translation>CCD1 yüksek saatli taraf: oyun sırasında yalnız kesmeleri ve arka plan işlerini yürütür. Verimli EPP alır, gücü V-Cache tarafına bırakır.</translation></message>
+        <message><source>Classic load balancing: spread for performance instead of packing on efficient cores.</source><translation>Klasik yük dağıtımı: işleri verimli çekirdeklere yığmak yerine performans için yayar.</translation></message>
+        <message><source>Codec always powered: no pop, no wake delay.</source><translation>Ses çipi hep açık: pat sesi ve uyanma gecikmesi olmaz.</translation></message>
+        <message><source>Controller follows the codec's power saving.</source><translation>Ses denetleyicisi çipin güç tasarrufunu izler.</translation></message>
+        <message><source>Device interrupts land on the frequency die, not on the game's cores.</source><translation>Aygıt kesmeleri oyunun çekirdeklerine değil, yüksek saatli tarafa gider.</translation></message>
+        <message><source>Driver-managed iGPU clocks ('low' is not stable on this iGPU).</source><translation>Tümleşik GPU saatlerini sürücü yönetir ('low' bu GPU'da kararlı değil).</translation></message>
+        <message><source>EPP boost: cores leave the efficient EPP point the moment a frame's work arrives - shorter ramp, steadier frame times.</source><translation>EPP desteği: çekirdekler kare işi gelir gelmez verimli noktadan çıkar. Daha çabuk hızlanır, kare süreleri daha düzgün olur.</translation></message>
+        <message><source>Efficient floor: frequencies below lowest_nonlinear cost wake-up latency for almost no saving.</source><translation>Verimli taban: bunun altındaki saatler neredeyse hiç tasarruf etmeden uyanma gecikmesi getirir.</translation></message>
+        <message><source>Flash only: no reordering, lowest per-request latency and CPU cost.</source><translation>Yalnız flash disk var: sıralama yapılmaz, istek başına gecikme ve işlemci yükü en düşük olur.</translation></message>
+        <message><source>Full preemption: a woken game/audio/input thread runs almost immediately.</source><translation>Tam kesinti: uyanan oyun, ses ya da girdi iş parçacığı neredeyse anında çalışır.</translation></message>
+        <message><source>Games have large working sets: new threads prefer the V-Cache die.</source><translation>Oyunlar çok veriyle çalışır: yeni iş parçacıkları V-Cache tarafını yeğler.</translation></message>
+        <message><source>Governor 'powersave' hands the decision to EPP (performance would pin EPP to 0 and make the EPP row moot).</source><translation>'powersave' kararı EPP'ye bırakır ('performance' EPP'yi sıfıra sabitler ve ayarını boşa çıkarır).</translation></message>
+        <message><source>Huge pages only where a program asks (madvise): no silent RSS growth at idle; Proton/DXVK, JVMs and databases already opt in.</source><translation>Büyük sayfa yalnız isteyen programa: boşta bellek sessizce büyümez. Proton/DXVK, Java ve veritabanları zaten ister.</translation></message>
+        <message><source>Kernel default: khugepaged collapses opted-in ranges even when mostly empty (bounded here because THP is madvise-only).</source><translation>Çekirdek varsayılanı: isteyen programların alanları çoğu boşken bile birleştirilir (THP yalnız isteyene olduğu için sınırlı kalır).</translation></message>
+        <message><source>Laptop: no wake-latency cap - capping deep idle would steal boost headroom from the game's cores and add heat.</source><translation>Dizüstü: uyanma gecikmesine sınır yok. Derin uykuyu kısıtlamak oyunun çekirdeklerinden hız payı çalar ve ısı ekler.</translation></message>
+        <message><source>No 1000x throttle for split-lock accesses (some Windows games and emulators trigger it).</source><translation>Bölünmüş kilit erişimleri binlerce kat yavaşlatılmaz (bazı Windows oyunları ve emülatörler bunu yapar).</translation></message>
+        <message><source>Per-session scheduling groups: a background build cannot starve the desktop/game.</source><translation>Oturum başına zamanlama grubu: arka plandaki bir derleme masaüstünü ya da oyunu aç bırakamaz.</translation></message>
+        <message><source>Preferred cores first: light loads run on the best-binned cores.</source><translation>Önce en iyi çekirdekler: hafif yükler en hızlı çekirdeklerde çalışır.</translation></message>
+        <message><source>Producer/consumer thread hand-offs (game &lt;-&gt; render/audio, compositor &lt;-&gt; client) run back-to-back on warm caches; the kernel commit enabling it gives exactly this reason. Not measured on X3D by this tool.</source><translation>Birbirine iş veren iş parçacıkları (oyun ile çizim ya da ses) art arda, sıcak önbellekte çalışır. X3D üzerinde bu araçla ölçülmedi.</translation></message>
+        <message><source>Radio never dozes between beacons: no 802.11 power-save ping spikes; ~0.5 W more.</source><translation>Wi-Fi iki sinyal arasında uyuklamaz: güç tasarrufu yüzünden ping sıçramaz; yaklaşık 0,5 W fazla harcar.</translation></message>
+        <message><source>Single NUMA node: balancing would only sample page faults for nothing.</source><translation>Tek bellek düğümü var: dengeleme boşuna iş çıkarır.</translation></message>
+        <message><source>This goal sets EPP explicitly; with dynamic EPP on the kernel would refuse or override it.</source><translation>Bu amaç EPP'yi kendisi belirler; dinamik EPP açıkken çekirdek bunu reddeder ya da ezer.</translation></message>
+        <message><source>Timers of idle CPUs move to awake ones: idle cores stay in deep C-states (their headroom feeds boost).</source><translation>Boştaki çekirdeklerin zamanlayıcıları uyanık olanlara geçer: boştakiler derin uykuda kalır.</translation></message>
+        <message><source>Turbo on: full single- and multi-thread clock range.</source><translation>Turbo açık: tek ve çok iş parçacığında tam saat aralığı.</translation></message>
+        <message><source>Unbound kernel work (writeback, crypto, fs) runs on the frequency die, not beside the game.</source><translation>Çekirdeğin arka plan işleri (yazma, şifreleme, dosya sistemi) oyunun yanında değil, yüksek saatli tarafta çalışır.</translation></message>
+        <message><source>Under a power or thermal limit firmware sheds boost first and holds the nominal clock (kernel default): sustained games and builds keep their base performance instead of collapsing to the idle floor.</source><translation>Güç ya da ısı sınırında önce turbo bırakılır, taban saat korunur: uzun oyunlar ve derlemeler en düşük saate çakılmaz.</translation></message>
+        <message><source>amd-pstate active (EPP): CPPC firmware picks the clock per core in µs; every goal below is expressed through EPP.</source><translation>amd-pstate etkin (EPP): saati her çekirdek için aygıt yazılımı mikrosaniyeler içinde seçer; hedefler EPP ile bildirilir.</translation></message>
+        <message><source>fq pacing, the qdisc BBR was designed for.</source><translation>fq paket aralığını ayarlar; BBR bunun için tasarlandı.</translation></message>
+        <message><source>khugepaged at the kernel's pace (4096 pages every 10 s).</source><translation>khugepaged çekirdeğin hızında çalışır (10 saniyede 4096 sayfa).</translation></message>
+        <message><source>s2idle (modern standby): resumes in about a second, the suspend path current laptops and their drivers are validated on; drains more overnight than S3.</source><translation>s2idle (modern bekleme): bir saniyede uyanır, güncel dizüstüler bununla sınanır. Gece boyunca S3'ten çok pil harcar.</translation></message>
+        <message><source>teo (timer events oriented) picks the right C-state more often on CPUs with few states: fewer too-deep entries under light load, fewer too-shallow ones at idle.</source><translation>teo, az uyku düzeyi olan işlemcilerde doğru düzeyi daha sık seçer: ne gereksiz derin ne de fazla sığ uyku.</translation></message>
+        <message><source>zram is the swap device: zswap in front of it would compress twice.</source><translation>Takas alanı zram: önüne zswap koymak iki kez sıkıştırır.</translation></message>
     </context>
 </TS>

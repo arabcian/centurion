@@ -1076,6 +1076,12 @@ QPushButton#groupKey:checked { background: @NAV_ON; border-color: @EDGE; }
 QPushButton#groupKey:focus { border-color: @ACCENT; }
 QFrame#tuneRow { background: transparent; border: 0; border-bottom: 1px solid @HILITE; }
 QFrame#tuneRow[on="true"] { background: @ACCENT_TINT2; border: 0; border-radius: 11px; }
+QFrame#tunePopup { background: @BG1; border: 1px solid @EDGE; border-radius: @PANEL_Rpx; }
+QFrame#sideRule { background: @HILITE; border: 0; }
+QPushButton#knobUndo { padding: 0; min-height: 0; }
+QFrame#actionBar[trial="true"] { border-color: @WARN; }
+QComboBox[staged="true"], Int64SpinBox[staged="true"] { border-color: @ACCENT; }
+QScrollBar[idle="true"]::handle:vertical { background: transparent; }
 QPushButton#scanCell { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 16px; min-height: 0; padding: 0; }
 QPushButton#scanCell:hover { background: @HILITE2; }
 QPushButton#scanCell:focus { border-color: @ACCENT; }

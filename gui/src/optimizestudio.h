@@ -1,0 +1,297 @@
+#pragma once
+// The Experimental face of Optimize: four views (Settings, Autotune, Presets, History) on one frame that never
+// moves. OptimizeTab keeps the rows, the presets and every operation; this page shows them, collects what the user
+// wants as a plan (tuneplan.h) and asks the tab to write it. Nothing is written before the one key at the bottom.
+#include "effectwords.h"
+#include "optimizetab.h"
+#include "tunehistory.h"
+#include "tuneplan.h"
+
+#include <QHash>
+#include <QPointer>
+#include <QSet>
+#include <QTimer>
+#include <QWidget>
+#include <functional>
+#include <optional>
+
+class QLabel;
+class QLineEdit;
+class QProcess;
+class QPushButton;
+class QStackedWidget;
+class QTabBar;
+class QTabWidget;
+class QVBoxLayout;
+namespace dials { class Ring; class GlyphTile; }
+namespace knobs { class ChangeRow; class EventRow; class Heads; class List; class Row; struct Known; }
+namespace optimizeparts { class Balance; class Bar; class Segments; class Trio; }
+namespace tunerail { class Side; }
+
+namespace optimizestudio {
+
+enum class View { Settings, Autotune, Presets, History };
+
+class Page final : public QWidget {
+    Q_OBJECT
+public:
+    /// Controls of the tab that stand on this page.
+    struct Loan { QPushButton *calibration, *inspect, *import, *weights; };
+    /// `pages`: the tab widget that holds what is no list of settings (game launch, boot options, calibration).
+    Page(OptimizeTab *tab, QTabWidget *pages, const Loan &loan);
+    ~Page() override;
+
+    // Called by the tab.
+    void rowsReplaced();                      ///< buildRows made new rows
+    void buildEditors(int section);           ///< gives the rows of one section their editors
+    void rowChanged(OptimizeTab::Row &r);     ///< its value, its editor or what covers it
+    void edited(OptimizeTab::Row &r);         ///< the user turned its editor
+    void stage(const QString &key, const QString &value);  ///< puts a value in the editor, to be applied later
+    void refreshed();                         ///< a readback, the end of an operation, the lock
+    void setTrial(const QJsonObject &trial);  ///< {"id", "deadline_ms"} of a running trial, or empty
+    void say(const QString &text, const char *tone, int ms);
+    void showReport(const QJsonObject &report);
+    void autotuneFailed(const QString &why);
+    bool reveal(const QString &key);          ///< shows a setting of this page and gives its editor the focus
+    void openSettings(int page);              ///< development aid: the group or page with that number
+    void openVerification();                  ///< the calibration page with the verification results
+    void setDrift(const QStringList &keys, const QString &culprits);
+    bool applyNamed(const QString &name, bool confirmRisk);    ///< writes a preset asked for elsewhere, such as in the tray
+    void openPreset(const QString &name);
+    void launchChanged();                     ///< the launch page's values were edited
+    void setFieldSwitches(QWidget *compare, QWidget *record);  ///< the A/B switches, built with the launch page
+    /// The page of one System tools home inside `holder`: its rows, its own bar.
+    void fillHome(const QString &home, QWidget *holder);
+    /// A question whose answer names what it does. Closing the window is "no".
+    static bool ask(QWidget *parent, const QString &title, const QString &text, const QString &yes, bool danger = false);
+
+protected:
+    void resizeEvent(QResizeEvent *e) override;
+    void showEvent(QShowEvent *e) override;
+
+private:
+    using Row = OptimizeTab::Row;
+    enum class Level { Essential, Changed, All };
+    struct Shown { tuneplan::Plan plan; QList<tuneplan::Change> changes; tuneplan::System system; QStringList missing; };
+
+    // Frame
+    QWidget *buildBand();
+    QWidget *buildTabRow();
+    QWidget *panel(QWidget *content, int margin = 8);
+    void setView(View view);
+    void arrange();
+    void showSide(QWidget *from);
+    void update_();                      ///< everything that depends on rows, plans or the state
+    void updateSoon();
+    void updateBand();
+    void updateBars();
+    void updateBalance(const Shown &shown);
+
+    // Rows and values
+    QString title(const Row &r) const;
+    QString brief(const Row &r) const;
+    QString titleOf(const QString &key) const;
+    QString shown(const Row &r, const QString &raw) const;
+    QString shownOf(const QString &key, const QJsonValue &value) const;
+    static QString text(const QJsonValue &v);
+    QJsonValue typed(const Row &r, const QString &raw) const;
+    QString stockOf(const Row &r) const;
+    bool pending(const Row &r) const;
+    bool away(const Row &r) const;       ///< not at its stock value, or held by Centurion
+    knobs::Known known(const QString &key, const QString &value, const QString &stock) const;
+    bool strong(const QString &key) const;
+    void unstage(const QString &key);
+    void undoRow(const QString &key);
+
+    // Plans
+    tuneplan::System system(bool whole) const;
+    tuneplan::Plan rowsPlan(const QString &home) const;
+    tuneplan::Plan viewPlan() const;
+    Shown resolve(const tuneplan::Plan &plan) const;
+    void act();                          ///< the primary key
+    void actSide(int which);
+    void write(const Shown &shown, bool trial, const QString &home = {});
+    void written(const QJsonObject &reply, const Shown &shown, bool tried);
+    void whenUnlocked(std::function<void()> then);
+    void decideTrial(bool keep);
+    void undoLast();
+    void stagePlan(const tuneplan::Plan &plan, const QString &from);
+    void discard(const QString &home = {});
+    void save(const Shown &shown);
+    void saveDraft();
+    QHash<QString, QString> draftValues() const;
+    void bringDraftBack();
+    void saveLaunch();
+    void editInSettings();
+    QJsonObject question(const Shown &shown) const;
+    bool calibrating() const;
+    int pendingCount(const QString &home = {}) const;
+    void link(const QString &to);
+    static QByteArray identity(const Shown &shown);
+    static QString ago(qint64 when);
+    QString blocked(const Shown &shown, bool trial) const;  ///< why the primary key is off, in words
+
+    void arrangeHome(const QString &home);
+
+    // Forecast
+    bool seen() const;
+    void forecastSoon();
+    void forecastNow();
+
+    // Settings
+    QWidget *buildSettings();
+    void fillGroups();
+    void listRows(bool keep);
+    void setLevel(Level level);
+    void choose(const QString &key, bool pressed);
+    void about();
+    void openPage(int index);
+    int pageCount() const;
+
+    // Autotune
+    QWidget *buildAutotune();
+    void fillGoals();
+    void fillReport();
+    void aboutReport();
+    tuneplan::Plan reportPlan(bool everything = false) const;
+    void chooseGoal(const QString &goal);
+    void openEvidence(int which);
+    bool isTaken(const tuneplan::Change &c) const;
+    QJsonObject reportValues() const;    ///< of the chosen balance
+    QString reason(const QString &key) const;
+    void fillMeasurements();
+    const QJsonObject &signature() const;
+
+    // Presets
+    QWidget *buildPresets();
+    void fillPresets();
+    void fillPreset();
+    void aboutPreset();
+    tuneplan::Plan presetPlan(const QString &name) const;
+    QString proof(const QString &name, const QJsonObject &preset, QString *title, const char **tone) const;
+    void withPreset(const std::function<void()> &then);
+    void copyPreset();
+    void setBoot(bool on);
+    void removePreset();
+    QStringList scenesUsing(const QString &name) const;
+
+    // History
+    QWidget *buildHistory();
+    void loadHistory();
+    void fillHistory(bool force = false);
+    void aboutRecord();
+    void bringBack();
+    QString recordTitle(const tunehistory::Record &r) const;
+    QString recordTag(const tunehistory::Record &r) const;
+
+    OptimizeTab *tab_;
+    QTabWidget *pages_;
+    View view_ = View::Settings;
+    QTimer updateTimer_, forecastTimer_, sayTimer_, trialTimer_, draftTimer_;
+    qint64 unlockWanted_ = 0;
+
+    dials::Ring *ring_ = nullptr;
+    QLabel *head_ = nullptr, *sub_ = nullptr;
+    optimizeparts::Balance *balance_ = nullptr;
+    QPushButton *undo_ = nullptr, *stock_ = nullptr, *details_ = nullptr;
+    QLineEdit *search_ = nullptr;
+    QTabBar *tabs_ = nullptr;
+    optimizeparts::Segments *levels_ = nullptr;
+    QWidget *leftPanel_ = nullptr, *middlePanel_ = nullptr, *rightPanel_ = nullptr;
+    QStackedWidget *left_ = nullptr, *middle_ = nullptr, *right_ = nullptr;
+    QVBoxLayout *rightLayout_ = nullptr;
+    optimizeparts::Bar *bar_ = nullptr;
+    QHash<QString, optimizeparts::Bar *> homeBars_;
+    QHash<QString, knobs::List *> homeLists_;
+    QHash<QString, knobs::Heads *> homeHeads_;
+    QPointer<QWidget> popup_;
+
+    // Settings
+    tunerail::Side *groups_ = nullptr;
+    knobs::Heads *heads_ = nullptr;
+    knobs::List *list_ = nullptr;
+    QWidget *settings_ = nullptr;
+    QVBoxLayout *about_ = nullptr;
+    QWidget *wireless_ = nullptr;        ///< the master switch of Wi-Fi and Bluetooth power management
+    bool longHelp_ = false;
+    QString group_, chosen_, aboutSignature_;
+    int page_ = -1;                      ///< of pages_, instead of the list
+    Level level_ = Level::Essential, plainLevel_ = Level::Essential;
+    QSet<QString> listed_;
+    QHash<QString, knobs::Row *> rows_;
+    QHash<QString, QString> refused_;    ///< key -> why the last write did not take it
+    QStringList drift_;
+    QString culprits_;
+    QString editing_;                    ///< the preset whose values were put in the editors
+    QString said_;
+    const char *saidTone_ = nullptr;
+    int draft_ = -1;                     ///< changes waiting since the last run of the program; -1: not looked yet
+
+    // Forecast
+    struct Forecast {
+        enum State { Idle, Working, Ready, NotCalibrated, Failed } state = Idle;
+        effectwords::Effects now, then, change;
+        QStringList unknown;
+        QByteArray key;                  ///< the question these numbers answer
+    } forecast_;
+    QHash<QString, QHash<QString, effectwords::Effects>> table_;
+    QHash<QString, QString> owner_;      ///< setting -> the model row that stands for several of them
+    QByteArray tableKey_, failedKey_;
+    int measuredRows_ = 0;
+    QString measuredKernel_;
+    QPointer<QProcess> asking_;
+
+    // Autotune
+    tunerail::Side *goals_ = nullptr;
+    QLabel *reportTitle_ = nullptr, *reportLine_ = nullptr;
+    QPushButton *again_ = nullptr;
+    knobs::Heads *reportHeads_ = nullptr;
+    knobs::List *reportList_ = nullptr;
+    QVBoxLayout *reportAbout_ = nullptr;
+    QLabel *reportNote_ = nullptr;
+    QWidget *options_ = nullptr, *measurements_ = nullptr, *pagesHost_ = nullptr, *calibrationRow_ = nullptr;
+    QVBoxLayout *games_ = nullptr, *fieldSlot_ = nullptr;
+    Loan loan_;
+    mutable QJsonObject signature_;
+    mutable qint64 signatureStamp_ = -1;
+    struct Report { QJsonObject d; qint64 when = 0; };
+    QHash<QString, Report> reports_;     ///< by goal
+    Report report_;
+    QString goal_, reportSignature_, reportSideSignature_;
+    int evidence_ = 0;                   ///< 1: the calibration, 2: the game measurements, instead of the proposal
+    int balanceIndex_ = -1;              ///< -1: the proposal itself, else an index of its alternatives
+    QHash<QString, bool> taken_;
+    QHash<QString, knobs::ChangeRow *> reportRows_;
+    QString reportChosen_;
+    bool openPlaced_ = false, openLeft_ = false;
+
+    // Presets
+    tunerail::Side *presetKeys_ = nullptr;
+    QLabel *presetTitle_ = nullptr, *presetLine_ = nullptr;
+    optimizeparts::Segments *against_ = nullptr;
+    knobs::Heads *presetHeads_ = nullptr;
+    knobs::List *presetList_ = nullptr;
+    QVBoxLayout *presetAbout_ = nullptr;
+    QString preset_, presetSignature_, presetSideSignature_, presetKeysSignature_;
+
+    // History
+    tunerail::Side *authors_ = nullptr;
+    knobs::List *historyList_ = nullptr;
+    QVBoxLayout *recordAbout_ = nullptr;
+    QList<tunehistory::Record> history_;
+    qint64 historyStamp_ = -1;
+    tunehistory::Who author_ = tunehistory::Who::All;
+    int record_ = -1;                    ///< of history_
+    QString historySignature_, recordSignature_;
+
+    // A running trial
+    QString trial_;
+    qint64 trialDeadline_ = 0;
+    int trialCount_ = 0;
+    bool deciding_ = false;
+    std::optional<tuneplan::Plan> trialPlan_;  ///< what goes back into the editors when it is taken back
+
+    std::function<void()> unlocked_;     ///< goes on once after the PIN
+};
+
+}  // namespace optimizestudio

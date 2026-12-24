@@ -18,6 +18,9 @@ public:
     /// Opt-in only for documented byte-valued keys. Display/storage remain canonical bytes.
     void enableByteUnits();
     void enableTimeUnits(integerunits::TimeUnit canonical);
+    /// Shows a value with the largest unit that divides it ("256 MiB", "500 µs"). Off by default: plain numbers.
+    void setFriendly(bool on) { friendly_ = on; showValue(); }
+    static QString friendly(qint64 value, bool bytes, integerunits::TimeUnit unit);
     bool hasExplicitUnits() const { return byteUnits_ || timeUnit_ != integerunits::TimeUnit::None; }
     /// Clamped to [minimum, maximum]; emits valueChanged when it changes.
     void setValue(qint64 v);
@@ -39,7 +42,8 @@ protected:
 private:
     bool parseEditor(const QString &text, qint64 *out) const;
     bool parseInRange(const QString &text, qint64 *out = nullptr) const;
-    bool byteUnits_ = false;
+    QString display(qint64 value) const { return friendly_ ? friendly(value, byteUnits_, timeUnit_) : QString::number(value); }
+    bool byteUnits_ = false, friendly_ = false;
     integerunits::TimeUnit timeUnit_ = integerunits::TimeUnit::None;
     void commitText();
     void showValue();
