@@ -16,6 +16,8 @@
 #include "consolelog.h"
 #include "combopopupdefer.h"
 #include "dbusapi.h"
+#include "dialoglook.h"
+#include "pindialog.h"
 #include "dialogsizes.h"
 #include "i18n.h"
 #include "mainwindow.h"
@@ -346,6 +348,8 @@ int main(int argc, char **argv) {
         app.installEventFilter(new SpinSelectAll(&app));
         app.installEventFilter(new DialogSizes(&app));
         app.installEventFilter(new ComboPopupDefer(&app));
+        dialoglook::install(app);
+        if (theme::experimentalEnabled()) pindialog::install();
         return simulation::runRealShell(app);
     }
     // Dispatch before settings, device checks, sockets, tray or MainWindow.
@@ -389,6 +393,8 @@ int main(int argc, char **argv) {
     app.installEventFilter(new SpinSelectAll(&app));
     app.installEventFilter(new DialogSizes(&app));
     app.installEventFilter(new ComboPopupDefer(&app));  // before any widget: see combopopupdefer.h
+    dialoglook::install(app);
+    if (theme::experimentalEnabled()) pindialog::install();
 
     const QStringList args = app.arguments();
     if (args.contains("--version") || args.contains("-V")) { std::printf("centurion-experimental %s\n", CENTURION_VERSION); return 0; }

@@ -26,7 +26,7 @@ class QStackedWidget;
 class QTimer;
 
 class SceneEngine;
-namespace experimentalui { class TemperaturePlot; }
+namespace experimentalui { class TemperaturePlot; struct TemperatureLog; }
 namespace livetiles { class Sparkline; class SensorCard; }
 
 namespace dials { class Ring; class Rotor; }
@@ -112,6 +112,8 @@ private:
     QVector<std::function<void()>> onFirstShow_;  // helper reads deferred until the tab is first shown
     QLabel *healthBadge_ = nullptr;
     experimentalui::TemperaturePlot *temperaturePlot_ = nullptr;
+    std::shared_ptr<experimentalui::TemperatureLog> temperatureLog_;
+    std::function<void()> temperatureSummary_;  ///< the numbers over the open chart
     void rebuild();
     // GPU mode (MUX): read once on first show, switched through legion-gpu-helper.
     void readGpuMode();

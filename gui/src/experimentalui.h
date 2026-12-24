@@ -12,6 +12,8 @@ struct HomeTabTest;
 #include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QDateTime>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QIcon>
@@ -30,6 +32,7 @@ struct HomeTabTest;
 #include <QWidget>
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -261,56 +264,79 @@ inline QToolButton *disclosure(const QString &text, QWidget *panel, bool expande
 
 // Graph drawn from existing samples; missing dGPU temperatures intentionally
 // break the line rather than pretending an asleep GPU has a zero temperature.
+/// Temperatures of the last hour. Filled whenever Home reads its sensors anyway, so the chart opens with its past.
+struct TemperatureLog {
+    struct Sample { qint64 ms; std::optional<double> cpu, gpu; };
+    TemperatureLog() { clock.start(); }
+    void append(std::optional<double> cpu, std::optional<double> gpu) {
+        const qint64 now = clock.elapsed();
+        samples.append({now, cpu, gpu});
+        while (!samples.isEmpty() && (samples.size() > 2048 || samples.first().ms < now - 3600000)) samples.removeFirst();
+    }
+    QVector<Sample> samples;
+    QElapsedTimer clock;
+};
+
 class TemperaturePlot : public QWidget {
 public:
-    explicit TemperaturePlot(QWidget *parent = nullptr, QWidget *rangeControl = nullptr)
-        : QWidget(parent), rangeControl_(rangeControl) {
-        clock_.start();
-        // Let the selector share the legend row without losing keyboard focus
-        // or making the chart reserve a second header.
-        if (rangeControl_) {
-            auto *column = new QVBoxLayout(this);
-            column->setContentsMargins(0, 0, 0, 0);
-            column->setSpacing(0);
-            column->addWidget(rangeControl_, 0, Qt::AlignAbsolute | Qt::AlignRight);
-            column->addStretch(1);
-        }
+    explicit TemperaturePlot(QWidget *parent = nullptr, std::shared_ptr<TemperatureLog> log = nullptr)
+        : QWidget(parent), log_(log ? std::move(log) : std::make_shared<TemperatureLog>()), samples_(log_->samples) {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setMouseTracking(true);
         setAccessibleName(QObject::tr("Temperature history"));
-        setToolTip(QObject::tr("CPU and EC GPU temperatures. Missing samples and gaps are not estimated."));
+        setAccessibleDescription(QObject::tr("CPU and EC GPU temperatures. Missing samples and gaps are not estimated."));
     }
     QSize minimumSizeHint() const override {
-        QFont legend = font();
-        legend.setWeight(QFont::DemiBold);
-        const QFontMetrics fm(legend);
-        const int labels = fm.horizontalAdvance(QStringLiteral("CPU  105°"))
-                         + fm.horizontalAdvance(QStringLiteral("GPU  105°")) + 2 * 28;
-        const QSize selector = rangeControl_ ? rangeControl_->sizeHint() : QSize(0, 0);
-        return {labels + theme::GAP_L + selector.width(),
-                std::max(116, selector.height() + 5 * fm.height() + theme::GAP_L)};
+        const QFontMetrics fm(legendFont());
+        const int labels = fm.horizontalAdvance(QStringLiteral("12:34:56")) + 2 * fm.horizontalAdvance(QStringLiteral("CPU  105°")) + 4 * theme::GAP_XL;
+        return {labels, std::max(116, 6 * fm.height() + theme::GAP_L)};
     }
     void append(std::optional<double> cpu, std::optional<double> gpu) {
-        const qint64 now = clock_.elapsed();
-        samples_.append({now, cpu, gpu});
-        while (!samples_.isEmpty() && (samples_.size() > 2048 || samples_.first().ms < now - 3600000)) samples_.removeFirst();
+        log_->append(cpu, gpu);
         update();
     }
     void setRangeMinutes(int minutes) {
         rangeMinutes_ = std::clamp(minutes, 1, 60);
         update();
     }
+    /// Lowest, mean and highest reading of the shown range; nothing without a sample.
+    struct Span { double low = 0, mean = 0, high = 0; };
+    std::optional<Span> span(bool cpu) const {
+        Span s;
+        int n = 0;
+        const qint64 from = log_->clock.elapsed() - qint64(rangeMinutes_) * 60000;
+        for (const auto &sample : samples_) {
+            const auto &value = cpu ? sample.cpu : sample.gpu;
+            if (!value || sample.ms < from) continue;
+            s.low = n ? std::min(s.low, *value) : *value;
+            s.high = n ? std::max(s.high, *value) : *value;
+            s.mean += *value;
+            ++n;
+        }
+        if (!n) return std::nullopt;
+        s.mean /= n;
+        return s;
+    }
+    std::optional<double> latest(bool cpu) const {
+        if (samples_.isEmpty() || log_->clock.elapsed() - samples_.constLast().ms > 6000) return std::nullopt;
+        return cpu ? samples_.constLast().cpu : samples_.constLast().gpu;
+    }
 protected:
+    void mouseMoveEvent(QMouseEvent *e) override { hoverX_ = e->position().x(); update(); }
+    void leaveEvent(QEvent *e) override { QWidget::leaveEvent(e); hoverX_ = -1; update(); }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const int left = fontMetrics().horizontalAdvance(QStringLiteral("100")) + 12;
+        // The same room at both sides, so the chart stands in the middle.
+        const int side = fontMetrics().horizontalAdvance(QStringLiteral("100")) + 12;
         const int lineHeight = fontMetrics().height() + 6;
-        const int headerHeight = rangeControl_ ? std::max(lineHeight, rangeControl_->height()) : lineHeight;
-        const QRectF plot = QRectF(rect()).adjusted(left, headerHeight + theme::GAP_S, -12, -lineHeight);
-        const qint64 now = clock_.elapsed(), rangeMs = qint64(rangeMinutes_) * 60000;
+        const QRectF plot = QRectF(rect()).adjusted(side, lineHeight + theme::GAP_S, -side, -lineHeight);
+        const qint64 now = log_->clock.elapsed(), rangeMs = qint64(rangeMinutes_) * 60000;
         const qint64 firstMs = now - rangeMs;
         if (plot.width() < 30 || plot.height() < 30) return;
         const QColor muted(theme::MUTED), grid(theme::BORDER_SOFT);
+        const auto xOf = [&](qint64 ms) { return plot.right() - (now - ms) * plot.width() / double(rangeMs); };
+        const auto yOf = [&](double t) { return plot.bottom() - (std::clamp(t, 25.0, 105.0) - 25.0) / 80.0 * plot.height(); };
         QFont caption = font();
         if (caption.pointSizeF() > 2) caption.setPointSizeF(caption.pointSizeF() - 1);
         caption.setWeight(QFont::Normal);
@@ -319,87 +345,96 @@ protected:
         const int labelGap = p.fontMetrics().height() + theme::GAP_XS;
         const int step = plot.height() >= 8 * labelGap ? 10 : (plot.height() >= 4 * labelGap ? 20 : 40);
         for (int t = step == 10 ? 30 : 40; t <= 100; t += step) {
-            const double y = plot.bottom() - (t - 25.0) / 80.0 * plot.height();
-            if (y < plot.top() || y > plot.bottom()) continue;
+            const double y = yOf(t);
             p.setPen(QPen(grid, 1, Qt::DashLine));
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
             p.setPen(muted);
-            p.drawText(QRectF(0, y - lineHeight / 2.0, left - 6, lineHeight), Qt::AlignRight | Qt::AlignVCenter, QString::number(t));
+            p.drawText(QRectF(0, y - lineHeight / 2.0, side - 6, lineHeight), Qt::AlignRight | Qt::AlignVCenter, QString::number(t));
         }
         p.setPen(QPen(QColor(theme::BORDER), 1));
         p.drawLine(plot.bottomLeft(), plot.bottomRight());
         p.setPen(muted);
-        p.drawText(QRectF(plot.left(), plot.bottom() + 3, 90, lineHeight), Qt::AlignLeft, QObject::tr("-%1 min").arg(rangeMinutes_));
-        p.drawText(QRectF(plot.right() - 90, plot.bottom() + 3, 90, lineHeight), Qt::AlignRight, QObject::tr("Now"));
+        const QRectF foot(plot.left(), plot.bottom() + 3, plot.width(), lineHeight);
+        p.drawText(foot, Qt::AlignLeft, QObject::tr("-%1 min").arg(rangeMinutes_));
+        p.drawText(foot, Qt::AlignRight, QObject::tr("Now"));
         const auto first = std::lower_bound(samples_.cbegin(), samples_.cend(), firstMs,
             [](const Sample &sample, qint64 ms) { return sample.ms < ms; });
         if (first == samples_.cend()) {
             p.drawText(plot, Qt::AlignCenter, QObject::tr("Waiting for sensor samples"));
             return;
         }
-        // Legend, right-aligned on the caption line, with the live reading of each series.
-        qreal legendRight = rangeControl_ ? rangeControl_->x() - theme::GAP_L : plot.right();
-        auto draw = [&](bool cpu, const QColor &color, const QString &name) {
+        const auto curve = [&](bool cpu, const QColor &color) {
             QPainterPath path;
             bool inSegment = false;
-            std::optional<double> last;
-            qreal x = 0;
             qint64 previousMs = -1;
             for (auto it = first; it != samples_.cend(); ++it) {
-                const auto &sample = *it;
-                const auto &value = cpu ? sample.cpu : sample.gpu;
-                if (!value || (previousMs >= 0 && sample.ms - previousMs > 6000)) inSegment = false;
-                previousMs = sample.ms;
+                const auto &value = cpu ? it->cpu : it->gpu;
+                if (!value || (previousMs >= 0 && it->ms - previousMs > 6000)) inSegment = false;
+                previousMs = it->ms;
                 if (!value) continue;
-                x = plot.right() - (now - sample.ms) * plot.width() / double(rangeMs);
-                const qreal y = plot.bottom() - (std::clamp(*value, 25.0, 105.0) - 25.0) / 80.0 * plot.height();
-                if (inSegment) path.lineTo(x, y);
-                else path.moveTo(x, y);
+                const QPointF at(xOf(it->ms), yOf(*value));
+                if (inSegment) path.lineTo(at);
+                else path.moveTo(at);
                 inSegment = true;
-                last = value;
             }
-            p.setPen(QPen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            p.drawPath(path);
-            const bool live = inSegment && !samples_.isEmpty() && now - samples_.constLast().ms <= 6000;
-            if (live) {  // the live reading: a dot
-                p.setPen(Qt::NoPen);
-                p.setBrush(color);
-                p.drawEllipse(path.currentPosition(), 2.6, 2.6);
-                p.setBrush(Qt::NoBrush);
-            }
-            // "● CPU 62°": the value only while the series is live (an asleep dGPU has none).
-            const QString text = live && last ? QStringLiteral("%1  %2°").arg(name).arg(qRound(*last)) : name;
-            QFont f = p.font();
-            f.setWeight(QFont::DemiBold);
-            p.setFont(f);
-            const qreal w = p.fontMetrics().horizontalAdvance(text);
-            const QRectF label(legendRight - w, 0, w, headerHeight);
-            p.setPen(live ? QColor(theme::FG) : muted);
-            p.drawText(label, Qt::AlignLeft | Qt::AlignVCenter, text);
-            p.setPen(Qt::NoPen);
-            p.setBrush(color);
-            p.drawEllipse(QPointF(label.left() - 9, label.center().y()), 3.2, 3.2);
             p.setBrush(Qt::NoBrush);
-            legendRight = label.left() - 28;
+            p.strokePath(path, QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            if (!inSegment || !latest(cpu)) return;
+            p.setPen(Qt::NoPen);  // the live reading: a dot
+            p.setBrush(color);
+            p.drawEllipse(path.currentPosition(), 3, 3);
         };
-        draw(false, QColor(theme::OK), QStringLiteral("GPU"));
-        draw(true, QColor(theme::INFO), QStringLiteral("CPU"));
-        // Only use the remaining width. A translation or a wider time selector
-        // must never paint over the current temperatures.
-        const QString title = QObject::tr("Temperatures");
-        caption.setWeight(QFont::DemiBold);
-        caption.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
-        p.setFont(caption);
-        p.setPen(muted);
-        if (p.fontMetrics().horizontalAdvance(title) + theme::GAP_S <= legendRight)
-            p.drawText(QRectF(4, 0, legendRight - 4, headerHeight), Qt::AlignLeft | Qt::AlignVCenter, title);
+        const QColor gpuInk(theme::OK), cpuInk(theme::INFO);
+        curve(false, gpuInk);
+        curve(true, cpuInk);
+
+        // The line over the chart, in its middle: what the pointer is on, else the live readings.
+        std::optional<double> cpu = latest(true), gpu = latest(false);
+        QString when;
+        if (hoverX_ >= plot.left() && hoverX_ <= plot.right()) {
+            const qint64 at = now - qint64((plot.right() - hoverX_) / plot.width() * rangeMs);
+            const auto nearest = std::min_element(first, samples_.cend(), [at](const Sample &a, const Sample &b) { return std::abs(a.ms - at) < std::abs(b.ms - at); });
+            cpu.reset();
+            gpu.reset();
+            if (std::abs(nearest->ms - at) <= std::max<qint64>(6000, rangeMs / 100)) { cpu = nearest->cpu; gpu = nearest->gpu; }
+            when = QDateTime::currentDateTime().addMSecs(at - now).toString(QStringLiteral("HH:mm:ss"));
+            p.setPen(QPen(QColor(theme::FG_DIM), 1));
+            p.drawLine(QPointF(hoverX_, plot.top()), QPointF(hoverX_, plot.bottom()));
+            p.setPen(Qt::NoPen);
+            for (const auto &[value, ink] : {std::pair(gpu, gpuInk), std::pair(cpu, cpuInk)})
+                if (value) { p.setBrush(ink); p.drawEllipse(QPointF(xOf(nearest->ms), yOf(*value)), 4, 4); }
+        }
+        p.setFont(legendFont());
+        const QFontMetrics fm(p.font());
+        const auto words = [](const char *name, const std::optional<double> &value) {
+            return value ? QStringLiteral("%1  %2°").arg(QLatin1String(name)).arg(qRound(*value)) : QString::fromLatin1(name);
+        };
+        const QString cpuText = words("CPU", cpu), gpuText = words("GPU", gpu);
+        const int dot = 16, gap = theme::GAP_XL;
+        int x = (width() - (2 * dot + fm.horizontalAdvance(cpuText) + gap + fm.horizontalAdvance(gpuText)
+                            + (when.isEmpty() ? 0 : fm.horizontalAdvance(when) + gap))) / 2;
+        const auto say = [&](const QString &text, const QColor *mark, bool strong) {
+            if (mark) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(*mark);
+                p.drawEllipse(QPointF(x + 4, lineHeight / 2.0), 3.6, 3.6);
+                x += dot;
+            }
+            p.setPen(strong ? QColor(theme::FG) : muted);
+            p.drawText(QRectF(x, 0, fm.horizontalAdvance(text) + 2, lineHeight), Qt::AlignLeft | Qt::AlignVCenter, text);
+            x += fm.horizontalAdvance(text) + gap;
+        };
+        if (!when.isEmpty()) say(when, nullptr, true);
+        say(cpuText, &cpuInk, cpu.has_value());
+        say(gpuText, &gpuInk, gpu.has_value());
     }
 private:
     friend struct ::HomeTabTest;
-    struct Sample { qint64 ms; std::optional<double> cpu, gpu; };
-    QVector<Sample> samples_;
-    QElapsedTimer clock_;
-    QWidget *const rangeControl_;
+    using Sample = TemperatureLog::Sample;
+    QFont legendFont() const { QFont f = font(); f.setWeight(QFont::DemiBold); return f; }
+    std::shared_ptr<TemperatureLog> log_;
+    QVector<Sample> &samples_;
+    double hoverX_ = -1;
     int rangeMinutes_ = 5;
 };
 

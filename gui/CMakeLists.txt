@@ -37,7 +37,7 @@ endif()
 set(CENTURION_HELPER_DIR "/usr/libexec/centurion" CACHE PATH "Installed root helper directory")
 
 set(CENTURION_GUI_SOURCES
-    src/combopopupdefer.h src/dialogsizes.h src/presetstorage.h
+    src/combopopupdefer.h src/dialogsizes.h src/dialoglook.h src/presetstorage.h
     src/simulation.cpp   src/simulation.h
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
     src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
@@ -101,6 +101,7 @@ set(CENTURION_GUI_SOURCES
     src/reportpreview.cpp src/reportpreview.h
     src/userhelper.cpp   src/userhelper.h
     src/unlock.cpp       src/unlock.h
+    src/pindialog.cpp    src/pindialog.h
     src/dgpuusage.cpp    src/dgpuusage.h
     src/bootpage.cpp     src/bootpage.h
     src/nvregdialog.cpp  src/nvregdialog.h

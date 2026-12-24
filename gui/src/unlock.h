@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <functional>
 
 class QWidget;
 
@@ -34,6 +35,10 @@ public:
     void lock(bool keepScenes);
     /// Sets a new PIN (administrator password), then unlocks with it.
     void changePin(QWidget *parent);
+    /// Replaces the plain input dialogs. Gets the note to show and whether a new PIN is wanted (it then asks for it
+    /// twice itself); answers with four digits, or nothing when cancelled.
+    using Prompt = std::function<QString(QWidget *parent, const QString &note, bool create)>;
+    static void setPrompt(Prompt prompt);
 
 Q_SIGNALS:
     void changed(bool unlocked);
@@ -42,7 +47,7 @@ private:
     Manager();
     bool eventFilter(QObject *receiver, QEvent *event) override;
     void askPin(QWidget *parent, const QString &note);
-    void setNewPin(QWidget *parent);
+    void setNewPin(QWidget *parent, const QString &why = {});
     void submitPin(QWidget *parent, const QString &pin, bool retryWrongPin);
     void revokeGrant(bool keepScenes);
     void setUnlocked(bool on);

@@ -16,9 +16,11 @@ namespace shell {
 /// Paints the window's backdrop: a dark (or light) ground with soft pools of the page's colours at the sides,
 /// above and below. Mirrored left to right. Worked out once per page colour, size and palette, then copied.
 class Backdrop final : public QWidget {
+    Q_OBJECT
 public:
     using QWidget::QWidget;
     void setPage(const QString &page);
+    const QString &page() const { return page_; }
 protected:
     void paintEvent(QPaintEvent *event) override;
     void hideEvent(QHideEvent *event) override;
