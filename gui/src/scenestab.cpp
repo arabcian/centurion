@@ -335,27 +335,93 @@ private:
         if (const QSize cell((viewport()->width() - 1) / columns, height); cell != gridSize()) setGridSize(cell);
     }
 };
+
+/// Rows whose height EvenFields sets: a text that wraps in one of them does not size the page by its width.
+class FieldRows final : public QWidget {
+public:
+    bool hasHeightForWidth() const override { return false; }
+};
+
+/// Experimental: the two field panels beside Last Apply share one width of labels and keys and one height of rows.
+/// The rows grow with the panels, up to ROW.
+class EvenFields final : public QObject {
+public:
+    struct Side { QGroupBox *box; QGridLayout *grid; };
+    /// `first` and `last` are the keys at the end of a row, `both` stands where a row has one key in place of the two.
+    EvenFields(QObject *parent, Side left, Side right, QList<QWidget *> first, QList<QWidget *> last, QList<QWidget *> both)
+        : QObject(parent), sides_{left, right}, first_(std::move(first)), last_(std::move(last)), both_(std::move(both)) {
+        for (const Side &s : sides_) {
+            s.box->installEventFilter(this);
+            s.grid->parentWidget()->installEventFilter(this);
+        }
+    }
+protected:
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) align();
+        return false;
+    }
+private:
+    static constexpr int ROW = 46;
+    static int widest(const QList<QWidget *> &keys) {
+        int w = 0;
+        for (const QWidget *key : keys) w = std::max(w, key->sizeHint().width());
+        return w;
+    }
+    void align() {
+        const int gap = sides_[0].grid->horizontalSpacing(), last = widest(last_);
+        const int first = std::max(widest(first_), widest(both_) - gap - last);
+        for (QWidget *key : first_) key->setFixedWidth(first);
+        for (QWidget *key : last_) key->setFixedWidth(last);
+        for (QWidget *key : both_) key->setFixedWidth(first + gap + last);
+        int label = 0, most = 1, field = 0, room = QWIDGETSIZE_MAX;
+        QMap<int, int> need[2];  // the rows in use, with the height of a text that wraps
+        for (int i = 0; i < 2; ++i) {
+            const auto [box, grid] = sides_[i];
+            for (int n = 0; n < grid->count(); ++n) {
+                const auto *item = grid->itemAt(n);
+                if (item->isEmpty()) continue;
+                int row, column, rows, columns;
+                grid->getItemPosition(n, &row, &column, &rows, &columns);
+                if (column == 0) label = std::max(label, item->sizeHint().width());
+                int &high = need[i][row];
+                if (item->hasHeightForWidth()) high = std::max(high, item->heightForWidth(item->geometry().width()));
+                else field = std::max(field, item->sizeHint().height());
+            }
+            most = std::max(most, int(need[i].size()));
+            const QMargins m = box->layout()->contentsMargins();
+            room = std::min(room, box->contentsRect().height() - m.top() - m.bottom() - theme::GAP_XS);
+        }
+        for (int i = 0; i < 2; ++i) {
+            QGridLayout *grid = sides_[i].grid;
+            const int space = grid->verticalSpacing(), even = std::max(field, std::min(ROW, (room + space) / most) - space);
+            int least = -space;
+            grid->setColumnMinimumWidth(0, label);
+            for (int row = 0; row < grid->rowCount(); ++row) {
+                const bool on = need[i].contains(row);
+                grid->setRowMinimumHeight(row, on ? std::max(even, need[i][row]) : 0);
+                if (on) least += std::max(field, need[i][row]) + space;
+            }
+            grid->parentWidget()->setMinimumHeight(least);  // less than the rows have now: the panels can shrink again
+        }
+    }
+    const Side sides_[2];
+    const QList<QWidget *> first_, last_, both_;
+};
 }  // namespace
 
-/// The last apply: a ring with the share of steps that went through, how each kind ended, then the exceptions with
-/// their reasons and the names of the rest.
+/// The last apply: a ring with the share of steps that went through, how each kind ended, the names of the steps that
+/// are fine and, at the bottom edge, the key to the exceptions with their reasons.
 class ScenesTab::ApplyCard final : public QGroupBox {
 public:
     ApplyCard(QLabel *plain, QLabel *none) : QGroupBox(ScenesTab::tr("Last Apply")), plain_(plain), none_(none) {
         glyphs::title(this, "check");
         setProperty("tint", "gpu");
         auto *v = new QVBoxLayout(this);
-        v->setSpacing(theme::GAP_M);
-        ring_ = new dials::Ring(theme::OK, 112);
+        v->setSpacing(theme::GAP_S);
+        ring_ = new dials::Ring(theme::OK, 100);
         head_ = text();
         head_->setAlignment(Qt::AlignCenter);
         counts_ = text();
-        auto *top = new QHBoxLayout;
-        top->setSpacing(theme::GAP_L);
-        top->addStretch(1);
-        top->addWidget(ring_);
-        top->addWidget(counts_, 2);
-        top->addStretch(1);
         trouble_ = new QPushButton;
         trouble_->setObjectName(QStringLiteral("applyExceptions"));
         trouble_->hide();
@@ -365,14 +431,10 @@ public:
         fine_ = text();
         fine_->setAlignment(Qt::AlignCenter);
         for (QLabel *l : {none_, plain_}) l->setAlignment(Qt::AlignCenter);
-        v->addWidget(head_);
+        v->addWidget(ring_, 0, Qt::AlignHCenter);
+        for (QLabel *l : {head_, none_, plain_, counts_, fine_}) v->addWidget(l);
         v->addStretch(1);
-        v->addLayout(top);
-        v->addWidget(none_);
-        v->addWidget(plain_);
         v->addWidget(trouble_, 0, Qt::AlignHCenter);
-        v->addWidget(fine_);
-        v->addStretch(1);
     }
     void show(const SceneTabState &state) {
         using namespace sceneapplysummary;
@@ -421,7 +483,7 @@ public:
         for (const auto &[outcome, n] : std::as_const(kinds))
             rows += QStringLiteral("<tr><td style='color:%1; padding-right:8px'>%2</td><td align='right' style='padding-right:8px'><b>%3</b></td><td>%4</td></tr>")
                         .arg(QLatin1String(ink(of.value(outcome))), mark(of.value(outcome))).arg(n).arg(outcome.toHtmlEscaped());
-        counts_->setText(QStringLiteral("<table cellspacing='0' cellpadding='2'>") + rows + QStringLiteral("</table>"));
+        counts_->setText(QStringLiteral("<table align='center' cellspacing='0' cellpadding='2'>") + rows + QStringLiteral("</table>"));
         details_ = trouble.join(QString());
         trouble_->setText(ScenesTab::tr("Rejected or unconfirmed: %1…").arg(trouble.size()));
         trouble_->setToolTip(troubled.join(QStringLiteral(" · ")) + QLatin1Char('\n') + ScenesTab::tr("Click for the reasons"));
@@ -429,11 +491,22 @@ public:
         QString list;
         for (int i = 0; i < names.size(); ++i) {
             if (i % 3 == 0) list += i ? QStringLiteral("</tr><tr>") : QStringLiteral("<tr>");
+            // A last row that is not full stays even: one name in the middle, two at the sides.
+            if (names.size() > 3 && names.size() % 3 && i == names.size() - 1) list += QStringLiteral("<td></td>");
             list += QStringLiteral("<td style='padding:3px 12px'><span style='color:%1'>✓</span> %2</td>").arg(QLatin1String(theme::OK), names[i].toHtmlEscaped());
         }
         fine_->setText(QStringLiteral("<table align='center' cellspacing='0' cellpadding='0'>") + list + QStringLiteral("</tr></table>"));
         fine_->setVisible(!names.isEmpty());
         fine_->setToolTip(details.join(QLatin1Char('\n')));
+    }
+    /// As high as the texts are at this width; their own hints assume a narrower one and made a low window scroll.
+    QSize minimumSizeHint() const override {
+        return {QGroupBox::minimumSizeHint().width(), layout()->minimumHeightForWidth(width())};
+    }
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QGroupBox::resizeEvent(event);
+        if (event->size().width() != event->oldSize().width()) updateGeometry();
     }
 private:
     static QLabel *text() {
@@ -575,9 +648,11 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             box->setProperty("tint", tint);
             auto *v = new QVBoxLayout(box);
             v->setSizeConstraint(QLayout::SetNoConstraint);
-            fields = new QGridLayout;
+            auto *rows = new FieldRows;
+            fields = new QGridLayout(rows);
+            fields->setContentsMargins(0, 0, 0, 0);
             v->addSpacing(theme::GAP_XS);
-            v->addLayout(fields);
+            v->addWidget(rows);
             v->addStretch(1);
             return box;
         };
@@ -842,12 +917,20 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     scl->addWidget(shortcut_, 1);
     scl->addWidget(scCopilot);
     scl->addWidget(scClear);
-    scl->addWidget(shortcutConfigure_);
+    if (!studio) scl->addWidget(shortcutConfigure_);
     scv->addLayout(scl);
-    scv->addWidget(shortcutNote_);
+    if (!studio) scv->addWidget(shortcutNote_);
     addRow(tr("Shortcut"), scRow, tr("A key combination that applies this scene from anywhere. Click the field and press the keys, then Save. "
                               "It is registered with the desktop (global-shortcuts portal), which may ask you to confirm it and "
                               "can change it later in its own shortcut settings."));
+    if (studio) {  // a row of its own, so that every row has one height
+        auto *noteRow = new QWidget;
+        auto *nl = new QHBoxLayout(noteRow);
+        nl->setContentsMargins(0, 0, 0, 0);
+        nl->addWidget(shortcutNote_, 1);
+        nl->addWidget(shortcutConfigure_);
+        addRow(QString(), noteRow, scRow->toolTip());
+    }
     for (QGridLayout *grid : {performance, g})
         for (int i=0; i<grid->count(); ++i) {
             auto *field = grid->itemAt(i)->widget();
@@ -1314,6 +1397,14 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         noApply_->setWordWrap(true);
         for (QGroupBox *panel : {performancePanel, lightPanel})
             for (QPushButton *key : panel->findChildren<QPushButton *>(QStringLiteral("btnMini"))) key->setObjectName(QString());
+        QList<QWidget *> first{fwCapture_, sbCapture, scCopilot}, last{fwClear_, fanClear_, sbClear, scClear}, both{protect, shortcutConfigure_};
+        if (zone4Capture_) { first << zone4Capture_; last << zone4Clear_; }
+        if (lightBright_) both << lightBright_;
+        for (QWidget *key : first + last + both)
+            if (auto *line = key->parentWidget()->layout(); line != performance && line != surroundings) line->setSpacing(theme::GAP_S);
+        for (QGridLayout *grid : {performance, surroundings}) grid->setHorizontalSpacing(theme::GAP_S);
+        scl->setSpacing(theme::GAP_S);
+        new EvenFields(this, {performancePanel, performance}, {lightPanel, surroundings}, first, last, both);
         applyCard_ = new ApplyCard(lastApply_, noApply_);
         auto *panels = new QVBoxLayout(editor_);
         panels->setContentsMargins(0, 0, 0, 0);
