@@ -204,8 +204,9 @@ private:
             titles = beside ? 1 : titles + 1;
         }
         if (!rows) { boxes_.clear(); return; }
-        const int fixed = titles * above_ + (rows - 1) * gap, lowest = fixed + rows * floor, most = fixed + rows * std::max(floor, 88);
-        const int tall = std::clamp((height() - fixed) / rows, floor, std::max(floor, 88));
+        const int high = std::max(floor, std::clamp(int(wide * 0.8), 88, 130));
+        const int fixed = titles * above_ + (rows - 1) * gap, lowest = fixed + rows * floor, most = fixed + rows * high;
+        const int tall = std::clamp((height() - fixed) / rows, floor, high);
         boxes_.clear();
         double y = above_, left = 0;
         int column = 0;
