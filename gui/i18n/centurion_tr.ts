@@ -5523,6 +5523,10 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
     </context>
     <context>
         <name>MainWindow</name>
+        <message><source>Measurements are running</source><translation>Ölçümler çalışıyor</translation></message>
+        <message><source>These live measurements are still running:</source><translation>Şu canlı ölçümler hâlâ çalışıyor:</translation></message>
+        <message><source>Closing Centurion stops them. To keep them running, minimize the window instead.</source><translation>Centurion’u kapatırsanız bunlar da durur. Çalışmaya devam etmeleri için pencereyi kapatmak yerine simge durumuna küçültün.</translation></message>
+        <message><source>Stop and close</source><translation>Durdur ve kapat</translation></message>
         <message>
             <source>CPU Curve</source>
             <translation>İşlemci Eğrisi</translation>
@@ -43017,8 +43021,8 @@ Etkin kaldığı süre %3 · %4 hata</translation>
             <translation>Canlı</translation>
         </message>
         <message>
-            <source>Sample every five seconds while the page is visible.</source>
-            <translation>Sayfa görünürken beş saniyede bir örnekle.</translation>
+            <source>Sample every five seconds, also while another page is open. Several measurements can run at the same time.</source>
+            <translation>Başka bir sayfa açıkken de beş saniyede bir örnek alır. Birden fazla ölçüm aynı anda çalışabilir.</translation>
         </message>
         <message>
             <source>Save kernel baseline</source>
@@ -43270,6 +43274,25 @@ ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
             <source>Measuring…</source>
             <translation>Ölçülüyor…</translation>
         </message>
+        <message><source>The trace did not work.</source><translation>İzleme çalışmadı.</translation></message>
+        <message><source>The trace is ready.</source><translation>İzleme hazır.</translation></message>
+        <message><source>Its results stand below the cards.</source><translation>Sonuçları kartların altında.</translation></message>
+        <message><source>The SSD counters could not be read.</source><translation>SSD sayaçları okunamadı.</translation></message>
+        <message><source>There is no ratio yet.</source><translation>Henüz bir oran yok.</translation></message>
+        <message><source>Write some data, then choose Measure SSD writes again. The card below says more.</source><translation>Biraz veri yazın, sonra yeniden “SSD yazmalarını ölç”ü seçin. Aşağıdaki kart daha fazlasını söyler.</translation></message>
+        <message><source>The SSD counters were read.</source><translation>SSD sayaçları okundu.</translation></message>
+        <message><source>From the counters you entered</source><translation>Girdiğiniz sayaçlardan</translation></message>
+        <message><source>Raw readings</source><translation>Ham okumalar</translation></message>
+        <message><source>Measure again and again, also while another page is open. Several measurements can run at the same time. The interval is “Home refresh” in Preferences on Home.</source><translation>Başka bir sayfa açıkken de ölçümü yineler. Birden fazla ölçüm aynı anda çalışabilir. Aralık, Ana sayfadaki Tercihler bölümünde bulunan “Ana sayfa yenileme” ayarıdır.</translation></message>
+        <message><source>%1 · running</source><translation>%1 · çalışıyor</translation></message>
+        <message><source>Every %1 s</source><translation>Her %1 saniyede bir</translation></message>
+        <message><source>Not measured yet.</source><translation>Henüz ölçülmedi.</translation></message>
+        <message><source>The limits are Centurion’s own practical values, not a standard.</source><translation>Sınırlar bir standart değil, Centurion’un kendi pratik değerleridir.</translation></message>
+        <message><source>measured %1</source><translation>ölçüm: %1</translation></message>
+        <message><source>Speeds and packet counts are missing: the program “iw” is not installed or gave no answer.</source><translation>Hızlar ve paket sayıları eksik: “iw” programı kurulu değil ya da yanıt vermedi.</translation></message>
+        <message><source>The test did not work. %1</source><translation>Test çalışmadı. %1</translation></message>
+        <message><source>PipeWire could not be asked.</source><translation>PipeWire’a sorulamadı.</translation></message>
+        <message><source>The program “pw-top” is not installed, or PipeWire does not run.</source><translation>“pw-top” programı kurulu değil ya da PipeWire çalışmıyor.</translation></message>
     </context>
     <context>
         <name>healthcenter</name>
