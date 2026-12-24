@@ -63,6 +63,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Lighting, Animate:** Rain, Ripple and Type lighting move too (the last two with made-up typing), and every pulse of Colour pulse has one
   colour and goes dark in between. Messages such as *Profile 2 active* appear inside the keyboard's box and no longer push the page.
 - **Scenes:** *Last Apply* names rejected and unconfirmed options on one small key; it opens a window with the full reasons.
+- **Scenes:** *Last Apply* has its ring at the top in the middle, the results below it and the rejected options at the bottom edge. The panels
+  on both sides share one width of labels, fields and keys and one height of rows.
 - **Health:** Diagnostics has its check and *Run* in the middle of one row, Curve Stability shows its list and the chosen curve in two equal
   cards and marks the curves in effect, and the charts of Misc fill the page while a test runs. Charts have round numbers at their axes.
 - Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.

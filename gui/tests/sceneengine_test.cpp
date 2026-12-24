@@ -3,13 +3,16 @@
 // The test binary is its own pkexec (CENTURION_PRIVILEGED_FIXTURE): started with a helper path it plays the helper.
 #include "../src/bundle.h"
 #include "../src/diagsources.h"
+#include "../src/dials.h"
 #include "../src/mainwindow.h"
+#include "../src/lightingaccess.h"
 #include "../src/notify.h"
 #include "../src/optimizetab.h"
 #include "../src/fwattrtab.h"
 #include "../src/platformprofile.h"
 #include "../src/presetapprovals.h"
 #include "../src/privileged.h"
+#include "../src/reactivelighting.h"
 #include "../src/ryzentab.h"
 #include "../src/sceneicons.h"
 #include "../src/scenes.h"
@@ -846,7 +849,9 @@ int sceneEngineTest(int argc, char **argv) {
             };
             CHECK(pictured(pictured, own.menu_));
             QMenu effects;
-            window.reactiveLighting()->addMenuActions(&effects);
+            LightingAccess access;  // the window has none without the keyboard
+            ReactiveLighting live(access);
+            live.addMenuActions(&effects);
             const auto known = [](const auto &self, const QMenu *menu) -> bool {
                 for (const auto *a : menu->actions())
                     if (!a->isSeparator() && (!trayicons::find(trayicons::EFFECTS, a->data().toString()) || (a->menu() && !self(self, a->menu())))) return false;
@@ -940,6 +945,31 @@ int sceneEngineTest(int argc, char **argv) {
             tab.state_->rejected_.clear();
             tab.syncLastApply();
             CHECK(key->isHidden());
+            // Last Apply: the ring on top in the middle, the key to the rejected options at the bottom edge.
+            tab.state_->steps_ = {{"Fan curve", "verified", "Confirmed by readback", {}}, {"Optimizations", "partial", "Partial or skipped changes", reason}};
+            tab.syncLastApply();
+            wait(100);
+            const auto *card = key->parentWidget();
+            const QWidget *ring = nullptr;
+            for (const auto *w : card->findChildren<QWidget *>()) if (dynamic_cast<const dials::Ring *>(w)) ring = w;
+            CHECK(ring && std::abs(ring->geometry().center().x() - card->rect().center().x()) <= 1);
+            for (const auto *w : card->findChildren<QLabel *>())
+                if (w->isVisible()) CHECK(w->y() > ring->geometry().bottom() && w->geometry().bottom() < key->y());
+            CHECK(card->contentsRect().bottom() - key->geometry().bottom() <= 2 * theme::GAP_L);
+            // The panels beside it: fields and keys at the same places, rows at the same heights.
+            const auto at = [&](const QWidget *w) { return QRect(w->mapTo(&tab, QPoint(0, 0)), w->size()); };
+            const auto inside = [&](const QWidget *w) {
+                const QWidget *box = w;
+                while (!qobject_cast<const QGroupBox *>(box)) box = box->parentWidget();
+                return at(w).translated(-at(box).topLeft());
+            };
+            const QRect profile = inside(tab.profile_), command = inside(tab.command_), clear = inside(tab.fwClear_);
+            const auto *shortcutClear = tab.shortcut_->parentWidget()->findChildren<QPushButton *>().last();
+            CHECK(profile.left() == command.left() && std::abs(profile.right() - command.right()) <= 1);
+            CHECK(clear.width() == inside(shortcutClear).width() && std::abs(clear.right() - inside(shortcutClear).right()) <= 1);
+            CHECK(std::abs(inside(tab.fwSummary_).right() - inside(tab.shortcut_).right()) <= 1);
+            const int pitch = inside(tab.fwSummary_).center().y() - profile.center().y();
+            CHECK(std::abs(inside(tab.shortcutNote_->parentWidget()).center().y() - inside(tab.shortcut_).center().y() - pitch) <= 2);
             CHECK(std::abs((centre.center().x() - before.center().x()) - (after.center().x() - centre.center().x())) <= 2);
         } else {
             int columns = 1;
