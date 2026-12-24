@@ -397,10 +397,11 @@ private:
             QGridLayout *grid = sides_[i].grid;
             const int space = grid->verticalSpacing(), even = std::max(field, std::min(ROW, (room + space) / most) - space);
             int least = -space;
-            grid->setColumnMinimumWidth(0, label);
+            // Only a new value: Qt answers even the same one with another LayoutRequest, which brings us back here without end.
+            if (grid->columnMinimumWidth(0) != label) grid->setColumnMinimumWidth(0, label);
             for (int row = 0; row < grid->rowCount(); ++row) {
                 const bool on = need[i].contains(row);
-                grid->setRowMinimumHeight(row, on ? std::max(even, need[i][row]) : 0);
+                if (const int high = on ? std::max(even, need[i][row]) : 0; grid->rowMinimumHeight(row) != high) grid->setRowMinimumHeight(row, high);
                 if (on) least += std::max(field, need[i][row]) + space;
             }
             grid->parentWidget()->setMinimumHeight(least);  // less than the rows have now: the panels can shrink again
