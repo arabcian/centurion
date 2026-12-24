@@ -81,6 +81,7 @@ public:
         setFixedSize(size, size);
         setAttribute(Qt::WA_TransparentForMouseEvents);
     }
+    void setGlyph(const QString &glyph) { glyph_ = glyph; update(); }
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
@@ -88,7 +89,7 @@ protected:
         tile(p, rect(), glyph_, ink_ ? token(*ink_) : glyphs::ink(glyph_));
     }
 private:
-    const QString glyph_;
+    QString glyph_;
     const char *const *ink_;
 };
 

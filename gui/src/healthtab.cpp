@@ -507,6 +507,15 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     glyphs::button(resetTools_, "filter");
     resetTools_->hide();
     filters->addWidget(resetTools_);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        delete filters;
+        toolSearch_->setFixedWidth(420);
+        toolScope->setMinimumWidth(190);
+        areaBox->setFixedWidth(230);
+        directoryHint->setAlignment(Qt::AlignCenter);
+        catalogLayout->insertWidget(0, (new ActionBar(toolScope, toolSearch_, strip({resetTools_, areaBox, groupsButton_})))->bare(HEAD_ROW));
+    } else
     catalogLayout->addLayout(filters);
     auto filterTools = [this, toolScope, areaBox] {
         toolFilter_ = toolScope->currentData().toString();
@@ -543,6 +552,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     toolScroll_->viewport()->installEventFilter(this);  // the number of columns follows the width
     new PageRefresh(toolScroll_->viewport(), this, [this] { rebuildToolCatalog(); });
     catalogLayout->addWidget(toolScroll_, 1);
+    if (theme::experimentalEnabled()) catalogLayout->addWidget(directoryHint);
     toolMode_->addWidget(catalogView);
 
     auto *toolView = new QWidget;
@@ -556,12 +566,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     allTools->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     allTools->setText(tr("All Tools"));
     allTools->setObjectName(QStringLiteral("allTools"));
-    theme::setLiveSheet(allTools, [] { return QStringLiteral("QToolButton#allTools{background:%1;border:1px solid %2;border-radius:7px;padding:3px 9px 3px 5px}"
+    if (!theme::experimentalEnabled()) theme::setLiveSheet(allTools, [] { return QStringLiteral("QToolButton#allTools{background:%1;border:1px solid %2;border-radius:7px;padding:3px 9px 3px 5px}"
                                            "QToolButton#allTools:hover{border-color:%3}").arg(theme::BG3, theme::BORDER, theme::ACCENT); });
     allTools->setToolTip(tr("Back to the tool catalog. The open tool keeps its results."));
     connect(allTools, &QToolButton::clicked, this, [this] { showToolCatalog(); });
     toolBar->addWidget(allTools);
-    if (theme::experimentalEnabled()) toolBar->addWidget(toolTile_ = new glyphs::Tile(QStringLiteral("wrench")));
     toolPath_ = new QLabel;
     toolPath_->setWordWrap(true);
     QFont pathFont = toolPath_->font();
@@ -577,6 +586,26 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     toolPin_->setToolTip(tr("Favorites are listed at the top of the catalog."));
     connect(toolPin_, &QPushButton::clicked, this, [this] { togglePin(); });
     toolBar->addWidget(toolPin_);
+    if (theme::experimentalEnabled()) {
+        // The header every Health page has: picture and name in the middle, the way back at the left.
+        using namespace pageparts;
+        toolName_ = new QLabel;
+        toolName_->setProperty("role", "title");
+        toolPath_->setFont(font());
+        toolPath_->setWordWrap(false);
+        toolPath_->setProperty("tone", "muted");
+        toolBadges_->setWordWrap(false);
+        auto *words = new QWidget;
+        auto *lines = new QVBoxLayout(words);
+        lines->setContentsMargins(0, 0, 0, 0);
+        lines->setSpacing(0);
+        lines->addWidget(toolName_);
+        lines->addWidget(toolPath_);
+        toolTile_ = new dials::GlyphTile(QStringLiteral("wrench"), 40);
+        delete toolBar;
+        toolLayout->setContentsMargins(8, 4, 8, 0);
+        toolLayout->addWidget((new ActionBar(allTools, strip({toolTile_, words}, theme::GAP_M), strip({toolBadges_, toolPin_})))->bare());
+    } else
     toolLayout->addLayout(toolBar);
     toolPages_ = new QStackedWidget;
     toolLayout->addWidget(toolPages_, 1);
@@ -1455,7 +1484,12 @@ void HealthTab::openTool(QWidget *page) {
     const toolcatalog::Info info = toolcatalog::tool(t->key);
     toolPath_->setText(tr("System Tools › %1 › %2").arg(toolcatalog::areaName(info.area), t->label));
     toolBadges_->setText(toolcatalog::badges(info.flags).join(QStringLiteral(" · ")));
-    if (toolTile_) toolTile_->setName(toolGlyph(t->key));
+    if (toolTile_) {
+        toolTile_->setGlyph(toolGlyph(t->key));
+        toolName_->setText(t->label);
+        toolPath_->setText(tr("System Tools › %1 › %2").arg(toolcatalog::areaName(info.area), QString()).section(QStringLiteral(" › "), 0, 1));
+        toolBadges_->setVisible(!toolBadges_->text().isEmpty());
+    }
     const bool pinned = guiSettings().value(QStringLiteral("health/pinned_tools")).toStringList().contains(t->key);
     toolPin_->setChecked(pinned);
     toolPin_->setText(pinned ? tr("★ In Favorites") : tr("☆ Add to Favorites"));
@@ -1507,7 +1541,7 @@ QWidget *HealthTab::toolButton(const Tool &t, bool featured, bool pinned) {
     card->setToolTip(toolDescription(t.page, t.key));
     card->setCursor(Qt::PointingHandCursor);
     card->setFocusPolicy(Qt::StrongFocus);
-    theme::setLiveSheet(card, [card] { return QStringLiteral("QFrame#%1{background:%2;border:1px solid %3;border-radius:10px;}"
+    if (!theme::experimentalEnabled()) theme::setLiveSheet(card, [card] { return QStringLiteral("QFrame#%1{background:%2;border:1px solid %3;border-radius:10px;}"
                                        "QFrame#%1:hover,QFrame#%1:focus{border-color:%4;}"
                                        "QFrame#%1 QLabel{background:transparent;border:0;}")
                         .arg(card->objectName(), theme::BG2, theme::BORDER, theme::ACCENT_SOFT); });
@@ -1702,7 +1736,7 @@ void HealthTab::rebuildToolCatalog() {
         const bool expanded = !browsing || !collapsed.contains(areaId);
         auto *section = new QFrame;
         section->setObjectName(QStringLiteral("healthCatalogSection"));
-        theme::setLiveSheet(section, [] { return QStringLiteral("QFrame#healthCatalogSection{background:%1;border:1px solid %2;"
+        if (!theme::experimentalEnabled()) theme::setLiveSheet(section, [] { return QStringLiteral("QFrame#healthCatalogSection{background:%1;border:1px solid %2;"
                                             "border-radius:10px;}QFrame#healthCatalogSection QLabel{border:none;background:transparent;}")
                                .arg(theme::BG1, theme::BORDER); });
         auto *sectionLayout = new QVBoxLayout(section);

@@ -16,6 +16,10 @@
 #include <utility>
 #include <QPalette>
 #include <QPointer>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QVBoxLayout>
 #include <QProxyStyle>
 #include <QSettings>
 #include <QScopedValueRollback>
@@ -992,14 +996,16 @@ QTabWidget#expPageStack > QTabBar { max-height: 0px; }
 /* Tabs: a centred pill of segments; the current one is a raised light segment. Buttons never look like this. */
 QTabWidget::pane { border: 0; background: transparent; top: 0; }
 QTabWidget::tab-bar { alignment: center; }
-QTabBar { background: @PIT; border: 1px solid @PIT_EDGE; border-bottom-color: @GLASS_LINE; border-radius: @PILL_Rpx; }
+QTabBar { background: @PIT; border: 1px solid @PIT_EDGE; border-bottom-color: @GLASS_LINE; border-radius: @PILL_Rpx;
+    font-weight: 600; } /* one weight for every state: a tab that turns bold is wider than the bar was sized for */
 QTabBar::tab { background: transparent; color: @FG_DIM; border: 1px solid transparent; border-radius: @SEG_Rpx;
-    padding: 0 16px; min-height: @SEG_Hpx; margin: 3px 1px; font-weight: 500; }
+    padding: 0 16px; min-height: @SEG_Hpx; margin: 3px 1px; }
+QTabBar[dense="true"]::tab { padding: 0 12px; }
 QTabBar::tab:first { margin-left: 4px; }
 QTabBar::tab:last { margin-right: 4px; }
 QTabBar::tab:only-one { margin: 3px 4px; }
 QTabBar::tab:hover:!selected { background: @HILITE; color: @FG; border-color: transparent; }
-QTabBar::tab:selected { background: @SEG_ON; border-color: @SEG_RIM; border-top-color: @GLASS_LIT; color: @FG; font-weight: 600; }
+QTabBar::tab:selected { background: @SEG_ON; border-color: @SEG_RIM; border-top-color: @GLASS_LIT; color: @FG; }
 QTabBar::tab:disabled { background: transparent; border-color: transparent; color: @MUTED; }
 QTabBar::scroller { width: 44px; }
 QTabBar QToolButton { background: @KEY; border: 1px solid @RIM; border-radius: 9px; margin: 5px 1px; }
@@ -1039,6 +1045,11 @@ QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
 QLabel[role="tileValue"] { color: @FG; font-size: 16pt; font-weight: 600;@DISPLAYFONT }
 QWidget#liveTiles QLabel[role="tileValue"] { font-size: 16pt; }
 QFrame#healthCard, QFrame#healthEmblem, QFrame#healthRail { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: @PANEL_Rpx; }
+QFrame#healthCatalogSection, QFrame#healthCatalogTool, QFrame#healthFeaturedTool, QFrame#diagCard { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 14px; }
+QFrame#healthCatalogTool:hover, QFrame#healthCatalogTool:focus, QFrame#healthFeaturedTool:hover, QFrame#healthFeaturedTool:focus { border-color: @EDGE; }
+QFrame#healthCatalogSection QLabel, QFrame#diagCard QLabel { background: transparent; border: 0; }
+QToolButton#allTools { background: @KEY; color: @FG; border: 1px solid @RIM; border-top-color: @KEY_LIT; border-radius: 10px; padding: 5px 12px 5px 8px; }
+QToolButton#allTools:hover { background: @KEY_HOT; border-color: @EDGE; }
 QFrame#healthCard[tint="cpu"] { background: @TINT_CPU; }
 QFrame#healthCard[tint="gpu"], QFrame#healthEmblem[tint="gpu"] { background: @TINT_GPU; }
 QFrame#healthCard[tint="purple"] { background: @TINT_PURPLE; }
@@ -1465,6 +1476,20 @@ public:
         if (!g_experimental) return;
         if (auto *card = qobject_cast<QGroupBox *>(w); card && !card->findChild<QWidget *>(QStringLiteral("cardTitle"), Qt::FindDirectChildrenOnly))
             new CardTitle(card);
+        dressDialog(w);
+    }
+    /// Every dialog closes and explains itself on its middle axis, as the pages do.
+    static void dressDialog(QWidget *w) {
+        if (auto *box = qobject_cast<QDialogButtonBox *>(w)) {
+            if (box->orientation() == Qt::Horizontal) box->setCenterButtons(true);
+            return;
+        }
+        auto *hint = qobject_cast<QLabel *>(w);
+        if (!hint || !hint->wordWrap() || !qobject_cast<QDialog *>(hint->parentWidget())) return;
+        auto *column = qobject_cast<QVBoxLayout *>(hint->parentWidget()->layout());
+        // A sentence, not a listing.
+        if (column && column->indexOf(hint) >= 0 && !hint->text().contains(QLatin1Char('\n')) && !hint->text().contains(QLatin1String("<li")))
+            hint->setAlignment(Qt::AlignCenter);
     }
     using QProxyStyle::polish;
     // Used per widget pair when the layout has no spacing at all (the nested case).

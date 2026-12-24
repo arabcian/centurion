@@ -11,6 +11,7 @@
 #include "limitwatch.h"
 #include "testingpresets.h"
 #include "testingsampler.h"
+#include "pageparts.h"
 #include "theme.h"
 #include "wraprow.h"
 #include "nvmeload.h"
@@ -98,7 +99,8 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     font.setBold(true);
     heading->setFont(font);
     layout->addWidget(heading);
-    layout->addWidget(note(tr("Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit."), this));
+    auto *readOnly = note(tr("Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit."), this);
+    layout->addWidget(readOnly);
     enableWrites_ = new QCheckBox(tr("Unlock experimental settings"), this);
     restoreAll_ = new QPushButton(tr("Restore all original values"), this);
     glyphs::button(restoreAll_, "history");
@@ -107,6 +109,17 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     writes->addStretch(1);
     writes->addWidget(restoreAll_);
     layout->addLayout(writes);
+    if (theme::experimentalEnabled()) {
+        // The page's own header names it already. One row: the lock, what it means, the way back.
+        heading->hide();
+        auto *remark = new pageparts::Note(720);
+        remark->setText(readOnly->text());
+        remark->setAlignment(Qt::AlignCenter);
+        remark->setProperty("role", "muted");
+        readOnly->hide();
+        layout->insertWidget(0, (new pageparts::ActionBar(enableWrites_, remark, restoreAll_))->bare(pageparts::HEAD_ROW));
+        layout->setContentsMargins(8, 4, 8, 6);
+    }
     notice_ = note({}, this);
     dismissCrash_ = new QPushButton(tr("Dismiss"), this);
     glyphs::button(dismissCrash_, "off");
@@ -134,6 +147,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     layout->addWidget(tabs_, 1);
     tabs_->setDocumentMode(!theme::experimentalEnabled());
 
+    const int lead = theme::experimentalEnabled() ? 1 : 0;  // the stretch before the first control
     const auto addButton = [this](Pane &pane, const QString &label, auto action) {
         auto *b = new QPushButton(label, pane.widget);
         pane.controls->insertWidget(pane.controls->count() - 1, b);
@@ -175,7 +189,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload, and to compare HCTM or APST values over several runs."));
     nvmeDrive_ = new QComboBox(nvme.widget);
     nvmeDrive_->setAccessibleName(tr("Drive to load"));
-    nvme.controls->insertWidget(0, nvmeDrive_);
+    nvme.controls->insertWidget(0 + lead, nvmeDrive_);
     nvmeLoadStart_ = addButton(nvme, tr("Start load test"), [this] { startLoad(); });
     nvmeLoadStart_->setToolTip(tr("Read from the drive for three minutes and record its temperature, speed and throttling. It writes nothing and stops at the drive's warning temperature."));
     nvmeLoadStop_ = addButton(nvme, tr("Stop"), [this] { cancelSampling(); });
@@ -202,10 +216,10 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     limitsLength_ = new QComboBox(limits.widget);
     limitsLength_->setAccessibleName(tr("Length of the observation"));
     for (int minutes : {1, 5, 15, 30, 60}) limitsLength_->addItem(tr("%1 min").arg(minutes), minutes);
-    limits.controls->insertWidget(0, limitsLength_);
+    limits.controls->insertWidget(0 + lead, limitsLength_);
     limitsGpu_ = new QCheckBox(tr("Live GPU readings"), limits.widget);
     limitsGpu_->setToolTip(tr("Reads GPU power, the driver's limit, load and temperature through NVML and the speed and errors of its PCIe link with every sample, only while the GPU is already awake. The GPU cannot go to sleep while this runs. Off: the GPU is left alone."));
-    limits.controls->insertWidget(1, limitsGpu_);
+    limits.controls->insertWidget(1 + lead, limitsGpu_);
     limitsStart_ = addButton(limits, tr("Start observation"), [this] { startWatch(); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { watch_->stop(); });
     limitsSave_ = addButton(limits, tr("Save setup"), [this] { saveRecipe(); });
@@ -235,7 +249,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     wmiAction_ = new QComboBox(wmi.widget);
     wmiAction_->setAccessibleName(tr("Action to correlate"));
     wmiAction_->addItems({QStringLiteral("Fn+Q"), QStringLiteral("Fn+Space"), tr("Camera switch"), tr("Charger change"), tr("Other single action")});
-    wmi.controls->insertWidget(0, wmiAction_);
+    wmi.controls->insertWidget(0 + lead, wmiAction_);
     wmiIdleButton_ = addButton(wmi, tr("Capture quiet window"), [this] { startWmi(true); });
     wmiActionButton_ = addButton(wmi, tr("Capture action window"), [this] { startWmi(false); });
     wmiStop_ = addButton(wmi, tr("Stop"), [this] { stopWmi(false); });
@@ -245,7 +259,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     sleepCount_ = new QComboBox(sleep.widget);
     sleepCount_->setAccessibleName(tr("Number of sleeps"));
     for (int count : {1, 3, 10, 20}) sleepCount_->addItem(tr("Sleeps: %1").arg(count), count);
-    sleep.controls->insertWidget(0, sleepCount_);
+    sleep.controls->insertWidget(0 + lead, sleepCount_);
     sleepStart_ = addButton(sleep, tr("Start sleep test…"), [this] { startSleep(); });
     sleepStop_ = addButton(sleep, tr("Stop"), [this] {
         sleep_->stop();
@@ -295,15 +309,33 @@ TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const Q
     pane.guide = guide;
     auto *layout = new QVBoxLayout(pane.widget);
     layout->setContentsMargins(8, 8, 8, 4);
-    layout->addWidget(note(guide, pane.widget));
+    auto *about = note(guide, pane.widget);
+    layout->addWidget(about);
     pane.controls = theme::experimentalEnabled() ? new pageparts::WrapRow : new QHBoxLayout;
     pane.controls->addStretch(1);
-    layout->addLayout(pane.controls);
+    if (!theme::experimentalEnabled()) layout->addLayout(pane.controls);
     pane.status = note(tr("Ready to capture."), pane.widget);
     layout->addWidget(pane.status);
     pane.view = new DiagReportView(pane.widget);
     pane.view->setCompact(true);
     layout->addWidget(pane.view, 1);
+    if (theme::experimentalEnabled()) {
+        // The controls stand in the bar under the report, as on every other page; the text keeps two lines on every tab.
+        auto *bar = new QFrame(pane.widget);
+        bar->setObjectName(QStringLiteral("actionBar"));
+        bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto *row = new QVBoxLayout(bar);
+        row->setContentsMargins(18, 9, 18, 9);
+        pane.controls->insertStretch(0, 1);
+        row->addLayout(pane.controls);
+        bar->setMinimumHeight(56);
+        about->setAlignment(Qt::AlignCenter);
+        about->setMinimumHeight(2 * fontMetrics().lineSpacing() + 4);
+        pane.status->setAlignment(Qt::AlignCenter);
+        layout->addWidget(pane.status);
+        layout->addWidget(bar);
+        layout->setContentsMargins(0, theme::GAP_S, 0, 0);
+    }
     tabs->addTab(pane.widget, name);
     return pane;
 }

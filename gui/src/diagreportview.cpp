@@ -106,7 +106,8 @@ QLabel *text(const QString &s, const char *tone = nullptr) {
 QWidget *findingCard(const diag::Finding &f, DiagReportView *view) {
     auto *card = new QFrame;
     card->setObjectName(QStringLiteral("diagCard"));
-    card->setStyleSheet(QStringLiteral("QFrame#diagCard{background:%1;border:1px solid %2;border-left:3px solid %3;border-radius:8px}"
+    if (theme::experimentalEnabled()) card->setStyleSheet(QStringLiteral("QFrame#diagCard{border-left:3px solid %1}").arg(color(f.level)));
+    else card->setStyleSheet(QStringLiteral("QFrame#diagCard{background:%1;border:1px solid %2;border-left:3px solid %3;border-radius:8px}"
                                        "QFrame#diagCard QLabel{background:transparent;border:none}")
                             .arg(theme::BG2, theme::BORDER, color(f.level)));
     card->setProperty("diagLevel", int(f.level));
@@ -726,7 +727,7 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     auto *top = new QHBoxLayout;
     verdict_ = new QLabel;
     verdict_->setStyleSheet(QStringLiteral("font-weight:700"));
-    headline_ = new QLabel;
+    headline_ = theme::experimentalEnabled() ? new pageparts::Note(1000) : new QLabel;
     headline_->setWordWrap(true);
     headline_->setTextFormat(Qt::PlainText);
     top->addWidget(verdict_);
@@ -810,6 +811,22 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     reportTabs_->setUsesScrollButtons(true);
     reportTabs_->setElideMode(Qt::ElideNone);
     v->addWidget(reportTabs_, 1);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        search_->setFixedWidth(420);
+        search_->setProperty("pill", true);
+        severity_->setMinimumWidth(190);
+        sections_->setMinimumWidth(190);
+        centred({about_, filterInfo_, snapshot_, headline_});
+        top->setStretchFactor(headline_, 0);
+        top->insertStretch(0, 1);
+        top->addStretch(1);
+        head_ = (new ActionBar(severity_, search_, sections_))->bare(HEAD_ROW);
+        v->insertWidget(1, head_);
+        for (QLabel *remark : {filterInfo_, snapshot_, about_}) v->addWidget(remark);
+        bar_ = new ActionBar(strip({archive_, crossBoot_, evidence_}), new Keys(copy_, preview_, save_), strip({pin_, compare_}));
+        v->addWidget(bar_);
+    }
     connect(search_, &QLineEdit::textChanged, this, &DiagReportView::filterReport);
     connect(severity_, &QComboBox::currentIndexChanged, this, &DiagReportView::filterReport);
     connect(sections_, &QComboBox::activated, this, [this](int i) {
@@ -838,6 +855,22 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     setMessage(QString());
 }
 
+void DiagReportView::setRunControls(QPushButton *run, const QList<QPushButton *> &more, const QList<QLabel *> &remarks) {
+    using namespace pageparts;
+    auto *page = static_cast<QVBoxLayout *>(layout());
+    auto *old = bar_;
+    bar_ = new ActionBar(strip({archive_, crossBoot_, evidence_}), new Keys(copy_, primary(run), save_), strip({preview_, pin_, compare_}));
+    old->hide();
+    old->deleteLater();
+    if (!more.isEmpty()) {
+        auto *row = strip({});
+        for (QPushButton *key : more) row->layout()->addWidget(key);
+        page->insertWidget(page->indexOf(head_), (new ActionBar(nullptr, row, nullptr))->bare(HEAD_ROW));
+    }
+    for (QLabel *remark : remarks) { remark->setAlignment(Qt::AlignCenter); page->addWidget(remark); }
+    page->addWidget(bar_);
+}
+
 void DiagReportView::clearBody() {
     findingWidgets_.clear();
     sectionWidgets_.clear();
@@ -863,6 +896,7 @@ void DiagReportView::setMessage(const QString &s) {
     search_->clear();
     severity_->setCurrentIndex(0);
     for (QWidget *w : {static_cast<QWidget *>(search_), static_cast<QWidget *>(severity_), static_cast<QWidget *>(sections_)}) w->setEnabled(false);
+    if (head_ && compact_) head_->hide();
     snapshot_->clear();
     filterInfo_->clear();
     preview_->setEnabled(false); pin_->setEnabled(false); compare_->setEnabled(false); archive_->setEnabled(false); evidence_->setEnabled(false);
@@ -873,6 +907,10 @@ void DiagReportView::setMessage(const QString &s) {
     copy_->setEnabled(false);
     save_->setEnabled(false);
     bodyLayout_->addStretch();
+    if (theme::experimentalEnabled()) {
+        bodyLayout_->addWidget(new glyphs::Tile(QStringLiteral("checklist"), 56), 0, Qt::AlignCenter);
+        bodyLayout_->addStretch();
+    }
 }
 
 void DiagReportView::setReport(const diag::Report &r) {
@@ -934,7 +972,7 @@ void DiagReportView::setReport(const diag::Report &r) {
             layout->setSpacing(8);
             page->setWidget(content);
             tabLayouts.insert(tab, layout);
-            const int index = reportTabs_->addTab(page, label);
+            const int index = reportTabs_->addTab(page, QString(label).replace(QLatin1Char('&'), QStringLiteral("&&")));
             if (same && oldTab.isValid() && oldTab.toInt() == int(tab)) restoredTab = index;
         }
         scroll_->hide();
@@ -946,6 +984,7 @@ void DiagReportView::setReport(const diag::Report &r) {
         search_->clear();
         severity_->setCurrentIndex(0);
     }
+    if (head_) head_->show();
     search_->setEnabled(true);
     severity_->setEnabled(true);
     sections_->setEnabled(true);
@@ -1108,13 +1147,22 @@ void DiagReportView::setCompact(bool compact) {
             connect(menu, &QMenu::aboutToShow, a, [a, b] { a->setEnabled(b->isEnabled()); });
         }
         more->setMenu(menu);
-        actions_->insertWidget(actions_->indexOf(copy_), more);
-        // The level and section pickers move up next to it; the search box is the page's incident focus.
-        actions_->insertWidget(actions_->indexOf(more), severity_);
-        actions_->insertWidget(actions_->indexOf(more), sections_);
-        if (theme::experimentalEnabled())
-            static_cast<QVBoxLayout *>(layout())->insertWidget(2, (new pageparts::ActionBar(pageparts::strip({severity_, sections_}), nullptr,
-                                                               pageparts::strip({more, copy_, save_})))->bare());
+        if (theme::experimentalEnabled()) {
+            // The page around it has the bar: here one row over the report, away while there is none.
+            auto *old = head_;
+            head_ = (new pageparts::ActionBar(pageparts::strip({severity_, sections_}), nullptr, pageparts::strip({more, copy_, save_})))->bare(pageparts::HEAD_ROW);
+            static_cast<QVBoxLayout *>(layout())->insertWidget(1, head_);
+            search_->setParent(this);  // still the incident focus, set by the page
+            search_->hide();
+            old->deleteLater();
+            bar_->hide();
+            head_->setVisible(hasReport_);
+        } else {
+            actions_->insertWidget(actions_->indexOf(copy_), more);
+            // The level and section pickers move up next to it; the search box is the page's incident focus.
+            actions_->insertWidget(actions_->indexOf(more), severity_);
+            actions_->insertWidget(actions_->indexOf(more), sections_);
+        }
         more_ = more;
     }
     for (QPushButton *b : {preview_, pin_, compare_, archive_, crossBoot_, evidence_}) b->setVisible(!compact);

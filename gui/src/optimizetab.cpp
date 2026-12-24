@@ -2298,8 +2298,13 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     for (const char *h : {"network", "storage", "kernel"}) sections_.append(RowSection{QString(), QString::fromLatin1(h)});
     const auto setHome = [this](const QString &home, QWidget *content) {
         auto *lay = qobject_cast<QVBoxLayout *>(homePage(home)->layout());
-        while (lay->count() > 1) {
-            QLayoutItem *it = lay->takeAt(1);
+        int first = 1;  // after the page's own controls
+        if (auto *slot = homePage(home)->findChild<QWidget *>(QStringLiteral("homeRows"))) {
+            lay = qobject_cast<QVBoxLayout *>(slot->layout());
+            first = 0;
+        }
+        while (lay->count() > first) {
+            QLayoutItem *it = lay->takeAt(first);
             if (it->widget()) it->widget()->deleteLater();
             delete it;
         }
@@ -2480,6 +2485,12 @@ void OptimizeTab::buildSection(int index) {
             if (const QString part = r.section == index ? rowPart(r.group, home, r.key) : QString(); !part.isEmpty() && !partNames.contains(part)) partNames << part;
     }
     QTabBar *parts = nullptr;
+    // A System Tools page keeps its tabs and the filter over the rows, where the other tools have their row.
+    const auto homeRow = [&](QWidget *middle, QWidget *right) {
+        if (auto *slot = homePage(home)->findChild<QWidget *>(QStringLiteral("homeRows")))
+            qobject_cast<QVBoxLayout *>(slot->layout())->insertWidget(0, (new pageparts::ActionBar(nullptr, middle, right))->bare(pageparts::HEAD_ROW));
+        filterHint->hide();
+    };
     if (partNames.size() > 1) {
         parts = new QTabBar(page);
         parts->setObjectName(QStringLiteral("settingParts"));
@@ -2492,6 +2503,11 @@ void OptimizeTab::buildSection(int index) {
         partRow->addWidget(filter);
         grid->addLayout(partRow, 0, 0, 1, 8);
         filterHint->hide();  // the filter's tooltip says the same
+        if (rail_ && !home.isEmpty()) {
+            partRow->removeWidget(parts);
+            partRow->removeWidget(filter);
+            homeRow(parts, filter);
+        }
         if (rail_ && home.isEmpty()) {  // beside the search, over the table, where they stay in view
             partRow->removeWidget(parts);
             partRow->removeWidget(filter);
@@ -2508,6 +2524,7 @@ void OptimizeTab::buildSection(int index) {
         auto *filterRow = new QHBoxLayout;
         filterRow->setContentsMargins(0, 0, 0, theme::GAP_XS);
         if (rail_ && home.isEmpty()) { sections_[index].filter = filter; filterHost_->layout()->addWidget(filter); filterHint->hide(); }
+        else if (rail_ && !home.isEmpty()) homeRow(filter, nullptr);
         else filterRow->addWidget(filter);
         filterRow->addWidget(filterHint, 1);
         grid->addLayout(filterRow, 0, 0, 1, 8);
@@ -5611,6 +5628,21 @@ QWidget *OptimizeTab::homePage(const QString &home) {
     connect(apply, &QPushButton::clicked, this, [this, home] { applySelected(home); });
     controls->addWidget(apply);
     barLayout->addLayout(controls);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        lay->setContentsMargins(8, 0, 8, 6);
+        auto *rows = new QWidget;
+        rows->setObjectName(QStringLiteral("homeRows"));
+        auto *slot = new QVBoxLayout(rows);
+        slot->setContentsMargins(0, 0, 0, 0);
+        lay->addWidget(rows, 1);
+        boot->setText(tr("Apply at Boot"));
+        glyphs::button(boot, "power");
+        glyphs::button(load, "history");
+        glyphs::button(apply, "ok");
+        tablePage(lay, nullptr, {bootStatus, note}, new ActionBar(nullptr, new Keys(load, primary(apply), boot), nullptr));
+        delete bar;
+    } else
     lay->addWidget(bar);
     updateHomeBootStatuses();
     holder->setEnabled(!busy_);

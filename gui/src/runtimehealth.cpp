@@ -4,6 +4,8 @@
 #include "diagsources.h"
 #include "privileged.h"
 
+#include "pageparts.h"
+#include "theme.h"
 #include <QCheckBox>
 #include <QLabel>
 #include <QAction>
@@ -635,6 +637,13 @@ public:
         report_->setReadOnly(true);
         report_->setMaximumBlockCount(2500);
         layout->addWidget(report_);
+        if (theme::experimentalEnabled()) {
+            using namespace pageparts;
+            layout->setContentsMargins(8, 7, 8, 7);
+            picker_->setFixedWidth(280);
+            tablePage(layout, (new ActionBar(nullptr, picker_, nullptr))->bare(HEAD_ROW), {hint_}, new ActionBar(live_, primary(sample), more_));
+            delete row;
+        }
         connect(sample, &QPushButton::clicked, this, &RuntimeHealth::refresh);
         connect(picker_, &QComboBox::currentIndexChanged, this, [this](int page) {
             // Changing topic cancels live collection and invalidates pending replies.

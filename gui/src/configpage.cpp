@@ -5,6 +5,8 @@
 #include "sysctltips.h"
 #include "theme.h"
 
+#include "pageparts.h"
+#include "glyphs.h"
 #include <QColor>
 #include <QComboBox>
 #include <QCompleter>
@@ -291,6 +293,29 @@ ConfigPage::ConfigPage(QWidget *parent) : QWidget(parent) {
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     v->addWidget(status_);
 
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        glyphs::button(reload, "sync");
+        glyphs::button(restore_, "history");
+        glyphs::button(save_, "save");
+        glyphs::button(add, "plus");
+        glyphs::button(remove, "trash");
+        glyphs::button(recommend_, "star");
+        glyphs::tabs(tabs_, {"table", "note"});
+        files_->setFixedWidth(420);
+        tv->setContentsMargins(0, theme::GAP_S, 0, 0);
+        centred({path_, status_});
+        delete top;
+        delete rowBar;
+        tablePage(v, (new ActionBar(nullptr, files_, nullptr))->bare(HEAD_ROW), {path_, status_, about},
+                  new ActionBar(strip({remove, add, recommend_}), primary(save_), strip({reload, restore_})));
+        // The rows belong to the table; the text has no use for them.
+        const auto rows = [this, add, remove] {
+            const bool table = tabs_->currentWidget() == tableBox_;
+            for (QPushButton *key : {add, remove, recommend_}) key->setEnabled(table);
+        };
+        connect(tabs_, &QTabWidget::currentChanged, this, rows);
+    }
     int shown = 0;
     connect(files_, &QComboBox::currentIndexChanged, this, [this, shown](int i) mutable {
         if (i == shown) return;
