@@ -85,7 +85,7 @@ The GUI runs as your regular user. Privileged operations are separated into vali
 | Live RGB | `libxkbcommon` and `libwayland-client` for keyboard layouts; `parec` for audio capture; Wayland ScreenCast portal and GStreamer PipeWire plugin for screen capture, or optional Qt Multimedia 6.8+ |
 | Backup & export | GNU `tar` with ACL/xattr support; `pigz`/gzip, optional zstd/xz, `age` for encryption; `mosquitto_pub` for MQTT |
 | sched_ext (experimental) | A kernel with sched_ext support and compatible scx schedulers; scx_loader where available |
-| Tray Quick Settings | Optional LayerShellQt 6.6+ development files for centered placement on Plasma Wayland |
+| Tray Quick Settings and menu | Optional LayerShellQt 6.6+ development files: on Plasma Wayland the new interface needs them to place its own tray menu and Quick Settings beside the icon; without them Plasma draws the menu |
 
 Install the appropriate kernel modules for your **running kernel**. Do not enable every optional driver or change firmware switches just to expose a menu. See the distribution recipes below for package names and [Technical reference](docs/TECHNICAL.md) for interface details.
 

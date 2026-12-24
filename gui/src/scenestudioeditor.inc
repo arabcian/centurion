@@ -79,7 +79,7 @@ void ScenesTab::editStudio() {
     for (const auto &stored : sceneicons::icons()) icon->setItemText(icon->findData(stored),sceneicons::label(stored));
     icon->setIconSize(QSize(24,24));
     auto *color = field(card,"color",tr("Accent"));
-    color->setPlaceholderText("#8ec07c");
+    color->setPlaceholderText(sceneicons::tones().at(4));
     auto *swatches = new QHBoxLayout;
     for (const auto &tone : sceneicons::tones()) {
         auto *swatch = new QToolButton;

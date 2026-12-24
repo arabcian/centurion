@@ -138,16 +138,18 @@ protected:
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(0, 0, 0, dials::light() ? 38 : 90));
         p.drawEllipse(c + QPointF(0, 2), r - 1.5, r - 1.5);
-        QRadialGradient ball(c - QPointF(r * 0.25, r * 0.65), r * 1.9);
-        const double shine = underMouse() && isEnabled() ? 0.75 : 0.55;
-        ball.setColorAt(0, dials::blend(face, Qt::white, shine));
-        ball.setColorAt(0.45, face);
-        ball.setColorAt(1, dials::blend(face, Qt::black, 0.38));
-        p.setBrush(ball);
+        // Dark glass lit in the profile's colour; the active one is lit more.
+        const QColor ground = dials::token(theme::BG1), ink = profileInk(profile_);
+        const double lamp = isChecked() ? 0.62 : underMouse() && isEnabled() ? 0.42 : 0.28;
+        QLinearGradient glass(c - QPointF(0, r), c + QPointF(0, r));
+        glass.setColorAt(0, dials::blend(ground, face, lamp));
+        glass.setColorAt(1, dials::blend(ground, face, lamp * 0.35));
+        p.setBrush(glass);
+        p.setPen(QPen(dials::blend(ground, face, isChecked() ? 0.85 : 0.55), 1.2));
         p.drawEllipse(c, r - 1.5, r - 1.5);
-        const int side = int(r * 1.18);
+        const int side = int(r * 1.12);
         const double ratio = devicePixelRatioF();
-        QImage picture = sceneicons::powerGlyph(profile_, int(side * ratio), QColor(0x24, 0x18, 0x14), dials::blend(face, Qt::white, 0.6));
+        QImage picture = sceneicons::powerGlyph(profile_, int(side * ratio), isChecked() && !dials::light() ? dials::blend(ink, Qt::white, 0.45) : ink, ink);
         picture.setDevicePixelRatio(ratio);
         p.drawImage(QPointF(c.x() - side / 2.0, c.y() - side / 2.0), picture);
         QFont f = font();

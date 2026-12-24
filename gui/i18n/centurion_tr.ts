@@ -9800,6 +9800,14 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message>
+            <source>No active scene</source>
+            <translation>Etkin sahne yok</translation>
+        </message>
+        <message>
+            <source>Max</source>
+            <translation>Azami</translation>
+        </message>
         <message><source>Applying…</source><translation>Uygulanıyor…</translation></message>
         <message><source>Power mode: %1</source><translation>Güç modu: %1</translation></message>
         <message><source>Previously: %1</source><translation>Önceki: %1</translation></message>
@@ -42953,7 +42961,26 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <message><source>Key groups</source><translation>Tuş grupları</translation></message>
 </context>
 <context>
+    <name>TrayMenu</name>
+        <message>
+            <source>Back</source>
+            <translation>Geri</translation>
+        </message>
+</context>
+<context>
     <name>QuickPanel</name>
+        <message>
+            <source>Allow…</source>
+            <translation>İzin ver…</translation>
+        </message>
+        <message>
+            <source>About 80 %</source>
+            <translation>Yaklaşık yüzde 80</translation>
+        </message>
+        <message>
+            <source>Battery conservation</source>
+            <translation>Pil koruma</translation>
+        </message>
         <message>
             <source>Centurion Quick Settings</source>
             <translation>Centurion Hızlı Ayarlar</translation>
