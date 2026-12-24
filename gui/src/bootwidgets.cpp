@@ -485,7 +485,7 @@ void Rows::paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIn
     const QString plain = o.text;
     o.text.clear();
     o.icon = {};
-    o.backgroundBrush = {};
+    o.backgroundBrush = QBrush();
     const QWidget *w = option.widget;
     (w ? w->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &o, p, w);
     p->save();
