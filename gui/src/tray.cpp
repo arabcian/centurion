@@ -51,7 +51,7 @@
 static constexpr int MAX_ALERT_PREVIEWS = 5;
 static constexpr int APPLY_COOLDOWN_MS = 2500;
 static constexpr int COOLING_CHECK_MS = 3 * 60 * 1000;  // after login settles
-static constexpr int CO_VERIFY_POLL_MS = 5000;
+static constexpr int CO_VERIFY_POLL_MS = 60000;
 static constexpr int POWER_SETTLE_MS = 700;  // Fn+Q steps through the modes: only the last one counts
 static constexpr int PICTURE_PX = 128;
 static const QString SCENE_TOPIC = QStringLiteral("scene"), POWER_TOPIC = QStringLiteral("power");
@@ -127,6 +127,8 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
     coVerifyPoll_.setInterval(CO_VERIFY_POLL_MS);
     connect(&coVerifyPoll_, &QTimer::timeout, this, &Tray::checkCoVerifyAlert);
     coVerifyPoll_.start();
+    connect(&coVerifyWatch_, &QFileSystemWatcher::directoryChanged, this, &Tray::checkCoVerifyAlert);
+    watchCoVerify();
     setContextMenu(menu_);
     // Left click: Quick Settings. Double or middle click: the window, as before.
     quick_ = new QuickPanel(win_, [this] { return claimCooldown(); }, [this] { if (!win_->isVisible() || win_->isMinimized()) toggleWindow(); else { win_->raise(); win_->activateWindow(); } });
@@ -280,7 +282,16 @@ void Tray::coolingReminder() {
                 tr("The last clean cooling test was %1 days ago. Health → Cooling → Run cooling test.").arg((now - lastClean) / 86400));
 }
 
+// The helper replaces the file by rename: its directory reports that. Until the directory exists, /run reports it.
+void Tray::watchCoVerify() {
+    const QString dir = QFileInfo(CO_VERIFY_ALERT).absolutePath(), parent = QFileInfo(dir).absolutePath();
+    if (coVerifyWatch_.directories().contains(dir)) return;
+    if (QFileInfo(dir).isDir() && coVerifyWatch_.addPath(dir)) coVerifyWatch_.removePath(parent);
+    else if (!coVerifyWatch_.directories().contains(parent)) coVerifyWatch_.addPath(parent);
+}
+
 void Tray::checkCoVerifyAlert() {
+    watchCoVerify();
     const QFileInfo info(CO_VERIFY_ALERT);
     if (!info.exists() || info.ownerId() != 0 || info.size() > 16 * 1024) return;
     const qint64 mtime = info.lastModified().toMSecsSinceEpoch();

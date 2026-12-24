@@ -3,6 +3,7 @@
 #include "notify.h"
 #include <QStringList>
 #include <QSystemTrayIcon>
+#include <QFileSystemWatcher>
 #include <QTimer>
 
 class MainWindow;
@@ -52,6 +53,8 @@ private:
     QString powerShown_;  // the mode the user knows of
     quint64 deferredCount_ = 0;
     QStringList deferred_;  // first alerts shown in the post-game summary
-    QTimer coVerifyPoll_;
+    QTimer coVerifyPoll_;       // safety net; coVerifyWatch_ reports at once
+    QFileSystemWatcher coVerifyWatch_;
+    void watchCoVerify();
     qint64 coVerifySeen_ = -1;  // mtime of the alert already handled (or present at startup)
 };
