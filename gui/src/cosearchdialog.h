@@ -82,7 +82,7 @@ private:
     void requestStockReset(const QString &reason);
     std::optional<QString> pendingStockReset_;
     void releaseCpuLease();
-    void done(bool resetOk, const QString &reason);
+    void stopFinished(bool resetOk, const QString &reason);
     /// tone: a theme colour (theme::OK, DANGER, ...) for the log line and the status banner; nullptr = neutral.
     void note(const QString &line, const char *tone = nullptr);
     void probeTools(std::function<void(bool)> then);

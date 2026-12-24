@@ -240,7 +240,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         fnSpace->setSingleShot(true);
         fnSpace->setInterval(300);
         connect(fnSpace, &QTimer::timeout, lighting_, &LightingTab::refreshIfClean);
-        connect(acpi, &AcpiEvents::event, fnSpace, [fnSpace](const QString &, const QString &, uint type, uint) {
+        connect(acpi, &AcpiEvents::received, fnSpace, [fnSpace](const QString &, const QString &, uint type, uint) {
             if (type == 0xd0 || type == 0xe8) fnSpace->start();
         });
     } else if (zone4) {
@@ -570,7 +570,7 @@ void MainWindow::installExperimentalShell() {
     connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &MainWindow::syncStatusChips);
 
     // Four round keys of one size: find, lock, operations, favourites.
-    const auto tool = [this](const QString &name, const QString &keys) {
+    const auto tool = [](const QString &name, const QString &keys) {
         auto *b = new QPushButton;
         b->setObjectName(QStringLiteral("expRound"));
         b->setCursor(Qt::PointingHandCursor);

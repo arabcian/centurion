@@ -15,7 +15,7 @@ public:
     bool active() const { return fd_ >= 0; }
 
 Q_SIGNALS:
-    void event(const QString &deviceClass, const QString &busId, uint type, uint data);
+    void received(const QString &deviceClass, const QString &busId, uint type, uint data);
     // Reports an observed overflow or rejected/truncated datagram, not an event count.
     void captureGap();
     void notification(const QString &deviceClass, const QString &busId, uint type, uint data, uint sequence);

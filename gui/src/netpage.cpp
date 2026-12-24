@@ -840,7 +840,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     if (theme::experimentalEnabled()) {
         using namespace pageparts;
         // Its own tabs stand where the other tabs have their row; the texts stay as the source of Copy details.
-        const auto facts = [this](QVBoxLayout *page, QLabel *source) {
+        const auto facts = [](QVBoxLayout *page, QLabel *source) {
             source->hide();
             auto *table = new Facts({tr("Reading"), tr("Value")});
             page->insertWidget(0, table, 1);

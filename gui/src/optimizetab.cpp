@@ -774,7 +774,7 @@ void OptimizeTab::buildUi() {
         bool ramOk = false; const auto ram = memMatch.captured(1).toULongLong(&ramOk)/1024;
         const double oldRam = fp.value("ram_mib").toDouble(-1);
         QStringList checks;
-        const auto compareText = [this,&checks](const QString &label, const QString &saved, const QString &current) {
+        const auto compareText = [&checks](const QString &label, const QString &saved, const QString &current) {
             checks << tr("%1: saved %2 / current %3 — %4").arg(label,
                 saved.isEmpty()?tr("Unknown"):saved, current.isEmpty()?tr("Unknown"):current,
                 saved.isEmpty() || current.isEmpty()?tr("Unknown"):saved==current?tr("Match"):tr("Different"));
@@ -813,7 +813,7 @@ void OptimizeTab::buildUi() {
                 const auto mu=r.value("mu"),sd=r.value("sd"),obs=r.value("obs");
                 const auto result = mu.isDouble() && sd.isDouble() && obs.isDouble() ? calibrationmath::prediction(mu.toDouble(),sd.toDouble(),obs.toDouble()) : std::optional<calibrationmath::Prediction>{};
                 QStringList cells=meta;
-                const auto displayNumber=[this](const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'g',12) : tr("Unknown"); };
+                const auto displayNumber=[](const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'g',12) : tr("Unknown"); };
                 cells << displayNumber(mu) << displayNumber(sd) << displayNumber(obs);
                 if (result) {
                     ++valid; if(result->withinTwoSigma) ++inside;
@@ -844,14 +844,14 @@ void OptimizeTab::buildUi() {
         auto *abDetails = new QPlainTextEdit; abDetails->setReadOnly(true); abLayout->addWidget(abDetails,1);
         const auto verification = sig.value("verify").toArray();
         const auto contexts = sig.value("contexts").toObject();
-        const auto number = [this](const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'g',8) : tr("Unknown"); };
+        const auto number = [](const QJsonValue &v) { return v.isDouble() && std::isfinite(v.toDouble()) ? QString::number(v.toDouble(),'g',8) : tr("Unknown"); };
         const auto pair = [](const QJsonValue &v) -> std::optional<abverify::Pair> {
             const auto a=v.toArray(); if(a.size()!=2 || !a[0].isDouble() || !a[1].isDouble()) return {};
             const abverify::Pair p{a[0].toDouble(),a[1].toDouble()};
             return abverify::finite(p) ? std::optional<abverify::Pair>(p) : std::nullopt;
         };
         const auto count = [](const QJsonValue &v) { const double n=v.toDouble(-1); return v.isDouble() && n>=0 && n<=INT_MAX && std::trunc(n)==n ? int(n) : -1; };
-        const auto refillAb = [=,this] {
+        const auto refillAb = [=] {
             abTable->setRowCount(0); abDetails->clear();
             const auto filter=abFilter->text().trimmed();
             const auto begin=std::max(qsizetype(0),verification.size()-200);
@@ -886,7 +886,7 @@ void OptimizeTab::buildUi() {
             }
             if(abTable->rowCount()) abTable->selectRow(abTable->rowCount()-1);
         };
-        connect(abTable,&QTableWidget::itemSelectionChanged,&dlg,[=,this] {
+        connect(abTable,&QTableWidget::itemSelectionChanged,&dlg,[=] {
             const auto items=abTable->selectedItems(); if(items.isEmpty()) {abDetails->clear();return;}
             const auto index=items.first()->data(Qt::UserRole).toLongLong();
             if(index<0 || index>=verification.size()) return;
@@ -954,7 +954,7 @@ void OptimizeTab::buildUi() {
             for(const auto &reference:comparison.value("references").toArray())
                 if(reference.isString()) references.insert(reference.toString());
         }
-        const auto refillGame=[=,this] {
+        const auto refillGame=[=] {
             matchedTable->setRowCount(0);
             unmatchedTable->setRowCount(0);
             gameDetails->clear();
@@ -1031,7 +1031,7 @@ void OptimizeTab::buildUi() {
         qualityTable->setSortingEnabled(true); tabs->addTab(qualityPage,tr("Quality"));
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);
         auto *exportSnapshot=buttons->addButton(tr("Export Snapshot…"),QDialogButtonBox::ActionRole);
-        connect(exportSnapshot,&QPushButton::clicked,&dlg,[this,&dlg,bytes] {
+        connect(exportSnapshot,&QPushButton::clicked,&dlg,[&dlg,bytes] {
             if(QMessageBox::question(&dlg,tr("Export Snapshot"),tr("This copies the complete historical signature, including hardware and game metadata. Export does not anonymize it. Continue?"))!=QMessageBox::Yes) return;
             const auto chosen=QFileDialog::getExistingDirectory(&dlg,tr("Choose a directory inside your home folder"),QDir::homePath());
             if(chosen.isEmpty()) return;
@@ -4378,7 +4378,7 @@ void OptimizeTab::showAutotuneWeights() {
         h->addWidget(meter, 1);
         auto *effective = new QLabel;
         effective->setTextFormat(Qt::PlainText);
-        auto updateEffective = [this,b,effective,i,def,eff,effectiveKnown] {
+        auto updateEffective = [b,effective,i,def,eff,effectiveKnown] {
             const auto value=calibrationmath::effectiveWeight(i,b->value(),def[i],eff[i]);
             if (!value || (qAbs(b->value()-def[i])<=1e-6 && !effectiveKnown.at(i))) effective->setText(tr("Effective weight: unknown"));
             else effective->setText(tr("Effective preview: %1 / %2").arg(*value,0,'g',12).arg(calibrationmath::high(i),0,'g',12));
@@ -4396,7 +4396,7 @@ void OptimizeTab::showAutotuneWeights() {
         boxes << b;
     }
     auto *compareWeights=new QPushButton(tr("Compare Weight Profiles…")); form->addRow(compareWeights);
-    connect(compareWeights,&QPushButton::clicked,&dlg,[this,&dlg,boxes,def,eff,effectiveKnown,labels] {
+    connect(compareWeights,&QPushButton::clicked,&dlg,[&dlg,boxes,def,eff,effectiveKnown,labels] {
         QDialog comparison(&dlg); comparison.setObjectName(QStringLiteral("autotuneWeightComparison")); comparison.setWindowTitle(tr("Weight Comparison")); comparison.resize(680,530);
         auto *layout=new QVBoxLayout(&comparison);
         auto *hint=new QLabel(tr("Dashed: goal defaults. Solid: effective preview using the last helper response. Each axis is weight / legal maximum; stability retains its 0.5 minimum. Missing helper evidence leaves a gap. These are weights, not measured gains."));
@@ -5914,10 +5914,10 @@ void OptimizeTab::showSemanticDiff() {
     auto *table=new QTableWidget(0,9);table->setHorizontalHeaderLabels({tr("Setting"),tr("Live"),tr("Boot preset"),tr("Selected preset"),tr("Checked draft"),tr("Live / Boot"),tr("Live / Preset"),tr("Boot / Preset"),tr("Scope / Coverage")});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);table->setSelectionBehavior(QAbstractItemView::SelectRows);table->horizontalHeader()->setSectionsMovable(true);table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);layout->addWidget(table,1);
     auto *summary=new QLabel;layout->addWidget(summary);
-    const auto relation=[this](Relation r){switch(r){case Relation::Equal:return tr("Match");case Relation::Different:return tr("Different");case Relation::LeftMissing:return tr("Left missing");case Relation::RightMissing:return tr("Right missing");case Relation::BothMissing:return tr("Both missing");case Relation::Invalid:return tr("Invalid value");default:return tr("Unknown");}};
+    const auto relation=[](Relation r){switch(r){case Relation::Equal:return tr("Match");case Relation::Different:return tr("Different");case Relation::LeftMissing:return tr("Left missing");case Relation::RightMissing:return tr("Right missing");case Relation::BothMissing:return tr("Both missing");case Relation::Invalid:return tr("Invalid value");default:return tr("Unknown");}};
     // JSON integers are converted losslessly by Qt, never through double or QVariant rounding.
     const auto text=[](const QJsonValue &v){ if(v.isString())return v.toString(); if(v.isDouble() && v.toInteger(0)==v.toInteger(1))return QString::number(v.toInteger());return QString(); };
-    const auto refill=[=,this] {
+    const auto refill=[=] {
         table->setSortingEnabled(false);table->setRowCount(0);
         const bool hasPreset=preset->currentIndex()>=0;const auto values=presets.value(preset->currentData().toString());
         QSet<QString> keys;for(auto it=entries.cbegin();it!=entries.cend();++it)keys.insert(it.key());for(const auto &k:boot.keys())keys.insert(k);for(const auto &k:values.keys())keys.insert(k);

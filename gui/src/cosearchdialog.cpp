@@ -604,7 +604,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
         resize(1240, 800);
         v->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
         v->setSpacing(theme::GAP_S);
-        const auto card = [this](const QString &title, const char *glyph, const QList<std::pair<QString, QWidget *>> &fields) {
+        const auto card = [](const QString &title, const char *glyph, const QList<std::pair<QString, QWidget *>> &fields) {
             auto *box = new QGroupBox(title);
             glyphs::title(box, glyph);
             auto *grid = new QGridLayout(box);
@@ -2291,7 +2291,7 @@ void CoSearchDialog::gatherEvidence(const QJsonObject &journal, const Search &se
                 }
             }
             privileged::run(privileged::helperPath("health-reader"), QJsonObject{{"since", 0.0}}, this,
-                [this, records, previousIsCrashed, offsets, cores, then](const privileged::Result &k) mutable {
+                [records, previousIsCrashed, offsets, cores, then](const privileged::Result &k) mutable {
                     // 2. Machine checks the kernel found in the banks early in THIS boot: left there by the reset,
                     // so they belong to the boot before - used only when that is surely the crashed one.
                     if (k.ok() && previousIsCrashed) {
@@ -2929,9 +2929,9 @@ void CoSearchDialog::requestStockReset(const QString &reason) {
     }
     pendingStockReset_.reset();
     if (!cpuLease_) cpuLease_ = privileged::acquireCpuCurveLease(this);
-    if (!cpuLease_) { done(false, reason + tr(" — CPU curve ownership unavailable; no reset dispatched.")); return; }
+    if (!cpuLease_) { stopFinished(false, reason + tr(" — CPU curve ownership unavailable; no reset dispatched.")); return; }
     privileged::runUntilExit(privileged::helperPath("ryzen-co-helper"), QJsonObject{{"op", "reset"}}, this,
-        [this, reason](const privileged::Result &r) { done(r.ok(), reason + (r.ok() ? QString() : QStringLiteral("; reset FAILED: ") + r.message())); },
+        [this, reason](const privileged::Result &r) { stopFinished(r.ok(), reason + (r.ok() ? QString() : QStringLiteral("; reset FAILED: ") + r.message())); },
         120000, [this] { note(tr("CPU helper timed out; waiting for its actual exit before continuing."), theme::WARN); }, cpuLease_);
 }
 
@@ -3076,7 +3076,7 @@ void CoSearchDialog::watchTick() {
         }, 30000);
 }
 
-void CoSearchDialog::done(bool resetOk, const QString &reason) {
+void CoSearchDialog::stopFinished(bool resetOk, const QString &reason) {
     guard_->stop();
     watch_->stop();
     // Persist a bounded evidence record. "passed" means only the tests run here, not curve stability.

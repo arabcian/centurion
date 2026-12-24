@@ -302,7 +302,7 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
     };
     row->app->setEditText(rule.process);
     fillApps(row);
-    const auto kindChanged = [this, row] {
+    const auto kindChanged = [row] {
         const bool any = row->when->currentIndex() == AnyGame;
         row->app->setEnabled(!any);
         row->app->lineEdit()->setPlaceholderText(any ? tr("Every game") : tr("App or process name"));
