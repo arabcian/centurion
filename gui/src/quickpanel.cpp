@@ -1,4 +1,5 @@
 #include "quickpanel.h"
+#include "refreshrate.h"
 
 #include "hometab.h"
 #include "lighting.h"
@@ -37,7 +38,6 @@
 #include <QSlider>
 #include <QVBoxLayout>
 
-static constexpr int LIVE_MS = 2000;
 static constexpr int CARD_WIDTH = 380, LABEL_WIDTH = 132;
 static constexpr double FULL_WATTS = 160, FULL_CELSIUS = 100;  // a full ring
 
@@ -283,7 +283,7 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
         v->addWidget(open);
     }
     connect(home_, &HomeTab::profileChanged, this, [this] { if (isVisible()) refresh(); });
-    liveTimer_.setInterval(LIVE_MS);
+    refreshrate::follow(&liveTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
     connect(&liveTimer_, &QTimer::timeout, this, &QuickPanel::refreshLive);
 }
 

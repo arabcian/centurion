@@ -1,6 +1,7 @@
 #pragma once
 // One fixed-size cache per metric. Only presentation paths should use it;
 // safety checks, device writes and transaction readback must read directly.
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -29,14 +30,17 @@ template<class T> struct Sample {
 template<class T> class Slot {
 public:
     template<class Clock, class Reader>
-    Sample<T> read(Tick ttl, Clock now, Reader reader) {
+    Sample<T> read(Tick ttl, Clock now, Reader reader) { return read(ttl, ttl, now, reader); }
+    // `reuse`: a cached value younger than this is returned instead of reading again. At most ttl.
+    template<class Clock, class Reader>
+    Sample<T> read(Tick ttl, Tick reuse, Clock now, Reader reader) {
         Tick start;
         std::uint64_t generation;
         {
             const std::lock_guard lock(mutex_);
             start = now();
             if (ttl <= Tick::zero()) return {{}, start, generation_, Quality::Unavailable};
-            if (last_ && start >= last_->captured && start - last_->captured < ttl)
+            if (last_ && start >= last_->captured && start - last_->captured < std::min(ttl, reuse))
                 return *last_;
             if (inFlight_) return {{}, start, generation_, Quality::Pending};
             inFlight_ = true;

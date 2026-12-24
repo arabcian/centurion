@@ -10,6 +10,7 @@
 #include <QFontMetrics>
 #include "cosearchdialog.h"
 #include "ryzentab.h"
+#include "refreshrate.h"
 #include "onscreen.h"
 #include "smutelemetrytab.h"
 #include "slotmap.h"
@@ -872,7 +873,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     root->addWidget(logBox);
 
     monTimer_ = new QTimer(this);
-    monTimer_->setInterval(MONITOR_MS);
+    refreshrate::follow(monTimer_, refreshrate::Group::Processor, MONITOR_MS);
     connect(monTimer_, &QTimer::timeout, this, &RyzenTab::monitorTick);
 
     onscreen::whenShown(curveControls_, [this] { ensureCores(); });
@@ -2261,7 +2262,7 @@ void RyzenTab::monitorTick() {
 }
 
 void RyzenTab::showMsr(const QJsonObject &s) {
-    // monitorTick() re-shows the last sample every second: count limit time only for a new helper sample.
+    // monitorTick() re-shows the last sample at every tick: count limit time only for a new helper sample.
     const bool fresh = &s != &msr_;
     msr_ = s;
     const QJsonObject cpus = s.value("cpus").toObject();
@@ -2319,7 +2320,7 @@ void RyzenTab::showMsr(const QJsonObject &s) {
             const QJsonObject l = v.toObject();
             const QString n = l.value("name").toString();
             const bool at = l.value("pct").toDouble() >= LIMIT_PCT;
-            if (at && fresh) limitSecs_[n] += MONITOR_MS / 1000.0;
+            if (at && fresh) limitSecs_[n] += streamMs_ / 1000.0;
             if (at) binding << n;
             const QString unit = l.value("unit").toString();
             const QString value = QStringLiteral("%1 / %2 %3")
@@ -2478,6 +2479,7 @@ void RyzenTab::startMsrStream() {
     consolelog::watch(p);
     msrStream_ = p;
     msrGotSample_ = false;
+    streamMs_ = refreshrate::ms(refreshrate::Group::Processor, MONITOR_MS);
     limitSecs_.clear();
     p->setProgram(pkexec);
     p->setArguments({helperPath()});
@@ -2525,7 +2527,7 @@ void RyzenTab::startMsrStream() {
         p->deleteLater();
     });
     p->start();
-    p->write(QJsonDocument(QJsonObject{{"op", "monitor_stream"}, {"params", QJsonObject{{"interval_ms", MONITOR_MS}, {"limits", true}}}})
+    p->write(QJsonDocument(QJsonObject{{"op", "monitor_stream"}, {"params", QJsonObject{{"interval_ms", streamMs_}, {"limits", true}}}})
                  .toJson(QJsonDocument::Compact) + '\n');
 }
 

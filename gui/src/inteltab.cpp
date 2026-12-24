@@ -4,6 +4,7 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "inteltab.h"
+#include "refreshrate.h"
 #include "intelstock.h"
 #include "uvtransitions.h"
 #include <QDialog>
@@ -173,7 +174,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
     auto *monRow = new QHBoxLayout;
     monOn_ = new QCheckBox(tr("Live monitor"));
-    monOn_->setToolTip(tr("Every 2 s read the throttle reasons (IA32_THERM_STATUS), VCore\n"
+    monOn_->setToolTip(tr("Read the throttle reasons (IA32_THERM_STATUS), VCore\n"
                        "(IA32_PERF_STATUS) and RAPL energy counters. One pkexec call per sample, only while this tab is visible."));
     monLbl_ = new QLabel;
     monLbl_->setTextFormat(Qt::RichText);
@@ -181,7 +182,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     monRow->addWidget(monLbl_, 1);
     root->addLayout(monRow);
     monTimer_ = new QTimer(this);
-    monTimer_->setInterval(MONITOR_MS);
+    refreshrate::follow(monTimer_, refreshrate::Group::Processor, MONITOR_MS);
     connect(monTimer_, &QTimer::timeout, this, &IntelTab::pollMonitor);
     connect(monOn_, &QCheckBox::toggled, this, [this](bool on) {
         monPrev_ = {};
@@ -350,7 +351,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         }
         ++rr;
     }
-    limInfo_ = muted(tr("Counts samples (every 2 s) in which each reason limited the frequency. "
+    limInfo_ = muted(tr("Counts the live-monitor samples in which each reason limited the frequency. "
                      "Red = limiting now, amber = happened (sticky log bit or counted)."));
     rg->addWidget(limInfo_, rr++, 0, 1, 4);
     auto *lr2 = new QHBoxLayout;
@@ -1132,6 +1133,7 @@ void IntelTab::startMonitorStream() {
     consolelog::watch(p);
     monStream_ = p;
     monStreamGotSample_ = false;
+    streamMs_ = refreshrate::ms(refreshrate::Group::Processor, MONITOR_MS);
     p->setProgram(pkexec);
     p->setArguments({helperPath()});
     p->setProcessChannelMode(QProcess::SeparateChannels);
@@ -1181,7 +1183,7 @@ void IntelTab::startMonitorStream() {
     });
     p->start();
     const bool clear = std::exchange(clearLogsNext_, false);
-    p->write(QJsonDocument(QJsonObject{{"op", "monitor_stream"}, {"interval_ms", MONITOR_MS}, {"clear_logs", clear}})
+    p->write(QJsonDocument(QJsonObject{{"op", "monitor_stream"}, {"interval_ms", streamMs_}, {"clear_logs", clear}})
                  .toJson(QJsonDocument::Compact) + '\n');
 }
 
@@ -1312,6 +1314,7 @@ void IntelTab::updateLimits(const QJsonObject &limits) {
         return;
     }
     ++limSamples_;
+    limMs_ += monStream_ ? streamMs_ : monTimer_->interval();
     for (auto it = limCells_.cbegin(); it != limCells_.cend(); ++it) {
         const QString dom = it.key().section(':', 0, 0);
         const int bit = it.key().section(':', 1).toInt();
@@ -1325,12 +1328,13 @@ void IntelTab::updateLimits(const QJsonObject &limits) {
         it.value()->setToolTip(now ? tr("limiting now") : logged ? tr("happened since the last reset (sticky log bit)") : QString());
     }
     limInfo_->setText(tr("%1 samples (~%2 s). Red = limiting now, amber = happened since reset.")
-                          .arg(limSamples_).arg(limSamples_ * MONITOR_MS / 1000));
+                          .arg(limSamples_).arg(limMs_ / 1000));
 }
 
 void IntelTab::resetLimits() {
     limCounts_.clear();
     limSamples_ = 0;
+    limMs_ = 0;
     if (monStream_ && monStreamGotSample_) monStream_->write("clear\n");  // next streamed sample clears them
     else clearLogsNext_ = true;  // the next monitor sample clears the sticky log bits
     for (QLabel *c : std::as_const(limCells_)) { c->setText(QStringLiteral("·")); c->setToolTip({}); }

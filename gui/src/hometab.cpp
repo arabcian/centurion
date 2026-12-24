@@ -3,6 +3,7 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "hometab.h"
+#include "refreshrate.h"
 #include "onscreen.h"
 #include "smartwatch.h"
 #include "livetiles.h"
@@ -72,6 +73,8 @@
 #include <QScrollArea>
 #include <QResizeEvent>
 #include <QSettings>
+#include <QDoubleSpinBox>
+#include <QLocale>
 #include <QDBusConnection>
 #include <QCompleter>
 #include <QFormLayout>
@@ -248,7 +251,6 @@ protected:
 };
 }
 
-static constexpr int LIVE_POLL_MS = 2000;
 static constexpr int BATTERY_DISPLAY_GRACE_MS = 10000;
 // Fan guard (see noteFanTarget): temperature at which manual fan targets are dropped, and how often it is checked.
 static constexpr double FAN_GUARD_C = 90.0;
@@ -789,6 +791,35 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     langLabel->setWordWrap(false);
     if (preferencesRow) {
         preferencesRow->addRow(langLabel, langBox);
+        // How often the pages on screen read their live values. The standard is what each page used before.
+        const auto refreshRow = [&](refreshrate::Group group, const QString &name, const QString &what, int standard, const char *id) {
+            auto *seconds = new QDoubleSpinBox;
+            seconds->setObjectName(QLatin1String(id));
+            seconds->setRange(refreshrate::MIN_MS / 1000., refreshrate::MAX_MS / 1000.);
+            seconds->setSingleStep(refreshrate::STEP_MS / 1000.);
+            seconds->setDecimals(1);
+            seconds->setSuffix(tr(" s"));
+            seconds->setKeyboardTracking(false);  // a typed value counts when it is complete
+            seconds->setValue(refreshrate::ms(group, standard) / 1000.);
+            seconds->setToolTip(what + QLatin1Char('\n') + tr("Standard: %1 s. Shorter is smoother and uses more processor time and battery.")
+                                                              .arg(QLocale().toString(standard / 1000., 'f', 1)));
+            connect(seconds, &QDoubleSpinBox::valueChanged, this, [this, group, standard, seconds](double value) {
+                if (refreshrate::save(group, qRound(value * 1000))) return;
+                const QSignalBlocker blocker(seconds);
+                seconds->setValue(refreshrate::ms(group, standard) / 1000.);
+                showStatus(tr("Could not save the refresh interval."), 6000);
+            });
+            auto *label = muted(name);
+            label->setWordWrap(false);
+            preferencesRow->addRow(label, seconds);
+        };
+        refreshRow(refreshrate::Group::Home, tr("Home refresh"),
+                   tr("Readings and charts on Home, the quick panel, System Information and the fan curve window."),
+                   refreshrate::HOME_MS, "refreshHome");
+        refreshRow(refreshrate::Group::Processor, tr("Processor refresh"), tr("Live readings and charts of the processor curve page."),
+                   sysinfo::isIntel() ? 2000 : 1000, "refreshProcessor");
+        refreshRow(refreshrate::Group::Graphics, tr("Graphics refresh"), tr("Live readings and charts of the graphics card pages."),
+                   nvidiaPciDir().isEmpty() ? 1500 : 2000, "refreshGraphics");
         auto *startup = new QPushButton(tr("Navigation favorites and startup page"));
         startup->setToolTip(tr("Open navigation preferences (Ctrl+Shift+F)"));
         connect(startup, &QPushButton::clicked, this, [this] { Q_EMIT navigationPreferencesRequested(); });
@@ -1180,9 +1211,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                                            && !gpuMode_->property("writePending").toBool());
     });
     // Live readings only while the tab is on screen: hidden in the tray the
-    // app used to wake every 2 s just to find out it had nothing to do.
+    // app used to wake at every tick just to find out it had nothing to do.
     live_ = new QTimer(this);
-    live_->setInterval(LIVE_POLL_MS);
+    refreshrate::follow(live_, refreshrate::Group::Home, refreshrate::HOME_MS);
     connect(live_, &QTimer::timeout, this, &HomeTab::refreshLive);
     readWhenShown();
 }
@@ -1537,7 +1568,7 @@ void HomeTab::refreshLive() {
     // The sysfs sweep runs off the GUI thread: battery/charger attributes are
     // ACPI method calls (_BST/_PSR) answered by the EC, and an EC that is busy
     // (fan or profile change in flight) can hold a read for tens to hundreds
-    // of ms — which used to stall repaint and input every 2 s.
+    // of ms — which used to stall repaint and input at every poll.
     livePhase_ = LivePhase::WaitingForTelemetry;
     struct PollRow {
         int index;
@@ -1630,7 +1661,7 @@ void HomeTab::refreshLive() {
                         } else if (t != QStringLiteral("—")) {
                             n = livetiles::number(t, live.unit, live.largest);
                         }
-                        if (live.spark) live.spark->push(n);
+                        if (live.spark) { live.spark->setStep(refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS)); live.spark->push(n); }
                         if (live.metric == sysinfo::PresentationMetric::PackagePower) limCpuW = n;
                     }
                     if (live.metric == sysinfo::PresentationMetric::Fans && row.reading) {
@@ -1704,7 +1735,7 @@ static QHash<QString, int> firmwareLimits() {
 
 QString HomeTab::limiterText() const {
     const auto age = sysinfo::presentationClock() - limiterAt_;
-    return isVisible() && age >= telemetry::Tick::zero() && age < telemetry::Tick(2 * LIVE_POLL_MS)
+    return isVisible() && age >= telemetry::Tick::zero() && age < telemetry::Tick(2 * refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS))
         ? limiterText_ : QString();
 }
 
@@ -1798,6 +1829,7 @@ void HomeTab::refreshGpuLive() {
     } else {
         t = st.isEmpty() ? tr("GPU runtime state unavailable") : st;  // suspending / resuming / error
     }
+    gpuSpark_->setStep(refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS));
     gpuSpark_->push(gpuTemp);
     if (gpuCard_) {
         gpuCard_->dial()->setReading(gpuTemp ? QStringLiteral("%1 °C").arg(ecGpuTemp_) : QStringLiteral("—"));

@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include "sysinfo.h"
+#include "refreshrate.h"
 #include "telemetrycache.h"
 #include <functional>
 #include <time.h>
@@ -762,10 +763,16 @@ static auto acquireDisplay(std::optional<PresentationReading> (*reader)()) {
 
 static std::optional<PresentationReading> read_cpuPackagePower();
 
+// A page that refreshes faster than the standard must not get the same cached reading again.
+static telemetry::Tick reuseFor(int lifetime) {
+    const int interval = refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS);
+    return telemetry::Tick(std::min(lifetime, int(qint64(lifetime) * interval / refreshrate::HOME_MS)));
+}
+
 #define DISPLAY_SENSOR(name, lifetime) \
     static PresentationReading name##Presentation() { \
         static telemetry::Slot<PresentationReading> slot; \
-        const auto sample = slot.read(telemetry::Tick(lifetime), presentationClock, [] { return acquireDisplay(read_##name); }); \
+        const auto sample = slot.read(telemetry::Tick(lifetime), reuseFor(lifetime), presentationClock, [] { return acquireDisplay(read_##name); }); \
         auto value = sample.value.value_or(PresentationReading{}); \
         static const auto boot = rd(QStringLiteral("/proc/sys/kernel/random/boot_id")).value_or(QString()); \
         value.bootId = boot; value.generation = sample.generation; \

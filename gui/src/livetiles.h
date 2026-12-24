@@ -6,6 +6,7 @@ struct HomeTabTest;
 #include <QList>
 #include <QWidget>
 
+#include <algorithm>
 #include <optional>
 
 class QLabel;
@@ -39,7 +40,8 @@ public:
     // The smallest range drawn at full height, with the range written at the right edge: a change of one
     // degree must not look like a peak. 0 = no scale.
     void setScale(double minSpan) { minSpan_ = minSpan; }
-    void setHistory(int samples) { history_ = samples; }
+    void setHistory(int samples) { history_ = samples; }  // counted at the standard 2 s: a shorter step keeps more, a longer one fewer
+    void setStep(int ms) { step_ = std::max(1, ms); }     // the time the next readings stand for
     // Along the foot of a card: the whole width, clipped to the card's corners, with the time covered and the
     // range written above it. Shorter histories fill the width too, so a new trace is not a spike at the edge.
     void setFlood(bool on) { flood_ = on; }
@@ -51,9 +53,12 @@ private:
     friend struct ::HomeTabTest;
     Series series_ = Series::Other;
     QList<double> values_;
+    QList<int> steps_;  // of each reading, ms
+    qint64 covered_ = 0;  // their sum
+    int step_ = 2000;
     double warn_, danger_, minSpan_ = 0;
     bool flood_ = false;
-    int history_ = 60;  // 2 min at the Home poll interval
+    int history_ = 60;  // 2 min at the standard step
 };
 
 // A temperature as the crest of a helmet: a fan of ticks filled up to the reading, tinted from the firmware's

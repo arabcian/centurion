@@ -5,6 +5,7 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "nvidiatab.h"
+#include "refreshrate.h"
 #include "vfcoveragehistory.h"
 #include "vflive.h"
 #include "vfshape.h"
@@ -937,7 +938,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     root->addWidget(log_);
 
     statsTimer_ = new QTimer(this);
-    statsTimer_->setInterval(2000);
+    refreshrate::follow(statsTimer_, refreshrate::Group::Graphics, 2000);
     connect(statsTimer_, &QTimer::timeout, this, &NvidiaTab::pollStats);
 
     refreshProfiles();

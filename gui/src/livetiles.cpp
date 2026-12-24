@@ -78,7 +78,12 @@ void Sparkline::push(std::optional<double> value) {
     if (isHidden() && parentWidget()) show();
     const QList<double> before = values_;
     values_.append(*value);
-    while (values_.size() > history_) values_.removeFirst();
+    steps_.append(step_);
+    covered_ += step_;
+    while (values_.size() > 2 && covered_ > qint64(history_) * 2000) {
+        values_.removeFirst();
+        covered_ -= steps_.takeFirst();
+    }
     if (values_ != before) update();  // a reading that never moved leaves a full trace as it was
 }
 
@@ -99,7 +104,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
         corners.addRoundedRect(QRectF(0, -2 * round, width(), height() + 2 * round), round, round);
         p.setClipPath(corners);
         const int line = fontMetrics().height();
-        const int seconds = int(values_.size() - 1) * 2;
+        const int seconds = int((covered_ - steps_.first()) / 1000);
         p.setPen(QColor(theme::FG_DIM));
         const QRectF caption(theme::GAP_L, 0, width() - 2 * theme::GAP_L, line);
         if (values_.size() > 1) p.drawText(caption, Qt::AlignLeft | Qt::AlignVCenter, seconds < 60 ? QObject::tr("%1 s").arg(seconds) : QObject::tr("%1 min").arg(seconds / 60));
@@ -118,7 +123,8 @@ void Sparkline::paintEvent(QPaintEvent *) {
     }
     if (r.width() <= 0 || r.height() <= 0) return;
     // How many samples fill the width: all the room of the history once there is enough of it.
-    const qsizetype across = std::clamp<qsizetype>(values_.size(), std::min(20, history_), history_);
+    const int room = std::max(2, int(qint64(history_) * 2000 / step_));
+    const qsizetype across = std::max<qsizetype>(values_.size(), std::min(20, room));
     QPainterPath path;
     for (int i = 0; i < values_.size(); ++i) {
         const double x = r.right() - r.width() * (values_.size() - 1 - i) / (across - 1);

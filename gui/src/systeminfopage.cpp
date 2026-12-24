@@ -1,4 +1,5 @@
 #include "systeminfopage.h"
+#include "refreshrate.h"
 
 #include "deviceinfodialog.h"
 #include "glyphs.h"
@@ -26,7 +27,6 @@
 
 namespace {
 
-constexpr int LIVE_MS = 2000;       // the readings at the top, while the page is on screen
 constexpr int CARD_WIDTH = 400;     // least width of a card before the page drops a column
 constexpr int LABEL_WIDTH = 118;    // the names of all cards share one column
 
@@ -118,7 +118,7 @@ SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLab
     root->addWidget(new ActionBar(nullptr, new Keys(firmware, copy_, again), nullptr));
 
     liveTimer_ = new QTimer(this);
-    liveTimer_->setInterval(LIVE_MS);
+    refreshrate::follow(liveTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
     connect(liveTimer_, &QTimer::timeout, this, [this] {
         if (isVisible()) updateLive();
         else liveTimer_->stop();

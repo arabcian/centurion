@@ -1,4 +1,5 @@
 #include "fancurvedialog.h"
+#include "refreshrate.h"
 #include "fanassist.h"
 #include "glyphs.h"
 #include "hometab.h"
@@ -482,7 +483,7 @@ FanCurveDialog::FanCurveDialog(const QString &helper, const QString &profile, QW
             else curve_->undo();
         });
     liveTimer_ = new QTimer(this);
-    liveTimer_->setInterval(2000);
+    refreshrate::follow(liveTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
     connect(liveTimer_, &QTimer::timeout, this, &FanCurveDialog::refreshLive);
     showProfile(profile);
     refreshTable();

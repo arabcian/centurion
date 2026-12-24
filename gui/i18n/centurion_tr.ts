@@ -3283,6 +3283,15 @@ Kernel uptime: %2
     </context>
     <context>
         <name>HomeTab</name>
+        <message><source> s</source><translation> sn</translation></message>
+        <message><source>Standard: %1 s. Shorter is smoother and uses more processor time and battery.</source><translation>Standart: %1 sn. Kısa aralık daha akıcıdır, ama daha çok işlemci ve pil harcar.</translation></message>
+        <message><source>Could not save the refresh interval.</source><translation>Tazeleme aralığı kaydedilemedi.</translation></message>
+        <message><source>Home refresh</source><translation>Ana sayfa tazeleme</translation></message>
+        <message><source>Processor refresh</source><translation>İşlemci tazeleme</translation></message>
+        <message><source>Graphics refresh</source><translation>Ekran kartı tazeleme</translation></message>
+        <message><source>Readings and charts on Home, the quick panel, System Information and the fan curve window.</source><translation>Ana sayfa, hızlı panel, Sistem Bilgileri ve fan eğrisi penceresindeki değerler ve grafikler.</translation></message>
+        <message><source>Live readings and charts of the processor curve page.</source><translation>İşlemci eğrisi sayfasındaki canlı değerler ve grafikler.</translation></message>
+        <message><source>Live readings and charts of the graphics card pages.</source><translation>Ekran kartı sayfalarındaki canlı değerler ve grafikler.</translation></message>
         <message><source>Model series, firmware interfaces and the capability list this machine reports (read-only).
 Useful when reporting how Centurion behaves on another model.</source><translation>Bu makinenin bildirdiği model serisi, firmware arayüzleri ve yetenek listesi (salt okunur).
 Centurion&apos;un başka bir modelde nasıl davrandığını bildirirken işe yarar.</translation></message>
@@ -13770,8 +13779,8 @@ step (~1 mV, towards 0) through the OC mailbox, check the readback, restore it.
 OC Lock (MSR 0x194 bit 20) is shown by Read current without writing anything.</source><translation>BIOS'un voltaj kilidini gerçek davranışından anlar: CPU Core ofsetini OC mailbox üzerinden bir adım
 (~1 mV, 0'a doğru) oynatır, geri okur ve eski değerine döndürür.
 OC Lock (MSR 0x194 bit 20) hiçbir şey yazmadan "Geçerli değerleri oku" ile görülür.</translation></message>
-        <message><source>Every 2 s read the throttle reasons (IA32_THERM_STATUS), VCore
-(IA32_PERF_STATUS) and RAPL energy counters. One pkexec call per sample, only while this tab is visible.</source><translation>2 saniyede bir kısıtlama nedenlerini (IA32_THERM_STATUS), VCore'u (IA32_PERF_STATUS)
+        <message><source>Read the throttle reasons (IA32_THERM_STATUS), VCore
+(IA32_PERF_STATUS) and RAPL energy counters. One pkexec call per sample, only while this tab is visible.</source><translation>Kısıtlama nedenlerini (IA32_THERM_STATUS), VCore'u (IA32_PERF_STATUS)
 ve RAPL enerji sayaçlarını okur. Yalnızca bu sekme görünürken çalışır.</translation></message>
         <message><source>Unchecked = this plane is not written.</source><translation>İşaretli değilse bu düzlem yazılmaz.</translation></message>
         <message><source>Skylake and later: core and cache are one voltage plane. The SMALLER of the two offsets is
@@ -13810,7 +13819,7 @@ başlatmaya kadar ne firmware ne yazılım (bu araç dahil) sınırı değiştir
         <message><source>Core: multi-core turbo ratio limit. iGPU: inefficient-operation limit.</source><translation>Çekirdek: çok çekirdekli turbo çarpanı sınırı. iGPU: verimsiz çalışma sınırı.</translation></message>
         <message><source>Turbo transition attenuation (frequent turbo changes damped).</source><translation>Turbo geçişlerinin yumuşatılması (sık turbo değişimleri bastırılır).</translation></message>
         <message><source>Residency state regulation (C-state based).</source><translation>Kalış süresi düzenlemesi (C durumuna dayalı).</translation></message>
-        <message><source>Counts samples (every 2 s) in which each reason limited the frequency. Red = limiting now, amber = happened (sticky log bit or counted).</source><translation>Her nedenin frekansı sınırladığı örnekleri sayar (2 saniyede bir). Kırmızı = şu anda sınırlıyor, kehribar = daha önce oldu (kalıcı günlük biti ya da sayım).</translation></message>
+        <message><source>Counts the live-monitor samples in which each reason limited the frequency. Red = limiting now, amber = happened (sticky log bit or counted).</source><translation>Her nedenin frekansı sınırladığı canlı izleme örneklerini sayar. Kırmızı = şu anda sınırlıyor, kehribar = daha önce oldu (kalıcı günlük biti ya da sayım).</translation></message>
         <message><source>Zero the counters and clear the CPU's sticky log bits.</source><translation>Sayaçları sıfırlar ve CPU'nun kalıcı günlük bitlerini temizler.</translation></message>
         <message><source>Live monitor, per CPU: MHz = base × ΔAPERF/ΔMPERF, C0 % = ΔMPERF/ΔTSC (busy share),
 °C = TjMax − DTS reading of that core (shared by its sibling threads).</source><translation>Canlı izleme, CPU başına: MHz = taban × ΔAPERF/ΔMPERF, C0 % = ΔMPERF/ΔTSC (meşgul olma payı),

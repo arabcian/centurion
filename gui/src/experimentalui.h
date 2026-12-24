@@ -3,6 +3,7 @@ struct HomeTabTest;
 // Experimental UI primitives. Presentation only: no hardware access and no polling.
 // Classic mode never instantiates these widgets.
 #include "glyphs.h"
+#include "refreshrate.h"
 #include "theme.h"
 #include <numeric>
 #include <QEvent>
@@ -271,7 +272,7 @@ struct TemperatureLog {
     void append(std::optional<double> cpu, std::optional<double> gpu) {
         const qint64 now = clock.elapsed();
         samples.append({now, cpu, gpu});
-        while (!samples.isEmpty() && (samples.size() > 2048 || samples.first().ms < now - 3600000)) samples.removeFirst();
+        while (!samples.isEmpty() && (samples.size() > 8192 || samples.first().ms < now - 3600000)) samples.removeFirst();
     }
     QVector<Sample> samples;
     QElapsedTimer clock;
@@ -318,7 +319,7 @@ public:
         return s;
     }
     std::optional<double> latest(bool cpu) const {
-        if (samples_.isEmpty() || log_->clock.elapsed() - samples_.constLast().ms > 6000) return std::nullopt;
+        if (samples_.isEmpty() || log_->clock.elapsed() - samples_.constLast().ms > gapMs()) return std::nullopt;
         return cpu ? samples_.constLast().cpu : samples_.constLast().gpu;
     }
 protected:
@@ -369,7 +370,7 @@ protected:
             qint64 previousMs = -1;
             for (auto it = first; it != samples_.cend(); ++it) {
                 const auto &value = cpu ? it->cpu : it->gpu;
-                if (!value || (previousMs >= 0 && it->ms - previousMs > 6000)) inSegment = false;
+                if (!value || (previousMs >= 0 && it->ms - previousMs > gapMs())) inSegment = false;
                 previousMs = it->ms;
                 if (!value) continue;
                 const QPointF at(xOf(it->ms), yOf(*value));
@@ -396,7 +397,7 @@ protected:
             const auto nearest = std::min_element(first, samples_.cend(), [at](const Sample &a, const Sample &b) { return std::abs(a.ms - at) < std::abs(b.ms - at); });
             cpu.reset();
             gpu.reset();
-            if (std::abs(nearest->ms - at) <= std::max<qint64>(6000, rangeMs / 100)) { cpu = nearest->cpu; gpu = nearest->gpu; }
+            if (std::abs(nearest->ms - at) <= std::max<qint64>(gapMs(), rangeMs / 100)) { cpu = nearest->cpu; gpu = nearest->gpu; }
             when = QDateTime::currentDateTime().addMSecs(at - now).toString(QStringLiteral("HH:mm:ss"));
             p.setPen(QPen(QColor(theme::FG_DIM), 1));
             p.drawLine(QPointF(hoverX_, plot.top()), QPointF(hoverX_, plot.bottom()));
@@ -431,6 +432,8 @@ protected:
 private:
     friend struct ::HomeTabTest;
     using Sample = TemperatureLog::Sample;
+    // Three readings missed in a row are a gap.
+    static qint64 gapMs() { return 3 * std::max(refreshrate::HOME_MS, refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS)); }
     QFont legendFont() const { QFont f = font(); f.setWeight(QFont::DemiBold); return f; }
     std::shared_ptr<TemperatureLog> log_;
     QVector<Sample> &samples_;

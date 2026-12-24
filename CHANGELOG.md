@@ -20,6 +20,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   model can be trusted; the tables and records are one key away.
 - **Overview and Health** fit a 1844×852 window without scrolling.
 - **Ryzen Curve Optimizer:** the live readings keep their place on all four tabs and replace the tiles of SMU Telemetry.
+- **Refresh intervals** in Preferences on Home, 0.5 to 10 s in steps of 0.1 s: one for Home and the other sensor pages, one for the
+  processor page and one for the graphics pages. Without a choice each page keeps its former interval. Alerts, history and Scenes do not follow it.
 - **Fixed:** the NVIDIA curve named a point twice, in two boxes over each other. One box now says it all.
 - **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
 - **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.
