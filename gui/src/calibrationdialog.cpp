@@ -607,7 +607,8 @@ void CalibrationDialog::load(bool need) {
         const auto plan = st == QProcess::NormalExit && code == 0 ? calibrationplan::parse(p->readAllStandardOutput()) : calibrationplan::Plan{};
         if (!plan.valid) { failed(); return; }
         showPlan(plan);
-        state_->setText(plan.modelled ? tr("The bars show how much new data would improve the decisions.") : tr("Working out where new data helps the most…"));
+        state_->setText(plan.modelled ? tr("The bars show how much new data would improve the decisions.")
+                        : need        ? tr("The bars show how much has not been measured yet.") : tr("Working out where new data helps the most…"));
         if (!need) load(true);
     });
     QTimer::singleShot(120000, p, [p] { p->kill(); });

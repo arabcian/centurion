@@ -203,9 +203,9 @@ pub(super) fn plan_data(
     let power=if centurion_helpers::power::on_ac()==Some(false) {"battery"} else {"ac"};
     let cx=c.context_like(centurion_helpers::calctx::current_profile().as_deref(),power).map_or_else(String::new,|d|Calibration::context_id(&d));
     if models { c.use_fit_store(); }
-    let groups=need::groups(c,items,&cx,models,scale);
+    let (groups,judged)=need::groups(c,items,&cx,models,scale);
     if models { c.save_fit_store(); }
-    json!({"schema":1,"kind":"calibration_plan","groups":groups,"groups_by":if models {"model"} else {"coverage"},"power":power,"signature_status":status,"oat":oat,"progressive":progressive,"depth":dp.name,
+    json!({"schema":1,"kind":"calibration_plan","groups":groups,"groups_by":if judged {"model"} else {"coverage"},"power":power,"signature_status":status,"oat":oat,"progressive":progressive,"depth":dp.name,
            "budget_seconds":finite(budget),"estimated_oat_seconds":items.iter().map(|i|i.secs).sum::<f64>(),
            "items":items.iter().map(|i|json!({"phase":i.phase.name(),"key":i.key,"reference":i.reference,"values":i.values,
              "estimated_seconds":i.secs,"coverage":(c.coverage_for(&i.key,i.phase,calib::bench_version(i.phase))*10.0).round()/10.0})).collect::<Vec<_>>(),
