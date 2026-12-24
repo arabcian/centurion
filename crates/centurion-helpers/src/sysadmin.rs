@@ -86,6 +86,7 @@ fn module_name_ok(s: &str) -> bool {
 }
 
 fn config_lines(kind: Kind, text: &str) -> Vec<(usize, Cow<'_, str>)> {
+    if kind == Kind::Udev { return udev_lines(text); }
     let mut physical = text.lines().enumerate();
     let mut entries = Vec::new();
     while let Some((i, first)) = physical.next() {
@@ -103,11 +104,81 @@ fn config_lines(kind: Kind, text: &str) -> Vec<(usize, Cow<'_, str>)> {
     entries
 }
 
+/// The rules udev sees: leading blanks dropped, comment lines skipped (also inside a continued rule), and a line
+/// that ends in a backslash joined with the next one.
+fn udev_lines(text: &str) -> Vec<(usize, Cow<'_, str>)> {
+    let mut entries: Vec<(usize, Cow<str>)> = Vec::new();
+    let mut open: Option<(usize, String)> = None;
+    for (i, raw) in text.lines().enumerate() {
+        let line = raw.trim_start_matches([' ', '\t']);
+        if line.starts_with('#') { continue; }
+        let (first, mut rule) = open.take().unwrap_or((i + 1, String::new()));
+        if let Some(head) = line.strip_suffix('\\') {
+            rule.push_str(head);
+            open = Some((first, rule));
+        } else if rule.is_empty() {
+            entries.push((first, Cow::Borrowed(line)));
+        } else {
+            rule.push_str(line);
+            entries.push((first, Cow::Owned(rule)));
+        }
+    }
+    entries.extend(open.map(|(n, rule)| (n, Cow::Owned(rule))));
+    entries
+}
+
+/// One udev rule as (key, attribute, operator) triples; None when it is not plainly `KEY{attribute}OP"value"`, separated
+/// by commas or blanks. Stricter than udev: a quote inside a value or an attribute is refused, so nothing can hide in one.
+fn udev_keys(rule: &str) -> Option<Vec<(&str, &str, &str)>> {
+    if rule.contains("\\\"") { return None; }
+    let blank = [' ', '\t'];
+    // No escaped quotes: the even parts are outside the quotes, the odd ones are the values.
+    let parts: Vec<&str> = rule.split('"').collect();
+    let (last, heads) = parts.split_last()?;
+    if heads.len() % 2 != 0 || !last.trim_matches([' ', '\t', ',']).is_empty() { return None; }
+    heads.iter().step_by(2).map(|head| {
+        let head = head.trim_start_matches([' ', '\t', ',']);
+        let end = head.find(|c: char| !c.is_ascii_alphabetic() && c != '_').filter(|&n| n > 0)?;
+        let (key, rest) = head.split_at(end);
+        let (attr, rest) = match rest.strip_prefix('{') {
+            Some(inner) => inner.split_once('}')?,
+            None => ("", rest),
+        };
+        // An "e" or "i" before the opening quote is a value prefix.
+        let rest = rest.trim_matches(blank);
+        let op = rest.strip_suffix(['e', 'i']).unwrap_or(rest).trim_end_matches(blank);
+        matches!(op, "==" | "!=" | "=" | "+=" | "-=" | ":=").then_some((key, attr, op))
+    }).collect()
+}
+
+/// Refuses a udev rule that starts a program, opens a device node to others, or writes a denied sysctl key.
+fn check_udev_rule(rule: &str) -> Result<(), &'static str> {
+    let Some(keys) = udev_keys(rule) else {
+        return Err("not a plain udev rule (KEY==\"value\", KEY{name}=\"value\", …; no quotes inside a value)");
+    };
+    for (key, attr, op) in keys {
+        match key.to_ascii_uppercase().as_str() {
+            "RUN" | "PROGRAM" => return Err("RUN, PROGRAM and IMPORT{program} start a program as root and are not accepted here"),
+            "IMPORT" if attr.trim().eq_ignore_ascii_case("program") =>
+                return Err("RUN, PROGRAM and IMPORT{program} start a program as root and are not accepted here"),
+            "MODE" | "OWNER" | "GROUP" => return Err("MODE, OWNER and GROUP change who may open a device node and are not accepted here"),
+            // "|": the value may be built by udev, so core_pattern is refused whatever it is.
+            "SYSCTL" if !matches!(op, "==" | "!=") && sysctl_key_denied(attr, "|") =>
+                return Err("this key cannot be set from Centurion (it runs a command as root or lowers a kernel protection)"),
+            "ATTR" if attr.split('/').any(|part| part == "..") => return Err("an attribute path may not leave its device"),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Line-level check of a configuration file. A wrong line is reported with its number;
 /// nothing is written then.
 pub fn validate(kind: Kind, text: &str) -> Result<(), String> {
     if text.len() > MAX_CONFIG { return Err(format!("larger than {} KiB", MAX_CONFIG / 1024)); }
     if text.contains('\0') { return Err("contains a NUL byte".into()); }
+    // udev ends a line at a lone carriage return too.
+    if kind == Kind::Udev && text.replace("\r\n", "\n").contains('\r') { return Err("contains a carriage return inside a line".into()); }
     for (n, raw) in config_lines(kind, text) {
         let line = raw.trim();
         let bad = |why: &str| Err(format!("line {n}: {why}: {}", raw.chars().take(80).collect::<String>()));
@@ -170,7 +241,7 @@ fn added_lines<'a>(old: &str, new: &'a str) -> Vec<(usize, &'a str)> {
 }
 
 /// Refuses added lines that would make root run a command or lower a kernel hardening (see SYSCTL_DENY,
-/// MODPROBE_NOOP; udev RUN / PROGRAM / IMPORT{program}, and MODE / OWNER / GROUP). fstab is checked by fstabcheck instead.
+/// MODPROBE_NOOP and check_udev_rule). fstab is checked by fstabcheck instead.
 pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String> {
     if matches!(kind, Kind::Modprobe) {
         // Check whole directives as well as physical lines. Existing hooks can be
@@ -181,6 +252,16 @@ pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String>
             if !known.contains(line.trim()) { check_modprobe_hook(n, line.trim())?; }
         }
     }
+    if kind == Kind::Udev {
+        let previous = config_lines(kind, old);
+        let known: std::collections::HashSet<&str> = previous.iter().map(|(_, rule)| rule.trim()).collect();
+        for (n, rule) in config_lines(kind, new) {
+            let rule = rule.trim();
+            if rule.is_empty() || known.contains(rule) { continue; }
+            check_udev_rule(rule).map_err(|why| format!("line {n}: {why}: {}", rule.chars().take(80).collect::<String>()))?;
+        }
+        return Ok(());
+    }
     for (n, line) in added_lines(old, new) {
         let bad = |why: &str| Err(format!("line {n}: {why}: {}", line.chars().take(80).collect::<String>()));
         match kind {
@@ -188,18 +269,7 @@ pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String>
                 if sysctl_key_denied(k, v) { return bad("this key cannot be set from Centurion (it runs a command as root or lowers a kernel protection)"); }
             },
             Kind::Modprobe => check_modprobe_hook(n, line)?,
-            Kind::Udev => {
-                for part in line.split(',') {
-                    let key = part.trim().split(['=', '+', '-', ':', '!']).next().unwrap_or("").trim();
-                    if key.starts_with("RUN") || key.starts_with("PROGRAM") || key.starts_with("IMPORT{program}") {
-                        return bad("RUN, PROGRAM and IMPORT{program} start a program as root and are not accepted here");
-                    }
-                    if matches!(key, "MODE" | "OWNER" | "GROUP") {
-                        return bad("MODE, OWNER and GROUP change who may open a device node and are not accepted here");
-                    }
-                }
-            }
-            Kind::ModulesLoad | Kind::Fstab | Kind::ShellVars => {}
+            Kind::Udev | Kind::ModulesLoad | Kind::Fstab | Kind::ShellVars => {}
         }
     }
     Ok(())
@@ -658,6 +728,25 @@ mod tests {
         assert!(!ok(Kind::Udev, "", "KERNEL==\"sda\", OWNER=\"user\""));
         assert!(!ok(Kind::Udev, "", "KERNEL==\"kmem\", GROUP:=\"users\""));
         assert!(ok(Kind::Udev, "", "ACTION==\"add\", SUBSYSTEM==\"pci\", ATTR{power/control}=\"auto\", TAG+=\"uaccess\""));
+        for refused in [
+            // Without a comma, over two lines, over a comment, with blanks, after an escaped or a stray quote.
+            r#"KERNEL=="null" RUN+="/bin/true""#, "KERNEL==\"null\", R\\\nUN+=\"/bin/true\"",
+            "KERNEL==\"null\", \\\n# note\nRUN+=\"/bin/true\"", "KERNEL==\"null\",\tRUN{program} += \"/bin/true\"",
+            r#"KERNEL=="null\"", RUN+="/bin/true""#, r#"ENV{"}=="x", RUN+="/bin/true""#, r#"KERNEL=="null", RUN+=e"/bin/true""#,
+            r#"KERNEL=="null"MODE="0666""#, r#"KERNEL=="null", IMPORT{program}="/bin/true"#,
+            r#"KERNEL=="null", SYSCTL{kernel/core_pattern}="|/bin/true""#, r#"KERNEL=="null", ATTR{../../../proc/sys/kernel/modprobe}="/x""#,
+        ] { assert!(!ok(Kind::Udev, "", refused), "{refused}"); }
+        assert!(validate(Kind::Udev, "# note\rKERNEL==\"null\", RUN+=\"/bin/true\"").is_err());
+        assert!(validate(Kind::Udev, "# note\r\nKERNEL==\"null\", TAG+=\"x\"\r\n").is_ok());
+        for accepted in [
+            "ACTION==\"add|change\", KERNEL==\"sd[a-z]\", \\\n  # rotational\n  ATTR{queue/rotational}==\"0\", \\\n  ATTR{queue/scheduler}=\"none\"",
+            r#"SUBSYSTEM=="usb" ATTRS{idVendor} == "048d", ENV{NOTE}="RUN, MODE = text", SYMLINK+="kbd", OPTIONS:="nowatch","#,
+            r#"KERNEL=="x", IMPORT{builtin}="usb_id", GOTO="end""#, "# RUN+=\"/bin/true\"\n\nLABEL=\"end\"",
+        ] { assert!(ok(Kind::Udev, "", accepted), "{accepted}"); }
+        // A rule the file already had stays; a changed continuation of it is a new rule.
+        let vendor = "KERNEL==\"x\", \\\nRUN+=\"/opt/vendor/x\"\n";
+        assert!(ok(Kind::Udev, vendor, &format!("{vendor}KERNEL==\"y\", TAG+=\"z\"\n")));
+        assert!(!ok(Kind::Udev, vendor, &vendor.replace("vendor", "other")));
         for bad in ["kernel.core_pattern = |/tmp/x %p", "kernel.modprobe=/tmp/x", "kernel/yama/ptrace_scope = 0",
                     "fs.protected_symlinks=0", "-kernel.kptr_restrict=0", "kernel.* = 0", "kernel.usermodehelper.bset = 1",
                     "kernel.poweroff_cmd = /tmp/x", "kernel/hotplug=/tmp/x"] {
