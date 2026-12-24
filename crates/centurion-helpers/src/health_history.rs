@@ -16,6 +16,8 @@ const FILESYSTEMS: &str = "/var/lib/centurion/health-filesystems.json";
 const SLOT: usize = 512;
 const SLOTS: u64 = 2160; // six hours at ten seconds
 pub const INTERVAL: Duration = Duration::from_secs(10);
+/// A sample due within this time is taken now, so it shares the flight recorder's wake-up.
+const EARLY: Duration = Duration::from_millis(500);
 const FS_INTERVAL: u64 = 6 * 3600;
 const MAX_HISTORY: u64 = 4 << 20;
 
@@ -26,6 +28,12 @@ pub struct Recorder {
     boot: String,
     profile: Option<String>,
     due: Instant,
+}
+
+/// The next point of a fixed grid: work time does not shift it, and points missed meanwhile are skipped.
+pub fn next_due(due: Instant, interval: Duration, now: Instant) -> Instant {
+    let next = due + interval;
+    if next > now { next } else { now + interval }
 }
 
 impl Recorder {
@@ -88,10 +96,10 @@ impl Recorder {
     }
 
     pub fn sample_if_due(&mut self, boot_stable: bool) {
-        if !self.wait().is_zero() {
+        if self.wait() > EARLY {
             return;
         }
-        self.due = Instant::now() + INTERVAL;
+        self.due = next_due(self.due, INTERVAL, Instant::now());
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |t| t.as_secs());
@@ -364,6 +372,19 @@ fn filesystems() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_due_keeps_a_fixed_grid_and_skips_missed_points() {
+        let start = Instant::now();
+        let step = Duration::from_secs(10);
+        let ms = Duration::from_millis;
+        // Work time and a slightly early sample do not move the grid.
+        assert_eq!(next_due(start, step, start + ms(3)), start + step);
+        assert_eq!(next_due(start + step, step, start + step - ms(400)), start + step * 2);
+        // Missed points (a stall or a suspend) are skipped, not replayed.
+        assert_eq!(next_due(start, step, start + ms(35_000)), start + ms(45_000));
+        assert_eq!(next_due(start, step, start + step), start + step * 2);
+    }
 
     #[test]
     fn system_pressure_slots_fit_without_double_counting_reclaim() {

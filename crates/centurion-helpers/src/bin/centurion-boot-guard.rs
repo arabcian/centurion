@@ -66,7 +66,7 @@ fn watch() -> i32 {
         let interval = Duration::from_secs(flight::interval());
         if Instant::now() >= next_flight {
             if let Some(r) = rec.as_mut() { r.sample(); }
-            next_flight = Instant::now() + interval;
+            next_flight = health_history::next_due(next_flight, interval, Instant::now());
         }
         let now = Instant::now();
         if !disarmed && now >= disarm_at {
