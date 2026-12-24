@@ -5,6 +5,7 @@
 #include "../src/diagsources.h"
 #include "../src/dials.h"
 #include "../src/mainwindow.h"
+#include "../src/lightingaccess.h"
 #include "../src/notify.h"
 #include "../src/optimizetab.h"
 #include "../src/fwattrtab.h"
@@ -848,7 +849,9 @@ int sceneEngineTest(int argc, char **argv) {
             };
             CHECK(pictured(pictured, own.menu_));
             QMenu effects;
-            window.reactiveLighting()->addMenuActions(&effects);
+            LightingAccess access;  // the window has none without the keyboard
+            ReactiveLighting live(access);
+            live.addMenuActions(&effects);
             const auto known = [](const auto &self, const QMenu *menu) -> bool {
                 for (const auto *a : menu->actions())
                     if (!a->isSeparator() && (!trayicons::find(trayicons::EFFECTS, a->data().toString()) || (a->menu() && !self(self, a->menu())))) return false;

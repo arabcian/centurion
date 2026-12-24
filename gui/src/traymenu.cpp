@@ -92,7 +92,7 @@ protected:
             right -= 11 + gap;
         }
         const QString value = action_->property(TrayMenu::VALUE).toString();
-        const int need = fm.horizontalAdvance(text());
+        const int need = fm.horizontalAdvance(text()) + 2;
         if (!value.isEmpty()) {
             const int room = std::min(fm.horizontalAdvance(value) + 2, std::max(0, right - left - need - gap));
             p.setPen(token(theme::MUTED));
