@@ -3,6 +3,12 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow the
 `[workspace.package] version` in `Cargo.toml`, which the GUI and every crate share.
 
+## [Unreleased]
+
+### Fixed
+- **Incident notebook:** incidents you noted or marked reviewed stay listed after the saved kernel log is cleared or rotated away.
+  Notes saved earlier whose log line is already gone are listed too, when they carry a text or a status.
+
 ## [2026.12.0] - 2026-12-23
 
 ### Security

@@ -2554,8 +2554,10 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
         </message>
         <message>
             <location filename="../src/healthtab.cpp" line="503"/>
-            <source>Delete all locally saved kernel errors from previous and current boots?</source>
-            <translation>Önceki ve geçerli açılışlara ait yerel kayıtlı tüm çekirdek hataları silinsin mi?</translation>
+            <source>Delete all locally saved kernel errors from previous and current boots?
+Events you noted or marked reviewed stay in the Incident notebook.</source>
+            <translation>Önceki ve geçerli açılışlara ait yerel kayıtlı tüm çekirdek hataları silinsin mi?
+Not düştüğün veya incelendi olarak işaretlediğin olaylar Olay defterinde kalır.</translation>
         </message>
         <message>
             <location filename="../src/healthtab.cpp" line="629"/>
@@ -3311,6 +3313,10 @@ Kernel uptime: %2
         <message>
             <source>Click a tool to open it, or a category to read what its tools do. Opening a tool may start a check.</source>
             <translation>Açmak için bir araca, araçların ne yaptığını okumak için bir kategoriye tıklayın. Araç açmak bir denetim başlatabilir.</translation>
+        </message>
+        <message>
+            <source>The log was not cleared: the noted events could not be kept (%1).</source>
+            <translation>Log temizlenmedi: not düşülen olaylar saklanamadı (%1).</translation>
         </message>
     </context>
     <context>
@@ -28843,6 +28849,10 @@ kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&
         <message>
             <source>This is not a clean result for the whole category: the checks listed as not accessible or failed were not examined.</source>
             <translation>Bu, kategorinin tamamı için temiz bir sonuç değil: erişilemeyen veya başarısız olarak listelenen kontroller incelenmedi.</translation>
+        </message>
+        <message>
+            <source>Event no longer in the saved log (time of the last change shown)</source>
+            <translation>Olay artık kayıtlı logda yok (son değişiklik zamanı gösteriliyor)</translation>
         </message>
     </context>
     <context>

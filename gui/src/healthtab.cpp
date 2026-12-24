@@ -967,7 +967,12 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     glyphs::button(bClear, "trash");
     connect(bClear, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Clear saved log"),
-                tr("Delete all locally saved kernel errors from previous and current boots?")) != QMessageBox::Yes) return;
+                tr("Delete all locally saved kernel errors from previous and current boots?\n"
+                   "Events you noted or marked reviewed stay in the Incident notebook.")) != QMessageBox::Yes) return;
+        if (const QString err = advanceddiagnostics::keepIncidentEvents(diagsrc::savedEvents()); !err.isEmpty()) {
+            logInfo_->setText(tr("The log was not cleared: the noted events could not be kept (%1).").arg(err));
+            return;
+        }
         const bool cleared = diagsrc::clearSavedLog(diagsrc::SavedLog::Health);
         updateLogInfo();
         refreshDays();
