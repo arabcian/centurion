@@ -4112,6 +4112,11 @@ Başka bir fan elle ayarlı kaldığı sürece bu fan yavaşlamak yerine mevcut 
             <translation>%1, sabit fan hızı ayarlıyken %2 °C'ye ulaştı: tüm fanlar Otomatik'e (EC eğrisi) döndü.</translation>
         </message>
         <message>
+            <location filename="work/gui/src/hometab.cpp" line="3155"/>
+            <source>No temperature could be read with a fixed fan speed set: all fans are back on Auto (the EC curve).</source>
+            <translation>Sabit fan hızı ayarlıyken hiçbir sıcaklık okunamadı: tüm fanlar Otomatik'e (EC eğrisi) döndü.</translation>
+        </message>
+        <message>
             <location filename="work/gui/src/hometab.cpp" line="1368"/>
             <source>Fans back to Auto</source>
             <translation>Fanlar Otomatik'e döndü</translation>

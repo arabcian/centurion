@@ -270,6 +270,8 @@ private:
     QSet<QString> lowManualFans_;         // fan keys with 0 < target < max
     void noteFanTarget(const QString &key, int rpm);
     void checkFanGuard();
+    int fanGuardMisses_ = 0;           // checks in a row without any temperature
+    bool fanGuardBlind(bool readable);
     // "Max fans" mode: every fan at its maximum (or EC Full Speed on). The per-fan
     // controls are greyed out behind a banner; one button returns all to Auto.
     QLabel *maxBannerText_ = nullptr;
