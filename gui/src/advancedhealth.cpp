@@ -12,6 +12,7 @@
 #include "healthcenter.h"
 #include "monitorstatus.h"
 #include "evidencereports.h"
+#include "pageparts.h"
 #include "privileged.h"
 #include "ryzentab.h"
 #include "systemdiagnostics.h"
@@ -187,7 +188,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     section_->addItem(tr("Presets"), QStringLiteral("presets"));
     glyphs::items(section_, {"lens", "note", "star", "notice", "checklist", "overview", "moon", "history", "wrench", "save"});
     // Experimental: alone in its row the group picker stands in the middle.
-    if (theme::experimentalEnabled()) { top->addStretch(0); section_->setMaximumWidth(280); section_->setMinimumWidth(220); }
+    if (theme::experimentalEnabled()) section_->setFixedWidth(230);
     top->addWidget(section_);
     feature_ = new QComboBox;
     feature_->setObjectName(QStringLiteral("healthCheck"));
@@ -206,8 +207,8 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     scan_ = new QPushButton(tr("Run"));
     glyphs::button(scan_, "play");
     top->addWidget(scan_);
-    if (theme::experimentalEnabled()) top->addStretch(0);
-    v->addLayout(top);
+    const bool studio = theme::experimentalEnabled();
+    if (!studio) v->addLayout(top);
     auto *actions = new QHBoxLayout;
     gpuQuery_ = new QPushButton(tr("Query ECC (wakes the GPU)"));
     glyphs::button(gpuQuery_, "card");
@@ -223,7 +224,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     glyphs::button(deletePreset_, "trash");
     actions->addWidget(deletePreset_);
     actions->addStretch();
-    v->addLayout(actions);
+    if (!studio) v->addLayout(actions);
     message_ = new QLabel;
     message_->setWordWrap(true);
     message_->setProperty("role", "muted");
@@ -233,6 +234,18 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     related_->setMenu(new QMenu(related_));
     related_->hide();
     actions->insertWidget(0, related_);
+    if (studio) {
+        // One row: which check and its Run key in the middle, what belongs to a finished one beside them.
+        using namespace pageparts;
+        for (QComboBox *box : {feature_, category_}) box->setMinimumWidth(320);
+        auto *pick = strip({section_, feature_, category_, scan_});
+        auto *aside = strip({related_, gpuQuery_, hcAction_, newPreset_, deletePreset_});
+        delete top;
+        delete actions;
+        v->insertWidget(0, (new ActionBar(nullptr, pick, aside))->bare(HEAD_ROW));
+        message_->setAlignment(Qt::AlignCenter);
+        scan_->setObjectName(QStringLiteral("btnAccent"));
+    }
 
     stack_ = new QStackedWidget;
     view_ = new DiagReportView;

@@ -116,7 +116,8 @@ static QString profileOf(const QString &state) {
 
 static QString pretty(const QString &state) {
     if (state.startsWith(QLatin1String("profile:"))) return "'" + state.mid(8) + "'";
-    if (state == QLatin1String("custom")) return QStringLiteral("unsaved edits (Apply in the tab)");
+    if (state == QLatin1String("custom")) return CurvePage::tr("unsaved edits (Apply in the tab)");
+    if (state == QLatin1String("stock")) return CurvePage::tr("stock");
     return state;
 }
 
@@ -131,7 +132,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
         tests->setDocumentMode(!theme::experimentalEnabled());
         auto *history = new QWidget;
         root = new QVBoxLayout(history);
-        root->setContentsMargins(0, 0, 0, 0);
+        root->setContentsMargins(0, theme::GAP_S, 0, 0);
         root->setSpacing(6);
         tests->addTab(history, tr("Curve History"));
         outer->addWidget(tests);
@@ -169,8 +170,28 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     detailValues_ = new outputtables::View;
     detail->addWidget(detailValues_, 3);
     auto *split = new QHBoxLayout;
-    split->addWidget(table_, 3);
-    split->addWidget(detail_, 2);
+    if (theme::experimentalEnabled()) {
+        // Two cards of one width: the list, and what is chosen in it.
+        auto *list = new QGroupBox(tr("Recorded Curves"));
+        glyphs::title(list, "history");
+        auto *inside = new QVBoxLayout(list);
+        table_->setObjectName(QStringLiteral("flatTree"));
+        inside->addWidget(table_);
+        for (QGroupBox *half : {list, detail_}) {
+            half->setMinimumWidth(1);
+            split->addWidget(half, 1);
+        }
+        split->setSpacing(theme::GAP_M);
+        detailText_->setAlignment(Qt::AlignCenter);
+        for (int i = 2; i < 6; ++i) table_->headerItem()->setTextAlignment(i, Qt::AlignCenter);
+        table_->header()->setStretchLastSection(false);
+        table_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
+        table_->header()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
+        vfChart_->setMinimumHeight(180);
+    } else {
+        split->addWidget(table_, 3);
+        split->addWidget(detail_, 2);
+    }
     root->addLayout(split, 1);
     note_ = new QLabel;
     note_->setWordWrap(true);
@@ -197,13 +218,15 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     tests->setIconSize(QSize(18, 18));
     if (theme::experimentalEnabled()) {
         using namespace pageparts;
-        centred({intro, note_, static_cast<QLabel *>(row->itemAt(0)->widget())});
+        centred({intro, note_});
         glyphs::button(bRefresh, "sync");
-        static_cast<QLabel *>(row->itemAt(0)->widget())->setWordWrap(true);
+        // What an unticked switch does is said by the switch itself.
+        const QString off = tr("Off: such an error only raises a notification naming the curve.");
+        delete row->itemAt(0)->widget();
         for (const auto &[box, brief] : {std::pair{gpuReset_, tr("GPU curve back to stock after an Xid")},
                                          std::pair{cpuReset_, tr("CPU curve back to stock after a machine check")}}) {
             box->setAccessibleName(box->text());
-            box->setToolTip(box->toolTip().isEmpty() ? box->text() : box->text() + QLatin1Char('\n') + box->toolTip());
+            box->setToolTip((box->toolTip().isEmpty() ? box->text() : box->text() + QLatin1Char('\n') + box->toolTip()) + QLatin1Char('\n') + off);
             box->setText(brief);
         }
         root->insertWidget(root->indexOf(note_) + 1, intro);
@@ -445,13 +468,18 @@ void CurvePage::recompute() {
     const QString selected = table_->currentItem() ? table_->currentItem()->data(0, KEY).toString() : QString();
     table_->clear();
     const bool cpuIntel = sysinfo::isIntel();
+    QHash<QString, QString> inEffect;  // group -> key
+    for (const QString &g : {QStringLiteral("gpu"), QStringLiteral("cpu")}) {
+        const QJsonObject now = currentCurve(g);
+        inEffect.insert(g, g + QLatin1Char('|') + now.value("state").toString() + QLatin1Char('|') + now.value("fp").toString());
+    }
     for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
         const QString g = it.key().section('|', 0, 0);
         const Stat &s = it.value();
         const QString state = s.state;
         if (s.hours < 0.01 && !s.errors) continue;
         const double rate = s.hours > 0 ? s.errors / s.hours * 10 : 0;
-        auto *item = new QTreeWidgetItem({g == QLatin1String("gpu") ? QStringLiteral("GPU (NVIDIA)") : cpuIntel ? QStringLiteral("CPU (undervolt)") : QStringLiteral("CPU (Curve Optimizer)"),
+        auto *item = new QTreeWidgetItem({g == QLatin1String("gpu") ? tr("GPU (NVIDIA)") : cpuIntel ? tr("CPU (undervolt)") : tr("CPU (Curve Optimizer)"),
                                           curvevalues::label(pretty(state), s.fp), QStringLiteral("%1 h").arg(s.hours, 0, 'f', s.hours < 10 ? 1 : 0),
                                           QString::number(s.errors), s.hours >= 0.5 ? QString::number(rate, 'f', 2) : QStringLiteral("—"), s.last});
         // Worse than stock of the same curve by a clear margin: highlighted.
@@ -459,6 +487,17 @@ void CurvePage::recompute() {
         const double stockRate = stock.hours > 0 ? stock.errors / stock.hours * 10 : 0;
         if (state != QLatin1String("stock") && s.errors >= 2 && s.hours >= 0.5 && rate > std::max(0.2, 2 * stockRate))
             for (int i = 0; i < 6; ++i) item->setForeground(i, QColor(QLatin1String(theme::WARN)));
+        if (theme::experimentalEnabled()) {
+            for (int i = 2; i < 6; ++i) item->setTextAlignment(i, Qt::AlignCenter);
+            for (int i = 0; i < 6; ++i) if (i < 2 || i == 5) item->setToolTip(i, item->text(i));
+            // The one in effect now stands out: it is the one a new error counts against.
+            if (it.key() == inEffect.value(g)) {
+                QFont strong = table_->font();
+                strong.setBold(true);
+                for (int i = 0; i < 6; ++i) item->setFont(i, strong);
+                item->setText(1, tr("%1 · in effect now").arg(item->text(1)));
+            }
+        }
         // The values that were written (newer journal lines): which core had which offset while the errors came.
         item->setData(0, KEY, it.key());
         item->setData(0, KIND, s.kind);
@@ -466,16 +505,20 @@ void CurvePage::recompute() {
         table_->addTopLevelItem(item);
         if (it.key() == selected) table_->setCurrentItem(item);
     }
-    // Nothing chosen yet: the first curve whose values are known.
+    // Nothing chosen yet: the curve in effect, else the first curve whose values are known.
+    for (int i = 0; theme::experimentalEnabled() && !table_->currentItem() && i < table_->topLevelItemCount(); ++i) {
+        auto *item = table_->topLevelItem(i);
+        if (item->font(0).bold() && item->data(0, VALUES).toJsonValue().isObject()) table_->setCurrentItem(item);
+    }
     for (int i = 0; !table_->currentItem() && i < table_->topLevelItemCount(); ++i)
         if (table_->topLevelItem(i)->data(0, VALUES).toJsonValue().isObject()) table_->setCurrentItem(table_->topLevelItem(i));
     showCurve();
     if (!table_->topLevelItemCount())
         table_->addTopLevelItem(new QTreeWidgetItem({tr("No curve history yet — it starts with the first curve applied after this update."),
                                                      QString(), QString(), QString(), QString(), QString()}));
-    note_->setText(QStringLiteral("<span style='color:%1'>Now: GPU curve %2 · CPU curve %3%4</span>")
-                       .arg(theme::MUTED, pretty(currentState("gpu")), pretty(currentState("cpu")),
-                            unmatched ? QStringLiteral(" · %1 older error(s) outside the recorded curve history").arg(unmatched) : QString()));
+    QString summary = tr("Now: GPU curve %1 · CPU curve %2").arg(pretty(currentState("gpu")).toHtmlEscaped(), pretty(currentState("cpu")).toHtmlEscaped());
+    if (unmatched) summary += QStringLiteral(" · ") + tr("%n older error(s) outside the recorded curve history", nullptr, unmatched);
+    note_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::MUTED), summary));
 }
 
 // The values of the selected row: a chart for the shape, a table to read and copy the numbers from.

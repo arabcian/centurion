@@ -237,7 +237,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     connect(limitsLoad_, &QComboBox::activated, this, [this](int load) {
         if (watch_) watch_->log().setLoad(QDateTime::currentDateTime(), healthtesting::Load(load));
     });
-    addButton(limits, tr("Adapter history (HC18)"), [this] { Q_EMIT openAdapterHistory(); });
+    limitsHistory_ = addButton(limits, tr("Adapter history (HC18)"), [this] { Q_EMIT openAdapterHistory(); });
 
     for (const auto &[index, section] : QList<QPair<Index, QString>>{
             {PcieState, QStringLiteral("pcie")}, {PcieCompare, QStringLiteral("pcie")},
@@ -299,7 +299,43 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     glyphs::button(nvmeWatchButton_, "temp");
     glyphs::button(wmiIdleButton_, "moon");
     for (auto *b : std::as_const(editButtons_)) glyphs::button(b, "sliders");
+    if (theme::experimentalEnabled()) arrangeBars();
     setUnlocked(lock.unlocked());
+}
+
+/// One order on every tab: what is measured at the left, the one action in the middle between its two companions,
+/// the rest at the right.
+void TestingPage::arrangeBars() {
+    using namespace pageparts;
+    QHash<QWidget *, QPushButton *> edit;
+    for (auto *b : std::as_const(editButtons_)) edit.insert(b->parentWidget(), b);
+    const auto bar = [&](Index index, QWidget *left, QWidget *centre, QWidget *right) {
+        auto &pane = panes_[index];
+        auto *layout = static_cast<QVBoxLayout *>(pane.widget->layout());
+        QWidget *old = pane.bar;
+        pane.bar = new ActionBar(left, centre, right);
+        layout->addWidget(pane.bar);
+        layout->removeWidget(old);
+        pane.controls = nullptr;
+        old->hide();
+        old->deleteLater();
+    };
+    const auto editOf = [&](Index index) { return edit.value(panes_[index].bar); };
+    bar(PcieState, nullptr, primary(linkRead_), strip({editOf(PcieState)}));
+    linkA_->setProperty("pill", true);
+    bar(PcieCompare, strip({linkStop_}), new Keys(linkA_, new QLabel(QStringLiteral("⇄")), linkB_), strip({editOf(PcieCompare)}));
+    bar(PcieLatency, nullptr, primary(latency_), nullptr);
+    bar(Nvme, strip({nvmeDrive_, nvmeRead_}), new Keys(nvmeLoadStop_, primary(nvmeLoadStart_), nvmeWatchButton_), strip({nvmePin_, editOf(Nvme)}));
+    bar(Limits, strip({limitsLength_, limitsGpu_, limitsLoad_}), new Keys(limitsStop_, primary(limitsStart_), limitsRepeat_),
+        strip({limitsSave_, limitsHistory_, editOf(Limits)}));
+    bar(Wmi, strip({wmiAction_}), new Keys(wmiIdleButton_, primary(wmiActionButton_), wmiStop_), nullptr);
+    bar(Sleep, strip({sleepCount_}), primary(sleepStart_), strip({sleepStop_}));
+}
+
+void TestingPage::balance(Index index) {
+    if (!theme::experimentalEnabled()) return;
+    QWidget *charts = index == Nvme ? nvmeCharts_ : index == Limits ? limitsCharts_ : nullptr;
+    panes_[index].view->setVisible(!charts || charts->isHidden() || panes_[index].view->hasReport());
 }
 
 TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const QString &guide, QTabWidget *tabs) {
@@ -329,6 +365,7 @@ TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const Q
         pane.controls->insertStretch(0, 1);
         row->addLayout(pane.controls);
         bar->setMinimumHeight(56);
+        pane.bar = bar;
         about->setAlignment(Qt::AlignCenter);
         about->setMinimumHeight(2 * fontMetrics().lineSpacing() + 4);
         pane.status->setAlignment(Qt::AlignCenter);
@@ -347,9 +384,25 @@ QWidget *TestingPage::addCharts(Pane &pane, const QList<QPair<LineChart **, QLab
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(16);
     int column = 0;
+    const bool studio = theme::experimentalEnabled();
+    if (studio) grid->setHorizontalSpacing(theme::GAP_M);
     for (const auto &[chart, name] : charts) {
         *chart = new LineChart(box);
         (*chart)->setAccessibleName(name->text());
+        if (studio) {  // each reading a card of its own, as tall as the page can give
+            auto *card = new QFrame(box);
+            card->setObjectName(QStringLiteral("healthCard"));
+            auto *inside = new QVBoxLayout(card);
+            inside->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
+            name->setProperty("role", "cardTitle");
+            name->setAlignment(Qt::AlignCenter);
+            inside->addWidget(name);
+            inside->addWidget(*chart, 1);
+            (*chart)->setMinimumHeight(150);
+            grid->addWidget(card, 0, column);
+            grid->setColumnStretch(column++, 1);
+            continue;
+        }
         (*chart)->setFixedHeight(130);
         grid->addWidget(name, 0, column);
         grid->addWidget(*chart, 1, column);
@@ -357,7 +410,8 @@ QWidget *TestingPage::addCharts(Pane &pane, const QList<QPair<LineChart **, QLab
     }
     box->hide();
     auto *layout = qobject_cast<QVBoxLayout *>(pane.widget->layout());
-    layout->insertWidget(layout->indexOf(pane.view), box);
+    layout->insertWidget(layout->indexOf(pane.view), box, studio ? 1 : 0);
+    if (studio) layout->setStretchFactor(pane.view, 2);
     return box;
 }
 
@@ -365,6 +419,7 @@ void TestingPage::showReport(Index index, diag::Report report) {
     report.about = panes_[index].guide;
     report.limits.prepend(tr("Experimental evidence. Readings require confirmation before the feature is promoted."));
     panes_[index].view->setReport(report);
+    balance(index);
 }
 
 void TestingPage::showEvent(QShowEvent *event) {
@@ -810,12 +865,16 @@ void TestingPage::showPower() {
     limitsGpuName_->setText(name);
     limitsCpu_->setPoints(cpu, QStringLiteral(" W"), QStringLiteral("watts"));
     limitsGpuPower_->setPoints(gpu, QStringLiteral(" W"), QStringLiteral("watts"));
-    limitsGpuPower_->setVisible(!gpu.isEmpty());
-    limitsGpuName_->setVisible(!gpu.isEmpty());
+    if (theme::experimentalEnabled()) limitsGpuPower_->parentWidget()->setVisible(!gpu.isEmpty());
+    else {
+        limitsGpuPower_->setVisible(!gpu.isEmpty());
+        limitsGpuName_->setVisible(!gpu.isEmpty());
+    }
     auto *grid = qobject_cast<QGridLayout *>(limitsCharts_->layout());
     grid->setColumnStretch(1, gpu.isEmpty() ? 0 : 1);
-    grid->setHorizontalSpacing(gpu.isEmpty() ? 0 : 16);
+    grid->setHorizontalSpacing(gpu.isEmpty() ? 0 : theme::experimentalEnabled() ? theme::GAP_M : 16);
     limitsCharts_->setVisible(cpu.size() + gpu.size() > 1);
+    balance(Limits);
 }
 
 void TestingPage::saveRecipe() {
@@ -957,6 +1016,7 @@ void TestingPage::showLoad() {
     nvmeSpeedName_->setText(tr("Read speed"));
     nvmeSpeed_->setAccessibleName(nvmeSpeedName_->text());
     nvmeCharts_->show();
+    balance(Nvme);
     panes_[Nvme].status->setText(tr("Reading from %1 · %2 of %3 s · %4 °C, stops at %5 °C").arg(run.value("name").toString())
         .arg(temperature.last().x, 0, 'f', 0).arg(run.value("seconds").toInt()).arg(temperature.last().y, 0, 'f', 0).arg(run.value("limit_c").toDouble(), 0, 'f', 0));
 }
@@ -1053,6 +1113,7 @@ void TestingPage::sampleNvme() {
             nvmeSpeedName_->setText(tr("Reads and writes"));
             nvmeSpeed_->setAccessibleName(nvmeSpeedName_->text());
             nvmeCharts_->show();
+            balance(Nvme);
             if (!nvmeBusy_)
                 panes_[Nvme].status->setText(run.samples.last().temps.isEmpty() ? tr("Watching %1 · no temperature could be read").arg(run.name)
                     : tr("Watching %1 · %2 min · %3 °C").arg(run.name).arg(begin.secsTo(run.samples.last().at) / 60).arg(run.samples.last().temps.value(QStringLiteral("Composite")), 0, 'f', 0));
