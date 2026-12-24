@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [2026.12.0] - 2026-12-23
 
+### Less work in the background
+- Hidden in the tray, the app wakes up far less often: lighting readings, the health sampler, the Curve Optimizer alert and the USB-C power
+  history now run on demand or on events.
+- A minimized window on Wayland stops reading its page; on the NVIDIA page the graphics card can sleep again.
+- While a game started through `centurion-gamemode` runs, it no longer polls ten times a second, and the boot guard wakes up less often.
+- **Fixed:** with a fixed fan speed set and the window hidden, the fan guard watched only the CPU temperature. It watches the GPU again.
+
 ### Centurion Experimental: its own package and version
 - The experimental branch is packaged as **centurion-experimental** (Gentoo and Arch: live from this branch; Fedora: spec) and counts by
   date: year.month.build. The packages used to build the main branch.
