@@ -3707,6 +3707,14 @@ mod tests {
     }
 
     #[test]
+    fn every_tunable_has_one_of_the_groups() {
+        let mut seen = std::collections::BTreeSet::new();
+        for t in crate::tune::TUNABLES { let g = group_of(t.key, t.group); assert!(GROUPS.contains(&g), "{}: {g}", t.key); seen.insert(g); }
+        assert_eq!(seen.len(), GROUPS.len(), "a group no setting belongs to: {seen:?}");
+        for (key, table, g) in [("kernel.sched_bore", "Scheduler", "bore"), ("cpu.idle_governor", "CPU", "idle"), ("vm.swappiness", "Memory", "memory"),
+                                ("sched.migration_cost_ns", "Scheduler", "balance"), ("thp", "Memory", "thp"), ("cpu.boost", "CPU", "cpu")] { assert_eq!(group_of(key, table), g, "{key}"); }
+    }
+    #[test]
     fn reference_scatter_pools_earlier_sessions_of_the_same_phase_and_source() {
         let mut c = Calibration::default();
         for (s, sd) in [(1, 2.0), (2, 4.0), (3, 6.0)] {

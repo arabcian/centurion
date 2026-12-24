@@ -2977,6 +2977,16 @@ mod tests {
         let pool = prob.pool(&sel, &t, 40, &mut rng);
         let a = prob.acquisition(&t, &pool, Worth::Calls);
         assert!(!pool.is_empty() && a.iter().all(|x| x.is_finite() && *x >= 0.0));
+        // A planned batch: each run once, and the first one is among the best on their own.
+        for how in [Worth::Calls, Worth::Gain] {
+            let one = prob.acquisition(&t, &pool, how);
+            let b = plan_batch(&[(&prob, &t)], &pool, &vec![1.0; pool.len()], 3, how);
+            assert!(!b.is_empty() && b.len() <= 3 && b.iter().collect::<std::collections::BTreeSet<_>>().len() == b.len(), "{b:?}");
+            assert!(one[b[0]] >= 0.7 * one.iter().copied().fold(0.0, f64::max), "{how:?}: {} of {:?}", one[b[0]], one.iter().copied().fold(0.0, f64::max));
+        }
+        // Knowing is worth most on the edge of the call, and nothing once it is settled.
+        assert!((gain_of_knowing(0.0, 1.0) - 0.39894).abs() < 1e-4 && gain_of_knowing(1.0, 1.0) < gain_of_knowing(0.5, 1.0) && gain_of_knowing(9.0, 1.0) < 1e-9);
+        assert!((gain_of_knowing(-0.5, 1.0) - gain_of_knowing(0.5, 1.0)).abs() < 1e-12 && gain_of_knowing(f64::NAN, 1.0) == 0.0);
         // The report names the synergy and the overlap.
         let top = joint.idle.as_ref().unwrap().interactions(2, 6);
         let ab = top.iter().find(|i| i.label() == "vm.a=1 + vm.b=1").expect("a+b reported");

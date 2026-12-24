@@ -48,7 +48,7 @@ fn losses(cal: &Calibration, phase: Phase, factors: &[Factor], base: &Cfg) -> BT
         let typical = calib::median(&mut before).unwrap_or(0.0);
         let mut note = |k: &str, loss: f64, wrong: f64| { let e = out.entry(k.to_owned()).or_default(); e.0 += loss / goals; e.1 = e.1.max(wrong); };
         for t in &targets { note(&known[t.i].key, t.regret(), t.pwrong); }
-        for f in new { note(&f.key, model::gain_of_knowing(SEARCH_AT.0, typical), 0.5); }
+        if typical > 0.0 { for f in new { note(&f.key, model::gain_of_knowing(SEARCH_AT.0, typical), 0.5); } }
     }
     out
 }
@@ -74,9 +74,13 @@ pub(super) fn knobs(cal: &Calibration, items: &[Item], cx: &str, models: bool) -
 }
 
 /// The groups that have something to measure here, in the table's order, each with its `need` (0..1, the
-/// neediest is 1) and what it is made of.
-pub(super) fn groups(cal: &Calibration, items: &[Item], cx: &str, models: bool, scale: f64) -> Value {
+/// neediest is 1) and what it is made of. Second: whether a model judged them; a log too young for one is
+/// judged by its coverage. Where only some phases have a model, a knob of the others counts like the most
+/// doubtful one that was judged.
+pub(super) fn groups(cal: &Calibration, items: &[Item], cx: &str, models: bool, scale: f64) -> (Value, bool) {
     let all = knobs(cal, items, cx, models);
+    let worst = all.values().filter_map(|k| k.loss).fold(0.0, f64::max);
+    let judged = worst > 0.0;
     let table = |k: &str| tune::find(k).map_or(if k == centurion_helpers::autotune::SLICE_KEY { "Scheduler" } else { "Memory" }, |t| t.group);
     let round = |x: f64| (x * 1e4).round() / 1e4;
     let mut out: Vec<(f64, Value)> = Vec::new();
@@ -89,7 +93,7 @@ pub(super) fn groups(cal: &Calibration, items: &[Item], cx: &str, models: bool, 
             let Some(k) = all.get(&(i.phase.idx(), i.key.clone())) else { continue };
             covered += k.covered / its.len() as f64;
             minutes += k.lacking / CHANGES_PER_RUN * est_secs(i.phase, union_benches(i.phase, &[i]), scale) / 60.0;
-            let l = k.loss.unwrap_or(0.0);
+            let l = k.loss.unwrap_or(worst);
             modelled |= k.loss.is_some();
             loss += l;
             let e = keys.entry(&i.key).or_insert((1.0, 0.0, false, Vec::new()));
@@ -100,14 +104,14 @@ pub(super) fn groups(cal: &Calibration, items: &[Item], cx: &str, models: bool, 
         }
         let phases: BTreeSet<&str> = its.iter().map(|i| i.phase.name()).collect();
         let open = keys.values().filter(|k| k.2).count();
-        let weight = if models { loss } else { its.iter().filter_map(|i| all.get(&(i.phase.idx(), i.key.clone()))).map(|k| 1.0 - k.covered).sum() };
+        let weight = if judged { loss } else { its.iter().filter_map(|i| all.get(&(i.phase.idx(), i.key.clone()))).map(|k| 1.0 - k.covered).sum() };
         out.push((weight, json!({"id": g, "knobs": keys.len(), "open": open, "coverage": round(covered), "minutes_to_cover": (minutes * 10.0).round() / 10.0,
             "expected_loss": modelled.then(|| round(loss)), "phases": phases,
             "keys": keys.iter().map(|(k, (c, l, open, ph))| json!({"key": k, "label": tune::find(k).map(|t| t.label), "coverage": round(*c),
                 "expected_loss": modelled.then(|| round(*l)), "open": open, "phases": ph})).collect::<Vec<_>>()})));
     }
     let top = out.iter().map(|(w, _)| *w).fold(0.0, f64::max);
-    Value::Array(out.into_iter().map(|(w, mut v)| { v["need"] = json!(if top > 0.0 { round(w / top) } else { 0.0 }); v }).collect())
+    (Value::Array(out.into_iter().map(|(w, mut v)| { v["need"] = json!(if top > 0.0 { round(w / top) } else { 0.0 }); v }).collect()), judged)
 }
 
 #[cfg(test)]
@@ -126,7 +130,11 @@ mod tests {
         let mut c = Calibration::default();
         c.kernel = "6.18.0".into();
         for i in 0..12 { c.rows.push(row(i, vec![("kernel.sched_autogroup".into(), "1".into())], 0.0)); }
-        let g = groups(&c, &items, "", false, 1.0);
+        let (g, judged) = groups(&c, &items, "", false, 1.0);
+        assert!(!judged);
+        // Twelve runs of one knob make no model: the coverage still ranks the groups.
+        let (young, _) = groups(&Calibration::default(), &items, "", true, 1.0);
+        assert!(young.as_array().unwrap().iter().any(|x| x["need"] == json!(1.0)), "{young}");
         let find = |id: &str| g.as_array().unwrap().iter().find(|x| x["id"] == id).cloned().unwrap();
         assert_eq!(g.as_array().unwrap().len(), 2); // groups with nothing to test are left out
         assert_eq!((find("sched")["coverage"].as_f64(), find("sched")["open"].as_u64()), (Some(1.0), Some(0)));
@@ -152,7 +160,8 @@ mod tests {
         let loss = |key: &str| k[&(Phase::Load.idx(), key.to_owned())].loss.unwrap();
         assert!(loss("cpu.boost") > 3.0 * loss("kernel.sched_autogroup") && loss("cpu.boost") > 3.0 * loss("vm.swappiness"),
                 "new {} settled {} {}", loss("cpu.boost"), loss("kernel.sched_autogroup"), loss("vm.swappiness"));
-        let g = groups(&c, &items, "", true, 1.0);
+        let (g, judged) = groups(&c, &items, "", true, 1.0);
+        assert!(judged);
         assert_eq!(g.as_array().unwrap().iter().find(|x| x["id"] == "cpu").unwrap()["need"], json!(1.0));
     }
 }
