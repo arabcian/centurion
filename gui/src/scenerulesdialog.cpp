@@ -267,7 +267,7 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
         box->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         box->setMinimumWidth(100);
     }
-    row->when->setFixedWidth(116);
+    row->when->setFixedWidth(136);
     grid->setColumnStretch(2, 12);
     grid->setColumnStretch(4, 11);
     grid->addWidget(row->notes, 1, 1, 1, 6);
