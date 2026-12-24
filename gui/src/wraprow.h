@@ -17,6 +17,8 @@ namespace pageparts {
 class WrapRow final : public QHBoxLayout {
 public:
     using QHBoxLayout::QHBoxLayout;
+    /// Folded lines start at the left, for a row that follows a caption.
+    void setLeading(bool on) { leading_ = on; }
     void setGeometry(const QRect &r) override {
         const QRect room = r.marginsRemoved(contentsMargins());
         const bool fold = !fits(room.width());
@@ -91,7 +93,7 @@ private:
             const auto grows = [](QLayoutItem *i) { return field(i) || words(i); };
             const int growing = int(std::count_if(line.cbegin(), line.cend(), grows));
             const int spare = std::max(0, room.width() - taken);
-            int x = room.x() + (growing ? 0 : spare / 2), high = 0;
+            int x = room.x() + (growing || leading_ ? 0 : spare / 2), high = 0;
             QList<int> wide;
             for (QLayoutItem *item : std::as_const(line)) {
                 wide << std::min(wanted(item) + (grows(item) ? spare / growing : 0), room.width());
@@ -124,6 +126,7 @@ private:
         return std::max(0, y - theme::GAP_XS - room.y());
     }
     int held_ = 0;
+    bool leading_ = false;
 };
 
 /// A page that takes the whole room there is, and scrolls once that is lower than its parts can be.
