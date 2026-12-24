@@ -1158,10 +1158,12 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         if (!first_) Q_EMIT fault(e);
         const QString lvl = e.value(QStringLiteral("level")).toString();
         if (lvl == QLatin1String("critical") || lvl == QLatin1String("error")) {
-            if (lvl == QLatin1String("critical")) {
-                newCritical = true;
-                captureSnapshot(e, bootId);
-            }
+            const bool critical = lvl == QLatin1String("critical");
+            if (critical) captureSnapshot(e, bootId);
+            // Errors the user marked reviewed are not announced again by the next start.
+            const auto when = e.value(QStringLiteral("wall_ms")).toInteger();
+            if (first_ && when && when <= seenMs_) continue;
+            newCritical |= critical;
             if (!newBad++) firstBad = e.value(QStringLiteral("title")).toString();
         }
     }

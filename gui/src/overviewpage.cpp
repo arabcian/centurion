@@ -113,8 +113,30 @@ QByteArray reviewEvidence(QJsonObject card) {
         card.remove(QStringLiteral("hours"));
     } else if (id == QLatin1String("backup") && card.contains(QStringLiteral("backup_at"))) {
         card.remove(QStringLiteral("age_days"));
+    } else if (id == QLatin1String("disk") && card.contains(QStringLiteral("media_errors"))) {
+        card.remove(QStringLiteral("date"));  // a new daily sample with the same wear and errors is no news
     }
     return QJsonDocument(card).toJson(QJsonDocument::Compact);
+}
+
+/// Whether the review saved for this card still covers what it says now. Readings that move a little every day
+/// (battery health, drain while asleep) reopen it only when they got worse by more than their usual spread.
+bool stillReviewed(const QByteArray &saved, const QJsonObject &card) {
+    if (saved.isEmpty()) return false;
+    if (saved == reviewEvidence(card)) return true;
+    const QJsonObject then = QJsonDocument::fromJson(saved).object();
+    const auto same = [&](const char *key) { return then.value(QLatin1String(key)) == card.value(QLatin1String(key)); };
+    const auto both = [&](const char *key) { return then.value(QLatin1String(key)).isDouble() && card.value(QLatin1String(key)).isDouble(); };
+    if (then.isEmpty() || !same("id") || !same("level")) return false;
+    const QString id = card.value(QStringLiteral("id")).toString();
+    if (id == QLatin1String("battery"))
+        return both("health") && card.value(QStringLiteral("health")).toDouble() > then.value(QStringLiteral("health")).toDouble() - 1.0;
+    if (id == QLatin1String("sleep") && card.contains(QStringLiteral("error_at"))) {
+        if (!same("error_at")) return false;  // another sleep ended with a dGPU error
+        return !card.value(QStringLiteral("per_hour")).isDouble()
+            || (both("per_hour") && card.value(QStringLiteral("per_hour")).toDouble() < then.value(QStringLiteral("per_hour")).toDouble() + 0.5);
+    }
+    return false;
 }
 
 const char *levelColor(int level) {
@@ -698,7 +720,7 @@ void OverviewPage::updateCards() {
                 card.insert(QStringLiteral("unclean"), 0);
             }
         } else if (level > kOk) {
-            seen = settings.value(reviewKey(id)).toByteArray() == reviewEvidence(card);
+            seen = stillReviewed(settings.value(reviewKey(id)).toByteArray(), card);
         }
         if (id == QLatin1String("unclean") && level == kOk)
             seen = card.value(QStringLiteral("unclean")).toInt() == 0

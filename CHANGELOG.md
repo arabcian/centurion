@@ -10,6 +10,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   takes "little data" for "certainly no effect", and one disturbed run no longer inflates the noise of all others. On simulated machines
   only; not tried on a real Legion. Existing calibrations are kept; their models are fitted again once.
 
+### Health Center
+- **Fixed:** at every start the app announced errors since boot that were already marked reviewed.
+- **Fixed:** reviewed battery, drive and sleep findings came back every day. They now come back when the reading has got worse.
+- **Fixed:** the live audio measurement read the first pass of `pw-top`, which has no numbers yet.
+
 ## [0.9.1] - 2026-12-23
 
 ### Everything that waits for approval in one list

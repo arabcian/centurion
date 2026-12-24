@@ -850,8 +850,13 @@ private:
         return change;
     }
 
-    QString commandReport(const QString &program, const QStringList &args, const QString &data) {
+    QString commandReport(const QString &program, const QStringList &args, QString data) {
         if (program == "zcat") return schedulerConfig(data).join('\n');
+        if (program == "pw-top") {
+            // Two passes were read; only the last one counts.
+            static const QRegularExpression header(QStringLiteral("^\\s*S\\s+ID\\s"), QRegularExpression::MultilineOption);
+            if (const auto last = data.lastIndexOf(header); last > 0) data = data.mid(last).trimmed();
+        }
         QStringList changes;
         if (program == "iw" && args.contains("station")) {
             QString station;
@@ -996,7 +1001,7 @@ private:
             if (interfaces.isEmpty()) report_->appendPlainText(tr("No wireless interfaces were visible."));
         } else {
             report_->setPlainText(tr("PipeWire graph snapshot. ERR is each node’s cumulative error/XRUN counter."));
-            run("pw-top", {"-b", "-n", "1"});
+            run("pw-top", {"-b", "-n", "2"});  // the first pass has no numbers yet
         }
         if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
     }

@@ -84,6 +84,9 @@ Q_SIGNALS:
     void openTab(const QString &label);
 
 private:
+#ifdef CENTURION_HOME_TEST
+    friend struct HealthTabTest;
+#endif
     void scan();
     void drainKmsg();
     void onReply(const QJsonObject &r, bool viaRoot);
