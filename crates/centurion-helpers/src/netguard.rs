@@ -34,8 +34,9 @@
 //! after the verdict went out, batched: at most one pass per FLUSH_GAP, the
 //! processes that opened the last connections first.
 //! With Wine guard enabled, the outbound queue deliberately fails closed if
-//! the daemon disappears; connection-log-only queues retain `bypass`. The
-//! firewall and blacklist rules still take precedence over both queues.
+//! the daemon disappears or the queue is full; connection-log-only queues retain
+//! `bypass`. The firewall and blacklist rules still take precedence over both queues.
+//! A UDP packet whose socket is gone already is dropped while a blocked Wine program runs.
 //!
 //! Kernel: NETFILTER_NETLINK_QUEUE, NF_TABLES, NF_TABLES_INET, NFT_QUEUE,
 //! NF_CONNTRACK, NFT_CT, INET_DIAG, INET_TCP_DIAG, INET_UDP_DIAG,
@@ -544,6 +545,14 @@ impl Diag {
         found
     }
 
+    /// Every UDP socket bound to the port an outgoing packet came from. Several programs can share a port
+    /// (SO_REUSEADDR, SO_REUSEPORT, one of them per address family) and the packet does not say which one sent
+    /// it: any of them can, whatever it is connected to.
+    fn udp_senders(&self, f: &Flow) -> Vec<Sock> {
+        let fams: &[u8] = if f.src.is_ipv4() { &[AF_INET, AF_INET6] } else { &[AF_INET6] };
+        fams.iter().flat_map(|&fam| self.dump(fam, UDP, !0, f.sport).unwrap_or_default()).collect()
+    }
+
     /// The local socket an outgoing packet came from.
     pub fn find_socket(&self, f: &Flow) -> Option<Sock> {
         let v4 = f.src.is_ipv4();
@@ -560,10 +569,7 @@ impl Diag {
         }
         for &fam in fams {
             let v = self.dump(fam, UDP, !0, f.sport).ok()?;
-            let hit = v.iter().find(|s| s.dport == f.dport && s.dst == f.dst)  // connected to this peer
-                .or_else(|| v.iter().find(|s| s.dport == 0))                     // unconnected (sendto)
-                .or(v.first());
-            if hit.is_some() { return hit.cloned(); }
+            if let Some(s) = likely_sender(&v, f) { return Some(s.clone()); }
         }
         None
     }
@@ -589,6 +595,13 @@ impl Diag {
         nl_each(&buf[..n], |ty, p| if ty == NLMSG_ERROR { err = nl_errno(p); });
         if err == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(err)) }
     }
+}
+
+/// Of the UDP sockets on one port, the one that most likely sent the packet.
+fn likely_sender<'a>(socks: &'a [Sock], f: &Flow) -> Option<&'a Sock> {
+    socks.iter().find(|s| s.dport == f.dport && s.dst == f.dst)  // connected to this peer
+        .or_else(|| socks.iter().find(|s| s.dport == 0))          // unconnected (sendto)
+        .or(socks.first())
 }
 
 // ── processes ──────────────────────────────────────────────────────────────
@@ -880,16 +893,26 @@ impl Queue {
         params.push(2);                                  // NFQNL_COPY_PACKET
         nl_attr(&mut a, NFQA_CFG_PARAMS, &params);
         q.config(&a)?;
-        // Queue full → accept instead of drop; do not segment GSO packets for us. Optional.
+        // Do not segment GSO packets for us. Optional.
         a.clear();
-        let flags = (1u32 | 1 << 2).to_be_bytes();  // NFQA_CFG_F_FAIL_OPEN | NFQA_CFG_F_GSO
-        nl_attr(&mut a, NFQA_CFG_FLAGS, &flags);
-        nl_attr(&mut a, NFQA_CFG_MASK, &flags);
+        let gso = (1u32 << 2).to_be_bytes();  // NFQA_CFG_F_GSO
+        nl_attr(&mut a, NFQA_CFG_FLAGS, &gso);
+        nl_attr(&mut a, NFQA_CFG_MASK, &gso);
         let _ = q.config(&a);
         let one: libc::c_int = 1;
         unsafe { libc::setsockopt(q.fd.as_raw_fd(), libc::SOL_NETLINK, libc::NETLINK_NO_ENOBUFS,
                                   &one as *const _ as *const libc::c_void, 4); }
         Ok(q)
+    }
+
+    /// What happens to a new flow while the queue is full: let through when the queue only feeds the connection
+    /// log, dropped (the kernel's default) while programs are guarded, or a flood would open the guard.
+    /// No acknowledgement is asked for: waiting for one here would swallow packets already queued.
+    fn fail_open(&self, on: bool) {
+        let mut body = Self::nfgen();
+        nl_attr(&mut body, NFQA_CFG_FLAGS, &u32::from(on).to_be_bytes());  // NFQA_CFG_F_FAIL_OPEN
+        nl_attr(&mut body, NFQA_CFG_MASK, &1u32.to_be_bytes());
+        let _ = nl_send(&self.fd, &nl_msg(NFQ_CONFIG, NLM_F_REQUEST, &body));
     }
 
     fn verdict(&self, id: u32, accept: bool) {
@@ -1071,9 +1094,21 @@ impl Guard {
         let has = |p: &i32| socket_inodes(*p).any(|i| i == inode);
         let live = |p: &&i32| exe_of(**p).is_some_and(|e| is_wine_loader(&e));  // pid not recycled
         if let Some(&p) = self.wine.iter().filter(|p| has(p)).find(live) { return Some(p); }
-        // No process was created since the last scan (and it is fresh): the sets are complete.
+        if self.rescan() {
+            if let Some(&p) = self.wine.iter().find(|p| has(p)) { return Some(p); }
+        }
+        if !self.servers.iter().any(has) { return None; }
+        let same_user: Vec<i32> = self.wine.iter().copied()
+            .filter(|p| std::fs::metadata(format!("/proc/{p}")).is_ok_and(|m| m.uid() == s.uid)).collect();
+        same_user.into_iter().find(|&p| self.offender(p).is_some())
+    }
+
+    /// Looks for the running Wine programs again. false: no process was created since the last scan (and it is
+    /// fresh), so the sets are complete.
+    fn rescan(&mut self) -> bool {
         let np = newest_pid();
-        if np != self.last_pid || np.is_empty() || self.scanned.elapsed() >= Duration::from_millis(250) {
+        let due = np != self.last_pid || np.is_empty() || self.scanned.elapsed() >= Duration::from_millis(250);
+        if due {
             let (servers, wine) = pids().filter_map(|p| Some((p, exe_of(p).filter(|e| is_wine_loader(e))?)))
                 .partition::<Vec<_>, _>(|(_, e)| is_wine_server(e));
             self.servers = servers.into_iter().map(|(p, _)| p).collect();
@@ -1082,12 +1117,16 @@ impl Guard {
             self.last_pid = np;
             self.idents.retain(|p, _| self.wine.contains(p));
             self.images.retain(|p, _| self.wine.contains(p));
-            if let Some(&p) = self.wine.iter().find(|p| has(p)) { return Some(p); }
         }
-        if !self.servers.iter().any(has) { return None; }
-        let same_user: Vec<i32> = self.wine.iter().copied()
-            .filter(|p| std::fs::metadata(format!("/proc/{p}")).is_ok_and(|m| m.uid() == s.uid)).collect();
-        same_user.into_iter().find(|&p| self.offender(p).is_some())
+        due
+    }
+
+    /// Whether the Wine guard is on and a program it blocks is running.
+    fn offender_running(&mut self) -> bool {
+        if !self.cfg.guard { return false; }
+        self.rescan();
+        let pids: Vec<i32> = self.wine.iter().copied().collect();
+        pids.into_iter().any(|p| self.offender(p).is_some())
     }
 
     /// The image that keeps a Wine process from being allowed online, None if it may. Every mapped .exe
@@ -1115,14 +1154,27 @@ impl Guard {
 
     /// true = let the packet through.
     fn decide(&mut self, pkt: &[u8], hook: u8) -> bool {
-        let Some(f) = parse_packet(pkt) else { return true };
         let inbound = hook == HOOK_LOCAL_IN;
+        // Only TCP and UDP are queued: one that cannot be read has no known sender.
+        let Some(f) = parse_packet(pkt) else { return inbound || !self.cfg.guarding() };
         let guarded = self.cfg.guarding() && !inbound && !(self.cfg.allow_lan && guard_exempt(f.dst));
         let peer = if inbound { f.src } else { f.dst };
         let log = self.cfg.log_conns && !peer.is_multicast() && peer != IpAddr::V4(Ipv4Addr::BROADCAST) && self.pending.len() < 1024;
         if !guarded && !log { return true; }
-        let sock = if inbound { self.diag.find_local(&f) } else { self.diag.find_socket(&f) };
-        let block = if guarded { sock.as_ref().and_then(|s| self.block(&f, pkt, s)) } else { None };
+        let (sock, block) = if guarded && f.proto == UDP {
+            let socks = self.diag.udp_senders(&f);
+            let hit = socks.iter().find_map(|s| self.block(&f, pkt, s).map(|b| (s.clone(), b)));
+            match hit {
+                Some((s, b)) => (Some(s), Some(b)),
+                // The socket is closed already (send, then close): the sender cannot be known any more.
+                None if socks.is_empty() && self.offender_running() => (None, Some((0, String::new()))),
+                None => (likely_sender(&socks, &f).cloned(), None),
+            }
+        } else {
+            let sock = if inbound { self.diag.find_local(&f) } else { self.diag.find_socket(&f) };
+            let block = if guarded { sock.as_ref().and_then(|s| self.block(&f, pkt, s)) } else { None };
+            (sock, block)
+        };
         let accept = block.is_none();
         if log {
             let host = if f.proto == UDP && f.dport == 53 && !inbound { pkt.get(f.l4 + 8..).and_then(dns_qname) } else { None };
@@ -1391,6 +1443,7 @@ impl Guard {
         let host = if f.proto == UDP && f.dport == 53 { pkt.get(f.l4 + 8..).and_then(dns_qname) } else { None };
         let line = json!({"ts": now_secs(), "proto": proto, "dst": f.dst.to_string(), "dport": f.dport, "pid": pid,
                           "exe": ident, "host": host.unwrap_or_default(), "killed": killed});
+        if cfg!(test) { return; }  // never the real log
         append_log(LOG_FILE, LOG_MAX, &format!("{line}\n"));
     }
 }
@@ -1542,6 +1595,7 @@ pub fn run_daemon() -> i32 {
         Ok(q) => q,
         Err(e) => { eprintln!("centurion-netguard: cannot bind NFQUEUE {QUEUE_NUM}: {e} (kernel: NETFILTER_NETLINK_QUEUE)"); return 1; }
     };
+    queue.fail_open(!cfg.guarding());
     let _ = std::fs::remove_file(STATE_FILE);
     let nflog = if wants_nflog(&cfg) { open_nflog() } else { None };
     match load_or_degrade(&cfg, nflog.is_some()) {
@@ -1584,6 +1638,8 @@ pub fn run_daemon() -> i32 {
                             Err(e) => (None, Some(e)),
                         }
                     } else { (None, None) };
+                    // Strict before the new rules, relaxed only after them.
+                    if c.guarding() { queue.fail_open(false); }
                     match nft_load(&c, log_blocked) {
                         Ok(()) => {
                             if !c.traffic { g.acct_save(); g.acct = None; }
@@ -1606,6 +1662,7 @@ pub fn run_daemon() -> i32 {
                             persist_state(&state);
                         }
                     }
+                    queue.fail_open(!g.cfg.guarding());
                 }
                 Err(e) => {
                     eprintln!("centurion-netguard: reload failed, keeping the old rules: {e}");
@@ -2879,5 +2936,87 @@ mod tests {
         nl_attr(&mut body, NFQA_PACKET_HDR, &[0, 0, 0, 7, 8, 0, 3]);
         nl_attr(&mut body, NFQA_PAYLOAD, &[0x45, 1, 2]);
         assert_eq!(queued_packet(&body), Some((7, 3, &[0x45u8, 1, 2][..])));
+    }
+
+    fn guard_with(cfg: Config) -> Guard {
+        Guard { cfg, diag: Diag::open().unwrap(), wine: HashSet::new(), servers: HashSet::new(), idents: HashMap::new(), images: HashMap::new(),
+                scanned: Instant::now(), last_pid: String::new(), logged: HashMap::new(), pending: Vec::new(), flushed: Instant::now(),
+                seen: HashMap::new(), owners: HashMap::new(), owners_at: Instant::now(), hot: Vec::new(),
+                acct: None, acct_error: None, nflog: None, nft_events: None }
+    }
+
+    /// An outgoing IPv4 UDP packet to 192.0.2.1:9.
+    fn udp_out(sport: u16) -> Vec<u8> {
+        let mut p = vec![0x45, 0, 0, 28, 0, 0, 0, 0, 64, 17, 0, 0, 192, 0, 2, 7, 192, 0, 2, 1];
+        p.extend_from_slice(&sport.to_be_bytes());
+        p.extend_from_slice(&[0, 9, 0, 8, 0, 0]);
+        p
+    }
+
+    /// `cat` under a Wine loader's name, holding `sock` as its stdin.
+    struct FakeWine { dir: PathBuf, child: std::process::Child }
+    impl FakeWine {
+        fn hold(name: &str, sock: Option<std::net::UdpSocket>) -> Option<FakeWine> {
+            use std::os::unix::process::CommandExt;
+            let cat = std::fs::canonicalize("/bin/cat").ok()?;
+            let dir = std::env::temp_dir().join(format!("centurion-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).ok()?;
+            let exe = dir.join("wine-test");
+            std::fs::copy(cat, &exe).ok()?;
+            let stdin = sock.map_or_else(std::process::Stdio::piped, |s| std::process::Stdio::from(OwnedFd::from(s)));
+            let child = std::process::Command::new(&exe).arg0("cat").stdin(stdin).stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null()).spawn().ok()?;
+            Some(FakeWine { dir, child })
+        }
+    }
+    impl Drop for FakeWine {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn shared_udp(port: u16) -> std::net::UdpSocket {
+        unsafe {
+            let fd = OwnedFd::from_raw_fd(libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0));
+            let one: libc::c_int = 1;
+            libc::setsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_REUSEPORT, &one as *const _ as *const libc::c_void, 4);
+            let mut sa: libc::sockaddr_in = std::mem::zeroed();
+            sa.sin_family = libc::AF_INET as libc::sa_family_t;
+            sa.sin_port = port.to_be();
+            assert_eq!(libc::bind(fd.as_raw_fd(), &sa as *const _ as *const libc::sockaddr, std::mem::size_of_val(&sa) as libc::socklen_t), 0);
+            fd.into()
+        }
+    }
+
+    #[test]
+    fn a_shared_port_does_not_hide_a_blocked_program() {
+        let guard = || Config { guard: true, ..Config::default() };
+        // The native socket is looked at first, whichever was bound first.
+        for native_first in [true, false] {
+            let (a, b);
+            if native_first { a = shared_udp(0); b = shared_udp(a.local_addr().unwrap().port()); }
+            else { b = shared_udp(0); a = shared_udp(b.local_addr().unwrap().port()); }
+            let port = a.local_addr().unwrap().port();
+            assert!(guard_with(guard()).decide(&udp_out(port), HOOK_LOCAL_IN + 2), "only native programs hold the port");
+            let Some(_wine) = FakeWine::hold("shared-port", Some(b)) else { return };
+            assert!(!guard_with(guard()).decide(&udp_out(port), HOOK_LOCAL_IN + 2));
+        }
+    }
+
+    #[test]
+    fn a_sender_that_is_gone_is_not_waved_through() {
+        let port = { shared_udp(0).local_addr().unwrap().port() };  // closed again
+        let guard = || Config { guard: true, ..Config::default() };
+        let Some(wine) = FakeWine::hold("closed-socket", None) else { return };
+        assert!(!guard_with(guard()).decide(&udp_out(port), HOOK_LOCAL_IN + 2));
+        // Without the Wine guard it still passes.
+        assert!(guard_with(Config::default()).decide(&udp_out(port), HOOK_LOCAL_IN + 2));
+        drop(wine);
+        // A packet that cannot be read: refused outbound while guarding only.
+        assert!(!guard_with(guard()).decide(&[0x45, 0, 0], HOOK_LOCAL_IN + 2));
+        assert!(guard_with(guard()).decide(&[0x45, 0, 0], HOOK_LOCAL_IN));
+        assert!(guard_with(Config::default()).decide(&[0x45, 0, 0], HOOK_LOCAL_IN + 2));
     }
 }

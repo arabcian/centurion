@@ -16,6 +16,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Curve Stability:** the test cards no longer touch the tabs above them.
 - **Latency and wakeups:** the kernel's background work is a second view of the wake-up card, so opening it no longer
   stretches the page.
+- **Fan guard:** it returns the fans to Auto while the window is locked as well, and also when no temperature can be read any more.
+
+### Security
+- **Wine guard and app block list:** stricter with ports that several programs share, with senders that are gone already and under heavy load.
+- **Configuration backups:** an archive with a file header that cannot be read is refused.
 
 ### Changed
 - **EDID / VRR:** the technical details stand under Modes & Timing instead of on a tab of their own.
