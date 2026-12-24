@@ -55,7 +55,8 @@ void TrayPopup::popup(const QPoint &anchor, const QSize &size) {
         layer->setWantsToBeOnActiveScreen(true);
         layer->setAnchors({Layer::AnchorTop, Layer::AnchorBottom, Layer::AnchorLeft, Layer::AnchorRight});
         layer->setExclusiveZone(-1);  // over the panels too: the pointer is on one
-        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityExclusive);
+        // Not exclusive: the menu stays open while an entry acts, and a question for the password must get the keys (event()).
+        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
         layer->setScope(QStringLiteral("centurion-tray"));
 #endif
         show();
@@ -83,7 +84,7 @@ void TrayPopup::place(const QPoint &pointer) {
         at = area.center() - QPoint(size.width() / 2, size.height() / 2);
     } else {
         const bool above = pointer.y() > area.center().y();
-        at = {pointer.x() - size.width() / 2, above ? pointer.y() - TRAY_GAP - size.height() : pointer.y() + TRAY_GAP};
+        at = {pointer.x() - ICON_HALF, above ? pointer.y() - TRAY_GAP - size.height() : pointer.y() + TRAY_GAP};
         at.setX(std::clamp(at.x(), area.left() + gap, std::max(area.left() + gap, area.right() - gap - size.width())));
         at.setY(std::clamp(at.y(), area.top() + gap, std::max(area.top() + gap, area.bottom() - gap - size.height())));
     }

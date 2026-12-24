@@ -3252,19 +3252,28 @@ QJsonObject OptimizeTab::presetObject(const QString &name) const {
     return {};
 }
 
+QString OptimizeTab::approvalBadge(const QString &name, bool *fresh) const {
+    *fresh = false;
+    if (!storeHas(name)) return {};
+    QByteArray bytes;
+    *fresh = storeFresh(name, presetObject(name), &bytes);
+    const auto status = presetapprovals::status(name, bytes);
+    return status == presetapprovals::CopyStatus::Unknown ? tr("Approval status unknown")
+        : *fresh && status == presetapprovals::CopyStatus::Current ? tr("Approved") : tr("Approval needs review");
+}
+
+QString OptimizeTab::presetNote(const QString &name, bool *approved) const {
+    const QString badge = approvalBadge(name, approved);
+    if (!*approved) return badge.isEmpty() ? tr("Never approved") : badge;
+    return builtin(name) && QFile::exists(presetsDir() + '/' + name + ".json") ? tr("Edited") : QString();
+}
+
 QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) const {
     const bool saved = QFile::exists(presetsDir() + '/' + name + ".json");
     QString label = (builtin(name) && !saved ? QStringLiteral("◆ ") : QString()) + name;
     if (builtin(name) && saved) label += QStringLiteral("  (edited)");
     bool fresh = false;
-    if (storeHas(name)) {
-        QByteArray bytes;
-        fresh = storeFresh(name, presetObject(name), &bytes);
-        const auto status = presetapprovals::status(name, bytes);
-        const QString badge = status == presetapprovals::CopyStatus::Unknown ? tr("Approval status unknown")
-            : fresh && status == presetapprovals::CopyStatus::Current ? tr("Approved") : tr("Approval needs review");
-        label.prepend(QStringLiteral("[%1]  ").arg(badge));
-    }
+    if (const QString badge = approvalBadge(name, &fresh); !badge.isEmpty()) label.prepend(QStringLiteral("[%1]  ").arg(badge));
     if (approved) *approved = fresh;
     return saved ? presetstorage::label(label) : label;
 }

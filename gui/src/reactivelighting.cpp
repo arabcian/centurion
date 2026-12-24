@@ -741,10 +741,14 @@ void ReactiveLighting::addMenuActions(QMenu *menu) {
     menu->addSeparator();
     auto *audio = menu->addMenu(QIcon::fromTheme(QStringLiteral("audio-volume-high")), tr("Audio effects"));
     auto *screen = menu->addMenu(QIcon::fromTheme(QStringLiteral("video-display")), tr("Screen effects"));
+    // The tray knows an entry by its data and draws its picture.
+    audio->menuAction()->setData(QStringLiteral("audio-effects"));
+    screen->menuAction()->setData(QStringLiteral("screen-effects"));
     auto *group = new QActionGroup(menu);
     const auto bind = [this, group](QAction *action, Mode mode) {
         group->addAction(action);
         action->setCheckable(true);
+        for (const auto &[value, key] : ModeNames) if (value == mode) action->setData(QLatin1String(key));
         const auto refresh = [this, action, mode] {
             action->setChecked(mode == mode_);
             action->setEnabled(canSelect(mode));

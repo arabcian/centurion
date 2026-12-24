@@ -52,7 +52,7 @@ private:
     QMenu *menu_;             // the entries
     QMenu *shell_ = nullptr;  // what the desktop is given: menu_ itself, or an empty menu that only reports the right click
     TrayMenu *card_ = nullptr;  // draws menu_ in the look of the application (Experimental, on Plasma)
-    QTimer cardCheck_;
+    QTimer cardCheck_, cardRefresh_;
     QuickPanel *quick_ = nullptr;  // left click: Quick Settings
     Notifier *notifier_;
     bool cooldown_ = false;

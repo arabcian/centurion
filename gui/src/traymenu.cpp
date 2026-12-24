@@ -26,11 +26,16 @@ constexpr int HEAD = 40, ROW = 38, TILE = 26, SEPARATOR = 9;
 /// One entry: picture, text, and its state or the way to its page.
 class Row final : public QAbstractButton {
 public:
-    Row(QAction *action, bool key, bool indent, QWidget *parent) : QAbstractButton(parent), action_(action), key_(key), indent_(indent) {
+    Row(QAction *action, bool key, bool indent, QWidget *parent) : QAbstractButton(parent), key_(key), indent_(indent) {
         setFocusPolicy(Qt::StrongFocus);
         setAttribute(Qt::WA_Hover);
         setCursor(Qt::PointingHandCursor);
         setFixedHeight(ROW);
+        bind(action);
+    }
+    void bind(QAction *action) {
+        if (action_) action_->disconnect(this);
+        action_ = action;
         sync();
         connect(action, &QAction::changed, this, [this] { sync(); });
     }
@@ -137,6 +142,13 @@ protected:
     }
 };
 
+/// The entries of a page in the order of their rows: those with FOOTER last.
+QList<QAction *> entries(const QMenu *menu) {
+    QList<QAction *> out = menu->actions();
+    out.removeIf([](const QAction *a) { return a->isSeparator(); });
+    std::stable_partition(out.begin(), out.end(), [](const QAction *a) { return !a->property(TrayMenu::FOOTER).toBool(); });
+    return out;
+}
 }
 
 TrayMenu::TrayMenu(QMenu *model)
@@ -189,23 +201,50 @@ TrayMenu::TrayMenu(QMenu *model)
     connect(static_cast<QAbstractButton *>(backKey_), &QAbstractButton::clicked, this, &TrayMenu::back);
 }
 
-void TrayMenu::open(QMenu *menu) {
+QMenu *TrayMenu::page() const {
+    QMenu *menu = model_;
+    for (const int at : path_) {
+        const QAction *entry = menu->actions().value(at);
+        menu = entry ? entry->menu() : nullptr;
+        if (!menu) break;
+    }
+    return menu;
+}
+
+void TrayMenu::showState(const QMenu *menu) {
+    const bool root = menu == model_;
+    title_->setText(root ? QStringLiteral("Centurion") : menu->title().remove(QLatin1Char('&')));
+    state_->setText(root ? model_->property(VALUE).toString() : QString());
+    state_->setVisible(!state_->text().isEmpty());
+    scroll_->widget()->setEnabled(menu->isEnabled());  // not while its last entry is still being applied
+}
+
+void TrayMenu::reload() {
+    QMenu *menu = page();
+    const QList<QAction *> now = menu ? entries(menu) : QList<QAction *>();
+    if (!menu) path_.clear();
+    if (now.isEmpty() || now.size() != rows_.size()) { open(); return; }
+    // The rows stay, and with them the place in the list, the focus and a button that is held down.
+    for (qsizetype i = 0; i < now.size(); ++i) static_cast<Row *>(rows_.at(i))->bind(now.at(i));
+    showState(menu);
+}
+
+void TrayMenu::open() {
+    QMenu *menu = page();
+    if (!menu) { hide(); return; }
     const bool root = menu == model_;
     if (!root) Q_EMIT menu->aboutToShow();  // entries that follow a state are brought up to date by it
     backKey_->setVisible(!root);
     mark_->setVisible(root);
-    title_->setText(root ? QStringLiteral("Centurion") : menu->title().remove(QLatin1Char('&')));
-    state_->setText(root ? model_->property(VALUE).toString() : QString());
-    state_->setVisible(!state_->text().isEmpty());
 
     rows_.clear();
     while (QLayoutItem *item = footerRow_->takeAt(0)) {
         if (item->widget()) item->widget()->deleteLater();
         delete item;
     }
-    auto *page = new QWidget;
-    page->setObjectName(QStringLiteral("trayPage"));
-    auto *list = new QVBoxLayout(page);
+    auto *sheet = new QWidget;
+    sheet->setObjectName(QStringLiteral("trayPage"));
+    auto *list = new QVBoxLayout(sheet);
     list->setContentsMargins(0, 0, 0, 0);
     list->setSpacing(0);
     QList<QWidget *> keys;
@@ -225,8 +264,8 @@ void TrayMenu::open(QMenu *menu) {
             list->addSpacing(SEPARATOR - SEPARATOR / 2 - 1);
             line = false;
         }
-        auto *row = new Row(a, key, pictures, page);
-        connect(row, &QAbstractButton::clicked, this, [this, a = QPointer<QAction>(a)] { if (a) activate(a); });
+        auto *row = new Row(a, key, pictures, sheet);
+        connect(row, &QAbstractButton::clicked, this, [this, row] { if (row->action()) activate(row->action()); });
         if (key) { footerRow_->addWidget(row, 1); keys << row; }
         else { list->addWidget(row); rows_ << row; }
         if (!root && !current && a->isChecked()) current = row;
@@ -235,35 +274,35 @@ void TrayMenu::open(QMenu *menu) {
     rows_ << keys;
     footer_->setVisible(root && !keys.isEmpty());
     if (QWidget *before = scroll_->takeWidget()) before->deleteLater();  // its entry may be the one that was clicked
-    scroll_->setWidget(page);
+    scroll_->setWidget(sheet);
+    showState(menu);
     if (current) QTimer::singleShot(0, current, [this, current] { scroll_->ensureWidgetVisible(current, 0, ROW * 2); });
 }
 
 void TrayMenu::activate(QAction *action) {
     if (!action->isEnabled()) return;
-    if (QMenu *menu = action->menu()) {
-        path_ << menu;
-        open(menu);
+    if (action->menu()) {
+        if (const QMenu *from = page()) path_ << int(from->actions().indexOf(action));
+        open();
         return;
     }
-    // The menu is gone before the entry acts, which may open a window or a question.
     const QPointer<QAction> chosen(action);
-    hide();
+    if (action->property(CLOSES).toBool()) hide();  // before the window comes
     if (chosen) chosen->trigger();
+    if (isVisible()) Q_EMIT acted();
 }
 
 void TrayMenu::back() {
-    if (path_.size() <= 1) { hide(); return; }
+    if (path_.isEmpty()) { hide(); return; }
     path_.removeLast();
-    if (path_.last()) open(path_.last());
-    else hide();
+    open();
 }
 
 void TrayMenu::popup(const QPoint &anchor) {
     if (isVisible()) hide();
-    path_ = {model_};
+    path_.clear();
     mark_->setPixmap(appIcon().pixmap(mark_->size()));
-    open(model_);
+    open();
     int height = HEAD + (footer_->isHidden() ? 0 : theme::GAP_S + ROW) + theme::GAP_S + 2 * theme::GAP_M + 2;  // and the hairline
     for (const QAction *a : model_->actions())
         if (a->isVisible() && !a->property(FOOTER).toBool()) height += a->isSeparator() ? SEPARATOR : ROW;
@@ -297,7 +336,7 @@ void TrayMenu::keyPressEvent(QKeyEvent *e) {
     case Qt::Key_Up: step(-1); return;
     case Qt::Key_Return: case Qt::Key_Enter: if (onRow) row->click(); return;
     case Qt::Key_Right: if (onRow && static_cast<Row *>(row)->action() && static_cast<Row *>(row)->action()->menu()) row->click(); return;
-    case Qt::Key_Left: case Qt::Key_Backspace: if (path_.size() > 1) back(); return;
+    case Qt::Key_Left: case Qt::Key_Backspace: if (!path_.isEmpty()) back(); return;
     case Qt::Key_Escape: back(); return;
     default: QWidget::keyPressEvent(e);
     }

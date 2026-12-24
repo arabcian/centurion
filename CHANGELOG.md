@@ -32,6 +32,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **CO Search** has the new layout: search, controls and conditions in three cards, the actions in a bar at the bottom.
 - **Tray:** Quick Settings and the right-click menu have the new look and follow the theme. On Plasma the menu opens beside the icon as a card
   with pages instead of submenus (on Wayland with LayerShellQt). Other desktops draw the menu themselves and show the new icons.
+  The card starts at the icon and opens to the right, or moves left where the screen ends. It stays open after a choice and shows the new
+  state; a click beside it or on the icon closes it, and so does an entry that opens a window. Every entry has an icon: each live lighting
+  effect, built-in Optimizations preset and Autotune preset has its own.
 - **Menus in the window** have round corners without a square behind them, and submenus an arrow that points sideways.
 - **Application icon** drawn anew: the same helmet in profile, with a layered crest, shaded metal and a raised frame. The tray shows the helmet
   without the frame, larger and simpler, readable on light and dark panels. In the window and the tray it follows the theme's accent. The menu

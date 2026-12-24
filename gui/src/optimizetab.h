@@ -51,6 +51,8 @@ public:
     /// Built-in and user presets, as shown in the combo (tray menu).
     QStringList presetNames() const;
     QString presetDisplayName(const QString &name, bool *approved = nullptr) const;
+    /// The same about an entry that shows the plain name: why it cannot be applied, or that a built-in one was changed.
+    QString presetNote(const QString &name, bool *approved) const;
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
     /// Saved or built-in preset by name (file I/O only, no UI); {} if unknown.
@@ -82,6 +84,8 @@ public:
     static GameLaunch gameLaunch();
     bool saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error);
     /// The root-owned approved copy of `name` exists and still holds `values`.
+    /// In words; empty for a preset without an approved copy. `fresh`: the copy is what the preset holds now.
+    QString approvalBadge(const QString &name, bool *fresh) const;
     static bool storeFresh(const QString &name, const QJsonObject &preset, QByteArray *storeBytes = nullptr);
     void setPresetApprovalCheck(bool running, bool complete);
     /// Presets (and the startup copy) that wait for approval, judged by the latest presetapprovals::check().

@@ -16,6 +16,7 @@
 #include "../src/scenestab.h"
 #include "../src/theme.h"
 #include "../src/tray.h"
+#include "../src/trayicons.h"
 #include "../src/traymenu.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
@@ -832,21 +833,67 @@ int sceneEngineTest(int argc, char **argv) {
             for (auto *a : own.menu_->actions()) if (a->menu() && a->text() == "Scene") scenesPage = a;
             CHECK(scenesPage && scenesPage->property(TrayMenu::VALUE) == e.active());
             own.card_->activate(scenesPage);
-            CHECK(own.card_->isVisible() && own.card_->title_->text() == "Scene" && own.card_->path_.size() == 2);
+            CHECK(own.card_->isVisible() && own.card_->title_->text() == "Scene" && own.card_->path_.size() == 1);
             press(Qt::Key_Left);
-            CHECK(own.card_->isVisible() && own.card_->path_.size() == 1);
+            CHECK(own.card_->isVisible() && own.card_->path_.isEmpty());
             press(Qt::Key_Escape);
             CHECK(!own.card_->isVisible());
-            // An entry closes the card and does what the menu's entry does.
+            // Every entry on every page has a picture.
+            const auto pictured = [](const auto &self, const QMenu *menu) -> bool {
+                for (const auto *a : menu->actions())
+                    if (!a->isSeparator() && (a->icon().isNull() || (a->menu() && !self(self, a->menu())))) return false;
+                return true;
+            };
+            CHECK(pictured(pictured, own.menu_));
+            QMenu effects;
+            window.reactiveLighting()->addMenuActions(&effects);
+            const auto known = [](const auto &self, const QMenu *menu) -> bool {
+                for (const auto *a : menu->actions())
+                    if (!a->isSeparator() && (!trayicons::find(trayicons::EFFECTS, a->data().toString()) || (a->menu() && !self(self, a->menu())))) return false;
+                return true;
+            };
+            CHECK(!effects.isEmpty() && known(known, &effects));
+            for (const char *name : {"Gaming X3D", "Intel gaming hybrid", "Competitive", "Low latency desktop", "Intel compile throughput", "CO validation",
+                                     "Quiet battery", "Auto Desktop", "Auto Gaming", "Auto Power saving", "Auto Throughput"})
+                CHECK(trayicons::preset(name).name[0]);
+            CHECK(!trayicons::preset("My own").name[0]);
+            // An entry acts, the card stays on its page and shows what changed. The entries are new ones by then.
             rightClick();
-            QAction *pause = nullptr;
-            for (auto *menu : own.menu_->findChildren<QMenu *>())
-                for (auto *a : menu->actions()) if (a->text() == "Pause scenes") pause = a;
-            CHECK(pause);
+            own.card_->activate(own.card_->model_->actions().first());
+            const auto pauseRow = [&own]() -> QAbstractButton * {
+                for (auto *w : own.card_->rows_)
+                    if (auto *row = qobject_cast<QAbstractButton *>(w); row && row->text() == "Pause scenes") return row;
+                return nullptr;
+            };
+            const QPointer<QAbstractButton> row = pauseRow();
+            CHECK(row);
             const bool paused = e.paused();
-            own.card_->activate(pause);
-            CHECK(!own.card_->isVisible() && e.paused() != paused);
-            e.setPaused(paused);
+            for (const bool now : {!paused, paused}) {
+                row->click();
+                wait(300);
+                CHECK(own.card_->isVisible() && own.card_->title_->text() == "Scene" && e.paused() == now && row && row == pauseRow());
+                QAction *entry = nullptr;
+                for (auto *a : own.card_->page()->actions()) if (a->text() == "Pause scenes") entry = a;
+                CHECK(entry && entry->isChecked() == now);
+            }
+            // The scene that is active moves with a change from outside.
+            e.apply("A", "manual");
+            idle(e);
+            wait(300);
+            CHECK(own.card_->isVisible() && own.card_->page()->menuAction()->property(TrayMenu::VALUE) == e.active());
+            // It starts at the icon and opens to the right; where the screen ends, it moves left and stays whole.
+            const QRect screen = QGuiApplication::primaryScreen()->availableGeometry();
+            own.card_->popup({screen.left() + 100, screen.bottom() - 10});
+            CHECK(own.card_->geometry().left() == screen.left() + 100 - TrayPopup::ICON_HALF && own.card_->geometry().bottom() < screen.bottom() - 10);
+            own.card_->popup({screen.right() - 20, screen.bottom() - 10});
+            CHECK(screen.contains(own.card_->geometry()) && own.card_->geometry().right() > screen.right() - 20);
+            // A window needs the place: its entry closes the card.
+            QAction *show = nullptr;
+            for (auto *a : own.menu_->actions()) if (a->text() == "Show window" || a->text() == "Hide window") show = a;
+            CHECK(show);
+            show->disconnect(&own);
+            own.card_->activate(show);
+            CHECK(!own.card_->isVisible());
             // A card that never comes up: the desktop has the entries at the next right click.
             own.giveMenuToDesktop();
             CHECK(!own.card_ && own.contextMenu() == own.menu_ && !own.menu_->isEmpty());

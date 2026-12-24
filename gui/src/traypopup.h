@@ -15,7 +15,9 @@ public:
     explicit TrayPopup(QFrame *card);
     /// Plasma, with the means to place a surface. Elsewhere the panel draws the menu.
     static bool supported();
-    /// `size` of the card; `anchor` is the icon on X11 and not used on Wayland.
+    static constexpr int ICON_HALF = 12;  // of an icon in a usual panel
+    /// `size` of the card, which starts at the left end of the icon and opens to the right, or as far left of that as the
+    /// screen asks for. `anchor` is the middle of the icon on X11 and not used on Wayland.
     void popup(const QPoint &anchor, const QSize &size);
     /// The desktop has put it on the screen since popup().
     bool drawn() const { return drawn_; }
