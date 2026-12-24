@@ -144,7 +144,7 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
         },30000);
     });
     enqueueHook("after", s.studio.value("after").toString());
-    if (trigger_ == "stack restore" || trigger_ == "workload restore")
+    if (trigger_ == "stack restore" || trigger_ == "workload restore" || trigger_ == scenepolicy::ruleReturnTrigger())
         enqueueHook("restore", s.studio.value("restore").toString());
     if (s.studio.value("recover").toBool() && !before.isEmpty() && !s.platformProfile.isEmpty() && before != s.platformProfile)
         addStep("Power recovery", [this,before,want=s.platformProfile](Done done) {
@@ -312,7 +312,7 @@ void SceneEngine::popScene() {
 bool SceneEngine::policyAllowed() const {
     const auto state = readObject(stateFile());
     return !operationActive() && !auto_.paused && !startupPending_ && !loginAfterCalibration_
-        && !flapHold_ && !candidate_ && pending_.isEmpty() && ruleOwner_.isEmpty()
+        && !flapHold_ && !candidate_ && pending_.isEmpty()
         && !privileged::coSearchActive() && !calibrationHold() && bootGuardReason().isEmpty()
         && loginGuardReason().isEmpty() && !gameSessions() && !gameStarting() && !gameSceneActive()
         && onAc().value_or(false) && !partialBlocksPolicy(state)
@@ -392,7 +392,7 @@ void SceneEngine::acceptMetrics(const QString &generation, double cpu, int gpu, 
     p.baseProfile = baseProfile_;
     p.adaptiveProfile = adaptiveProfile_;
     p.workloadBase = workloadBase_;
-    p.workloadTarget = workloadTarget_;
+    p.workloadTarget = ruleHolds() ? QString() : workloadTarget_;  // an app rule comes before the load rule
     p.current = current_;
     // Only needed while thermal control holds the profile down: may the return raise it?
     if (!adaptiveProfile_.isEmpty() && !workloadBase_.isEmpty()) {

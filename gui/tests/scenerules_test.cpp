@@ -43,8 +43,40 @@ static void powerSource() {
     CHECK(scenerules::onAc(entries, read) == false);
 }
 
+// Every row of next(): what a rule does, given the scene in effect and the first match.
+static void moves() {
+    using namespace scenerules;
+    const Owner none, own{L("GAME"), L("DAILY")};
+    const auto move = [](const Owner &o, const char *active, const char *target, const char *fallback = "", const char *declined = "", bool ac = true) {
+        return next(o, {L(active), L(target), L(fallback), L(declined), ac});
+    };
+    CHECK(move(own, "OTHER", "GAME").what == Do::Forget);                 // somebody applied another scene
+    CHECK(move(own, "GAME", "GAME").what == Do::Nothing);
+    CHECK(move(own, "GAME", "GAME", "", "", false).what == Do::Nothing);  // unplugged while the app runs
+    auto m = move(own, "GAME", "");
+    CHECK(m.what == Do::Return && m.scene == L("DAILY"));
+    CHECK(move(own, "GAME", "DAILY").what == Do::Return);
+    CHECK(move(own, "GAME", "WORK", "", "WORK").what == Do::Return);
+    CHECK(move(own, "GAME", "WORK", "", "", false).what == Do::Return);   // no new rule on battery
+    m = move(own, "GAME", "WORK");
+    CHECK(m.what == Do::Apply && m.scene == L("WORK") && m.base == L("DAILY"));  // the way back stays
+    CHECK(move({L("GAME"), L("GAME")}, "GAME", "").what == Do::Forget);   // nowhere else to go
+    m = move(none, "DAILY", "");
+    CHECK(m.what == Do::Nothing && m.why == Hold::None);
+    CHECK(move(none, "GAME", "GAME").what == Do::Nothing);                // already active: not owned, no return
+    CHECK(move(none, "DAILY", "GAME", "", "", false).why == Hold::Battery);
+    m = move(none, "DAILY", "GAME", "", "GAME");
+    CHECK(m.what == Do::Nothing && m.why == Hold::ByHand);
+    CHECK(move(none, "", "GAME").why == Hold::NoScene);
+    m = move(none, "", "GAME", "AC");
+    CHECK(m.what == Do::Apply && m.base == L("AC"));
+    m = move(none, "DAILY", "GAME", "AC");
+    CHECK(m.what == Do::Apply && m.scene == L("GAME") && m.base == L("DAILY"));  // back to what was active, not to the AC scene
+}
+
 int main() {
     powerSource();
+    moves();
     const QList<R> rules{{L("blender"), L("Render")}, {QString(), L("Game"), true}, {L("steam"), L("Store")}};
     const S none = QSet<QString>{}, steam = QSet<QString>{L("steam")}, both = QSet<QString>{L("steam"), L("blender")};
     auto d = scenerules::decide(rules, both, none);

@@ -53,7 +53,7 @@ def bug01_co_search_lists_only_what_a_tracked_apply_runs():
 
 def bug02_deferred_gpu_follows_its_trigger():
     fire = scenes.split('void SceneEngine::gpuDeferredFire()', 1)[1].split('void SceneEngine::armVerify()', 1)[0]
-    assert 'deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.paused)' in fire
+    assert 'deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.rulesEnabled, auto_.paused)' in fire
     assert '(!auto_.enabled || auto_.paused)' not in fire
     assert 'gpuDeferTrigger_ = trigger_;' in scenes
 

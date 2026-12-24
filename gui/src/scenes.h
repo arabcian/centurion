@@ -15,6 +15,7 @@
 //   ~/.config/centurion/scenes/<name>.json
 //   ~/.config/centurion/scenes.json      {"auto", "on_ac", "on_battery"}
 #include "sceneapplysummary.h"
+#include "scenerules.h"
 #include <QElapsedTimer>
 #include <memory>
 #include <QJsonObject>
@@ -72,7 +73,8 @@ struct Auto {
     bool enabled = false;
     QString onAc, onBattery;       // scene names; empty = leave as is
     bool paused = false;           // no automatic scene changes (power source, login, game); manual Apply still works
-    QList<Rule> rules; // opt-in, AC only, platform-profile-only scenes
+    bool rulesEnabled = false;     // the app and game rules act (on AC power); independent of `enabled`
+    QList<Rule> rules;             // any saved scene; first match wins
     bool onResume = false;         // after waking from suspend, reapply the scene for the current power source (needs `enabled`)
 };
 
@@ -112,7 +114,6 @@ QString outcomeLabel(const QString &state);
 QString stepLabel(const QString &step);
 Auto loadAuto();
 bool saveAuto(const Auto &a, QString *err = nullptr);
-bool ruleScene(const Scene &s);
 QStringList runningRuleProcesses();
 
 /// true = on mains (barrel or USB-C PD), false = on battery,
@@ -186,7 +187,19 @@ public:
     QString active() const { return scenes::activeScene(); }
 
     scenes::Auto autoConfig() const { return auto_; }
-    bool ruleOverrideActive() const { return !ruleOwner_.isEmpty(); }
+    /// The app and game rules, for the Scenes page: `scene` / `base` while a rule's scene is active (or the scene
+    /// a hold is about), `detail` the reason of Hold::Unusable.
+    struct RuleStatus {
+        scenerules::Hold hold = scenerules::Hold::None;
+        QString scene, base, detail;
+        bool active = false;  // a rule's scene is in effect
+        bool operator==(const RuleStatus &) const = default;
+    };
+    RuleStatus ruleStatus() const;
+    /// ruleStatus() in one line.
+    QString ruleStatusText() const;
+    /// The platform profile temperature control lowered the active scene to; empty = not lowered.
+    QString coolingProfile() const { return adaptiveProfile_; }
     /// Persists settings and applies the matching scene when enabled. The rule
     /// editor can also request application of the current AC scene.
     bool setAuto(const scenes::Auto &a, QString *err = nullptr, bool applyAcBaseline = false);
@@ -205,6 +218,7 @@ Q_SIGNALS:
     void finished(const QString &name, bool ok, const QStringList &log);
     void powerSourceChanged(bool onAc);
     void pausedChanged(bool paused);
+    void ruleStatusChanged();
     /// The active scene was changed from outside the GUI (centurion-gamemode PRE/POST/SCENE): `game` = it is a game scene.
     void activeSceneChanged(const QString &name, bool game);
     void activeScenePartialChanged();
@@ -261,6 +275,15 @@ private:
     void startupApply();
     void ruleTick();
     void retuneRules();
+    scenerules::Hold ruleBlocked() const;
+    void setRuleHold(scenerules::Hold why, const QString &scene = {}, const QString &detail = {});
+    void dropRuleSamples();
+    void releaseRule();
+    void storeRuleOwner();
+    bool ruleHolds() const;
+    bool startRule(const QString &scene, const QString &base, bool restore, const QString &generation);
+    QString armLoginGuard(QString *why);
+    void clearLoginGuard(const QString &attempt);
     void requestRuleGameMode();
     void requestRuleProcesses();
     bool ruleProcessPending_ = false, ruleProcessFailed_ = false;
@@ -272,10 +295,22 @@ private:
     QElapsedTimer ruleGameSample_, ruleDecisionSample_;
     QString ruleSampleGeneration_;
     QTimer *ruleTimer_ = nullptr;
-    QString ruleCandidate_, ruleOwner_, ruleBase_, ruleProfile_, ruleBaseProfile_;
-    QString rulePendingBase_, rulePendingProfile_, rulePendingBaseProfile_;
-    bool rulePending_ = false, rulePendingRestore_ = false;
+    scenerules::Owner ruleOwner_;    // the rule scene in effect; also in scene.json ("rule_owner") for a restart
+    QString ruleOwnerGeneration_;
+    QString ruleCandidate_;          // the last decision, and how many times in a row it came out
     int ruleReads_ = 0;
+    QString ruleDeclined_;           // not tried again until its app closes, and why
+    scenerules::Hold ruleDeclinedWhy_ = scenerules::Hold::ByHand;
+    bool ruleAfterGame_ = false;     // Game Launch had the machine: the next change of scene is its own
+    QString rulePendingBase_;
+    bool rulePending_ = false, rulePendingRestore_ = false;
+    int ruleReturnTries_ = 0;
+    QElapsedTimer ruleReturnDelay_;
+    scenerules::Hold ruleHold_ = scenerules::Hold::None;
+    QString ruleHoldScene_, ruleHoldDetail_;
+    RuleStatus ruleShown_;
+    QString guardAttempt_;           // the login guard record this engine armed
+    bool guardIsRule_ = false, guardWired_ = false;
     void gpuDeferredFire();
     void recordDeferredGpu(const QString &id, const QString &scene, const QString &state, const QString &detail);
     void watchLiveEffect(const QString &id);

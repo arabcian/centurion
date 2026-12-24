@@ -22,11 +22,18 @@ inline bool policyTrigger(const QString &trigger) {
     return trigger == QLatin1String("thermal adjustment") || trigger.startsWith(QLatin1String("workload "));
 }
 
+/// The app and game rules made the apply: the rule's scene, or the way back to the scene before it.
+inline QString ruleReturnTrigger() { return QStringLiteral("automatic process rule: return"); }
+inline bool ruleTrigger(const QString &trigger) { return trigger.startsWith(QLatin1String("automatic process rule")); }
+
 /// The deferred GPU curve of an automatic apply still runs under the enable state of what triggered it:
 /// Studio policies are a per-scene opt-in that only Pause stops (the same test as SceneEngine::policyAllowed);
-/// power-source, login, resume and process-rule switching also need automatic switching enabled.
-inline bool deferredGpuAllowed(const QString &trigger, bool autoEnabled, bool paused) {
-    return !paused && (autoEnabled || policyTrigger(trigger));
+/// a rule needs the rules switched on, except on its way back, which switching them off can start;
+/// power-source, login and resume switching need automatic switching enabled.
+inline bool deferredGpuAllowed(const QString &trigger, bool autoEnabled, bool rulesEnabled, bool paused) {
+    if (paused) return false;
+    if (policyTrigger(trigger) || trigger == ruleReturnTrigger()) return true;
+    return ruleTrigger(trigger) ? rulesEnabled : autoEnabled;
 }
 
 /// A partial scene is not necessarily an unsafe GPU context. A Custom-only fan table
@@ -105,12 +112,13 @@ inline Decision decide(const Policy &p, const Metrics &m) {
 
 /// The manual Scene Stack (Push / Return) and the automatic workload return point after an apply that was published.
 /// Each changes only through its own kind of transition: a workload switch keeps the manual stack, and a failed
-/// workload switch (or thermal step) keeps the return point so that Return can try it again.
+/// workload switch (or thermal step) keeps the return point so that Return can try it again. An app rule comes and
+/// goes by itself, so it keeps the manual stack too.
 inline void commitHistory(QStringList &stack, QString &workloadBase, const QString &trigger, const QString &previous, bool success) {
     if (trigger == QLatin1String("thermal adjustment")) return;
     if (trigger == QLatin1String("stack push") && !previous.isEmpty()) stack << previous;
     else if (trigger == QLatin1String("stack restore") && success && !stack.isEmpty()) stack.removeLast();
-    else if (trigger != QLatin1String("stack restore") && !trigger.startsWith(QLatin1String("workload "))) stack.clear();
+    else if (trigger != QLatin1String("stack restore") && !trigger.startsWith(QLatin1String("workload ")) && !ruleTrigger(trigger)) stack.clear();
     if (trigger == QLatin1String("workload enter")) workloadBase = previous;
     else if (trigger != QLatin1String("workload restore") || success) workloadBase.clear();
 }

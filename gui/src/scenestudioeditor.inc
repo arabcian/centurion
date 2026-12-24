@@ -216,7 +216,7 @@ void ScenesTab::healthReport() {
     for (int i = 0; i < config.rules.size(); ++i) {
         const auto &r = config.rules[i];
         const auto target = scenes::load(r.scene);
-        if (!target || !scenes::ruleScene(*target)) warnings << tr("Rule %1 · missing or incompatible scene %2").arg(i+1).arg(r.scene);
+        if (!target || !scenes::resolve(*target)) warnings << tr("Rule %1 · missing or unusable scene %2").arg(i+1).arg(r.scene);
         for (int j = 0; j < i; ++j) {
             const auto &higher = config.rules[j];
             const bool same = higher.process == r.process;
@@ -251,7 +251,7 @@ void ScenesTab::healthReport() {
             const auto target = other ? scenes::resolve(*other) : std::nullopt;
             if (!target || target->platformProfile.isEmpty() || s.platformProfile.isEmpty() || target->name == name ||
                 s.studio.contains("amd") || target->studio.contains("amd")) warn(tr("Invalid workload target or manual AMD trial in route"));
-            if (config.enabled && !config.rules.isEmpty()) warn(tr("Process rules and load triggers may overlap. An owned override takes precedence."));
+            if (config.rulesEnabled && !config.rules.isEmpty()) warn(tr("Process rules and load triggers may overlap. An owned override takes precedence."));
         }
         if (s.studio.contains("amd") && (config.onAc==name || config.onBattery==name)) warn(tr("Automatic switching skips AMD trials"));
         for (const auto &entry : eng_->preview(s)) if (entry.startsWith("✗")) warn(entry);

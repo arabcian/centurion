@@ -1319,12 +1319,13 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     resume_->setToolTip(tr("Firmware and the EC can reset limits during sleep. After a wake the scene for the current power source is "
                         "applied again (5 s after waking, once more 30 s later). Needs automatic switching; honours Pause and running games."));
     auto *rules = new QPushButton(tr("Automatic app and game rules…"));
-    rules->setToolTip(tr("Temporarily switch power profiles on AC while an app or GameMode game runs."));
+    rules->setToolTip(tr("On AC power, applies a scene while an app or game runs and the scene before it when the app closes."));
     rules_ = rules;
     rulesNote_ = muted({});
     rulesNote_->setWordWrap(true);
     connect(rules, &QPushButton::clicked, this, &ScenesTab::editRules);
     connect(eng_, &SceneEngine::pausedChanged, this, &ScenesTab::updatePowerLabel);
+    connect(eng_, &SceneEngine::ruleStatusChanged, this, &ScenesTab::updatePowerLabel);
     pause_ = new QPushButton;
     pause_->setCheckable(true);
     pause_->setToolTip(tr("Pause every automatic scene change (power source, login, game scene). Apply still works."));
@@ -2242,13 +2243,12 @@ void ScenesTab::editRules() {
     dlg.setWindowTitle(tr("Automatic app and game rules"));
     dlg.resize(790, 440);
     auto *layout = new QVBoxLayout(&dlg);
-    auto *about = muted(tr("On AC power, the first matching rule temporarily switches the power profile. "
-                           "When nothing matches, Centurion returns to the AC scene. A compatible scene changes only a standard power profile. "
+    auto *about = muted(tr("On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again. "
                            "GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it."));
     about->setWordWrap(true);
     layout->addWidget(about);
-    auto *enable = new QCheckBox(tr("Enable automatic switching with the power source"));
-    enable->setChecked(original.enabled);
+    auto *enable = new QCheckBox(tr("Use these rules"));
+    enable->setChecked(original.rulesEnabled);
     layout->addWidget(enable);
     auto *acRow = new QHBoxLayout;
     auto *baseline = new QComboBox;
@@ -2258,26 +2258,29 @@ void ScenesTab::editRules() {
     applyAc->setToolTip(tr("Applies the selected AC scene using the normal automatic switching checks."));
     acRow->addWidget(applyAc);
     layout->addLayout(acRow);
-    const auto updateApply = [this, enable, applyAc] {
-        const bool eligible = enable->isChecked() && eng_->powerSource().value_or(false) && !eng_->paused();
+    const auto updateApply = [this, on = original.enabled, applyAc] {
+        const bool eligible = on && eng_->powerSource().value_or(false) && !eng_->paused();
         applyAc->setEnabled(eligible);
         if (!eligible) applyAc->setChecked(false);
     };
-    connect(enable, &QCheckBox::toggled, &dlg, updateApply);
     connect(eng_, &SceneEngine::pausedChanged, &dlg, updateApply);
     connect(eng_, &SceneEngine::powerSourceChanged, &dlg, updateApply);
     updateApply();
 
     QStringList offered = win_->home()->offeredProfiles();
+    const QStringList known = offered;
     offered.removeAll(QStringLiteral("custom"));
     const QStringList names = scenes::names();
     QList<QPair<QString, QString>> choices;
     QSet<QString> availableProfiles;
     for (const auto &name : names) {
-        const auto scene = scenes::load(name);
-        if (!scene || !scenes::ruleScene(*scene) || !offered.contains(scene->platformProfile)) continue;
-        choices.append({tr("%1 (%2)").arg(name, HomeTab::profileLabel(scene->platformProfile)), name});
-        availableProfiles.insert(scene->platformProfile);
+        const auto draft = scenes::load(name);
+        const auto scene = draft ? scenes::resolve(*draft) : std::nullopt;
+        if (!scene) continue;
+        const QString &profile = scene->platformProfile;
+        choices.append({profile.isEmpty() ? name : !known.contains(profile) ? tr("%1 (%2, not available here)").arg(name, HomeTab::profileLabel(profile))
+                                                                            : tr("%1 (%2)").arg(name, HomeTab::profileLabel(profile)), name});
+        availableProfiles.insert(profile);
     }
     for (const auto &profile : offered)
         if (!availableProfiles.contains(profile))
@@ -2289,13 +2292,7 @@ void ScenesTab::editRules() {
             combo->addItem(tr("%1 (unavailable for rules)").arg(selected), selected);
         combo->setCurrentIndex(std::max(0, combo->findData(selected)));
     };
-    QString defaultAc = original.onAc;
-    if (defaultAc.isEmpty()) {
-        const QString active = eng_->active();
-        if (std::any_of(choices.cbegin(), choices.cend(), [&active](const auto &choice) { return choice.second == active; }))
-            defaultAc = active;
-    }
-    fillScenes(baseline, defaultAc);
+    fillScenes(baseline, original.onAc);
 
     auto *table = new QTableWidget(0, 3);
     table->setHorizontalHeaderLabels({tr("When"), tr("Process"), tr("Use this scene")});
@@ -2327,7 +2324,7 @@ void ScenesTab::editRules() {
     };
     const auto read = [table](int row) {
         const int kind = static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex();
-        return scenes::Rule{kind == 0 ? QString() : static_cast<QComboBox *>(table->cellWidget(row, 1))->currentText(),
+        return scenes::Rule{kind == 0 ? QString() : static_cast<QComboBox *>(table->cellWidget(row, 1))->currentText().trimmed(),
                             static_cast<QComboBox *>(table->cellWidget(row, 2))->currentData().toString(), kind != 1};
     };
     for (const auto &rule : original.rules) append(rule);
@@ -2386,13 +2383,13 @@ void ScenesTab::editRules() {
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, &dlg, [&] {
         auto a = eng_->autoConfig();
-        a.enabled = enable->isChecked();
+        a.rulesEnabled = enable->isChecked();
         a.rules.clear();
         const QString ac = baseline->currentData().toString();
         const auto usable = [&](const QString &value) {
             if (value.startsWith(QLatin1String("profile:"))) return offered.contains(value.mid(8));
             const auto scene = scenes::load(value);
-            return scene && scenes::ruleScene(*scene) && offered.contains(scene->platformProfile);
+            return scene && scenes::resolve(*scene).has_value();
         };
         const auto warn = [&](const QString &text) { QMessageBox::warning(&dlg, tr("Automatic app and game rules"), text); };
         for (int row = 0; row < table->rowCount(); ++row) {
@@ -2402,7 +2399,7 @@ void ScenesTab::editRules() {
             if ((when != 0 && rule.process.trimmed().isEmpty()) || rule.process.toUtf8().size() > 15 ||
                 rule.process.contains(QLatin1Char('\n')) || !usable(rule.scene)) {
                 table->selectRow(row);
-                warn(tr("Rule %1 needs a compatible scene and, when required, an exact process name of at most 15 UTF-8 bytes.").arg(row + 1));
+                warn(tr("Rule %1 needs a saved scene and, when required, an exact process name of at most 15 UTF-8 bytes.").arg(row + 1));
                 return;
             }
             if (std::any_of(a.rules.cbegin(), a.rules.cend(), [&rule](const scenes::Rule &earlier) {
@@ -2413,10 +2410,6 @@ void ScenesTab::editRules() {
                 return;
             }
             a.rules << rule;
-        }
-        if (!a.rules.isEmpty() && !usable(ac)) {
-            warn(tr("Choose a compatible AC scene so Centurion can restore your power profile when the rule ends."));
-            return;
         }
         QString err;
         QHash<QString, QString> created;
@@ -2462,20 +2455,14 @@ void ScenesTab::updatePowerLabel() {
     power_->setText(t);
     if (!rulesNote_) return;
     const auto a = eng_->autoConfig();
-    if (a.rules.isEmpty()) rulesNote_->setText(tr("Switch power profiles while an app or GameMode game runs."));
+    if (a.rules.isEmpty()) rulesNote_->setText(tr("Apply a scene while an app or game runs."));
     else {
-        const auto baseline = scenes::load(a.onAc);
-        const QString state = a.paused ? tr("Paused") : !a.enabled ? tr("Automatic switching is off")
-            : !baseline || !scenes::ruleScene(*baseline) ? tr("Choose a compatible AC scene")
-            : !ac.value_or(false) ? tr("Waiting for AC power")
-            : eng_->ruleOverrideActive() ? tr("Rule active: %1").arg(active)
-            : active != a.onAc ? tr("Waiting for AC scene: %1").arg(a.onAc) : tr("AC scene: %1").arg(a.onAc);
-        rulesNote_->setText(tr("%n rule(s)", nullptr, a.rules.size()) + QStringLiteral(" · ") + state);
+        rulesNote_->setText(tr("%n rule(s)", nullptr, a.rules.size()) + QStringLiteral(" · ") + eng_->ruleStatusText());
     }
     if (!applyCard_) return;
     // Experimental: the remark only when there is a rule; the rules themselves in the key's tooltip.
     rulesNote_->setVisible(!a.rules.isEmpty());
-    QStringList list{tr("Temporarily switch power profiles on AC while an app or GameMode game runs.")};
+    QStringList list{tr("On AC power, applies a scene while an app or game runs and the scene before it when the app closes.")};
     for (const auto &r : a.rules)
         list << (!r.gameMode ? tr("An app is running") : r.process.isEmpty() ? tr("Any GameMode game") : tr("A specific GameMode game"))
                     + (r.process.isEmpty() ? QString() : QStringLiteral(" · ") + r.process) + QStringLiteral(" → ") + r.scene;
