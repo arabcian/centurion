@@ -179,7 +179,7 @@ void KeyboardView::setPreview(const QHash<int, QColor> &c, const QSet<int> &a) {
     QRegion changed;
     for (qsizetype i = 0; i < cells_.size(); ++i) {
         const int code = cells_[i].code;
-        if (colors_.value(code) != c.value(code) || animated_.contains(code) != a.contains(code)) changed += board_.reach(i).toAlignedRect();
+        if (colors_.value(code) != c.value(code) || animated_.contains(code) != a.contains(code)) changed += board_.reach(i);
     }
     colors_ = c;
     animated_ = a;

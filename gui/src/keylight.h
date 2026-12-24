@@ -107,11 +107,16 @@ public:
         deck_ = all.adjusted(-pad, -pad, pad, pad);
     }
 
-    /// Everything on the page that cap `i` colours: the cap and the light around it.
-    QRectF reach(qsizetype i) const {
+    /// Everything on the page that cap `i` colours: the cap, the light around it, and the neighbours whose ring takes
+    /// on some of that light.
+    QRegion reach(qsizetype i) const {
         const Cap &c = caps_[i];
         const double around = spread(c.bar) + Coarse;
-        return (c.rect | c.foot).adjusted(-around, -around, around, around);
+        const QRectF lit = (c.rect | c.foot).adjusted(-around, -around, around, around);
+        QRegion all(lit.toAlignedRect());
+        for (const Cap &other : caps_)
+            if (other.rect.intersects(lit)) all += other.halo.boundingRect().toAlignedRect().adjusted(-1, -1, 1, 1);
+        return all;
     }
 
     /// The case, the light on it and the caps, as far as `dirty` (in the widget's pixels) goes; `light(i)` is the colour

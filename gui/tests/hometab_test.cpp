@@ -2590,7 +2590,7 @@ static void studioWidgetsTest() {
             QWidget *window = QApplication::activeModalWidget();
             CHECK(window);
             const auto boxes = window->findChildren<QLineEdit *>(QStringLiteral("pinField"));
-            CHECK(boxes.size() == 4 * pins.size());
+            CHECK(boxes.size() == pins.size());
             for (const QChar c : pins.join(QString())) {
                 QWidget *at = window->focusWidget();
                 CHECK(at);

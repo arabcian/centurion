@@ -363,7 +363,7 @@ void LampCanvas::setColors(const QVector<QRgb> &colors) {
     colors_ = colors;
     QRegion changed;
     for (qsizetype i = 0; i < before.size(); ++i)
-        if (color(boardKey(i)) != before[i]) changed += board_.reach(i).toAlignedRect();
+        if (color(boardKey(i)) != before[i]) changed += board_.reach(i);
     if (layout_.roles.isEmpty() && !strips_.isEmpty()) changed = rect();
     if (!changed.isEmpty()) update(changed);
 }
