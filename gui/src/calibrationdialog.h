@@ -11,7 +11,6 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPushButton;
-class QRadioButton;
 class QSpinBox;
 class CalibrationGroupRow;
 
@@ -38,6 +37,9 @@ public:
     bool cancelScheduled() const { return cancelScheduled_; }
     void showPlan(const calibrationplan::Plan &plan);
 
+protected:
+    void showEvent(QShowEvent *e) override;
+
 private:
     QWidget *groupsCard();
     QWidget *optionsCard();
@@ -52,7 +54,7 @@ private:
     calibrationplan::Plan plan_;
     QList<CalibrationGroupRow *> rows_;
     QButtonGroup *mode_ = nullptr, *when_ = nullptr;
-    QPushButton *neediest_ = nullptr, *all_ = nullptr, *start_ = nullptr, *cancelBoot_ = nullptr;
+    QPushButton *neediest_ = nullptr, *all_ = nullptr, *fit_ = nullptr, *start_ = nullptr, *cancelBoot_ = nullptr;
     QLabel *about_ = nullptr, *state_ = nullptr, *baselineMark_ = nullptr, *baseline_ = nullptr, *summary_ = nullptr;
     QSpinBox *sessions_ = nullptr, *minutes_ = nullptr, *ioBudget_ = nullptr;
     QComboBox *scene_ = nullptr, *depth_ = nullptr, *heat_ = nullptr;
