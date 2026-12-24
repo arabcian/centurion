@@ -35,6 +35,9 @@ public:
     explicit BatteryPage(QWidget *parent = nullptr);
     ~BatteryPage() override;
     static bool present();
+    /// sampleUsbPower() is called at every power supply event from now on: the timer is only a safety net.
+    void usePowerEvents();
+    void sampleUsbPower();
 
 Q_SIGNALS:
     /// The dGPU stayed awake on battery for `minutes` (DgpuUsage::longAwake, passed on).
@@ -64,9 +67,9 @@ private:
     bool historyPending_ = false;
     std::optional<sensorincarnation::Identity> batterySource_;
     qint64 lastSuspend_ = -1;
-    void sampleUsbPower();
     void recordUsbEvent(const QString &summary, const QString &stamp, const QString &detail);
-    bool usbPending_ = false;
+    QTimer *usbTimer_ = nullptr;
+    bool usbPending_ = false, usbAgain_ = false;
     QString lastUsbState_;
     QTreeWidget *usbEvents_;
     void sampleCapacity(const sysinfo::BatteryState &battery);
