@@ -1,6 +1,7 @@
 // What the four views of the Optimize page show. The frame around them is in optimizestudio.cpp.
 #include "autotunereport.h"
 #include "diagsources.h"
+#include "i18n.h"
 #include "knobcatalog.h"
 #include "int64spinbox.h"
 #include "knobrow.h"
@@ -95,6 +96,12 @@ static void fact(QVBoxLayout *column, const QString &name, const QString &value)
     right->setWordWrap(true);
     right->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     right->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // A long name shares the line with a long value: without a break the two are wider than the panel and the end is cut off.
+    left->setTextFormat(Qt::PlainText);
+    if (name.size() > 16) {
+        left->setWordWrap(true);
+        left->setFixedWidth(104);
+    }
     row->addWidget(left);
     row->addWidget(right, 1);
     column->addWidget(line);
@@ -703,7 +710,7 @@ QString Page::reason(const QString &key) const {
     if (why.startsWith(QLatin1String("Joint model:"))) return tr("The best of the values measured on this computer for this goal.");
     const QString said = QCoreApplication::translate("TuneReasons", why.toUtf8().constData());
     // Reasons with numbers in them have no translation; the catalogue's sentence is better than a foreign one.
-    if (said == why && QLocale().language() != QLocale::English) if (const QString brief = knobcatalog::brief(key); !brief.isEmpty()) return brief;
+    if (said == why && i18n::effective() != QLatin1String("en")) if (const QString brief = knobcatalog::brief(key); !brief.isEmpty()) return brief;
     return said;
 }
 
@@ -1229,7 +1236,7 @@ void Page::fillHistory(bool force) {
             if (when.date() != day) {
                 day = when.date();
                 const qint64 since = day.daysTo(QDate::currentDate());
-                order << historyList_->caption(since == 0 ? tr("Today") : since == 1 ? tr("Yesterday") : QLocale().toString(day, QStringLiteral("d MMMM yyyy")));
+                order << historyList_->caption(since == 0 ? tr("Today") : since == 1 ? tr("Yesterday") : QLocale(i18n::effective()).toString(day, QStringLiteral("d MMMM yyyy")));
             }
             knobs::EventFace f;
             f.time = when.toString(QStringLiteral("HH:mm"));
@@ -1270,7 +1277,7 @@ void Page::aboutRecord() {
         const auto &r = history_.at(record_);
         QString glyph = QStringLiteral("sliders");
         for (const Author &a : AUTHORS) if (a.who == tunehistory::who(r)) glyph = QString::fromLatin1(a.glyph);
-        head(recordAbout_, glyph, recordTitle(r), QLocale().toString(QDateTime::fromSecsSinceEpoch(r.when), QStringLiteral("d MMMM yyyy HH:mm")));
+        head(recordAbout_, glyph, recordTitle(r), QLocale(i18n::effective()).toString(QDateTime::fromSecsSinceEpoch(r.when), QStringLiteral("d MMMM yyyy HH:mm")));
         if (r.source == QLatin1String("trial")) words(recordAbout_, tr("The new values were tried and not kept, so the old ones were written back."));
         if (r.source == QLatin1String("guard")) words(recordAbout_, r.reason.isEmpty() ? tr("Every program had to wait too long after the change, so the values were taken back.") : r.reason)->setTextFormat(Qt::PlainText);
         if (!r.refused.isEmpty()) {

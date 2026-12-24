@@ -201,7 +201,7 @@ The monitor records fan speeds, CPU temperatures, GPU limiting counters where re
 
 - **Everyday power:** choose a profile on Home or in the tray.
 - **One-click configuration:** Scenes → capture current settings, edit and approve a scene; assign it to AC/battery or a game.
-- **Performance:** Optimizations → choose a preset or run Autotune, review changes, then apply checked values.
+- **Performance:** Optimizations → choose a preset or run Autotune, review changes, then apply them.
 - **CPU/GPU curves:** establish a baseline, make small changes in a trial, run stability tests and save only tested profiles.
 - **Troubleshooting:** open Health Center → System Overview / Diagnostics; follow the reported evidence before applying fixes.
 - **Lighting:** choose a hardware profile, live effect or Resource Reactive indicators.

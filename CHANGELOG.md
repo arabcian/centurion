@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize (Experimental look)
+- **A new Optimize page** with four views on one frame that never moves: *Settings*, *Autotune*, *Presets* and *History*. Every setting
+  has a plain name, a sentence about what it does, its stock value, the live editor, and what the calibration measured for it on this
+  computer (latency, throughput, power, memory; better or worse in words and arrows, no percentages).
+- **Changes wait** until *Apply*: the key says how many there are, and the band shows where they lead before anything is written. The
+  search also understands problems such as "stutter" or "battery".
+- **Risky settings and Autotune proposals are tried for 20 seconds.** Without *Keep* the helper writes the old values back by itself, also
+  when the window is gone.
+- **Undo last change** and a **history** of every change, whoever made it (you, Autotune, a scene, game mode, boot, the guard).
+- Autotune shows each proposed change with its reason, and whether it rests on a measurement or on a rule; single changes can be left out.
+- Applying a preset makes the system exactly that preset: what it does not name goes back to stock.
+- The tuning pages of System tools have the same rows and their own bar. The Classic look is unchanged.
+
 ### Calibration
 - **A new calibration window:** leave everything to the automatic choice, or tick the groups to measure (processor, sleep and wake-ups,
   scheduler timing, core placement, BORE, memory, huge pages, storage, devices). Bars show which groups need data most, and one key picks them.

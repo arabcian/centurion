@@ -870,6 +870,22 @@ drift re-apply send the same full set.
 ★ *Use for games* makes it centurion-gamemode's default; ⏻ *Apply at boot* stores the
 checked rows (validated by root) in `/etc/centurion/tune-boot.json`.
 
+**The Experimental page** (`optimizestudio.{h,cpp}`, `optimizeviews.cpp`, `knobrow.*`, `tunerail.*`, `knobcatalog.h`) shows the rows of
+`OptimizeTab` in four views; editors, presets and requests stay in `optimizetab.cpp`, which the Classic look uses alone. Requests to
+`tune-helper` / `tune-profile-helper` that it adds:
+
+| Request | Meaning |
+|---|---|
+| `{"op":"forecast","goal":..,"values":{..}}` | read-only: where the given values lead, from the calibration; model units, never a percentage |
+| `apply` / `apply_preset` with `"trial_ms":5000..60000` | all or nothing; a detached worker of the helper writes the old values back unless `tune_keep` arrives in time, also when the window is gone |
+| `{"op":"tune_keep","id":..}` / `{"op":"tune_revert","id":..}` | end that trial: the values stay / the old ones return |
+| `apply` with `"release":[key,..]` | these settings go back to their originals under the same lock |
+| `apply` with `"origin":"autotune"` or `"undo"` | the source that the history names |
+
+Every change is appended to `/var/lib/centurion/tune-history.jsonl` (`centurion_helpers::tunehistory`): time, boot id, source, preset, old and
+new values, refused settings. If the file cannot be written the change still happens and the reply carries `history_error`. Values that
+wait for *Apply* are kept in `~/.config/centurion/optimization-waiting-v1.json`.
+
 **Lutris** (the Game launch sub-tab has copy buttons):
 
 | Field | Value |
