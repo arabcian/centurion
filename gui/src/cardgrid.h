@@ -88,12 +88,16 @@ public:
         line->addWidget(name_);
         line->addWidget(aside_, 1);
         body_->addLayout(line);
+        line_ = line;
     }
+    /// Stands at the right end of the title's line.
+    void addKey(QWidget *key) { line_->addWidget(key); }
     QVBoxLayout *body() const { return body_; }
     void setTitle(const QString &text) { name_->setText(text); }
     void setAside(const QString &text) { aside_->setText(text); }
 private:
     QVBoxLayout *body_;
+    QHBoxLayout *line_;
     QLabel *name_, *aside_;
 };
 

@@ -34,6 +34,7 @@ class Sparkline : public QWidget {
 public:
     enum class Series { Other, Cpu, Gpu };
     void setSeries(Series series) { series_ = series; update(); }
+    void setInk(const char *const &ink) { ink_ = &ink; update(); }  // a theme colour of its own, that of a chart beside it
     explicit Sparkline(QWidget *parent = nullptr);
     void push(std::optional<double> value);
     void setLimits(double warn, double danger) { warn_ = warn; danger_ = danger; }
@@ -52,6 +53,7 @@ protected:
 private:
     friend struct ::HomeTabTest;
     Series series_ = Series::Other;
+    const char *const *ink_ = nullptr;
     QList<double> values_;
     QList<int> steps_;  // of each reading, ms
     qint64 covered_ = 0;  // their sum

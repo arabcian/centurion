@@ -134,7 +134,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
     const double last = values_.last();
     // Match the two temperature series in the main plot. Thermal limits
     // always take priority and palette changes are picked up at paint time.
-    const char *normal = series_ == Series::Cpu ? theme::INFO : series_ == Series::Gpu ? theme::OK : theme::ACCENT;
+    const char *normal = ink_ ? *ink_ : series_ == Series::Cpu ? theme::INFO : series_ == Series::Gpu ? theme::OK : theme::ACCENT;
     const QColor ink(last >= danger_ ? theme::DANGER : last >= warn_ ? theme::WARN : normal);
     const QPointF end = path.currentPosition();
     if (values_.size() > 1) {

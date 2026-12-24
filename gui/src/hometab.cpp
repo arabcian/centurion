@@ -814,7 +814,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             preferencesRow->addRow(label, seconds);
         };
         refreshRow(refreshrate::Group::Home, tr("Home refresh"),
-                   tr("Readings and charts on Home, the quick panel, System Information and the fan curve window."),
+                   tr("Readings and charts on Home, the quick panel, System Information, the fan curve window and Live measurements in Diagnostics."),
                    refreshrate::HOME_MS, "refreshHome");
         refreshRow(refreshrate::Group::Processor, tr("Processor refresh"), tr("Live readings and charts of the processor curve page."),
                    sysinfo::isIntel() ? 2000 : 1000, "refreshProcessor");

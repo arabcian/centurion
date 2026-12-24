@@ -157,6 +157,7 @@ set(CENTURION_GUI_SOURCES
     src/trialbar.cpp     src/trialbar.h
     src/curvepage.cpp    src/curvepage.h      src/curvevalues.h src/curvefit.h src/coregrid.h src/verdict.h src/cardgrid.h
     src/bootmodel.h src/bootwidgets.cpp src/bootwidgets.h
+    src/measurements.cpp src/measurements.h src/measurementviews.cpp src/measurementviews.h
     src/outputtables.cpp src/outputtables.h
     src/memtest.cpp      src/memtest.h
     src/memtestbox.cpp   src/memtestbox.h
@@ -646,6 +647,10 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-bootmodel-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-bootmodel-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME bootmodel COMMAND centurion-bootmodel-test)
+    add_executable(centurion-measurements-test tests/measurements_test.cpp src/measurements.cpp src/measurements.h)
+    target_link_libraries(centurion-measurements-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-measurements-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME measurements COMMAND centurion-measurements-test)
     add_executable(centurion-curvefit-test tests/curvefit_test.cpp src/curvefit.h)
     add_test(NAME curvefit COMMAND centurion-curvefit-test)
     add_executable(centurion-scenerules-test tests/scenerules_test.cpp src/scenerules.h)

@@ -23,6 +23,7 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QKeyEvent>
+#include <QHelpEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStringList>
@@ -714,6 +715,19 @@ void BarChart::refreshView() {
     update();
 }
 
+int BarChart::rowHeight(const QFontMetrics &fm) { return barRowHeight(fm); }
+
+bool BarChart::event(QEvent *e) {
+    if (card_ && e->type() == QEvent::ToolTip) {
+        const auto *help = static_cast<QHelpEvent *>(e);
+        const qsizetype i = begin_ + help->pos().y() / barRowHeight(fontMetrics());
+        if (i >= begin_ && i < end_) QToolTip::showText(help->globalPos(), bars_.at(i).tip.isEmpty() ? bars_.at(i).label + QStringLiteral(": ") + bars_.at(i).text : bars_.at(i).tip, this);
+        else QToolTip::hideText();
+        return true;
+    }
+    return QWidget::event(e);
+}
+
 void BarChart::changeEvent(QEvent *e) {
     QWidget::changeEvent(e);
     if (e->type()==QEvent::FontChange) refreshView();
@@ -754,7 +768,7 @@ void BarChart::paintEvent(QPaintEvent *) {
     }
     const int rowH = barRowHeight(fm);
     if (width() < 30) return;
-    labelW = std::min(labelW + 10, width() / 2);
+    labelW = std::min(std::max(labelW + 10, names_), card_ ? width() * 2 / 5 : width() / 2);
     textW = std::min(textW + 4, width() / 3);
     const int barMax = std::max(0, width() - labelW - textW - 8);
     const auto range = chartaxis::Range::make(minV,maxV);
@@ -782,7 +796,7 @@ void BarChart::paintEvent(QPaintEvent *) {
             p.setPen(colorFrom(theme::FG_DIM));
             const int x=labelW+int(std::round(barMax*zero)); p.drawLine(x,y+2,x,y+rowH-2);
         }
-        p.setPen(colorFrom(theme::MUTED));
+        p.setPen(colorFrom(card_ ? theme::FG : theme::MUTED));
         p.drawText(QRect(width() - textW, y, textW, rowH), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(finite ? b.text : QCoreApplication::translate("BarChart", "Unavailable"), Qt::ElideRight, textW));
     }
     p.setPen(colorFrom(theme::FG_DIM));
@@ -917,7 +931,8 @@ void DayBars::paintEvent(QPaintEvent *) {
             if (it.value() <= 0) continue;
             const double h = r.height() * it.value() / maxTotal_;
             p.setPen(Qt::NoPen);
-            p.setBrush(colorOf(it.key()));
+            const char *const *own = colours_.value(it.key());
+            p.setBrush(own ? colorFrom(*own) : colorOf(it.key()));
             p.drawRect(QRectF(x, yBottom - h, barW, h));
             yBottom -= h;
         }

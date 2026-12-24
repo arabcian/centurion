@@ -2,6 +2,7 @@
 // One cell per processor core, a line per CCD: which core differs from the others is seen at once.
 #include "dials.h"
 
+#include <QCoreApplication>
 #include <QHelpEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -24,7 +25,8 @@ public:
         setAccessibleName(QCoreApplication::translate("CoreGrid", "Processor cores"));
     }
     /// Large cells with the name over the value, for a card that has room.
-    void setRoomy(bool on) { roomy_ = on; place(); update(); }
+    /// The cells grow with the card up to a limit.
+    void setRoomy() { roomy_ = true; setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding); place(); update(); }
     /// Cells of one group stand together. `full`: the value whose cell has the full colour.
     void setCells(const QList<Cell> &cells, double full, bool names = true) {
         cells_ = cells;
@@ -39,7 +41,7 @@ public:
         update();
     }
     int columns() const { return columns_; }
-    QSize sizeHint() const override { return {400, minimumHeight()}; }
+    QSize sizeHint() const override { return {400, roomy_ ? maximumHeight() : minimumHeight()}; }
     QSize minimumSizeHint() const override { return {120, minimumHeight()}; }
 protected:
     void resizeEvent(QResizeEvent *) override { place(); }
@@ -83,14 +85,17 @@ protected:
                 p.drawText(in, Qt::AlignLeft | Qt::AlignTop, fm.elidedText(c.name, Qt::ElideRight, int(in.width())));
                 const qsizetype cut = c.value ? text.lastIndexOf(QLatin1Char(' ')) : -1;
                 const QString number = cut < 0 ? text : text.left(cut), unit = cut < 0 ? QString() : text.mid(cut + 1);
-                p.setFont(strong);
+                QFont large = strong;
+                large.setPointSizeF(strong.pointSizeF() + (box.height() >= 72 ? 3 : 1.5));
+                const QFontMetrics lm(large);
+                p.setFont(large);
                 p.setPen(dials::token(c.value ? theme::FG : theme::MUTED));
-                p.drawText(in, Qt::AlignLeft | Qt::AlignBottom, sm.elidedText(number, Qt::ElideRight, int(in.width())));
-                const int from = sm.horizontalAdvance(number) + 5;
+                p.drawText(in, Qt::AlignLeft | Qt::AlignBottom, lm.elidedText(number, Qt::ElideRight, int(in.width())));
+                const int from = lm.horizontalAdvance(number) + 5;
                 if (!unit.isEmpty() && from + fm.horizontalAdvance(unit) <= in.width()) {
                     p.setFont(font());
                     p.setPen(dials::token(theme::FG_DIM));
-                    p.drawText(in.adjusted(from, 0, 0, 0), Qt::AlignLeft | Qt::AlignBottom, unit);
+                    p.drawText(QPointF(in.left() + from, in.bottom() - lm.descent()), unit);
                 }
                 continue;
             }
@@ -179,7 +184,7 @@ private:
     // Large cells: the groups stand side by side where each has room for four cells in a row, else one under the other.
     void placeRoomy(int widest) {
         const QFontMetrics fm(font());
-        const int gap = 5, apart = 14, tall = std::max(56, 2 * fm.height() + 26), least = std::max(68, widest + 12), many = int(groups_.size());
+        const int gap = 5, apart = 14, floor = std::max(56, 2 * fm.height() + 26), least = std::max(68, widest + 12), many = int(groups_.size());
         const bool titled = many > 1 || (many == 1 && !groups_.constFirst().isEmpty());
         const bool beside = many > 1 && many <= 4 && (width() - (many - 1) * apart) / many >= 4 * least + 3 * gap;
         above_ = titled ? fm.height() + 6 : 0;
@@ -187,8 +192,17 @@ private:
         wide_ = beside ? double(width() - (many - 1) * apart) / many : width();
         columns_ = (wide_ + gap) / 8 >= least + gap && !beside ? 8 : (wide_ + gap) / 4 >= least + gap ? 4 : 2;
         const double wide = (wide_ - (columns_ - 1) * gap) / columns_;
+        int rows = 0, titles = 0;
+        for (const QString &g : std::as_const(groups_)) {
+            const int cells = int(std::count_if(cells_.cbegin(), cells_.cend(), [&g](const Cell &c) { return c.group == g; })), lines = (cells + columns_ - 1) / columns_;
+            rows = beside ? std::max(rows, lines) : rows + lines;
+            titles = beside ? 1 : titles + 1;
+        }
+        if (!rows) { boxes_.clear(); return; }
+        const int fixed = titles * above_ + (rows - 1) * gap, least_ = fixed + rows * floor, most = fixed + rows * std::max(floor, 88);
+        const int tall = std::clamp((height() - fixed) / rows, floor, std::max(floor, 88));
         boxes_.clear();
-        double y = above_, left = 0, need = 0;
+        double y = above_, left = 0;
         int column = 0;
         for (int i = 0; i < cells_.size(); ++i) {
             if (i && cells_.at(i).group != cells_.at(i - 1).group) {
@@ -197,9 +211,8 @@ private:
                 else y += tall + gap + above_;
             } else if (i && column == columns_) { y += tall + gap; column = 0; }
             boxes_ << QRectF(left + column++ * (wide + gap), y, wide, tall);
-            need = std::max(need, y + tall);
         }
-        if (minimumHeight() != int(need)) { setMinimumHeight(int(need)); setMaximumHeight(std::max(1, int(need))); updateGeometry(); }
+        if (minimumHeight() != least_ || maximumHeight() != most) { setMinimumHeight(least_); setMaximumHeight(most); updateGeometry(); }
     }
     QList<Cell> cells_;
     QList<QRectF> boxes_;

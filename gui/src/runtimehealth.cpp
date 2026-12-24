@@ -2,8 +2,14 @@
 #include "glyphs.h"
 #include "consolelog.h"
 #include "diagsources.h"
+#include "measurements.h"
+#include "measurementviews.h"
+#include "onscreen.h"
 #include "privileged.h"
+#include "refreshrate.h"
+#include "verdict.h"
 
+#include "experimentalui.h"
 #include "pageparts.h"
 #include "theme.h"
 #include <QCheckBox>
@@ -17,6 +23,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QLocale>
 #include <QHBoxLayout>
 #include <QHostAddress>
 #include <QJsonArray>
@@ -52,29 +59,14 @@ QString shown(const QString &value) {
     return value.isEmpty() ? QObject::tr("Unavailable") : value;
 }
 
-using Counts = QMap<QString, quint64>;
+using measurements::Counts;
+using measurements::cpuList;
+using measurements::IrqPlacement;
 void record(Counts &result, const QString &key, const QString &value) {
     bool ok = false;
     const auto n = value.toULongLong(&ok);
     if (ok) result.insert(key, n);
 }
-
-QSet<int> cpuList(const QString &list) {
-    QSet<int> result;
-    for (const auto &range : list.split(',', Qt::SkipEmptyParts)) {
-        bool startOk = false, endOk = false;
-        const int start = range.section('-', 0, 0).toInt(&startOk);
-        const int end = range.section('-', -1).toInt(&endOk);
-        if (!startOk || !endOk || start < 0 || end < start || end >= 8192) continue;
-        for (int cpu = start; cpu <= end; ++cpu) result.insert(cpu);
-    }
-    return result;
-}
-
-struct IrqPlacement {
-    QSet<int> local, effective, allowed;
-    bool shared = false;
-};
 
 struct Sample {
     Counts counters;
@@ -82,7 +74,65 @@ struct Sample {
     QMap<QString, IrqPlacement> irqPlacement;
     QMap<int, QString> cores;
     bool irqBalance = false;
+    // For the Experimental cards only; the text above does not have these.
+    measurements::StorageReading storage = {};
+    measurements::Topology layout = {};
+    QMap<QString, QString> devices = {};
+    std::optional<double> held = {};
+    bool counted = true, eevdf = false;
+    QString evidence = {}, extState = {}, extName = {};
 };
+
+measurements::Topology topology() {
+    measurements::Topology t;
+    t.amd = read("/proc/cpuinfo", 4096).contains("AuthenticAMD");
+    for (const int cpu : cpuList(read("/sys/devices/system/cpu/online", 8192))) {
+        const QString root = "/sys/devices/system/cpu/cpu" + QString::number(cpu) + '/';
+        t.threads[cpu] = read(root + "topology/core_cpus_list", 256);
+        for (int i = 0; i < 8; ++i) {
+            const auto level = read(root + "cache/index" + QString::number(i) + "/level", 32);
+            if (level.isEmpty()) break;
+            if (level == "3") t.cache[cpu] = read(root + "cache/index" + QString::number(i) + "/shared_cpu_list", 256);
+        }
+    }
+    return t;
+}
+
+/// The drives and F2FS volumes with what the text leaves out: models, sizes and where they are mounted.
+measurements::StorageReading drives(const QString &diskstats) {
+    measurements::StorageReading r;
+    r.held = measurements::pressure(read("/proc/pressure/io", 2048));
+    for (auto &d : measurements::parseDiskstats(diskstats)) {
+        const QString block = "/sys/block/" + d.name;
+        if (!QFileInfo::exists(block)) continue;
+        d.apart = QFileInfo(block).canonicalFilePath().contains("/devices/virtual/");
+        d.spinning = read(block + "/queue/rotational", 16) == "1";
+        d.model = read(block + "/device/model", 256).simplified();
+        if (!d.apart && d.reads + d.writes == 0) continue;  // an empty card reader
+        r.drives << d;
+    }
+    const auto mounts = measurements::parseMounts(read("/proc/self/mountinfo", 1 << 20));
+    const QDir f2fs("/sys/fs/f2fs");
+    for (const auto &name : f2fs.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString root = f2fs.filePath(name) + '/', block = "/sys/class/block/" + name + '/';
+        measurements::Volume v;
+        v.device = name;
+        v.size = read(block + "size", 64).toULongLong() * 512;
+        if (!v.size) continue;
+        v.mount = mounts.value(read(block + "dev", 64));
+        const auto count = [&root](const char *key) -> std::optional<quint64> {
+            bool ok = false;
+            const auto n = read(root + key, 128).toULongLong(&ok);
+            return ok ? std::optional(n) : std::nullopt;
+        };
+        v.free = count("free_segments");
+        v.partly = count("dirty_segments");
+        v.writtenKb = count("lifetime_write_kbytes");
+        r.volumes << v;
+    }
+    return r;
+}
+
 
 Sample storage() {
     Sample s;
@@ -118,7 +168,9 @@ Sample storage() {
     }
     if (s.details.isEmpty()) s.details << QObject::tr("No readable F2FS volume statistics.");
     s.details << QObject::tr("I/O PSI") << shown(read("/proc/pressure/io", 2048));
-    for (const auto &line : read("/proc/diskstats").split('\n')) {
+    const auto diskstats = read("/proc/diskstats");
+    if (theme::experimentalEnabled()) s.storage = drives(diskstats);
+    for (const auto &line : diskstats.split('\n')) {
         const auto f = fields(line);
         if (f.size() < 14 || !QFileInfo::exists("/sys/block/" + f[2])) continue;
         const auto id = f[2] + ' ';
@@ -146,7 +198,8 @@ Sample storage() {
     return s;
 }
 
-QString eevdfEvidence() {
+QString eevdfEvidence(bool *found = nullptr) {
+    if (found) *found = true;
     // Kallsyms addresses may be hidden. The symbol names are sufficient.
     static const QString detected = [] {
         QFile symbols("/proc/kallsyms");
@@ -166,6 +219,7 @@ QString eevdfEvidence() {
     const auto features = fields(read("/sys/kernel/debug/sched/features", 8192));
     if (features.contains("PLACE_LAG") || features.contains("NO_PLACE_LAG"))
         return QObject::tr("EEVDF fair scheduler detected from the running kernel’s PLACE_LAG feature.");
+    if (found) *found = false;
     return QObject::tr("EEVDF could not be confirmed from the running kernel. Symbols or scheduler debug features may be hidden.");
 }
 
@@ -247,6 +301,8 @@ Sample interrupts() {
     }
     QMap<QString, QString> owners;
     QMap<QString, QSet<int>> locality;
+    QMap<QString, QString> called;  // the device's name, for the cards
+    if (theme::experimentalEnabled()) s.layout = topology();
     const QDir pci("/sys/bus/pci/devices");
     for (const auto &device : pci.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const auto base = pci.filePath(device) + '/';
@@ -254,6 +310,9 @@ Sample interrupts() {
         const auto local = cpuList(read(base + "local_cpulist", 8192));
         for (const auto &irq : QDir(base + "msi_irqs").entryList(QDir::Files)) {
             owners.insert(irq, device + ' ' + driver);
+            if (theme::experimentalEnabled()) {
+                if (!called.contains(device)) called.insert(device, diagsrc::pciName(read(base + "vendor", 32), read(base + "device", 32), read(base + "class", 32)));
+            }
             locality.insert(irq, local);
         }
     }
@@ -268,6 +327,7 @@ Sample interrupts() {
         const auto desc = f.mid(cpus.size()).join(' ');
         const auto owner = owners.value(id);
         const auto label = owner.isEmpty() ? desc : owner + ' ' + desc;
+        if (!owner.isEmpty()) s.devices.insert("IRQ " + id + ' ' + label, called.value(owner.section(' ', 0, 0)));
         const auto base = "/proc/irq/" + id + '/';
         const auto requested = read(base + "smp_affinity_list", 256);
         const auto effective = read(base + "effective_affinity_list", 256);
@@ -292,6 +352,11 @@ Sample interrupts() {
 
 Sample latency() {
     Sample s;
+    if (theme::experimentalEnabled()) {
+        s.layout = topology();
+        s.held = measurements::pressure(read("/proc/pressure/cpu", 2048));
+        s.counted = read("/proc/sys/kernel/sched_schedstats", 32) != "0";
+    }
     s.details << QObject::tr("CPU PSI") << shown(read("/proc/pressure/cpu", 2048));
     for (const auto &line : read("/proc/schedstat").split('\n')) {
         const auto f = fields(line);
@@ -373,7 +438,7 @@ QJsonObject capabilities() {
     return out;
 }
 
-QString usbEvents() {
+QString usbEvents(measurements::UsbReading *reading = nullptr) {
     static const QRegularExpression match(
         "(?:usb (?:[0-9]+-|usb)|xhci_hcd|device descriptor read).*(?:disconnect|reset|error|timeout|suspend|resume|new .*USB device)",
         QRegularExpression::CaseInsensitiveOption);
@@ -383,6 +448,7 @@ QString usbEvents() {
     for (const auto &line : diagsrc::savedKernel()) {
         if (!match.match(line.text).hasMatch()) continue;
         history << line.time + " [" + line.boot + "] " + line.text;
+        if (reading) if (auto e = measurements::usbEvent(line.time, line.boot, line.text)) reading->events << *e;
         const auto m = port.match(line.text);
         if (m.hasMatch()) ++portEvents[m.captured(1)];
     }
@@ -391,6 +457,9 @@ QString usbEvents() {
         const auto device = usb.filePath(name) + '/';
         const auto vendor = read(device + "idVendor", 32), product = read(device + "idProduct", 32);
         if (vendor.isEmpty() || product.isEmpty()) continue;
+        if (reading)
+            reading->devices << measurements::UsbDevice{name, read(device + "product", 256), vendor + ':' + product, read(device + "power/runtime_status", 64),
+                                                        read(device + "power/control", 64), portEvents.value(name), name.startsWith("usb")};
         details << QObject::tr("%1 %2:%3   %4   runtime %5   control %6   logged port events %7")
             .arg(name, vendor, product, read(device + "product", 256), shown(read(device + "power/runtime_status", 64)),
                  shown(read(device + "power/control", 64)), QString::number(portEvents.value(name)));
@@ -453,42 +522,18 @@ QString changes(const Sample &s, const Sample &previous, double seconds, int pag
         QList<QPair<quint64, QString>> busiestIrqs;
         for (auto it = totals.cbegin(); it != totals.cend(); ++it)
             busiestIrqs << qMakePair(it.value(), it.key());
+        const auto load = measurements::loads(s.counters, previous.counters);
         std::sort(busiestIrqs.begin(), busiestIrqs.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
         for (const auto &[total, irq] : busiestIrqs.mid(0, 5)) {
             const auto [count, group] = busiestGroups.value(irq);
             lines << QObject::tr("%1   %2% handled by L3 CPUs %3. Check whether its workload uses that group.")
                          .arg(irq).arg(100.0 * count / total, 0, 'f', 0).arg(group);
-            const auto placement = s.irqPlacement.value(irq);
-            if (total < 32 || placement.shared || placement.local.isEmpty()) continue;
-            auto candidates = placement.local & placement.allowed & cpuList(group);
-            if (candidates.isEmpty()) candidates = placement.local & placement.allowed;
-            QList<QPair<double, int>> ranked;
-            for (const int cpu : candidates) {
-                const QString id = QStringLiteral("CPU%1").arg(cpu);
-                const auto ticks = delta(id + " total ticks");
-                const auto idle = delta(id + " idle ticks");
-                if (ticks && *ticks && idle && *idle <= *ticks) ranked << qMakePair(1.0 - double(*idle) / *ticks, cpu);
-            }
-            std::sort(ranked.begin(), ranked.end());
-            QSet<QString> selectedCores;
-            QSet<int> selected;
-            for (const auto &[load, cpu] : ranked) {
-                Q_UNUSED(load);
-                const auto core = s.cores.value(cpu).isEmpty() ? QString::number(cpu) : s.cores.value(cpu);
-                if (selectedCores.contains(core)) continue;
-                selectedCores.insert(core);
-                selected.insert(cpu);
-                if (selected.size() >= 2) break;
-            }
-            if (!selected.isEmpty() && selected != placement.effective) {
-                auto ids = selected.values();
-                std::sort(ids.begin(), ids.end());
-                QStringList mask;
-                for (const int cpu : ids) mask << QString::number(cpu);
-                lines << QObject::tr("  Suggested CPU list %1, based on PCI locality and sampled CPU load.%2")
-                             .arg(mask.join(','), s.irqBalance ? QObject::tr(" irqbalance is active.") : QString());
-            }
-
+            const auto better = measurements::suggestion(s.irqPlacement.value(irq), group, total, load, s.cores);
+            if (better.isEmpty()) continue;
+            QStringList mask;
+            for (const int cpu : better) mask << QString::number(cpu);
+            lines << QObject::tr("  Suggested CPU list %1, based on PCI locality and sampled CPU load.%2")
+                         .arg(mask.join(','), s.irqBalance ? QObject::tr(" irqbalance is active.") : QString());
         }
     }
     lines << QObject::tr("Changes over %1 s").arg(seconds, 0, 'f', 1);
@@ -590,7 +635,7 @@ QString traceReport(const QJsonObject &reply, int page) {
 class RuntimeHealth : public QWidget {
     Q_OBJECT
 public:
-    explicit RuntimeHealth(QWidget *parent) : QWidget(parent) {
+    explicit RuntimeHealth(QWidget *parent) : QWidget(parent), studio_(theme::experimentalEnabled()) {
         auto *layout = new QVBoxLayout(this);
         auto *row = new QHBoxLayout;
         picker_ = new QComboBox;
@@ -605,7 +650,7 @@ public:
         glyphs::button(sample, "play");
         live_ = new QCheckBox(tr("Every 5 s"));
         live_->setToolTip(tr("Sample every five seconds while the page is visible."));
-        auto *timer = new QTimer(this);
+        auto *timer = timer_ = new QTimer(this);
         timer->setInterval(5000);
         connect(live_, &QCheckBox::toggled, this, [this, timer](bool enabled) {
             if (enabled) { timer->start(); refresh(); }
@@ -613,7 +658,12 @@ public:
         });
         connect(timer, &QTimer::timeout, this, [this] {
             const auto page = picker_->currentIndex();
-            if (isVisible() && page != 3 && page != 4) refresh();
+            if (!onscreen::visible(this) || page == 3 || page == 4) return;
+            if (studio_) {
+                showInterval();
+                if (busy_ || (started_.isValid() && started_.elapsed() < leastInterval(page) - 60)) return;
+            }
+            refresh();
         });
         more_ = new QPushButton(tr("More actions"));
         glyphs::button(more_, "sliders");
@@ -637,11 +687,8 @@ public:
         report_->setReadOnly(true);
         report_->setMaximumBlockCount(2500);
         layout->addWidget(report_);
-        if (theme::experimentalEnabled()) {
-            using namespace pageparts;
-            layout->setContentsMargins(8, 7, 8, 7);
-            picker_->setFixedWidth(280);
-            tablePage(layout, (new ActionBar(nullptr, picker_, nullptr))->bare(HEAD_ROW), {hint_}, new ActionBar(live_, primary(sample), more_));
+        if (studio_) {
+            buildStudio(layout, pageparts::primary(sample));
             delete row;
         }
         connect(sample, &QPushButton::clicked, this, &RuntimeHealth::refresh);
@@ -649,6 +696,7 @@ public:
             // Changing topic cancels live collection and invalidates pending replies.
             ++generation_;
             live_->setChecked(false);
+            if (studio_) leavePage();
             updateActions(page);
             prior_ = {};
             commandCounters_.clear();
@@ -658,7 +706,7 @@ public:
             const auto error = diagsrc::saveJson(baselinePath(), {{"kernel", read("/proc/sys/kernel/osrelease", 256)},
                                                                  {"capabilities", capabilities()}});
             refresh();
-            if (!error.isEmpty()) report_->appendPlainText(error);
+            if (!error.isEmpty()) note(error);
         });
         connect(ratio_, &QAction::triggered, this, &RuntimeHealth::measureSsd);
         connect(manualRatio_, &QAction::triggered, this, &RuntimeHealth::writeAmplification);
@@ -698,7 +746,8 @@ private:
         hint_->setText(descriptions.value(page));
         picker_->setToolTip(picker_->currentText());
         report_->setPlaceholderText(tr("Select Measure now to start."));
-        report_->setPlainText(measurements_.value(page));
+        report_->setPlainText(studio_ && raw_.contains(page) ? raw_.value(page) : measurements_.value(page));
+        if (studio_) enterPage(page, descriptions.value(page));
         live_->setVisible(page != 3 && page != 4);
         more_->setVisible(page != 1 && page != 6);
         baseline_->setVisible(page == 3);
@@ -727,7 +776,7 @@ private:
         if (name.isEmpty()) return;
         trace_->setEnabled(false);
         live_->setChecked(false);
-        report_->appendPlainText(tr("Starting trace capture. Reproduce the workload or USB transition now."));
+        note(tr("Starting trace capture. Reproduce the workload or USB transition now."));
         privileged::run(privileged::helperPath("tune-helper"), {{"op", "tool"}, {"tool", name}}, this,
                         [this, page](const privileged::Result &result) {
             trace_->setEnabled(true);
@@ -744,23 +793,30 @@ private:
             }
             savedResult(page, result.ok() ? traceReport(result.json, page)
                                            : tr("Trace unavailable: %1").arg(result.message()));
+            if (!studio_) return;
+            if (!result.ok()) { remember(page, healthboard::Mark::Unknown, tr("The trace did not work."), result.message()); return; }
+            if (page == 0) storageBoard_->showTrace(result.json);
+            else if (page == 2) latencyBoard_->showTrace(result.json);
+            remember(page, healthboard::Mark::Fine, tr("The trace is ready."), tr("Its results stand below the cards."));
         });
     }
 
     void measureSsd() {
         live_->setChecked(false);
         ratio_->setEnabled(false);
-        report_->appendPlainText(tr("Reading NVMe SMART and OCP counters…"));
+        note(tr("Reading NVMe SMART and OCP counters…"));
         privileged::run(privileged::helperPath("tune-helper"), {{"op", "tool"}, {"tool", "runtime_ssd_writes"}}, this,
                         [this](const privileged::Result &result) {
             ratio_->setEnabled(true);
             if (!result.ok()) {
                 savedResult(0, tr("SSD counters unavailable: %1").arg(result.message()));
+                if (studio_) remember(0, healthboard::Mark::Unknown, tr("The SSD counters could not be read."), result.message());
                 return;
             }
             const QString path = diagsrc::stateDir() + "/runtime-ssd-writes.json";
             QJsonObject baseline = diagsrc::loadJson(path);
-            QStringList output;
+            QStringList output, remarks;
+            QList<measurements::SsdWrites> written;
             const auto disks = result.json.value("disks").toArray();
             for (const auto &disk : disks) {
                 const auto row = disk.toObject();
@@ -773,6 +829,7 @@ private:
                 const auto nand = row.value("nand_bytes").toString().toULongLong(&nandOk);
                 if (!hostOk || !nandOk || id.isEmpty() || !nand) {
                     output << tr("%1 · automatic estimate unavailable. A stable controller identity and matching host and physical-media counters are required.").arg(label);
+                    remarks << output.constLast();
                     continue;
                 }
                 const auto old = baseline.value(id).toObject();
@@ -781,28 +838,36 @@ private:
                 const auto prevNand = old.value("nand_bytes").toString().toULongLong(&prevNandOk);
                 if (!prevHostOk || !prevNandOk || host < prevHost || nand < prevNand) {
                     output << tr("%1 · %2 baseline saved. Sample again after sustained host writes.").arg(label, scope);
+                    remarks << output.constLast();
                 } else if (host == prevHost || nand == prevNand) {
                     output << tr("%1 · waiting for both host and media counters to advance.").arg(label);
+                    remarks << output.constLast();
                     continue;
                 } else {
                     output << tr("%1 · %2 · %3× over %4 host bytes and %5 physical-media bytes")
                                   .arg(label, scope).arg(double(nand - prevNand) / double(host - prevHost), 0, 'f', 2)
                                   .arg(host - prevHost).arg(nand - prevNand);
+                    written << measurements::SsdWrites{label, double(host - prevHost), double(nand - prevNand)};
                 }
                 baseline.insert(id, QJsonObject{{"host_bytes", row.value("host_bytes")}, {"nand_bytes", row.value("nand_bytes")}});
             }
-            if (disks.isEmpty()) output << tr("No NVMe controllers found.");
-            if (result.json.value("partial").toBool()) output << tr("The time limit was reached before every controller could be read.");
+            const auto also = [&output, &remarks](const QString &text) { output << text; remarks << text; };
+            if (disks.isEmpty()) also(tr("No NVMe controllers found."));
+            if (result.json.value("partial").toBool()) also(tr("The time limit was reached before every controller could be read."));
             const auto error = diagsrc::saveJson(path, baseline);
-            if (!error.isEmpty()) output << error;
+            if (!error.isEmpty()) also(error);
             savedResult(0, output.join('\n'));
+            if (!studio_) return;
+            storageBoard_->showSsd(written, remarks);
+            if (written.isEmpty()) remember(0, healthboard::Mark::Unknown, tr("There is no ratio yet."), tr("Write some data, then choose Measure SSD writes again. The card below says more."));
+            else remember(0, healthboard::Mark::Fine, tr("The SSD counters were read."), measurements::sentence(written.constFirst()));
         });
     }
 
     void probeWifi() {
         const auto interfaces = wirelessInterfaces();
         if (interfaces.isEmpty()) {
-            report_->appendPlainText(tr("No Wi-Fi interface is available to test."));
+            note(tr("No Wi-Fi interface is available to test."));
             return;
         }
         live_->setChecked(false);
@@ -818,11 +883,11 @@ private:
         if (address.isNull() || address.isMulticast() || address.isLoopback() || address == QHostAddress::AnyIPv4 ||
             address == QHostAddress::AnyIPv6 || address == QHostAddress::Broadcast ||
             (!address.scopeId().isEmpty() && address.scopeId() != iface)) {
-            report_->appendPlainText(tr("Enter a valid unicast IP address for the selected wireless interface."));
+            note(tr("Enter a valid unicast IP address for the selected wireless interface."));
             return;
         }
         probe_->setEnabled(false);
-        report_->appendPlainText(tr("Measuring ICMP loss to %1 via %2…").arg(address.toString(), iface));
+        note(tr("Measuring ICMP loss to %1 via %2…").arg(address.toString(), iface));
         run("ping", {"-n", "-I", iface, "-c", "5", "-W", "1", "-w", "7", address.toString()});
     }
 
@@ -841,11 +906,12 @@ private:
             if (ok && !token.startsWith('-')) values << value;
         }
         if (tokens.size() != 4 || values.size() != 4 || values[1] <= values[0] || values[3] < values[2]) {
-            report_->appendPlainText(tr("Cannot calculate the ratio. Check the counters and sample after additional host writes."));
+            note(tr("Cannot calculate the ratio. Check the counters and sample after additional host writes."));
             return;
         }
         const auto ratio = double(values[3] - values[2]) / double(values[1] - values[0]);
         report_->appendPlainText(tr("SSD write amplification estimate   %1×").arg(ratio, 0, 'f', 2));
+        if (studio_) storageBoard_->showSsd({{tr("From the counters you entered"), double(values[1] - values[0]), double(values[3] - values[2])}}, {});
     }
 
     QString counterChange(const QString &key, const QString &value) {
@@ -897,6 +963,7 @@ private:
         if (path.isEmpty()) {
             if (program == "ping") probe_->setEnabled(true);
             report_->appendPlainText(tr("%1 is unavailable.").arg(program));
+            if (studio_) commandEnded(program, args, false, {});
             return;
         }
         const auto id = generation_;
@@ -914,17 +981,20 @@ private:
                     savedResult(5, tr("ICMP via %1 · %2\n%3\nICMP filtering can also cause missing replies.")
                                       .arg(args.value(2), args.last(), data));
                 else savedResult(5, tr("Wi-Fi probe failed: %1").arg(data.isEmpty() ? process->errorString() : data));
+                if (studio_) commandEnded(program, args, status == QProcess::NormalExit && (code == 0 || code == 1), data);
             } else if (generation_ == id) {
                 const auto data = QString::fromLocal8Bit(process->readAll().left(program == "zcat" ? 2097152 : 65536)).trimmed();
                 if (status == QProcess::NormalExit && code == 0 && !data.isEmpty()) report_->appendPlainText(commandReport(program, args, data));
                 else report_->appendPlainText(tr("%1 returned no usable data: %2").arg(QFileInfo(process->program()).fileName(), data));
+                if (studio_) commandEnded(program, args, status == QProcess::NormalExit && code == 0, data);
             }
             process->deleteLater();
         });
-        connect(process, &QProcess::errorOccurred, this, [this, process, id, program](QProcess::ProcessError error) {
+        connect(process, &QProcess::errorOccurred, this, [this, process, id, program, args](QProcess::ProcessError error) {
             if (error != QProcess::FailedToStart) return;
             if (program == "ping") { probe_->setEnabled(true); savedResult(5, process->errorString()); }
             else if (generation_ == id) report_->appendPlainText(process->errorString());
+            if (studio_ && (program == "ping" || generation_ == id)) commandEnded(program, args, false, {});
             process->deleteLater();
         });
         QTimer::singleShot(program == "ping" ? 9000 : 6000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
@@ -933,11 +1003,15 @@ private:
 
     void showSample(int page, Sample current, const QString &config) {
         if (current.details.isEmpty()) current.details << tr("No readable counters.");
-        current.details << changes(current, prior_, clock_.isValid() ? clock_.elapsed() / 1000.0 : 0, page);
+        const double seconds = clock_.isValid() ? clock_.elapsed() / 1000.0 : 0;
+        current.details << changes(current, prior_, seconds, page);
+        if (studio_) presentSample(page, current, seconds);
         prior_ = std::move(current);
         clock_.start();
         report_->setPlainText(prior_.details.join('\n'));
+        if (studio_ && seconds <= 0) { again(); return; }  // rates need two samples: the second follows by itself
         if (page == 1) {
+            if (studio_) presentKernel(config);
             if (!config.isEmpty()) report_->appendPlainText(schedulerConfig(config).join('\n'));
             else if (QFileInfo::exists("/proc/config.gz")) run("zcat", {"/proc/config.gz"});
             else report_->appendPlainText(tr("Running kernel configuration unavailable."));
@@ -945,9 +1019,14 @@ private:
         if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
     }
 
-    void showUsb(const QString &events) {
+    void showUsb(const QString &events, const measurements::UsbReading &reading) {
         report_->setPlainText(events);
         const auto history = diagsrc::loadJson(diagsrc::stateDir() + "/runtime-usb-history.json").value("captures").toArray();
+        if (studio_) {
+            const auto usb = measurements::usb(reading, QDateTime::currentDateTime());
+            usbBoard_->present(usb, history);
+            judged(4, measurements::judge(usb));
+        }
         for (qsizetype i = history.size(); i > 0; --i) {
             const auto capture = history.at(i - 1).toObject();
             report_->appendPlainText(tr("USB capture at %1").arg(capture.value("at").toString()) + '\n' +
@@ -959,6 +1038,12 @@ private:
     void refresh() {
         ++generation_;
         const int page = picker_->currentIndex();
+        if (studio_) {
+            busy_ = true;
+            started_.start();
+            if (clock_.isValid() && clock_.elapsed() > 30000) { clock_.invalidate(); prior_ = {}; }
+            if (page <= 2 || page == 4) if (!said_.contains(page)) strip_->say(healthboard::Mark::Unknown, tr("Measuring…"));
+        }
         if (page <= 2 || page == 4) {
             // Every /proc/<pid>, /proc/interrupts, the kernel configuration, /proc/kallsyms and the saved
             // kernel log are read on the thread pool: on the GUI thread they froze the window (every 5 s with Live).
@@ -968,15 +1053,21 @@ private:
             QThreadPool::globalInstance()->start([self, page, id] {
                 Sample current;
                 QString config, usb;
-                if (page == 4) usb = usbEvents();
+                measurements::UsbReading reading;
+                if (page == 4) usb = usbEvents(&reading);
                 else {
                     current = page == 0 ? storage() : page == 1 ? interrupts() : latency();
-                    if (page == 1) current.details.prepend(scheduler());
+                    if (page == 1) {
+                        current.details.prepend(scheduler());
+                        current.evidence = eevdfEvidence(&current.eevdf);
+                        current.extState = read("/sys/kernel/sched_ext/state", 128);
+                        current.extName = read("/sys/kernel/sched_ext/root/ops", 128);
+                    }
                     if (page == 1) config = read(bootConfigPath(), 2097152);
                 }
-                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, page, id, current = std::move(current), config, usb]() mutable {
+                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, page, id, current = std::move(current), config, usb, reading]() mutable {
                     if (!self || self->generation_ != id) return;
-                    if (page == 4) self->showUsb(usb);
+                    if (page == 4) self->showUsb(usb, reading);
                     else self->showSample(page, std::move(current), config);
                 }, Qt::QueuedConnection);
             });
@@ -998,11 +1089,17 @@ private:
                 lines << tr("Module and sensor visibility can also change with power mode, hotplug and driver loading.");
             }
             report_->setPlainText(lines.join('\n'));
+            if (studio_) {
+                const auto c = measurements::changes(read("/proc/sys/kernel/osrelease", 256), now, previous, QFileInfo(baselinePath()).lastModified());
+                kernelBoard_->present(c);
+                judged(3, measurements::judge(c));
+            }
         } else if (page == 5) {
             report_->setPlainText(tr("Wi-Fi station statistics and kernel link quality. TX failed counts are link-layer counters."));
             const auto wireless = read("/proc/net/wireless", 8192);
             if (!wireless.isEmpty()) report_->appendPlainText(wireless);
             const auto interfaces = wirelessInterfaces();
+            if (studio_) startWifi(wireless, interfaces);
             for (const auto &name : interfaces) {
                 run("iw", {"dev", name, "link"});
                 run("iw", {"dev", name, "station", "dump"});
@@ -1014,6 +1111,194 @@ private:
         }
         if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
     }
+
+    // ── Experimental ────────────────────────────────────────────────────────
+
+    struct Said { healthboard::Mark mark; QString strong, text, aside; };
+
+    void buildStudio(QVBoxLayout *layout, QPushButton *sample) {
+        using namespace pageparts;
+        layout->setContentsMargins(8, 7, 8, 7);
+        layout->setSpacing(theme::GAP_S);
+        while (QLayoutItem *item = layout->takeAt(0)) if (!item->layout()) delete item;
+        hint_->hide();
+        picker_->setFixedWidth(280);
+        layout->addWidget((new ActionBar(nullptr, picker_, nullptr))->bare(HEAD_ROW));
+        layout->addWidget(strip_ = new verdict::Strip);
+        auto *save = primary(new QPushButton(tr("Save kernel baseline")));
+        connect(save, &QPushButton::clicked, baseline_, &QAction::trigger);
+        storageBoard_ = new measurementviews::StorageBoard;
+        schedulerBoard_ = new measurementviews::SchedulerBoard;
+        latencyBoard_ = new measurementviews::LatencyBoard;
+        kernelBoard_ = new measurementviews::KernelBoard(save);
+        usbBoard_ = new measurementviews::UsbBoard;
+        wifiBoard_ = new measurementviews::WifiBoard;
+        audioBoard_ = new measurementviews::AudioBoard;
+        boards_ = {storageBoard_, schedulerBoard_, latencyBoard_, kernelBoard_, usbBoard_, wifiBoard_, audioBoard_};
+        // Not a QStackedWidget: that is as tall as its tallest page, and a low window would scroll on every measurement.
+        auto *place = new QWidget;
+        auto *only = new QVBoxLayout(place);
+        only->setContentsMargins(0, 0, 0, 0);
+        for (auto *board : std::as_const(boards_)) { board->hide(); only->addWidget(board); }
+        layout->addWidget(place, 1);
+        report_->setFixedHeight(280);
+        report_->setAccessibleName(tr("Raw readings"));
+        layout->addWidget(experimentalui::disclosure(tr("Raw readings"), report_));
+        layout->addWidget(report_);
+        refreshrate::follow(timer_, refreshrate::Group::Home, 5000);
+        live_->setToolTip(tr("Measure again and again while the page is visible. The interval is “Home refresh” in Preferences on Home."));
+        finish(layout, new ActionBar(live_, sample, more_));
+        onscreen::whenShown(this, [this] { showInterval(); });
+    }
+
+    /// /proc is read for every process, and pw-top runs for a while: not more often than this.
+    static int leastInterval(int page) { return page == 5 ? 1000 : 2000; }
+
+    void showInterval() {
+        const int step = std::max(1, timer_->interval()), every = (leastInterval(picker_->currentIndex()) + step - 1) / step * step;
+        live_->setText(tr("Every %1 s").arg(QLocale().toString(every / 1000.0, 'g', 3)));
+        for (auto *board : std::as_const(boards_)) board->setInterval(every / 1000.0);
+    }
+
+    void leavePage() {
+        raw_[shownPage_] = report_->toPlainText();
+        busy_ = false;
+        nodes_.clear();
+        links_.clear();
+        side_.invalidate();
+    }
+
+    void enterPage(int page, const QString &description) {
+        shownPage_ = page;
+        for (auto *board : std::as_const(boards_)) if (board != boards_.at(page)) board->hide();
+        boards_.at(page)->show();
+        showInterval();
+        if (const auto known = said_.constFind(page); known != said_.cend()) strip_->say(known->mark, known->strong, known->text, known->aside, LIMITS());
+        else strip_->say(healthboard::Mark::Unknown, tr("Not measured yet."), description);
+    }
+
+    static QString LIMITS() { return tr("The limits are Centurion’s own practical values, not a standard."); }
+
+    void remember(int page, healthboard::Mark mark, const QString &strong, const QString &text) {
+        said_[page] = {mark, strong, text, tr("measured %1").arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss")))};
+        if (picker_->currentIndex() == page) strip_->say(mark, strong, text, said_.value(page).aside, LIMITS());
+    }
+
+    void judged(int page, const measurements::Verdict &v) {
+        using healthboard::Mark;
+        using measurements::Level;
+        busy_ = false;
+        remember(page, v.level == Level::Good ? Mark::Fine : v.level == Level::Watch ? Mark::Watch : v.level == Level::Problem ? Mark::Problem : Mark::Unknown, v.strong, v.text);
+    }
+
+    /// Something the person has to know now: in the raw text, and in Experimental where it is seen.
+    void note(const QString &text) {
+        report_->appendPlainText(text);
+        if (studio_) strip_->say(healthboard::Mark::Look, text);
+    }
+
+    /// The second of two samples, one second after the first.
+    void again() {
+        const int id = generation_;
+        busy_ = true;
+        QTimer::singleShot(1000, this, [this, id] { if (generation_ == id) refresh(); });
+    }
+
+    void presentSample(int page, const Sample &s, double seconds) {
+        if (page == 0) {
+            const auto r = measurements::storage(s.storage, prior_.storage, s.counters, prior_.counters, seconds);
+            storageBoard_->present(r);
+            if (r.compared) judged(0, measurements::judge(r));
+        } else if (page == 1) {
+            const auto r = measurements::scheduling({s.irqPlacement, s.devices, s.layout, s.irqBalance}, s.counters, prior_.counters, seconds);
+            schedulerBoard_->present(r);
+            if (r.compared) judged(1, measurements::judge(r));
+        } else {
+            const auto r = measurements::latency(s.counters, prior_.counters, s.layout, s.held, s.counted, seconds);
+            latencyBoard_->present(r);
+            if (r.compared) judged(2, measurements::judge(r));
+        }
+    }
+
+    void presentKernel(const QString &config) {
+        schedulerBoard_->setKernel(measurements::schedulerName(prior_.extState, prior_.extName, config, prior_.eevdf), prior_.evidence, config.isEmpty() ? QStringList() : schedulerConfig(config));
+    }
+
+    void startWifi(const QString &wireless, const QStringList &interfaces) {
+        QList<measurements::Link> found = measurements::parseWireless(wireless);
+        for (const auto &name : interfaces)
+            if (std::none_of(found.cbegin(), found.cend(), [&name](const auto &l) { return l.interface == name; })) { measurements::Link l; l.interface = name; found << l; }
+        fresh_ = found;
+        missing_.clear();
+        pending_ = 2 * int(interfaces.size());
+        if (!said_.contains(5)) strip_->say(healthboard::Mark::Unknown, tr("Measuring…"));
+        if (!pending_) wifiDone();
+    }
+
+    void wifiDone() {
+        const double seconds = side_.isValid() ? side_.elapsed() / 1000.0 : 0;
+        const bool paired = seconds > 0 && seconds <= 30 && !links_.isEmpty();
+        for (auto &now : fresh_)
+            for (const auto &before : std::as_const(links_)) if (paired && before.interface == now.interface) measurements::compare(now, before);
+        links_ = fresh_;
+        side_.start();
+        const measurements::Wifi w{links_, packets_, missing_};
+        const bool counted = std::any_of(links_.cbegin(), links_.cend(), [](const auto &l) { return l.packets.has_value(); });
+        if (!paired && counted) { again(); return; }
+        wifiBoard_->present(w);
+        judged(5, measurements::judge(w));
+    }
+
+    void commandEnded(const QString &program, const QStringList &args, bool ok, const QString &data) {
+        if (program == "zcat") {
+            if (ok) presentKernel(data);
+        } else if (program == "iw") {
+            for (auto &link : fresh_) {
+                if (link.interface != args.value(1)) continue;
+                if (ok && args.contains("link")) measurements::readLink(link, data);
+                else if (ok) measurements::readStation(link, data);
+            }
+            if (!ok && args.contains("link")) missing_ = tr("Speeds and packet counts are missing: the program “iw” is not installed or gave no answer.");
+            if (--pending_ == 0) wifiDone();
+        } else if (program == "ping") {
+            packets_ = ok ? measurements::parsePing(args.value(2), args.last(), data) : std::nullopt;
+            wifiBoard_->showProbe(packets_, tr("The test did not work. %1").arg(data.section('\n', -1)));
+            refreshIfShown(5);
+        } else if (program == "pw-top") {
+            const auto now = ok ? measurements::parseTop(data) : QList<measurements::Node>();
+            if (now.isEmpty()) {
+                busy_ = false;
+                remember(6, healthboard::Mark::Unknown, tr("PipeWire could not be asked."), tr("The program “pw-top” is not installed, or PipeWire does not run."));
+                return;
+            }
+            const auto a = measurements::audio(now, nodes_, side_.isValid() ? side_.elapsed() / 1000.0 : 0);
+            nodes_ = now;
+            side_.start();
+            audioBoard_->present(a);
+            judged(6, measurements::judge(a));
+        }
+    }
+
+    const bool studio_;
+    QTimer *timer_ = nullptr;
+    verdict::Strip *strip_ = nullptr;
+    QList<measurementviews::Board *> boards_;
+    measurementviews::StorageBoard *storageBoard_ = nullptr;
+    measurementviews::SchedulerBoard *schedulerBoard_ = nullptr;
+    measurementviews::LatencyBoard *latencyBoard_ = nullptr;
+    measurementviews::KernelBoard *kernelBoard_ = nullptr;
+    measurementviews::UsbBoard *usbBoard_ = nullptr;
+    measurementviews::WifiBoard *wifiBoard_ = nullptr;
+    measurementviews::AudioBoard *audioBoard_ = nullptr;
+    QMap<int, Said> said_;    ///< what each measurement last said
+    QMap<int, QString> raw_;  ///< and its text
+    int shownPage_ = 0, pending_ = 0;
+    bool busy_ = false;
+    QElapsedTimer started_, side_;  ///< side_: since the last Wi-Fi or PipeWire sample
+    QList<measurements::Link> links_, fresh_;
+    std::optional<measurements::Probe> packets_;
+    QString missing_;
+    QList<measurements::Node> nodes_;
 
     QComboBox *picker_;
     QCheckBox *live_;

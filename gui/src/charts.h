@@ -77,11 +77,13 @@ private:
 /// One horizontal bar per row, scaled to the largest value; `text` is printed after the bar.
 class BarChart : public QWidget {
 public:
-    struct Bar { QString label; double value; QString text; };
+    struct Bar { QString label; double value; QString text; QString tip = {}; };
     explicit BarChart(QWidget *parent = nullptr);
     void setBars(const QVector<Bar> &bars);
     /// Experimental: a short list inside a card. Names stand at the left edge and nothing counts the rows while all show.
-    void setInCard(const char *const *colour) { card_ = colour; refreshView(); }
+    /// The name column is at least `names` wide, so the bars of two lists start at one place.
+    void setInCard(const char *const *colour, int names = 0) { card_ = colour; names_ = names; refreshView(); }
+    static int rowHeight(const QFontMetrics &fm);
     void setViewRange(qsizetype begin, qsizetype end);
     QPair<qsizetype, qsizetype> viewRange() const { return {begin_, end_}; }
 protected:
@@ -90,8 +92,10 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
     void changeEvent(QEvent *e) override;
+    bool event(QEvent *e) override;
 private:
     QVector<Bar> bars_;
+    int names_ = 0;
     qsizetype begin_ = 0, end_ = 0;
     double minV_ = 0, maxV_ = 0;
     const char *const *card_ = nullptr;
@@ -111,6 +115,8 @@ public:
     QPair<qsizetype,qsizetype> viewRange() const {return {begin_,end_};}
     /// The segment colour of an event kind (the same kind has the same colour everywhere).
     static QColor colorOf(const QString &kind);
+    /// Experimental: the colours of the kinds this chart has, for a chart with a legend of its own.
+    void setColours(const QMap<QString, const char *const *> &colours) { colours_ = colours; update(); }
 
 Q_SIGNALS:
     void dayClicked(const QString &date);
@@ -129,6 +135,7 @@ private:
     int columnAt(const QPointF &p) const;
     void updateAccessibleRange();
 
+    QMap<QString, const char *const *> colours_;
     QVector<Day> days_;
     qint64 maxTotal_ = 1;
     qsizetype begin_=0,end_=0;
