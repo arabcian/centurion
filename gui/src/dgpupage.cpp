@@ -44,13 +44,13 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-static constexpr int POLL_MS = 2000, HOLDER_EVERY = 5;  // open-handle scan every 10 s
+static constexpr int POLL_MS = 1000, HOLDER_EVERY = 10;  // open-handle scan every 10 s
 
 using Row = DgpuPage::Row;
 using Report = DgpuPage::Report;
 
 static const QString PCI = QStringLiteral("/sys/bus/pci/devices");
-static constexpr int USAGE_EVERY = 30;  // ticks: the usage view is refreshed about once a minute
+static constexpr int USAGE_EVERY = 60;  // ticks: the usage view is refreshed about once a minute
 
 /// Whole (small) sysfs/procfs file, trimmed; empty when unreadable.
 static QString rd(const QString &p) {

@@ -10,6 +10,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   says which ones run.
 - **Fixed:** closing the window left the interval switch on. Closing now names the running measurements and asks; going on stops them all.
 
+### Fixed
+- **Incident notebook:** incidents you noted or marked reviewed stay listed after the saved kernel log is cleared or rotated away.
+  Notes saved earlier whose log line is already gone are listed too, when they carry a text or a status.
+- **Curve Stability:** the test cards no longer touch the tabs above them.
+- **Latency and wakeups:** the kernel's background work is a second view of the wake-up card, so opening it no longer
+  stretches the page.
+
+### Changed
+- **EDID / VRR:** the technical details stand under Modes & Timing instead of on a tab of their own.
+
 ## [2026.12.0] - 2026-12-23
 
 ### Security
@@ -46,6 +56,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   press takes both samples a rate needs, and the interval follows Home refresh. The raw readings are still there.
 - **Refresh intervals** in Preferences on Home, 0.5 to 10 s in steps of 0.1 s: one for Home and the other sensor pages, one for the
   processor page and one for the graphics pages. Without a choice each page keeps its former interval. Alerts, history and Scenes do not follow it.
+- The dGPU page reads the state of the graphics card every second instead of every two.
 - **Fixed:** the NVIDIA curve named a point twice, in two boxes over each other. One box now says it all.
 - **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
 - **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.

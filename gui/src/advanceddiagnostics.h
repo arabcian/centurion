@@ -78,6 +78,12 @@ struct Incident {
 /// Newest first, at most IncidentListLimit.
 QList<Incident> incidents(const QList<diagsrc::LogLine> &events, const QJsonObject &notes);
 QJsonObject incidentNotes();
+/// Copies the event of every note that has no copy yet into the note store, so the incident stays listed after
+/// its log line is gone (cleared or rotated away). Empty = done, else the reason.
+QString keepIncidentEvents(const QList<diagsrc::LogLine> &events);
+/// Notes whose line is not in `events`, as lines again, oldest first: from the kept copy, or (notes of earlier
+/// releases, only those with a text or a status of their own) with just the time they were last changed.
+QList<diagsrc::LogLine> lostIncidentEvents(const QList<diagsrc::LogLine> &events, const QJsonObject &notes);
 QJsonObject incidentNote(const QString &key);
 int incidentNoteCount();
 /// Keeps the "reviewed" mark. Empty = saved, else the reason.

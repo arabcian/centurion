@@ -2554,8 +2554,10 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
         </message>
         <message>
             <location filename="../src/healthtab.cpp" line="503"/>
-            <source>Delete all locally saved kernel errors from previous and current boots?</source>
-            <translation>Önceki ve geçerli açılışlara ait yerel kayıtlı tüm çekirdek hataları silinsin mi?</translation>
+            <source>Delete all locally saved kernel errors from previous and current boots?
+Events you noted or marked reviewed stay in the Incident notebook.</source>
+            <translation>Önceki ve geçerli açılışlara ait yerel kayıtlı tüm çekirdek hataları silinsin mi?
+Not düştüğün veya incelendi olarak işaretlediğin olaylar Olay defterinde kalır.</translation>
         </message>
         <message>
             <location filename="../src/healthtab.cpp" line="629"/>
@@ -3311,6 +3313,10 @@ Kernel uptime: %2
         <message>
             <source>Click a tool to open it, or a category to read what its tools do. Opening a tool may start a check.</source>
             <translation>Açmak için bir araca, araçların ne yaptığını okumak için bir kategoriye tıklayın. Araç açmak bir denetim başlatabilir.</translation>
+        </message>
+        <message>
+            <source>The log was not cleared: the noted events could not be kept (%1).</source>
+            <translation>Log temizlenmedi: not düşülen olaylar saklanamadı (%1).</translation>
         </message>
     </context>
     <context>
@@ -28848,6 +28854,10 @@ kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&
             <source>This is not a clean result for the whole category: the checks listed as not accessible or failed were not examined.</source>
             <translation>Bu, kategorinin tamamı için temiz bir sonuç değil: erişilemeyen veya başarısız olarak listelenen kontroller incelenmedi.</translation>
         </message>
+        <message>
+            <source>Event no longer in the saved log (time of the last change shown)</source>
+            <translation>Olay artık kayıtlı logda yok (son değişiklik zamanı gösteriliyor)</translation>
+        </message>
     </context>
     <context>
         <name>evidencereports</name>
@@ -51375,7 +51385,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Scheduler statistics are switched off (kernel.sched_schedstats).</source><translation>Zamanlayıcı istatistikleri kapalı (kernel.sched_schedstats).</translation></message>
         <message><source>No device gave a wake signal.</source><translation>Hiçbir aygıt uyandırma sinyali vermedi.</translation></message>
         <message><source>None counted.</source><translation>Hiç sayılmadı.</translation></message>
-        <message><source>Background work of the kernel (%1)</source><translation>Çekirdeğin arka plan işi (%1)</translation></message>
+        <message><source>Kernel work</source><translation>Çekirdek işi</translation></message>
         <message><source>Running kernel</source><translation>Çalışan çekirdek</translation></message>
         <message><source>Baseline kernel</source><translation>Referans çekirdek</translation></message>
         <message><source>Baseline saved</source><translation>Referans kaydı</translation></message>
