@@ -3665,6 +3665,26 @@ fn parse_int(raw: &str) -> Option<i64> {
 /// Current value in preset terms; "mixed" if per-file values differ; None if unreadable.
 pub fn current(t: &Tunable) -> Option<String> { current_with(t, &files(t)) }
 
+/// `current` for the history record of a write: None for rows that take long to read (their old value is not worth
+/// holding the tune lock for).
+pub fn reading(t: &Tunable) -> Option<String> { if slow_to_read(t) { None } else { current(t) } }
+
+/// Where a row writes, for people: one file, and for several what they have in common ("*" for the part that differs).
+fn sample_paths(fs: &[PathBuf]) -> Vec<String> {
+    let Some(first) = fs.first().map(|p| p.display().to_string()) else { return Vec::new() };
+    if fs.len() == 1 { return vec![first]; }
+    let all: Vec<String> = fs.iter().map(|p| p.display().to_string()).collect();
+    let common = |a: &str, b: &str, rev: bool| -> usize {
+        let same = |(x, y): &(char, char)| x == y;
+        if rev { a.chars().rev().zip(b.chars().rev()).take_while(same).map(|(c, _)| c.len_utf8()).sum() }
+        else { a.chars().zip(b.chars()).take_while(same).map(|(c, _)| c.len_utf8()).sum() }
+    };
+    let head = all.iter().map(|p| common(&first, p, false)).min().unwrap_or(0);
+    let shortest = all.iter().map(String::len).min().unwrap_or(0);
+    let tail = all.iter().map(|p| common(&first, p, true)).min().unwrap_or(0).min(shortest.saturating_sub(head));
+    vec![first.clone(), format!("{}*{}", &first[..head], &first[first.len() - tail..])]
+}
+
 /// `current` for a caller that already resolved `files(t)` (describe: the
 /// file walk — PCI config, IRQs, Wi-Fi via iw — then runs once per tunable).
 fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
@@ -4448,7 +4468,7 @@ pub fn describe_with(light: bool) -> Value {
                 row["available"] = json!(false);
             }
         }
-        if !light { row["help"] = json!(t.help); }
+        if !light { row["help"] = json!(t.help); row["paths"] = json!(sample_paths(&fs)); }
         if matches!(t.target, Target::Irq | Target::DeviceIrq(_)) && irqbalance {
             row["conflict"] = json!("irqbalance is running: it would undo this setting within seconds. Applying a CCD stops it; restoring starts it again.");
         }

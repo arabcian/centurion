@@ -711,7 +711,7 @@ fn recorded(req: &Value, write: impl FnOnce() -> Result<Value, String>) -> Resul
     Ok(reply)
 }
 
-pub use journal::WORKER_ARG;
+pub use journal::{boot_ms, WORKER_ARG};
 
 pub fn trial_worker(id: &str) -> i32 {
     match journal::worker(id, &Sysfs) {

@@ -3140,6 +3140,95 @@ fn predict(goal: Goal, p: &Profile, w: Weights, d: &[Decision]) -> Value {
 
 fn round3(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
 
+/// What a set of values is expected to do on this machine, from the calibration alone. `values`: row key -> value,
+/// everything else stays as it is now. Nothing is decided and nothing is stored. All numbers are model units
+/// (positive is better) as [mean, sd], per objective:
+///   change   the asked set against the live values
+///   now      the live values against the boot values
+///   then     the live values with the asked set in place, against the boot values
+///   per_key  one key's own part of the change, the rest of the set in place
+///   table    (only with `table`) every measured value of every key alone, against its boot value
+/// `unknown` lists the asked keys no objective's model can place.
+pub fn forecast(goal: Goal, p: &Profile, values: &Map<String, Value>, table: bool) -> Value {
+    let Some(cal) = p.calibration.as_ref() else { return json!({"ok": true, "calibrated": false}) };
+    let w = effective_weights(goal, &p.evidence).0;
+    let b = calib::Blend { load: w.load, io: w.storage };
+    let bytes = p.ram_kb * 1024;
+    let names: Vec<String> = cal.key_names().into_iter().filter(|k| p.usable(k)).collect();
+    let place = |k: &str, eff: &dyn Fn(&str) -> Option<String>| if group_rows(k).is_empty() { eff(k) } else { model_value(k, eff, p.io.bps, bytes) };
+    let cfg = |eff: &dyn Fn(&str) -> Option<String>| -> model::Cfg {
+        names.iter().filter_map(|k| place(k, eff).filter(|v| cal.model_ref(k).is_some_and(|r| r != *v)).map(|v| (k.clone(), v))).collect()
+    };
+    let boot = |k: &str| p.boot_default(k).map(str::to_owned);
+    let live = |k: &str| p.cur(k).map(str::to_owned).or_else(|| boot(k));
+    let want = |k: &str| values.get(k).map(vstr).or_else(|| live(k));
+    let changed: Vec<&String> = values.keys().filter(|k| want(k) != live(k)).collect();
+    let owner = |k: &str| names.iter().find(|m| *m == k || group_rows(m).contains(&k)).cloned();
+    let (now, then, stock) = (cfg(&live), cfg(&want), cfg(&boot));
+    let (mut change, mut total, mut after) = (Map::new(), Map::new(), Map::new());
+    let mut per: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    let mut all: BTreeMap<String, BTreeMap<String, Map<String, Value>>> = BTreeMap::new();
+    let mut placed: std::collections::BTreeSet<String> = Default::default();
+    let pair = |(m, v): (f64, f64)| json!([round3(m), round3(v.max(0.0).sqrt())]);
+    for (i, n) in ["latency", "throughput", "power", "memory"].iter().enumerate() {
+        let mut u = [0.0; 4];
+        u[i] = 1.0;
+        let Some(j) = cal.joint(u, b) else { continue };
+        let known = j.keys();
+        let keep = |c: &model::Cfg| -> model::Cfg { c.iter().filter(|(k, v)| j.holds(k, v)).cloned().collect() };
+        let (then, now, stock) = (keep(&then), keep(&now), keep(&stock));
+        change.insert((*n).into(), pair(j.eval_diff(&then, &now)));
+        total.insert((*n).into(), pair(j.eval_diff(&now, &stock)));
+        after.insert((*n).into(), pair(j.eval_diff(&then, &stock)));
+        for k in &changed {
+            let Some(m) = owner(k).filter(|m| known.contains(m)) else { continue };
+            let Some(v) = place(&m, &want) else { continue };
+            if !j.holds(&m, &v) { continue; }
+            placed.insert(m.clone());
+            let without: model::Cfg = then.iter().filter(|(x, _)| *x != m).cloned().chain(now.iter().filter(|(x, _)| *x == m).cloned()).collect();
+            per.entry(m).or_default().insert((*n).into(), pair(j.eval_diff(&then, &without)));
+        }
+        if !table { continue; }
+        for k in known.iter().filter(|k| names.contains(k)) {
+            let base: model::Cfg = stock.iter().filter(|(x, _)| x == k).cloned().collect();
+            for v in j.values(k).into_iter().filter(|v| j.holds(k, v)) {
+                all.entry(k.clone()).or_default().entry(v.clone()).or_default().insert((*n).into(), pair(j.eval_diff(&[(k.clone(), v)], &base)));
+            }
+        }
+    }
+    let unknown: Vec<&&String> = changed.iter().filter(|k| owner(k).is_none_or(|m| !placed.contains(&m))).collect();
+    let mut out = json!({"ok": true, "calibrated": true, "changed": changed.len(), "change": change, "now": total, "then": after, "per_key": per, "unknown": unknown});
+    // A model row that stands for several settings, so a reader of the reply needs no list of its own.
+    let groups: Map<String, Value> = names.iter().filter(|m| !group_rows(m).is_empty()).map(|m| (m.clone(), json!(group_rows(m)))).collect();
+    if !groups.is_empty() { out["groups"] = json!(groups); }
+    if table {
+        out["table"] = json!(all);
+        out["kernel"] = json!(cal.kernel);
+        out["rows"] = json!(cal.rows.len());
+    }
+    out
+}
+
+/// The `forecast` op: `forecast` on this machine as it is now. Shares autotune's fit store, so only the first call
+/// after a calibration fits anything.
+pub fn forecast_req(req: &Value) -> Value {
+    let Some(goal) = req["goal"].as_str().and_then(Goal::parse) else {
+        return json!({"ok": false, "error": "goal must be one of powersave, gaming, throughput, desktop"});
+    };
+    let values: Map<String, Value> = match &req["values"] {
+        Value::Null => Map::new(),
+        Value::Object(m) if m.len() <= tune::TUNABLES.len() => m.iter().filter(|(k, _)| tune::find(k).is_some()).map(|(k, v)| (k.clone(), v.clone())).collect(),
+        _ => return json!({"ok": false, "error": "values must be an object of known settings"}),
+    };
+    let mut p = Profile::gather();
+    if p.calibration.as_ref().is_none_or(|c| c.rows.is_empty()) { return json!({"ok": true, "calibrated": false}); }
+    p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
+    if let Some(c) = p.calibration.as_mut() { c.merge_hyp_cache(); c.use_fit_store(); }
+    let _ = prefit(goal, &p);
+    if let Some(c) = p.calibration.as_ref() { c.save_hyp_cache(); c.save_fit_store(); }
+    forecast(goal, &p, &values, req["table"] == true)
+}
+
 /// Puts the goal's measurement frame (power source) on the signature and fits every phase model
 /// once (one phase after another), so parallel decisions share the fits instead of each refitting.
 /// Every phase is fitted here, in Fast mode too: the decision reads all of them, and only fits made
@@ -5119,5 +5208,39 @@ mod persist_tests {
         assert_eq!(read_seen(&seen_path)[Goal::Gaming.key()]["verdicts"]["k"], false);
         assert_eq!(read_seen(&seen_path)["desktop"]["verdicts"]["other"], true);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod forecast_tests {
+    use super::*;
+
+    fn ask(p: &Profile, values: Value, table: bool) -> Value { forecast(Goal::Gaming, p, values.as_object().unwrap(), table) }
+
+    #[test]
+    fn without_a_calibration_nothing_is_claimed() {
+        let mut p = super::perf_bench::big_profile(true);
+        p.calibration = None;
+        assert_eq!(ask(&p, json!({"vm.swappiness": 100}), true), json!({"ok": true, "calibrated": false}));
+    }
+
+    #[test]
+    fn a_plan_adds_up_and_names_what_it_cannot_place() {
+        let p = super::perf_bench::big_profile(true);
+        let none = ask(&p, json!({}), false);
+        assert_eq!(none["changed"], 0);
+        assert!(none["change"].as_object().unwrap().values().all(|v| v[0] == 0.0), "{none}");
+        let out = ask(&p, json!({"vm.swappiness": "100", "vm.page_cluster": "0", "kernel.split_lock_mitigate": "9"}), true);
+        for (n, now) in out["now"].as_object().unwrap() {
+            let mean = |v: &Value| v[0].as_f64().unwrap();
+            assert!((mean(now) + mean(&out["change"][n]) - mean(&out["then"][n])).abs() < 0.0021, "{n}: {out}");
+        }
+        let table = out["table"].as_object().unwrap();
+        assert!(!table.is_empty());
+        for key in out["per_key"].as_object().unwrap().keys() { assert!(table.contains_key(key), "{key}"); }
+        let unknown: Vec<&str> = out["unknown"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(!unknown.contains(&"vm.swappiness"), "{unknown:?}");
+        // Grouped model rows come with the settings they stand for.
+        for (model, rows) in out["groups"].as_object().into_iter().flatten() { assert_eq!(rows, &json!(group_rows(model))); }
     }
 }

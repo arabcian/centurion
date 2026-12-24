@@ -87,6 +87,7 @@ pub mod tools;
 pub mod trends;
 pub mod traffic;
 pub mod tune;
+pub mod tunehistory;
 pub mod wakeup;
 pub mod wifi;
 pub mod wlog;
