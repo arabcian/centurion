@@ -170,12 +170,19 @@ struct JournalEntry {
 impl JournalEntry {
     fn restore(&self) -> Result<(), String> {
         let t = tune::find(&self.key).ok_or("unknown restore key")?;
-        Journal::write(t, &self.path, &self.original, self.stamp.as_ref())
+        Journal::write(t, &self.path, &self.original, self.stamp.as_ref()).or_else(|e| if self.moot(t) { Ok(()) } else { Err(e) })
     }
 
     fn confirmed(&self) -> bool {
         tune::find(&self.key).is_some_and(|t|
-            Journal::confirmed(t, &self.path, &self.original, self.stamp.as_ref()))
+            Journal::confirmed(t, &self.path, &self.original, self.stamp.as_ref()) || self.moot(t))
+    }
+
+    /// Nothing is left to put back, on the very device the entry was made for.
+    fn moot(&self, t: &tune::Tunable) -> bool { Journal::identity(t, &self.path, self.stamp.as_ref()) && tune::restore_moot(t, &self.path) }
+    /// What makes an entry the only one of its kind: the file, and for keys that own a part of one also the key.
+    fn slot<'a>(key: &'a str, path: &'a std::path::Path) -> (&'a std::path::Path, &'a str) {
+        (path, if tune::find(key).is_some_and(tune::part_of_file) { key } else { "" })
     }
 }
 
@@ -211,7 +218,7 @@ impl Journal {
                 Some(v) if v.is_object() => Some(v.clone()),
                 _ => return Err("invalid journal target identity".into()),
             };
-            if !paths.insert(std::path::Path::new(path)) { return Err("duplicate journal path; preserved".into()); }
+            if !paths.insert(JournalEntry::slot(key, std::path::Path::new(path))) { return Err("duplicate journal path; preserved".into()); }
             entries.push(JournalEntry { key: key.to_owned(), path: path.into(), original: orig.to_owned(), stamp });
         }
         Ok(Journal { entries })
@@ -252,7 +259,7 @@ impl Journal {
         })?;
         let plan = tune::plan(t, &v)?;
         if plan.is_empty() { return Err(format!("{key}: no target")); }
-        let recorded: BTreeMap<_, _> = self.entries.iter().map(|e| (&e.path, e)).collect();
+        let recorded: BTreeMap<_, _> = self.entries.iter().map(|e| (JournalEntry::slot(&e.key, &e.path), e)).collect();
         let mut planned = std::collections::BTreeSet::new();
         let mut pending = Vec::new();
         let mut writes = Vec::with_capacity(plan.len());
@@ -261,7 +268,7 @@ impl Journal {
             let stamp = if tune::scoped_storage(t) { Some(tune::storage_stamp(t, &f).ok_or("storage target identity unavailable")?) } else { None };
             let orig = tune::baseline_value(t, &f).ok_or_else(|| format!("{key}: original unavailable for {}", f.display()))?;
             if !Self::identity(t, &f, stamp.as_ref()) { return Err("target changed while reading original".into()); }
-            if let Some(entry) = recorded.get(&f) {
+            if let Some(entry) = recorded.get(&JournalEntry::slot(key, &f)) {
                 if entry.key != key || entry.stamp != stamp { return Err("journal alias or target identity changed".into()); }
             } else {
                 pending.push(JournalEntry { key: key.to_owned(), path: f.clone(), original: orig, stamp: stamp.clone() });
@@ -733,6 +740,8 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             } else { vec![v] };
             for x in vs {
                 if t.is_some_and(|t| t.kind == tune::Kind::Choice) && !opts.is_empty() && !opts.contains(&x) { continue; }
+                // Outside the key's own range: refused later, in the middle of a run.
+                if let (Some(tune::Kind::Int { min, max }), Ok(n)) = (t.map(|t| &t.kind), x.parse::<i64>()) { if !(*min..=*max).contains(&n) { continue; } }
                 if x != reference && !values.contains(&x) { values.push(x); }
             }
         }
@@ -4713,6 +4722,13 @@ mod tests {
         assert_eq!(Journal::decode(&json!([row.clone()]).to_string()).unwrap().entries.len(), 1);
         assert!(Journal::decode(&json!([row.clone(), row]).to_string()).is_err());
         assert!(Journal::decode(r#"[["cpu.boost","/sys/example","1",42]]"#).is_err());
+        // The scheduler's feature bits share a file: one original each, and still only one per bit.
+        let f = "/sys/kernel/debug/sched/features";
+        let two = json!([["sched.feat_hrtick", f, "HRTICK"], ["sched.feat_place_lag", f, "NO_PLACE_LAG"]]);
+        let j = Journal::decode(&two.to_string()).unwrap();
+        assert_eq!(j.entries.iter().map(|e| e.original.as_str()).collect::<Vec<_>>(), ["HRTICK", "NO_PLACE_LAG"]);
+        assert!(Journal::decode(&json!([["sched.feat_hrtick", f, "HRTICK"], ["sched.feat_hrtick", f, "NO_HRTICK"]]).to_string()).is_err());
+        assert!(Journal::decode(&json!([["cpu.epp", "/sys/x/epp", "1"], ["cpu.epp_ccd0", "/sys/x/epp", "2"]]).to_string()).is_err(), "two names of one value");
         assert!(Journal::decode(r#"[["cpu.boost","relative","1"]]"#).is_err());
         assert!(Journal::decode("{}").is_err());
     }

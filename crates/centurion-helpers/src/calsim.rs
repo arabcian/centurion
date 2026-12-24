@@ -703,6 +703,16 @@ fn batch_choice() {
                        ("gain-exact", by(Gain, true, 2)), ("gain-exact-cover1", by(Gain, true, 1))]);
 }
 
+/// The variant `batch_choice` picked against the one before it, on machines and seeds that had no say in the choice.
+#[test]
+#[ignore]
+fn batch_choice_holdout() {
+    use model::Worth::{Calls, Gain};
+    let by = |worth, exact, cover| Search { by: Pick { worth, exact }, cover, ..PLAIN };
+    compare_searches(&[503, 521, 547, 569, 587, 601, 617, 631], |m| (0..4).map(|s| m * 10 + 40 + s).collect(),
+                     &[("halving", by(Calls, false, 2)), ("gain-exact", by(Gain, true, 2))]);
+}
+
 /// Every variant's runs decided the way autotune decides: number of changes, those that make the truth
 /// worse, summed true gain. Fails when the first variant changes anything on a machine without effects.
 fn compare_searches(machines: &[u64], seeds: impl Fn(u64) -> Vec<u64>, variants: &[(&str, Search)]) {
@@ -713,6 +723,7 @@ fn compare_searches(machines: &[u64], seeds: impl Fn(u64) -> Vec<u64>, variants:
             let gain = |g: Goal, c: &Cfg| sc.net(g, c) - sc.modesty(c);
             for (i, (name, how)) in variants.iter().enumerate() {
                 let (mut n, mut harm, mut sum) = (0usize, 0usize, 0.0);
+                let mut each = Vec::new();
                 for seed in seeds(mach) {
                     let (_, ps, fits) = calibrate_with(&sc, seed, *how).unwrap();
                     for g in Goal::ALL {
@@ -721,8 +732,9 @@ fn compare_searches(machines: &[u64], seeds: impl Fn(u64) -> Vec<u64>, variants:
                         harm += c.iter().filter(|kv| { let mut o = c.clone(); o.retain(|x| x != *kv); gain(g, &c) < gain(g, &o) - 1e-12 }).count();
                         sum += gain(g, &c);
                     }
+                    each.push(format!("{:.4}", sum));
                 }
-                eprintln!("SEARCH {mach} {kind} {name}: changes {n}, harmful {harm}, gain {sum:.4}");
+                eprintln!("SEARCH {mach} {kind} {name}: changes {n}, harmful {harm}, gain {sum:.4} (running sum per seed: {})", each.join(" "));
                 if i == 0 && kind == "noise" && n > 0 { invented.push((mach, n)); }
             }
         }
