@@ -1,6 +1,7 @@
 // Frame, plans, forecast and writing. What the four views show is in optimizeviews.cpp.
 #include "optimizestudio.h"
 
+#include "consolelog.h"
 #include "diagsources.h"
 #include "draftidentity.h"
 #include "int64spinbox.h"
@@ -472,6 +473,15 @@ void Page::rowsReplaced() {
     if (page_ >= pages_->count()) page_ = -1;
     groups_->clear();
     setView(view_);
+    buildShownHomes();
+}
+
+/// The System tools pages get their rows when they are looked at.
+void Page::buildShownHomes() {
+    for (auto it = homeBars_.cbegin(); it != homeBars_.cend(); ++it) {
+        if (!it.value()->isVisible()) continue;
+        for (int i = 0; i < tab_->sections_.size(); ++i) if (tab_->sections_.at(i).home == it.key()) tab_->buildSection(i);
+    }
 }
 
 void Page::buildEditors(int section) {
@@ -520,6 +530,7 @@ void Page::rowChanged(OptimizeTab::Row &r) {
 }
 
 void Page::refreshed() {
+    buildShownHomes();
     for (Row &r : tab_->rows_) if (r.include) rowChanged(r);
     if (draft_ < 0 && !tab_->rows_.isEmpty() && !tab_->readbackStale_) draft_ = int(draftValues().size());
     updateSoon();
@@ -1085,6 +1096,7 @@ void Page::forecastNow() {
     if (tableKey_ != table) ask["table"] = true;
     if (forecast_.state != Forecast::NotCalibrated) forecast_.state = Forecast::Working;
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     asking_ = p;
     connect(p, &QProcess::errorOccurred, this, [this, p, key, table](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;

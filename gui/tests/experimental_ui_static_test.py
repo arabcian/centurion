@@ -20,6 +20,9 @@ nav = source('gui/src/uinavigator.cpp')
 theme = source('gui/src/theme.cpp')
 home = source('gui/src/hometab.cpp')
 optimize = source('gui/src/optimizetab.cpp')
+studio_views = source('gui/src/optimizeviews.cpp')
+studio_list = studio_views[studio_views.index('void Page::listRows('):studio_views.index('bool Page::reveal(')]
+studio_reveal = studio_views[studio_views.index('bool Page::reveal('):].split('\n}\n', 1)[0]
 cmake = source('gui/CMakeLists.txt')
 check('all original top-level pages remain constructed', all(
     x in main for x in ['new HomeTab', 'new FwattrTab', 'new RyzenTab', 'new IntelTab',
@@ -56,9 +59,9 @@ check('experimental style uses current Centurion theme tokens', all(
     x in theme for x in ['/* Experimental: three depths', 'QTabWidget#expPageStack',
                        'QGroupBox', '@BG0', '@ACCENT']))
 check('Optimize searches real setting rows without applying them', all(
-    x in optimize for x in ['jumpToSetting(const QString &query)', 'settingSearchModel_->setStringList(entries)',
-                       'scroll->ensureWidgetVisible(r.name', 'r.include->setFocus'])
-    and 'applySelected()' not in optimize[optimize.index('void OptimizeTab::jumpToSetting('):optimize.index('void OptimizeTab::buildRows(')])
+    x in studio_list for x in ['tab_->rows_', 'knobcatalog::rank(', 'list_->arrange(order)'])
+    and all(x in studio_reveal for x in ['list_->ensureWidgetVisible(w', 'editor->setFocus()'])
+    and not any(x in studio_list + studio_reveal for x in ['write(', 'runOp', 'applySelected', 'act()']))
 check('CMake builds new navigator source', 'src/uinavigator.cpp' in cmake)
 check('original helper source stays external to UI edits',
     'src/privileged.cpp' in cmake and 'src/uinavigator.cpp' in cmake)

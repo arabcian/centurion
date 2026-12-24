@@ -248,10 +248,10 @@ void Page::listRows(bool keep) {
         QList<std::pair<int, int>> found;  // rank, index of the row
         for (int i = 0; i < tab_->rows_.size(); ++i) {
             const Row &r = tab_->rows_.at(i);
-            if (!r.home.isEmpty()) continue;
+            if (!r.home.isEmpty() && !r.available) continue;
             QStringList paths;
             for (const auto &p : r.last.value("paths").toArray()) paths << p.toString();
-            if (const int rank = knobcatalog::rank(knobcatalog::Searchable::of(r.key, title(r), r.label, brief(r), paths.join(QLatin1Char(' '))), query)) found << std::pair(rank, i);
+            if (const int rank = knobcatalog::rank(knobcatalog::Searchable::of(r.key, title(r), r.label, brief(r), paths.join(QLatin1Char(' '))), query)) { if (r.home.isEmpty()) found << std::pair(rank, i); else ++elsewhere; }
         }
         std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
         // The best match names the first group; inside a group the better match stands first.
@@ -303,6 +303,7 @@ void Page::listRows(bool keep) {
     const QString group = groupName(group_);
     if (!query.isEmpty()) {
         if (parts.isEmpty()) order << list_->empty(QStringLiteral("lens"), tr("Nothing was found. You can also type a problem, such as “stutter”, “battery” or “sound”."));
+        if (elsewhere) order << list_->remark(QStringLiteral("found"), tr("%n setting(s) found on the tuning pages of System tools.", nullptr, elsewhere).toHtmlEscaped());
     } else if (level_ == Level::Changed) {
         if (parts.isEmpty()) order << list_->empty(QStringLiteral("check"), tr("Every setting of this page is at its stock value, and nothing is waiting."));
         if (elsewhere) order << list_->remark(QStringLiteral("elsewhere"), tr("%n more changed setting(s) on the pages of System tools.", nullptr, elsewhere).toHtmlEscaped());

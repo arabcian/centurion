@@ -52269,7 +52269,7 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>No game was compared yet. It takes at least two starts without and one with the preset, and their recorded frame times.</source><translation>Henüz oyun karşılaştırılmadı. Ön ayarsız en az iki, ön ayarlı bir başlangıç ve kaydedilmiş kare süreleri gerekir.</translation></message>
         <message><source>%1 starts without, %2 with the preset. Shorter frame times are better.</source><translation>Ön ayarsız %1, ön ayarlı %2 başlangıç. Kısa kare süresi daha iyidir.</translation></message>
         <message><source>Frame time shorter by</source><translation>Kare süresi şu kadar kısaldı</translation></message>
-        <message><source>Slowest 1% shorter by</source><translation>En yavaş %1 şu kadar kısaldı</translation></message>
+        <message><source>Slowest 1% shorter by</source><translation>En yavaş yüzde bir şu kadar kısaldı</translation></message>
         <message><source>Steadier by</source><translation>Şu kadar düzgünleşti</translation></message>
         <message><source>Against now</source><translation>Şimdiye göre</translation></message>
         <message><source>Against stock</source><translation>Stoka göre</translation></message>
@@ -52378,6 +52378,7 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Everything in this preset is the stock value.</source><translation>Bu ön ayardaki her şey stok değerinde.</translation></message>
         <message><source>Every value of this preset is in place.</source><translation>Bu ön ayarın bütün değerleri yerinde.</translation></message>
         <message numerus="yes"><source>%n go(es) back to stock.</source><translation><numerusform>%n tanesi stoka dönüyor.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) found on the tuning pages of System tools.</source><translation><numerusform>Sistem araçlarının ayar sayfalarında %n ayar bulundu.</numerusform></translation></message>
     </context>
     <context>
         <name>TuneReasons</name>

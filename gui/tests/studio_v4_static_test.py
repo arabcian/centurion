@@ -23,7 +23,7 @@ checks = {
     'Home original controls and EC plot': 'homeWorkspace' in home and 'temperaturePlot_->append(cpu, gpu)' in home,
     'Ryzen original slot widgets and diagnostics': 'slots_.append({ccd, s, e, d, id, cppc, mhz, volt, watt})' in ryzen and 'ACTIVITY LOG' in ryzen,
     'NVIDIA real curve editor and on-demand logs': 'vf_ = new VfCurveWidget' in nvidia and 'ACTIVITY LOG' in nvidia,
-    'Optimize real autotune parameters and settings search': 'autoGoal_' in optimize and 'jumpToSetting(settingSearch_->text())' in optimize,
+    'Optimize real autotune parameters and settings search': 'autoGoal_' in optimize and 'tab_->autoGoal_' in read('optimizeviews.cpp') and '&QLineEdit::textChanged' in read('optimizestudio.cpp') and 'listRows(false)' in read('optimizestudio.cpp'),
     'AMD GPU dynamic firmware controls preserved': 'cards_ = cards()' in amd and 'rebuildForm()' in amd,
     'Lighting physical keyboard and effect editor': 'new KeyboardView' in lighting and 'new Flanks(side(fxBox, memory), kbBox, side(settings, dev)' in lighting,
     'Disclosure spans the row': 'setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed)' in ui,

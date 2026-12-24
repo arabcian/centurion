@@ -31,7 +31,7 @@ checks = {
  'Studio design tokens and task layouts present': all(t in files['theme.cpp'] for t in ['QWidget#expShell', 'QToolButton#expDisclosure', 'QTabWidget#expPageStack']) and all(t in (files['hometab.cpp'] + files['scenestab.cpp'] + files['lightingtab.cpp']) for t in ['homeWorkspace','scenesWorkspace','lightingWorkspace']),
  'Original callbacks unchanged for operations': all(t in files['hometab.cpp'] for t in ['&HomeTab::refreshLive', 'applyProfile(', 'setFanTarget(']),
  'Health overview uses one full-width column order in both modes': 'outer->addWidget(hero);' in files['overviewpage.cpp'] and 'healthWorkspace' not in files['overviewpage.cpp'],
- 'Optimize preset control reparenting is typed': 'new Keys(bLoad, presetCombo_, applySaved)' in files['optimizetab.cpp'],
+ 'Optimize lends its controls to the Studio page by name': 'studio_ = new optimizestudio::Page(this, groups_, {calBtn, inspectMenu, fieldBtn, weightsBtn});' in files['optimizetab.cpp'],
 }
 for key, ok in checks.items():
     if not ok: raise AssertionError(key)

@@ -131,6 +131,7 @@ private:
     static QString ago(qint64 when);
     QString blocked(const Shown &shown, bool trial) const;  ///< why the primary key is off, in words
 
+    void buildShownHomes();
     void arrangeHome(const QString &home);
 
     // Forecast
