@@ -27,6 +27,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   model can be trusted; the tables and records are one key away.
 - **Overview and Health** fit a 1844×852 window without scrolling.
 - **Ryzen Curve Optimizer:** the live readings keep their place on all four tabs and replace the tiles of SMU Telemetry.
+- **Ryzen Curve Optimizer grows evenly:** in a large window the space goes to the core rows only up to a limit; the reading tiles and the
+  activity log grow along with them.
+- **Boot history reads like a story:** a calendar of your sessions, a list with signs and lengths, and for every boot what happened, which
+  curves it ran and its last ten minutes as charts. The former text is one key away.
+- **Live measurements say what they mean:** one sentence with a verdict, six readings and cards with charts for all seven measurements. One
+  press takes both samples a rate needs, and the interval follows Home refresh. The raw readings are still there.
 - **Refresh intervals** in Preferences on Home, 0.5 to 10 s in steps of 0.1 s: one for Home and the other sensor pages, one for the
   processor page and one for the graphics pages. Without a choice each page keeps its former interval. Alerts, history and Scenes do not follow it.
 - **Fixed:** the NVIDIA curve named a point twice, in two boxes over each other. One box now says it all.

@@ -764,6 +764,38 @@ Silmek, kayıtların kapladığı EFI değişkenlerini serbest bırakır. Arşiv
             <source>Export</source>
             <translation>Dışa aktar</translation>
         </message>
+        <message><source>All</source><translation>Tümü</translation></message>
+        <message><source>Without shutdown</source><translation>Kapanmadan biten</translation></message>
+        <message><source>With a curve</source><translation>Eğrisi olan</translation></message>
+        <message><source>Boots to show</source><translation>Gösterilecek açılışlar</translation></message>
+        <message><source>Boots recorded</source><translation>Kayıtlı açılış</translation></message>
+        <message><source>Shut down normally</source><translation>Normal kapandı</translation></message>
+        <message><source>Ended without shutdown</source><translation>Kapanmadan bitti</translation></message>
+        <message><source>Average session</source><translation>Ortalama oturum</translation></message>
+        <message><source>Longest session</source><translation>En uzun oturum</translation></message>
+        <message><source>Crash records</source><translation>Çökme kayıtları</translation></message>
+        <message><source>No boots recorded yet. The first entry appears after the next start.</source><translation>Henüz kayıtlı açılış yok. İlk kayıt bir sonraki başlatmadan sonra görünür.</translation></message>
+        <message><source>Recorded boots</source><translation>Kayıtlı açılışlar</translation></message>
+        <message><source>No boots match.</source><translation>Uyan açılış yok.</translation></message>
+        <message><source>since %1</source><translation>%1 tarihinden beri</translation></message>
+        <message><source>%1 of %2</source><translation>%1 / %2</translation></message>
+        <message><source>last: %1</source><translation>son: %1</translation></message>
+        <message><source>kept by the firmware</source><translation>firmware saklıyor</translation></message>
+        <message><source>Records the kernel left in the firmware&apos;s memory (pstore) when it crashed.</source><translation>Çekirdeğin çökerken firmware belleğine (pstore) bıraktığı kayıtlar.</translation></message>
+        <message><source>All  %1</source><translation>Tümü  %1</translation></message>
+        <message><source>Without shutdown  %1</source><translation>Kapanmadan biten  %1</translation></message>
+        <message><source>With kernel events  %1</source><translation>Çekirdek olayı olan  %1</translation></message>
+        <message><source>With a curve  %1</source><translation>Eğrisi olan  %1</translation></message>
+        <message><source>The boots below are from an earlier reading.</source><translation>Aşağıdaki açılışlar önceki bir okumadan.</translation></message>
+        <message><source>Show these boots</source><translation>Bu açılışları göster</translation></message>
+        <message><source>Choose a boot to see what happened in it.</source><translation>Neler olduğunu görmek için bir açılış seçin.</translation></message>
+        <message><source>No kernel messages of this boot were saved.</source><translation>Bu açılışın çekirdek iletisi saklanmamış.</translation></message>
+        <message><source>Only differences</source><translation>Yalnızca farklar</translation></message>
+        <message><source>not seen in the saved log</source><translation>kayıtlı günlükte görülmedi</translation></message>
+        <message><source>Saved kernel messages</source><translation>Kayıtlı çekirdek iletileri</translation></message>
+        <message><source>%1 difference(s).</source><translation>%1 fark.</translation></message>
+        <message><source>Nothing changed.</source><translation>Hiçbir şey değişmedi.</translation></message>
+        <message><source>Only the newest part of the saved kernel log was compared.</source><translation>Kayıtlı çekirdek günlüğünün yalnızca en yeni bölümü karşılaştırıldı.</translation></message>
     </context>
     <context>
         <name>BootLogoDialog</name>
@@ -4849,6 +4881,7 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         <source>Edit the Custom-mode fan curve the EC follows (all fans, 10 temperature steps).</source>
         <translation>EC’nin izlediği Özel kip fan eğrisini düzenler (bütün fanlar, 10 sıcaklık adımı).</translation>
     </message>
+        <message><source>Readings and charts on Home, the quick panel, System Information, the fan curve window and Live measurements in Diagnostics.</source><translation>Ana sayfa, hızlı panel, Sistem Bilgisi, fan eğrisi penceresi ve Tanılama içindeki canlı ölçümlerin okumaları ve grafikleri.</translation></message>
 </context>
     <context>
         <name>KlogPage</name>
@@ -44253,6 +44286,24 @@ ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
             <source>Measuring…</source>
             <translation>Ölçülüyor…</translation>
         </message>
+        <message><source>The trace did not work.</source><translation>İzleme çalışmadı.</translation></message>
+        <message><source>The trace is ready.</source><translation>İzleme hazır.</translation></message>
+        <message><source>Its results stand below the cards.</source><translation>Sonuçları kartların altında.</translation></message>
+        <message><source>The SSD counters could not be read.</source><translation>SSD sayaçları okunamadı.</translation></message>
+        <message><source>There is no ratio yet.</source><translation>Henüz bir oran yok.</translation></message>
+        <message><source>Write some data, then choose Measure SSD writes again. The card below says more.</source><translation>Biraz veri yazın, sonra yeniden “SSD yazmalarını ölç”ü seçin. Aşağıdaki kart daha fazlasını söyler.</translation></message>
+        <message><source>The SSD counters were read.</source><translation>SSD sayaçları okundu.</translation></message>
+        <message><source>From the counters you entered</source><translation>Girdiğiniz sayaçlardan</translation></message>
+        <message><source>Raw readings</source><translation>Ham okumalar</translation></message>
+        <message><source>Measure again and again while the page is visible. The interval is “Home refresh” in Preferences on Home.</source><translation>Sayfa görünürken ölçümü yineler. Aralık, Ana sayfadaki Tercihler bölümünde bulunan “Ana sayfa yenileme” ayarıdır.</translation></message>
+        <message><source>Every %1 s</source><translation>Her %1 saniyede bir</translation></message>
+        <message><source>Not measured yet.</source><translation>Henüz ölçülmedi.</translation></message>
+        <message><source>The limits are Centurion’s own practical values, not a standard.</source><translation>Sınırlar bir standart değil, Centurion’un kendi pratik değerleridir.</translation></message>
+        <message><source>measured %1</source><translation>ölçüm: %1</translation></message>
+        <message><source>Speeds and packet counts are missing: the program “iw” is not installed or gave no answer.</source><translation>Hızlar ve paket sayıları eksik: “iw” programı kurulu değil ya da yanıt vermedi.</translation></message>
+        <message><source>The test did not work. %1</source><translation>Test çalışmadı. %1</translation></message>
+        <message><source>PipeWire could not be asked.</source><translation>PipeWire’a sorulamadı.</translation></message>
+        <message><source>The program “pw-top” is not installed, or PipeWire does not run.</source><translation>“pw-top” programı kurulu değil ya da PipeWire çalışmıyor.</translation></message>
     </context>
     <context>
         <name>healthcenter</name>
@@ -50970,5 +51021,454 @@ Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
         <message><source>The AMD GPU trial is left out: it needs Apply by hand.</source><translation>AMD GPU denemesi atlanır: elle uygulanması gerekir.</translation></message>
         <message><source>Stays after the app closes, because %1 does not set it: %2.</source><translation>%1 bunları ayarlamadığı için uygulama kapandıktan sonra kalır: %2.</translation></message>
         <message><source>Its commands run each time and are not undone.</source><translation>Komutları her seferinde çalışır ve geri alınmaz.</translation></message>
+    </context>
+    <context>
+        <name>CoreGrid</name>
+        <message><source>Processor cores</source><translation>İşlemci çekirdekleri</translation></message>
+    </context>
+    <context>
+        <name>bootmodel</name>
+        <message><source>Stock</source><translation>Fabrika ayarı</translation></message>
+        <message><source>Unsaved edits</source><translation>Kaydedilmemiş değişiklikler</translation></message>
+        <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
+        <message><source>Search running</source><translation>Arama sürüyor</translation></message>
+        <message><source>All cores %1</source><translation>Tüm çekirdekler %1</translation></message>
+        <message><source>CPU</source><translation>CPU</translation></message>
+        <message><source>CPU voltage</source><translation>CPU gerilimi</translation></message>
+        <message><source>GPU</source><translation>GPU</translation></message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>%1 min</source><translation>%1 dk</translation></message>
+        <message><source>%1 h %2 min</source><translation>%1 sa %2 dk</translation></message>
+        <message><source>%1 d %2 h</source><translation>%1 g %2 sa</translation></message>
+        <message><source>Today</source><translation>Bugün</translation></message>
+        <message><source>shut down normally</source><translation>normal kapandı</translation></message>
+        <message><source>ended without a shutdown</source><translation>kapanmadan bitti</translation></message>
+        <message><source>running now</source><translation>şu an çalışıyor</translation></message>
+        <message><source>end not known</source><translation>sonu bilinmiyor</translation></message>
+        <message><source>Shut down normally.</source><translation>Normal kapandı.</translation></message>
+        <message><source>Shut down normally after %1.</source><translation>%1 sonra normal kapandı.</translation></message>
+        <message><source>The computer stopped without shutting down: a crash, a hang or a power loss.</source><translation>Bilgisayar kapatılmadan durdu: çökme, donma ya da elektrik kesintisi.</translation></message>
+        <message><source>The computer stopped without shutting down after %1: a crash, a hang or a power loss.</source><translation>Bilgisayar %1 sonra kapatılmadan durdu: çökme, donma ya da elektrik kesintisi.</translation></message>
+        <message><source>Running since %1.</source><translation>%1 süredir çalışıyor.</translation></message>
+        <message><source>How this boot ended was not recorded.</source><translation>Bu açılışın nasıl bittiği kaydedilmemiş.</translation></message>
+        <message><source>running for %1</source><translation>%1 süredir çalışıyor</translation></message>
+        <message><source>no shutdown</source><translation>kapanmadı</translation></message>
+        <message><source>%1, no shutdown</source><translation>%1, kapanmadı</translation></message>
+        <message><source>length not known</source><translation>süresi bilinmiyor</translation></message>
+        <message><source>%1+ changes</source><translation>%1+ değişim</translation></message>
+        <message><source>1 change</source><translation>1 değişim</translation></message>
+        <message><source>%1 changes</source><translation>%1 değişim</translation></message>
+        <message><source>%1 kernel event(s)</source><translation>%1 çekirdek olayı</translation></message>
+        <message><source>%1 of %2 boots without any curve ended without a shutdown.</source><translation>Eğrisiz %2 açılışın %1 tanesi kapanmadan bitti.</translation></message>
+        <message><source>So a curve is not the cause; look at the crash records and the hardware.</source><translation>Yani neden bir eğri değil; çökme kayıtlarına ve donanıma bakın.</translation></message>
+        <message><source>“%1” ended in a crash, hang or power loss %2 out of %3 times.</source><translation>“%1” %3 açılışın %2 tanesinde çökme, donma ya da elektrik kesintisiyle bitti.</translation></message>
+        <message><source>This offset may be too low for some of your cores.</source><translation>Bu değer bazı çekirdekleriniz için fazla düşük olabilir.</translation></message>
+        <message><source>+%1 more</source><translation>+%1 tane daha</translation></message>
+        <message><source>Record without readable text</source><translation>Okunabilir metni olmayan kayıt</translation></message>
+        <message><source>Kernel</source><translation>Çekirdek</translation></message>
+        <message><source>BIOS</source><translation>BIOS</translation></message>
+        <message><source>Microcode</source><translation>Mikrokod</translation></message>
+        <message><source>NVIDIA driver</source><translation>NVIDIA sürücüsü</translation></message>
+        <message><source>not recorded</source><translation>kaydedilmedi</translation></message>
+        <message><source>How it ended</source><translation>Nasıl bitti</translation></message>
+        <message><source>End</source><translation>Bitiş</translation></message>
+        <message><source>Length</source><translation>Süre</translation></message>
+        <message><source>Session</source><translation>Oturum</translation></message>
+        <message><source>Firmware start</source><translation>Firmware başlangıcı</translation></message>
+        <message><source>Boot loader</source><translation>Önyükleyici</translation></message>
+        <message><source>none applied</source><translation>uygulanmadı</translation></message>
+        <message><source>Curves</source><translation>Eğriler</translation></message>
+        <message><source>Kernel events</source><translation>Çekirdek olayları</translation></message>
+        <message><source>All</source><translation>Tümü</translation></message>
+        <message><source>counted only at a normal shutdown</source><translation>yalnızca normal kapanışta sayılır</translation></message>
+        <message><source>Versions</source><translation>Sürümler</translation></message>
+    </context>
+    <context>
+        <name>bootwidgets</name>
+        <message><source>in effect at the end</source><translation>bittiğinde etkin</translation></message>
+        <message><source>Only the first %1 of %2 lines are shown.</source><translation>%2 satırın yalnızca ilk %1 satırı gösteriliyor.</translation></message>
+        <message><source>−%1 s</source><translation>−%1 sn</translation></message>
+        <message><source>−%1 min</source><translation>−%1 dk</translation></message>
+        <message><source>stopped</source><translation>durdu</translation></message>
+        <message><source>end</source><translation>son</translation></message>
+        <message><source>Show %1 more</source><translation>%1 tane daha göster</translation></message>
+        <message><source>Crash records without a boot</source><translation>Açılışı bilinmeyen çökme kayıtları</translation></message>
+        <message><source>The firmware kept these records, but no recorded boot was running when they were written.</source><translation>Firmware bu kayıtları saklamış, ama yazıldıklarında kayıtlı hiçbir açılış çalışmıyordu.</translation></message>
+        <message><source>Firmware %1 s</source><translation>Firmware %1 sn</translation></message>
+        <message><source>boot loader %1 s</source><translation>önyükleyici %1 sn</translation></message>
+        <message><source>Boot %1</source><translation>Açılış %1</translation></message>
+        <message><source>Click to copy it.</source><translation>Kopyalamak için tıklayın.</translation></message>
+        <message><source>Copied</source><translation>Kopyalandı</translation></message>
+        <message><source>Curves during this boot</source><translation>Bu açılıştaki eğriler</translation></message>
+        <message><source>point %1</source><translation>nokta %1</translation></message>
+        <message><source>Offsets of the GPU curve</source><translation>GPU eğrisinin kaydırmaları</translation></message>
+        <message><source>Offset at each point of the GPU curve</source><translation>GPU eğrisinin her noktasındaki kaydırma</translation></message>
+        <message><source>The last %1 minutes before it stopped</source><translation>Durmadan önceki son %1 dakika</translation></message>
+        <message><source>The last %1 minutes</source><translation>Son %1 dakika</translation></message>
+        <message><source>CPU temperature</source><translation>CPU sıcaklığı</translation></message>
+        <message><source>CPU power</source><translation>CPU gücü</translation></message>
+        <message><source>Clock</source><translation>Saat hızı</translation></message>
+        <message><source>Fans</source><translation>Fanlar</translation></message>
+        <message><source>GPU temperature</source><translation>GPU sıcaklığı</translation></message>
+        <message><source>The graphics card was asleep.</source><translation>Ekran kartı uykudaydı.</translation></message>
+        <message><source>Kernel events</source><translation>Çekirdek olayları</translation></message>
+        <message><source>Crash records (%1)</source><translation>Çökme kayıtları (%1)</translation></message>
+        <message><source>Changed since the boot before</source><translation>Önceki açılıştan beri değişenler</translation></message>
+        <message><source>Nothing changed.</source><translation>Hiçbir şey değişmedi.</translation></message>
+        <message><source>Last kernel messages</source><translation>Son çekirdek iletileri</translation></message>
+        <message><source>Details as text</source><translation>Metin olarak ayrıntılar</translation></message>
+    </context>
+    <context>
+        <name>bootwidgets::Calendar</name>
+        <message><source>Your sessions, day by day</source><translation>Gün gün oturumlarınız</translation></message>
+        <message><source>Today</source><translation>Bugün</translation></message>
+        <message><source>The next start found that this one was never closed: a crash, a hang or a forced power-off. Kernel events are recorded when a boot ends normally, so such a boot has none; its last saved kernel messages and its crash records are shown instead.</source><translation>Bir sonraki başlatma, bu açılışın hiç kapatılmadığını gördü: çökme, donma ya da zorla kapatma. Çekirdek olayları açılış normal bittiğinde kaydedilir, bu yüzden böyle bir açılışta yoktur; onun yerine son kayıtlı çekirdek iletileri ve çökme kayıtları gösterilir.</translation></message>
+        <message><source>Earlier days</source><translation>Önceki günler</translation></message>
+        <message><source>Later days</source><translation>Sonraki günler</translation></message>
+        <message><source>Back to today</source><translation>Bugüne dön</translation></message>
+        <message><source>Started</source><translation>Başladı</translation></message>
+        <message><source>How it ended</source><translation>Nasıl bitti</translation></message>
+        <message><source>Curves at the end</source><translation>Bittiğindeki eğriler</translation></message>
+        <message><source>Seconds</source><translation>Saniye</translation></message>
+        <message><source>Kernel events</source><translation>Çekirdek olayları</translation></message>
+    </context>
+    <context>
+        <name>bootwidgets::Rows</name>
+        <message><source>%1 events</source><translation>%1 olay</translation></message>
+    </context>
+    <context>
+        <name>measurements</name>
+        <message><source>%1 others</source><translation>%1 tane daha</translation></message>
+        <message><source>%1 TB</source><translation>%1 TB</translation></message>
+        <message><source>%1 GB</source><translation>%1 GB</translation></message>
+        <message><source>%1 MB</source><translation>%1 MB</translation></message>
+        <message><source>%1 kB</source><translation>%1 kB</translation></message>
+        <message><source>Group %1</source><translation>Grup %1</translation></message>
+        <message><source>kworker (write-back)</source><translation>kworker (geri yazma)</translation></message>
+        <message><source>No drive could be read.</source><translation>Hiçbir sürücü okunamadı.</translation></message>
+        <message><source>Programs are held up by the drives.</source><translation>Programlar sürücüler yüzünden bekliyor.</translation></message>
+        <message><source>They waited %1% of the last ten seconds for a drive.</source><translation>Son on saniyenin %%1 kadarında bir sürücüyü beklediler.</translation></message>
+        <message><source>Programs wait for the drives now and then.</source><translation>Programlar ara sıra sürücüleri bekliyor.</translation></message>
+        <message><source>They waited %1% of the last ten seconds.</source><translation>Son on saniyenin %%1 kadarında beklediler.</translation></message>
+        <message><source>%1 answers slowly.</source><translation>%1 yavaş yanıt veriyor.</translation></message>
+        <message><source>A read takes %1 ms on average.</source><translation>Bir okuma ortalama %1 ms sürüyor.</translation></message>
+        <message><source>A write takes %1 ms on average.</source><translation>Bir yazma ortalama %1 ms sürüyor.</translation></message>
+        <message><source>The drives are fast, but %1 is fragmented.</source><translation>Sürücüler hızlı, ama %1 parçalanmış.</translation></message>
+        <message><source>Only %1% of its space is still in whole free blocks; new files are written in pieces. Freeing some space helps most.</source><translation>Alanının yalnızca %%1 kadarı bütün boş bloklarda; yeni dosyalar parça parça yazılıyor. En çok yer açmak işe yarar.</translation></message>
+        <message><source>How long programs waited is not known: this kernel has no I/O pressure readings (CONFIG_PSI).</source><translation>Programların ne kadar beklediği bilinmiyor: bu çekirdekte G/Ç baskısı okumaları (CONFIG_PSI) yok.</translation></message>
+        <message><source>Measure once more.</source><translation>Bir kez daha ölçün.</translation></message>
+        <message><source>Speeds follow from two readings.</source><translation>Hızlar iki okumadan hesaplanır.</translation></message>
+        <message><source>The drives are idle.</source><translation>Sürücüler boşta.</translation></message>
+        <message><source>Nothing was read or written in the last %1 s.</source><translation>Son %1 saniyede hiçbir şey okunmadı ya da yazılmadı.</translation></message>
+        <message><source>The drives keep up.</source><translation>Sürücüler işe yetişiyor.</translation></message>
+        <message><source>A request takes %1 ms on average.</source><translation>Bir istek ortalama %1 ms sürüyor.</translation></message>
+        <message><source>The processor cores could not be read.</source><translation>İşlemci çekirdekleri okunamadı.</translation></message>
+        <message><source>Loads follow from two readings.</source><translation>Yükler iki okumadan hesaplanır.</translation></message>
+        <message><source>Core %1 is full while the others have room.</source><translation>Çekirdek %1 dolu, diğerlerinde yer var.</translation></message>
+        <message><source>A program that uses one core only sets the pace. All cores together: %1%.</source><translation>Hızı tek çekirdek kullanan bir program belirliyor. Bütün çekirdekler birlikte: %%1.</translation></message>
+        <message><source>One processor thread takes most interrupts.</source><translation>Kesmelerin çoğunu tek bir işlemci iş parçacığı alıyor.</translation></message>
+        <message><source>CPU %1 handles %2% of %3 interrupts a second.</source><translation>Saniyedeki %3 kesmenin %%2 kadarını CPU %1 karşılıyor.</translation></message>
+        <message><source>The work is spread well.</source><translation>İş iyi dağılmış.</translation></message>
+        <message><source>The cores are %1% busy and no core is the bottleneck.</source><translation>Çekirdekler %%1 meşgul ve hiçbiri darboğaz değil.</translation></message>
+        <message><source>Lid switch</source><translation>Kapak anahtarı</translation></message>
+        <message><source>Power button</source><translation>Güç düğmesi</translation></message>
+        <message><source>Sleep button</source><translation>Uyku düğmesi</translation></message>
+        <message><source>Power adapter</source><translation>Güç adaptörü</translation></message>
+        <message><source>Battery</source><translation>Pil</translation></message>
+        <message><source>Embedded controller</source><translation>Gömülü denetleyici</translation></message>
+        <message><source>Clock alarm</source><translation>Saat alarmı</translation></message>
+        <message><source>Built-in keyboard</source><translation>Yerleşik klavye</translation></message>
+        <message><source>USB device at port %1</source><translation>%1 portundaki USB aygıtı</translation></message>
+        <message><source>USB controller</source><translation>USB denetleyicisi</translation></message>
+        <message><source>Waiting times follow from two readings.</source><translation>Bekleme süreleri iki okumadan hesaplanır.</translation></message>
+        <message><source>The kernel does not say how long programs wait.</source><translation>Çekirdek, programların ne kadar beklediğini söylemiyor.</translation></message>
+        <message><source>It has no scheduler statistics (CONFIG_SCHEDSTATS).</source><translation>Zamanlayıcı istatistikleri (CONFIG_SCHEDSTATS) yok.</translation></message>
+        <message><source>Scheduler statistics are switched off (kernel.sched_schedstats).</source><translation>Zamanlayıcı istatistikleri kapalı (kernel.sched_schedstats).</translation></message>
+        <message><source>On core %1 they waited %2 ms on average.</source><translation>Çekirdek %1 üzerinde ortalama %2 ms beklediler.</translation></message>
+        <message><source>Programs waited for a free core %1% of the last ten seconds.</source><translation>Programlar son on saniyenin %%1 kadarında boş çekirdek bekledi.</translation></message>
+        <message><source>Programs start late; this can be felt.</source><translation>Programlar geç başlıyor; bu hissedilir.</translation></message>
+        <message><source>The processor has too much to do.</source><translation>İşlemcinin işi başından aşkın.</translation></message>
+        <message><source>Programs sometimes start late.</source><translation>Programlar bazen geç başlıyor.</translation></message>
+        <message><source>Programs share the processor cores.</source><translation>Programlar işlemci çekirdeklerini paylaşıyor.</translation></message>
+        <message><source>Programs start running almost at once.</source><translation>Programlar neredeyse hemen çalışmaya başlıyor.</translation></message>
+        <message><source>They waited %1 µs on average; anything below 1 ms cannot be felt. Core %2 is the slowest.</source><translation>Ortalama %1 µs beklediler; 1 ms altı hissedilmez. En yavaşı çekirdek %2.</translation></message>
+        <message><source>Module: %1</source><translation>Modül: %1</translation></message>
+        <message><source>Sensor: %1, %2</source><translation>Sensör: %1, %2</translation></message>
+        <message><source>Schedulers as programs (sched_ext)</source><translation>Program olarak zamanlayıcılar (sched_ext)</translation></message>
+        <message><source>Processor clock driver (amd_pstate)</source><translation>İşlemci saat hızı sürücüsü (amd_pstate)</translation></message>
+        <message><source>Power modes of the laptop (platform_profile)</source><translation>Dizüstünün güç modları (platform_profile)</translation></message>
+        <message><source>Scheduler statistics</source><translation>Zamanlayıcı istatistikleri</translation></message>
+        <message><source>I/O pressure readings</source><translation>G/Ç baskısı okumaları</translation></message>
+        <message><source>Firmware setting: %1</source><translation>Firmware ayarı: %1</translation></message>
+        <message><source>There is nothing to compare with yet.</source><translation>Henüz karşılaştırılacak bir şey yok.</translation></message>
+        <message><source>Save the present kernel as the baseline, change kernels, then measure again.</source><translation>Şimdiki çekirdeği referans olarak kaydedin, çekirdeği değiştirin, sonra yeniden ölçün.</translation></message>
+        <message><source>One feature is gone since the baseline.</source><translation>Referanstan bu yana bir özellik kayboldu.</translation></message>
+        <message><source>%1 features are gone since the baseline.</source><translation>Referanstan bu yana %1 özellik kayboldu.</translation></message>
+        <message><source>The kernel is the same, so a driver may not be loaded or a device may be switched off.</source><translation>Çekirdek aynı; bir sürücü yüklenmemiş ya da bir aygıt kapatılmış olabilir.</translation></message>
+        <message><source>Check whether you need them before you keep this kernel.</source><translation>Bu çekirdekte kalmadan önce onlara ihtiyacınız olup olmadığına bakın.</translation></message>
+        <message><source>Nothing is missing.</source><translation>Eksik bir şey yok.</translation></message>
+        <message><source>This kernel has everything the baseline had, and more.</source><translation>Bu çekirdekte referanstaki her şey ve fazlası var.</translation></message>
+        <message><source>Nothing changed.</source><translation>Hiçbir şey değişmedi.</translation></message>
+        <message><source>This kernel offers the same features as the baseline.</source><translation>Bu çekirdek referansla aynı özellikleri sunuyor.</translation></message>
+        <message><source>disconnected</source><translation>bağlantı koptu</translation></message>
+        <message><source>reset</source><translation>sıfırlandı</translation></message>
+        <message><source>error</source><translation>hata</translation></message>
+        <message><source>sleep or wake</source><translation>uyku ya da uyanma</translation></message>
+        <message><source>connected</source><translation>bağlandı</translation></message>
+        <message><source>%1 (port %2)</source><translation>%1 (port %2)</translation></message>
+        <message><source>The device at port %1</source><translation>%1 portundaki aygıt</translation></message>
+        <message><source>A USB device did not answer in the last day.</source><translation>Son bir günde bir USB aygıtı yanıt vermedi.</translation></message>
+        <message><source>The cable, the socket or the device itself is likely faulty. Try another socket first.</source><translation>Büyük olasılıkla kablo, soket ya da aygıtın kendisi arızalı. Önce başka bir soket deneyin.</translation></message>
+        <message><source>%1 dropped out %2 times in the last day.</source><translation>%1 son bir günde %2 kez koptu.</translation></message>
+        <message><source>Unplugging it yourself counts too. Otherwise try another cable or socket.</source><translation>Kendiniz çıkardıysanız o da sayılır. Değilse başka bir kablo ya da soket deneyin.</translation></message>
+        <message><source>No USB problems.</source><translation>USB sorunu yok.</translation></message>
+        <message><source>The saved kernel log has no disconnects, resets or errors.</source><translation>Kayıtlı çekirdek günlüğünde kopma, sıfırlama ya da hata yok.</translation></message>
+        <message><source>The USB devices work steadily.</source><translation>USB aygıtları kararlı çalışıyor.</translation></message>
+        <message><source>No port had trouble again and again in the last day.</source><translation>Son bir günde hiçbir portta yinelenen sorun olmadı.</translation></message>
+        <message><source>No Wi-Fi device was found.</source><translation>Wi-Fi aygıtı bulunamadı.</translation></message>
+        <message><source>It may be switched off or not have a driver.</source><translation>Kapalı olabilir ya da sürücüsü olmayabilir.</translation></message>
+        <message><source>Wi-Fi is not connected.</source><translation>Wi-Fi bağlı değil.</translation></message>
+        <message><source>The signal is very weak.</source><translation>Sinyal çok zayıf.</translation></message>
+        <message><source>%1 dBm: the connection can break at any time. Move closer to the access point.</source><translation>%1 dBm: bağlantı her an kopabilir. Erişim noktasına yaklaşın.</translation></message>
+        <message><source>Packets get lost.</source><translation>Paketler kayboluyor.</translation></message>
+        <message><source>%1% of the test packets had no answer.</source><translation>Test paketlerinin %%1 kadarı yanıtsız kaldı.</translation></message>
+        <message><source>The signal is weak.</source><translation>Sinyal zayıf.</translation></message>
+        <message><source>%1 dBm: speeds drop and delays grow. Good is −60 dBm or better.</source><translation>%1 dBm: hız düşer, gecikme artar. −60 dBm ve üstü iyidir.</translation></message>
+        <message><source>A few packets get lost.</source><translation>Birkaç paket kayboluyor.</translation></message>
+        <message><source>Many packets are sent twice.</source><translation>Birçok paket iki kez gönderiliyor.</translation></message>
+        <message><source>%1% were repeated: other networks on the channel or walls get in the way.</source><translation>%%1 kadarı yinelendi: kanaldaki başka ağlar ya da duvarlar engel oluyor.</translation></message>
+        <message><source>The signal could not be read.</source><translation>Sinyal okunamadı.</translation></message>
+        <message><source>The connection is good.</source><translation>Bağlantı iyi.</translation></message>
+        <message><source>Signal %1 dBm.</source><translation>Sinyal %1 dBm.</translation></message>
+        <message><source>PipeWire did not report any streams.</source><translation>PipeWire hiçbir akış bildirmedi.</translation></message>
+        <message><source>Measure again during playback to see new dropouts.</source><translation>Yeni kesintileri görmek için ses çalarken yeniden ölçün.</translation></message>
+        <message><source>One new dropout in the last %1 s.</source><translation>Son %1 saniyede bir yeni kesinti.</translation></message>
+        <message><source>%1 new dropouts in the last %2 s.</source><translation>Son %2 saniyede %1 yeni kesinti.</translation></message>
+        <message><source>The sound breaks up.</source><translation>Ses kesiliyor.</translation></message>
+        <message><source>The sound dropped out.</source><translation>Seste kesinti oldu.</translation></message>
+        <message><source>Nothing is playing.</source><translation>Hiçbir şey çalmıyor.</translation></message>
+        <message><source>The sound plays without dropouts.</source><translation>Ses kesintisiz çalıyor.</translation></message>
+        <message><source>None in the last %1 s.</source><translation>Son %1 saniyede hiç yok.</translation></message>
+        <message><source>For every 1 GB you wrote, the drive wrote %1 GB.</source><translation>Yazdığınız her 1 GB için sürücü %1 GB yazdı.</translation></message>
+    </context>
+    <context>
+        <name>measurementviews</name>
+        <message><source>Press Measure now.</source><translation>“Şimdi ölç”e basın.</translation></message>
+        <message><source>Turn on “Every %1 s” to see it over time.</source><translation>Zaman içinde görmek için “Her %1 saniyede bir”i açın.</translation></message>
+        <message><source>Free blocks %1%, partly filled %2%, full %3%.
+F2FS writes fastest into whole free blocks (2 MiB each).</source><translation>Boş bloklar %%1, kısmen dolu %%2, dolu %%3.
+F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></message>
+        <message><source>%1 GiB</source><translation>%1 GiB</translation></message>
+        <message><source>not readable</source><translation>okunamıyor</translation></message>
+        <message><source>fragmented</source><translation>parçalanmış</translation></message>
+        <message><source>in order</source><translation>düzenli</translation></message>
+        <message><source>%1 GiB in whole free blocks</source><translation>bütün boş bloklarda %1 GiB</translation></message>
+        <message><source>%1 GiB written since it was made</source><translation>oluşturulduğundan beri %1 GiB yazıldı</translation></message>
+        <message><source>%1 went to sleep %2 times</source><translation>%1 %2 kez uykuya geçti</translation></message>
+        <message><source>%1 ms</source><translation>%1 ms</translation></message>
+        <message><source>lost</source><translation>kayıp</translation></message>
+        <message><source>Core %1</source><translation>Çekirdek %1</translation></message>
+        <message><source>Processor threads %1</source><translation>İşlemci iş parçacıkları %1</translation></message>
+        <message><source>Reading</source><translation>Okuma</translation></message>
+        <message><source>Writing</source><translation>Yazma</translation></message>
+        <message><source>Busiest drive</source><translation>En meşgul sürücü</translation></message>
+        <message><source>The ring shows how much of the time the drive had something to do.</source><translation>Halka, sürücünün zamanın ne kadarında iş yaptığını gösterir.</translation></message>
+        <message><source>Mean wait</source><translation>Ortalama bekleme</translation></message>
+        <message><source>From the request to the answer of the drive, on average.</source><translation>İstekten sürücünün yanıtına kadar geçen ortalama süre.</translation></message>
+        <message><source>Waiting requests</source><translation>Bekleyen istekler</translation></message>
+        <message><source>Programs held up</source><translation>Bekleyen programlar</translation></message>
+        <message><source>How much of the last ten seconds at least one program stood still because of a drive.</source><translation>Son on saniyenin ne kadarında en az bir programın sürücü yüzünden durduğu.</translation></message>
+        <message><source>Read and write over time</source><translation>Zaman içinde okuma ve yazma</translation></message>
+        <message><source>reading</source><translation>okuma</translation></message>
+        <message><source>writing</source><translation>yazma</translation></message>
+        <message><source>Who is writing</source><translation>Kim yazıyor</translation></message>
+        <message><source>since the last reading</source><translation>son okumadan beri</translation></message>
+        <message><source>%1 MB/s</source><translation>%1 MB/s</translation></message>
+        <message><source>%1 kB/s</source><translation>%1 kB/s</translation></message>
+        <message><source>Bytes that programs sent to the drives, for all drives together. “Trace writes” in More actions names the exact thread.</source><translation>Programların bütün sürücülere birlikte gönderdiği veri. “Diğer işlemler” içindeki “Yazmaları izle” yazan iş parçacığını tam olarak gösterir.</translation></message>
+        <message><source>Drives</source><translation>Sürücüler</translation></message>
+        <message><source>Read wait</source><translation>Okuma beklemesi</translation></message>
+        <message><source>Write wait</source><translation>Yazma beklemesi</translation></message>
+        <message><source>Queue</source><translation>Kuyruk</translation></message>
+        <message><source>Virtual devices</source><translation>Sanal aygıtlar</translation></message>
+        <message><source>Space on F2FS volumes</source><translation>F2FS birimlerindeki alan</translation></message>
+        <message><source>free blocks</source><translation>boş bloklar</translation></message>
+        <message><source>partly filled</source><translation>kısmen dolu</translation></message>
+        <message><source>full</source><translation>dolu</translation></message>
+        <message><source>What the SSD really wrote</source><translation>SSD’nin gerçekte yazdığı</translation></message>
+        <message><source>Threads that wrote</source><translation>Yazan iş parçacıkları</translation></message>
+        <message><source>in the trace</source><translation>izleme sırasında</translation></message>
+        <message><source>Threads that left data to write later</source><translation>Sonra yazılacak veri bırakan iş parçacıkları</translation></message>
+        <message><source>%1 times</source><translation>%1 kez</translation></message>
+        <message><source>ms per request</source><translation>ms, istek başına</translation></message>
+        <message><source>Nothing was read or written.</source><translation>Hiçbir şey okunmadı ya da yazılmadı.</translation></message>
+        <message><source>in flight</source><translation>işlemde</translation></message>
+        <message><source>% of the time</source><translation>% süre</translation></message>
+        <message><source>I/O pressure is not available in this kernel (CONFIG_PSI).</source><translation>Bu çekirdekte G/Ç baskısı okunamıyor (CONFIG_PSI).</translation></message>
+        <message><source>Nobody wrote to the drives.</source><translation>Sürücülere yazan olmadı.</translation></message>
+        <message><source>Busy %1% of the time</source><translation>Zamanın %%1 kadarında meşgul</translation></message>
+        <message><source>No drives found.</source><translation>Sürücü bulunamadı.</translation></message>
+        <message><source>Virtual devices (%1)</source><translation>Sanal aygıtlar (%1)</translation></message>
+        <message><source>From the computer</source><translation>Bilgisayardan</translation></message>
+        <message><source>Into the flash</source><translation>Belleğe</translation></message>
+        <message><source>None seen in the trace.</source><translation>İzleme sırasında görülmedi.</translation></message>
+        <message><source>CPU load</source><translation>CPU yükü</translation></message>
+        <message><source>Busiest core</source><translation>En meşgul çekirdek</translation></message>
+        <message><source>Interrupts</source><translation>Kesmeler</translation></message>
+        <message><source>Busiest interrupt</source><translation>En yoğun kesme</translation></message>
+        <message><source>A service that spreads interrupts over the cores. It can overwrite a manual choice.</source><translation>Kesmeleri çekirdeklere dağıtan bir hizmet. Elle yapılan seçimin üzerine yazabilir.</translation></message>
+        <message><source>Scheduler</source><translation>Zamanlayıcı</translation></message>
+        <message><source>Load of each core</source><translation>Her çekirdeğin yükü</translation></message>
+        <message><source>Stronger colour = more to do. The busier thread of a core counts.</source><translation>Koyu renk = daha çok iş. Çekirdeğin daha meşgul iş parçacığı sayılır.</translation></message>
+        <message><source>Busiest interrupts</source><translation>En yoğun kesmeler</translation></message>
+        <message><source>%1 per second</source><translation>saniyede %1</translation></message>
+        <message><source>Where interrupts run</source><translation>Kesmeler nerede çalışıyor</translation></message>
+        <message><source>Handled by</source><translation>Karşılayan</translation></message>
+        <message><source>Would fit better</source><translation>Daha uygun olan</translation></message>
+        <message><source>Scheduler of this kernel</source><translation>Bu çekirdeğin zamanlayıcısı</translation></message>
+        <message><source>Kernel options</source><translation>Çekirdek seçenekleri</translation></message>
+        <message><source>% on core %1</source><translation>%, çekirdek %1</translation></message>
+        <message><source>per second</source><translation>/ saniye</translation></message>
+        <message><source>running</source><translation>çalışıyor</translation></message>
+        <message><source>not running</source><translation>çalışmıyor</translation></message>
+        <message><source>No interrupts were counted.</source><translation>Hiç kesme sayılmadı.</translation></message>
+        <message><source>all cores</source><translation>tüm çekirdekler</translation></message>
+        <message><source>fine</source><translation>uygun</translation></message>
+        <message><source>CPU %1</source><translation>CPU %1</translation></message>
+        <message><source>No device interrupts were counted.</source><translation>Hiç aygıt kesmesi sayılmadı.</translation></message>
+        <message><source>The suggestion follows from where the device is connected and which cores had the least to do.</source><translation>Öneri, aygıtın bağlı olduğu yere ve en az işi olan çekirdeklere göre yapılır.</translation></message>
+        <message><source>irqbalance is running and can overwrite a manual choice.</source><translation>irqbalance çalışıyor ve elle yapılan seçimin üzerine yazabilir.</translation></message>
+        <message><source>Not confirmed</source><translation>Doğrulanamadı</translation></message>
+        <message><source>on</source><translation>açık</translation></message>
+        <message><source>module</source><translation>modül</translation></message>
+        <message><source>Kernel options (%1)</source><translation>Çekirdek seçenekleri (%1)</translation></message>
+        <message><source>How long a program that is ready to run waits for a core, on average.</source><translation>Çalışmaya hazır bir programın ortalama ne kadar çekirdek beklediği.</translation></message>
+        <message><source>Slowest core</source><translation>En yavaş çekirdek</translation></message>
+        <message><source>How much of the last ten seconds at least one program waited for a free core.</source><translation>Son on saniyenin ne kadarında en az bir programın boş çekirdek beklediği.</translation></message>
+        <message><source>Timer ticks</source><translation>Zamanlayıcı vuruşu</translation></message>
+        <message><source>Wake-ups</source><translation>Uyandırmalar</translation></message>
+        <message><source>Signals of devices that can wake the computer.</source><translation>Bilgisayarı uyandırabilen aygıtların sinyalleri.</translation></message>
+        <message><source>Busiest softirq</source><translation>En yoğun softirq</translation></message>
+        <message><source>Background work of the kernel: network, timers, drives.</source><translation>Çekirdeğin arka plan işi: ağ, zamanlayıcılar, sürücüler.</translation></message>
+        <message><source>Wait before running, over time</source><translation>Zaman içinde çalışmadan önceki bekleme</translation></message>
+        <message><source>slowest core</source><translation>en yavaş çekirdek</translation></message>
+        <message><source>Wait on each core</source><translation>Her çekirdekteki bekleme</translation></message>
+        <message><source>Stronger colour = longer wait. Good: below %1 µs. You notice it from about %2 µs: stutter, crackling sound.</source><translation>Koyu renk = daha uzun bekleme. İyi: %1 µs altı. Yaklaşık %2 µs’den sonra fark edilir: takılma, cızırtılı ses.</translation></message>
+        <message><source>These are averages, not the worst case. “Trace latency” in More actions shows the worst waits.</source><translation>Bunlar ortalama, en kötü durum değil. “Diğer işlemler” içindeki gecikme izlemesi en uzun beklemeleri gösterir.</translation></message>
+        <message><source>Programs that waited the most</source><translation>En çok bekleyen programlar</translation></message>
+        <message><source>What woke the computer’s devices</source><translation>Bilgisayarın aygıtlarını ne uyandırdı</translation></message>
+        <message><source>once</source><translation>bir kez</translation></message>
+        <message><source>Background work of the kernel</source><translation>Çekirdeğin arka plan işi</translation></message>
+        <message><source>%1 µs</source><translation>%1 µs</translation></message>
+        <message><source>Longest waits</source><translation>En uzun beklemeler</translation></message>
+        <message><source>worst observed in the trace</source><translation>izlemede görülen en kötü</translation></message>
+        <message><source>Longest work of the kernel</source><translation>Çekirdeğin en uzun işleri</translation></message>
+        <message><source>on core %1</source><translation>çekirdek %1</translation></message>
+        <message><source>CPU pressure is not available in this kernel (CONFIG_PSI).</source><translation>Bu çekirdekte CPU baskısı okunamıyor (CONFIG_PSI).</translation></message>
+        <message><source>No program had to wait.</source><translation>Hiçbir program beklemedi.</translation></message>
+        <message><source>Scheduler statistics are switched off (kernel.sched_schedstats).</source><translation>Zamanlayıcı istatistikleri kapalı (kernel.sched_schedstats).</translation></message>
+        <message><source>No device gave a wake signal.</source><translation>Hiçbir aygıt uyandırma sinyali vermedi.</translation></message>
+        <message><source>None counted.</source><translation>Hiç sayılmadı.</translation></message>
+        <message><source>Background work of the kernel (%1)</source><translation>Çekirdeğin arka plan işi (%1)</translation></message>
+        <message><source>Running kernel</source><translation>Çalışan çekirdek</translation></message>
+        <message><source>Baseline kernel</source><translation>Referans çekirdek</translation></message>
+        <message><source>Baseline saved</source><translation>Referans kaydı</translation></message>
+        <message><source>Missing</source><translation>Kayıp</translation></message>
+        <message><source>New</source><translation>Yeni</translation></message>
+        <message><source>Unchanged</source><translation>Değişmeyen</translation></message>
+        <message><source>No longer there</source><translation>Artık olmayanlar</translation></message>
+        <message><source>New since the baseline</source><translation>Referanstan sonra gelenler</translation></message>
+        <message><source>Modules and sensors can also come and go with the power mode, with devices you plug in and with drivers that load later.</source><translation>Modüller ve sensörler güç moduna, takılan aygıtlara ve sonradan yüklenen sürücülere göre de değişebilir.</translation></message>
+        <message><source>Save the present kernel as the baseline, change kernels, then measure again.</source><translation>Şimdiki çekirdeği referans olarak kaydedin, çekirdeği değiştirin, sonra yeniden ölçün.</translation></message>
+        <message><source>Nothing is missing.</source><translation>Eksik bir şey yok.</translation></message>
+        <message><source>Nothing new.</source><translation>Yeni bir şey yok.</translation></message>
+        <message><source>awake</source><translation>uyanık</translation></message>
+        <message><source>asleep</source><translation>uykuda</translation></message>
+        <message><source>Connected devices</source><translation>Bağlı aygıtlar</translation></message>
+        <message><source>Problems logged</source><translation>Kayıtlı sorunlar</translation></message>
+        <message><source>Disconnects</source><translation>Kopmalar</translation></message>
+        <message><source>Resets</source><translation>Sıfırlamalar</translation></message>
+        <message><source>Errors</source><translation>Hatalar</translation></message>
+        <message><source>Last event</source><translation>Son olay</translation></message>
+        <message><source>Events day by day</source><translation>Gün gün olaylar</translation></message>
+        <message><source>Devices</source><translation>Aygıtlar</translation></message>
+        <message><source>Port</source><translation>Port</translation></message>
+        <message><source>State</source><translation>Durum</translation></message>
+        <message><source>May sleep</source><translation>Uyuyabilir</translation></message>
+        <message><source>Events</source><translation>Olaylar</translation></message>
+        <message><source>USB controllers</source><translation>USB denetleyicileri</translation></message>
+        <message><source>Port numbers can be reused after reconnecting or rebooting.</source><translation>Port numaraları yeniden takma veya yeniden başlatmadan sonra yeniden kullanılabilir.</translation></message>
+        <message><source>Show all days</source><translation>Tüm günleri göster</translation></message>
+        <message><source>USB power captures</source><translation>USB güç kayıtları</translation></message>
+        <message><source>Boot %1</source><translation>Açılış %1</translation></message>
+        <message><source>newest first</source><translation>önce en yeni</translation></message>
+        <message><source>The saved kernel log has no USB events.</source><translation>Kayıtlı çekirdek günlüğünde USB olayı yok.</translation></message>
+        <message><source>in the saved log</source><translation>kayıtlı günlükte</translation></message>
+        <message><source>Unnamed device</source><translation>Adsız aygıt</translation></message>
+        <message><source>yes</source><translation>evet</translation></message>
+        <message><source>no</source><translation>hayır</translation></message>
+        <message><source>No USB devices are connected.</source><translation>Bağlı USB aygıtı yok.</translation></message>
+        <message><source>USB controllers (%1)</source><translation>USB denetleyicileri (%1)</translation></message>
+        <message><source>No USB runtime power events observed during the capture.</source><translation>Yakalama sırasında USB çalışma zamanı güç olayı görülmedi.</translation></message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>Signal</source><translation>Sinyal</translation></message>
+        <message><source>−50 dBm or better is full, −90 dBm is none.</source><translation>−50 dBm ve üstü tam, −90 dBm sıfır sayılır.</translation></message>
+        <message><source>Receive rate</source><translation>Alma hızı</translation></message>
+        <message><source>Send rate</source><translation>Gönderme hızı</translation></message>
+        <message><source>Repeated packets</source><translation>Yinelenen paketler</translation></message>
+        <message><source>Packets that had to be sent again since the last reading.</source><translation>Son okumadan beri yeniden gönderilmesi gereken paketler.</translation></message>
+        <message><source>Failed</source><translation>Başarısız</translation></message>
+        <message><source>Packets that never got through, since the connection began.</source><translation>Bağlantı kurulduğundan beri hiç ulaşamayan paketler.</translation></message>
+        <message><source>Network</source><translation>Ağ</translation></message>
+        <message><source>Signal over time</source><translation>Zaman içinde sinyal</translation></message>
+        <message><source>signal</source><translation>sinyal</translation></message>
+        <message><source>good from here</source><translation>buradan yukarısı iyi</translation></message>
+        <message><source>weak from here</source><translation>buradan aşağısı zayıf</translation></message>
+        <message><source>Speed of the link over time</source><translation>Zaman içinde bağlantı hızı</translation></message>
+        <message><source>receiving</source><translation>alma</translation></message>
+        <message><source>sending</source><translation>gönderme</translation></message>
+        <message><source>Connection</source><translation>Bağlantı</translation></message>
+        <message><source>Test packets</source><translation>Test paketleri</translation></message>
+        <message><source>“Measure Wi-Fi packet loss” in More actions sends five test packets and shows which come back.</source><translation>“Diğer işlemler” içindeki Wi-Fi paket kaybı ölçümü beş test paketi gönderir ve hangilerinin geri döndüğünü gösterir.</translation></message>
+        <message><source>% of what was sent</source><translation>%, gönderilenin</translation></message>
+        <message><source>+%1 since the last reading</source><translation>son okumadan beri +%1</translation></message>
+        <message><source>connected</source><translation>bağlı</translation></message>
+        <message><source>none</source><translation>yok</translation></message>
+        <message><source>Device</source><translation>Aygıt</translation></message>
+        <message><source>not connected</source><translation>bağlı değil</translation></message>
+        <message><source>Network name</source><translation>Ağ adı</translation></message>
+        <message><source>Band</source><translation>Bant</translation></message>
+        <message><source>Channel</source><translation>Kanal</translation></message>
+        <message><source>%1 MHz</source><translation>%1 MHz</translation></message>
+        <message><source>Channel width</source><translation>Kanal genişliği</translation></message>
+        <message><source>Packets sent</source><translation>Gönderilen paket</translation></message>
+        <message><source>No Wi-Fi device was found.</source><translation>Wi-Fi aygıtı bulunamadı.</translation></message>
+        <message><source>To %1 through %2.</source><translation>%2 üzerinden %1 adresine.</translation></message>
+        <message><source>Fastest %1 ms, average %2 ms, slowest %3 ms.</source><translation>En hızlı %1 ms, ortalama %2 ms, en yavaş %3 ms.</translation></message>
+        <message><source>ICMP filtering can also cause missing replies.</source><translation>ICMP filtreleme de yanıtların eksik kalmasına yol açabilir.</translation></message>
+        <message><source>New dropouts</source><translation>Yeni kesintiler</translation></message>
+        <message><source>Gaps in the sound since the last reading (XRUNs).</source><translation>Son okumadan beri seste oluşan boşluklar (XRUN).</translation></message>
+        <message><source>Since PipeWire started</source><translation>PipeWire başlayalı</translation></message>
+        <message><source>Running streams</source><translation>Çalışan akışlar</translation></message>
+        <message><source>Delay</source><translation>Gecikme</translation></message>
+        <message><source>The time one round of sound lasts: the quantum divided by the rate.</source><translation>Bir ses turunun süresi: quantum bölü örnekleme hızı.</translation></message>
+        <message><source>Busiest node</source><translation>En meşgul düğüm</translation></message>
+        <message><source>Load</source><translation>Yük</translation></message>
+        <message><source>How much of each round is used for work. Close to 100% the sound breaks up.</source><translation>Her turun ne kadarının işle geçtiği. %100’e yaklaşınca ses kesilir.</translation></message>
+        <message><source>New dropouts over time</source><translation>Zaman içinde yeni kesintiler</translation></message>
+        <message><source>new dropouts</source><translation>yeni kesintiler</translation></message>
+        <message><source>Streams</source><translation>Akışlar</translation></message>
+        <message><source>what is playing or recording</source><translation>çalan ya da kaydeden</translation></message>
+        <message><source>Dropouts</source><translation>Kesintiler</translation></message>
+        <message><source>Not running</source><translation>Çalışmayan</translation></message>
+        <message><source>in %1 s</source><translation>%1 sn içinde</translation></message>
+        <message><source>dropout</source><translation>kesinti</translation></message>
+        <message><source>dropouts</source><translation>kesinti</translation></message>
+        <message><source>%1 at rest</source><translation>%1 beklemede</translation></message>
+        <message><source>Node %1</source><translation>Düğüm %1</translation></message>
+        <message><source>error</source><translation>hata</translation></message>
+        <message><source>waiting</source><translation>bekliyor</translation></message>
+        <message><source>Nothing is playing.</source><translation>Hiçbir şey çalmıyor.</translation></message>
+        <message><source>Not running (%1)</source><translation>Çalışmayan (%1)</translation></message>
     </context>
 </TS>
