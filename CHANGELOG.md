@@ -8,6 +8,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed
 - **Incident notebook:** incidents you noted or marked reviewed stay listed after the saved kernel log is cleared or rotated away.
   Notes saved earlier whose log line is already gone are listed too, when they carry a text or a status.
+- **Curve Stability:** the test cards no longer touch the tabs above them.
+- **Latency and wakeups:** the kernel's background work is a second view of the wake-up card, so opening it no longer
+  stretches the page.
+
+### Changed
+- **EDID / VRR:** the technical details stand under Modes & Timing instead of on a tab of their own.
 
 ## [2026.12.0] - 2026-12-23
 

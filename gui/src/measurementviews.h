@@ -89,7 +89,7 @@ private:
     CoreGrid *cores_;
     QLabel *remark_;
     List *programs_, *wakers_, *softirqs_, *waits_, *work_;
-    QWidget *softirqsKey_, *waitsCard_, *workCard_;
+    QWidget *waitsCard_, *workCard_;
 };
 
 class KernelBoard final : public Board {

@@ -292,7 +292,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
 QWidget *CurvePage::testsPage(QWidget *cards) {
     auto *body = new QWidget;
     auto *page = new QVBoxLayout(body);
-    page->setContentsMargins(0, 0, 0, 0);
+    page->setContentsMargins(0, theme::GAP_S, 0, 0);  // the same air under the tabs as the history has
     page->setSpacing(theme::GAP_S);
     page->addWidget(cards);
     auto *group = new QGroupBox(tr("Test Results"));

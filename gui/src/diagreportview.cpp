@@ -988,7 +988,11 @@ void DiagReportView::setReport(const diag::Report &r) {
             {ReportTab::ModuleChanges, tr("Module Changes")},
             {ReportTab::Technical, tr("Technical Details")},
         };
+        // Experimental: the report's own text stands under the modes and timings, not on a page of its own.
+        const bool rawWithModes = theme::experimentalEnabled() && std::any_of(current.tables.cbegin(), current.tables.cend(),
+                                      [](const diag::Table &table) { return table.tab == ReportTab::Modes; });
         for (const auto &[tab, label] : tabs) {
+            if (rawWithModes && tab == ReportTab::Technical) continue;
             const bool hasTables = std::any_of(current.tables.cbegin(), current.tables.cend(),
                                                [tab](const diag::Table &table) { return table.tab == tab; });
             if (tab != ReportTab::Overview && !hasTables && !(tab == ReportTab::Technical && hasRaw)) continue;
@@ -1117,6 +1121,7 @@ void DiagReportView::setReport(const diag::Report &r) {
         addSection(tr("Limits of this check:"), lim);
         overview->addWidget(lim);
     }
+    bool rawUnderModes = false;  // then it takes the spare height of that page
     if (hasRaw) {
         auto *raw = new QPlainTextEdit(current.raw.trimmed());
         raw->setReadOnly(true);
@@ -1126,6 +1131,13 @@ void DiagReportView::setReport(const diag::Report &r) {
         if (auto *technical = tabLayouts.value(ReportTab::Technical)) {
             addSection(tr("Technical details"), raw);
             technical->addWidget(raw, 1);
+        } else if (auto *modes = theme::experimentalEnabled() ? tabLayouts.value(ReportTab::Modes) : nullptr) {
+            auto *card = new QGroupBox(tr("Technical Details"));
+            glyphs::title(card, "table");
+            (new QVBoxLayout(card))->addWidget(raw);
+            addSection(tr("Technical details"), card);
+            modes->addWidget(card, 1);
+            rawUnderModes = true;
         } else {
             auto *toggle = new QPushButton(tr("Show technical details"));
             glyphs::button(toggle, "table");
@@ -1146,7 +1158,7 @@ void DiagReportView::setReport(const diag::Report &r) {
     if (part_ && *part_ != diag::ReportTab::Overview && current.tables.isEmpty()) overview->addWidget(text(tr("The report has no readings of this kind."), "muted"));
     if (tabLayouts.isEmpty()) overview->addStretch(theme::experimentalEnabled() ? 1 : 0);
     for (auto it = tabLayouts.cbegin(); it != tabLayouts.cend(); ++it)
-        if (it.key() != ReportTab::Technical) it.value()->addStretch(theme::experimentalEnabled() ? 1 : 0);
+        if (it.key() != ReportTab::Technical && !(rawUnderModes && it.key() == ReportTab::Modes)) it.value()->addStretch(theme::experimentalEnabled() ? 1 : 0);
     filterReport();
     if (reportTabs_->count()) reportTabs_->setCurrentIndex(restoredTab);
     auto *area = reportTabs_->count() ? static_cast<QScrollArea *>(reportTabs_->currentWidget()) : scroll_;

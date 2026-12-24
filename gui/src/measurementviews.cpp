@@ -779,10 +779,35 @@ LatencyBoard::LatencyBoard() {
     third->body()->addWidget(programs_ = new List(theme::INFO, ms, 6, 6));
     programs_->setAccessible(Words::tr("Programs that waited the most"));
     third->body()->addStretch(1);
+    // One card, two readings, one at a time: it stays as tall as its neighbour whichever is shown, row for row.
     auto *fourth = card(Words::tr("What woke the computer’s devices"), Words::tr("since the last reading"), false);
+    const auto keys = [] {
+        auto *woke = new QPushButton(Words::tr("Wake-ups")), *kernel = new QPushButton(Words::tr("Kernel work"));
+        for (QPushButton *key : {woke, kernel}) { key->setCheckable(true); key->setAutoExclusive(true); }
+        woke->setChecked(true);
+        return std::pair{woke, kernel};
+    };
+    const auto [woke, kernel] = keys();
+    fourth->addKey(pageparts::rail({woke, kernel}));
+    // The neighbour's title line gets the same height from an unseen twin, so the rows of both cards line up.
+    const auto [ghostWoke, ghostWork] = keys();
+    auto *twin = pageparts::rail({ghostWoke, ghostWork});
+    QSizePolicy held = twin->sizePolicy();
+    held.setRetainSizeWhenHidden(true);
+    twin->setSizePolicy(held);
+    twin->setFixedWidth(0);
+    third->addKey(twin);
+    twin->hide();
     const auto times = [](double v) { return v == 1 ? Words::tr("once") : Words::tr("%1 times").arg(number(v)); };
     fourth->body()->addWidget(wakers_ = new List(theme::PURPLE, times, 6, 6));
-    softirqsKey_ = folded(fourth->body(), Words::tr("Background work of the kernel"), softirqs_ = new List(theme::INFO, [](double v) { return Words::tr("%1 per second").arg(figures(v)); }, 10, 10));
+    fourth->body()->addWidget(softirqs_ = new List(theme::INFO, [](double v) { return Words::tr("%1 per second").arg(figures(v)); }, 6, 6));
+    softirqs_->setAccessible(Words::tr("Background work of the kernel"));
+    softirqs_->hide();
+    QObject::connect(kernel, &QPushButton::toggled, fourth, [this, fourth](bool on) {
+        fourth->setTitle(on ? Words::tr("Background work of the kernel") : Words::tr("What woke the computer’s devices"));
+        wakers_->setVisible(!on);
+        softirqs_->setVisible(on);
+    });
     fourth->body()->addStretch(1);
 
     results_ = new cards::Grid(CARD_LEAST, 2);
@@ -828,7 +853,6 @@ void LatencyBoard::present(const Latency &l) {
     programs_->setRows(l.programs, l.counted ? Words::tr("No program had to wait.") : Words::tr("Scheduler statistics are switched off (kernel.sched_schedstats)."));
     wakers_->setRows(l.wakers, Words::tr("No device gave a wake signal."));
     softirqs_->setRows(l.softirqs, Words::tr("None counted."));
-    rename(softirqsKey_, Words::tr("Background work of the kernel (%1)").arg(l.softirqs.size()));
 }
 
 void LatencyBoard::showTrace(const QJsonObject &reply) {

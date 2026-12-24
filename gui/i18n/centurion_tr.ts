@@ -51380,7 +51380,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Scheduler statistics are switched off (kernel.sched_schedstats).</source><translation>Zamanlayıcı istatistikleri kapalı (kernel.sched_schedstats).</translation></message>
         <message><source>No device gave a wake signal.</source><translation>Hiçbir aygıt uyandırma sinyali vermedi.</translation></message>
         <message><source>None counted.</source><translation>Hiç sayılmadı.</translation></message>
-        <message><source>Background work of the kernel (%1)</source><translation>Çekirdeğin arka plan işi (%1)</translation></message>
+        <message><source>Kernel work</source><translation>Çekirdek işi</translation></message>
         <message><source>Running kernel</source><translation>Çalışan çekirdek</translation></message>
         <message><source>Baseline kernel</source><translation>Referans çekirdek</translation></message>
         <message><source>Baseline saved</source><translation>Referans kaydı</translation></message>
