@@ -1277,7 +1277,7 @@ void Page::aboutRecord() {
             for (const QString &k : r.refused) names << titleOf(k);
             words(recordAbout_, tr("Not accepted by the kernel: %1").arg(names.join(QStringLiteral(", "))))->setTextFormat(Qt::PlainText);
         }
-        caption(recordAbout_, tr("What changed"));
+        if (!r.changes.isEmpty()) caption(recordAbout_, tr("What changed"));
         for (const auto &c : r.changes.mid(0, 60)) fact(recordAbout_, titleOf(c.key), QStringLiteral("%1 → %2").arg(c.from.isNull() ? tr("unknown") : shownOf(c.key, c.from), c.to.isNull() ? tr("unknown") : shownOf(c.key, c.to)));
         if (r.changes.size() > 60) words(recordAbout_, tr("and %n more", nullptr, int(r.changes.size() - 60)), "muted");
         // What Autotune learned from it.
