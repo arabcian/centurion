@@ -6,6 +6,7 @@
 // lamps get, and draws marks over keys (outlines, numbers) for the page that owns it. Clicks and drags
 // over keys are reported; what they do is up to the owner.
 #include "canvasviewport.h"
+#include "keylight.h"
 #include "lightingframes.h"
 #include <QColor>
 #include <QHash>
@@ -99,6 +100,9 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
     void leaveEvent(QEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
+    void changeEvent(QEvent *e) override;
+    void hideEvent(QHideEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
 
 private:
@@ -106,6 +110,11 @@ private:
     QRectF place(const QRectF &units) const;
     int keyAt(const QPointF &p) const;
     QString label(int usage) const;
+    /// Experimental: the drawing shared with the profile editor. Its caps are the keys, then the known strip lights.
+    void layBoard();
+    void paintStudio(QPainter &p, const QRegion &dirty);
+    qsizetype boardCaps() const { return keys_.size() + (layout_.roles.isEmpty() ? 0 : strips_.size()); }
+    const lampcanvas::Key &boardKey(qsizetype i) const { return i < keys_.size() ? keys_[i] : strips_[i - keys_.size()]; }
     /// The colour of a cap or bar: the average of its lamps, none while they have no colour.
     std::optional<QColor> color(const lampcanvas::Key &k) const;
 
@@ -114,6 +123,7 @@ private:
     QList<lampcanvas::Key> targets_;  // what can be picked: the keys, then the lights of the strips
     QHash<int, QString> legends_;
     QRectF bounds_;
+    keylight::Board board_;
     QVector<QRgb> colors_;
     QHash<int, Mark> marks_;
     QString placeholder_;

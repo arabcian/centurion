@@ -160,6 +160,7 @@ void KeyboardView::updateToolTip() {
 
 void KeyboardView::changeEvent(QEvent *e) {
     QWidget::changeEvent(e);
+    if (e->type() == QEvent::FontChange) layoutCells();
     if (e->type() != QEvent::EnabledChange) return;
     dragging_ = panning_ = false;
     updateToolTip();
@@ -167,9 +168,22 @@ void KeyboardView::changeEvent(QEvent *e) {
 }
 
 void KeyboardView::setPreview(const QHash<int, QColor> &c, const QSet<int> &a) {
+    if (colors_ == c && animated_ == a) return;
+    if (!theme::experimentalEnabled() || board_.isEmpty() || viewport_.zoom() != 1) {
+        colors_ = c;
+        animated_ = a;
+        update();
+        return;
+    }
+    // Only the keys that changed, and the light around them.
+    QRegion changed;
+    for (qsizetype i = 0; i < cells_.size(); ++i) {
+        const int code = cells_[i].code;
+        if (colors_.value(code) != c.value(code) || animated_.contains(code) != a.contains(code)) changed += board_.reach(i).toAlignedRect();
+    }
     colors_ = c;
     animated_ = a;
-    update();
+    update(changed);
 }
 
 void KeyboardView::setSelection(const QSet<int> &s) {
@@ -183,7 +197,7 @@ bool KeyboardView::hasHeightForWidth() const { return !theme::experimentalEnable
 QSize KeyboardView::sizeHint() const { return theme::experimentalEnabled() ? QSize(520, 300) : QSize(520, heightForWidth(520)); }
 QSize KeyboardView::minimumSizeHint() const { return theme::experimentalEnabled() ? QSize(300, 280) : QSize(300, heightForWidth(300)); }
 
-double KeyboardView::inset() const { return theme::experimentalEnabled() && !map_.isEmpty() ? std::clamp(width() * 0.02, 10.0, 24.0) : 0; }
+double KeyboardView::inset() const { return theme::experimentalEnabled() && !map_.isEmpty() ? keylight::margin(width()) : 0; }
 
 int KeyboardView::heightForWidth(int w) const {
     if (map_.isEmpty()) return 160;
@@ -208,11 +222,27 @@ void KeyboardView::resizeEvent(QResizeEvent *e) {
     layoutCells();
 }
 
+void KeyboardView::hideEvent(QHideEvent *e) {
+    QWidget::hideEvent(e);
+    board_.clear();
+}
+
 void KeyboardView::layoutCells() {
     cells_.clear();
+    board_.clear();
     if (map_.isEmpty() || width()<=2 || height()<=2) return;
     if (!phys_.isEmpty()) layoutPhysical();
     else layoutMatrix();
+}
+
+void KeyboardView::layBoard() {
+    double keyHeight = 20;
+    QList<keylight::Board::Cap> caps;
+    for (const Cell &c : std::as_const(cells_)) {
+        caps.append({c.rect, c.foot, c.bar, c.label});
+        if (!c.bar && c.code == 0x42) keyHeight = c.rect.height();
+    }
+    board_.lay(std::move(caps), keyHeight, inset() * 0.92, font());
 }
 
 void KeyboardView::layoutPhysical() {
@@ -233,6 +263,7 @@ void KeyboardView::layoutPhysical() {
         if (!k.bar) r.adjust(gap, gap, -gap, -gap);
         if (const auto it = index.constFind(k.code); it != index.cend()) {
             Cell &c = cells_[*it];
+            c.foot = r.adjusted(0, -2 * gap, 0, 0);
             const double rad = std::min(5.0, r.height() * 0.18);
             QPainterPath part;
             // extend the part up into the first rect so the union has no seam
@@ -242,14 +273,14 @@ void KeyboardView::layoutPhysical() {
             continue;
         }
         index.insert(k.code, int(cells_.size()));
-        cells_.append({k.code, r, k.bar, k.bar ? QString() : legends_.value(k.code, k.label), {}});
+        cells_.append({k.code, r, k.bar, k.bar ? QString() : legends_.value(k.code, k.label), {}, {}});
     }
     if (logo) {
         const QList<int> codes = [&] { QList<int> v; for (int k : map_.extra) if (k) v << k; return v; }();
         const double w = u * 4, top = y0 + b.height() * rh + rh * 0.35;
         double x = x0 + (u * b.width() - codes.size() * (w + u)) / 2.0 + u / 2;
         for (int k : codes) {
-            cells_.append({k, QRectF(x, top, w, rh * 0.8), false, QStringLiteral("LOGO"), {}});
+            cells_.append({k, QRectF(x, top, w, rh * 0.8), false, QStringLiteral("LOGO"), {}, {}});
             x += w + u;
         }
     }
@@ -269,20 +300,20 @@ void KeyboardView::layoutMatrix() {
             r = horizontal ? QRectF(r.left(), r.center().y() - h * 0.14, r.width(), h * 0.28)
                            : QRectF(r.center().x() - u * 0.14, r.top(), u * 0.28, r.height());
         }
-        cells_.append({s.code, r, bar, bar ? QString() : keyLabel(s.code), {}});
+        cells_.append({s.code, r, bar, bar ? QString() : keyLabel(s.code), {}, {}});
     }
     if (logo) {
         const QList<int> codes = [&] { QList<int> v; for (int k : map_.extra) if (k) v << k; return v; }();
         const double w = u * 4, top = y0 + map_.rows * h + h * 0.35;
         double x = x0 + (u * map_.cols - codes.size() * (w + u)) / 2.0 + u / 2;
         for (int k : codes) {
-            cells_.append({k, QRectF(x, top, w, h * 0.8), false, QStringLiteral("LOGO"), {}});
+            cells_.append({k, QRectF(x, top, w, h * 0.8), false, QStringLiteral("LOGO"), {}, {}});
             x += w + u;
         }
     }
 }
 
-void KeyboardView::paintEvent(QPaintEvent *) {
+void KeyboardView::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     if (cells_.isEmpty()) {
@@ -294,7 +325,7 @@ void KeyboardView::paintEvent(QPaintEvent *) {
     p.translate(width()*(0.5+shift.x),height()*(0.5+shift.y));
     p.scale(viewport_.zoom(),viewport_.zoom());
     p.translate(-width()*0.5,-height()*0.5);
-    if (theme::experimentalEnabled()) { paintStudio(p); return; }
+    if (theme::experimentalEnabled()) { paintStudio(p, e->region()); return; }
     const bool interactive = isEnabled();
     const QColor off(QString::fromLatin1(interactive ? theme::BG3 : theme::BG2)),
         border(QString::fromLatin1(interactive ? theme::BORDER : theme::BORDER_SOFT)),
@@ -347,50 +378,33 @@ void KeyboardView::paintEvent(QPaintEvent *) {
     }
 }
 
-void KeyboardView::paintStudio(QPainter &p) {
+void KeyboardView::paintStudio(QPainter &p, const QRegion &dirty) {
     const bool on = isEnabled();
-    QRectF all;
-    double keyH = 20;
-    for (const Cell &c : std::as_const(cells_)) { all = all.isNull() ? c.rect : all.united(c.rect); if (!c.bar && c.code == 0x42) keyH = c.rect.height(); }
-    const double pad = inset() * 0.92, round = 20;
-    const QRectF deck = all.adjusted(-pad, -pad, pad, pad);
     if (!on) p.setOpacity(0.72);
-    keylight::deck(p, deck, round);
-    p.save();
-    QPainterPath inside;
-    inside.addRoundedRect(deck.adjusted(1, 1, -1, -1), round, round);
-    p.setClipPath(inside);
-    for (const Cell &c : std::as_const(cells_))
-        if (const auto it = colors_.constFind(c.code); it != colors_.cend()) keylight::spill(p, c.rect, *it, keyH, c.bar);
-    p.restore();
-
-    QFont f = font();
-    f.setWeight(QFont::DemiBold);
-    const int legendSize = std::clamp(int(keyH * 0.27), 7, 16);
-    for (const Cell &c : std::as_const(cells_)) {
-        const QColor light = colors_.value(c.code);
-        const double rad = c.bar ? std::min(c.rect.height(), c.rect.width()) / 2 : std::min(9.0, c.rect.height() * 0.20);
-        QPainterPath shape = c.shape;
-        if (shape.isEmpty()) shape.addRoundedRect(c.rect, rad, rad);
-        if (c.bar) keylight::strip(p, shape, light);
-        else keylight::cap(p, shape, light);
-        if (on && sel_.contains(c.code)) {
+    if (board_.isEmpty()) layBoard();
+    board_.paint(p, dirty, [this](qsizetype i) { return colors_.value(cells_[i].code); });
+    if (!on) return;
+    for (qsizetype i = 0; i < cells_.size(); ++i) {
+        const Cell &c = cells_[i];
+        const auto &shape = board_.caps()[i].shape;
+        if (sel_.contains(c.code)) {
             p.fillPath(shape, dials::alpha(keylight::cream(), 0.16));
             p.strokePath(shape, QPen(keylight::night(), 5));
             p.strokePath(shape, QPen(keylight::cream(), 2.4));
+            p.setPen(keylight::cream());
+            QFont f = font();
+            f.setWeight(QFont::DemiBold);
+            f.setPixelSize(std::max(6, board_.caps()[i].size));
+            p.setFont(f);
+            p.drawStaticText(board_.caps()[i].at, board_.caps()[i].text);
         }
-        if (on && c.code == cursor_ && hasFocus()) {
+        if (c.code == cursor_ && hasFocus()) {
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(dials::token(theme::ACCENT), 1.8, Qt::DashLine));
+            const double rad = std::min(9.0, c.rect.height() * 0.20);
             p.drawRoundedRect(c.rect.adjusted(3, 3, -3, -3), rad, rad);
         }
-        if (c.label.isEmpty()) continue;
-        f.setPixelSize(legendSize);
-        while (f.pixelSize() > 6 && QFontMetricsF(f).horizontalAdvance(c.label) > c.rect.width() * 0.84) f.setPixelSize(f.pixelSize() - 1);
-        p.setFont(f);
-        p.setPen(keylight::legend(light));
-        p.drawText(c.rect, Qt::AlignCenter, c.label);
-        if (on && animated_.contains(c.code)) {  // an animated effect: a dotted line along the bottom edge
+        if (!c.bar && animated_.contains(c.code)) {  // an animated effect: a dotted line along the bottom edge
             p.setPen(QPen(dials::alpha(keylight::cream(), 0.55), 1.2, Qt::DotLine));
             const double y = c.rect.bottom() - 4;
             p.drawLine(QPointF(c.rect.left() + c.rect.width() * 0.3, y), QPointF(c.rect.right() - c.rect.width() * 0.3, y));

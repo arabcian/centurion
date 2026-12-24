@@ -6,6 +6,7 @@
 // profile apply immediately (tray and scenes use the same calls).
 #include "kblayout.h"
 #include "canvasviewport.h"
+#include "keylight.h"
 #include "lighting.h"
 #include "lightingaccess.h"
 #include <QPainterPath>
@@ -53,6 +54,7 @@ protected:
     void changeEvent(QEvent *e) override;
     void paintEvent(QPaintEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
+    void hideEvent(QHideEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
@@ -60,13 +62,14 @@ protected:
     void keyPressEvent(QKeyEvent *e) override;
 
 private:
-    struct Cell { int code; QRectF rect; bool bar; QString label; QPainterPath shape; };
+    struct Cell { int code; QRectF rect; bool bar; QString label; QPainterPath shape; QRectF foot; };
     void layoutCells();
     void updateToolTip();
     void layoutMatrix();
     void layoutPhysical();
     double inset() const;        // the case around the keys (Experimental)
-    void paintStudio(QPainter &p);
+    void layBoard();
+    void paintStudio(QPainter &p, const QRegion &dirty);
     QRectF physBounds() const;  // key units, perimeter included
     int codeAt(const QPointF &p) const;
     void touch(int code);
@@ -75,6 +78,7 @@ private:
     QList<kblayout::Key> phys_;      // empty → draw the controller matrix
     QHash<int, QString> legends_;
     QList<Cell> cells_;
+    keylight::Board board_;          // the drawing of the cells (Experimental)
     QHash<int, QColor> colors_;
     QSet<int> animated_, sel_;
     canvasviewport::View viewport_;
