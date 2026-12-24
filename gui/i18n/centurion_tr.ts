@@ -3424,8 +3424,8 @@ RGB klavyelerde parlaklığı Aydınlatma sayfası yönetir; bunun görünür bi
             <translation>Kilit PIN'ini belirle veya değiştir…</translation>
         </message>
         <message>
-            <source>The 4-digit PIN that unlocks Centurion for writing new values. Setting it asks for the administrator password once.</source>
-            <translation>Centurion'ı yeni değer yazmak için açan 4 haneli PIN. Belirlemek yönetici parolasını bir kez sorar.</translation>
+            <source>The PIN that unlocks Centurion for writing new values. Setting it asks for the administrator password once.</source>
+            <translation>Centurion'ı yeni değer yazmak için açan PIN. Belirlemek yönetici parolasını bir kez sorar.</translation>
         </message>
         <message><source>Colour theme. Changes take effect immediately without restarting.</source><translation>Renk teması. Değişiklikler yeniden başlatmadan hemen uygulanır.</translation></message>
         <message><source>Edit opaque RGB colors. Saving applies the palette immediately. Contrast is checked for the main text and panel surfaces.</source><translation>Opak RGB renklerini düzenleyin. Kaydettiğinizde palet hemen uygulanır. Ana metin ve panel yüzeylerinin kontrastı denetlenir.</translation></message>
@@ -39404,10 +39404,10 @@ Kayıt kimliği: %6
         <message>
             <source>Writing new values (undervolt, curves, power limits, kernel tunables) needs an unlock PIN.
 
-Set a 4-digit PIN now? The administrator password is asked once to store it.</source>
+Set a 6–12 digit PIN now? The administrator password is asked once to store it.</source>
             <translation>Yeni değer yazmak (undervolt, eğriler, güç sınırları, çekirdek ayarları) bir kilit PIN'i gerektirir.
 
-Şimdi 4 haneli bir PIN belirlensin mi? Kaydetmek için yönetici parolası bir kez sorulur.</translation>
+Şimdi 6–12 haneli bir PIN belirlensin mi? Kaydetmek için yönetici parolası bir kez sorulur.</translation>
         </message>
         <message>
             <source>Too many wrong PINs: the PIN is disabled. Set a new one (administrator password)?</source>
@@ -39422,20 +39422,24 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <translation>Centurion kilidini aç</translation>
         </message>
         <message>
-            <source>PIN (4 digits):</source>
-            <translation>PIN (4 hane):</translation>
+            <source>PIN (4 or 6–12 digits):</source>
+            <translation>PIN (4 veya 6–12 hane):</translation>
         </message>
         <message>
-            <source>The PIN is 4 digits.</source>
-            <translation>PIN 4 hanelidir.</translation>
+            <source>Enter 4 or 6–12 digits.</source>
+            <translation>4 veya 6–12 rakam girin.</translation>
+        </message>
+        <message>
+            <source>A new PIN must contain 6–12 digits.</source>
+            <translation>Yeni PIN 6–12 rakam içermelidir.</translation>
         </message>
         <message>
             <source>Set unlock PIN</source>
             <translation>Kilit PIN'ini belirle</translation>
         </message>
         <message>
-            <source>New PIN (4 digits):</source>
-            <translation>Yeni PIN (4 hane):</translation>
+            <source>New PIN (6–12 digits):</source>
+            <translation>Yeni PIN (6–12 hane):</translation>
         </message>
         <message>
             <source>The same PIN again:</source>
@@ -50442,8 +50446,8 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
         <translation>Centurion kilidini aç</translation>
     </message>
     <message>
-        <source>Choose a 4-Digit PIN</source>
-        <translation>4 Haneli Bir PIN Seçin</translation>
+        <source>Choose a 6–12 Digit PIN</source>
+        <translation>6–12 Haneli Bir PIN Seçin</translation>
     </message>
     <message>
         <source>Enter Your PIN</source>
@@ -50458,12 +50462,12 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
         <translation>Centurion’u kilitleyene veya boşta bırakana kadar yazmanın kilidini açar.</translation>
     </message>
     <message>
-        <source>New PIN (4 digits):</source>
-        <translation>Yeni PIN (4 hane):</translation>
+        <source>New PIN (6–12 digits):</source>
+        <translation>Yeni PIN (6–12 hane):</translation>
     </message>
     <message>
-        <source>PIN (4 digits):</source>
-        <translation>PIN (4 hane):</translation>
+        <source>PIN (4 or 6–12 digits):</source>
+        <translation>PIN (4 veya 6–12 hane):</translation>
     </message>
     <message>
         <source>The same PIN again</source>

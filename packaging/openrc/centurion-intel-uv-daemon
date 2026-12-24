@@ -12,6 +12,7 @@ description="Centurion Intel undervolt daemon"
 command="@BINDIR@/centurion-intel-uv"
 command_args="daemon"
 command_background="yes"
+no_new_privs="yes"
 pidfile="/run/${RC_SVCNAME}.pid"
 output_log="/var/log/centurion-intel-uv.log"
 error_log="/var/log/centurion-intel-uv.log"
@@ -29,7 +30,7 @@ reload() {
 }
 
 start_pre() {
-	"@LIBEXEC@/centurion-boot-guard" check 2>/dev/null && return 0
-	ewarn "Centurion boot presets are paused after a crashed boot — resume them in the app (Home)"
+	reason=$("@LIBEXEC@/centurion-boot-guard" check 2>&1) && return 0
+	ewarn "${reason:-Centurion boot guard check failed; presets paused}"
 	return 1
 }

@@ -1,6 +1,6 @@
 #pragma once
 // Unlock PIN (crates/centurion-helpers/src/unlock.rs). The helpers that write new values to the hardware or
-// the kernel refuse unless this window was unlocked with the user's 4-digit PIN. The PIN is checked by root
+// the kernel refuse unless this window was unlocked with the user's PIN. The PIN is checked by root
 // (tune-profile-helper "unlock"); this object only keeps what the window shows and asks for it.
 //
 //   locked   -> the lock button asks for the PIN; no PIN yet: set one first
@@ -36,7 +36,7 @@ public:
     /// Sets a new PIN (administrator password), then unlocks with it.
     void changePin(QWidget *parent);
     /// Replaces the plain input dialogs. Gets the note to show and whether a new PIN is wanted (it then asks for it
-    /// twice itself); answers with four digits, or nothing when cancelled.
+    /// twice itself); answers with the PIN, or nothing when cancelled.
     using Prompt = std::function<QString(QWidget *parent, const QString &note, bool create)>;
     static void setPrompt(Prompt prompt);
 

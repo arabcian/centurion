@@ -39,7 +39,7 @@
  * Exception: netguard-helper (com.centurion.netguard) changes the
  * network guard's whitelist/blacklist. The programs it guards run as the same
  * user, so a silent grant would let one of them whitelist itself: it always
- * gets AUTH_ADMIN_KEEP (password, then polkit's cache window), at every level.
+ * gets AUTH_ADMIN (password for every operation), at every level.
  *
  * Exception: backup-helper (com.centurion.backup) writes a system
  * image (a copy of every file, /etc/shadow included) and restores one over a
@@ -49,8 +49,7 @@
  * Exception: sysadmin-helper (com.centurion.sysadmin) changes runtime system settings
  * for the Health tools (the configuration files moved to sysadmin-config-helper, below).
  * A silent grant would let any program running as the user change them, so it never
- * gets a silent grant: AUTH_ADMIN_KEEP (password, then polkit's cache window) for a
- * wheel/sudo admin at the machine, AUTH_ADMIN (password every time) for everyone else.
+ * gets a silent grant: AUTH_ADMIN (password every time) for all callers.
  *
  * Exception: sysadmin-config-helper (com.centurion.sysadmin.config) writes the configuration files
  * themselves (/etc/fstab, sysctl, modprobe, udev), loads and unloads kernel modules and sets NVIDIA driver
@@ -70,11 +69,9 @@
  * Single tier (no install-time choice): a wheel or sudo admin, local and
  * active, runs the helpers without a password. There is no longer a "security
  * level" knob -- the graduated auth_admin_keep / preset-only tiers were removed.
- * The three exceptions above (firmware-persistent writes, system backup/restore,
- * network-guard rules) still always ask, because they can brick the machine,
- * expose /etc/shadow, or let a guarded program whitelist itself.
+ * The six exceptions above always require a fresh administrator authorization.
  *
- * Action ids are matched against an explicit allowlist (ACTION_IDS plus the three
+ * Action ids are matched against an explicit allowlist (ACTION_IDS plus the six
  * exceptions above), not by the com.centurion. prefix; unlisted ids in that
  * namespace get AUTH_ADMIN. When adding an action to com.centurion.policy, add its
  * id here too (install.sh checks this).
@@ -94,11 +91,9 @@ var HELPERS = ["fwattr-helper", "legion-profile-helper", "ryzen-co-helper",
     return "@LIBEXEC@/" + h;
 });
 // Explicit allowlist of the action ids this file may treat as "ours" (the ones
-// in com.centurion.policy, minus the firmware / backup / netguard actions that
-// are handled first above). There is deliberately no com.centurion.* prefix
+// in com.centurion.policy, minus the six sensitive actions handled first below). There is deliberately no com.centurion.* prefix
 // match: a new action that is not listed here -- or an id someone else
-// registers under the namespace -- never inherits the silent / auth_admin_keep
-// grant. install.sh refuses to install if the policy has an id missing from
+// registers under the namespace -- never inherits the silent grant. install.sh refuses to install if the policy has an id missing from
 // this list or from the special ones below.
 var ACTION_IDS = ["com.centurion.fwattr.write", "com.centurion.nvcurve.set-params",
                   "com.centurion.nvcurve.sensors", "com.centurion.ec.sensors", "com.centurion.health.read",
@@ -139,16 +134,15 @@ polkit.addRule(function (action, subject) {
         (action.id === "org.freedesktop.policykit.exec" && action.lookup("program") === TUNE_ADMIN_HELPER)) {
         return polkit.Result.AUTH_ADMIN;
     }
-    // Network guard rules: never silent, the password is kept for polkit's cache window.
+    // Network guard rules: fresh authorization for every operation.
     if (action.id === NETGUARD_ACTION ||
         (action.id === "org.freedesktop.policykit.exec" && action.lookup("program") === NETGUARD_HELPER)) {
-        return adminAtConsole(subject) ? polkit.Result.AUTH_ADMIN_KEEP : polkit.Result.AUTH_ADMIN;
+        return polkit.Result.AUTH_ADMIN;
     }
-    // System configuration: never silent; the password is kept for polkit's cache window only for an
-    // admin at the machine. SSH, other seats and service accounts are asked every time.
+    // Runtime system administration: fresh authorization for every operation.
     if (action.id === SYSADMIN_ACTION ||
         (action.id === "org.freedesktop.policykit.exec" && action.lookup("program") === SYSADMIN_HELPER)) {
-        return adminAtConsole(subject) ? polkit.Result.AUTH_ADMIN_KEEP : polkit.Result.AUTH_ADMIN;
+        return polkit.Result.AUTH_ADMIN;
     }
     // Any other com.centurion.* id is unknown to this file: password, never cached, never silent.
     if (action.id.indexOf("com.centurion.") === 0 && ACTION_IDS.indexOf(action.id) < 0) {

@@ -90,6 +90,10 @@ jobs:
       - run: python3 tests/test_session_audit_static.py
       - run: python3 tests/gentoo_manifest_static_test.py
       - run: python3 tests/test_lpm_collect.py
+      - run: sudo apt-get install -y --no-install-recommends acpica-tools
+      - run: python3 tests/test_lpm_collect_privacy.py
+      - run: python3 tests/test_nov2026_security_fixes_static.py
+      - run: python3 tests/test_security_2026_12_24.py
       - name: Visual comparison artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

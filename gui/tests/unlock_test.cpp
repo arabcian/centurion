@@ -59,12 +59,12 @@ int main(int argc, char **argv) {
     window.show();
     auto &manager = unlock::Manager::instance();
 
-    auto enterPin = [&] {
+    auto enterPin = [&](const QString &pin = QStringLiteral("1234")) {
         manager.requestUnlock(&window);
         if (pendingOp != QStringLiteral("pin_status") || !pendingReply) return false;
-        QTimer::singleShot(0, &window, [] {
+        QTimer::singleShot(0, &window, [pin] {
             if (auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget())) {
-                dialog->setTextValue(QStringLiteral("1234"));
+                dialog->setTextValue(pin);
                 dialog->accept();
             }
         });
@@ -82,7 +82,7 @@ int main(int argc, char **argv) {
     reply({{"ok", true}, {"locked", true}, {"scenes_only", true}});
     if (manager.unlocked() || pendingReply || manager.canWrite(oldSession) || manager.canWrite(0)) return 4;
 
-    if (!enterPin()) return 5;
+    if (!enterPin(QStringLiteral("123456789012"))) return 5;
     manager.lock(true);
     reply({{"ok", true}, {"unlocked", true}});
     if (manager.unlocked() || pendingOp != QStringLiteral("lock") || !pendingReply) return 6;

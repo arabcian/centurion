@@ -18,31 +18,33 @@
 namespace pindialog {
 
 namespace {
-constexpr int DIGITS = 4, BOX = 54, GAP = 12;
+constexpr int DIGITS = 12, BOX = 24, GAP = 3;
 
-/// A password field of four digits, drawn as four boxes. Typing, pasting and accessibility are the line edit's own.
+/// A variable-length PIN field, drawn as twelve boxes. Typing, pasting and accessibility are the line edit's own.
 class PinField final : public QLineEdit {
 public:
     explicit PinField(const QString &name) {
         setObjectName(QStringLiteral("pinField"));  // its height is the style sheet's
         setAccessibleName(name);
         setEchoMode(QLineEdit::Password);
-        setMaxLength(DIGITS);
-        setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{0,4}")), this));
+        setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[0-9]{0,12}")), this));
         setInputMethodHints(Qt::ImhDigitsOnly | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
         setContextMenuPolicy(Qt::NoContextMenu);
         setFixedSize(DIGITS * BOX + (DIGITS - 1) * GAP + 8, BOX + 14);
         setCursor(Qt::ArrowCursor);
     }
     void setWrong(bool on) { if (wrong_ != on) { wrong_ = on; update(); } }
-    bool full() const { return text().size() == DIGITS; }
+    bool valid(bool create) const {
+        const auto n = text().size();
+        return (!create && n == 4) || (n >= 6 && n <= DIGITS);
+    }
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         if (!isEnabled()) p.setOpacity(0.55);
         const QColor ink = dials::token(wrong_ ? theme::DANGER : theme::ACCENT);
-        const int filled = int(text().size()), at = std::min(filled, DIGITS - 1);
+        const int filled = std::min(int(text().size()), DIGITS), at = std::min(filled, DIGITS - 1);
         for (int i = 0; i < DIGITS; ++i) {
             const QRectF box(4 + i * (BOX + GAP), 7, BOX, BOX);
             const bool here = hasFocus() && i == at;
@@ -68,10 +70,10 @@ private:
 
 /// Digits a stranger tries first: all alike, or a run up or down.
 bool easy(const QString &pin) {
-    if (pin.size() != DIGITS) return false;
+    if (pin.size() < 4) return false;
     const int step = pin[1].digitValue() - pin[0].digitValue();
     if (std::abs(step) > 1) return false;
-    for (int i = 2; i < DIGITS; ++i) if (pin[i].digitValue() - pin[i - 1].digitValue() != step) return false;
+    for (int i = 2; i < pin.size(); ++i) if (pin[i].digitValue() - pin[i - 1].digitValue() != step) return false;
     return true;
 }
 }  // namespace
@@ -95,7 +97,7 @@ QString ask(QWidget *parent, const QString &note, bool create) {
         v->addWidget(label, 0, Qt::AlignHCenter);
         return label;
     };
-    words(create ? tr("Choose a 4-Digit PIN") : tr("Enter Your PIN"), "cardTitle");
+    words(create ? tr("Choose a 6–12 Digit PIN") : tr("Enter Your PIN"), "cardTitle");
     // A note that comes back with the prompt says what went wrong; for a new PIN it says why one is needed.
     QLabel *said = words(!note.isEmpty() ? note : create ? tr("The administrator password is asked once to store it.")
                                                          : tr("Unlocks writing until you lock Centurion or leave it idle."), "muted");
@@ -104,7 +106,7 @@ QString ask(QWidget *parent, const QString &note, bool create) {
         said->setStyleSheet(color ? QStringLiteral("color:%1").arg(QLatin1String(color)) : QString());
     };
     if (!note.isEmpty() && !create) say(note, theme::DANGER);
-    auto *first = new PinField(create ? tr("New PIN (4 digits):") : tr("PIN (4 digits):"));
+    auto *first = new PinField(create ? tr("New PIN (6–12 digits):") : tr("PIN (4 or 6–12 digits):"));
     v->addWidget(first, 0, Qt::AlignHCenter);
     PinField *second = nullptr;
     if (create) {
@@ -129,30 +131,23 @@ QString ask(QWidget *parent, const QString &note, bool create) {
     if (!create) {
         QObject::connect(first, &QLineEdit::textChanged, &dialog, [&, first, confirm] {
             first->setWrong(false);
-            confirm->setEnabled(first->full());
-            if (first->full()) dialog.accept();  // the fourth digit is the answer
+            confirm->setEnabled(first->valid(false));
         });
     } else {
         const auto check = [=] {
-            const bool both = first->full() && second->full(), same = first->text() == second->text();
+            const bool both = first->valid(true) && second->valid(true), same = first->text() == second->text();
             second->setWrong(both && !same);
             confirm->setEnabled(both && same);
             if (both && !same) say(tr("The two PINs differ. Type the second one again."), theme::DANGER);
-            else if (first->full() && easy(first->text())) say(tr("This PIN is easy to guess. You can use it, but another one is safer."), theme::WARN);
+            else if (first->valid(true) && easy(first->text())) say(tr("This PIN is easy to guess. You can use it, but another one is safer."), theme::WARN);
             else say(calm, nullptr);
         };
-        QObject::connect(first, &QLineEdit::textChanged, &dialog, [=] {
-            check();
-            if (first->full() && !second->full()) second->setFocus();
-        });
-        QObject::connect(second, &QLineEdit::textChanged, &dialog, [=] {
-            check();
-            if (second->text().isEmpty()) return;
-            if (second->full() && first->text() != second->text()) second->selectAll();  // the next digit starts it over
-        });
+        QObject::connect(first, &QLineEdit::textChanged, &dialog, check);
+        QObject::connect(second, &QLineEdit::textChanged, &dialog, check);
     }
     first->setFocus();
-    return dialog.exec() == QDialog::Accepted ? first->text() : QString();
+    return dialog.exec() == QDialog::Accepted && first->valid(create)
+        && (!create || (second && second->text() == first->text())) ? first->text() : QString();
 }
 
 void install() { unlock::Manager::setPrompt(ask); }
