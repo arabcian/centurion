@@ -81,9 +81,12 @@ const NOISE_NU: f64 = 4.0;
 /// Degrees of freedom of the Student-t prior of the main coefficients (a Cauchy prior, the usual weakly
 /// informative one): most knobs do next to nothing and a few do a lot, which one common scale cannot say.
 const MAIN_NU: f64 = 1.0;
-/// Rounds the noise weights and prior scales are updated at most, and the largest relative change that ends them.
+/// Rounds the noise weights and prior scales are updated at most, and the largest relative change that ends
+/// them. Fewer where the result is only a step on the way: before the second search, and in the screening fit.
 const EM_ROUNDS: usize = 12;
-const EM_TOL: f64 = 0.02;
+const EM_ROUNDS_FIRST: usize = 6;
+const EM_ROUNDS_SCREEN: usize = 4;
+const EM_TOL: f64 = 0.05;
 /// Version of the model code: part of every kept fit's key (`input_hash`), with the constants above.
 /// Bump it whenever a change alters what a fit of the same rows is - the kernel, the nuisance terms,
 /// the outlier reweighting, the `var_scale` formula, the screening - so fits kept by an older build
@@ -1030,10 +1033,10 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     // weight from its own expected squared residual, every main step a prior scale from its own expected
     // squared coefficient (EM; each round is one factorisation), and the noise follows the weights. It
     // starts from the hyperparameters alone, so a kept start gives the same fit again, bit for bit.
-    let mix = |start: Hyper, k: Vec<f64>| -> Option<Mixture> {
+    let mix = |start: Hyper, k: Vec<f64>, rounds: usize| -> Option<Mixture> {
         let (mut h, mut w, mut wide) = (start, w0.clone(), ones.clone());
         let mut res = eval(&h, &w, &wide, k).ok()?;
-        for round in 0..EM_ROUNDS {
+        for round in 0..rounds {
             let mut moved = 0.0f64;
             let d = inv_diag(&res.1, n);
             let (s2, mut sum) = (h.sigma * h.sigma, 0.0);
@@ -1048,9 +1051,9 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
             h.sigma = (sum / n as f64).sqrt();
             h = h.clamp();
             let main = h.main * h.main;
-            for (st, l) in steps.iter().zip(wide.iter_mut()) {
+            let post = crate::par::map(steps.len(), |i| steps[i].posterior(main * steps[i].len * wide[i], &res.1, &res.2, n));
+            for ((st, l), (b, v)) in steps.iter().zip(wide.iter_mut()).zip(post) {
                 let unit = main * st.len;
-                let (b, v) = st.posterior(unit * *l, &res.1, &res.2, n);
                 // The first look is at the estimate without shrinkage: from the shrunk one, a large effect
                 // under a narrow prior never shows that the prior is too narrow for it.
                 let e2 = if round == 0 { (b / (1.0 - v / (unit * *l)).max(0.02)).powi(2) } else { b * b + v };
@@ -1071,15 +1074,21 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
         for _ in 0..passes { search(&mut h, &mut res, &w0, &ones); }
         start = Hyper { sigma: h.sigma * ((NOISE_NU - 2.0) / NOISE_NU).sqrt(), ..h }.clamp();
     }
-    let mut m = mix(start, res.1)?;
+    // The screening fit (mains only) just ranks the knobs: a fresh one is searched once.
+    let screening = order == 1;
+    // From a kept start there was no search yet: one more, should the first one move.
+    let again = match init { None if screening => 0, Some(_) if passes > 0 => passes + 1, _ => passes };
+    let rounds = if screening { EM_ROUNDS_SCREEN } else { EM_ROUNDS };
+    let mut m = mix(start, res.1, if again > 0 { rounds.min(EM_ROUNDS_FIRST) } else { rounds })?;
     // Searched again under the weights and scales the mixture found. A search that moves nothing leaves the
     // start as it was: the next one from it then settles at once.
-    for _ in 0..passes {
+    for _ in 0..again {
         let before = m.h;
         search(&mut m.h, &mut m.res, &m.w, &m.wide);
-        if m.h == before { break; }
-        start = m.h;
-        m = mix(start, m.res.1)?;
+        let moved = m.h != before;
+        if moved { start = m.h; }
+        m = mix(start, m.res.1, rounds)?;
+        if !moved { break; }
     }
     let Mixture { mut h, w, wide, mut res } = m;
     // The weights carry the full precision of the runs they trust; a location under t noise is known with
@@ -1456,7 +1465,7 @@ pub fn input_hash(factors: &[Factor], rows: &[Row], inits: &[Option<Hyper>]) -> 
 /// What a fit depends on besides its input: the model code's version and its fixed constants.
 fn model_stamp() -> Vec<u8> {
     let mut v: Vec<u8> = MODEL_VERSION.to_le_bytes().to_vec();
-    for x in [DRIFT_SD, OU_TAU, TEMP_SD, BUDGET_SD, RISK_Z, NOISE_NU, MAIN_NU, EM_ROUNDS as f64, EM_TOL] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
+    for x in [DRIFT_SD, OU_TAU, TEMP_SD, BUDGET_SD, RISK_Z, NOISE_NU, MAIN_NU, EM_ROUNDS as f64, EM_ROUNDS_FIRST as f64, EM_ROUNDS_SCREEN as f64, EM_TOL] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
     v.extend_from_slice(&(fit_row_cap() as u32).to_le_bytes());
     v.push(feature_flag("CENTURION_GP_COARSE") as u8);
     // A rollback must not silently reuse a fit built in the alternate path.
