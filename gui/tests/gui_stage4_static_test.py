@@ -37,9 +37,9 @@ class Stage4(unittest.TestCase):
         self.assertIn('(previous == 1 ? 24 : 0)',s('workspacefields.h'))
         self.assertIn('home/experimentalPanelOrder',h)
         self.assertIn('visible==lastVisible',h)
-        self.assertIn('sample.ms - previousMs > 6000',t)
-        self.assertIn('samples_.size() > 2048',t)
-        self.assertIn('now - samples_.constLast().ms <= 6000',t)
+        self.assertIn('it->ms - previousMs > 6000',t)
+        self.assertIn('samples.size() > 2048',t)
+        self.assertIn('log_->clock.elapsed() - samples_.constLast().ms > 6000',t)
     def test_restart_guard(self):
         m=s('mainwindow.cpp');t=s('theme.cpp')
         self.assertIn('g_restartGuard && !g_restartGuard()',t)

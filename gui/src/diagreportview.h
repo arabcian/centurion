@@ -22,6 +22,7 @@ public:
     explicit DiagReportView(QWidget *parent = nullptr);
     void setReport(const diag::Report &r);
     /// A line in place of a report (before the first run, while one runs, or when it could not run).
+    bool hasReport() const { return hasReport_; }
     void setMessage(const QString &text);
     const diag::Report &report() const { return report_; }
     /// Sets the findings/readings search from outside (Evidence Lab incident focus).

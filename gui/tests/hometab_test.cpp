@@ -35,6 +35,10 @@
 #include <unistd.h>
 #include "../src/quickpanel.h"
 #include "../src/hometab.h"
+#include "../src/fancurvedialog.h"
+#include "../src/lampcanvas.h"
+#include "../src/pindialog.h"
+#include "lamplayout319.h"
 #include "../src/dbusapi.h"
 #include <QDBusConnectionInterface>
 #include <QDBusPendingReply>
@@ -2588,6 +2592,106 @@ static void optimizeLazyTest() {
     qunsetenv("CENTURION_TUNE_FAKE");
 }
 
+// Experimental: the fan curve editor, the PIN window and the shared keyboard drawing.
+static void studioWidgetsTest() {
+    CHECK(theme::experimentalEnabled());
+    using Curve = QVector<int>;
+    CHECK(fancurve::valid({1, 1, 2, 2, 3, 3, 4, 4, 6, 8}));
+    CHECK(!fancurve::valid({1, 1, 2, 2, 3, 3, 4, 2, 6, 8}) && !fancurve::valid({1, 2, 3}) && !fancurve::valid({1, 1, 1, 1, 1, 1, 1, 1, 1, 1}));
+    CHECK(fancurve::valid(fancurve::legal({9, 1, 0, 20, 3, 3, 3, 3, 3, 3})));
+    CHECK(fancurve::fromText(QStringLiteral("[1, 1, 2, 2, 3, 3, 4, 4, 6, 8]")) == Curve({1, 1, 2, 2, 3, 3, 4, 4, 6, 8}));
+    CHECK(fancurve::fromText(QStringLiteral("1 1 2 2 3 3 4 4 6")).isEmpty() && fancurve::fromText(QStringLiteral("not a curve")).isEmpty());
+
+    FanCurveWidget chart;
+    chart.resize(700, 320);
+    const Curve held{1, 1, 2, 2, 3, 3, 4, 4, 6, 8};
+    chart.setLevels(held);
+    CHECK(!chart.canUndo() && !chart.canRedo());
+    const auto type = [&](int key) {
+        QKeyEvent down(QEvent::KeyPress, key, Qt::NoModifier);
+        QApplication::sendEvent(&chart, &down);
+    };
+    type(Qt::Key_Home);
+    type(Qt::Key_Up);
+    CHECK(chart.levels().first() == 2 && fancurve::valid(chart.levels()) && chart.canUndo());
+    type(Qt::Key_PageUp);
+    CHECK(chart.levels() == chart.shifted(0) && fancurve::valid(chart.levels()) && chart.levels() != held);
+    while (chart.canUndo()) chart.undo();
+    CHECK(chart.levels() == held && chart.canRedo());
+    chart.redo();
+    CHECK(chart.levels().first() == 2);
+    chart.setDraft(held);
+    CHECK(chart.canUndo() && !chart.canRedo());
+    CHECK(fancurve::valid(chart.shifted(-20)) && fancurve::valid(chart.shifted(20)));
+    chart.setReadOnly(true);
+    type(Qt::Key_Up);
+    CHECK(chart.levels() == held);
+
+    // Four digits are accepted without a key press; a new PIN is asked twice in the same window.
+    const auto enter = [](const QStringList &pins, bool create) {
+        QTimer::singleShot(50, qApp, [pins] {
+            QWidget *window = QApplication::activeModalWidget();
+            CHECK(window);
+            const auto boxes = window->findChildren<QLineEdit *>(QStringLiteral("pinField"));
+            CHECK(boxes.size() == pins.size());
+            for (const QChar c : pins.join(QString())) {
+                QWidget *at = window->focusWidget();
+                CHECK(at);
+                QKeyEvent down(QEvent::KeyPress, Qt::Key_0 + c.digitValue(), Qt::NoModifier, QString(c));
+                QApplication::sendEvent(at, &down);
+            }
+            // What was refused stays open.
+            if (window->isVisible()) QTimer::singleShot(0, window, [window] { static_cast<QDialog *>(window)->reject(); });
+        });
+        return pindialog::ask(nullptr, {}, create);
+    };
+    CHECK(enter({QStringLiteral("2580")}, false) == QStringLiteral("2580"));
+    CHECK(enter({QStringLiteral("2580"), QStringLiteral("2581")}, true).isEmpty());
+
+    // A keyboard whose colours changed in part looks like one that was drawn at once, and a hidden one keeps no drawing.
+    const auto layout = lighting::streamLayout(lamps319());
+    QVector<QRgb> first(layout.lamps.size()), second;
+    for (qsizetype i = 0; i < first.size(); ++i) first[i] = QColor::fromHsv(int(i * 7 % 360), 220, 255).rgb();
+    second = first;
+    for (int i = 20; i < 26; ++i) second[i] = qRgb(255, 0, 0);
+    LampCanvas live, whole;
+    for (LampCanvas *canvas : {&live, &whole}) {
+        canvas->setAttribute(Qt::WA_DontShowOnScreen);
+        canvas->resize(900, 480);
+        canvas->setLampLayout(layout);
+        canvas->show();
+    }
+    whole.setColors(second);
+    live.setColors(first);
+    QImage kept(live.size(), QImage::Format_ARGB32_Premultiplied);
+    kept.fill(Qt::black);
+    live.render(&kept, {}, {}, {});
+    struct Region : QObject {
+        QRegion painted;
+        bool eventFilter(QObject *, QEvent *e) override {
+            if (e->type() == QEvent::Paint) painted += static_cast<QPaintEvent *>(e)->region();
+            return false;
+        }
+    } region;
+    QApplication::processEvents();
+    live.installEventFilter(&region);
+    live.setColors(second);
+    QApplication::processEvents();
+    const QRegion part = region.painted;
+    CHECK(!part.isEmpty() && part.boundingRect().width() < live.width() / 2);  // only around the changed keys
+    live.render(&kept, part.boundingRect().topLeft(), part, {});
+    QImage expected(whole.size(), QImage::Format_ARGB32_Premultiplied);
+    expected.fill(Qt::black);
+    whole.render(&expected, {}, {}, {});
+    qsizetype off = 0;
+    for (int y = 0; y < kept.height(); ++y)
+        for (int x = 0; x < kept.width(); ++x) {
+            const QRgb a = kept.pixel(x, y), b = expected.pixel(x, y);
+            off += std::abs(qRed(a) - qRed(b)) + std::abs(qGreen(a) - qGreen(b)) + std::abs(qBlue(a) - qBlue(b)) > 12;
+        }
+    CHECK(off == 0);
+}
+
 int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp
 int sceneEngineTest(int argc, char **argv);
 
@@ -2599,6 +2703,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && QByteArray(argv[1]) == "--scenes") return sceneEngineTest(argc, argv);
     QApplication app(argc, argv);
     if (app.arguments().contains("--setup-wizard")) setupWizardTest();
+    else if (app.arguments().contains("--studio-widgets")) studioWidgetsTest();
     else if (app.arguments().contains("--optimize-lazy")) optimizeLazyTest();
     else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();

@@ -54,6 +54,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QFrame>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -106,6 +107,7 @@ QLabel *text(const QString &s, const char *tone = nullptr) {
 QWidget *findingCard(const diag::Finding &f, DiagReportView *view) {
     auto *card = new QFrame;
     card->setObjectName(QStringLiteral("diagCard"));
+    if (theme::experimentalEnabled()) card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     if (theme::experimentalEnabled()) card->setStyleSheet(QStringLiteral("QFrame#diagCard{border-left:3px solid %1}").arg(color(f.level)));
     else card->setStyleSheet(QStringLiteral("QFrame#diagCard{background:%1;border:1px solid %2;border-left:3px solid %3;border-radius:8px}"
                                        "QFrame#diagCard QLabel{background:transparent;border:none}")
@@ -340,18 +342,35 @@ void inspectAcpiNotifications(QWidget *owner, const diag::Table &inventory, std:
 }
 
 QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &hardwareState) {
-    auto *box = new QWidget;
-    auto *col = new QVBoxLayout(box);
-    col->setContentsMargins(0, 4, 0, 0);
-    col->setSpacing(3);
-    auto *title = text(t.title);
-    title->setWordWrap(false);  // a wrapping label in a scroll area reserves height it does not use
-    QFont bold = title->font();
-    bold.setBold(true);
-    title->setFont(bold);
-    col->addWidget(title);
+    const bool studio = theme::experimentalEnabled();
+    QWidget *box = nullptr;
+    QVBoxLayout *col = nullptr;
+    if (studio) {  // a card like the others, with its name in the middle
+        auto *card = new QGroupBox(QString(t.title).replace(QLatin1Char('&'), QStringLiteral("&&")));
+        glyphs::title(card, "table");
+        box = card;
+        col = new QVBoxLayout(card);
+        col->setSpacing(theme::GAP_S);
+        // As tall as its rows: the free height belongs under the last card, not between title and table.
+        card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    } else {
+        box = new QWidget;
+        col = new QVBoxLayout(box);
+        col->setContentsMargins(0, 4, 0, 0);
+        col->setSpacing(3);
+        auto *title = text(t.title);
+        title->setWordWrap(false);  // a wrapping label in a scroll area reserves height it does not use
+        QFont bold = title->font();
+        bold.setBold(true);
+        title->setFont(bold);
+        col->addWidget(title);
+    }
     if (t.rows.isEmpty()) {
-        col->addWidget(text(QCoreApplication::translate("diag", "(nothing to list)"), "muted"));
+        {
+        auto *none = text(QCoreApplication::translate("diag", "(nothing to list)"), "muted");
+        if (studio) none->setAlignment(Qt::AlignCenter);
+        col->addWidget(none);
+    }
     } else {
         auto *tree = new QTreeWidget;
         int columns = qMax(1, int(t.headers.size()));
@@ -401,7 +420,7 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
     if (!t.rows.isEmpty() && t.parents.size() == t.rows.size()) {
         auto *explore = new QPushButton(QCoreApplication::translate("diag", "Explore hierarchy…"));
         glyphs::button(explore, "link");
-        col->addWidget(explore, 0, Qt::AlignLeft);
+        col->addWidget(explore, 0, studio ? Qt::AlignHCenter : Qt::AlignLeft);
         if ((t.viewKind == QStringLiteral("hardware-device-tree") || t.viewKind == QStringLiteral("acpi-wmi-tree"))) {
             QObject::connect(explore, &QPushButton::clicked, explore, [explore, box, t, hardwareState] {
                 QString key;
@@ -452,7 +471,11 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
             layout->addWidget(buttons); dlg.exec();
         });
     }
-    if (!t.note.isEmpty()) col->addWidget(text(t.note, "muted"));
+    if (!t.note.isEmpty()) {
+        auto *note = text(t.note, "muted");
+        if (studio && !t.note.contains(QLatin1Char('\n'))) note->setAlignment(Qt::AlignCenter);
+        col->addWidget(note);
+    }
     return box;
 }
 
@@ -908,7 +931,8 @@ void DiagReportView::setMessage(const QString &s) {
     save_->setEnabled(false);
     bodyLayout_->addStretch();
     if (theme::experimentalEnabled()) {
-        bodyLayout_->addWidget(new glyphs::Tile(QStringLiteral("checklist"), 56), 0, Qt::AlignCenter);
+        // The picture stands over the sentence; without one there is nothing to picture.
+        if (!s.isEmpty()) bodyLayout_->addWidget(new glyphs::Tile(QStringLiteral("checklist"), 56), 0, Qt::AlignCenter);
         bodyLayout_->addStretch();
     }
 }
@@ -1108,13 +1132,13 @@ void DiagReportView::setReport(const diag::Report &r) {
             toggle->setChecked(guiSettings().value(QStringLiteral("diag/technical"), false).toBool());
             addSection(tr("Technical details"), toggle);
             auto *rawLayout = tabLayouts.value(ReportTab::ModuleMetadata, overview);
-            rawLayout->addWidget(toggle, 0, Qt::AlignLeft);
+            rawLayout->addWidget(toggle, 0, theme::experimentalEnabled() ? Qt::AlignHCenter : Qt::AlignLeft);
             rawLayout->addWidget(raw);
         }
     }
-    if (tabLayouts.isEmpty()) overview->addStretch();
+    if (tabLayouts.isEmpty()) overview->addStretch(theme::experimentalEnabled() ? 1 : 0);
     for (auto it = tabLayouts.cbegin(); it != tabLayouts.cend(); ++it)
-        if (it.key() != ReportTab::Technical) it.value()->addStretch();
+        if (it.key() != ReportTab::Technical) it.value()->addStretch(theme::experimentalEnabled() ? 1 : 0);
     filterReport();
     if (reportTabs_->count()) reportTabs_->setCurrentIndex(restoredTab);
     auto *area = reportTabs_->count() ? static_cast<QScrollArea *>(reportTabs_->currentWidget()) : scroll_;

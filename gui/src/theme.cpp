@@ -1,5 +1,6 @@
 #include "theme.h"
 #include "palettecontrast.h"
+#include "dials.h"
 #include "glyphs.h"
 #include <QElapsedTimer>
 #include <QApplication>
@@ -979,6 +980,11 @@ QPushButton#expChip[bare="true"] { padding: 0; min-width: 30px; max-width: 30px;
 QPushButton#expNavButton:focus, QPushButton#expRound:focus,
 QToolButton#lockButton:focus, QPushButton#expChip:focus { border-color: @ACCENT; }
 /* Command palette (Ctrl+K). */
+QLineEdit#pinField { min-height: 68px; max-height: 68px; padding: 0; border: 0; background: transparent; }
+/* A table that stands inside a card, under the chart it belongs to. */
+QTableView#flatTable { background: transparent; border: 0; border-radius: 0; }
+QTableView#flatTable::item { padding: 0; }
+QTreeView#flatTree { background: transparent; border: 0; border-radius: 0; }
 QDialog#expPalette { background: @BG1; border: 1px solid @BORDER; }
 QLineEdit#experimentalQuickSearch { background: transparent; border: 0; border-radius: 0;
     padding: @GAP_Spx 0; font-size: 10pt; }
@@ -1227,15 +1233,16 @@ QGroupBox#homePlain { background: transparent; border: 0; padding: 0; }
 QPushButton#segmentKey { background: transparent; color: @FG_DIM; border: 1px solid transparent; border-radius: 13px; padding: 0 14px; min-height: 26px; font-weight: 500; }
 QPushButton#segmentKey:hover { color: @FG; background: @HILITE; }
 QPushButton#segmentKey:pressed { background: @SEG_ON; color: @FG; }
+QPushButton#segmentKey:checked { background: @SEG_ON; color: @FG; border-color: @SEG_RIM; border-top-color: @GLASS_LIT; font-weight: 600; }
 QPushButton#segmentKey:focus { border-color: @ACCENT; }
 QPushButton#segmentKey:disabled { color: @MUTED; }
 QToolButton#paintSwatch { background: @PIT; border: 1px solid @RIM; border-radius: 15px; padding: 0; }
 QToolButton#paintSwatch:hover, QToolButton#paintSwatch:focus { border-color: @ACCENT; }
-QToolButton#effectTile { background: @WELL_FACE; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 13px; padding: 4px 6px; font-weight: 500; }
-QToolButton#effectTile:hover { color: @FG; border-color: @RIM; }
-QToolButton#effectTile:checked { background: @SEG_ON; color: @FG; border: 1px solid @ACCENT; font-weight: 600; }
-QToolButton#effectTile:focus { border-color: @ACCENT; }
-QToolButton#effectTile:disabled { color: @MUTED; }
+QToolButton#effectTile, QPushButton[tile="true"] { background: @WELL_FACE; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 13px; padding: 4px 6px; font-weight: 500; }
+QToolButton#effectTile:hover, QPushButton[tile="true"]:hover { color: @FG; border-color: @RIM; }
+QToolButton#effectTile:checked, QPushButton[tile="true"]:checked { background: @SEG_ON; color: @FG; border: 1px solid @ACCENT; font-weight: 600; }
+QToolButton#effectTile:focus, QPushButton[tile="true"]:focus { border-color: @ACCENT; }
+QToolButton#effectTile:disabled, QPushButton[tile="true"]:disabled { color: @MUTED; }
 QToolButton#liveLetters, QToolButton#liveWasd, QToolButton#rrBackground, QToolButton[key="true"] { background: @KEY; color: @FG; border: 1px solid @RIM; border-top-color: @KEY_LIT; border-radius: 10px; padding: 5px 11px; }
 QToolButton#rrBackground { padding: 3px 20px 3px 6px; }
 QToolButton[key="true"]:hover, QToolButton#liveLetters:hover, QToolButton#liveWasd:hover, QToolButton#rrBackground:hover { border-color: @ACCENT; }
@@ -1467,6 +1474,11 @@ class Style : public QProxyStyle {
 public:
     using QProxyStyle::QProxyStyle;
     int pixelMetric(PixelMetric m, const QStyleOption *o = nullptr, const QWidget *w = nullptr) const override {
+        // A dialog stands on the lit backdrop, without a frame of its own: its parts keep the distance cards keep.
+        if (g_experimental && !g_compact && qobject_cast<const QDialog *>(w)) {
+            if (m == PM_LayoutHorizontalSpacing || m == PM_LayoutVerticalSpacing) return GAP_S;
+            if (m == PM_LayoutLeftMargin || m == PM_LayoutTopMargin || m == PM_LayoutRightMargin || m == PM_LayoutBottomMargin) return GAP_L;
+        }
         if (m == PM_LayoutHorizontalSpacing || m == PM_LayoutVerticalSpacing) return g_compact ? 2 : 4;
         // Experimental cards: the style sheet's padding is the whole inset. Without this the
         // default child margin (9 px) was added on top of it, inside every card.
@@ -1496,6 +1508,29 @@ public:
             hint->setAlignment(Qt::AlignCenter);
     }
     using QProxyStyle::polish;
+    /// Message boxes carry the lit tiles of the pages instead of the desktop's old pictures.
+    QIcon standardIcon(StandardPixmap which, const QStyleOption *o = nullptr, const QWidget *w = nullptr) const override {
+        const auto tile = [](const char *glyph, const char *ink) {
+            QIcon icon;
+            for (const int side : {32, 48, 64, 96, 128}) {
+                QPixmap picture(side, side);
+                picture.fill(Qt::transparent);
+                QPainter p(&picture);
+                dials::tile(p, picture.rect(), QString::fromLatin1(glyph), QColor(QString::fromLatin1(ink)));
+                p.end();
+                icon.addPixmap(picture);
+            }
+            return icon;
+        };
+        if (g_experimental) switch (which) {
+        case SP_MessageBoxInformation: return tile("note", INFO);
+        case SP_MessageBoxQuestion: return tile("question", ACCENT);
+        case SP_MessageBoxWarning: return tile("notice", WARN);
+        case SP_MessageBoxCritical: return tile("missing", DANGER);
+        default: break;
+        }
+        return QProxyStyle::standardIcon(which, o, w);
+    }
     // Used per widget pair when the layout has no spacing at all (the nested case).
     int layoutSpacing(QSizePolicy::ControlType, QSizePolicy::ControlType, Qt::Orientation,
                       const QStyleOption * = nullptr, const QWidget * = nullptr) const override {

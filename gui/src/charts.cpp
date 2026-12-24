@@ -340,21 +340,27 @@ void LineChart::paintEvent(QPaintEvent *) {
     const auto shown = [&](const Point &pt) { return pt.x >= x0 && pt.x <= x1 && std::isfinite(pt.y); };
     for (const auto &reference : std::as_const(references_))
         for (const auto &pt : reference.points) if (shown(pt)) { y0 = std::min(y0, pt.y); y1 = std::max(y1, pt.y); }
-    const auto xr = chartaxis::Range::make(x0,x1), yr = chartaxis::Range::make(y0,y1);
+    const bool studio = theme::experimentalEnabled();
+    const auto xr = chartaxis::Range::make(x0,x1);
+    auto yr = chartaxis::Range::make(y0,y1);
     if (!xr || !yr) return;
-    const auto ticks = yr->ticks(unsigned(std::clamp(height() / 60, 1, 4)));
+    const unsigned divisions = unsigned(std::clamp(height() / 60, 1, 4));
+    const auto ticks = studio ? yr->roundTicks(divisions) : yr->ticks(divisions);
+    if (studio && ticks.size() > 1) yr = chartaxis::Range::make(ticks.front(), ticks.back());  // marks at round values
+    // "355 MHz", not "355MHz"; a unit that starts with its own space or sign stays as it is.
+    const QString unit = studio && !unit_.isEmpty() && unit_.at(0).isLetter() ? QLatin1Char(' ') + unit_ : unit_;
     const QFontMetrics fm(font());
     QStringList labels;
     int axis = 0;
     for (const double tick : ticks) {
-        const auto label = QString::number(tick, 'g', 17) + unit_;
+        const auto label = QString::number(tick, 'g', 17) + unit;
         // Use shorter labels unless distinct ticks would become indistinguishable.
         labels << label;
     }
     QStringList shortLabels;
     // A wide axis reads in whole numbers: "74 MHz", not "74.3333 MHz".
-    const bool whole = y1 - y0 >= 10;
-    for (const double tick : ticks) shortLabels << (whole ? QString::number(tick, 'f', 0) : QString::number(tick, 'g', 6)) + unit_;
+    const bool whole = studio ? std::all_of(ticks.begin(), ticks.end(), [](double t) { return t == std::round(t); }) : y1 - y0 >= 10;
+    for (const double tick : ticks) shortLabels << (whole ? QString::number(tick, 'f', 0) : QString::number(tick, 'g', 6)) + unit;
     auto uniqueLabels = shortLabels; uniqueLabels.removeDuplicates();
     if (uniqueLabels.size() == shortLabels.size()) labels = shortLabels;
     for (const auto &label : labels) axis = std::max(axis, fm.horizontalAdvance(label));
@@ -414,12 +420,34 @@ void LineChart::paintEvent(QPaintEvent *) {
             plotted_.append(q); plottedIndices_.append(index);
         }
     }
-    p.setPen(QPen(colorFrom(theme::ACCENT), 2));
+    if (studio) {
+        // The light under the line, segment by segment: a gap stays empty.
+        const double floor = ticks.front() < 0 && ticks.back() > 0 ? Y(0) : r.bottom();
+        QColor lit = colorFrom(theme::ACCENT), none = lit;
+        lit.setAlphaF(0.26F);
+        none.setAlphaF(0.02F);
+        QLinearGradient fill(0, r.top(), 0, r.bottom());
+        if (floor < r.bottom()) {
+            const double middle = (floor - r.top()) / r.height();
+            fill.setColorAt(0, lit); fill.setColorAt(middle, none); fill.setColorAt(1, lit);
+        } else { fill.setColorAt(0, lit); fill.setColorAt(1, none); }
+        for (const QPolygonF &part : path.toSubpathPolygons()) {
+            if (part.size() < 2) continue;
+            QPolygonF area = part;
+            area << QPointF(part.last().x(), floor) << QPointF(part.first().x(), floor);
+            p.setPen(Qt::NoPen);
+            p.setBrush(fill);
+            p.drawPolygon(area);
+        }
+    }
+    p.setPen(QPen(colorFrom(theme::ACCENT), 2, Qt::SolidLine, studio ? Qt::RoundCap : Qt::SquareCap, studio ? Qt::RoundJoin : Qt::BevelJoin));
     p.setBrush(Qt::NoBrush);
     p.drawPath(path);
     p.setPen(Qt::NoPen);
     p.setBrush(colorFrom(theme::ACCENT));
-    for (const QPointF &pt : plotted_) p.drawEllipse(pt, 2.5, 2.5);
+    // Marks only where they stand apart: on a dense line they are a string of beads. A lone sample keeps its mark.
+    if (!studio || plotted_.size() * 14 < r.width() || plotted_.size() == 1)
+        for (const QPointF &pt : plotted_) p.drawEllipse(pt, 2.5, 2.5);
     if ((keyboardSample_ >= begin_ && keyboardSample_ < end_) || (hover_ >= 0 && hover_ < plotted_.size())) {
         const auto pt = keyboardSample_ >= begin_ && keyboardSample_ < end_
             ? QPointF(X(points_.at(keyboardSample_).x), Y(points_.at(keyboardSample_).y))

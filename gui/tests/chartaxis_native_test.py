@@ -14,6 +14,7 @@ int main() {
     assert(!Range::make(0,INFINITY)); assert(!Range::make(NAN,0));
     auto verify=[](double a,double b) {
         const auto r=*Range::make(a,b); const auto t=r.ticks();
+        if (a!=b) { const auto m=r.roundTicks(); assert(m.size()>=2 && m.size()<=8 && m.front()<=r.low+std::fabs(r.low)*1e-9+1e-9*(r.high-r.low) && m.back()>=r.high-std::fabs(r.high)*1e-9-1e-9*(r.high-r.low)); for(size_t k=1;k<m.size();++k) assert(m[k]>m[k-1]); }
         assert(t.front()==r.low && t.back()==r.high);
         double prev=-1;
         for (double v:t) { const auto f=r.fraction(v); assert(std::isfinite(f)&&f>=0&&f<=1&&f>prev); prev=f; }
@@ -24,6 +25,7 @@ int main() {
     verify(m,std::nextafter(m,0.));
     std::mt19937_64 rng(42); std::uniform_real_distribution<double> d(-1,1);
     for(int i=0;i<100000;++i) verify(std::ldexp(d(rng),int(rng()%2097)-1074),std::ldexp(d(rng),int(rng()%2097)-1074));
+    { const auto m=Range{-335,355}.roundTicks(); assert(m.front()==-400 && m.back()==400 && m[1]-m[0]==200); }
     std::cout<<"PASS: 100000 axis ranges and extreme/subnormal/negative fixtures\n";
 }
 '''

@@ -39,6 +39,7 @@ private:
     struct Pane {
         QWidget *widget = nullptr;
         QHBoxLayout *controls = nullptr;
+        QWidget *bar = nullptr;  // Experimental: the frame around the controls
         QLabel *status = nullptr;
         QString guide;
         DiagReportView *view = nullptr;
@@ -55,6 +56,8 @@ private:
     void snapshotLink(bool power, std::function<void(healthtesting::LinkRun, std::chrono::steady_clock::time_point)> done);
     void startExperiment(const QJsonObject &write, const QString &setting, const QString &valueA, const QString &valueB);
     void cancelSampling();
+    void arrangeBars();  ///< Experimental: what each tab is for in the middle of its bar
+    void balance(Index index);  ///< Experimental: charts take the page while there is no report
     QWidget *addCharts(Pane &pane, const QList<QPair<LineChart **, QLabel *>> &charts);
     void readNvme();
     void showNvme();
@@ -116,7 +119,7 @@ private:
     LineChart *limitsCpu_, *limitsGpuPower_;
     QLabel *limitsGpuName_;
     QJsonObject limitsSetup_, limitsRecipe_; // the last observation's setup and the saved one
-    QPushButton *limitsStart_, *limitsStop_, *limitsSave_, *limitsRepeat_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
+    QPushButton *limitsStart_, *limitsStop_, *limitsSave_, *limitsRepeat_, *limitsHistory_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;
     AcpiEvents *receiver_ = nullptr;
