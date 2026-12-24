@@ -2,6 +2,121 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="tr_TR">
     <context>
+        <name>CalibrationDialog</name>
+        <message numerus="yes"><source>%n open</source><translation><numerusform>%n açık</numerusform></translation></message>
+        <message><source>No data yet</source><translation>Henüz veri yok</translation></message>
+        <message><source>Needs data most</source><translation>En çok veri gereken</translation></message>
+        <message><source>More data helps</source><translation>Yeni veri işe yarar</translation></message>
+        <message><source>Enough data</source><translation>Verisi yeterli</translation></message>
+        <message numerus="yes"><source>and %n more</source><translation><numerusform>ve %n tane daha</numerusform></translation></message>
+        <message><source>○ still open   ● settled</source><translation>○ hâlâ açık   ● karara bağlandı</translation></message>
+        <message><source>Calibration</source><translation>Kalibrasyon</translation></message>
+        <message><source>Cancel the scheduled one</source><translation>Zamanlananı iptal et</translation></message>
+        <message><source>Close</source><translation>Kapat</translation></message>
+        <message><source>Pick the neediest</source><translation>En çok gerekenleri seç</translation></message>
+        <message><source>Chooses the groups where new measurements help the most.</source><translation>Yeni ölçümlerin en çok işe yarayacağı grupları seçer.</translation></message>
+        <message><source>All</source><translation>Tümü</translation></message>
+        <message><source>Automatic</source><translation>Otomatik</translation></message>
+        <message><source>Choose groups</source><translation>Grupları seç</translation></message>
+        <message><source>Time and place</source><translation>Zaman ve koşul</translation></message>
+        <message><source>Now</source><translation>Şimdi</translation></message>
+        <message><source>At next boot</source><translation>Sonraki açılışta</translation></message>
+        <message><source>Start</source><translation>Başlangıç</translation></message>
+        <message><source>At the next boot it waits until the computer is on AC power and nobody has touched it for 5 minutes.
+A key press or a mouse move ends the running session cleanly; it goes on after the next quiet stretch.
+Until then the boot preset and the scenes are held back; afterwards they return.</source><translation>Sonraki açılışta bilgisayar prize takılı olana ve 5 dakika boyunca kimse dokunmayana kadar bekler.
+Bir tuşa basmak veya fareyi oynatmak süren oturumu düzgünce bitirir; kalibrasyon bir sonraki sessiz arada devam eder.
+O zamana kadar açılış preseti ve sahneler bekletilir, sonra geri gelir.</translation></message>
+        <message><source> min</source><translation> dk</translation></message>
+        <message><source>Sessions</source><translation>Oturum</translation></message>
+        <message><source>Minutes per session</source><translation>Oturum başına dakika</translation></message>
+        <message><source>Every session goes on where the last one stopped. Several short ones are worth more than a single long one.</source><translation>Her oturum bir öncekinin kaldığı yerden devam eder. Birkaç kısa oturum, tek uzun oturumdan daha değerlidir.</translation></message>
+        <message><source>Power context</source><translation>Güç koşulu</translation></message>
+        <message><source>What a setting does depends on the power profile and its limits. A scene lends its profile, limits and fan mode, never its Optimizations preset.</source><translation>Bir ayarın etkisi güç profiline ve sınırlarına bağlıdır. Sahnenin yalnızca profili, sınırları ve fan modu kullanılır, optimizasyon preseti kullanılmaz.</translation></message>
+        <message><source>Run the fans at maximum</source><translation>Fanları en yüksek hızda çalıştır</translation></message>
+        <message><source>Off: the fans follow their own curve, as in daily use.
+On: full speed on AC power for the whole calibration. The temperature varies less from run to run, but it is loud.</source><translation>Kapalı: fanlar günlük kullanımdaki gibi kendi eğrisini izler.
+Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüme daha az değişir ama gürültülüdür.</translation></message>
+        <message><source>Accuracy</source><translation>Doğruluk</translation></message>
+        <message><source>Automatic, by the time given</source><translation>Otomatik, verilen süreye göre</translation></message>
+        <message><source>Broad: single settings</source><translation>Geniş: tek tek ayarlar</translation></message>
+        <message><source>Deep: settings and pairs</source><translation>Derin: ayarlar ve ikililer</translation></message>
+        <message><source>Deepest: larger combinations</source><translation>En derin: büyük birleşimler</translation></message>
+        <message><source>Depth</source><translation>Derinlik</translation></message>
+        <message><source>How far settings are changed together to find out how they act on each other. Automatic grows with the time and with what is already known.</source><translation>Ayarların birbirini nasıl etkilediğini bulmak için ne kadar birlikte değiştirildiği. Otomatik seçenek süreye ve bilinenlere göre derinleşir.</translation></message>
+        <message><source>Always</source><translation>Her zaman</translation></message>
+        <message><source>Never</source><translation>Hiçbir zaman</translation></message>
+        <message><source>Also when hot</source><translation>Sıcakken de ölç</translation></message>
+        <message><source>Repeats part of the runs on a heated processor: some settings act differently there.</source><translation>Ölçümlerin bir kısmını ısınmış işlemcide yineler. Bazı ayarlar sıcakken farklı davranır.</translation></message>
+        <message><source>At rest</source><translation>Boşta</translation></message>
+        <message><source>Under load</source><translation>Yük altında</translation></message>
+        <message><source>Storage work</source><translation>Disk işleri</translation></message>
+        <message><source>On battery</source><translation>Pilde</translation></message>
+        <message><source>Situations</source><translation>Durumlar</translation></message>
+        <message><source>Where the settings are measured. Without “Under load” there is no data for games and heavy work.
+“On battery” measures the devices at rest and only takes part while the battery is in use.</source><translation>Ayarların hangi durumda ölçüldüğü. “Yük altında” olmadan oyunlar ve ağır işler için veri oluşmaz.
+“Pilde” boştaki aygıtları ölçer ve yalnızca pil kullanılırken devreye girer.</translation></message>
+        <message><source> GiB per day</source><translation> GiB/gün</translation></message>
+        <message><source>Disk writing</source><translation>Diske yazma</translation></message>
+        <message><source>The storage tests write no more than this in a day, to spare the disk.</source><translation>Depolama testleri diski yormamak için bir günde bundan fazla yazmaz.</translation></message>
+        <message><source>Check the best result once more</source><translation>En iyi sonucu bir kez daha doğrula</translation></message>
+        <message><source>At the end the predicted best settings are measured against the starting point. This finds predictions that are too good to be true.</source><translation>Sonda, en iyi olması beklenen ayarlar başlangıç durumuyla karşılaştırılarak ölçülür. Böylece fazla iyimser tahminler ortaya çıkar.</translation></message>
+        <message><source>Longer measurements</source><translation>Daha uzun ölçümler</translation></message>
+        <message><source>Every measurement takes 1.6 times as long: calmer numbers, but fewer runs in the same time.</source><translation>Her ölçüm 1,6 kat uzun sürer. Sayılar daha kararlı olur ama aynı sürede daha az ölçüm yapılır.</translation></message>
+        <message><source>Stop when the computer is not quiet</source><translation>Bilgisayar sakin değilse dur</translation></message>
+        <message><source>Ends the session when its first readings do not match the earlier ones, for example because another program is busy.</source><translation>İlk ölçümler öncekilerle uyuşmazsa oturumu bitirir, örneğin başka bir program çalışıyorsa.</translation></message>
+        <message><source>Also plan for my own weights (%1)</source><translation>Kendi ağırlıklarım için de planla (%1)</translation></message>
+        <message><source>Spends part of the runs on the settings your weights decide, besides the four standard goals.</source><translation>Ölçümlerin bir kısmını dört standart hedefin yanında sizin ağırlıklarınızın belirlediği ayarlara ayırır.</translation></message>
+        <message><source>%1 min</source><translation>%1 dk</translation></message>
+        <message><source>%1 h %2 min</source><translation>%1 sa %2 dk</translation></message>
+        <message><source>%1 h</source><translation>%1 sa</translation></message>
+        <message><source>Only on battery</source><translation>Yalnızca pilde</translation></message>
+        <message><source>Not on this computer</source><translation>Bu bilgisayarda yok</translation></message>
+        <message><source>Only the ticked groups are measured. The long bars show where new data helps the most.</source><translation>Yalnızca işaretli gruplar ölçülür. Uzun çubuklar yeni verinin en çok nerede işe yarayacağını gösterir.</translation></message>
+        <message><source>Every group takes part. Each run goes where it teaches the most, so repeated calibrations fill the gaps by themselves.</source><translation>Bütün gruplar katılır. Her ölçüm en çok bilgi vereceği yere gider, yinelenen kalibrasyonlar eksikleri kendiliğinden tamamlar.</translation></message>
+        <message><source>Choose at least one group.</source><translation>En az bir grup seçin.</translation></message>
+        <message><source>Choose at least one situation.</source><translation>En az bir durum seçin.</translation></message>
+        <message><source>All groups</source><translation>Bütün gruplar</translation></message>
+        <message numerus="yes"><source>%n group(s)</source><translation><numerusform>%n grup</numerusform></translation></message>
+        <message><source>about %1</source><translation>yaklaşık %1</translation></message>
+        <message><source>every value has been measured, new runs refine the result</source><translation>her değer ölçülmüş, yeni ölçümler sonucu iyileştirir</translation></message>
+        <message><source>enough for the missing data</source><translation>eksik veriye yeter</translation></message>
+        <message><source>the missing data takes about %1</source><translation>eksik veri yaklaşık %1 sürer</translation></message>
+        <message><source>One is already scheduled for the next boot. This one would replace it.</source><translation>Sonraki açılış için zaten bir kalibrasyon zamanlandı. Bu onun yerine geçer.</translation></message>
+        <message><source>Runs right after the start, before a preset is applied.</source><translation>Açılışın hemen ardından, preset uygulanmadan önce çalışır.</translation></message>
+        <message><source>A calibration or verification is running.</source><translation>Bir kalibrasyon veya doğrulama sürüyor.</translation></message>
+        <message numerus="yes"><source>%n setting(s) differ from the defaults. You are asked before they are put back.</source><translation><numerusform>%n ayar varsayılandan farklı. Geri alınmadan önce size sorulur.</numerusform></translation></message>
+        <message><source>“%1” is active. You are asked before the settings go back to the defaults.</source><translation>“%1” etkin. Ayarlar varsayılana dönmeden önce size sorulur.</translation></message>
+        <message><source>The settings are at their defaults: ready to start.</source><translation>Ayarlar varsayılan değerlerinde, başlamaya hazır.</translation></message>
+        <message><source>Schedule</source><translation>Zamanla</translation></message>
+        <message><source>Start calibration</source><translation>Kalibrasyonu başlat</translation></message>
+        <message><source>Reading…</source><translation>Okunuyor…</translation></message>
+        <message><source>Reading what is already known…</source><translation>Bilinenler okunuyor…</translation></message>
+        <message><source>The bars show how much has not been measured yet.</source><translation>Çubuklar henüz ne kadarının ölçülmediğini gösterir.</translation></message>
+        <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
+        <message><source>The state of the data could not be read. Calibration works without it.</source><translation>Verinin durumu okunamadı. Kalibrasyon bu bilgi olmadan da çalışır.</translation></message>
+        <message><source>The bars show how much new data would improve the decisions.</source><translation>Çubuklar yeni verinin kararları ne kadar iyileştireceğini gösterir.</translation></message>
+        <message><source>Working out where new data helps the most…</source><translation>Yeni verinin en çok nerede işe yarayacağı hesaplanıyor…</translation></message>
+        <message><source>Processor</source><translation>İşlemci</translation></message>
+        <message><source>Boost, energy preference and frequency limits</source><translation>Boost, enerji tercihi ve frekans sınırları</translation></message>
+        <message><source>Sleep and wake-ups</source><translation>Uyku ve uyanma</translation></message>
+        <message><source>How deep the cores sleep and what wakes them</source><translation>Çekirdekler ne kadar derin uyur, onları ne uyandırır</translation></message>
+        <message><source>Scheduler timing</source><translation>Zamanlayıcı (sched)</translation></message>
+        <message><source>When a program gets its turn and how long it lasts</source><translation>Bir programa sıra ne zaman gelir ve ne kadar sürer</translation></message>
+        <message><source>Core placement</source><translation>Çekirdek yerleşimi</translation></message>
+        <message><source>Which core a program runs on and when it moves</source><translation>Bir program hangi çekirdekte çalışır, ne zaman taşınır</translation></message>
+        <message><source>Short bursts (BORE)</source><translation>Kısa işler (BORE)</translation></message>
+        <message><source>How strongly brief work such as input is favoured</source><translation>Tuş ve fare gibi kısa işlere ne kadar öncelik verilir</translation></message>
+        <message><source>Memory</source><translation>Bellek</translation></message>
+        <message><source>Swapping, freeing memory and write-back</source><translation>Takas, bellek boşaltma ve geri yazma</translation></message>
+        <message><source>Huge pages (THP)</source><translation>Büyük sayfalar (THP)</translation></message>
+        <message><source>Large memory blocks and how they are kept ready</source><translation>Büyük bellek blokları ve hazır tutulmaları</translation></message>
+        <message><source>Storage</source><translation>Depolama</translation></message>
+        <message><source>Disk scheduler, queues and read-ahead</source><translation>Disk zamanlayıcısı, kuyruklar ve ileri okuma</translation></message>
+        <message><source>Devices at rest</source><translation>Boştaki aygıtlar</translation></message>
+        <message><source>Power saving of PCIe, USB and sound</source><translation>PCIe, USB ve ses aygıtlarının güç tasarrufu</translation></message>
+    </context>
+    <context>
         <name>BatteryPage</name>
         <message>
             <location filename="work/gui/src/batterypage.cpp" line="103"/>
@@ -14754,6 +14869,71 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>about %1 min left</source><translation>yaklaşık %1 dk kaldı</translation></message>
+        <message><source>“%1” is active again.</source><translation>“%1” yeniden etkin.</translation></message>
+        <message><source>“%1” could not be applied again.</source><translation>“%1” yeniden uygulanamadı.</translation></message>
+        <message><source>The calibration was not scheduled: %1</source><translation>Kalibrasyon zamanlanamadı: %1</translation></message>
+        <message><source>Another change to the settings is still being written. Start the calibration again when it has finished.</source><translation>Ayarlarda başka bir değişiklik hâlâ yazılıyor. Bitince kalibrasyonu yeniden başlatın.</translation></message>
+        <message><source>A game is running. Close it first: it would disturb every measurement, and its settings are in use.</source><translation>Bir oyun çalışıyor. Önce onu kapatın: her ölçümü bozar ve ayarları şu anda kullanılıyor.</translation></message>
+        <message><source>The last calibration ended before every setting was back at its place. Put them back now and then start?</source><translation>Son kalibrasyon bütün ayarlar yerine dönmeden bitti. Şimdi geri alınıp kalibrasyon başlatılsın mı?</translation></message>
+        <message><source>The settings need to return to their defaults first. Do you accept?</source><translation>Önce ayarların varsayılan değerlerine dönmesi gerekiyor. Kabul ediyor musunuz?</translation></message>
+        <message numerus="yes"><source>The preset “%1” is active and changes %n setting(s).</source><translation><numerusform>“%1” preseti etkin ve %n ayarı değiştiriyor.</numerusform></translation></message>
+        <message numerus="yes"><source>%n setting(s) differ from the defaults.</source><translation><numerusform>%n ayar varsayılandan farklı.</numerusform></translation></message>
+        <message><source>Some settings may differ from the defaults.</source><translation>Bazı ayarlar varsayılandan farklı olabilir.</translation></message>
+        <message><source>A calibration compares every setting with its default, so a changed one would falsify the result.</source><translation>Kalibrasyon her ayarı varsayılan değeriyle karşılaştırır, bu yüzden değişmiş bir ayar sonucu yanlış çıkarır.</translation></message>
+        <message><source>All of them go back to the values this computer started with, and then the calibration starts.</source><translation>Hepsi bilgisayarın açılıştaki değerlerine döner, ardından kalibrasyon başlar.</translation></message>
+        <message><source>All of them go back to the values they had before Centurion changed them, and then the calibration starts.</source><translation>Hepsi Centurion değiştirmeden önceki değerlerine döner, ardından kalibrasyon başlar.</translation></message>
+        <message><source>Your saved presets stay as they are.</source><translation>Kayıtlı presetleriniz olduğu gibi kalır.</translation></message>
+        <message><source>Apply “%1” again when the calibration has finished</source><translation>Kalibrasyon bitince “%1” yeniden uygulansın</translation></message>
+        <message><source>Return to defaults and start</source><translation>Varsayılana dön ve başlat</translation></message>
+        <message><source>Returning to the defaults, then the calibration starts…</source><translation>Varsayılan değerlere dönülüyor, ardından kalibrasyon başlayacak…</translation></message>
+        <message><source>Starting the calibration…</source><translation>Kalibrasyon başlatılıyor…</translation></message>
+        <message><source>The calibration did not start.</source><translation>Kalibrasyon başlamadı.</translation></message>
+        <message><source>The calibration is starting. It goes on when Centurion is closed.</source><translation>Kalibrasyon başlıyor. Centurion kapatılsa da devam eder.</translation></message>
+        <message><source>The preset is not approved, so it will not be applied again by itself.</source><translation>Preset onaylı olmadığı için kendiliğinden yeniden uygulanmayacak.</translation></message>
+        <message><source>The calibration ended early.</source><translation>Kalibrasyon erken bitti.</translation></message>
+        <message><source>The calibration ended early, and some settings are not back at their place yet.</source><translation>Kalibrasyon erken bitti ve bazı ayarlar henüz yerine dönmedi.</translation></message>
+        <message><source>“Put back and start again” is offered when you start the next calibration.</source><translation>Bir sonraki kalibrasyonu başlattığınızda bunları geri alma seçeneği sunulur.</translation></message>
+        <message><source>What happens when a game starts: how strongly it is preferred over other programs, which scene and undervolt it gets, and the lines Lutris or Steam need for it.
+These choices are used at the next game start. Nothing here changes the running system.</source><translation>Bir oyun başladığında olanlar: diğer programlara göre ne kadar öncelik aldığı, hangi sahneyi ve düşük voltajı kullandığı ve Lutris ya da Steam için gereken satırlar.
+Bu seçimler bir sonraki oyun açılışında kullanılır. Buradaki hiçbir şey çalışan sistemi değiştirmez.</translation></message>
+        <message><source>Options for the kernel command line. They cannot be changed while the system runs.
+Tick what you want, copy the finished line under the list into your boot loader and restart. Centurion does not write to the boot loader.
+Options marked ! in red can keep the system from starting. Test one at a time and keep a boot entry that works.</source><translation>Çekirdek komut satırı seçenekleri. Sistem çalışırken değiştirilemezler.
+İstediklerinizi işaretleyin, listenin altındaki hazır satırı önyükleyicinize kopyalayın ve yeniden başlatın. Centurion önyükleyiciye yazmaz.
+Kırmızı ! işaretli seçenekler sistemin açılmasını engelleyebilir. Her seferinde birini deneyin ve çalışan bir açılış girdisini saklayın.</translation></message>
+        <message>
+            <source>Apply at Boot</source>
+            <translation>Açılışta Uygula</translation>
+        </message>
+        <message><source>Launch boost  (saved in the preset&apos;s &quot;run&quot; block)</source><translation>Başlatma desteği  (ön ayarın &quot;run&quot; bloğunda saklanır)</translation></message>
+        <message><source>Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio.</source><translation>Oyunun süreç ağacının önceliği. -5 makul bir başlangıçtır; -15…-20 birleştiriciyi ve sesi aç bırakabilir.</translation></message>
+        <message><source>Pins the game to the P-cores (or E-cores). Pair it with &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; on the E-cores.</source><translation>Oyunu P çekirdeklerine (ya da E çekirdeklerine) sabitler. E çekirdeklerinde &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; ile birlikte kullanın.</translation></message>
+        <message><source>Pins the game to one CCD. Pair it with &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; on the other CCD.</source><translation>Oyunu tek bir CCD&apos;ye sabitler. Diğer CCD&apos;de &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; ile birlikte kullanın.</translation></message>
+        <message><source>EEVDF slice for the game&apos;s threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner
+(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP.</source><translation>Oyunun iş parçacıkları için EEVDF dilimi (sched_setattr, çekirdek 6.12+). Kısa dilimde uyanan iş parçacığı daha erken öne geçer
+(kare aralıkları daha düzenli); fazla kısası işlem hacmini düşürür. sched_ext ya da Project C altında etkisizdir. RUN / WRAP gerekir.</translation></message>
+        <message><source>The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work
+(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends.</source><translation>Oyun, geri kalan her şeye karşı (varsayılan 100) bu cpu.weight ile kendi cgroup&apos;unda çalışır: arka plan işleri
+(derlemeler, dizinleyiciler) sürer ama öncelik verir. cpu denetleyicili cgroup v2 gerekir; oyun modu bitince kaldırılır.</translation></message>
+        <message><source>memory.low is best-effort protection of this game&apos;s active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required.</source><translation>memory.low, bellek baskısında oyunun etkin sayfalarını elden geldiğince korur; ayrılmış RAM değildir. cgroup v2 bellek denetleyicisi gerekir.</translation></message>
+        <message><source>While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game&apos;s live cache use is shown with the game status.</source><translation>Oyun çalışırken L3 önbelleğin yalnızca bu payı ona ayrılır (resctrl): geri kalan her şey kalan yollarla sınırlanır; böylece X3D yongada arka plan programları oyunu V-Cache&apos;ten çıkaramaz. L3 önbellek ayırmayı (cat_l3) destekleyen bir CPU gerekir; oyunun o anki önbellek kullanımı oyun durumuyla birlikte gösterilir.</translation></message>
+        <message><source>System at game start</source><translation>Oyun başlarken sistem</translation></message>
+        <message><source>With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, the scene loads without touching the curves. Without a scene: the &quot;%1&quot; curve profiles are applied (CPU first, GPU 2 s later). Run by centurion-gamemode PRE / WRAP.</source><translation>Sahne seçiliyken: undervolt kutuları sahnenin CPU / GPU eğrisinin uygulanıp uygulanmayacağını belirler; işaretsizse sahne eğrilere dokunmadan yüklenir. Sahne yokken: &quot;%1&quot; eğri profilleri uygulanır (önce CPU, 2 sn sonra GPU). centurion-gamemode PRE / WRAP tarafından çalıştırılır.</translation></message>
+        <message><source>/dev/ntsync ready</source><translation>/dev/ntsync hazır</translation></message>
+        <message><source>/dev/ntsync is not read / write for you: a udev rule KERNEL==&quot;ntsync&quot;, MODE=&quot;0666&quot; (kernels before 6.14)</source><translation>/dev/ntsync size okuma / yazma için açık değil: KERNEL==&quot;ntsync&quot;, MODE=&quot;0666&quot; udev kuralı gerekir (6.14 öncesi çekirdekler)</translation></message>
+        <message><source>/dev/ntsync missing: modprobe ntsync (or a kernel with CONFIG_NTSYNC)</source><translation>/dev/ntsync yok: modprobe ntsync (ya da CONFIG_NTSYNC içeren bir çekirdek)</translation></message>
+        <message><source>CPU topology</source><translation>CPU topolojisi</translation></message>
+        <message><source>Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)</source><translation>Lutris / Steam  (lutris-game-tune-wrapper yerine geçer, setuid yok)</translation></message>
+        <message><source>Lutris pre-game script</source><translation>Lutris oyun öncesi betiği</translation></message>
+        <message><source>Lutris post-game script</source><translation>Lutris oyun sonrası betiği</translation></message>
+        <message><source>Lutris command prefix</source><translation>Lutris komut öneki</translation></message>
+        <message><source>Steam launch options</source><translation>Steam başlatma seçenekleri</translation></message>
+        <message><source>Lutris: Configure → System options (per game or in Preferences for all games). Without a preset name the ★ game preset is used; append a name to pin one per game, e.g. PRE &quot;Competitive&quot;. Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost (nice, affinity) comes from the RUN prefix / WRAP.</source><translation>Lutris: Yapılandır → Sistem seçenekleri (oyun başına ya da bütün oyunlar için Tercihler&apos;de). Ön ayar adı yoksa ★ oyun ön ayarı kullanılır; oyuna özel bir ön ayar için adını ekleyin, ör. PRE &quot;Competitive&quot;. Oyun modu sayaçlıdır: ilk PRE uygular, son POST geri alır. Başlatma desteği (nice, affinity) RUN öneki / WRAP ile gelir.</translation></message>
+        <message><source>⚠ no ★ game preset chosen yet — the hooks will refuse to run</source><translation>⚠ ★ oyun ön ayarı seçilmedi, kancalar çalışmayı reddeder</translation></message>
+        <message><source>uses ★ &quot;%1&quot;</source><translation>★ &quot;%1&quot; kullanılır</translation></message>
+        <message><source>✓ found</source><translation>✓ bulundu</translation></message>
+        <message><source>✗ missing</source><translation>✗ yok</translation></message>
         <message><source>%1 (live)</source><translation>%1 (geçerli)</translation></message>
         <message><source>Allowed range: %1 – %2</source><translation>İzin verilen aralık: %1 – %2</translation></message>
         <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>

@@ -257,15 +257,15 @@ fn fit(fs: &[Factor], rows: &[model::Row]) -> Option<(PhaseSet, [Option<Arc<mode
 /// How the simulated session chooses its runs: the margin and modesty of the search, and the opt-in
 /// flags `CENTURION_LOCAL_SENSITIVITY`, `CENTURION_FAST_SCAN` and `CENTURION_DEPENDENCY_CHECK`.
 #[derive(Clone, Copy)]
-struct Search { at: (f64, f64), local: bool, fast: bool, dependency: bool }
-const PLAIN: Search = Search { at: SEARCH_AT, local: false, fast: false, dependency: false };
+struct Search { at: (f64, f64), local: bool, fast: bool, dependency: bool, by: Pick, cover: usize }
+const PLAIN: Search = Search { at: SEARCH_AT, local: false, fast: false, dependency: false, by: BATCH_BY, cover: 2 };
 
 fn analysis(fs: &[Factor], rows: &[model::Row], want: usize, rng: &mut Rng) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
     analysis_with(fs, rows, want, rng, PLAIN)
 }
 fn analysis_with(fs: &[Factor], rows: &[model::Row], want: usize, rng: &mut Rng, how: Search) -> Option<(Analysis, PhaseSet, [Option<Arc<model::Fit>>; 4])> {
     let (ps, fits) = fit(fs, rows)?;
-    let an = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: how.local, at: how.at, own: None })?;
+    let an = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: how.local, at: how.at, own: None, by: how.by })?;
     Some((an, ps, fits))
 }
 
@@ -307,7 +307,7 @@ fn calibrate_with(sc: &Scenario, seed: u64, how: Search) -> Option<(Analysis, Ph
             let Some((an, _, _)) = analysis_with(&sc.factors, &b.rows, 5, &mut rng, how) else { break };
             let decision = an.picks.clone();
             let mut picks = if an.picks.is_empty() { model::initial_design(&sc.factors, 5, &mut rng) } else {
-                with_coverage(an.picks, 5, &sc.factors, &Mix::lean(), b.rows.iter().map(|r| r.cfg.clone()).collect(), &mut rng)
+                cover_with(an.picks, 5, how.cover, &sc.factors, &Mix::lean(), b.rows.iter().map(|r| r.cfg.clone()).collect(), &mut rng)
             };
             let mut repeat = None;
             if dependency_due(how.dependency, false, used.len(), batches, picks.len() == 5) {
@@ -689,6 +689,18 @@ fn search_thresholds() {
 fn search_flags() {
     compare_searches(&[7, 19, 43], |_| (201..=206).collect(), &[("default", PLAIN), ("local", Search { local: true, ..PLAIN }),
                      ("fast", Search { fast: true, ..PLAIN }), ("dependency", Search { dependency: true, ..PLAIN })]);
+}
+
+/// How a batch is chosen: what a run is worth and what the batch already teaches (`Pick`), and how many
+/// of its five runs only cover. Development machines; `batch_choice_holdout` has its own.
+#[test]
+#[ignore]
+fn batch_choice() {
+    use model::Worth::{Calls, Gain};
+    let by = |worth, exact, cover| Search { by: Pick { worth, exact }, cover, ..PLAIN };
+    compare_searches(&[19, 43, 211, 307], |m| (0..4).map(|s| m * 10 + 20 + s).collect(),
+                     &[("halving", by(Calls, false, 2)), ("calls-exact", by(Calls, true, 2)), ("gain-halving", by(Gain, false, 2)),
+                       ("gain-exact", by(Gain, true, 2)), ("gain-exact-cover1", by(Gain, true, 1))]);
 }
 
 /// Every variant's runs decided the way autotune decides: number of changes, those that make the truth

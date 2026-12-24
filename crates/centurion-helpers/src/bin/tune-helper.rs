@@ -57,8 +57,11 @@
 //!       Health → Misc settings, taken from that journal (centurion_helpers::testing_presets)
 //!   {"op":"testing_preset_boot","name":".."|null}      tune-admin-helper only: the one that "boot" loads
 //!   {"op":"guard_reset"}                               resume boot presets paused by centurion-boot-guard
-//!   {"op":"calibrate_on_boot","sessions":N,"budget":MIN,"scene":"..","cancel":bool}   tune-helper only:
+//!   {"op":"calibrate_on_boot","sessions":N,"budget":MIN,"scene":"..","options":{..},"cancel":bool}   tune-helper only:
 //!       schedule (or cancel) centurion-calibrate sessions at the next boot (centurion-calibrate-boot service)
+//!   {"op":"calibrate_now","sessions":N,"budget":MIN,"scene":"..","own":{..},"options":{..},"restore":"defaults"|"originals",
+//!    "recover":bool,"reapply":bool}                   tune-admin-helper only: start a calibration in the background, after
+//!       taking the settings back if asked (start_calibration); options: centurion_helpers::caljob::option_args
 //!   {"op":"flight_interval","seconds":N}               tune-helper only: flight recorder sample / sync interval
 //!       (5, 10, 30 or 60 s; omit "seconds" to query), see centurion_helpers::flight
 //!   {"op":"pstore_clear"}                              tune-helper only: copy every /sys/fs/pstore record (address-scrubbed) to
@@ -1709,6 +1712,50 @@ fn op_restore_defaults() -> Value {
     })
 }
 
+/// `calibrate_now`: a calibration measures every knob from the boot state, so with `"restore"` ("defaults": the
+/// values centurion-boot-guard captured, "originals": what Centurion changed) the settings go back first, under the
+/// same authorization. `"recover"`: first what an interrupted calibration left. `"reapply"`: the approved preset that
+/// was active is applied again when the calibration ends. The request is checked before anything is written.
+fn start_calibration(req: &Value) -> Result<Value, String> {
+    use centurion_helpers::caljob;
+    caljob::check(req)?;
+    let mut req = req.clone();
+    if let Some(o) = req.as_object_mut() { o.remove("reapply_preset"); }
+    if req["recover"] == true { caljob::recover()?; }
+    let mut from = Value::Null;
+    if let Some(how) = req["restore"].as_str() {
+        if !matches!(how, "defaults" | "originals") { return Err("restore must be \"defaults\" or \"originals\"".into()); }
+        let before = locked(|st| json!({"ok": true, "refcount": st.refcount(), "preset": st.preset}));
+        if before["ok"] != true { return Err(before["error"].as_str().unwrap_or("the active settings could not be read").to_owned()); }
+        if before["refcount"].as_u64().unwrap_or(0) > 0 { return Err("a game is running: close it before a calibration".into()); }
+        let defaults = how == "defaults" && centurion_helpers::defaults::load().is_some();
+        if req["reapply"] == true { if let Some(name) = before["preset"].as_str().filter(|n| store_preset(n).is_ok()) { req["reapply_preset"] = json!(name); } }
+        from = calibration_baseline(defaults)?;
+    }
+    let mut status = caljob::start(&req).map_err(|e| if from.is_null() { e } else { format!("{e} (the settings are back at their defaults)") })?;
+    if !from.is_null() { status["restored"] = from; }
+    Ok(status)
+}
+
+/// Everything back to the boot defaults, or to the recorded originals. An error names what stays changed: a
+/// calibration refuses to start over it (`preset_baseline` in centurion-calibrate).
+fn calibration_baseline(defaults: bool) -> Result<Value, String> {
+    let left = |r: &Value| -> Vec<String> {
+        r["state"]["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|k| *k != "pci.latency_timer").map(str::to_owned).collect()
+    };
+    let originals = || op_restore(&json!({"op": "restore"}));
+    let mut r = if defaults { op_restore_defaults() } else { originals() };
+    let failed = r["failed"].clone();
+    // A default that could not be written keeps its original on record: put that one back instead.
+    if defaults && !left(&r).is_empty() { r = originals(); }
+    tune::write_debugfs_snapshot();
+    centurion_helpers::stability::record_now();
+    if !r["state"].is_object() { return Err(r["error"].as_str().unwrap_or("the settings could not be restored").to_owned()); }
+    let left = left(&r);
+    if !left.is_empty() { return Err(format!("these settings could not be put back, so a calibration cannot start: {}", left.join(", "))); }
+    Ok(json!({"from": if defaults { "defaults" } else { "originals" }, "failed": failed}))
+}
+
 /// The snapshot rows to write back. A key that a global key of the same snapshot covers (tune::SHADOWS: blk.scheduler
 /// over blk.nvme1.scheduler, ...) is not one: apply leaves it out with a "skipped" result that carries no readback,
 /// so it was never "verified" and every return to the boot defaults reported it as one that could not be written back.
@@ -2434,7 +2481,7 @@ fn run() -> Value {
         "testing_preset_save" | "testing_preset_apply" | "testing_preset_delete" | "testing_preset_boot" => centurion_helpers::testing_presets::control(&req),
         "calibrate_now" | "verify_now" | "calibrate_stop" => {
             let result = match op {
-                "calibrate_now" => centurion_helpers::caljob::start(&req),
+                "calibrate_now" => start_calibration(&req),
                 "verify_now" => centurion_helpers::caljob::start_verify(&req),
                 _ => centurion_helpers::caljob::stop(&req),
             };
@@ -2447,7 +2494,7 @@ fn run() -> Value {
         "calibrate_on_boot" => {
             let user = std::env::var("PKEXEC_UID").ok().and_then(|u| centurion_helpers::calctx::user_of(&u));
             match centurion_helpers::calctx::schedule_boot(req["cancel"] != true, req["sessions"].as_u64().unwrap_or(2), req["budget"].as_f64().unwrap_or(15.0),
-                                                     req["scene"].as_str().filter(|s| !s.is_empty()), user.as_deref()) {
+                                                     req["scene"].as_str().filter(|s| !s.is_empty()), user.as_deref(), &req["options"]) {
                 Ok(m) => json!({"ok": true, "message": m}),
                 Err(e) => json!({"ok": false, "error": e}),
             }

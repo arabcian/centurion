@@ -470,6 +470,26 @@ impl Measured {
     }
 }
 
+// ── groups ──────────────────────────────────────────────────────────────────
+
+/// What a calibration can be limited to (`--groups`): every tested knob belongs to exactly one.
+pub const GROUPS: [&str; 9] = ["cpu", "idle", "sched", "balance", "bore", "memory", "thp", "storage", "devices"];
+
+/// The group of a knob, by what it acts on; `table` is the knob's group in the tunable table.
+pub fn group_of(key: &str, table: &str) -> &'static str {
+    if io_key(key) { return "storage"; }
+    if dev_key(key) { return "devices"; }
+    if key.starts_with("kernel.sched_burst_") || matches!(key, "kernel.sched_bore" | "kernel.infinity_smt_divisor") { return "bore"; }
+    // What puts a CPU to sleep, and what wakes it without work.
+    if key.starts_with("cpu.wake_latency") || matches!(key, "cpu.idle_governor" | "cpu.cstate_max" | "kernel.nmi_watchdog" | "kernel.watchdog_thresh" | "kernel.timer_migration" | "vm.stat_interval") { return "idle"; }
+    // Where a task runs, as opposed to when.
+    if ["sched.llc_", "sched.mc_", "sched.pkg_", "sched.feat_wa_"].iter().any(|p| key.starts_with(p))
+        || matches!(key, "sched.migration_cost_ns" | "sched.nr_migrate" | "sched.cgroup_mode" | "sched.feat_sis_util" | "sched.feat_ni_random" | "sched.feat_ttwu_queue"
+                       | "sched.feat_util_est" | "kernel.numa_balancing" | "kernel.sched_energy_aware" | "wq.affinity_scope") { return "balance"; }
+    if key == "thp" || key.starts_with("thp.") || matches!(key, "vm.compaction_proactiveness" | "vm.compact_unevictable_allowed" | "vm.defrag_mode" | "vm.extfrag_threshold") { return "thp"; }
+    match table { "CPU" => "cpu", "Scheduler" => "sched", "Storage" => "storage", "Devices" | "Power" => "devices", _ => "memory" }
+}
+
 // ── test plan ───────────────────────────────────────────────────────────────
 
 /// Keys never tested, with the reason (kept in `--show`).
