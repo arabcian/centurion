@@ -33,6 +33,7 @@
 #include "sysinfo.h"
 #include "theme.h"
 #include "tray.h"
+#include "runtimehealth.h"
 #include "zone4tab.h"
 #include "healthtab.h"
 #include "perfprobe.h"
@@ -933,11 +934,29 @@ bool MainWindow::canQuit() {
     QStringList unsaved;
     for (const auto *page : findChildren<ScenesTab *>()) if (page->hasUnappliedChanges()) unsaved << tr("Scenes");
     if (lighting_ && lighting_->hasUnappliedChanges()) unsaved << tr("Lighting");
-    if (unsaved.isEmpty()) return true;
+    if (unsaved.isEmpty()) return confirmStopMeasurements();
     const bool discard = QMessageBox::question(this, tr("Unsaved changes"),
         tr("Leaving Centurion will discard unsaved changes on these pages:") + QStringLiteral("\n\n") + unsaved.join(QLatin1Char('\n')),
         QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
-    return discard && activeOperations().isEmpty();
+    return discard && activeOperations().isEmpty() && confirmStopMeasurements();
+}
+
+bool MainWindow::confirmStopMeasurements() {
+    const auto running = runningMeasurements(this);
+    // At the end of the session nobody is there to answer.
+    if (running.isEmpty() || qApp->isSavingSession()) return true;
+    if (isMinimized()) showNormal();
+    QMessageBox box(QMessageBox::Question, tr("Measurements are running"),
+        tr("These live measurements are still running:") + QStringLiteral("\n\n• ") + running.join(QStringLiteral("\n• ")) +
+        QStringLiteral("\n\n") + tr("Closing Centurion stops them. To keep them running, minimize the window instead."),
+        QMessageBox::NoButton, this);
+    box.setObjectName(QStringLiteral("runningMeasurements"));
+    auto *stop = box.addButton(tr("Stop and close"), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+    box.exec();
+    if (box.clickedButton() != stop) return false;
+    stopMeasurements(this);
+    return true;
 }
 
 void MainWindow::sampleOperations() {
@@ -1256,6 +1275,7 @@ void MainWindow::hideEvent(QHideEvent *e) {
 void MainWindow::closeEvent(QCloseEvent *e) {
     if (!isMinimized()) QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     if (hideOnClose_ && !forceQuit_) {
+        if (!confirmStopMeasurements()) { e->ignore(); return; }
         unlock::Manager::instance().lock(true);
         if (lightingAccess_) lightingAccess_->release();
         e->ignore();

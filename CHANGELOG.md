@@ -3,6 +3,13 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow the
 `[workspace.package] version` in `Cargo.toml`, which the GUI and every crate share.
 
+## [Unreleased]
+
+### Diagnostics, Live measurements
+- Several measurements can run at the same time, and they keep running while another page is open or the window is minimized. The list
+  says which ones run.
+- **Fixed:** closing the window left the interval switch on. Closing now names the running measurements and asks; going on stops them all.
+
 ## [2026.12.0] - 2026-12-23
 
 ### Security

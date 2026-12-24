@@ -60,6 +60,8 @@ public:
     NvidiaTab *ensureNvidiaTab();
     /// Set by the tray's Quit: closeEvent then really closes instead of hiding.
     bool canQuit();
+    /// Closing the window stops the live measurements: asks first and names them. False: keep the window open.
+    bool confirmStopMeasurements();
     bool prepareForSignalExit();
     void setForceQuit(bool v) { forceQuit_ = v; }
     void setHideOnClose(bool v) { hideOnClose_ = v; }

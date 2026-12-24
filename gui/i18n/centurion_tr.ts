@@ -5510,6 +5510,10 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
     </context>
     <context>
         <name>MainWindow</name>
+        <message><source>Measurements are running</source><translation>Ölçümler çalışıyor</translation></message>
+        <message><source>These live measurements are still running:</source><translation>Şu canlı ölçümler hâlâ çalışıyor:</translation></message>
+        <message><source>Closing Centurion stops them. To keep them running, minimize the window instead.</source><translation>Centurion’u kapatırsanız bunlar da durur. Çalışmaya devam etmeleri için pencereyi kapatmak yerine simge durumuna küçültün.</translation></message>
+        <message><source>Stop and close</source><translation>Durdur ve kapat</translation></message>
         <message>
             <source>CPU Curve</source>
             <translation>İşlemci Eğrisi</translation>
@@ -44033,8 +44037,8 @@ Yedek: %1</translation>
             <translation>Canlı</translation>
         </message>
         <message>
-            <source>Sample every five seconds while the page is visible.</source>
-            <translation>Sayfa görünürken beş saniyede bir örnekle.</translation>
+            <source>Sample every five seconds, also while another page is open. Several measurements can run at the same time.</source>
+            <translation>Başka bir sayfa açıkken de beş saniyede bir örnek alır. Birden fazla ölçüm aynı anda çalışabilir.</translation>
         </message>
         <message>
             <source>Save kernel baseline</source>
@@ -44295,7 +44299,8 @@ ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
         <message><source>The SSD counters were read.</source><translation>SSD sayaçları okundu.</translation></message>
         <message><source>From the counters you entered</source><translation>Girdiğiniz sayaçlardan</translation></message>
         <message><source>Raw readings</source><translation>Ham okumalar</translation></message>
-        <message><source>Measure again and again while the page is visible. The interval is “Home refresh” in Preferences on Home.</source><translation>Sayfa görünürken ölçümü yineler. Aralık, Ana sayfadaki Tercihler bölümünde bulunan “Ana sayfa yenileme” ayarıdır.</translation></message>
+        <message><source>Measure again and again, also while another page is open. Several measurements can run at the same time. The interval is “Home refresh” in Preferences on Home.</source><translation>Başka bir sayfa açıkken de ölçümü yineler. Birden fazla ölçüm aynı anda çalışabilir. Aralık, Ana sayfadaki Tercihler bölümünde bulunan “Ana sayfa yenileme” ayarıdır.</translation></message>
+        <message><source>%1 · running</source><translation>%1 · çalışıyor</translation></message>
         <message><source>Every %1 s</source><translation>Her %1 saniyede bir</translation></message>
         <message><source>Not measured yet.</source><translation>Henüz ölçülmedi.</translation></message>
         <message><source>The limits are Centurion’s own practical values, not a standard.</source><translation>Sınırlar bir standart değil, Centurion’un kendi pratik değerleridir.</translation></message>

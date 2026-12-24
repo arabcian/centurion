@@ -409,7 +409,10 @@ void Tray::checkCoVerifyAlert() {
 }
 
 void Tray::toggleWindow() {
-    if (win_->isVisible() && !win_->isMinimized()) { win_->hide(); return; }
+    if (win_->isVisible() && !win_->isMinimized()) {
+        if (win_->confirmStopMeasurements()) win_->hide();
+        return;
+    }
     win_->showNormal();
     win_->raise();
     win_->activateWindow();

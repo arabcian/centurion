@@ -37,6 +37,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
@@ -46,6 +47,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace {
@@ -650,22 +652,22 @@ public:
         auto *sample = new QPushButton(tr("Measure now"));
         glyphs::button(sample, "play");
         live_ = new QCheckBox(tr("Every 5 s"));
-        live_->setToolTip(tr("Sample every five seconds while the page is visible."));
-        auto *timer = timer_ = new QTimer(this);
-        timer->setInterval(5000);
-        connect(live_, &QCheckBox::toggled, this, [this, timer](bool enabled) {
-            if (enabled) { timer->start(); refresh(); }
-            else timer->stop();
-        });
-        connect(timer, &QTimer::timeout, this, [this] {
-            const auto page = picker_->currentIndex();
-            if (!onscreen::visible(this) || page == 3 || page == 4) return;
-            if (studio_) {
-                showInterval();
-                if (busy_ || (started_.isValid() && started_.elapsed() < leastInterval(page) - 60)) return;
-            }
-            refresh();
-        });
+        live_->setToolTip(tr("Sample every five seconds, also while another page is open. Several measurements can run at the same time."));
+        // Each measurement has its own timer: choosing another one does not stop those that run.
+        for (int page = 0; page < PAGES; ++page) {
+            names_ << picker_->itemText(page);
+            auto *timer = pages_[page].timer = new QTimer(this);
+            timer->setInterval(5000);
+            connect(timer, &QTimer::timeout, this, [this, page] {
+                if (studio_) {
+                    showInterval();
+                    const auto &state = pages_[page];
+                    if (state.busy || (state.started.isValid() && state.started.elapsed() < leastInterval(page) - 60)) return;
+                }
+                refresh(page);
+            });
+        }
+        connect(live_, &QCheckBox::toggled, this, [this](bool enabled) { setLive(picker_->currentIndex(), enabled); });
         more_ = new QPushButton(tr("More actions"));
         glyphs::button(more_, "sliders");
         auto *menu = new QMenu(more_);
@@ -692,22 +694,17 @@ public:
             buildStudio(layout, pageparts::primary(sample));
             delete row;
         }
-        connect(sample, &QPushButton::clicked, this, &RuntimeHealth::refresh);
+        connect(sample, &QPushButton::clicked, this, [this] { refresh(picker_->currentIndex()); });
         connect(picker_, &QComboBox::currentIndexChanged, this, [this](int page) {
-            // Changing topic cancels live collection and invalidates pending replies.
-            ++generation_;
-            live_->setChecked(false);
-            if (studio_) leavePage();
+            // A measurement that was not left running forgets its samples and pending replies.
+            if (!pages_[shownPage_].live) forget(shownPage_);
             updateActions(page);
-            prior_ = {};
-            commandCounters_.clear();
-            clock_.invalidate();
         });
         connect(baseline_, &QAction::triggered, this, [this] {
             const auto error = diagsrc::saveJson(baselinePath(), {{"kernel", read("/proc/sys/kernel/osrelease", 256)},
                                                                  {"capabilities", capabilities()}});
-            refresh();
-            if (!error.isEmpty()) note(error);
+            refresh(3);
+            if (!error.isEmpty()) note(3, error);
         });
         connect(ratio_, &QAction::triggered, this, &RuntimeHealth::measureSsd);
         connect(manualRatio_, &QAction::triggered, this, &RuntimeHealth::writeAmplification);
@@ -730,7 +727,71 @@ public:
         }
     }
 
+    /// The names of the measurements that run again and again.
+    QStringList running() const {
+        QStringList out;
+        for (int page = 0; page < PAGES; ++page)
+            if (pages_[page].live) out << names_.at(page);
+        return out;
+    }
+
+    void stopAll() {
+        for (int page = 0; page < PAGES; ++page)
+            if (pages_[page].live) { setLive(page, false); forget(page); }
+    }
+
 private:
+    static constexpr int PAGES = 7;
+
+    /// One measurement: whether it runs, what it last read and what its text says.
+    struct Page {
+        QTimer *timer = nullptr;
+        bool live = false, busy = false;
+        int generation = 0;
+        QElapsedTimer started, clock, side;  ///< side: since the last Wi-Fi or PipeWire sample
+        Sample prior;
+        Counts commandCounters;
+        QString text;
+    };
+
+    void setLive(int page, bool on) {
+        auto &state = pages_[page];
+        state.live = on;
+        picker_->setItemText(page, on ? tr("%1 · running").arg(names_.at(page)) : names_.at(page));
+        if (page == picker_->currentIndex()) {
+            const QSignalBlocker quiet(live_);
+            live_->setChecked(on);
+            picker_->setToolTip(picker_->currentText());
+        }
+        if (on) { state.timer->start(); refresh(page); }
+        else state.timer->stop();
+    }
+
+    /// Drops the samples a later one would be compared with, and whatever is still on its way.
+    void forget(int page) {
+        auto &state = pages_[page];
+        ++state.generation;
+        state.busy = false;
+        state.prior = {};
+        state.commandCounters.clear();
+        state.clock.invalidate();
+        state.side.invalidate();
+        if (page == 5) links_.clear();
+        if (page == 6) nodes_.clear();
+    }
+
+    /// The raw text of a measurement; the view shows the chosen one's.
+    void setText(int page, const QString &text) {
+        pages_[page].text = text;
+        if (picker_->currentIndex() == page) report_->setPlainText(text);
+    }
+
+    void print(int page, const QString &text) {
+        auto &kept = pages_[page].text;
+        kept += kept.isEmpty() ? text : '\n' + text;
+        if (picker_->currentIndex() == page) report_->appendPlainText(text);
+    }
+
     QString baselinePath() const {
         return diagsrc::stateDir() + "/runtime-kernel-baseline.json";
     }
@@ -746,8 +807,13 @@ private:
             tr("Measure twice during playback to spot new PipeWire audio dropouts.")};
         hint_->setText(descriptions.value(page));
         picker_->setToolTip(picker_->currentText());
+        shownPage_ = page;
         report_->setPlaceholderText(tr("Select Measure now to start."));
-        report_->setPlainText(studio_ && raw_.contains(page) ? raw_.value(page) : measurements_.value(page));
+        report_->setPlainText(pages_[page].text.isEmpty() ? measurements_.value(page) : pages_[page].text);
+        {
+            const QSignalBlocker quiet(live_);
+            live_->setChecked(pages_[page].live);
+        }
         if (studio_) enterPage(page, descriptions.value(page));
         live_->setVisible(page != 3 && page != 4);
         more_->setVisible(page != 1 && page != 6);
@@ -763,11 +829,11 @@ private:
 
     void savedResult(int page, const QString &result) {
         measurements_[page] = result;
-        if (picker_->currentIndex() == page) report_->appendPlainText(result);
+        print(page, result);
     }
 
     void refreshIfShown(int page) {
-        if (picker_->currentIndex() == page) refresh();
+        if (picker_->currentIndex() == page) refresh(page);
     }
 
     void takeTrace() {
@@ -776,8 +842,8 @@ private:
                              page == 4 ? "runtime_usb_trace" : QString();
         if (name.isEmpty()) return;
         trace_->setEnabled(false);
-        live_->setChecked(false);
-        note(tr("Starting trace capture. Reproduce the workload or USB transition now."));
+        setLive(page, false);
+        note(page, tr("Starting trace capture. Reproduce the workload or USB transition now."));
         privileged::run(privileged::helperPath("tune-helper"), {{"op", "tool"}, {"tool", name}}, this,
                         [this, page](const privileged::Result &result) {
             trace_->setEnabled(true);
@@ -803,9 +869,9 @@ private:
     }
 
     void measureSsd() {
-        live_->setChecked(false);
+        setLive(0, false);
         ratio_->setEnabled(false);
-        note(tr("Reading NVMe SMART and OCP counters…"));
+        note(0, tr("Reading NVMe SMART and OCP counters…"));
         privileged::run(privileged::helperPath("tune-helper"), {{"op", "tool"}, {"tool", "runtime_ssd_writes"}}, this,
                         [this](const privileged::Result &result) {
             ratio_->setEnabled(true);
@@ -868,10 +934,10 @@ private:
     void probeWifi() {
         const auto interfaces = wirelessInterfaces();
         if (interfaces.isEmpty()) {
-            note(tr("No Wi-Fi interface is available to test."));
+            note(5, tr("No Wi-Fi interface is available to test."));
             return;
         }
-        live_->setChecked(false);
+        setLive(5, false);
         bool ok = true;
         const auto iface = interfaces.size() == 1 ? interfaces.front() :
             QInputDialog::getItem(this, tr("Wi-Fi packet loss"), tr("Wireless interface"), interfaces, 0, false, &ok);
@@ -884,12 +950,12 @@ private:
         if (address.isNull() || address.isMulticast() || address.isLoopback() || address == QHostAddress::AnyIPv4 ||
             address == QHostAddress::AnyIPv6 || address == QHostAddress::Broadcast ||
             (!address.scopeId().isEmpty() && address.scopeId() != iface)) {
-            note(tr("Enter a valid unicast IP address for the selected wireless interface."));
+            note(5, tr("Enter a valid unicast IP address for the selected wireless interface."));
             return;
         }
         probe_->setEnabled(false);
-        note(tr("Measuring ICMP loss to %1 via %2…").arg(address.toString(), iface));
-        run("ping", {"-n", "-I", iface, "-c", "5", "-W", "1", "-w", "7", address.toString()});
+        note(5, tr("Measuring ICMP loss to %1 via %2…").arg(address.toString(), iface));
+        run(5, "ping", {"-n", "-I", iface, "-c", "5", "-W", "1", "-w", "7", address.toString()});
     }
 
     void writeAmplification() {
@@ -907,22 +973,22 @@ private:
             if (ok && !token.startsWith('-')) values << value;
         }
         if (tokens.size() != 4 || values.size() != 4 || values[1] <= values[0] || values[3] < values[2]) {
-            note(tr("Cannot calculate the ratio. Check the counters and sample after additional host writes."));
+            note(0, tr("Cannot calculate the ratio. Check the counters and sample after additional host writes."));
             return;
         }
         const auto ratio = double(values[3] - values[2]) / double(values[1] - values[0]);
-        report_->appendPlainText(tr("SSD write amplification estimate   %1×").arg(ratio, 0, 'f', 2));
+        print(0, tr("SSD write amplification estimate   %1×").arg(ratio, 0, 'f', 2));
         if (studio_) storageBoard_->showSsd({{tr("From the counters you entered"), double(values[1] - values[0]), double(values[3] - values[2])}}, {});
     }
 
-    QString counterChange(const QString &key, const QString &value) {
+    static QString counterChange(Counts &counters, const QString &key, const QString &value) {
         bool ok = false;
         const auto current = value.toULongLong(&ok);
         if (!ok) return {};
-        const auto prev = commandCounters_.constFind(key);
-        const QString change = prev != commandCounters_.cend() && current > *prev
+        const auto prev = counters.constFind(key);
+        const QString change = prev != counters.cend() && current > *prev
             ? QStringLiteral("%1 +%2").arg(key).arg(current - *prev) : QString();
-        commandCounters_.insert(key, current);
+        counters.insert(key, current);
         return change;
     }
 
@@ -941,7 +1007,7 @@ private:
                 if (content.startsWith("Station ")) station = fields(content).value(1);
                 const auto key = content.section(':', 0, 0);
                 if (!station.isEmpty() && (key == "tx retries" || key == "tx failed" || key == "tx packets")) {
-                    const auto change = counterChange(args.value(1) + ' ' + station + ' ' + key, fields(content).last());
+                    const auto change = counterChange(pages_[5].commandCounters, args.value(1) + ' ' + station + ' ' + key, fields(content).last());
                     if (!change.isEmpty()) changes << change;
                 }
             }
@@ -951,30 +1017,30 @@ private:
                 // S ID QUANT RATE WAIT BUSY W/Q B/Q ERR FORMAT NAME: FORMAT is empty for an idle node and
                 // "S16LE 2 48000" for audio, so only the leading columns and the last one (the node name) are fixed.
                 if (f.size() < 10 || f[0].size() != 1 || !f[1][0].isDigit()) continue;
-                const auto change = counterChange("XRUN " + f[1] + ' ' + f.last(), f[8]);
+                const auto change = counterChange(pages_[6].commandCounters, "XRUN " + f[1] + ' ' + f.last(), f[8]);
                 if (!change.isEmpty()) changes << change;
             }
         }
         return changes.isEmpty() ? data : data + QStringLiteral("\n\n") + tr("Increases since last sample") + '\n' + changes.join('\n');
     }
 
-    void run(const QString &program, const QStringList &args) {
+    void run(int page, const QString &program, const QStringList &args) {
         auto path = QStandardPaths::findExecutable(program);
         if (path.isEmpty()) path = QStandardPaths::findExecutable(program, {"/usr/sbin", "/usr/bin", "/sbin", "/bin"});
         if (path.isEmpty()) {
             if (program == "ping") probe_->setEnabled(true);
-            report_->appendPlainText(tr("%1 is unavailable.").arg(program));
+            print(page, tr("%1 is unavailable.").arg(program));
             if (studio_) commandEnded(program, args, false, {});
             return;
         }
-        const auto id = generation_;
+        const auto id = pages_[page].generation;
         auto *process = new QProcess(this);
         consolelog::watch(process);
         process->setProcessChannelMode(QProcess::MergedChannels);
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert("LC_ALL", "C");
         process->setProcessEnvironment(env);
-        connect(process, &QProcess::finished, this, [this, process, id, program, args](int code, QProcess::ExitStatus status) {
+        connect(process, &QProcess::finished, this, [this, process, page, id, program, args](int code, QProcess::ExitStatus status) {
             if (program == "ping") {
                 probe_->setEnabled(true);
                 const auto data = QString::fromLocal8Bit(process->readAll().left(8192)).trimmed();
@@ -983,19 +1049,19 @@ private:
                                       .arg(args.value(2), args.last(), data));
                 else savedResult(5, tr("Wi-Fi probe failed: %1").arg(data.isEmpty() ? process->errorString() : data));
                 if (studio_) commandEnded(program, args, status == QProcess::NormalExit && (code == 0 || code == 1), data);
-            } else if (generation_ == id) {
+            } else if (pages_[page].generation == id) {
                 const auto data = QString::fromLocal8Bit(process->readAll().left(program == "zcat" ? 2097152 : 65536)).trimmed();
-                if (status == QProcess::NormalExit && code == 0 && !data.isEmpty()) report_->appendPlainText(commandReport(program, args, data));
-                else report_->appendPlainText(tr("%1 returned no usable data: %2").arg(QFileInfo(process->program()).fileName(), data));
+                if (status == QProcess::NormalExit && code == 0 && !data.isEmpty()) print(page, commandReport(program, args, data));
+                else print(page, tr("%1 returned no usable data: %2").arg(QFileInfo(process->program()).fileName(), data));
                 if (studio_) commandEnded(program, args, status == QProcess::NormalExit && code == 0, data);
             }
             process->deleteLater();
         });
-        connect(process, &QProcess::errorOccurred, this, [this, process, id, program, args](QProcess::ProcessError error) {
+        connect(process, &QProcess::errorOccurred, this, [this, process, page, id, program, args](QProcess::ProcessError error) {
             if (error != QProcess::FailedToStart) return;
             if (program == "ping") { probe_->setEnabled(true); savedResult(5, process->errorString()); }
-            else if (generation_ == id) report_->appendPlainText(process->errorString());
-            if (studio_ && (program == "ping" || generation_ == id)) commandEnded(program, args, false, {});
+            else if (pages_[page].generation == id) print(page, process->errorString());
+            if (studio_ && (program == "ping" || pages_[page].generation == id)) commandEnded(program, args, false, {});
             process->deleteLater();
         });
         QTimer::singleShot(program == "ping" ? 9000 : 6000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
@@ -1004,24 +1070,25 @@ private:
 
     void showSample(int page, Sample current, const QString &config) {
         if (current.details.isEmpty()) current.details << tr("No readable counters.");
-        const double seconds = clock_.isValid() ? clock_.elapsed() / 1000.0 : 0;
-        current.details << changes(current, prior_, seconds, page);
+        auto &state = pages_[page];
+        const double seconds = state.clock.isValid() ? state.clock.elapsed() / 1000.0 : 0;
+        current.details << changes(current, state.prior, seconds, page);
         if (studio_) presentSample(page, current, seconds);
-        prior_ = std::move(current);
-        clock_.start();
-        report_->setPlainText(prior_.details.join('\n'));
-        if (studio_ && seconds <= 0) { again(); return; }  // rates need two samples: the second follows by itself
+        state.prior = std::move(current);
+        state.clock.start();
+        setText(page, state.prior.details.join('\n'));
+        if (studio_ && seconds <= 0) { again(page); return; }  // rates need two samples: the second follows by itself
         if (page == 1) {
             if (studio_) presentKernel(config);
-            if (!config.isEmpty()) report_->appendPlainText(schedulerConfig(config).join('\n'));
-            else if (QFileInfo::exists("/proc/config.gz")) run("zcat", {"/proc/config.gz"});
-            else report_->appendPlainText(tr("Running kernel configuration unavailable."));
+            if (!config.isEmpty()) print(page, schedulerConfig(config).join('\n'));
+            else if (QFileInfo::exists("/proc/config.gz")) run(page, "zcat", {"/proc/config.gz"});
+            else print(page, tr("Running kernel configuration unavailable."));
         }
-        if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
+        if (measurements_.contains(page)) print(page, measurements_.value(page));
     }
 
     void showUsb(const QString &events, const measurements::UsbReading &reading) {
-        report_->setPlainText(events);
+        setText(4, events);
         const auto history = diagsrc::loadJson(diagsrc::stateDir() + "/runtime-usb-history.json").value("captures").toArray();
         if (studio_) {
             const auto usb = measurements::usb(reading, QDateTime::currentDateTime());
@@ -1030,26 +1097,27 @@ private:
         }
         for (qsizetype i = history.size(); i > 0; --i) {
             const auto capture = history.at(i - 1).toObject();
-            report_->appendPlainText(tr("USB capture at %1").arg(capture.value("at").toString()) + '\n' +
+            print(4, tr("USB capture at %1").arg(capture.value("at").toString()) + '\n' +
                                      traceReport(capture.value("trace").toObject(), 4));
         }
-        if (measurements_.contains(4)) report_->appendPlainText(measurements_.value(4));
+        if (measurements_.contains(4)) print(4, measurements_.value(4));
     }
 
-    void refresh() {
-        ++generation_;
-        const int page = picker_->currentIndex();
+    void refresh(int page) {
+        auto &state = pages_[page];
+        ++state.generation;
+        const bool shown = picker_->currentIndex() == page;
         if (studio_) {
-            busy_ = true;
-            started_.start();
-            if (clock_.isValid() && clock_.elapsed() > 30000) { clock_.invalidate(); prior_ = {}; }
-            if (page <= 2 || page == 4) if (!said_.contains(page)) strip_->say(healthboard::Mark::Unknown, tr("Measuring…"));
+            state.busy = true;
+            state.started.start();
+            if (state.clock.isValid() && state.clock.elapsed() > 30000) { state.clock.invalidate(); state.prior = {}; }
+            if (page <= 2 || page == 4) if (shown && !said_.contains(page)) strip_->say(healthboard::Mark::Unknown, tr("Measuring…"));
         }
         if (page <= 2 || page == 4) {
             // Every /proc/<pid>, /proc/interrupts, the kernel configuration, /proc/kallsyms and the saved
             // kernel log are read on the thread pool: on the GUI thread they froze the window (every 5 s with Live).
-            if (report_->toPlainText().isEmpty()) report_->setPlaceholderText(tr("Measuring…"));
-            const int id = generation_;
+            if (shown && report_->toPlainText().isEmpty()) report_->setPlaceholderText(tr("Measuring…"));
+            const int id = state.generation;
             QPointer<RuntimeHealth> self(this);
             QThreadPool::globalInstance()->start([self, page, id] {
                 Sample current;
@@ -1067,7 +1135,7 @@ private:
                     if (page == 1) config = read(bootConfigPath(), 2097152);
                 }
                 QMetaObject::invokeMethod(QCoreApplication::instance(), [self, page, id, current = std::move(current), config, usb, reading]() mutable {
-                    if (!self || self->generation_ != id) return;
+                    if (!self || self->pages_[page].generation != id) return;
                     if (page == 4) self->showUsb(usb, reading);
                     else self->showSample(page, std::move(current), config);
                 }, Qt::QueuedConnection);
@@ -1089,28 +1157,28 @@ private:
                 if (lines.size() == 2) lines << tr("No capability changes observed.");
                 lines << tr("Module and sensor visibility can also change with power mode, hotplug and driver loading.");
             }
-            report_->setPlainText(lines.join('\n'));
+            setText(3, lines.join('\n'));
             if (studio_) {
                 const auto c = measurements::changes(read("/proc/sys/kernel/osrelease", 256), now, previous, QFileInfo(baselinePath()).lastModified());
                 kernelBoard_->present(c);
                 judged(3, measurements::judge(c));
             }
         } else if (page == 5) {
-            report_->setPlainText(tr("Wi-Fi station statistics and kernel link quality. TX failed counts are link-layer counters."));
+            setText(5, tr("Wi-Fi station statistics and kernel link quality. TX failed counts are link-layer counters."));
             const auto wireless = read("/proc/net/wireless", 8192);
-            if (!wireless.isEmpty()) report_->appendPlainText(wireless);
+            if (!wireless.isEmpty()) print(5, wireless);
             const auto interfaces = wirelessInterfaces();
             if (studio_) startWifi(wireless, interfaces);
             for (const auto &name : interfaces) {
-                run("iw", {"dev", name, "link"});
-                run("iw", {"dev", name, "station", "dump"});
+                run(5, "iw", {"dev", name, "link"});
+                run(5, "iw", {"dev", name, "station", "dump"});
             }
-            if (interfaces.isEmpty()) report_->appendPlainText(tr("No wireless interfaces were visible."));
+            if (interfaces.isEmpty()) print(5, tr("No wireless interfaces were visible."));
         } else {
-            report_->setPlainText(tr("PipeWire graph snapshot. ERR is each node’s cumulative error/XRUN counter."));
-            run("pw-top", {"-b", "-n", "2"});  // the first pass has no numbers yet
+            setText(6, tr("PipeWire graph snapshot. ERR is each node’s cumulative error/XRUN counter."));
+            run(6, "pw-top", {"-b", "-n", "2"});  // the first pass has no numbers yet
         }
-        if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
+        if (measurements_.contains(page)) print(page, measurements_.value(page));
     }
 
     // ── Experimental ────────────────────────────────────────────────────────
@@ -1146,8 +1214,8 @@ private:
         report_->setAccessibleName(tr("Raw readings"));
         layout->addWidget(experimentalui::disclosure(tr("Raw readings"), report_));
         layout->addWidget(report_);
-        refreshrate::follow(timer_, refreshrate::Group::Home, 5000);
-        live_->setToolTip(tr("Measure again and again while the page is visible. The interval is “Home refresh” in Preferences on Home."));
+        for (const auto &page : pages_) refreshrate::follow(page.timer, refreshrate::Group::Home, 5000);
+        live_->setToolTip(tr("Measure again and again, also while another page is open. Several measurements can run at the same time. The interval is “Home refresh” in Preferences on Home."));
         finish(layout, new ActionBar(live_, sample, more_));
         onscreen::whenShown(this, [this] { showInterval(); });
     }
@@ -1156,21 +1224,13 @@ private:
     static int leastInterval(int page) { return page == 5 ? 1000 : 2000; }
 
     void showInterval() {
-        const int step = std::max(1, timer_->interval()), every = (leastInterval(picker_->currentIndex()) + step - 1) / step * step;
-        live_->setText(tr("Every %1 s").arg(QLocale(i18n::effective()).toString(every / 1000.0, 'g', 3)));
-        for (auto *board : std::as_const(boards_)) board->setInterval(every / 1000.0);
-    }
-
-    void leavePage() {
-        raw_[shownPage_] = report_->toPlainText();
-        busy_ = false;
-        nodes_.clear();
-        links_.clear();
-        side_.invalidate();
+        const int step = std::max(1, pages_[0].timer->interval());
+        const auto every = [step](int page) { return (leastInterval(page) + step - 1) / step * step / 1000.0; };
+        live_->setText(tr("Every %1 s").arg(QLocale(i18n::effective()).toString(every(picker_->currentIndex()), 'g', 3)));
+        for (int page = 0; page < boards_.size(); ++page) boards_.at(page)->setInterval(every(page));
     }
 
     void enterPage(int page, const QString &description) {
-        shownPage_ = page;
         for (auto *board : std::as_const(boards_)) if (board != boards_.at(page)) board->hide();
         boards_.at(page)->show();
         showInterval();
@@ -1188,41 +1248,41 @@ private:
     void judged(int page, const measurements::Verdict &v) {
         using healthboard::Mark;
         using measurements::Level;
-        busy_ = false;
+        pages_[page].busy = false;
         remember(page, v.level == Level::Good ? Mark::Fine : v.level == Level::Watch ? Mark::Watch : v.level == Level::Problem ? Mark::Problem : Mark::Unknown, v.strong, v.text);
     }
 
     /// Something the person has to know now: in the raw text, and in Experimental where it is seen.
-    void note(const QString &text) {
-        report_->appendPlainText(text);
-        if (studio_) strip_->say(healthboard::Mark::Look, text);
+    void note(int page, const QString &text) {
+        print(page, text);
+        if (studio_ && picker_->currentIndex() == page) strip_->say(healthboard::Mark::Look, text);
     }
 
     /// The second of two samples, one second after the first.
-    void again() {
-        const int id = generation_;
-        busy_ = true;
-        QTimer::singleShot(1000, this, [this, id] { if (generation_ == id) refresh(); });
+    void again(int page) {
+        const int id = pages_[page].generation;
+        pages_[page].busy = true;
+        QTimer::singleShot(1000, this, [this, page, id] { if (pages_[page].generation == id) refresh(page); });
     }
 
     void presentSample(int page, const Sample &s, double seconds) {
         if (page == 0) {
-            const auto r = measurements::storage(s.storage, prior_.storage, s.counters, prior_.counters, seconds);
+            const auto r = measurements::storage(s.storage, pages_[page].prior.storage, s.counters, pages_[page].prior.counters, seconds);
             storageBoard_->present(r);
             if (r.compared) judged(0, measurements::judge(r));
         } else if (page == 1) {
-            const auto r = measurements::scheduling({s.irqPlacement, s.devices, s.layout, s.irqBalance}, s.counters, prior_.counters, seconds);
+            const auto r = measurements::scheduling({s.irqPlacement, s.devices, s.layout, s.irqBalance}, s.counters, pages_[page].prior.counters, seconds);
             schedulerBoard_->present(r);
             if (r.compared) judged(1, measurements::judge(r));
         } else {
-            const auto r = measurements::latency(s.counters, prior_.counters, s.layout, s.held, s.counted, seconds);
+            const auto r = measurements::latency(s.counters, pages_[page].prior.counters, s.layout, s.held, s.counted, seconds);
             latencyBoard_->present(r);
             if (r.compared) judged(2, measurements::judge(r));
         }
     }
 
     void presentKernel(const QString &config) {
-        schedulerBoard_->setKernel(measurements::schedulerName(prior_.extState, prior_.extName, config, prior_.eevdf), prior_.evidence, config.isEmpty() ? QStringList() : schedulerConfig(config));
+        schedulerBoard_->setKernel(measurements::schedulerName(pages_[1].prior.extState, pages_[1].prior.extName, config, pages_[1].prior.eevdf), pages_[1].prior.evidence, config.isEmpty() ? QStringList() : schedulerConfig(config));
     }
 
     void startWifi(const QString &wireless, const QStringList &interfaces) {
@@ -1237,15 +1297,16 @@ private:
     }
 
     void wifiDone() {
-        const double seconds = side_.isValid() ? side_.elapsed() / 1000.0 : 0;
+        auto &side = pages_[5].side;
+        const double seconds = side.isValid() ? side.elapsed() / 1000.0 : 0;
         const bool paired = seconds > 0 && seconds <= 30 && !links_.isEmpty();
         for (auto &now : fresh_)
             for (const auto &before : std::as_const(links_)) if (paired && before.interface == now.interface) measurements::compare(now, before);
         links_ = fresh_;
-        side_.start();
+        side.start();
         const measurements::Wifi w{links_, packets_, missing_};
         const bool counted = std::any_of(links_.cbegin(), links_.cend(), [](const auto &l) { return l.packets.has_value(); });
-        if (!paired && counted) { again(); return; }
+        if (!paired && counted) { again(5); return; }
         wifiBoard_->present(w);
         judged(5, measurements::judge(w));
     }
@@ -1268,20 +1329,22 @@ private:
         } else if (program == "pw-top") {
             const auto now = ok ? measurements::parseTop(data) : QList<measurements::Node>();
             if (now.isEmpty()) {
-                busy_ = false;
+                pages_[6].busy = false;
                 remember(6, healthboard::Mark::Unknown, tr("PipeWire could not be asked."), tr("The program “pw-top” is not installed, or PipeWire does not run."));
                 return;
             }
-            const auto a = measurements::audio(now, nodes_, side_.isValid() ? side_.elapsed() / 1000.0 : 0);
+            auto &side = pages_[6].side;
+            const auto a = measurements::audio(now, nodes_, side.isValid() ? side.elapsed() / 1000.0 : 0);
             nodes_ = now;
-            side_.start();
+            side.start();
             audioBoard_->present(a);
             judged(6, measurements::judge(a));
         }
     }
 
     const bool studio_;
-    QTimer *timer_ = nullptr;
+    std::array<Page, PAGES> pages_;
+    QStringList names_;
     verdict::Strip *strip_ = nullptr;
     QList<measurementviews::Board *> boards_;
     measurementviews::StorageBoard *storageBoard_ = nullptr;
@@ -1292,10 +1355,7 @@ private:
     measurementviews::WifiBoard *wifiBoard_ = nullptr;
     measurementviews::AudioBoard *audioBoard_ = nullptr;
     QMap<int, Said> said_;    ///< what each measurement last said
-    QMap<int, QString> raw_;  ///< and its text
     int shownPage_ = 0, pending_ = 0;
-    bool busy_ = false;
-    QElapsedTimer started_, side_;  ///< side_: since the last Wi-Fi or PipeWire sample
     QList<measurements::Link> links_, fresh_;
     std::optional<measurements::Probe> packets_;
     QString missing_;
@@ -1308,15 +1368,21 @@ private:
     QAction *baseline_, *ratio_, *manualRatio_, *trace_, *probe_;
     QMap<int, QString> measurements_;
     QPlainTextEdit *report_;
-    QElapsedTimer clock_;
-    Sample prior_;
-    Counts commandCounters_;
-    int generation_ = 0;
 };
 }
 
 QWidget *runtimeHealthPage(QWidget *parent) {
     return new RuntimeHealth(parent);
+}
+
+QStringList runningMeasurements(const QWidget *window) {
+    QStringList out;
+    for (const auto *page : window->findChildren<RuntimeHealth *>()) out << page->running();
+    return out;
+}
+
+void stopMeasurements(QWidget *window) {
+    for (auto *page : window->findChildren<RuntimeHealth *>()) page->stopAll();
 }
 
 #include "runtimehealth.moc"
