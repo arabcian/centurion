@@ -35180,11 +35180,11 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         </message>
         <message>
             <source>, response at %1 s</source>
-            <translation>, tepki süresi %1 sn</translation>
+            <translation>, tepki %1 sn</translation>
         </message>
         <message>
             <source>, stable %1–%2 RPM</source>
-            <translation>, kararlı hız %1–%2 dev/dk</translation>
+            <translation>, kararlı %1–%2 dev/dk</translation>
         </message>
         <message>
             <source>Measured after apply (%1 s)
@@ -35192,6 +35192,9 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Uygulama sonrası ölçüm (%1 sn)
 %2</translation>
         </message>
+        <message><source>Fan response after Apply</source><translation>Uygulama sonrası fan tepkisi</translation></message>
+        <message><source>Nothing measured yet.</source><translation>Henüz ölçüm yok.</translation></message>
+        <message><source>Apply a curve to see how the fans and the CPU react in the first 60 seconds.</source><translation>Bir eğri uyguladığınızda fanların ve işlemcinin ilk 60 saniyedeki tepkisi burada görünür.</translation></message>
         <message>
             <source>Fan response sensors unavailable.</source>
             <translation>Fan tepkisini ölçen sensörler kullanılamıyor.</translation>
@@ -48615,6 +48618,7 @@ Now: %2</source>
     </context>
     <context>
         <name>CalibrationReportPage</name>
+        <message><source>This record holds averages only, without the ranges a drawing needs. They stand in the table below.</source><translation>Bu kayıtta yalnızca ortalamalar var, çizim için gereken aralıklar yok. Ortalamalar aşağıdaki tabloda.</translation></message>
         <message><source>session %1</source><translation>oturum %1</translation></message>
         <message><source>Idle</source><translation>Boşta</translation></message>
         <message><source>Load</source><translation>Yük</translation></message>
@@ -48740,7 +48744,7 @@ Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak
         <message><source>Filter setting or value</source><translation>Ayarı veya değeri filtrele</translation></message>
         <message><source>Fitted rows</source><translation>Modele giren satırlar</translation></message>
         <message><source>Fitting calibration models in background…</source><translation>Kalibrasyon modelleri arka planda hesaplanıyor…</translation></message>
-        <message><source>Gain / SE</source><translation>Kazanç / standart hata</translation></message>
+        <message><source>Gain / SE</source><translation>Kazanç / SH</translation></message>
         <message><source>Goal</source><translation>Hedef</translation></message>
         <message><source>Historical calibration, phase reference context; LOO leaves out a run, LOSO leaves out an entire session. Missing values are not zero.</source><translation>Geçmiş kalibrasyon, fazın referans bağlamı; LOO bir koşuyu, LOSO bir oturumun tamamını dışarıda bırakır. Eksik değerler sıfır değildir.</translation></message>
         <message><source>Historical estimates only</source><translation>Yalnızca geçmiş tahminler</translation></message>

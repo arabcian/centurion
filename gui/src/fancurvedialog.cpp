@@ -453,17 +453,18 @@ FanCurveDialog::FanCurveDialog(const QString &helper, const QString &profile, QW
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionMode(QAbstractItemView::NoSelection);
     table_->verticalHeader()->setVisible(false);
-    response_ = new QLabel;
-    response_->setWordWrap(true);
-    status_ = new QLabel;
-    status_->setWordWrap(true);
-    status_->setTextFormat(Qt::RichText);
+    const bool studio = theme::experimentalEnabled();
+    response_ = studio ? new pageparts::Line : new QLabel;
+    response_->setWordWrap(!studio);
+    status_ = studio ? new pageparts::Line : new QLabel;  // one line there: a longer message must not move the chart
+    status_->setWordWrap(!studio);
+    status_->setTextFormat(studio ? Qt::PlainText : Qt::RichText);
     reload_ = new QPushButton(tr("Reload"));
     reload_->setToolTip(tr("Read the table the EC holds now."));
     apply_ = new QPushButton(tr("Apply"));
     assist_ = new QPushButton(tr("Assistant…"));
     assist_->setToolTip(tr("Propose a curve for a noise level and set the firmware's temperature limits with it."));
-    if (theme::experimentalEnabled()) buildStudio();
+    if (studio) buildStudio();
     else buildClassic();
 
     connect(curve_, &FanCurveWidget::changed, this, &FanCurveDialog::draftChanged);
@@ -530,7 +531,7 @@ void FanCurveDialog::buildClassic() {
 void FanCurveDialog::buildStudio() {
     using namespace pageparts;
     setObjectName(QStringLiteral("fanCurveStudio"));  // its size is remembered apart from the classic window's
-    resize(1080, 800);
+    resize(1080, 880);
     auto *v = new QVBoxLayout(this);
     v->setSpacing(theme::GAP_M);
 
@@ -618,10 +619,21 @@ void FanCurveDialog::buildStudio() {
     column->addWidget(hint);
     v->addWidget(card, 1);
 
-    response_->setAlignment(Qt::AlignCenter);
-    response_->hide();
-    status_->setAlignment(Qt::AlignCenter);
-    v->addWidget(response_);
+    // What the fans did after Apply. The box is always there with the same three lines, so the chart keeps its place.
+    auto *measured = new QFrame;
+    measured->setObjectName(QStringLiteral("healthCard"));
+    auto *lines = new QVBoxLayout(measured);
+    lines->setContentsMargins(theme::GAP_M, theme::GAP_S, theme::GAP_M, theme::GAP_S);
+    lines->setSpacing(2);
+    response_->setText(tr("Fan response after Apply"));
+    lines->addWidget(response_);
+    cells_ = new QHBoxLayout;
+    cells_->setSpacing(theme::GAP_M);
+    lines->addLayout(cells_);
+    setCells({QString()});
+    cell_.first().first->setText(tr("Nothing measured yet."));
+    cell_.first().second->setText(tr("Apply a curve to see how the fans and the CPU react in the first 60 seconds."));
+    v->addWidget(measured);
     v->addWidget(status_);
 
     undo_ = new QPushButton(tr("Undo"));
@@ -799,7 +811,34 @@ void FanCurveDialog::setBusy(bool b) {
     refreshPresets();
 }
 
+/// Two lines per sensor: what it changed from and to, and how it got there.
+void FanCurveDialog::setCells(const QStringList &keys) {
+    if (cell_.keys() == keys) return;
+    cell_.clear();
+    while (auto *item = cells_->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    for (const QString &key : keys) {
+        auto *host = new QWidget;
+        auto *column = new QVBoxLayout(host);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(2);
+        auto *change = new pageparts::Line, *course = new pageparts::Line;
+        course->setProperty("role", "muted");
+        column->addWidget(change);
+        column->addWidget(course);
+        cells_->addWidget(host, key.startsWith("Tccd") ? 2 : 3);  // a fan has more to say than a temperature
+        cell_.insert(key, {change, course});
+    }
+}
+
 void FanCurveDialog::status(const QString &msg, const char *color) {
+    if (tiles_) {
+        status_->setStyleSheet(color ? QStringLiteral("color:%1").arg(QLatin1String(color)) : QString());
+        status_->setText(msg);
+        return;
+    }
     status_->setText(color ? QStringLiteral("<span style='color:%1'>%2</span>").arg(color, msg.toHtmlEscaped())
                            : msg.toHtmlEscaped());
 }
@@ -899,6 +938,7 @@ static QMap<QString, int> responseReadings() {
 void FanCurveDialog::measureResponse(const QMap<QString, int> &baseline) {
     auto *timer = new QTimer(this);
     responseTimer_ = timer;
+    if (cells_) setCells(baseline.keys());
     QElapsedTimer elapsed;
     elapsed.start();
     connect(timer, &QTimer::timeout, this,
@@ -907,32 +947,39 @@ void FanCurveDialog::measureResponse(const QMap<QString, int> &baseline) {
         const int seconds = int(elapsed.elapsed() / 1000);
         const auto values = responseReadings();
         QStringList lines;
+        const auto show = [&](const QString &key, const QString &change, const QString &course = {}) {
+            lines << change + course;
+            if (!cells_) return;
+            cell_[key].first->setText(change);
+            cell_[key].second->setText(course.mid(2));  // without the comma that joins the two on one line
+        };
         for (auto it = baseline.begin(); it != baseline.end(); ++it) {
             const auto key = it.key();
+            const auto name = cells_ && key.startsWith("fan") ? tr("Fan %1").arg(key.mid(3)) : key;
             if (!values.contains(key)) {
                 recent.remove(key);
-                lines << tr("%1: unavailable").arg(key);
+                show(key, tr("%1: unavailable").arg(name));
                 continue;
             }
             const int v = values[key];
             if (key.startsWith("Tccd")) {
-                lines << tr("%1: %2 → %3 °C").arg(key).arg(it.value()/1000.0).arg(v/1000.0);
+                show(key, tr("%1: %2 → %3 °C").arg(name).arg(it.value()/1000.0).arg(v/1000.0));
                 continue;
             }
             auto &window = recent[key];
             window.append(v);
             if (window.size() > 5) window.removeFirst();
             if (!first.contains(key) && qAbs(v - it.value()) >= 100) first[key] = seconds;
-            QString line = tr("%1: %2 → %3 RPM").arg(key).arg(it.value()).arg(v);
-            if (first.contains(key)) line += tr(", response at %1 s").arg(first[key]);
+            QString course;
+            if (first.contains(key)) course += tr(", response at %1 s").arg(first[key]);
             if (window.size() == 5) {
                 const auto bounds = std::minmax_element(window.cbegin(), window.cend());
                 if (*bounds.second - *bounds.first <= 100)
-                    line += tr(", stable %1–%2 RPM").arg(*bounds.first).arg(*bounds.second);
+                    course += tr(", stable %1–%2 RPM").arg(*bounds.first).arg(*bounds.second);
             }
-            lines << line;
+            show(key, tr("%1: %2 → %3 RPM").arg(name).arg(it.value()).arg(v), course);
         }
-        response_->setText(tr("Measured after apply (%1 s)\n%2").arg(seconds).arg(lines.join("  ·  ")));
+        response_->setText(tr("Measured after apply (%1 s)\n%2").arg(seconds).arg(cells_ ? QString() : lines.join("  ·  ")).trimmed());
         if (seconds >= 60) { timer->stop(); timer->deleteLater(); responseTimer_ = nullptr; }
     });
     timer->start(1000);
@@ -970,8 +1017,7 @@ void FanCurveDialog::apply() {
     for (int x : lv) a << x;
     setBusy(true);
     if (responseTimer_) { delete responseTimer_; responseTimer_ = nullptr; }
-    response_->clear();
-    if (tiles_) response_->hide();
+    if (!cells_) response_->clear();
     const auto baseline = responseReadings();
     status(tr("Writing the fan table…"));
     privileged::run(helper_, QJsonObject{{"fan_table", "set"}, {"levels", a}}, this, [this, baseline](const privileged::Result &r) {
@@ -982,8 +1028,7 @@ void FanCurveDialog::apply() {
                                                        : tr("Written and verified. The EC follows it in the Custom profile."), theme::OK);
             if (close) { busy_ = false; QDialog::reject(); return; }
             if (!baseline.isEmpty()) measureResponse(baseline);
-            else response_->setText(tr("Fan response sensors unavailable."));
-            if (tiles_) response_->show();
+            else (cells_ ? cell_.first().first : response_)->setText(tr("Fan response sensors unavailable."));
         } else {
             status(tr("Write failed: %1").arg(r.message()), theme::DANGER);
         }

@@ -1072,7 +1072,7 @@ void ForestChart::changeEvent(QEvent *e) {
 void ForestChart::paintStudio(QPainter &p) const {
     if(rows_.isEmpty()){
         p.setPen(colorFrom(theme::MUTED));
-        p.drawText(rect(),Qt::AlignCenter,QCoreApplication::translate("ForestChart","Nothing to show for this choice."));
+        p.drawText(rect(),Qt::AlignCenter|Qt::TextWordWrap,emptyText_.isEmpty()?QCoreApplication::translate("ForestChart","Nothing to show for this choice."):emptyText_);
         return;
     }
     const auto fm=fontMetrics();

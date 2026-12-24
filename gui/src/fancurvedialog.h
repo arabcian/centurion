@@ -8,6 +8,7 @@
 #include <optional>
 
 class QFrame;
+class QHBoxLayout;
 class QLabel;
 class QMenu;
 class QPushButton;
@@ -131,6 +132,9 @@ private:
     QPushButton *toCustom_ = nullptr;
     QMenu *savedMenu_ = nullptr;
     QWidget *profileRow_ = nullptr;
+    QHBoxLayout *cells_ = nullptr;  ///< the measured response, one equal cell per sensor; Experimental only
+    QMap<QString, QPair<QLabel *, QLabel *>> cell_;
+    void setCells(const QStringList &keys);
     pageparts::ReadingTiles *tiles_ = nullptr;
     QLabel *cpuNow_ = nullptr;
     dials::Ring *cpuRing_ = nullptr;

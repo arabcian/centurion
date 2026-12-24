@@ -1,6 +1,7 @@
 #include "smutelemetrytab.h"
 
 #include "consolelog.h"
+#include "pageparts.h"
 #include "privileged.h"
 #include "simulationguard.h"
 #include "smulayout.h"
@@ -51,6 +52,7 @@ const auto legacyHiddenKey = QStringLiteral("smu_telemetry/hidden");
 const auto legacyFoldedKey = QStringLiteral("smu_telemetry/folded");
 constexpr int gap = 8;
 constexpr int rowHeight = 24;
+constexpr int headingHeight = 44;  // Experimental: the heading box of both pages
 constexpr int slotsPerTable = 8;
 constexpr int rawWords = 0x994 / 4;
 constexpr int rawColumns = 4;
@@ -87,6 +89,7 @@ QString smuSheet() {
     )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK).arg(theme::typographyPreference().points).arg(theme::MUTED)
         + (theme::experimentalEnabled() ? theme::panelSheet(QStringLiteral("QWidget#smuTelemetry QFrame[smuCard=\"true\"]"))
               + QStringLiteral("QWidget#smuTelemetry QToolButton#smuGroups { padding: 0 24px 0 12px; min-height: 26px; }"
+                               "QWidget#smuTelemetry QToolButton#smuGroups::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 8px; }"
                                "QWidget#smuTelemetry QLabel[role=\"telemetryValue\"] { font-size: 14pt; }")
             : QString());
 }
@@ -263,6 +266,15 @@ QLabel *mutedLabel(const QString &text) {
     label->setProperty("role", "muted");
     return label;
 }
+
+/// Experimental: the page's heading, its state and its controls in one box. The state takes the free middle, so a
+/// message neither floats between the boxes nor moves them.
+QLabel *statusLine() {
+    auto *line = theme::experimentalEnabled() ? new pageparts::Line : new QLabel;
+    line->setTextFormat(Qt::PlainText);
+    line->setWordWrap(!theme::experimentalEnabled());
+    return line;
+}
 } // namespace
 
 SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
@@ -290,11 +302,6 @@ void SmuTelemetryTab::build() {
     root->setContentsMargins(gap, 6, gap, 6);
     root->setSpacing(gap);
 
-    auto *heading = new QHBoxLayout;
-    auto *title = new QLabel(tr("SMU Telemetry"));
-    title->setProperty("smuTitle", true);
-    heading->addWidget(title);
-    heading->addStretch();
     auto *groupButton = new QToolButton;
     groupButton->setText(tr("Groups"));
     groupButton->setObjectName(QStringLiteral("smuGroups"));
@@ -309,19 +316,25 @@ void SmuTelemetryTab::build() {
     menuAction->setDefaultWidget(menuContent);
     menu->addAction(menuAction);
     groupButton->setMenu(menu);
-    heading->addWidget(groupButton);
-    root->addLayout(heading);
 
-    auto *statusRow = new QHBoxLayout;
-    status_ = new QLabel;
-    status_->setTextFormat(Qt::PlainText);
-    status_->setWordWrap(true);
-    statusRow->addWidget(status_, 1);
+    const bool studio = theme::experimentalEnabled();
+    status_ = statusLine();
     retry_ = new QPushButton(tr("Retry"));
     retry_->hide();
     connect(retry_, &QPushButton::clicked, this, &SmuTelemetryTab::startStream);
-    statusRow->addWidget(retry_);
-    root->addLayout(statusRow);
+    if (!studio) {
+        auto *heading = new QHBoxLayout;
+        auto *title = new QLabel(tr("SMU Telemetry"));
+        title->setProperty("smuTitle", true);
+        heading->addWidget(title);
+        heading->addStretch();
+        heading->addWidget(groupButton);
+        root->addLayout(heading);
+        auto *statusRow = new QHBoxLayout;
+        statusRow->addWidget(status_, 1);
+        statusRow->addWidget(retry_);
+        root->addLayout(statusRow);
+    }
 
     scroll_ = new QScrollArea;
     scroll_->setWidgetResizable(true);
@@ -342,8 +355,10 @@ void SmuTelemetryTab::build() {
     const auto hidden = prefs.value(hiddenKey, prefs.value(legacyHiddenKey)).toStringList();
     for (int i = 0; i < GroupCount; ++i) {
         auto *check = new QCheckBox(titles[i], menuContent);
-        check->setChecked(!hidden.contains(groupKeys[i]));
-        options->addWidget(check);
+        const bool fixed = studio && i == Overview;  // the box that holds the Groups button
+        check->setChecked(fixed || !hidden.contains(groupKeys[i]));
+        if (fixed) check->hide();
+        else options->addWidget(check);
         groups_[i].check = check;
         connect(check, &QCheckBox::toggled, this, [this] { updateGroups(); saveGroups(); });
     }
@@ -397,11 +412,16 @@ void SmuTelemetryTab::build() {
     };
 
     // Overview: identity line and one row of equal tiles. Experimental: the identity line alone, the readings stand
-    // over every page of the Ryzen tab (RyzenTab) and the clocks in their own card.
+    // over every page of the Ryzen tab (RyzenTab) and the clocks in their own card. It is the page's heading there: it
+    // stands still over the scrolling cards and cannot be hidden.
     QVBoxLayout *overview = nullptr;
-    auto *overviewHeader = card(Overview, titles[Overview], false, &overview);
+    auto *overviewHeader = card(Overview, studio ? tr("SMU Telemetry") : titles[Overview], false, &overview);
     const QString cpu = sysinfo::cpuModel().value_or(tr("Unknown CPU model"));
     overviewHeader->insertWidget(1, new CpuNameLabel(cpu), 1);
+    if (studio) {
+        overviewHeader->insertWidget(2, status_, 2);
+        overviewHeader->insertWidget(3, retry_);
+    }
     version_ = mutedLabel({});
     version_->setTextFormat(Qt::PlainText);
     overviewHeader->addWidget(version_);
@@ -420,7 +440,16 @@ void SmuTelemetryTab::build() {
     overviewHeader->addWidget(live_);
     timestamp_ = valueLabel(QStringLiteral("23:59:59"));
     overviewHeader->addWidget(timestamp_);
-    hideButton(overviewHeader, Overview);
+    if (studio) {
+        overviewHeader->addWidget(groupButton);
+        auto *box = groups_[Overview].cards.takeFirst();
+        overview->setContentsMargins(gap, 0, gap, 0);
+        overview->setSpacing(0);
+        box->setMinimumHeight(headingHeight);
+        root->insertWidget(0, box);
+    } else {
+        hideButton(overviewHeader, Overview);
+    }
     tileGrid_ = new QGridLayout;
     tileGrid_->setSpacing(gap);
     overview->addLayout(tileGrid_);
@@ -588,21 +617,31 @@ void SmuTelemetryTab::build() {
     auto *rawTitle = new QLabel(tr("Raw PM Table"));
     rawTitle->setProperty("smuTitle", true);
     rawHeading->addWidget(rawTitle);
-    rawHeading->addStretch();
+    if (!studio) rawHeading->addStretch();
     rawInfo_ = mutedLabel(tr("No sample yet"));
     rawInfo_->setTextFormat(Qt::PlainText);
-    rawHeading->addWidget(rawInfo_);
-    rawLayout->addLayout(rawHeading);
-    auto *rawStatusRow = new QHBoxLayout;
-    rawStatus_ = new QLabel;
-    rawStatus_->setTextFormat(Qt::PlainText);
-    rawStatus_->setWordWrap(true);
-    rawStatusRow->addWidget(rawStatus_, 1);
+    rawStatus_ = statusLine();
     rawRetry_ = new QPushButton(tr("Retry"));
     rawRetry_->hide();
     connect(rawRetry_, &QPushButton::clicked, this, &SmuTelemetryTab::startStream);
-    rawStatusRow->addWidget(rawRetry_);
-    rawLayout->addLayout(rawStatusRow);
+    if (studio) {
+        auto *box = new QFrame;
+        box->setProperty("smuCard", true);
+        box->setLayout(rawHeading);
+        rawHeading->setContentsMargins(gap, 0, gap, 0);
+        box->setMinimumHeight(headingHeight);
+        rawHeading->addWidget(rawStatus_, 1);
+        rawHeading->addWidget(rawRetry_);
+        rawHeading->addWidget(rawInfo_);
+        rawLayout->addWidget(box);
+    } else {
+        rawHeading->addWidget(rawInfo_);
+        rawLayout->addLayout(rawHeading);
+        auto *rawStatusRow = new QHBoxLayout;
+        rawStatusRow->addWidget(rawStatus_, 1);
+        rawStatusRow->addWidget(rawRetry_);
+        rawLayout->addLayout(rawStatusRow);
+    }
     raw_ = new QTableWidget;
     raw_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     raw_->setAlternatingRowColors(true);
@@ -788,8 +827,9 @@ void SmuTelemetryTab::updateGroups() {
 void SmuTelemetryTab::saveGroups() const {
     auto prefs = settings();
     QStringList hidden;
-    for (int i = 0; i < GroupCount; ++i)
-        if (!groups_[i].check->isChecked()) hidden.append(groupKeys[i]);
+    const bool keep = theme::experimentalEnabled() && prefs.value(hiddenKey).toStringList().contains(groupKeys[Overview]);
+    for (int i = 0; i < GroupCount; ++i)  // Classic's choice for the overview stays
+        if (!groups_[i].check->isChecked() || (keep && i == Overview)) hidden.append(groupKeys[i]);
     if (hidden.isEmpty()) prefs.remove(hiddenKey);
     else prefs.setValue(hiddenKey, hidden);
     prefs.remove(collapsedKey);

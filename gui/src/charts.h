@@ -129,6 +129,8 @@ public:
     void setEstimates(const QVector<Estimate> &rows,double sharedScale=0.0);
     /// Experimental: log ratios are written as percentages.
     void setLogRatio(bool on) { logRatio_=on; update(); }
+    /// Experimental: said in place of the rows when there are none.
+    void setEmptyText(const QString &text) { emptyText_=text; update(); }
     /// Experimental: the half axis that keeps typical rows readable; one very wide interval runs off the edge instead.
     static double readableScale(const QVector<Estimate> &rows);
 protected:
@@ -143,5 +145,6 @@ private:
     QVector<Estimate> rows_;
     double scale_=1.0;
     bool logRatio_=false;
+    QString emptyText_;
     int hover_=-1;
 };

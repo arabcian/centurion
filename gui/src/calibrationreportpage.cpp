@@ -29,6 +29,8 @@
 #include <memory>
 
 namespace {
+/// Experimental: the cells begin where the names over them do, selected or not.
+const auto CELLS=QStringLiteral("QAbstractItemView::item, QAbstractItemView::item:selected { border: 0px solid transparent; padding: 1px 5px; }");
 QTableWidget *table(const QStringList &columns,QWidget *parent=nullptr) {
     auto *t=new QTableWidget(0,columns.size(),parent);
     t->setHorizontalHeaderLabels(columns);
@@ -40,6 +42,8 @@ QTableWidget *table(const QStringList &columns,QWidget *parent=nullptr) {
     t->horizontalHeader()->setStretchLastSection(true);
     if(theme::experimentalEnabled()) {
         t->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);  // whole column names
+        t->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft|Qt::AlignVCenter);
+        t->setStyleSheet(CELLS);
         t->setShowGrid(false);t->setAlternatingRowColors(true);
     }
     return t;
@@ -53,6 +57,14 @@ QPlainTextEdit *readOnly(QWidget *p=nullptr) {
 }
 QWidget *page(QTabWidget *tabs,const QString &title,QVBoxLayout *&layout) {
     auto *p=new QWidget(tabs);layout=new QVBoxLayout(p);tabs->addTab(p,title);return p;
+}
+/// Equal columns over the whole width; the ones in `whole` keep their content's width.
+void spread(QTableWidget *t,const QList<int> &whole={}) {
+    auto *header=t->horizontalHeader();
+    header->setStretchLastSection(false);
+    header->ensurePolished();
+    header->setMinimumSectionSize(header->fontMetrics().horizontalAdvance(QStringLiteral("-0.81917, 0.027232"))+2*theme::GAP_S);  // an interval fits
+    for(int c=0;c<t->columnCount();++c)header->setSectionResizeMode(c,whole.contains(c)?QHeaderView::ResizeToContents:QHeaderView::Stretch);
 }
 /// Experimental: a value as words, without the brackets and quotes of its file.
 QString words(const QJsonValue &v) {
@@ -203,6 +215,7 @@ void CalibrationReportPage::arrangeStudio() {
     // A record as "name: value" rows instead of a page of text. The text stays the source.
     const auto facts=[this](QPlainTextEdit *text){
         auto *rows=new Facts({tr("Name"),tr("Value")});
+        rows->setStyleSheet(CELLS);
         const auto fill=[rows,text]{rows->setLines(text->toPlainText().toHtmlEscaped().replace(QLatin1Char('\n'),QStringLiteral("<br>")));};
         connect(text,&QPlainTextEdit::textChanged,rows,fill);
         text->setParent(this);text->hide();fill();
@@ -282,14 +295,19 @@ void CalibrationReportPage::arrangeStudio() {
 
     objectiveChart_=new ForestChart;objectiveChart_->setAccessibleName(tr("Objective"));
     predictions_=new ForestChart;predictions_->setAccessibleName(tr("Prediction checks"));
-    auto *result=new QWidget;auto *halves=new QHBoxLayout(result);halves->setContentsMargins(0,0,0,0);halves->setSpacing(theme::GAP_M);
+    // The runs, then the selected one: its record and its drawing as two equal boxes, their numbers under both.
+    spread(verify_,{0,1});spread(verifyObjectives_);
+    auto *result=new QWidget;auto *halves=new QHBoxLayout(result);halves->setContentsMargins(0,0,0,0);halves->setSpacing(theme::GAP_S);
+    auto *drawing=new QFrame;drawing->setObjectName(QStringLiteral("healthCard"));
+    auto *inside=new QVBoxLayout(drawing);inside->setContentsMargins(theme::GAP_S,theme::GAP_S,theme::GAP_S,theme::GAP_S);
+    inside->addWidget(scrolled(objectiveChart_));
     halves->addWidget(facts(verifyDetail_),1);
-    halves->addWidget(column({{scrolled(objectiveChart_),3},{verifyObjectives_,2}}),1);
+    halves->addWidget(drawing,1);
     verifyPage_=tab(tr("Verification"),tr("Did a preset really help?\n"
         "Verification runs a preset and the reference in turns and compares them. Select a run in the table: its result stands below, one bar per objective.\n"
         "A bar that stays right of zero is a measured gain. A bar over zero is no proof in either direction.\n"
         "A passed test is a record of the past. It does not allow or apply anything."),nullptr,
-        {{tr("Preset tests"),tr("Historical measurements only. Intervals are in model utility units, not FPS."),column({{verify_,2},{result,3}})},
+        {{tr("Preset tests"),tr("Historical measurements only. Intervals are in model utility units, not FPS."),column({{verify_,3},{result,4},{verifyObjectives_,3}})},
          {tr("Prediction checks"),tr("Bar: what the model expected, with its 90% range. Diamond: what was measured. The newest checks come first."),
           column({{scrolled(predictions_),3},{pred_,2},{facts(predDetail_),1}})}},verifyRefresh_);
 
@@ -524,7 +542,7 @@ void CalibrationReportPage::displayVerifyResult(const QJsonObject &r){
     QVector<ForestChart::Estimate> measured;
     for(const auto &key:keys){
         const auto x=calibrationreport::pairedInterval(intervals.value(key));
-        QStringList cells{key};
+        QStringList cells{theme::experimentalEnabled()?objectiveName(key):key};
         if(x)cells<<QString::number(x->mean,'g',6)<<QString::number(x->se,'g',6)
             <<QString::number(x->lo,'g',6)<<QString::number(x->hi,'g',6)<<QString::number(x->level*100,'g',5)+"%"<<QString::number(x->blocks);
         else {
@@ -537,7 +555,10 @@ void CalibrationReportPage::displayVerifyResult(const QJsonObject &r){
         append(verifyObjectives_,cells);
         if(x)measured.push_back({objectiveName(key),x->mean,x->lo,x->hi});
     }
-    if(objectiveChart_)objectiveChart_->setEstimates(measured,ForestChart::readableScale(measured));
+    if(objectiveChart_){
+        objectiveChart_->setEmptyText(keys.isEmpty()?QString():tr("This record holds averages only, without the ranges a drawing needs. They stand in the table below."));
+        objectiveChart_->setEstimates(measured,ForestChart::readableScale(measured));
+    }
 }
 void CalibrationReportPage::displayEffects(){
     effects_->setRowCount(0);
