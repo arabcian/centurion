@@ -11,8 +11,10 @@
 //!   * "unlock" (tune-profile-helper) checks it and records the process that ran pkexec — the GUI — with its
 //!     start time in UNLOCK_FILE. That record is the grant: it lasts until the GUI exits or locks.
 //!   * `require` (the gated helpers) accepts a request only if the process that ran pkexec is the recorded
-//!     one. Another program cannot borrow the grant, not even one the GUI started (a tool found on the
-//!     user's PATH could be anyone's).
+//!     one and this process is in its session. Another program cannot borrow the grant, not even one the GUI
+//!     started (a tool found on the user's PATH could be anyone's): such a tool can replace itself with pkexec, and
+//!     its parent is the GUI then, but the GUI starts every program other than pkexec in a session of its own
+//!     (gui/src/childsession.h), and a process can never return to the session it left.
 //!   * Window closed: the GUI calls "lock" with "scenes": true. The grant then covers only requests marked
 //!     "scene": true (the GUI's scene engine keeps working from the tray); anything typed needs the PIN again.
 //!   * Wrong PINs: from the 5th failure on, each further try waits 1, 2, 4 … minutes; after MAX_FAILURES the PIN
@@ -135,9 +137,16 @@ fn proc_ruid(pid: i32) -> Option<u32> {
 fn grant() -> Option<Value> { read_private(UNLOCK_FILE) }
 
 /// True if the recorded process (pid + start time) is `pid` itself: the process that ran pkexec must be the
-/// unlocked GUI. Its children (tools it starts, some found on the user's PATH) do not inherit the grant.
+/// unlocked GUI, and must have started it as pkexec. A tool the GUI started that turned into pkexec has the same
+/// parent, but not the GUI's session.
 fn on_chain(pid: i32, granted: i32, start: u64) -> bool {
-    pid > 1 && pid == granted && crate::proc_start_time(pid) == Some(start)
+    pid > 1 && pid == granted && crate::proc_start_time(pid) == Some(start) && same_session(pid)
+}
+
+/// Whether this process (pkexec keeps its session) is in the session of `pid`.
+fn same_session(pid: i32) -> bool {
+    let (own, theirs) = unsafe { (libc::getsid(0), libc::getsid(pid)) };
+    own >= 0 && own == theirs
 }
 
 fn locked_reply(why: &str) -> Value {
@@ -465,5 +474,24 @@ mod tests {
         // A descendant of the unlocked process is not the unlocked process.
         let parent = unsafe { libc::getppid() };
         if let Some(ps) = crate::proc_start_time(parent) { assert!(!on_chain(me, parent, ps)); }
+    }
+
+    #[test]
+    fn a_child_in_another_session_is_not_on_the_chain() {
+        use std::os::unix::process::CommandExt;
+        // The child plays the unlocked window: right pid and start time, once in this session, once in its own.
+        let on = |own_session: bool| {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("30");
+            if own_session { unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); } }
+            let mut child = c.spawn().unwrap();
+            let pid = child.id() as i32;
+            let r = on_chain(pid, pid, crate::proc_start_time(pid).unwrap());
+            let _ = child.kill();
+            let _ = child.wait();
+            r
+        };
+        assert!(on(false));
+        assert!(!on(true));
     }
 }

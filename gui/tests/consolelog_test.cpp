@@ -1,5 +1,6 @@
 // Health → Console capture: every way the GUI reads a program's output still gets all of it, and the console gets
 // the same lines once each; secrets are masked; the Qt message handler adds messages.
+#include "../src/childsession.h"
 #include "../src/consolelog.h"
 
 #include <QCoreApplication>
@@ -189,6 +190,17 @@ int main(int argc, char **argv) {
         CHECK(lines[1].tag.endsWith(QStringLiteral(" centurion-gamemode")));
         CHECK(lines[3].kind == Kind::Warning && lines[3].tag == QStringLiteral("warning") && lines[3].text.contains(QStringLiteral("hello console")));
     }
+    // Every program but pkexec gets a session of its own: root tells the unlocked window's pkexec by it (unlock.rs).
+    {
+        QProcess p;
+        consolelog::watch(&p);
+        p.start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("cut -d' ' -f6 /proc/$$/stat; echo $$")});
+        CHECK(p.waitForFinished(10000));
+        const auto ids = p.readAllStandardOutput().split('\n');
+        CHECK(ids.size() >= 2 && !ids[0].isEmpty() && ids[0] == ids[1] && ids[0].toInt() != ::getsid(0));
+    }
+    CHECK(childsession::isPkexec(QStringLiteral("/usr/bin/pkexec")) && childsession::isPkexec(QStringLiteral("/bin/pkexec")));
+    CHECK(!childsession::isPkexec(QStringLiteral("pkexec")) && !childsession::isPkexec(QStringLiteral("/home/u/bin/pkexec")));
     int changed = 0;
     QObject::connect(consolelog::notifier(), &consolelog::Notifier::changed, [&changed] { ++changed; });
     consolelog::clear();

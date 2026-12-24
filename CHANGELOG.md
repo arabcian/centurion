@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [2026.12.0] - 2026-12-23
 
+### Security
+- The PIN unlock belongs to the window alone: programs that Centurion starts can no longer make use of it.
+- The udev rules editor reads a rule the way udev does before it accepts it, and refuses anything that is not a plain rule.
+
 ### Less work in the background
 - Hidden in the tray, the app wakes up far less often: lighting readings, the health sampler, the Curve Optimizer alert and the USB-C power
   history now run on demand or on events.

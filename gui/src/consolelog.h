@@ -37,7 +37,7 @@ inline constexpr qsizetype MAX_BYTES_PER_STREAM = 128 * 1024;  // per program an
 inline constexpr int MAX_LINE_CHARS = 4000;
 
 /// Logs `p` from now on: call right after creating it, before the caller connects its own slots (they must not
-/// read output before the console has seen it). `input`: what the caller writes to its stdin (JSON, masked).
+/// read output before the console has seen it). Also gives the program a session of its own (childsession.h). `input`: what the caller writes to its stdin (JSON, masked).
 void watch(QProcess *p, const QByteArray &input = {});
 /// A program started with QProcess::startDetached: only its command line can be shown.
 void detached(const QString &program, const QStringList &arguments);

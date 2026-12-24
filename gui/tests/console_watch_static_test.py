@@ -45,6 +45,17 @@ for header in sorted(SRC.glob("*.h")):
         if watched < 0 or watched > first_use:
             failures.append(f"{header.name}: member {name} is not passed to consolelog::watch({target}) before it is used")
 
+# A tool must not stay in the GUI's session, or it could use the PIN grant (childsession.h). watch() installs that;
+# a modifier of the caller's own replaces it, so it has to call setsid() itself.
+if "childsession::install(p);" not in (SRC / "consolelog.cpp").read_text():
+    failures.append("consolelog.cpp: watch() does not install the session of its own")
+for path in sorted([*SRC.glob("*.cpp"), *SRC.glob("*.h"), *SRC.glob("*.inc")]):
+    if path.name == "childsession.h":
+        continue
+    for i, line in enumerate(path.read_text().split("\n")):
+        if re.search(r'\b(setChildProcessModifier|setUnixProcessParameters)\(', line) and "::setsid();" not in line:
+            failures.append(f"{path.name}:{i + 1}: a child process modifier without ::setsid()")
+
 main = (SRC / "main.cpp").read_text()
 if "consolelog::installMessageHandler();" not in main:
     failures.append("main.cpp: the Qt message handler is not installed")
