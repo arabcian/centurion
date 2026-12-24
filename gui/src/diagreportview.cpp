@@ -957,7 +957,11 @@ void DiagReportView::setReport(const diag::Report &r) {
     const diag::Report replacement = r;  // caller may pass report() itself
     clearBody();
     report_ = replacement;
-    const diag::Report &current = report_;
+    diag::Report current = report_;
+    if (part_) {
+        current.tables.removeIf([this](const diag::Table &t) { return t.tab != *part_; });
+        if (*part_ != diag::ReportTab::Overview) { current.findings.clear(); current.limits.clear(); current.raw.clear(); }
+    }
     hasReport_ = true;
     using diag::ReportTab;
     QMap<ReportTab, QVBoxLayout *> tabLayouts;
@@ -1023,11 +1027,11 @@ void DiagReportView::setReport(const diag::Report &r) {
         sections_->addItem(name);
         sectionWidgets_ << w;
     };
-    const Level v = current.verdict();
+    const Level v = report_.verdict();
     verdict_->setText(diag::levelName(v));
     verdict_->setStyleSheet(QStringLiteral("font-weight:700;color:%1").arg(color(v)));
     verdict_->setVisible(true);
-    headline_->setText(QStringLiteral("· ") + current.headline());
+    headline_->setText(QStringLiteral("· ") + report_.headline());
     about_->setText(current.about);
     about_->setVisible(!current.about.isEmpty() && !compact_);
     if (compact_) headline_->setToolTip(current.about);
@@ -1139,6 +1143,7 @@ void DiagReportView::setReport(const diag::Report &r) {
             rawLayout->addWidget(raw);
         }
     }
+    if (part_ && *part_ != diag::ReportTab::Overview && current.tables.isEmpty()) overview->addWidget(text(tr("The report has no readings of this kind."), "muted"));
     if (tabLayouts.isEmpty()) overview->addStretch(theme::experimentalEnabled() ? 1 : 0);
     for (auto it = tabLayouts.cbegin(); it != tabLayouts.cend(); ++it)
         if (it.key() != ReportTab::Technical) it.value()->addStretch(theme::experimentalEnabled() ? 1 : 0);
@@ -1158,6 +1163,11 @@ void DiagReportView::setReport(const diag::Report &r) {
 void DiagReportView::setFilterText(const QString &text) {
     if (search_->text() != text) search_->setText(text);  // textChanged → filterReport
     else filterReport();
+}
+
+void DiagReportView::setPart(diag::ReportTab part) {
+    part_ = part;
+    severity_->setVisible(part == diag::ReportTab::Overview);
 }
 
 void DiagReportView::setCompact(bool compact) {

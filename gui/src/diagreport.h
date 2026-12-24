@@ -16,7 +16,8 @@ namespace diag {
 enum class Level { Ok, Info, Unknown, Review, Attention };
 enum class ReportTab {
     Overview, Modes, Edid, DeviceTree, KernelEvents, FirmwareSettings, AcpiTables,
-    Numa, CpuCache, MemoryDevices, ModuleChanges, ModuleMetadata, Technical
+    Numa, CpuCache, MemoryDevices, ModuleChanges, ModuleMetadata, Technical,
+    Limits, Course, Measured  // Power Limit Drift
 };
 
 struct Finding {

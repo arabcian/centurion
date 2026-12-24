@@ -214,7 +214,7 @@ public:
         setObjectName(QStringLiteral("scanCell"));
         setCursor(Qt::PointingHandCursor);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        setMinimumHeight(52);
+        setMinimumHeight(44);
         setMaximumHeight(110);
         name_ = name;
     }
@@ -225,7 +225,7 @@ public:
         update();
     }
     QSize sizeHint() const override { return {240, 72}; }
-    QSize minimumSizeHint() const override { return {150, 52}; }
+    QSize minimumSizeHint() const override { return {150, 44}; }
 protected:
     void paintEvent(QPaintEvent *) override {
         QStyleOptionButton option;
@@ -258,7 +258,8 @@ private:
 };
 
 /// The subjects of a check, half of them on each side of the emblem that starts it; an odd last one under the button.
-/// Without the room the emblem stands above two columns, then above one.
+/// Three rows, so the report has its place under them: more than three a side stand in two columns there. With less room
+/// each side is one column, then the emblem stands above two columns, then above one.
 class Deck final : public QWidget {
 public:
     Deck(const QList<std::pair<QString, QString>> &subjects, const QString &title, const QString &note, QPushButton *start)
@@ -269,13 +270,14 @@ public:
         centre_->setObjectName(QStringLiteral("healthEmblem"));
         centre_->setProperty("tint", "cpu");
         centre_->setParent(this);
-        middle_->setContentsMargins(20, 14, 20, 14);
-        middle_->setSpacing(theme::GAP_S);
+        middle_->setContentsMargins(16, 8, 16, 8);
+        middle_->setSpacing(6);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         seal_ = new Seal;
         seal_->setMark(Mark::Look);
         seal_->setFaded(false);
-        middle_->addStretch(1);
-        middle_->addWidget(seal_, 12);
+        seal_->setMinimumSize(90, 90);
+        middle_->addWidget(seal_, 1);
         title_ = new QLabel(title);
         title_->setProperty("role", "hero");
         note_ = new QLabel(note);
@@ -296,21 +298,19 @@ public:
             auto *cell = new Cell(subjects.at(i).first, subjects.at(i).second, odd ? 0 : i < half ? -1 : 1);
             cell->setParent(this);
             cells_ << cell;
-            if (odd) { cell->setMaximumHeight(58); middle_->addWidget(cell); }
+            if (odd) { cell->setFixedHeight(44); middle_->addWidget(cell); }
         }
-        middle_->addStretch(1);
         arrange();
     }
     const QList<Cell *> &cells() const { return cells_; }
     Seal *seal() const { return seal_; }
     void say(const QString &title, const QString &note) { title_->setText(title); if (!note.isNull()) note_->setText(note); }
     QLabel *note() const { return note_; }
-    /// A line of the page that says how the check went, under the title.
-    void addStatus(QWidget *w) { middle_->insertWidget(middle_->indexOf(note_), w); }
     /// Extra controls under the start button.
     void addToCentre(QWidget *w) { middle_->insertWidget(middle_->count() - 1, w, 0, Qt::AlignHCenter); }
     QSize minimumSizeHint() const override { return {320, grid_->minimumSize().height()}; }
-    QSize sizeHint() const override { return {1200, std::max(420, minimumSizeHint().height())}; }
+    QSize sizeHint() const override { return {1200, minimumSizeHint().height()}; }
+    bool hasHeightForWidth() const override { return false; }  // the emblem takes what the rows leave, not more
 protected:
     bool event(QEvent *e) override {
         if (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) arrange();
@@ -319,23 +319,28 @@ protected:
 private:
     void arrange() {
         const int mode = !isVisible() || width() >= 900 ? 1 : width() >= 480 ? 2 : 3;
-        if (mode == mode_) return;
+        const int half = int(cells_.size()) / 2, columns = mode == 1 && half > 3 && (!isVisible() || width() >= 1150) ? 2 : 1;
+        if (mode == mode_ && columns == columns_) return;
         mode_ = mode;
+        columns_ = columns;
         while (QLayoutItem *item = grid_->takeAt(0)) delete item;
-        const int half = int(cells_.size()) / 2;
-        for (int c = 0; c < 3; ++c) { grid_->setColumnStretch(c, 0); grid_->setColumnMinimumWidth(c, 0); }
-        for (int row = 0; row < grid_->rowCount(); ++row) grid_->setRowStretch(row, 0);
+        for (int c = 0; c < 5; ++c) { grid_->setColumnStretch(c, 0); grid_->setColumnMinimumWidth(c, 0); }
+        for (int row = 0; row < grid_->rowCount(); ++row) { grid_->setRowStretch(row, 0); grid_->setRowMinimumHeight(row, 0); }
+        const int rows = (half + columns - 1) / columns;
         const auto put = [this](Cell *cell, int row, int column) { grid_->addWidget(cell, row, column); };
         for (int i = 0; i < half; ++i) {
-            if (mode == 1) { put(cells_[i], i, 0); put(cells_[i + half], i, 2); grid_->setRowStretch(i, 1); }
+            if (mode == 1) { put(cells_[i], i / columns, i % columns); put(cells_[i + half], i / columns, columns + 1 + i % columns); }
             else if (mode == 2) { put(cells_[i], i + 1, 0); put(cells_[i + half], i + 1, 1); }
             else { put(cells_[i], i + 1, 0); put(cells_[i + half], i + 1 + half, 0); }
         }
         if (mode == 1) {
-            grid_->addWidget(centre_, 0, 1, half, 1);
-            for (int c : {0, 2}) grid_->setColumnStretch(c, 13);
-            grid_->setColumnStretch(1, 10);
-            for (int c = 0; c < 3; ++c) grid_->setColumnMinimumWidth(c, 1);
+            grid_->addWidget(centre_, 0, columns, rows, 1);
+            for (int c = 0; c <= 2 * columns; ++c) {
+                grid_->setColumnStretch(c, c == columns ? 20 : 26 / columns);
+                grid_->setColumnMinimumWidth(c, 1);
+            }
+            // One height whatever the subjects are: the report under it starts at the same place on every tab.
+            for (int row = 0; row < rows; ++row) { grid_->setRowStretch(row, 1); grid_->setRowMinimumHeight(row, rows > 3 ? 44 : 76); }
         } else {
             grid_->addWidget(centre_, 0, 0, 1, mode == 2 ? 2 : 1);
             for (int c = 0; c < (mode == 2 ? 2 : 1); ++c) grid_->setColumnStretch(c, 1);
@@ -349,7 +354,7 @@ private:
     Seal *seal_;
     QLabel *title_, *note_;
     QList<Cell *> cells_;
-    int mode_ = 0;
+    int mode_ = 0, columns_ = 0;
 };
 
 }  // namespace healthboard

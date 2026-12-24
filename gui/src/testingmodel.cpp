@@ -1733,6 +1733,7 @@ void LimitLog::addLoss(diag::Report &out) const {
     }
     diag::Table t;
     t.title = Text::tr("Battery Loss on the Adapter");
+    t.tab = diag::ReportTab::Course;
     t.headers = {Text::tr("Time"), Text::tr("Percentage points"), Text::tr("Energy (Wh)"), Text::tr("First seen"), Text::tr("Charge type"),
                  Text::tr("Battery status"), Text::tr("Ended by")};
     int points = 0;
@@ -1772,6 +1773,7 @@ void LimitLog::addTimeline(diag::Report &out) const {
     constexpr qsizetype MaxRows = 500;
     diag::Table t;
     t.title = Text::tr("Timeline");
+    t.tab = diag::ReportTab::Course;
     t.headers = {Text::tr("Time"), Text::tr("Event"), Text::tr("Readings at that time")};
     t.note = Text::tr("Two times mean that it happened between two readings. Events close together need not have caused each other.");
     if (rows.size() > MaxRows) {
@@ -1787,6 +1789,7 @@ void LimitLog::addTimeline(diag::Report &out) const {
     out.tables << t;
     diag::Table c;
     c.title = Text::tr("Conditions");
+    c.tab = diag::ReportTab::Course;
     c.headers = {Text::tr("Condition"), Text::tr("First"), Text::tr("Last")};
     for (auto it = firstConditions_.cbegin(); it != firstConditions_.cend(); ++it)
         c.add({conditionLabel(it.key()), conditionText(it.key(), *it), conditionText(it.key(), conditions_.value(it.key()))});
@@ -1798,6 +1801,7 @@ void LimitLog::addSources(diag::Report &out) const {
     const auto time = [](const Sources &end) { return end.at.isValid() ? clockTime(end.at) : QStringLiteral("—"); };
     diag::Table t;
     t.title = Text::tr("Limit Sources at Start and End");
+    t.tab = diag::ReportTab::Limits;
     t.headers = {Text::tr("Limit"), Text::tr("Kernel (sysfs)"), Text::tr("Firmware method (WMAE)"), Text::tr("Firmware default"),
                  Text::tr("Allowed range"), Text::tr("Step"), Text::tr("Assessment")};
     t.note = Text::tr("Read at %1 and %2. These two readings say nothing about the time between them. A default is what the firmware reports, not a verified value to restore.")
@@ -1854,6 +1858,7 @@ void LimitLog::addPhases(diag::Report &out) const {
     const auto text = [](const std::optional<double> &v) { return v ? QString::number(*v, 'f', 0) : QStringLiteral("—"); };
     diag::Table t;
     t.title = Text::tr("Marked Loads");
+    t.tab = diag::ReportTab::Measured;
     t.headers = {Text::tr("Since"), Text::tr("Load"), Text::tr("CPU package, median (W)"), Text::tr("GPU power, median (W)"), Text::tr("CPU load, median (%)"),
                  Text::tr("GPU load, median (%)"), Text::tr("CPU / GPU peak (°C)"), Text::tr("GPU clocks held back by")};
     const Phase *cpu = nullptr, *combined = nullptr;
@@ -1910,6 +1915,7 @@ void LimitLog::trackFans(const LimitSample &sample, const QDateTime &at, bool st
 void LimitLog::addFans(diag::Report &out) const {
     diag::Table t;
     t.title = Text::tr("Fan Response");
+    t.tab = diag::ReportTab::Measured;
     t.headers = {Text::tr("Load since"), Text::tr("Fan"), Text::tr("Idle range (RPM)"), Text::tr("Highest under load (RPM)"), Text::tr("Rose after"), Text::tr("Back to idle after")};
     t.note = Text::tr("Counted from when you marked the load, as the time between two readings. A rise is two readings in a row more than %1 RPM above the idle range just before the load; the way back is two within it.").arg(FanMargin);
     for (qsizetype p = 1; p < phases_.size(); ++p) {
@@ -1969,6 +1975,7 @@ void LimitLog::addFans(diag::Report &out) const {
 void LimitLog::addDimms(diag::Report &out) const {
     diag::Table t;
     t.title = Text::tr("Memory Module Temperatures");
+    t.tab = diag::ReportTab::Measured;
     t.headers = {Text::tr("Module"), Text::tr("First (°C)"), Text::tr("Highest by load (°C)"), Text::tr("High / critical limit (°C)"),
                  Text::tr("High alarm"), Text::tr("Critical alarm"), Text::tr("Assessment")};
     t.note = Text::tr("An alarm bit can stay set from an earlier time, and reading it can clear it. An alarm at the start does not show when the limit was passed, and no alarm shows whether the memory is stable.");
@@ -2022,6 +2029,7 @@ void LimitLog::addLink(diag::Report &out) const {
     const double target = code ? QList<double>{2.5, 5, 8, 16, 32, 64, 128}.at(*code - 1) : 0;
     diag::Table t;
     t.title = Text::tr("GPU Link");
+    t.tab = diag::ReportTab::Measured;
     t.headers = {Text::tr("Since"), Text::tr("Load"), Text::tr("Speed (GT/s)"), Text::tr("Width"), Text::tr("With a busy GPU"), Text::tr("New corrected errors"), Text::tr("New uncorrected errors")};
     t.note = Text::tr("One link, shared by %1. Both ends can do %2 GT/s ×%3; the port's target is %4. A slower link while the GPU is idle is normal. The errors are those of the GPU and its port, counted while the GPU was awake.")
         .arg(link_->functions.join(QStringLiteral(", ")), link_->maxSpeed > 0 ? gts(link_->maxSpeed) : QStringLiteral("—"), link_->maxWidth > 0 ? QString::number(link_->maxWidth) : QStringLiteral("—"),
@@ -2167,6 +2175,10 @@ diag::Report LimitLog::report() const {
     actors.title = Text::tr("Visible Power Policy Interfaces");
     actors.headers = {Text::tr("Interface"), Text::tr("Last reading")};
     for (auto it = actors_.cbegin(); it != actors_.cend(); ++it) actors.add({it.key(), shown(it.value())});
+    using Tab = diag::ReportTab;
+    for (auto *table : {&changes, &limits, &brief, &actors}) table->tab = Tab::Limits;
+    contexts.tab = Tab::Course;
+    measured.tab = Tab::Measured;
     for (const auto &table : {changes, limits, contexts, measured, brief}) if (!table.rows.isEmpty()) out.tables << table;
     addTimeline(out);
     addPhases(out);

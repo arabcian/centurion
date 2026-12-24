@@ -241,6 +241,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     if (theme::experimentalEnabled()) {
         limitsCpu_->setAccent(&theme::INFO);
         limitsGpuPower_->setAccent(&theme::OK);
+        splitLimits();
     }
     limitsLoad_ = new QComboBox(limits.widget);
     limitsLoad_->setAccessibleName(tr("What is running now"));
@@ -402,17 +403,7 @@ void TestingPage::splitNvme() {
     nvmeTabs_ = new QTabWidget(pane.widget);
     nvmeRunsView_ = new DiagReportView;
     nvmeRunsView_->setCompact(true);
-    const auto add = [this](QWidget *content, const QString &name, const QString &guide) {
-        auto *page = new QWidget;
-        auto *inside = new QVBoxLayout(page);
-        inside->setContentsMargins(0, theme::GAP_S, 0, 0);
-        auto *about = note(guide, page);
-        about->setAlignment(Qt::AlignCenter);
-        about->setMinimumHeight(2 * fontMetrics().lineSpacing() + 4);
-        inside->addWidget(about);
-        inside->addWidget(content, 1);
-        nvmeTabs_->addTab(page, name);
-    };
+    const auto add = [this](QWidget *content, const QString &name, const QString &guide) { addPart(nvmeTabs_, name, guide)->addWidget(content, 1); };
     add(nvmeCharts_, tr("Charts"), tr("The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload."));
     add(pane.view, tr("Readings"), tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds."));
     add(nvmeRunsView_, tr("Watched Runs"), tr("The runs of Watch temperatures, to compare HCTM or APST values over several of them."));
@@ -421,6 +412,46 @@ void TestingPage::splitNvme() {
     nvmeTemperature_->setAccent(&theme::DANGER);
     nvmeSpeed_->setAccent(&theme::INFO);
     glyphs::tabs(nvmeTabs_, {"curve", "table", "history"});
+}
+
+/// Experimental: one observation on four tabs. Each view holds the whole report, so what is exported does not depend on the tab.
+void TestingPage::splitLimits() {
+    auto &pane = panes_[Limits];
+    auto *layout = static_cast<QVBoxLayout *>(pane.widget->layout());
+    layout->itemAt(0)->widget()->hide();  // each tab says what it is for
+    layout->setContentsMargins(0, 0, 0, 0);
+    limitsTabs_ = new QTabWidget(pane.widget);
+    auto *summary = addPart(limitsTabs_, tr("Summary"), pane.guide);
+    summary->addWidget(limitsCharts_, 1);
+    summary->addWidget(pane.view, 2);
+    pane.view->setPart(diag::ReportTab::Overview);
+    pane.view->setMessage(tr("Start an observation to fill this page."));
+    const auto add = [this](diag::ReportTab part, const QString &name, const QString &guide) {
+        auto *view = new DiagReportView;
+        view->setCompact(true);
+        view->setPart(part);
+        view->setMessage(tr("Start an observation to fill this page."));
+        addPart(limitsTabs_, name, guide)->addWidget(view, 1);
+        limitsViews_ << view;
+    };
+    add(diag::ReportTab::Limits, tr("Limits"), tr("Every change of a limit and what happened near it, the range of each limit, and who can set them."));
+    add(diag::ReportTab::Course, tr("Timeline"), tr("What happened in which order, with the profile, power source and Scene at that time and the conditions at both ends."));
+    add(diag::ReportTab::Measured, tr("Readings"), tr("Power and temperatures during the observation. With a marked load also the fans, the memory modules and the GPU's link."));
+    layout->insertWidget(0, limitsTabs_, 1);
+    glyphs::tabs(limitsTabs_, {"curve", "limit", "history", "table"});
+}
+
+/// A sub-tab with its guide over what it shows. The guide keeps two lines on every tab.
+QVBoxLayout *TestingPage::addPart(QTabWidget *tabs, const QString &name, const QString &guide) {
+    auto *page = new QWidget;
+    auto *inside = new QVBoxLayout(page);
+    inside->setContentsMargins(0, theme::GAP_S, 0, 0);
+    auto *about = note(guide, page);
+    about->setAlignment(Qt::AlignCenter);
+    about->setMinimumHeight(2 * fontMetrics().lineSpacing() + 4);
+    inside->addWidget(about);
+    tabs->addTab(page, name);
+    return inside;
 }
 
 /// Charts in equal columns above the report, hidden until there is something to show.
@@ -465,6 +496,7 @@ void TestingPage::showReport(Index index, diag::Report report) {
     report.about = panes_[index].guide;
     report.limits.prepend(tr("Experimental evidence. Readings require confirmation before the feature is promoted."));
     panes_[index].view->setReport(report);
+    if (index == Limits) for (auto *view : std::as_const(limitsViews_)) view->setReport(report);
     balance(index);
 }
 

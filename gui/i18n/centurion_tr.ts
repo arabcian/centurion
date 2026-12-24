@@ -32472,6 +32472,7 @@ kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&
 </context>
     <context>
         <name>DiagReportView</name>
+        <message><source>The report has no readings of this kind.</source><translation>Raporda bu türden okuma yok.</translation></message>
         <message><source>Module Changes</source><translation>Modül değişiklikleri</translation></message>
         <message><source>Devices &amp; WMI</source><translation>Aygıtlar ve WMI</translation></message>
         <message><source>Kernel Events</source><translation>Çekirdek olayları</translation></message>
@@ -41333,6 +41334,13 @@ Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya 
         <message><source>The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload.</source><translation>Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı o sırada gösterir. Sıcaklığı izle yük başlatmaz: kendi iş yükünüz için kullanın.</translation></message>
         <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds.</source><translation>Bir kez boştayken, bir kez de aynı depolama iş yükünden sonra okuyun. Sıcaklık payını ve yeni kısma geçişlerini karşılaştırın. HCTM ayarını değiştirirseniz iş yükünü yeni eşiklerle yineleyin.</translation></message>
         <message><source>The runs of Watch temperatures, to compare HCTM or APST values over several of them.</source><translation>Sıcaklığı izle koşuları: HCTM veya APST değerlerini birkaç koşu üzerinden karşılaştırmak için.</translation></message>
+        <message><source>Summary</source><translation>Özet</translation></message>
+        <message><source>Limits</source><translation>Limitler</translation></message>
+        <message><source>Timeline</source><translation>Zaman Çizelgesi</translation></message>
+        <message><source>Start an observation to fill this page.</source><translation>Bu sayfayı doldurmak için bir gözlem başlatın.</translation></message>
+        <message><source>Every change of a limit and what happened near it, the range of each limit, and who can set them.</source><translation>Her limit değişikliği ve o sırada olanlar, her limitin aralığı ve limitleri değiştirebilen arayüzler.</translation></message>
+        <message><source>What happened in which order, with the profile, power source and Scene at that time and the conditions at both ends.</source><translation>Neyin hangi sırayla olduğu; o andaki profil, güç kaynağı ve Sahne ile başlangıç ve bitişteki koşullar.</translation></message>
+        <message><source>Power and temperatures during the observation. With a marked load also the fans, the memory modules and the GPU&apos;s link.</source><translation>Gözlem sırasındaki güç ve sıcaklıklar. Yük işaretlendiyse fanlar, bellek modülleri ve GPU bağlantısı da burada.</translation></message>
         <message><source>%1 °C</source><translation>%1 °C</translation></message>
         <message><source>highest %1 °C</source><translation>en yüksek %1 °C</translation></message>
         <message><source>limit %1 °C (dashed)</source><translation>sınır %1 °C (kesikli)</translation></message>
