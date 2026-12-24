@@ -40,7 +40,7 @@ set(CENTURION_GUI_SOURCES
     src/combopopupdefer.h src/dialogsizes.h src/presetstorage.h
     src/simulation.cpp   src/simulation.h
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
-    src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
+    src/refreshrate.h src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
     src/mainwindow.cpp   src/mainwindow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h

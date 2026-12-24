@@ -185,6 +185,7 @@ private:
     QMap<int, QLabel *> ccdTemps_, ccdPowers_;
     class QProcess *msrStream_ = nullptr;  // parented to qApp (root child: exits on stdin EOF)
     bool msrGotSample_ = false;
+    int streamMs_ = 1000;  // the interval the running stream was started with
     QHash<QString, double> limitSecs_;  // seconds each PM-table limit was binding since the monitor started
     QJsonObject msr_;                      // latest helper sample
     class QRadioButton *rAll_ = nullptr;

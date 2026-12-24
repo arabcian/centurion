@@ -140,11 +140,13 @@ private:
     void drawTrend();
     QPushButton *limRun_ = nullptr;
     int limSamples_ = 0;
+    qint64 limMs_ = 0;  // time those samples stand for
     bool clearLogsNext_ = false;
     bool busy_ = false, monInFlight_ = false;
     class QProcess *monStream_ = nullptr;  // parented to qApp (root child: exits on stdin EOF)
     bool monStreamFailed_ = false;         // helper predates monitor_stream → per-sample polling
     bool monStreamGotSample_ = false;
+    int streamMs_ = 2000;  // the interval the running stream was started with
     TrialBar *trial_ = nullptr;
     void revertTrial(quint64 id);  // "Trial apply": auto-revert unless kept
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write

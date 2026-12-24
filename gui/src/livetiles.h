@@ -39,7 +39,8 @@ public:
     // The smallest range drawn at full height, with the range written at the right edge: a change of one
     // degree must not look like a peak. 0 = no scale.
     void setScale(double minSpan) { minSpan_ = minSpan; }
-    void setHistory(int samples) { history_ = samples; }
+    void setHistory(int samples) { history_ = samples; }  // counted at the standard 2 s: a shorter step keeps more, a longer one fewer
+    void setStep(int ms) { step_ = ms > 0 ? ms : 1; }     // the time the next readings stand for
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 protected:
@@ -49,7 +50,10 @@ private:
     Series series_ = Series::Other;
     QList<double> values_;
     double warn_, danger_, minSpan_ = 0;
-    int history_ = 60;  // 2 min at the Home poll interval
+    int history_ = 60;  // 2 min at the standard step
+    QList<int> steps_;  // the step of each value
+    qint64 covered_ = 0;
+    int step_ = 2000;
 };
 
 // A temperature as the crest of a helmet: a fan of ticks filled up to the reading, tinted from the

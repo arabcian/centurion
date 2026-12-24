@@ -77,7 +77,12 @@ void Sparkline::push(std::optional<double> value) {
     }
     if (isHidden() && parentWidget()) show();
     values_.append(*value);
-    while (values_.size() > history_) values_.removeFirst();
+    steps_.append(step_);
+    covered_ += step_;
+    while (values_.size() > 2 && covered_ > qint64(history_) * 2000) {
+        values_.removeFirst();
+        covered_ -= steps_.takeFirst();
+    }
     update();
 }
 
@@ -105,7 +110,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
     if (r.width() <= 0 || r.height() <= 0) return;
     QPainterPath path;
     for (int i = 0; i < values_.size(); ++i) {
-        const double x = r.right() - r.width() * (values_.size() - 1 - i) / (history_ - 1);
+        const double x = r.right() - r.width() * (values_.size() - 1 - i) / (std::max<qsizetype>(qint64(history_) * 2000 / step_, values_.size()) - 1);
         const double y = r.center().y() - (values_.at(i) - mid) / span * r.height();
         if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
     }
