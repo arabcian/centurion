@@ -173,7 +173,7 @@ public:
     struct PowerPoint { QDateTime at; Load load = Load::None; std::optional<double> cpu, gpu; bool gap = false; QString readings; std::optional<double> ctgp = {}, driver = {}; };
     const QList<PowerPoint> &power() const { return power_; }
     /// Profile and power source of the first sample; empty = not readable.
-    QPair<QString, QString> startConditions() const { return contexts_.isEmpty() ? QPair<QString, QString>{} : QPair{contexts_.first().profile, contexts_.first().supply}; }
+    QPair<QString, QString> startConditions() const { return contexts_.isEmpty() ? QPair<QString, QString>{} : QPair<QString, QString>{contexts_.first().profile, contexts_.first().supply}; }
     int samples() const { return samples_; }
     int changes() const { return int(changes_.size()); }
     diag::Report report() const;

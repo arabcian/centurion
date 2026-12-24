@@ -6,7 +6,11 @@ EAPI=8
 # README: Rust >= 1.89 (centurion-cpustress: AVX-512 intrinsics; cargo.eclass raises this to the oldest slot in tree).
 RUST_MIN_VER="1.89.0"
 
-inherit cargo cmake git-r3 linux-info optfeature systemd toolchain-funcs udev xdg
+# USE=lto / USE=pgo build with clang and lld: GCC needs far more time and memory for both.
+LLVM_COMPAT=( {20..23} )
+LLVM_OPTIONAL=1
+
+inherit cargo cmake flag-o-matic git-r3 linux-info llvm-r2 optfeature systemd udev xdg
 
 DESCRIPTION="Centurion with the new interface: power, firmware and CPU/GPU curve tuning"
 HOMEPAGE="https://github.com/arabcian/centurion"
@@ -19,6 +23,10 @@ LICENSE="GPL-3+ OFL-1.1"
 LICENSE+=" Apache-2.0 MIT Unicode-3.0"
 SLOT="0"
 IUSE="acpi-call backup diagnostics kde lto mqtt +netguard nettools nvidia pgo ryzen-smu screencast sensors test vulkan X +xkb"
+REQUIRED_USE="
+	lto? ( ${LLVM_REQUIRED_USE} )
+	pgo? ( ${LLVM_REQUIRED_USE} )
+"
 RESTRICT="!test? ( test )"
 
 DEPEND="
@@ -79,6 +87,17 @@ RDEPEND="
 "
 BDEPEND="
 	dev-qt/qttools:6[linguist]
+	lto? ( $(llvm_gen_dep '
+		llvm-core/clang:${LLVM_SLOT}
+		llvm-core/lld:${LLVM_SLOT}
+		llvm-core/llvm:${LLVM_SLOT}
+	') )
+	pgo? ( $(llvm_gen_dep '
+		llvm-core/clang:${LLVM_SLOT}
+		llvm-core/lld:${LLVM_SLOT}
+		llvm-core/llvm:${LLVM_SLOT}
+		llvm-runtimes/compiler-rt-sanitizers:${LLVM_SLOT}[profile]
+	') )
 	screencast? ( virtual/pkgconfig )
 	xkb? ( virtual/pkgconfig )
 	test? ( sys-apps/dbus )
@@ -96,6 +115,10 @@ pkg_setup() {
 	use netguard && CONFIG_CHECK+=" ~NETFILTER_NETLINK_QUEUE ~NF_TABLES ~NF_TABLES_INET ~NFT_QUEUE
 		~NF_CONNTRACK ~NFT_CT ~INET_DIAG ~INET_TCP_DIAG ~INET_UDP_DIAG ~INET_DIAG_DESTROY"
 	linux-info_pkg_setup
+	# Puts the chosen LLVM slot first in PATH.
+	if use lto || use pgo; then
+		llvm-r2_pkg_setup
+	fi
 	# linux-info's exported pkg_setup would otherwise shadow rust's.
 	rust_pkg_setup
 }
@@ -112,6 +135,18 @@ src_prepare() {
 }
 
 src_configure() {
+	if use lto || use pgo; then
+		einfo "USE=lto/pgo: building with clang ${LLVM_SLOT} and lld"
+		export AR=llvm-ar NM=llvm-nm RANLIB=llvm-ranlib
+		export CC="${CHOST}-clang-${LLVM_SLOT}" CXX="${CHOST}-clang++-${LLVM_SLOT}"
+		# CMake adds ThinLTO itself for USE=lto; a -flto from make.conf would mean full LTO here.
+		filter-lto
+		filter-flags '-fuse-ld=*'
+		# *FLAGS in make.conf may be written for GCC.
+		strip-unsupported-flags
+		append-ldflags -fuse-ld=lld
+	fi
+
 	# The Rust helpers always use fat LTO (Cargo.toml).
 	cargo_src_configure --frozen
 
@@ -130,6 +165,14 @@ src_configure() {
 		-DCMAKE_DISABLE_FIND_PACKAGE_Qt6Multimedia=ON
 		-DCENTURION_BUILD_TESTS=$(usex test)
 	)
+	if use lto || use pgo; then
+		# CMake looks for ${CHOST}-llvm-ar next to ${CHOST}-clang++, finds none and
+		# then turns LTO off with only a warning.
+		mycmakeargs+=(
+			-DCMAKE_CXX_COMPILER_AR="$(type -P llvm-ar)"
+			-DCMAKE_CXX_COMPILER_RANLIB="$(type -P llvm-ranlib)"
+		)
+	fi
 	cmake_src_configure
 
 	if use pgo; then
@@ -167,13 +210,10 @@ src_compile() {
 			|| ewarn "PGO training run exited with status $?"
 
 		local prof="${WORKDIR}/pgo-profile"
-		if tc-is-clang; then
-			type -P llvm-profdata >/dev/null || die "llvm-profdata not found"
-			llvm-profdata merge -o "${prof}"/default.profdata "${prof}"/*.profraw \
-				|| die "llvm-profdata merge failed"
-		fi
-		[[ -n $(find "${prof}" -type f 2>/dev/null) ]] \
+		[[ -n $(find "${prof}" -name '*.profraw' 2>/dev/null) ]] \
 			|| die "PGO training produced no profile; rebuild with USE=-pgo"
+		llvm-profdata merge -o "${prof}"/default.profdata "${prof}"/*.profraw \
+			|| die "llvm-profdata merge failed"
 	fi
 
 	cmake_src_compile

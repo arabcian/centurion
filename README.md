@@ -118,7 +118,7 @@ Copy [`packaging/gentoo/sys-power/centurion-experimental/`](packaging/gentoo/sys
 sudo emerge --ask =sys-power/centurion-experimental-9999
 ```
 
-This live ebuild builds the experimental branch from git, replaces `sys-power/centurion` and installs dependencies according to USE flags. External tools not available in the main Gentoo repository can be installed separately.
+This live ebuild builds the experimental branch from git, replaces `sys-power/centurion` and installs dependencies according to USE flags. With `lto` or `pgo` set it builds with clang and lld (pulled in as build dependencies); without them it uses your own compiler. External tools not available in the main Gentoo repository can be installed separately.
 
 ### Arch Linux (AUR)
 

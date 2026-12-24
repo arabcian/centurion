@@ -279,7 +279,7 @@ QImage render(const QByteArray &picture, const QByteArray &face, const QByteArra
 /// A tile of the new interface: the panel's dark ground lit in the picture's colour, with a hairline rim. The ground is
 /// part of the picture, so it looks the same in a notification or on a tray card.
 QImage lit(QByteArray picture, const QColor &color, bool round, int px, int badges) {
-    const QColor ground(QLatin1String(theme::BG1));
+    const QColor ground{QLatin1String(theme::BG1)};
     const bool light = ground.lightnessF() > 0.62;
     const auto mix = [](const QColor &a, const QColor &b, double t) {
         return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * t), float(a.greenF() + (b.greenF() - a.greenF()) * t),

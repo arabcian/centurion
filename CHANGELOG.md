@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Fixed:** closing the window left the interval switch on. Closing now names the running measurements and asks; going on stops them all.
 
 ### Fixed
+- The program builds with clang again.
 - **Incident notebook:** incidents you noted or marked reviewed stay listed after the saved kernel log is cleared or rotated away.
   Notes saved earlier whose log line is already gone are listed too, when they carry a text or a status.
 - **Curve Stability:** the test cards no longer touch the tabs above them.
@@ -23,6 +24,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Configuration backups:** an archive with a file header that cannot be read is refused.
 
 ### Changed
+- **Gentoo:** with `USE=lto` or `USE=pgo` the ebuild builds with clang and lld (ThinLTO) instead of GCC, which needed far more
+  time and memory. Without both flags it uses your own compiler as before.
 - **EDID / VRR:** the technical details stand under Modes & Timing instead of on a tab of their own.
 
 ## [2026.12.0] - 2026-12-23
