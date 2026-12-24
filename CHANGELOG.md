@@ -24,6 +24,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Health pages share one layout:** filters, chart, table, notes and a bar with the buttons, each at the same height on every tab of a page.
   Wi-Fi is the last tab of Network Protection and shows its readings in tables. System Tools reports follow the same layout.
 - **CO Search** has the new layout: search, controls and conditions in three cards, the actions in a bar at the bottom.
+- **Tray:** the icon, its right-click menu and Quick Settings have the new look and follow the theme. The menu opens beside the icon, with
+  pages instead of submenus. Plasma only (on Wayland with LayerShellQt); other desktops draw the menu themselves and show the new icons.
+- **Scene and power mode icons** are drawn anew: line pictures on tiles lit in their colour, on the theme's ground. The eight tones of
+  scenes are new; a scene keeps its tone, or its own exact colour. Classic keeps the Gruvbox pictures.
 - **Fixed:** tabs were cut and got scroll arrows although there was room (Optimizations: Memory, Scheduler, Storage, Devices).
 - **Fixed:** Calibration on Optimizations made the whole page scroll and cut its column names.
 - Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.

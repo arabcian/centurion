@@ -1,10 +1,13 @@
 #include "sceneicons.h"
+#include "theme.h"
 
 #include <QCoreApplication>
 #include <QHash>
 #include <QPainter>
 #include <QSvgRenderer>
+#include <algorithm>
 #include <iterator>
+#include <span>
 
 namespace sceneicons {
 namespace {
@@ -103,11 +106,77 @@ const Glyph GLYPHS[] = {
      "<circle cx='45' cy='33' r='2.4' fill='@c'/>"},
 };
 
-struct Tone { const char *name, *face, *edge; };
+// The same pictures for the new interface: lines in one ink, with a light wash of it inside.
+const Glyph LINES[] = {
+    {"diamond",
+     "<path d='M23 15H41L50 26 32 47 14 26Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M14 26H50M26 26 32 46 38 26 32 15Z' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"star",
+     "<path d='M32 12 37.6 23.3 50 25.1 41 33.9 43.1 46.3 32 40.5 20.9 46.3 23 33.9 14 25.1 26.4 23.3Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"moon",
+     "<path d='M34 13A17.5 17.5 0 1 0 49 36 14.5 14.5 0 0 1 34 13Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M45 13V21M41 17H49' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"sun",
+     "<circle cx='32' cy='30' r='8.5' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8'/>"
+     "<path d='M32 12v3M32 45v3M14 30h3M47 30h3M19.3 17.3l2.1 2.1M42.6 40.6l2.1 2.1M19.3 42.7l2.1-2.1M42.6 19.4l2.1-2.1' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"bolt",
+     "<path d='M36 11 17 33H30L27 49 47 26H34Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"music",
+     "<path d='M25 41V19L46 14V36M25 27 46 22' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<circle cx='20' cy='41' r='5' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8'/>"
+     "<circle cx='41' cy='36' r='5' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8'/>"},
+    {"snow",
+     "<path d='M32 11V49M15.5 20.5 48.5 39.5M48.5 20.5 15.5 39.5' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M27 14l5 5 5-5M27 46l5-5 5 5M15.8 27.4l6.9-1.8L20.8 18.7M48.2 32.6l-6.9 1.8L43.2 41.3M48.2 27.4l-6.9-1.8L43.2 18.7M15.8 32.6l6.9 1.8L20.8 41.3' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"gamepad",
+     "<path d='M22 18H42C49 18 52 28 52 37 52 44 46 45 42 40L40 37H24L22 40C18 45 12 44 12 37 12 28 15 18 22 18Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M23 24v7M19.5 27.5h7' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<circle cx='42' cy='25' r='2.4' fill='@d'/>"
+     "<circle cx='37.5' cy='30' r='2.4' fill='@d'/>"},
+    {"laptop",
+     "<path d='M19 15H45A3 3 0 0 1 48 18V37H16V18A3 3 0 0 1 19 15Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M11 44H53M25 23l4 3.5-4 3.5M34 30h5' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"battery",
+     "<path d='M16 19H44A4 4 0 0 1 48 23V37A4 4 0 0 1 44 41H16A4 4 0 0 1 12 37V23A4 4 0 0 1 16 19Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M53 27V33M20 27V33M27.5 27V33' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"film",
+     "<path d='M14 27H50V44A3 3 0 0 1 47 47H17A3 3 0 0 1 14 44Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M14 27 12.5 20.5 46.5 12 48.5 18.5 14 27M24 17.5 28 23.5M35.5 14.7 39.5 20.7' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"headphones",
+     "<path d='M15 36V31A17 17 0 0 1 49 31V36' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M15 34H19A3 3 0 0 1 22 37V44A3 3 0 0 1 19 47H18A3 3 0 0 1 15 44ZM49 34H45A3 3 0 0 0 42 37V44A3 3 0 0 0 45 47H46A3 3 0 0 0 49 44Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"code",
+     "<path d='M17 14H47A4 4 0 0 1 51 18V42A4 4 0 0 1 47 46H17A4 4 0 0 1 13 42V18A4 4 0 0 1 17 14Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M22 24 28.5 30 22 36M33.5 36.5H42' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"gauge",
+     "<path d='M15 42A19 19 0 1 1 49 42Z' fill='@d' fill-opacity='.24'/>"
+     "<path d='M15 42A19 19 0 1 1 49 42M32 34 40 23' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<circle cx='32' cy='34' r='3.6' fill='@d'/>"},
+    {"search",
+     "<circle cx='28.5' cy='26.5' r='13.5' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8'/>"
+     "<path d='M38.5 36.5 49 47' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"leaf",
+     "<path d='M49 12C28 11 14 19 15 34 16 45 30 47 39 38 47 30 48 21 49 12Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M13 48C18 38 26 29 37 22' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"scales",
+     "<path d='M32 13V46M23 46H41M17 19H47' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M10 33 17 19 24 33A7 7 0 0 1 10 33ZM40 33 47 19 54 33A7 7 0 0 1 40 33Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"flame",
+     "<path d='M33 11C35 20 47 24 47 36 46 45 39 49 32 49 24 49 17 44 17 35 17 28 21 25 23 20 26 22 28 24 28 27 32 23 34 17 33 11Z' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<path d='M32 49C27 47 26 42 28.5 38.5 30 36.5 32 35.5 32.5 32.5 37 36 39 41 36 45.5' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"},
+    {"sliders",
+     "<path d='M19 13V29M19 41V47M32 13V15M32 27V47M45 13V25M45 37V47' fill='none' stroke='@d' stroke-width='3.8' stroke-linecap='round' stroke-linejoin='round'/>"
+     "<circle cx='19' cy='35' r='5.5' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8'/>"
+     "<circle cx='32' cy='21' r='5.5' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8'/>"
+     "<circle cx='45' cy='31' r='5.5' fill='@d' fill-opacity='.24' stroke='@d' stroke-width='3.8'/>"},
+};
+
+/// `lit` is the tone in the new interface.
+struct Tone { const char *name, *face, *edge, *lit; };
 const Tone TONES[] = {
-    {"red", "#fb4934", "#9d0006"}, {"orange", "#fe8019", "#af3a03"}, {"yellow", "#fabd2f", "#b57614"},
-    {"green", "#b8bb26", "#79740e"}, {"aqua", "#8ec07c", "#427b58"}, {"blue", "#83a598", "#3f6d70"},
-    {"purple", "#d3869b", "#8f3f71"}, {"cream", "#ebdbb2", "#a89984"}};
+    {"red", "#fb4934", "#9d0006", "#ff6577"}, {"orange", "#fe8019", "#af3a03", "#ff935c"}, {"yellow", "#fabd2f", "#b57614", "#ffcb57"},
+    {"green", "#b8bb26", "#79740e", "#6fe388"}, {"aqua", "#8ec07c", "#427b58", "#45d9cb"}, {"blue", "#83a598", "#3f6d70", "#64a9ff"},
+    {"purple", "#d3869b", "#8f3f71", "#c08cff"}, {"cream", "#ebdbb2", "#a89984", "#cdd6e8"}};
 
 struct Icon { const char *stored, *glyph, *label; };
 const Icon ICONS[] = {
@@ -128,16 +197,22 @@ const Icon ICONS[] = {
     {"search", "search", QT_TRANSLATE_NOOP("sceneicons", "Magnifier")},
     {"leaf", "leaf", QT_TRANSLATE_NOOP("sceneicons", "Leaf")}};
 
-struct Mode { const char *profile, *glyph, *tone; };
+/// `lit`, the colour in the new interface, follows the Legion power button's light (theme::profileAccent).
+struct Mode { const char *profile, *glyph, *tone, *lit; };
 const Mode MODES[] = {
-    {"low-power", "leaf", "blue"}, {"quiet", "moon", "blue"}, {"cool", "snow", "aqua"}, {"balanced", "scales", "cream"},
-    {"balanced-performance", "gauge", "yellow"}, {"performance", "bolt", "red"}, {"max-power", "flame", "orange"},
-    {"custom", "sliders", "purple"}};
+    {"low-power", "leaf", "blue", "#64a9ff"}, {"quiet", "moon", "blue", "#64a9ff"}, {"cool", "snow", "aqua", "#45d9cb"},
+    {"balanced", "scales", "cream", "#cdd6e8"}, {"balanced-performance", "gauge", "yellow", "#ffcb57"},
+    {"performance", "bolt", "red", "#ff6577"}, {"max-power", "flame", "orange", "#f277c6"}, {"custom", "sliders", "purple", "#c08cff"}};
+
+bool fresh() { return theme::experimentalEnabled(); }
 
 QByteArray glyph(const char *name) {
-    for (const Glyph &g : GLYPHS) if (!qstrcmp(g.name, name)) return g.svg;
+    for (const Glyph &g : fresh() ? std::span<const Glyph>(LINES) : std::span<const Glyph>(GLYPHS))
+        if (!qstrcmp(g.name, name)) return g.svg;
     return {};
 }
+
+const char *face(const Tone &t) { return fresh() ? t.lit : t.face; }
 
 const Tone &toneOf(const char *name) {
     for (const Tone &t : TONES) if (!qstrcmp(t.name, name)) return t;
@@ -147,7 +222,7 @@ const Tone &toneOf(const char *name) {
 const Tone &nearest(const QString &accent) {
     const QColor c(accent);
     if (!c.isValid()) return toneOf("aqua");
-    for (const Tone &t : TONES) if (c == QColor(QLatin1String(t.face))) return t;
+    for (const Tone &t : TONES) if (c == QColor(QLatin1String(t.face)) || c == QColor(QLatin1String(t.lit))) return t;
     const int hue = c.hsvHue();
     if (hue < 0 || c.hsvSaturationF() < 0.15 || c.valueF() < 0.15) return toneOf("cream");
     return toneOf(hue < 15 || hue >= 345 ? "red" : hue < 38 ? "orange" : hue < 60 ? "yellow" : hue < 150 ? "green"
@@ -201,6 +276,46 @@ QImage render(const QByteArray &picture, const QByteArray &face, const QByteArra
     return *cache.insert(key, image);
 }
 
+/// A tile of the new interface: the panel's dark ground lit in the picture's colour, with a hairline rim. The ground is
+/// part of the picture, so it looks the same in a notification or on a tray card.
+QImage lit(QByteArray picture, const QColor &color, bool round, int px, int badges) {
+    const QColor ground(QLatin1String(theme::BG1));
+    const bool light = ground.lightnessF() > 0.62;
+    const auto mix = [](const QColor &a, const QColor &b, double t) {
+        return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * t), float(a.greenF() + (b.greenF() - a.greenF()) * t),
+                                float(a.blueF() + (b.blueF() - a.blueF()) * t)).name().toLatin1();
+    };
+    // A colour of the user's own can be too dark or too pale to draw with; the tile keeps it, the lines move away.
+    QColor ink = color;
+    if (light) ink = color.lightnessF() > 0.42 ? QColor::fromHslF(std::max(0.f, color.hslHueF()), color.hslSaturationF() * .8f, .38f) : color;
+    else if (color.lightnessF() < 0.62) ink = QColor::fromHslF(std::max(0.f, color.hslHueF()), color.hslSaturationF(), .72f);
+    static QHash<QByteArray, QImage> cache;
+    QByteArray marks = badgeSvg(badges);
+    for (const Tone &t : TONES) marks.replace(t.face, t.lit);
+    marks.replace("#1d2021", ground.name().toLatin1()).replace("@d", "#14161c");
+    picture.replace("@d", ink.name().toLatin1());
+    const QByteArray r = round ? "28.5" : "17";
+    const QByteArray svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='f' x1='0' y1='0' x2='0' y2='1'>"
+        "<stop offset='0' stop-color='" + mix(ground, color, light ? .36 : .44) + "'/><stop offset='1' stop-color='" + mix(ground, color, .14)
+        + "'/></linearGradient></defs><rect x='3.5' y='3.5' width='57' height='57' rx='" + r + "' fill='url(#f)' stroke='" + mix(ground, ink, .52)
+        + "' stroke-width='2'/><g transform='translate(32 32) scale(.86) translate(-32 -30)'>" + picture + "</g>" + marks + "</svg>";
+    const QByteArray key = QByteArray::number(px) + svg;
+    if (const auto it = cache.constFind(key); it != cache.cend()) return *it;
+    if (cache.size() > 300) cache.clear();  // a theme editor leaves old grounds behind
+    QImage image(px, px, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    QSvgRenderer(svg).render(&p, QRectF(0, 0, px, px));
+    p.end();
+    return *cache.insert(key, image);
+}
+
+const Mode *modeOf(const QString &profile) {
+    for (const Mode &m : MODES) if (profile == QLatin1String(m.profile)) return &m;
+    return nullptr;
+}
+
 QIcon sizes(const auto &draw) {
     QIcon icon;
     for (int px : {16, 22, 32, 48, 64}) icon.addPixmap(QPixmap::fromImage(draw(px)));
@@ -224,11 +339,11 @@ QString label(const QString &icon) { return QCoreApplication::translate("sceneic
 
 QStringList tones() {
     QStringList out;
-    for (const Tone &t : TONES) out << QString::fromLatin1(t.face);
+    for (const Tone &t : TONES) out << QString::fromLatin1(face(t));
     return out;
 }
 
-QString tone(const QString &accent) { return QString::fromLatin1(nearest(accent).face); }
+QString tone(const QString &accent) { return QString::fromLatin1(face(nearest(accent))); }
 
 QString color(const QJsonObject &studio) {
     const QString stored = studio.value("color").toString();
@@ -238,6 +353,7 @@ QString color(const QJsonObject &studio) {
 QImage scene(const QString &icon, const QString &color, int px, int badges) {
     QByteArray picture = glyph(find(icon).glyph);
     const QColor c(color);
+    if (fresh()) return lit(picture, c.isValid() ? c : QColor(QLatin1String(toneOf("aqua").lit)), false, px, badges);
     if (!c.isValid()) return render(picture, toneOf("aqua").face, toneOf("aqua").edge, false, px, badges);
     for (const Tone &t : TONES)
         if (c == QColor(QLatin1String(t.face))) return render(picture, t.face, t.edge, false, px, badges);
@@ -247,15 +363,15 @@ QImage scene(const QString &icon, const QString &color, int px, int badges) {
 }
 
 QImage power(const QString &profile, int px) {
-    for (const Mode &m : MODES)
-        if (profile == QLatin1String(m.profile)) return render(glyph(m.glyph), toneOf(m.tone).face, toneOf(m.tone).edge, true, px, None);
+    const Mode *m = modeOf(profile);
+    if (fresh()) return lit(glyph(m ? m->glyph : "bolt"), powerColor(profile), true, px, None);
+    if (m) return render(glyph(m->glyph), toneOf(m->tone).face, toneOf(m->tone).edge, true, px, None);
     return render(glyph("bolt"), toneOf("cream").face, toneOf("cream").edge, true, px, None);
 }
 
 QColor powerColor(const QString &profile) {
-    for (const Mode &m : MODES)
-        if (profile == QLatin1String(m.profile)) return QColor(QLatin1String(toneOf(m.tone).face));
-    return QColor(QLatin1String(toneOf("cream").face));
+    const Mode *m = modeOf(profile);
+    return QColor(QLatin1String(m && fresh() ? m->lit : face(toneOf(m ? m->tone : "cream"))));
 }
 
 namespace {
@@ -276,9 +392,8 @@ QImage inked(QByteArray picture, int px, const QColor &ink, const QColor &detail
 }  // namespace
 
 QImage powerGlyph(const QString &profile, int px, const QColor &ink, const QColor &detail) {
-    QByteArray picture = glyph("bolt");
-    for (const Mode &m : MODES) if (profile == QLatin1String(m.profile)) picture = glyph(m.glyph);
-    return inked(picture, px, ink, detail);
+    const Mode *m = modeOf(profile);
+    return inked(glyph(m ? m->glyph : "bolt"), px, ink, detail);
 }
 
 QImage sceneGlyph(const QString &icon, int px, const QColor &ink, const QColor &detail) { return inked(glyph(find(icon).glyph), px, ink, detail); }

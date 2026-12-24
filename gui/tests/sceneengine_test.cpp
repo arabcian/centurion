@@ -16,6 +16,7 @@
 #include "../src/scenestab.h"
 #include "../src/theme.h"
 #include "../src/tray.h"
+#include "../src/traymenu.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
 
@@ -805,7 +806,7 @@ int sceneEngineTest(int argc, char **argv) {
         tray.rebuild();
         QAction *entry = nullptr;
         for (auto *menu : tray.menu_->findChildren<QMenu *>())
-            for (auto *a : menu->actions()) if (a->text().endsWith("  A") && !a->icon().isNull()) entry = a;
+            for (auto *a : menu->actions()) if ((a->text() == "A" || a->text().endsWith("  A")) && !a->icon().isNull()) entry = a;
         CHECK(entry);
         entry->trigger();
         idle(e);
@@ -815,6 +816,37 @@ int sceneEngineTest(int argc, char **argv) {
         outside("custom");
         wait(1000);
         CHECK(n->sent.size() == 6);
+        if (theme::experimentalEnabled()) {  // the menu as a card, where the desktop would draw it in its own style
+            const QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
+            qputenv("XDG_CURRENT_DESKTOP", "GNOME");
+            CHECK(!Tray(&window).card_);
+            qputenv("XDG_CURRENT_DESKTOP", "KDE");
+            Tray own(&window);
+            qputenv("XDG_CURRENT_DESKTOP", desktop);
+            CHECK(own.card_ && !own.contextMenu());
+            const auto press = [&own](int k) { QKeyEvent key(QEvent::KeyPress, k, Qt::NoModifier); QApplication::sendEvent(own.card_, &key); };
+            Q_EMIT own.activated(QSystemTrayIcon::Context);
+            CHECK(own.card_->isVisible());
+            QAction *scenesPage = nullptr;
+            for (auto *a : own.menu_->actions()) if (a->menu() && a->text() == "Scene") scenesPage = a;
+            CHECK(scenesPage && scenesPage->property(TrayMenu::VALUE) == e.active());
+            own.card_->activate(scenesPage);
+            CHECK(own.card_->isVisible() && own.card_->title_->text() == "Scene" && own.card_->path_.size() == 2);
+            press(Qt::Key_Left);
+            CHECK(own.card_->isVisible() && own.card_->path_.size() == 1);
+            press(Qt::Key_Escape);
+            CHECK(!own.card_->isVisible());
+            // An entry closes the card and does what the menu's entry does.
+            Q_EMIT own.activated(QSystemTrayIcon::Context);
+            QAction *pause = nullptr;
+            for (auto *menu : own.menu_->findChildren<QMenu *>())
+                for (auto *a : menu->actions()) if (a->text() == "Pause scenes") pause = a;
+            CHECK(pause);
+            const bool paused = e.paused();
+            own.card_->activate(pause);
+            CHECK(!own.card_->isVisible() && e.paused() != paused);
+            e.setPaused(paused);
+        }
     } else if (test == "grid") {  // the scenes as tiles
         for (const char *name : {"C", "D", "E", "F", "G"}) scene(name, R"({"platform_profile":"custom","studio":{"icon":"🎮","color":"#00ff00","effect":"wave"}})");
         ScenesTab tab(&window, new SceneTabState(&e));
