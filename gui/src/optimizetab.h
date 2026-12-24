@@ -272,9 +272,10 @@ private:
     void showAutotuneWeights();
     bool weightsPending_ = false;
     void showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly = false);
-    /// "Calibrate at next boot…": schedules centurion-calibrate sessions for the next boot (tune-helper calibrate_on_boot).
-    void scheduleBootCalibration();
-    void startCalibrationNow();
+    /// The calibration menu, for now or for the next boot (tune-helper calibrate_now / calibrate_on_boot).
+    void openCalibration(bool atBoot);
+    void startCalibration(QJsonObject req);
+    void watchCalibration(const QString &id);
     void stopCalibrationNow();
     void verifyPresetNow();
     void startPresetVerification(const QString &name, const QJsonObject &values, const QJsonObject &criteria);
@@ -346,6 +347,8 @@ private:
     QAction *calStopAction_ = nullptr;
     QAction *verifyNowAction_ = nullptr;
     bool calRequest_ = false;
+    QTimer *calWatch_ = nullptr;       // follows the calibration started here until it ends
+    QString calWatched_;
     QCheckBox *detectLaunchers_ = nullptr;  // tune.json "detect_launchers": Heroic / Bottles game detection
     QCheckBox *fieldAb_ = nullptr;     // tune.json "field_ab": A/B comparison of the game preset in real games
     void fillGameScenes();

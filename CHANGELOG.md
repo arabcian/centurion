@@ -5,6 +5,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration
+- **A new calibration window:** leave everything to the automatic choice, or tick the groups to measure (processor, sleep and wake-ups,
+  scheduler timing, core placement, BORE, memory, huge pages, storage, devices). Bars show which groups need data most, and one key picks them.
+  Depth, situations, warm runs, disk writing, the final check and more can be set. *Now* and *At next boot* share the window.
+- **Fixed:** *Calibrate now* did nothing visible while a preset was active. It now asks to return to the defaults first, starts, and can
+  apply the preset again at the end. When a calibration ends early, a window says why.
+- **Fans:** a calibration no longer sets the fans to full speed by itself. It is a choice in the window (`--fan-max`).
+- Up to 12 sessions in one go, with the time left on the status line.
+- **Fixed:** a calibration ended with "restore incomplete" after it had tried another disk scheduler together with `blk.async_depth`.
+  Without a scheduler the kernel refuses that value and resets it, so nothing is left to put back. Restoring a preset had the same fault.
+- **Fixed:** most `sched.feat_*` settings were left out ("journal alias or target identity changed"), because they share one file.
+- No longer measured: `blk.async_depth`, `blk.io_timeout_ms`, `blk.discard_max_bytes` and `blk.write_cache` (the last one risks data at a
+  power cut). Values that the kernel never accepts are no longer tried.
+- `centurion-calibrate`: new `--groups` and `--list --json --need`; `--phase` takes several names.
+
 ### Diagnostics, Live measurements
 - Several measurements can run at the same time, and they keep running while another page is open or the window is minimized. The list
   says which ones run.

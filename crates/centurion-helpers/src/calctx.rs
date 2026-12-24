@@ -310,12 +310,13 @@ pub fn boot_calibration_pending() -> bool {
 }
 
 /// Schedules (or cancels) a calibration at the next boot. `user`: whose scene `scene` is.
-pub fn schedule_boot(on: bool, sessions: u64, budget: f64, scene: Option<&str>, user: Option<&str>) -> Result<String, String> {
+pub fn schedule_boot(on: bool, sessions: u64, budget: f64, scene: Option<&str>, user: Option<&str>, options: &Value) -> Result<String, String> {
     if !on {
         let _ = std::fs::remove_file(BOOT_FLAG);
         crate::tune::service_boot(BOOT_SERVICE, false);
         return Ok("boot calibration cancelled".into());
     }
+    crate::caljob::option_args(options)?;
     let sessions = sessions.clamp(1, 12);
     let budget = budget.clamp(5.0, 60.0);
     // The scene's power part is copied into the root-owned flag now (the moment the request was
@@ -328,7 +329,7 @@ pub fn schedule_boot(on: bool, sessions: u64, budget: f64, scene: Option<&str>, 
         None => None,
     };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let body = json!({"sessions": sessions, "budget": budget, "scene": scene, "user": user, "scene_power": scene_pw, "t": now});
+    let body = json!({"sessions": sessions, "budget": budget, "scene": scene, "user": user, "scene_power": scene_pw, "options": options, "t": now});
     crate::secure_dir(crate::defaults::DIR)?;
     crate::write_root_file(BOOT_FLAG, body.to_string().as_bytes())?;
     if !crate::tune::service_boot(BOOT_SERVICE, true) {
