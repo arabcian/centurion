@@ -224,6 +224,7 @@ private:
     qint64 ecAt_ = 0;                  // monotonic ms of the last EC reading
     void startLive();
     bool keepEcStream() const;
+    void guardGpuTemperature();
     void startEcStream();
     void stopEcStream();
     // Extra EC readings on the same stream (firmware capability list permitting):

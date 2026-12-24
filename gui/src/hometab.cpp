@@ -3135,6 +3135,7 @@ void HomeTab::noteFanTarget(const QString &key, int rpm) {
     }
     if (lowManualFans_.isEmpty()) fanGuard_->stop();
     else if (!fanGuard_->isActive()) fanGuard_->start();
+    guardGpuTemperature();
 }
 
 void HomeTab::checkFanGuard() {
@@ -3343,6 +3344,17 @@ void HomeTab::hideEvent(QHideEvent *e) {
     if (!keepEcStream()) stopEcStream();
 }
 
+// The guard needs the GPU temperature as well while Home is hidden (tray, minimized window).
+void HomeTab::guardGpuTemperature() {
+#ifndef CENTURION_HOME_TEST
+    if (onscreen::visible(this)) return;  // Home runs the stream itself
+    if (!keepEcStream()) { stopEcStream(); return; }
+    probeDgpu();
+    // Unattended: never a password prompt.
+    if (!dgpuRuntimeStatus_.isEmpty() && !ecStream_ && !ecFailed_ && smart::silentHelperAccess()) startEcStream();
+#endif
+}
+
 void HomeTab::startLive() {
     refreshLive();
     live_->start();
@@ -3353,9 +3365,10 @@ void HomeTab::startLive() {
 #endif
 }
 
-// Nobody looks at Home, but the quick panel's GPU temperature still reads the stream.
+// Nobody looks at Home, but something else still reads the stream: the quick panel's GPU temperature, or the
+// fan guard, which watches the GPU temperature while a fixed fan speed below the maximum is set.
 bool HomeTab::keepEcStream() const {
-    return gpuLease_ && gpuLease_->isActive();
+    return (gpuLease_ && gpuLease_->isActive()) || !lowManualFans_.isEmpty();
 }
 
 void HomeTab::setSceneEngine(SceneEngine *eng) {
