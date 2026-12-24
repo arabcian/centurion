@@ -292,25 +292,42 @@ QStringList cardOrder() {
 }
 
 // Resolve locally. Never inherit code, shortcuts, presentation or automatic triggers.
-std::optional<Scene> resolve(const Scene &draft, QString *error) {
+QMap<QString, QJsonValue> settings(const Scene &s) {
+    QMap<QString, QJsonValue> out;
+    const auto all = sceneObject(s);
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        if (it.key() == "version") continue;
+        if (it.key() == "display" || it.key() == "lighting" || it.key() == "firmware" || it.key() == "studio") {
+            const auto values = it.value().toObject();
+            for (auto v = values.constBegin(); v != values.constEnd(); ++v) out.insert(it.key() + QLatin1Char('/') + v.key(), v.value());
+        } else out.insert(it.key(), it.value());
+    }
+    return out;
+}
+
+std::optional<Scene> resolve(const Scene &draft, QString *error, QMap<QString, QString> *origin) {
+    struct Layered { QJsonObject values; QMap<QString, QString> from; };
     QSet<QString> path;
-    QMap<QString, QJsonObject> cache;
+    QMap<QString, Layered> cache;
     QString problem;
-    std::function<QJsonObject(const Scene &)> visit = [&](const Scene &s) -> QJsonObject {
+    std::function<Layered(const Scene &)> visit = [&](const Scene &s) -> Layered {
         if (path.contains(s.name) || path.size() >= 16 || cache.size() >= 128) {
             problem = QCoreApplication::translate("SceneEngine", "Circular or oversized scene graph at %1").arg(s.name);
             return {};
         }
         if (cache.contains(s.name)) return cache.value(s.name);
         path.insert(s.name);
-        QJsonObject result;
-        auto overlay = [&](QJsonObject obj) {
+        Layered layered;
+        QJsonObject &result = layered.values;
+        auto overlay = [&](const Layered &nearer) {
+            const QJsonObject &obj = nearer.values;
             // One panel choice: the nearer scene's rate replaces an inherited mode, and the other way round.
-            auto drop = [&result](const QString &group, const QString &key) {
+            auto drop = [&](const QString &group, const QString &key) {
                 if (!result.contains(group)) return;
                 auto sub = result.value(group).toObject();
                 sub.remove(key);
                 result.insert(group, sub);
+                layered.from.remove(group + QLatin1Char('/') + key);
             };
             if (obj.value("studio").toObject().contains("mode")) drop("display", "refresh");
             else if (obj.value("display").toObject().contains("refresh")) drop("studio", "mode");
@@ -318,6 +335,7 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
             if (const auto p = obj.value("platform_profile").toString(); !p.isEmpty() && p != "custom") {
                 result.remove("firmware");
                 result.remove("fan_table");
+                layered.from.removeIf([](const auto &entry) { return entry.key() == "fan_table" || entry.key().startsWith("firmware/"); });
             }
             for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
                 if (it.key() == "command" || it.key() == "shortcut") continue;
@@ -325,10 +343,16 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
                     auto sub = result.value(it.key()).toObject();
                     const auto values = it.value().toObject();
                     for (const auto &k : values.keys())
-                        if (it.key() != "studio" || QStringList{"amd","effect","mode","scale","hdr","colorProfile"}.contains(k))
+                        if (it.key() != "studio" || QStringList{"amd","effect","mode","scale","hdr","colorProfile"}.contains(k)) {
                             sub.insert(k, values.value(k));
+                            const QString key = it.key() + QLatin1Char('/') + k;
+                            layered.from.insert(key, nearer.from.value(key, s.name));
+                        }
                     result.insert(it.key(), sub);
-                } else result.insert(it.key(), it.value());
+                } else {
+                    result.insert(it.key(), it.value());
+                    layered.from.insert(it.key(), nearer.from.value(it.key(), s.name));
+                }
             }
         };
         const auto parent = s.studio.value("parent").toString();
@@ -341,18 +365,23 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
             overlay(visit(*child));
             if (!problem.isEmpty()) return {};
         }
-        overlay(sceneObject(s));
+        overlay({sceneObject(s), {}});
         path.remove(s.name);
-        cache.insert(s.name, result);
-        return result;
+        cache.insert(s.name, layered);
+        return layered;
     };
-    const auto obj = visit(draft);
+    const auto all = visit(draft);
     if (!problem.isEmpty()) { if (error) *error = problem; return std::nullopt; }
-    auto result = decodeScene(draft.name, obj);
+    auto result = decodeScene(draft.name, all.values);
     result.command = draft.command;
     result.shortcut = draft.shortcut;
     if (draft.studio.contains("color")) result.studio.remove("exactColor");  // it belongs to the parent's colour
     for (const auto &key : draft.studio.keys()) result.studio.insert(key, draft.studio.value(key));
+    if (origin) {
+        origin->clear();
+        const auto set = settings(result);
+        for (auto it = set.cbegin(); it != set.cend(); ++it) origin->insert(it.key(), all.from.value(it.key(), draft.name));
+    }
     return result;
 }
 
@@ -943,45 +972,46 @@ static std::optional<QSet<QString>> scanRuleGameClients(const QList<int> &pids) 
     return names;
 }
 
+void scenes::queryGameModeClients(QObject *context, std::function<void(std::optional<QSet<QString>>)> done) {
+    auto msg = QDBusMessage::createMethodCall(QStringLiteral("com.feralinteractive.GameMode"),
+        QStringLiteral("/com/feralinteractive/GameMode"), QStringLiteral("com.feralinteractive.GameMode"), QStringLiteral("ListGames"));
+    msg.setAutoStartService(false);
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 2000), context);
+    QObject::connect(watch, &QDBusPendingCallWatcher::finished, context, [context = QPointer<QObject>(context), done = std::move(done)](QDBusPendingCallWatcher *finished) {
+        const auto reply = finished->reply();
+        finished->deleteLater();
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            if (reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.ServiceUnknown") ||
+                reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) done(QSet<QString>{});
+            else done(std::nullopt);
+            return;
+        }
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1) { done(std::nullopt); return; }
+        const auto decoded = gamemodereply::clientPids(reply);
+        if (!decoded) { done(std::nullopt); return; }
+        const QList<int> pids = *decoded;
+        if (pids.isEmpty()) { done(QSet<QString>{}); return; }
+        QThreadPool::globalInstance()->start([pids, context, done] {
+            auto sample = scanRuleGameClients(pids);
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [context, done, sample = std::move(sample)]() mutable {
+                if (context) done(std::move(sample));
+            }, Qt::QueuedConnection);
+        });
+    });
+}
+
 void SceneEngine::requestRuleGameMode() {
     if (ruleGamePending_) return;
     ruleGamePending_ = true;
     const auto epoch = ruleObservationEpoch_;
     QElapsedTimer started; started.start();
-    auto msg = QDBusMessage::createMethodCall(QStringLiteral("com.feralinteractive.GameMode"),
-        QStringLiteral("/com/feralinteractive/GameMode"), QStringLiteral("com.feralinteractive.GameMode"), QStringLiteral("ListGames"));
-    msg.setAutoStartService(false);
-    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 2000), this);
-    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, epoch, started](QDBusPendingCallWatcher *done) {
-        const auto reply = done->reply();
-        done->deleteLater();
-        if (epoch != ruleObservationEpoch_) { ruleGamePending_ = false; return; }
-        const auto complete = [self = QPointer<SceneEngine>(this), epoch, started](std::optional<QSet<QString>> sample) {
-            if (!self) return;
-            self->ruleGamePending_ = false;
-            if (epoch != self->ruleObservationEpoch_) return;
-            if (started.elapsed() > 7000) sample.reset();
-            self->ruleGameFailed_ = !sample;
-            self->ruleGameProcesses_ = std::move(sample);
-            self->ruleGameSample_ = started;
-        };
-        if (reply.type() == QDBusMessage::ErrorMessage) {
-            if (reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.ServiceUnknown") ||
-                reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) complete(QSet<QString>{});
-            else complete(std::nullopt);
-            return;
-        }
-        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1) { complete(std::nullopt); return; }
-        const auto decoded = gamemodereply::clientPids(reply);
-        if (!decoded) { complete(std::nullopt); return; }
-        const QList<int> pids = *decoded;
-        if (pids.isEmpty()) { complete(QSet<QString>{}); return; }
-        QThreadPool::globalInstance()->start([pids, complete] {
-            auto sample = scanRuleGameClients(pids);
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [complete, sample = std::move(sample)]() mutable {
-                complete(std::move(sample));
-            }, Qt::QueuedConnection);
-        });
+    scenes::queryGameModeClients(this, [this, epoch, started](std::optional<QSet<QString>> sample) {
+        ruleGamePending_ = false;
+        if (epoch != ruleObservationEpoch_) return;
+        if (started.elapsed() > 7000) sample.reset();
+        ruleGameFailed_ = !sample;
+        ruleGameProcesses_ = std::move(sample);
+        ruleGameSample_ = started;
     });
 }
 

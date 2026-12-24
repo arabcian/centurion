@@ -12,6 +12,7 @@
 #include "scenestab.h"
 #include "sceneicons.h"
 #include "scenepolicy.h"
+#include "scenerulesdialog.h"
 #include "consolelog.h"
 #include "diagsources.h"
 #include "profilediff.h"
@@ -2236,8 +2237,39 @@ void ScenesTab::storeAuto() {
     updatePowerLabel();
 }
 
+/// Saves rules whose scenes may be "profile:<power profile>": a plain scene is made for each of those.
+bool ScenesTab::storeRules(scenes::Auto a, bool applyAc, QString *err) {
+    QHash<QString, QString> created;
+    const auto resolve = [&](const QString &value) -> QString {
+        if (!value.startsWith(QLatin1String("profile:"))) return value;
+        if (created.contains(value)) return created.value(value);
+        Scene scene;
+        scene.platformProfile = value.mid(8);
+        const QString name = QStringLiteral("Power profile ") + scene.platformProfile;
+        scene.name = name;
+        const QStringList taken = scenes::names();
+        for (int i = 2; taken.contains(scene.name); ++i) scene.name = name + QStringLiteral(" %1").arg(i);
+        if (!scenes::save(scene, err)) return {};
+        created.insert(value, scene.name);
+        return scene.name;
+    };
+    a.onAc = resolve(a.onAc);
+    for (auto &rule : a.rules) {
+        if (!err->isEmpty()) break;
+        rule.scene = resolve(rule.scene);
+    }
+    if (err->isEmpty() && eng_->setAuto(a, err, applyAc)) return true;
+    for (const auto &name : std::as_const(created)) scenes::remove(name);
+    return false;
+}
+
 void ScenesTab::editRules() {
     const auto original = eng_->autoConfig();
+    if (theme::experimentalEnabled()) {
+        const auto store = [this](const scenes::Auto &a, QString *err) { return storeRules(a, false, err); };
+        if (SceneRulesDialog(win_, eng_, store, this).exec() == QDialog::Accepted) rulesSaved();
+        return;
+    }
     QDialog dlg(this);
     dlg.setObjectName(QStringLiteral("sceneAppRules"));
     dlg.setWindowTitle(tr("Automatic app and game rules"));
@@ -2412,38 +2444,21 @@ void ScenesTab::editRules() {
             a.rules << rule;
         }
         QString err;
-        QHash<QString, QString> created;
-        const auto resolve = [&](const QString &value) -> QString {
-            if (!value.startsWith(QLatin1String("profile:"))) return value;
-            if (created.contains(value)) return created.value(value);
-            Scene scene;
-            scene.platformProfile = value.mid(8);
-            const QString name = QStringLiteral("Power profile ") + scene.platformProfile;
-            scene.name = name;
-            const QStringList taken = scenes::names();
-            for (int i = 2; taken.contains(scene.name); ++i) scene.name = name + QStringLiteral(" %1").arg(i);
-            if (!scenes::save(scene, &err)) return {};
-            created.insert(value, scene.name);
-            return scene.name;
-        };
-        a.onAc = resolve(ac);
-        for (auto &rule : a.rules) {
-            if (!err.isEmpty()) break;
-            rule.scene = resolve(rule.scene);
-        }
-        if (err.isEmpty() && eng_->setAuto(a, &err, applyAc->isChecked())) {
+        a.onAc = ac;
+        if (storeRules(a, applyAc->isChecked(), &err)) {
             dlg.accept();
             return;
         }
-        for (const auto &name : std::as_const(created)) scenes::remove(name);
         warn(tr("Could not save rules: %1").arg(err));
     });
-    if (dlg.exec() == QDialog::Accepted) {
-        reloadAuto();
-        reloadList(loaded_.name);
-        updatePowerLabel();
-        setStatus(tr("Automatic scene rules saved."), theme::OK);
-    }
+    if (dlg.exec() == QDialog::Accepted) rulesSaved();
+}
+
+void ScenesTab::rulesSaved() {
+    reloadAuto();
+    reloadList(loaded_.name);
+    updatePowerLabel();
+    setStatus(tr("Automatic scene rules saved."), theme::OK);
 }
 
 void ScenesTab::updatePowerLabel() {

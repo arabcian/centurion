@@ -16,6 +16,7 @@
 #include "../src/ryzentab.h"
 #include "../src/sceneicons.h"
 #include "../src/scenes.h"
+#include "../src/scenerulesdialog.h"
 #include "../src/scenestab.h"
 #include "../src/theme.h"
 #include "../src/tray.h"
@@ -651,6 +652,78 @@ int sceneEngineTest(int argc, char **argv) {
         tab.setStatus({});
         tab.setEditor(*scenes::load("K"));
         CHECK(!tab.status_->text().contains("need the Custom power profile"));
+    } else if (test == "ruleswindow") {  // the same rules in the Experimental window
+        scene("DAILY", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":80}})");
+        scene("GAME", R"({"display":{"brightness":90,"refresh":165},"studio":{"parent":"DAILY","after":"/bin/true"}})");
+        scene("GLOW", R"({"platform_profile":"balanced","zone4":{"effect":"wave"},"lighting":{"brightness":5}})");
+        scene("LIVE", R"({"platform_profile":"balanced","studio":{"effect":"fire","mode":"1920x1080@60"}})");
+        const auto get_ = [](const char *name) { return *scenes::resolve(*scenes::load(name)); };
+        // What the scene before does not set stays as the rule left it.
+        CHECK(scenechecks::staysAfter(get_("GAME"), get_("DAILY")) == QStringList({"Screen brightness", "Refresh rate"}));
+        CHECK(scenechecks::staysAfter(get_("GAME"), get_("LIVE")) == QStringList{"Screen brightness"});  // a mode sets the rate, and limits need Custom
+        CHECK(scenechecks::staysAfter(get_("GLOW"), get_("LIVE")).isEmpty());                            // one keyboard, whoever lights it
+        CHECK(scenechecks::staysAfter(get_("GLOW"), get_("A")) == QStringList{"Keyboard lighting"});
+        e.apply("DAILY", "manual");
+        idle(e);
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        int step_ = 0;
+        const auto edit = [&](auto fill) {
+            withDialog([&] { tab.editRules(); }, [&](QWidget *w) {
+                auto *dialog = qobject_cast<SceneRulesDialog *>(w);
+                if (!dialog || std::exchange(step_, 1)) return;
+                fill(*dialog);
+                wait(50);
+                dialog->findChild<QPushButton *>("btnAccent")->click();
+                CHECK(!dialog->isVisible());
+            });
+            step_ = 0;
+        };
+        edit([&](SceneRulesDialog &d) {
+            auto *save = d.findChild<QPushButton *>("btnAccent");
+            auto *problem = d.findChild<QLabel *>("ruleProblem");
+            CHECK(d.rows_.isEmpty() && save->isEnabled() && !d.enable_->isChecked());
+            d.findChild<QPushButton *>("addRule")->click();
+            CHECK(d.rows_.size() == 1 && d.enable_->isChecked());  // the first rule is meant to act
+            CHECK(!save->isEnabled() && problem->text() == "Rule 1 needs an app.");
+            auto *row = d.rows_.first();
+            row->app->setEditText("firefox ");
+            Q_EMIT row->app->lineEdit()->editingFinished();
+            CHECK(row->app->currentText() == "firefox" && problem->text() == "Rule 1 needs a scene.");
+            for (const char *name : {"A", "B", "DAILY", "GAME", "GLOW", "LIVE"}) CHECK(row->scene->findData(name) > 0);
+            row->scene->setCurrentIndex(row->scene->findData("GAME"));
+            CHECK(save->isEnabled() && row->notes->text().contains("because DAILY does not set it: Screen brightness, Refresh rate."));
+            CHECK(row->notes->text().contains("commands"));
+            // A second rule for the same app never acts.
+            d.findChild<QPushButton *>("addRule")->click();
+            auto *second = d.rows_.last();
+            second->app->setEditText("firefox");
+            second->scene->setCurrentIndex(second->scene->findData("B"));
+            CHECK(!save->isEnabled() && problem->text().contains("rule 1 already covers it"));
+            second->app->setEditText("a-name-longer-than-15");
+            Q_EMIT second->app->lineEdit()->editingFinished();
+            CHECK(second->app->currentText() == "a-name-longer-t" && second->notes->text().contains("Shortened"));
+            CHECK(save->isEnabled());
+            second->up->click();
+            CHECK(d.rows_.first() == second && !second->up->isEnabled() && second->number->text() == "1");
+            // What runs now.
+            d.processes_ = QSet<QString>{"firefox", "a-name-longer-t"};
+            d.showMatches();
+            CHECK(second->status->text() == "Matches" && row->status->text() == "Matches · rule 1 wins");
+            d.processes_ = QSet<QString>{"firefox"};
+            d.showMatches();
+            CHECK(second->status->text() == "Not running" && row->status->text() == "Matches");
+        });
+        CHECK(e.autoConfig().rulesEnabled && !e.autoConfig().enabled && e.autoConfig().onAc.isEmpty());
+        CHECK(e.autoConfig().rules == QList<scenes::Rule>({{"a-name-longer-t", "B", false}, {"firefox", "GAME", false}}));
+        // A scene that was deleted meanwhile; its card can be removed.
+        CHECK(QFile::remove(scenes::dir() + "/GAME.json"));
+        edit([&](SceneRulesDialog &d) {
+            CHECK(d.rows_.size() == 2 && !d.findChild<QPushButton *>("btnAccent")->isEnabled());
+            d.remove(d.rows_.last());
+            CHECK(d.findChild<QPushButton *>("btnAccent")->isEnabled());
+        });
+        CHECK(e.autoConfig().rules.size() == 1);
     } else if (test == "log") {  // SC-20, SC-29
         e.liveTransaction_ = "late";
         e.liveScene_ = "B";

@@ -34,6 +34,8 @@ namespace presetapprovals { struct Report; }
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
+    /// Everything that waits for the user's approval, asked read-only.
+    void collectApprovals(std::function<void(const presetapprovals::Report &)> done);
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
     HomeTab *home() const { return home_; }
@@ -143,7 +145,6 @@ private:
     bool approvalsChecking_ = false, approvalRecheckQueued_ = false;
     bool approvalsRead_ = false, updateNotesPending_ = false, approvalListPending_ = false;
     void checkPresetApprovals();
-    void collectApprovals(std::function<void(const presetapprovals::Report &)> done);
     void showApprovalList(bool onlyIfWaiting);
     void showUpdateNotes();
 };

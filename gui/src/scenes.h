@@ -87,7 +87,10 @@ struct ApprovalRequest {
 
 QString dir();
 bool locked(const QString &name);
-std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr);
+/// The scene with everything it inherits. `origin`: which scene each of settings() comes from.
+std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr, QMap<QString, QString> *origin = nullptr);
+/// What a scene sets, one entry per value: "platform_profile", "firmware/ppt_pl1_spl", "display/brightness", "studio/scale", …
+QMap<QString, QJsonValue> settings(const Scene &s);
 /// What a tracked apply (CO search) can run of a resolved scene: its classic components and the cosmetic
 /// Studio keys (icon, color, exactColor, osd, seconds). Studio actions, policies, display modes, live effects, layers and
 /// AMD trials need a normal apply.
@@ -115,6 +118,8 @@ QString stepLabel(const QString &step);
 Auto loadAuto();
 bool saveAuto(const Auto &a, QString *err = nullptr);
 QStringList runningRuleProcesses();
+/// The process names of the registered Feral GameMode clients; nullopt = unknown (not "no games").
+void queryGameModeClients(QObject *context, std::function<void(std::optional<QSet<QString>>)> done);
 
 /// true = on mains (barrel or USB-C PD), false = on battery,
 /// nullopt = cannot tell: the machine reports no power supplies, or a sysfs read
