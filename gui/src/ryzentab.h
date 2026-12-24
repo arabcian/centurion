@@ -13,11 +13,12 @@
 class QButtonGroup;
 class QBoxLayout;
 class QCheckBox;
+class QGridLayout;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
-class QProgressBar;
+namespace dials { class Ring; }
 namespace livetiles { class Sparkline; }
 class QTabWidget;
 class QPushButton;
@@ -81,11 +82,13 @@ private:
     void updateCurveMonitor();
     void ensureCores();
     void fitCoreScroll();
-    void fitOffsetRow();
+    /// Experimental: CCD0 | all cores | CCD1 where they fit, else the middle above them, else all in one column.
+    void placeCores();
     QWidget *curveControls_;
-    QBoxLayout *offsetRow_ = nullptr, *telemetryRows_ = nullptr;
-    QTabWidget *pages_ = nullptr;
-    QWidget *profileHost_ = nullptr, *offsetHint_ = nullptr;
+    QWidget *curvePage_ = nullptr;     // Experimental: the scrolled page over its action bar
+    QBoxLayout *centre_ = nullptr;     // Experimental: the dial beside or over its keys
+    QWidget *centreBox_ = nullptr;
+    int coreShape_ = -1;
     QScrollArea *coreScroll_ = nullptr;
     QWidget *coreGrid_ = nullptr;
     struct Slot {
@@ -136,7 +139,7 @@ private:
     QList<Slot> slots_;
     QSet<int> activeCcds_;
     QMap<int, QWidget *> ccdColumns_;
-    QBoxLayout *coreCards_ = nullptr;
+    QGridLayout *coreCards_ = nullptr;
     bool coresBuilt_ = false;
     QList<QWidget *> slotAnchors_;  // search targets of the slots until the cards exist
     std::function<void(bool unlocked)> refreshLock_;
@@ -178,7 +181,7 @@ private:
     QLabel *monitorDetails_ = nullptr;
     QMap<QString, QLabel *> limitReadings_;
     QHash<QLabel *, livetiles::Sparkline *> traces_;      // Experimental: the last minutes beside each reading
-    QMap<QString, QProgressBar *> limitBars_;  // Experimental: how much of each limit is in use
+    QMap<QString, dials::Ring *> limitRings_;  // Experimental: how much of each limit is in use
     double peakMhz_ = 0, peakWatts_ = 0;       // highest core readings since the page was opened
     QMap<int, QLabel *> ccdTemps_, ccdPowers_;
     class QProcess *msrStream_ = nullptr;  // parented to qApp (root child: exits on stdin EOF)

@@ -8,7 +8,9 @@
 #include "monitorstatus.h"
 #include "perfprobe.h"
 #include "dgpupage.h"
-#include "experimentalui.h"
+#include "healthboard.h"
+#include "homeparts.h"
+#include "pageparts.h"
 #include "reportpreview.h"
 #include "sysinfo.h"
 #include "telemetryservice.h"
@@ -46,6 +48,8 @@
 #include <QTime>
 #include <QTimer>
 #include <QToolButton>
+#include <QStyle>
+#include <QHash>
 #include <QTreeView>
 #include <QTreeWidget>
 #include <QPointer>
@@ -127,16 +131,17 @@ const char *levelColor(int level) {
 } // namespace
 
 OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
+    const bool studio = theme::experimentalEnabled();
     // One scroll surface keeps both the actions and the findings reachable at large font sizes.
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     scroll_ = new QScrollArea;
     scroll_->setWidgetResizable(true);
     scroll_->setFrameShape(QFrame::NoFrame);
-    root->addWidget(scroll_);
+    root->addWidget(scroll_, 1);
     auto *content = new QWidget;
     auto *outer = new QVBoxLayout(content);
-    if (!theme::experimentalEnabled()) outer->setAlignment(Qt::AlignTop);  // else the panels below take the spare height
+    outer->setAlignment(Qt::AlignTop);
     outer->setContentsMargins(8, 6, 8, 6);
     outer->setSpacing(6);
 
@@ -150,10 +155,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
             .arg(theme::BG1, theme::BORDER);
     });
     auto *heroLayout = new QVBoxLayout(hero);
-    heroLayout->setContentsMargins(theme::experimentalEnabled() ? 13 : 18,
-                                   theme::experimentalEnabled() ? 10 : 15,
-                                   theme::experimentalEnabled() ? 13 : 18,
-                                   theme::experimentalEnabled() ? 10 : 15);
+    heroLayout->setContentsMargins(18, 15, 18, 15);
     heroLayout->setSpacing(7);
     summary_ = new QLabel;
     summary_->setWordWrap(true);
@@ -161,35 +163,26 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     titleFont.setPointSize(titleFont.pointSize() + 5);
     titleFont.setBold(true);
     summary_->setFont(titleFont);
-    if (theme::experimentalEnabled()) summary_->setProperty("role", "tileValue");
+    if (studio) summary_->setProperty("role", "hero");
     theme::bindPresentation(summary_, [this] {
         summary_->setStyleSheet(QStringLiteral("color:%1").arg(stale_ ? theme::WARN : levelColor(worst_)));
     });
     auto *headline = new QHBoxLayout;
-    if (theme::experimentalEnabled()) headline->addWidget(new glyphs::Tile(QStringLiteral("overview"), 32));
     headline->addWidget(summary_, 1);
     refreshButton_ = new QPushButton(tr("Check now"));
     glyphs::button(refreshButton_, "sync");
     connect(refreshButton_, &QPushButton::clicked, this, &OverviewPage::refresh);
-    if (!theme::experimentalEnabled()) headline->addWidget(refreshButton_);
+    headline->addWidget(refreshButton_);
     heroLayout->addLayout(headline);
     counts_ = new QLabel;
     counts_->setWordWrap(true);
     counts_->setProperty("tone", "dim");
-    if (!theme::experimentalEnabled()) heroLayout->addWidget(counts_);
+    heroLayout->addWidget(counts_);
     status_ = new QLabel;
     status_->setTextFormat(Qt::PlainText);
     status_->setWordWrap(true);
     status_->setProperty("tone", "muted");
-    if (theme::experimentalEnabled()) {
-        auto *line = new QHBoxLayout;  // counts at the left, the time of the check at the right
-        line->addWidget(counts_, 1);
-        line->addWidget(status_, 1);
-        status_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        heroLayout->addLayout(line);
-    } else {
-        heroLayout->addWidget(status_);
-    }
+    heroLayout->addWidget(status_);
     sensorStatus_ = new QLabel;
     sensorStatus_->setTextFormat(Qt::PlainText); sensorStatus_->setWordWrap(true); sensorStatus_->setProperty("tone", "muted");
 
@@ -270,20 +263,12 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     triageButton->setMenu(menu);
     triageButton->setToolTip(tr("Nothing is changed and a sleeping dGPU is not woken."));
 
-    if (theme::experimentalEnabled()) {
-        // The actions stand beside the verdict: no row of their own.
-        headline->setSpacing(theme::GAP_S);
-        headline->addWidget(triageButton);
-        headline->addWidget(refreshButton_);
-        delete actions;
-        delete details;  // "What Was Checked" below shows them without a click
-    } else {
-        actions->addWidget(triageButton);
-        actions->addStretch();
-        actions->addWidget(details);
-        heroLayout->addLayout(actions);
-        heroLayout->addWidget(extra);
-    }
+    actions->addWidget(triageButton);
+    actions->addStretch();
+    actions->addWidget(details);
+    heroLayout->addLayout(actions);
+    heroLayout->addWidget(extra);
+    triage_ = triageButton;
 
     auto *recommend = advice_ = new QFrame;
     recommend->hide();
@@ -308,7 +293,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     outer->addWidget(recommend);
 
     auto *row = new QHBoxLayout;
-    areaFilter_ = new QComboBox;
+    areaFilter_ = studio ? new homeparts::SegmentCombo : new QComboBox;
     areaFilter_->setObjectName(QStringLiteral("healthAreaFilter"));
     areaFilter_->addItems({tr("All areas"), tr("Needs review"), tr("Not checked"), tr("Reviewed")});
     glyphs::items(areaFilter_, {"list", "notice", "off", "ok"});
@@ -328,70 +313,8 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     grid_ = new QGridLayout;
     grid_->setSpacing(8);
     outer->addLayout(grid_);
-    if (theme::experimentalEnabled()) {
-        // The cards are as tall as their facts; the rest of the page shows what happened and what was looked at.
-        events_ = new QTreeView;
-        events_->setObjectName(QStringLiteral("healthRecentEvents"));
-        events_->setAccessibleName(tr("Recent Events"));
-        events_->setRootIsDecorated(false);
-        events_->setAlternatingRowColors(true);
-        events_->setUniformRowHeights(true);
-        events_->setMinimumHeight(fontMetrics().height() * 5);
-        connect(events_, &QTreeView::activated, this, [this] { Q_EMIT openPage(QStringLiteral("monitor")); });
-        noEvents_ = new QLabel(tr("No kernel or driver events recorded."));
-        noEvents_->setProperty("tone", "dim");
-        noEvents_->setWordWrap(true);
-        auto *recent = new QGroupBox(tr("Recent Events"));
-        glyphs::title(recent, "bell");
-        auto *recentLayout = new QVBoxLayout(recent);
-        // Mirrored panels: one line of text over one list in each; what belongs to both stands below them.
-        // Nothing went wrong: the panel says so and lists what each area reported instead of standing empty.
-        noEvents_->setWordWrap(false);
-        recentLayout->addWidget(noEvents_);
-        recentLayout->addWidget(events_, 1);
-        findings_ = new QTreeWidget;
-        findings_->setObjectName(QStringLiteral("healthFindings"));
-        findings_->setAccessibleName(tr("Findings by area"));
-        findings_->setHeaderLabels({tr("Area"), tr("State"), tr("What was found")});
-        findings_->setRootIsDecorated(false);
-        findings_->setAlternatingRowColors(true);
-        findings_->setWordWrap(true);
-        findings_->setMinimumHeight(fontMetrics().height() * 5);
-        for (int column : {0, 1}) findings_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
-        connect(findings_, &QTreeWidget::itemActivated, this,
-                [this](const QTreeWidgetItem *item) { Q_EMIT openPage(item->data(0, Qt::UserRole).toString()); });
-        recentLayout->addWidget(findings_, 1);
-        events_->hide();
-        auto *checked = new QGroupBox(tr("What Was Checked"));
-        glyphs::title(checked, "checklist");
-        auto *checkedLayout = new QVBoxLayout(checked);
-        auto *line = new QHBoxLayout;
-        checkCount_ = new QLabel;
-        checkCount_->setProperty("tone", "dim");
-        line->addWidget(checkCount_, 1);
-        sensorStatus_->setWordWrap(false);
-        line->addWidget(sensorStatus_);
-        checkedLayout->addLayout(line);
-        checks_ = new QTreeWidget;
-        checks_->setObjectName(QStringLiteral("healthChecks"));
-        checks_->setAccessibleName(tr("What Was Checked"));
-        checks_->setHeaderLabels({tr("Check"), tr("State"), tr("Why")});
-        checks_->setRootIsDecorated(false);
-        checks_->setAlternatingRowColors(true);
-        checks_->setMinimumHeight(fontMetrics().height() * 5);
-        for (int column : {0, 1}) checks_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
-        checkedLayout->addWidget(checks_, 1);
-        auto *panels = new experimentalui::ColumnBox(theme::GAP_S);
-        panels->addPart(recent);
-        panels->addPart(checked);
-        outer->addWidget(panels, 1);
-        more->removeWidget(coverage_);
-        coverage_->setParent(extra);
-        coverage_->hide();  // its sentence is the tooltip of the count
-        outer->addWidget(extra);
-        extra->show();
-    }
     scroll_->setWidget(content);
+    // Experimental hangs its own content in (buildStudio).
     // The viewport receives its final size after the page's own resize,
     // and can resize independently when a scrollbar appears or disappears.
     scroll_->viewport()->installEventFilter(this);
@@ -402,8 +325,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
                                "Details remain available for troubleshooting."));
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
-    if (checks_) bottom->addWidget(hint, 1);
-    else more->addWidget(hint);
+    more->addWidget(hint);
     auto *bTools = new QPushButton(tr("Browse System Tools"));
     glyphs::button(bTools, "wrench");
     bTools->setToolTip(tr("Open the searchable tool directory without running any diagnostic."));
@@ -413,8 +335,16 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     glyphs::button(bReport, "note");
     connect(bReport, &QPushButton::clicked, this, &OverviewPage::report);
     bottom->addWidget(bReport);
-    if (!checks_) bottom->addStretch();
+    bottom->addStretch();
     more->addLayout(bottom);
+    if (studio) {
+        hint_ = hint;
+        tools_ = bTools;
+        report_ = bReport;
+        scroll_->takeWidget();
+        buildStudio(root);
+        delete content;  // the empty frames of the Classic column; every control has moved
+    }
 
     debounce_ = new QTimer(this);
     debounce_->setSingleShot(true);
@@ -473,6 +403,7 @@ void OverviewPage::scheduleCardLayout() {
 
 void OverviewPage::layoutCards() {
     if (!scroll_) return;
+    if (board_) { placeStudio(); return; }
     if (cards_.isEmpty()) {
         // QGridLayout retains explicit minima even when every item has been removed.
         for (int r = 0; r < grid_->rowCount(); ++r)
@@ -480,43 +411,15 @@ void OverviewPage::layoutCards() {
         return;
     }
     const int width = scroll_->viewport()->width();
-    const bool cardsFill = theme::experimentalEnabled();
-    const int columns = cardsFill && width >= 1100 ? 4 : width >= (cardsFill ? 560 : 760) ? 2 : 1;
+    const int columns = width >= 760 ? 2 : 1;
     if (columns_ != columns) {
         columns_ = columns;
         for (QFrame *card : cards_) grid_->removeWidget(card);
         for (int i = 0; i < cards_.size(); ++i)
-            grid_->addWidget(cards_.at(i), i / columns, i % columns, cardsFill ? Qt::Alignment() : Qt::AlignTop);
+            grid_->addWidget(cards_.at(i), i / columns, i % columns, Qt::AlignTop);
         for (int c = 0; c < std::max(4, grid_->columnCount()); ++c) grid_->setColumnStretch(c, c < columns ? 1 : 0);
     }
-    if (!cardsFill) return;
-    // Keep the grid populated even while hidden, but do not lock in heights
-    // computed using an unshown viewport or as-yet unpolished card widgets.
-    const int rows = (int(cards_.size()) + columns - 1) / columns;
-    int tallest = 0;
-    if (isVisible() && width > 0) {
-        // Every row is as tall as the tallest card. Use the current content
-        // margins and Qt's own item height-for-width (including its minimum).
-        const auto outerMargins = scroll_->widget()->layout()->contentsMargins();
-        const auto gridMargins = grid_->contentsMargins();
-        const int available = width - outerMargins.left() - outerMargins.right()
-                            - gridMargins.left() - gridMargins.right();
-        const int cardWidth = std::max(1, (available - (columns - 1) * grid_->horizontalSpacing()) / columns);
-        for (int i = 0; i < grid_->count(); ++i) {
-            const QLayoutItem *item = grid_->itemAt(i);
-            const QSize minimum = item->minimumSize();
-            tallest = std::max(tallest, std::max(minimum.height(),
-                item->heightForWidth(std::max(cardWidth, minimum.width()))));
-        }
-    }
-    for (int r = 0; r < std::max(rows, grid_->rowCount()); ++r) {
-        const int height = r < rows ? tallest : 0;
-        // Setting an identical minimum invalidates the layout again in some Qt
-        // versions. Avoid a LayoutRequest/reflow feedback loop.
-        if (grid_->rowMinimumHeight(r) != height) grid_->setRowMinimumHeight(r, height);
-    }
 }
-
 
 QJsonArray OverviewPage::cards() const { return shown_; }
 
@@ -547,17 +450,54 @@ void OverviewPage::startRefresh() {
             return;
         }
         const OverviewInputs inputs = watcher->result();
-        if (checks_) {
-            checks_->clear();
+        if (checkList_) {
             const auto running = std::count_if(inputs.checks.begin(), inputs.checks.end(), [](const auto &c) { return c.running; });
-            checkCount_->setText(tr("%1 of %2 checks can run.").arg(running).arg(inputs.checks.size()));
-            checkCount_->setToolTip(inputs.coverage);
-            for (const auto &check : inputs.checks) {
-                auto *item = new QTreeWidgetItem(checks_, {check.name, check.running ? tr("Running") : tr("Not covered"),
-                                                           check.running ? QStringLiteral("—") : check.reason});
-                glyphs::cell(item, 1, check.running ? QStringLiteral("ok") : QStringLiteral("notice"));
-                item->setForeground(1, QColor(QLatin1String(check.running ? theme::OK : theme::WARN)));
+            const auto all = inputs.checks.size();
+            checkRing_->setInk(running == all ? theme::OK : theme::WARN);
+            checkRing_->setValue(all ? std::optional<double>(double(running) / double(all)) : std::nullopt, QStringLiteral("%1 / %2").arg(running).arg(all));
+            checkRing_->setAccessibleName(tr("%1 of %2 checks can run.").arg(running).arg(all));
+            checkRing_->setToolTip(inputs.coverage);
+            auto *list = static_cast<QVBoxLayout *>(checkList_->layout());
+            while (QLayoutItem *item = list->takeAt(0)) {
+                if (QWidget *w = item->widget()) { w->hide(); w->deleteLater(); }
+                delete item;
             }
+            const auto line = [list](const char *glyph, const QString &name, const QString &why) {
+                auto *row = new QWidget;
+                auto *h = new QHBoxLayout(row);
+                h->setContentsMargins(0, 0, 0, 0);
+                h->setSpacing(theme::GAP_S);
+                auto *mark = new QLabel;
+                mark->setPixmap(glyphs::icon(QString::fromLatin1(glyph)).pixmap(15, 15));
+                h->addWidget(mark, 0, Qt::AlignTop);
+                auto *text = new QVBoxLayout;
+                text->setSpacing(0);
+                auto *title = new QLabel(name);
+                title->setWordWrap(true);
+                text->addWidget(title);
+                if (!why.isEmpty()) {
+                    auto *reason = new QLabel(why);
+                    reason->setProperty("role", "muted");
+                    reason->setTextFormat(Qt::PlainText);
+                    reason->setWordWrap(true);
+                    text->addWidget(reason);
+                }
+                h->addLayout(text, 1);
+                list->addWidget(row);
+            };
+            for (const auto &check : inputs.checks) if (check.running) line("check", check.name, {});
+            if (running != all) {
+                auto *head = new QLabel(tr("Not covered on this computer"));
+                head->setProperty("tone", "warn");
+                head->setWordWrap(true);
+                auto bold = head->font();
+                bold.setBold(true);
+                head->setFont(bold);
+                head->setContentsMargins(0, running ? theme::GAP_S : 0, 0, 0);
+                list->addWidget(head);
+                for (const auto &check : inputs.checks) if (!check.running) line("notice", check.name, check.reason);
+            }
+            list->addStretch(1);
         }
         requestCards(generation, inputs.request, inputs.coverage);
     });
@@ -641,6 +581,7 @@ void OverviewPage::onReply(const QJsonObject &r) {
         if (checkedAt_.isEmpty()) counts_->clear();
         advice_->hide();
         if (!shown_.isEmpty() && !cardsStale_) rebuildCards(shown_);  // each card says it was not updated
+        syncSeal();
         return;
     }
     checkedAt_ = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
@@ -650,15 +591,14 @@ void OverviewPage::onReply(const QJsonObject &r) {
 }
 
 void OverviewPage::setEvents(QAbstractItemModel *events) {
-    if (!events_) return;  // Classic has no such panel
+    if (!events_) return;  // Classic has no such list
     events_->setModel(events);
     events_->setColumnHidden(2, true);  // the component: the sentence names it
     for (int column : {0, 1}) events_->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
     const auto show = [this, events] {
-        events_->setVisible(events->rowCount() > 0);
+        recent_->setVisible(events->rowCount() > 0);
         noEvents_->setText(events->rowCount() ? tr("%n kernel or driver event(s) recorded.", nullptr, events->rowCount())
                                               : tr("No kernel or driver events recorded."));
-        findings_->setVisible(events->rowCount() == 0);
     };
     connect(events, &QAbstractItemModel::rowsInserted, this, show);
     connect(events, &QAbstractItemModel::rowsRemoved, this, show);
@@ -720,6 +660,7 @@ void OverviewPage::updateCards() {
         rebuildCards(cards);
     }
     if (stale_) {
+        syncSeal();
         Q_EMIT worstChanged(worst_);
         return;
     }
@@ -727,7 +668,7 @@ void OverviewPage::updateCards() {
     switch (worst_) {
     case kAttention: text = tr("A problem needs attention"); break;
     case kWatch: text = tr("Some items need a closer look"); break;
-    case kOk: text = tr("No unreviewed issues in checked areas"); break;
+    case kOk: text = board_ ? tr("No open issues") : tr("No unreviewed issues in checked areas"); break;
     default: text = tr("More information is needed"); break;
     }
     summary_->setText(text);
@@ -735,8 +676,19 @@ void OverviewPage::updateCards() {
     QString counts = tr("%1 normal  ·  %2 to review  ·  %3 needing attention  ·  %4 not checked")
                          .arg(normal).arg(watch).arg(attention).arg(unknown);
     if (reviewed > 0) counts += tr("  ·  %1 reviewed").arg(reviewed);
+    if (board_) {
+        // Around the emblem only what there is; a nought is no news.
+        QStringList parts;
+        if (attention) parts << tr("%1 needing attention").arg(attention);
+        if (watch) parts << tr("%1 to review").arg(watch);
+        if (normal) parts << tr("%1 normal").arg(normal);
+        if (unknown) parts << tr("%1 not checked").arg(unknown);
+        if (reviewed) parts << tr("%1 reviewed").arg(reviewed);
+        counts = parts.join(QStringLiteral(" · "));
+    }
     counts_->setText(counts);
     showRecommendation(cards);
+    syncSeal();
     Q_EMIT worstChanged(worst_);
 }
 
@@ -780,13 +732,13 @@ void OverviewPage::showRecommendation(const QJsonArray &cards) {
 }
 
 void OverviewPage::rebuildCards(const QJsonArray &cards) {
+    if (board_) for (QFrame *card : std::as_const(cards_)) { grid_->removeWidget(card); card->hide(); card->deleteLater(); }
     while (QLayoutItem *item = grid_->takeAt(0)) {
         item->widget()->hide();
         item->widget()->deleteLater();
         delete item;
     }
     cards_.clear();
-    if (findings_) findings_->clear();
     columns_ = 0;
     cardsStale_ = stale_;
     QList<QJsonObject> sorted;
@@ -805,6 +757,21 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         if (card.value(QStringLiteral("acknowledged")).toBool()) return 0;
         return level > kOk ? level + 1 : (level == kNoData ? 1 : 0);
     };
+    if (board_) {
+        // Every area keeps its place around the emblem; what needs a look is lit, not moved.
+        static const QStringList order{QStringLiteral("kernel"), QStringLiteral("unclean"), QStringLiteral("battery"), QStringLiteral("disk"),
+                                       QStringLiteral("cooling"), QStringLiteral("sleep"), QStringLiteral("dgpu"), QStringLiteral("backup")};
+        const auto place = [](const QJsonObject &c) {
+            const auto at = order.indexOf(c.value(QStringLiteral("id")).toString());
+            return at < 0 ? order.size() : at;
+        };
+        std::stable_sort(sorted.begin(), sorted.end(), [place](const auto &a, const auto &b) { return place(a) < place(b); });
+        for (const QJsonObject &c : std::as_const(sorted)) cards_.append(studioCard(c));
+        for (QFrame *card : std::as_const(cards_)) { card->setParent(board_); card->show(); }
+        layoutCards();
+        scheduleCardLayout();
+        return;
+    }
     std::stable_sort(sorted.begin(), sorted.end(), [priority](const auto &a, const auto &b) {
         return priority(a) > priority(b);
     });
@@ -845,51 +812,11 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
             col->addWidget(old);
         }
         auto *detail = new QWidget;
-        QVBoxLayout *detailLayout = nullptr, *factsLayout = nullptr;
-        if (theme::experimentalEnabled()) {  // the figure and its keys at the left, the recorded values at the right
-            auto *halves = new QHBoxLayout(detail);
-            halves->setContentsMargins(0, 0, 0, 0);
-            halves->setSpacing(theme::GAP_M);
-            halves->addLayout(detailLayout = new QVBoxLayout, 4);
-            halves->addLayout(factsLayout = new QVBoxLayout, 5);
-            factsLayout->setSpacing(1);
-        } else {
-            detailLayout = factsLayout = new QVBoxLayout(detail);
-            detailLayout->setContentsMargins(0, 0, 0, 0);
-        }
-        col->addWidget(detail, theme::experimentalEnabled() ? 1 : 0);
-        if (theme::experimentalEnabled()) {
-            auto *figure = new QLabel(cardFigure(c));
-            figure->setObjectName(QStringLiteral("healthCardFigure"));
-            figure->setProperty("role", "tileValue");
-            figure->setTextFormat(Qt::PlainText);
-            figure->setWordWrap(true);
-            auto *badge = new QHBoxLayout;
-            badge->setSpacing(theme::GAP_S);
-            badge->addWidget(new AreaIcon(id), 0, Qt::AlignTop);
-            auto *reading = new QVBoxLayout;
-            reading->setSpacing(theme::GAP_XS);
-            reading->addStretch(1);
-            reading->addWidget(figure);
-            badge->addLayout(reading, 1);
-            detailLayout->addLayout(badge);
-            // Battery and dGPU are shares of a whole: a bar says how much at a glance.
-            const QString share = id == QLatin1String("battery") ? QStringLiteral("health")
-                                : id == QLatin1String("dgpu") ? QStringLiteral("awake_pct") : QString();
-            if (level != kNoData && !share.isEmpty()) {
-                auto *bar = new QProgressBar;
-                bar->setObjectName(QStringLiteral("meterBar"));
-                bar->setTextVisible(false);
-                bar->setMinimumWidth(40);  // the columns of all cards stay equal
-                bar->setValue(std::clamp(qRound(c.value(share).toDouble()), 0, 100));
-                bar->setAccessibleName(cardTitle(id));
-                reading->addWidget(bar);
-            }
-            reading->addStretch(1);
-        }
+        auto *detailLayout = new QVBoxLayout(detail);
+        detailLayout->setContentsMargins(0, 0, 0, 0);
+        col->addWidget(detail);
         // Keep actionable findings open. The other rows still show their state in words.
-        // Experimental has room for every card's facts: nothing to open.
-        if (!theme::experimentalEnabled() && (acknowledged || level <= kOk)) {
+        if (acknowledged || level <= kOk) {
             auto *toggle = new QToolButton;
             toggle->setAutoRaise(true);
             toggle->setCheckable(true);
@@ -911,33 +838,9 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         body->setWordWrap(true);
         body->setTextFormat(Qt::PlainText);
         body->setProperty("tone", "dim");
-        factsLayout->addWidget(body);
-        if (theme::experimentalEnabled()) {
-            // The recorded values, one per line, in place of the sentence that lists them.
-            const auto facts = cardFacts(c);
-            detailLayout->setSpacing(theme::GAP_XS);
-            for (const auto &[name, value] : facts) {
-                auto *row = new QHBoxLayout;
-                auto *caption = new QLabel(name);
-                caption->setProperty("tone", "dim");
-                auto *reading = new QLabel(value);
-                reading->setProperty("role", "rowValue");
-                reading->setTextFormat(Qt::PlainText);
-                reading->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-                // Whichever is longer wraps, so no card asks for more than its share of the width.
-                const bool longValue = value.size() > name.size();
-                (longValue ? reading : caption)->setWordWrap(true);
-                row->addWidget(caption, longValue ? 0 : 1);
-                row->addWidget(reading, longValue ? 1 : 0);
-                factsLayout->addLayout(row);
-            }
-            body->setVisible(facts.isEmpty());
-            if (!facts.isEmpty()) card->setToolTip(body->text());
-            factsLayout->addStretch(1);
-            detailLayout->addStretch(1);
-        }
+        detailLayout->addWidget(body);
         auto *buttons = new QHBoxLayout;
-        if (!theme::experimentalEnabled()) buttons->addStretch(1);
+        buttons->addStretch(1);
         if (level > kOk && !acknowledged) {
             auto *reviewed = new QPushButton(tr("Mark reviewed"));
             glyphs::button(reviewed, "ok");
@@ -960,20 +863,231 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         const QString target = targetFor(id);
         connect(show, &QPushButton::clicked, this, [this, target] { Q_EMIT openPage(target); });
         buttons->addWidget(show);
-        if (theme::experimentalEnabled()) buttons->addStretch(1);
         detailLayout->addLayout(buttons);
         cards_.append(card);
-        if (findings_) {
-            auto *item = new QTreeWidgetItem(findings_, {cardTitle(id), tag->text(), body->text()});
-            item->setData(0, Qt::UserRole, target);
-            glyphs::cell(item, 1, level == kAttention ? QStringLiteral("missing") : level == kWatch ? QStringLiteral("notice")
-                                  : level == kOk ? QStringLiteral("ok") : QStringLiteral("off"));
-            item->setForeground(1, QColor(QLatin1String(levelColor(level))));
-            item->setToolTip(2, body->text());
-        }
     }
     layoutCards();
     scheduleCardLayout();
+}
+
+// ── Experimental ──
+
+void OverviewPage::buildStudio(QVBoxLayout *root) {
+    using namespace pageparts;
+    // The verdict: a seal, one line in words, what stands behind it, and the page's one primary action.
+    emblem_ = new QFrame;
+    emblem_->setObjectName(QStringLiteral("healthEmblem"));
+    auto *middle = new QVBoxLayout(emblem_);
+    middle->setContentsMargins(18, 18, 18, 18);
+    middle->setSpacing(theme::GAP_S);
+    seal_ = new healthboard::Seal;
+    middle->addStretch(1);
+    middle->addWidget(seal_, 12);
+    for (QLabel *l : {summary_, counts_, status_, sensorStatus_, recommendation_}) l->setAlignment(Qt::AlignCenter);
+    middle->addWidget(summary_);
+    middle->addWidget(counts_);
+    middle->addWidget(status_);
+    middle->addWidget(sensorStatus_);
+    auto *adviceLayout = static_cast<QBoxLayout *>(advice_->layout());
+    adviceLayout->setDirection(QBoxLayout::TopToBottom);
+    adviceLayout->setContentsMargins(12, 9, 12, 9);
+    adviceLayout->setAlignment(recommendButton_, Qt::AlignHCenter);
+    middle->addWidget(advice_);
+    refreshButton_->setObjectName(QStringLiteral("btnAccent"));
+    refreshButton_->setProperty("pill", true);
+    middle->addWidget(refreshButton_, 0, Qt::AlignHCenter);
+    middle->addWidget(triage_, 0, Qt::AlignHCenter);
+    middle->addStretch(1);
+
+    board_ = new healthboard::Board(emblem_);
+    grid_ = board_->grid();  // the Classic grid goes with its column
+
+    auto *checked = new QGroupBox(tr("What Was Checked"));
+    glyphs::title(checked, "checklist");
+    auto *checkedLayout = new QVBoxLayout(checked);
+    checkedLayout->setSpacing(theme::GAP_M);
+    checkRing_ = new dials::Ring(theme::OK, 88);
+    checkedLayout->addWidget(checkRing_, 0, Qt::AlignHCenter);
+    checkList_ = new QWidget;
+    checkList_->setObjectName(QStringLiteral("healthChecks"));
+    checkList_->setAccessibleName(tr("What Was Checked"));
+    auto *list = new QVBoxLayout(checkList_);
+    list->setContentsMargins(0, 0, 4, 0);
+    list->setSpacing(5);
+    auto *listScroll = new QScrollArea;
+    listScroll->setFrameShape(QFrame::NoFrame);
+    listScroll->setWidgetResizable(true);
+    listScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    listScroll->setMinimumHeight(180);
+    listScroll->setWidget(checkList_);
+    checkedLayout->addWidget(listScroll, 1);
+    hint_->setAlignment(Qt::AlignCenter);
+    hint_->setProperty("role", "muted");
+    checkedLayout->addWidget(hint_);
+
+    events_ = new QTreeView;
+    events_->setObjectName(QStringLiteral("healthRecentEvents"));
+    events_->setAccessibleName(tr("Recent Events"));
+    events_->setRootIsDecorated(false);
+    events_->setAlternatingRowColors(true);
+    events_->setUniformRowHeights(true);
+    events_->setMinimumHeight(fontMetrics().height() * 6);
+    connect(events_, &QTreeView::activated, this, [this] { Q_EMIT openPage(QStringLiteral("monitor")); });
+    recent_ = new QGroupBox(tr("Recent Events"));
+    glyphs::title(recent_, "bell");
+    (new QVBoxLayout(recent_))->addWidget(events_);
+    recent_->hide();  // only while there is something to list; the bar below says when there is not
+
+    coverage_->setParent(this);  // its sentence is the tooltip of the ring
+    coverage_->hide();
+    auto *page = new QWidget;
+    auto *column = new QVBoxLayout(page);
+    column->setContentsMargins(0, 0, 0, 0);
+    column->setSpacing(theme::GAP_M);
+    column->addWidget(empty_, 0, Qt::AlignHCenter);
+    auto *halves = new QWidget;
+    halves_ = new QBoxLayout(QBoxLayout::LeftToRight, halves);
+    halves_->setContentsMargins(0, 0, 0, 0);
+    halves_->setSpacing(theme::GAP_M);
+    halves_->addWidget(board_, 1);
+    halves_->addWidget(checked);
+    side_ = checked;
+    column->addWidget(halves, 1);
+    column->addWidget(recent_);
+    scroll_->setWidget(page);
+    page->installEventFilter(this);
+    even(scroll_);
+
+    noEvents_ = new Note(300);
+    noEvents_->setProperty("tone", "dim");
+    noEvents_->setText(tr("No kernel or driver events recorded."));
+    areaFilter_->setAccessibleName(tr("Health by area"));
+    auto *bar = new ActionBar(strip({pageparts::cardTitle(tr("Recent Events"), "bell"), noEvents_}), areaFilter_, strip({tools_, report_}));
+    root->setSpacing(theme::GAP_M);
+    root->addWidget(bar);
+    syncSeal();
+}
+
+void OverviewPage::placeStudio() {
+    // The checks stand beside the board, as wide as the page list at the other end, or below it.
+    const bool beside = scroll_->viewport()->width() >= 1250;
+    const auto way = beside ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+    if (halves_->direction() != way || side_->minimumWidth() != (beside ? 236 : 0)) {
+        halves_->setDirection(way);
+        side_->setMinimumWidth(beside ? 236 : 0);
+        side_->setMaximumWidth(beside ? 236 : QWIDGETSIZE_MAX);
+        halves_->activate();
+    }
+    // Four words side by side, or the list it is anywhere else.
+    if (const int filter = width() >= 1250 ? 440 : 190; areaFilter_->minimumWidth() != filter) areaFilter_->setFixedWidth(filter);
+    board_->arrange(cards_, isVisible() && scroll_->viewport()->width() > 0,
+                    scroll_->viewport()->height() - (recent_->isHidden() ? 0 : recent_->minimumSizeHint().height() + theme::GAP_M));
+}
+
+void OverviewPage::syncSeal() {
+    if (!seal_) return;
+    using healthboard::Mark;
+    const Mark mark = checkedAt_.isEmpty() ? (stale_ ? Mark::Watch : Mark::Unknown)
+                    : worst_ == kAttention ? Mark::Problem : worst_ == kWatch ? Mark::Watch : worst_ == kOk ? Mark::Fine : Mark::Unknown;
+    seal_->setMark(mark);
+    seal_->setFaded(stale_ || checkedAt_.isEmpty());
+    const char *tint = mark == Mark::Fine ? "gpu" : mark == Mark::Watch ? "warn" : mark == Mark::Problem ? "danger" : "";
+    if (emblem_->property("tint").toString() != QLatin1String(tint)) {
+        emblem_->setProperty("tint", tint);
+        emblem_->style()->unpolish(emblem_);
+        emblem_->style()->polish(emblem_);
+    }
+}
+
+QFrame *OverviewPage::studioCard(const QJsonObject &c) {
+    const QString id = c.value(QStringLiteral("id")).toString();
+    const int level = c.value(QStringLiteral("level")).toInt(kNoData);
+    const bool acknowledged = c.value(QStringLiteral("acknowledged")).toBool();
+    static const QHash<QString, std::pair<const char *, const char *>> looks{
+        {QStringLiteral("kernel"), {"bug", "danger"}}, {QStringLiteral("unclean"), {"plug", "warn"}},
+        {QStringLiteral("battery"), {"battery", "gpu"}}, {QStringLiteral("disk"), {"disk", "cpu"}},
+        {QStringLiteral("cooling"), {"fan", "cpu"}}, {QStringLiteral("sleep"), {"moon", "purple"}},
+        {QStringLiteral("dgpu"), {"gpu", "gpu"}}, {QStringLiteral("backup"), {"archive", "accent"}}};
+    const auto look = looks.value(id, {"note", ""});
+    auto *card = new QFrame;
+    card->setObjectName(QStringLiteral("healthCard"));
+    card->setProperty("tint", look.second);
+    if (!acknowledged && level > kOk) card->setProperty("alert", level == kAttention ? "problem" : "watch");
+    auto *col = new QVBoxLayout(card);
+    col->setContentsMargins(14, 10, 14, 10);
+    col->setSpacing(4);
+    const auto centred = [col](const QString &text) {
+        auto *label = new QLabel(text);
+        label->setTextFormat(Qt::PlainText);
+        label->setAlignment(Qt::AlignCenter);
+        label->setWordWrap(true);
+        col->addWidget(label);
+        return label;
+    };
+    col->addWidget(new dials::GlyphTile(QString::fromLatin1(look.first), 44), 0, Qt::AlignHCenter);
+    centred(cardTitle(id))->setProperty("role", "groupTitle");
+    auto *figure = centred(cardFigure(c));
+    figure->setObjectName(QStringLiteral("healthCardFigure"));
+    figure->setProperty("role", "tileValue");
+    // A longer figure is set smaller, so that it stays on one line in the reference window.
+    if (figure->text().size() > 18) figure->setStyleSheet(QStringLiteral("font-size: 13pt;"));
+    auto *tag = new QLabel(acknowledged && level > kOk ? tr("Reviewed · %1").arg(levelWord(level)) : acknowledged ? tr("Reviewed") : levelWord(level));
+    tag->setObjectName(QStringLiteral("healthPill"));
+    tag->setProperty("state", level == kAttention ? "problem" : level == kWatch ? "watch" : level == kOk ? "fine" : "none");
+    col->addWidget(tag, 0, Qt::AlignHCenter);
+    if (stale_ && !checkedAt_.isEmpty()) {
+        // The last reading failed: the summary says so, and so does every card.
+        auto *old = centred(tr("Not updated · result from %1").arg(checkedAt_));
+        old->setObjectName(QStringLiteral("healthCardStale"));
+        old->setProperty("tone", "warn");
+    }
+    col->addStretch(1);
+    // The recorded values, one per line; the sentence that lists them where there are none.
+    const auto facts = cardFacts(c);
+    auto *body = centred(cardBody(c));
+    body->setObjectName(QStringLiteral("healthCardBody"));
+    body->setProperty("tone", "dim");
+    body->setVisible(facts.isEmpty());
+    if (facts.isEmpty()) col->addStretch(1);
+    else card->setToolTip(body->text());
+    for (const auto &[name, value] : facts) {
+        auto *fact = new QFrame;
+        fact->setObjectName(QStringLiteral("healthFact"));
+        auto *row = new QHBoxLayout(fact);
+        row->setContentsMargins(0, 4, 0, 3);
+        row->setSpacing(theme::GAP_S);
+        auto *caption = new QLabel(name);
+        caption->setProperty("role", "sensorDetail");
+        auto *reading = new QLabel(value);
+        reading->setProperty("role", "rowValue");
+        reading->setTextFormat(Qt::PlainText);
+        reading->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        // Whichever is longer wraps, so no card asks for more than its share of the width.
+        const bool longValue = value.size() > name.size();
+        (longValue ? reading : caption)->setWordWrap(true);
+        row->addWidget(caption, longValue ? 0 : 1);
+        row->addWidget(reading, longValue ? 1 : 0);
+        col->addWidget(fact);
+    }
+    col->addSpacing(theme::GAP_XS);
+    if (level > kOk && !acknowledged) {
+        auto *reviewed = new QPushButton(tr("Mark reviewed"));
+        reviewed->setObjectName(QStringLiteral("healthMarkReviewed"));
+        if (id == QLatin1String("unclean") && !uncleanReviewTime(c)) {
+            auto *reason = centred(tr("A valid shutdown event time is required to mark this warning as reviewed."));
+            reason->setObjectName(QStringLiteral("healthReviewUnavailable"));
+            reason->setProperty("tone", "muted");
+            reviewed->setAccessibleDescription(reason->text());
+            reviewed->setEnabled(false);
+        }
+        connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
+        col->addWidget(reviewed);
+    }
+    auto *show = new QPushButton(tr("View details"));
+    show->setAccessibleName(tr("Details for %1").arg(cardTitle(id)));
+    connect(show, &QPushButton::clicked, this, [this, target = targetFor(id)] { Q_EMIT openPage(target); });
+    col->addWidget(show);
+    return card;
 }
 
 void OverviewPage::markReviewed(QJsonObject card) {
@@ -1112,7 +1226,7 @@ QString OverviewPage::cardFigure(const QJsonObject &c) {
     if (id == QLatin1String("disk")) return tr("%1 of %2 clean").arg(count("disks") - count("faulty") - count("caution")).arg(count("disks"));
     if (id == QLatin1String("backup")) {
         const qint64 age = c.value(QStringLiteral("age_days")).toInteger(-1);
-        return age < 0 ? QStringLiteral("—") : age == 0 ? tr("Today") : tr("%1 day(s) ago").arg(age);
+        return age < 0 ? QStringLiteral("—") : age == 0 ? tr("Today") : age == 1 ? tr("1 day ago") : tr("%1 days ago").arg(age);
     }
     if (id == QLatin1String("dgpu")) return tr("%1 % awake").arg(c.value(QStringLiteral("awake_pct")).toDouble(), 0, 'f', 0);
     if (id == QLatin1String("sleep")) {
@@ -1127,6 +1241,16 @@ QString OverviewPage::cardFigure(const QJsonObject &c) {
 QList<std::pair<QString, QString>> OverviewPage::cardFacts(const QJsonObject &c) {
     const QString id = c.value(QStringLiteral("id")).toString();
     if (c.value(QStringLiteral("level")).toInt(kNoData) == kNoData) return {};
+    if (id == QLatin1String("backup")) {
+        const QJsonObject v = c.value(QStringLiteral("verified")).toObject();
+        const bool verified = c.value(QStringLiteral("newest_verified")).toBool();
+        QList<std::pair<QString, QString>> facts{{tr("Verified"), verified ? tr("Yes") : v.isEmpty() || v.value(QStringLiteral("ok")).toBool() ? tr("Not yet") : tr("Failed")}};
+        if (v.isEmpty()) return facts;
+        const QDateTime when = QDateTime::fromString(v.value(QStringLiteral("when")).toString(), Qt::ISODate);
+        facts.append({v.value(QStringLiteral("ok")).toBool() || verified ? tr("Last verified") : tr("Last tried"),
+                      when.isValid() ? when.date().toString(Qt::ISODate) : tr("Unknown")});
+        return facts;
+    }
     const auto count = [&c](const char *key) { return QString::number(c.value(QLatin1String(key)).toInt()); };
     const QDate sampled = QDate::fromString(c.value(QStringLiteral("date")).toString(), Qt::ISODate);
     const QString date = sampled.isValid() ? sampled.toString(Qt::ISODate) : tr("Unknown");

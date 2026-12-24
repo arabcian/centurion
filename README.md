@@ -1,10 +1,28 @@
-# Centurion
+
+                                                         ---Screenshots---
+<img width="2319" height="1270" alt="Screenshot_20261224_005029" src="https://github.com/user-attachments/assets/9cae3e46-ae78-4aff-9b65-0004b4349331" />
+<img width="2319" height="1270" alt="Screenshot_20261224_005215" src="https://github.com/user-attachments/assets/fcf63ea5-fa11-4061-af92-651db210daa7" />
+<img width="2319" height="1100" alt="Screenshot_20261224_005233" src="https://github.com/user-attachments/assets/8d5550eb-8338-4afa-a519-ac46e909118b" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005310" src="https://github.com/user-attachments/assets/037a6706-0c9c-4f17-a835-0ee782c2194b" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005321" src="https://github.com/user-attachments/assets/34ad043a-daf0-4b16-a817-8f70638408d2" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005335" src="https://github.com/user-attachments/assets/ea8d6514-39f2-40e2-b3a8-fe5eab8a675b" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005345" src="https://github.com/user-attachments/assets/b10e0631-934b-406d-ada1-e2a4342f32bd" />
+<img width="2319" height="1232" alt="Screenshot_20261224_005421" src="https://github.com/user-attachments/assets/e08a49d5-2b9f-4a5f-863f-51c28ec62ef0" />
+
+
+
+
+
+# Centurion Experimental
 
 **An advanced Linux system administration, hardware tuning and diagnostics console — built for Lenovo laptops.**
 
 More than a Linux alternative to Legion Space or Vantage, Centurion brings hardware control, system configuration, performance tuning, automation, monitoring and troubleshooting together in one application. Manage your laptop from the tray, build complete operating profiles, tune the kernel to your machine and investigate problems without switching between dozens of utilities.
 
 Native Qt 6 / C++ interface · Rust privileged helpers · OpenRC and systemd · English and Turkish · local data, no telemetry.
+
+> [!NOTE]
+> This is the **experimental** branch: Centurion with the new interface, under its own package name (`centurion-experimental`) and its own version (year.month.build). It installs the same files as `centurion`, so one replaces the other; settings, Scenes and presets are shared. The stable program is on the [main branch](https://github.com/arabcian/centurion/tree/main).
 
 > [!IMPORTANT]
 > Centurion's capabilities depend on your hardware, firmware, kernel and installed tools. **Read the [installation requirements](#requirements) before installing.** Missing dependencies can hide controls or leave entire features unavailable.
@@ -73,15 +91,13 @@ Install the appropriate kernel modules for your **running kernel**. Do not enabl
 
 ### From source
 
-Use **main** for normal installation, or **experimental** to try the latest development changes.
+This branch is Centurion Experimental. For the stable program use `--branch main`.
 
 ```sh
-git clone --branch main https://github.com/arabcian/centurion.git
+git clone --branch experimental https://github.com/arabcian/centurion.git
 cd centurion
 sudo bash install.sh
 ```
-
-For the experimental branch, replace `--branch main` with `--branch experimental` in the clone command.
 
 The installer builds the Rust helpers and GUI, installs to `/usr` and sets up the desktop entries, policies and optional services. Local builds use native CPU tuning, LTO, PGO and hardening by default.
 
@@ -96,21 +112,21 @@ Repository packaging files are provided; their presence here does not imply publ
 
 ### Gentoo
 
-Copy [`packaging/gentoo/sys-power/centurion/`](packaging/gentoo/sys-power/centurion/) into your configured local Portage overlay. Select USE flags in [metadata.xml](packaging/gentoo/sys-power/centurion/metadata.xml) (especially `acpi-call`, `diagnostics`, `ryzen-smu`, `nvidia`, `netguard`, `nettools`, `sensors` and `backup` as appropriate).
+Copy [`packaging/gentoo/sys-power/centurion-experimental/`](packaging/gentoo/sys-power/centurion-experimental/) into your configured local Portage overlay. Select USE flags in [metadata.xml](packaging/gentoo/sys-power/centurion-experimental/metadata.xml) (especially `acpi-call`, `diagnostics`, `ryzen-smu`, `nvidia`, `netguard`, `nettools`, `sensors` and `backup` as appropriate).
 
 ```sh
-sudo emerge --ask =sys-power/centurion-9999
+sudo emerge --ask =sys-power/centurion-experimental-9999
 ```
 
-This live ebuild builds from git and installs dependencies according to USE flags. External tools not available in the main Gentoo repository can be installed separately.
+This live ebuild builds the experimental branch from git, replaces `sys-power/centurion` and installs dependencies according to USE flags. External tools not available in the main Gentoo repository can be installed separately.
 
 ### Arch Linux (AUR)
 
-Use the [PKGBUILDs](packaging/arch/) for `centurion` (pinned source) or `centurion-git` (live source). Review dependencies and optional dependencies in the PKGBUILD; from its directory, run `makepkg -si` as a regular user.
+Use the [PKGBUILD](packaging/arch/centurion-experimental-git/) for `centurion-experimental-git` (live source of this branch; replaces `centurion`). Review dependencies and optional dependencies in the PKGBUILD; from its directory, run `makepkg -si` as a regular user.
 
 ### Fedora (COPR)
 
-Use [`packaging/fedora/centurion.spec`](packaging/fedora/centurion.spec) and the source archive generated by `bash make-dist.sh`. The archive vendors Rust crates for offline package builds.
+Use [`packaging/fedora/centurion-experimental.spec`](packaging/fedora/centurion-experimental.spec) and the source archive generated by `bash make-dist.sh`. The archive vendors Rust crates for offline package builds.
 
 ### Packaging for another distribution
 

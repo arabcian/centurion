@@ -29,6 +29,7 @@
 #include "scenes.h"
 #include "scenestab.h"
 #include "shortcuts.h"
+#include "shell.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "tray.h"
@@ -75,8 +76,6 @@
 #include <QKeySequence>
 #include <QMenu>
 #include <QSettings>
-#include <QSplitter>
-#include <QSplitterHandle>
 #include <QSet>
 #include <QCursor>
 #include <QShortcut>
@@ -96,13 +95,10 @@
 // glibc keeps heap freed by the window's tabs, dialogs and previews mapped;
 // once it is back in the tray, hand that memory to the kernel.
 static void trimHeap() { ::malloc_trim(0); }
-/// Height of the lock at the foot of the experimental rail, and the upper limit of the three rows under it
-/// (operations, favorites, hide labels): the style sheet sets those a little lower.
-static constexpr int RAIL_BOX_HEIGHT = 32;
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     perfprobe::HealthSpan windowPerf("mainwindow_ctor_body");
-    setWindowTitle("Centurion");
+    setWindowTitle("Centurion Experimental");
     theme::bindPresentation(this, [this] { setWindowIcon(appIcon()); });
     // A compact, independent shell in experimental mode. The old shell remains
     // completely intact under Classic; the device pages are exactly the same.
@@ -133,7 +129,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         lockButton_->setText(on ? tr("Unlocked") : tr("Locked"));
         lockButton_->setToolTip((on ? tr("New values can be written. Click to lock. The window locks when closed or after 10 minutes without input.")
                                     : tr("Writing new values (undervolt, curves, power limits, kernel tunables) needs the PIN. Click to unlock."))
-                                + QStringLiteral("\n") + tr("Set or change the PIN: the arrow next to this button."));
+                                + QStringLiteral("\n") + (theme::experimentalEnabled() ? tr("Set or change the PIN: press and hold, or right-click.")
+                                                                                       : tr("Set or change the PIN: the arrow next to this button.")));
+        lockButton_->setAccessibleName(on ? tr("Unlocked") : tr("Locked"));
+        if (lockButton_->property("unlocked").toBool() != on) {
+            lockButton_->setProperty("unlocked", on);
+            lockButton_->style()->unpolish(lockButton_);
+            lockButton_->style()->polish(lockButton_);
+        }
     };
     theme::bindPresentation(lockButton_, [showLock] { showLock(unlock::Manager::instance().unlocked()); });
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, lockButton_, showLock);
@@ -147,7 +150,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         // Classic retains its original header, tab strip and positioning.
         mark_ = new QWidget(tabs_);
         mark_->setObjectName("appMark");
-        mark_->setToolTip(QStringLiteral("Centurion " CENTURION_VERSION));
+        mark_->setToolTip(QStringLiteral("Centurion Experimental " CENTURION_VERSION));
         auto *markRow = new QHBoxLayout(mark_);
         markRow->setContentsMargins(0, 0, 0, 0);
         markRow->setSpacing(theme::BRAND_GAP);
@@ -219,8 +222,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     if (spectrum) {
         lighting_ = new LightingTab(*lightingAccess_);
         tabs_->addTab(lighting_, tr("Lighting"));
-        auto *layout = static_cast<QVBoxLayout *>(lighting_->layout());
-        layout->insertWidget(0, lightingAccess_->controls(lighting_));
+        if (theme::experimentalEnabled()) lighting_->setAccess(lightingAccess_->controls(lighting_));
+        else static_cast<QVBoxLayout *>(lighting_->layout())->insertWidget(0, lightingAccess_->controls(lighting_));
         if (reactiveLighting_) {
             lighting_->addPage(reactiveLighting_->liveEffectsPage(lighting_), QStringLiteral("live"), tr("Live effects"),
                                tr("Sound and screen effects"));
@@ -245,8 +248,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             // The zones, live effects and Resource Reactive as sections under the access bar.
             auto *page = new QWidget;
             auto *layout = new QVBoxLayout(page);
-            layout->addWidget(lightingAccess_->controls(page));
             auto *pages = new LightingPages(page);
+            if (theme::experimentalEnabled()) pages->setWings(lightingAccess_->controls(page), nullptr);
+            else layout->addWidget(lightingAccess_->controls(page));
             pages->addPage(zone, QStringLiteral("zones"), tr("Zones"), tr("Effect, brightness and four zone colours"));
             pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
                            tr("Sound and screen effects"));
@@ -262,8 +266,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     } else if (reactiveLighting_) {
         auto *page = new QWidget;
         auto *layout = new QVBoxLayout(page);
-        layout->addWidget(lightingAccess_->controls(page));
         auto *pages = new LightingPages(page);
+        if (theme::experimentalEnabled()) pages->setWings(lightingAccess_->controls(page), nullptr);
+        else layout->addWidget(lightingAccess_->controls(page));
         pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
                        tr("Sound and screen effects"));
         pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
@@ -401,7 +406,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(tabs_->tabBar(), &QWidget::customContextMenuRequested, this, [this] { showNavigationPreferences(); });
     QSettings windowSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
     restoreGeometry(windowSettings.value(QStringLiteral("ui/window_geometry")).toByteArray());
-    if (expRail_) setExperimentalCollapsed(expUserToggled_ ? expCollapsed_ : width() < 1010);
     connect(&operations::events(), &operations::Events::changed, this, &MainWindow::sampleOperations);
     connect(&operations::events(), &operations::Events::helperChanged, this, &MainWindow::operationHistoryChanged);
     sampleOperations();
@@ -522,205 +526,90 @@ void MainWindow::arrangeTabs() {
 
 // A dedicated experimental shell, not a re-skinned tab strip. No duplicate
 // widget instances: QTabWidget stays as the page stack (with its bar hidden),
-// and the rail only selects pages that were actually created by hardware gates.
+// and the top bar only selects pages that were actually created by hardware gates.
 void MainWindow::installExperimentalShell() {
-    auto *shell = new QWidget(this);
-    shell->setObjectName(QStringLiteral("expShell"));
-    auto *shellLayout = new QHBoxLayout(shell);
-    shellLayout->setContentsMargins(0, 0, 0, 0);
-    shellLayout->setSpacing(0);
-
-    expSplitter_ = new QSplitter(Qt::Horizontal, shell);
-    expSplitter_->setObjectName(QStringLiteral("expShellSplitter"));
-    expSplitter_->setChildrenCollapsible(false);
-    expSplitter_->setHandleWidth(6);
-    shellLayout->addWidget(expSplitter_);
-    expRail_ = new QFrame(expSplitter_);
-    expRail_->setObjectName(QStringLiteral("expRail"));
-    auto *rail = new QVBoxLayout(expRail_);
-    rail->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_S);
-    rail->setSpacing(theme::GAP_XS);
-    auto *brand = new QWidget;
-    auto *brandRow = new QHBoxLayout(brand);
-    brandRow->setContentsMargins(theme::GAP_XS, theme::GAP_XS, 0, theme::GAP_S);
-    brandRow->setSpacing(theme::GAP_S);
-    auto *brandIcon = new QLabel;
-    brandIcon->setObjectName(QStringLiteral("expBrandIcon"));
-    theme::bindPresentation(brandIcon, [brandIcon] { brandIcon->setPixmap(appIcon().pixmap(26, 26)); });
-    brandRow->addWidget(brandIcon);
-    // Wordmark over the version: the rail's header reads as a product, not a label.
-    auto *brandText = new QVBoxLayout;
-    brandText->setContentsMargins(0, 0, 0, 0);
-    brandText->setSpacing(0);
-    expBrandLabel_ = new QLabel(QStringLiteral("CENTURION"));
-    expBrandLabel_->setObjectName(QStringLiteral("expBrandLabel"));
-    brandText->addWidget(expBrandLabel_);
-    auto *brandVersion = new QLabel(QStringLiteral("v" CENTURION_VERSION));
-    brandVersion->setObjectName(QStringLiteral("expBrandVersion"));
-    brandText->addWidget(brandVersion);
-    brandRow->addLayout(brandText);
-    brandRow->addStretch();
-    rail->addWidget(brand);
-
-    auto *line = new QFrame;
-    line->setObjectName(QStringLiteral("expRailDivider"));
-    line->setFixedHeight(1);
-    rail->addWidget(line);
-    auto *navScroll = new QScrollArea;
-    navScroll->setFrameShape(QFrame::NoFrame);
-    navScroll->setWidgetResizable(true);
-    navScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    navScroll->setObjectName(QStringLiteral("expNavScroll"));
-    auto *nav = new QWidget;
-    nav->setObjectName(QStringLiteral("expNavHost"));
-    expNavLayout_ = new QVBoxLayout(nav);
-    expNavLayout_->setContentsMargins(0, theme::GAP_XS, 0, 0);
-    expNavLayout_->setSpacing(2);
-    navScroll->setWidget(nav);
-    rail->addWidget(navScroll, 1);
-    expToggle_ = new QPushButton(tr("Collapse navigation"));
-    expToggle_->setObjectName(QStringLiteral("expRailToggle"));
-    expToggle_->setToolTip(tr("Expand or collapse navigation (Ctrl+B)"));
-    connect(expToggle_, &QPushButton::clicked, this, [this] {
-        expUserToggled_ = true;
-        setExperimentalCollapsed(!expCollapsed_);
-    });
-    // The four rail controls share one box: same height, full rail width, a glyph plus a short label (the label
-    // is dropped, the glyph kept, when the rail is collapsed; the tooltips say the rest).
-    expOperations_ = new QPushButton;
-    expOperations_->setObjectName(QStringLiteral("expRailAction"));
-    expOperations_->setAccessibleName(tr("Active operations"));
-    expOperations_->setToolTip(tr("Active operations") + QStringLiteral(" · Ctrl+Shift+O"));
-    connect(expOperations_, &QPushButton::clicked, this, &MainWindow::showOperations);
-    expToggle_->setFixedHeight(RAIL_BOX_HEIGHT);
-    expOperations_->setFixedHeight(RAIL_BOX_HEIGHT);
-    lockButton_->setFixedHeight(RAIL_BOX_HEIGHT);
-    lockButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    rail->addWidget(lockButton_);
-    rail->addWidget(expOperations_);
-    rail->addWidget(expToggle_);
-    auto *collapseShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+B")), this);
-    collapseShortcut->setContext(Qt::ApplicationShortcut);
-    connect(collapseShortcut, &QShortcut::activated, expToggle_, &QPushButton::click);
-    expFavorites_ = new QPushButton;
-    expFavorites_->setObjectName(QStringLiteral("expRailAction"));
-    expFavorites_->setFixedHeight(RAIL_BOX_HEIGHT);
-    expFavorites_->setAccessibleName(tr("Navigation favorites and startup page"));
-    expFavorites_->setToolTip(tr("Navigation favorites and startup page") + QStringLiteral(" · Ctrl+Shift+F"));
-    connect(expFavorites_, &QPushButton::clicked, this, &MainWindow::showNavigationPreferences);
-    rail->insertWidget(rail->count() - 1, expFavorites_);
-    theme::bindPresentation(expRail_, [this] {
-        expToggle_->setIcon(experimentalui::navigationIcon(expCollapsed_ ? QStringLiteral("Expand") : QStringLiteral("Collapse")));
-        expOperations_->setIcon(experimentalui::navigationIcon(QStringLiteral("Operations")));
-        expFavorites_->setIcon(experimentalui::navigationIcon(QStringLiteral("Favorites")));
-    });
-    expSplitter_->addWidget(expRail_);
-
-    auto *content = new QWidget;
-    content->setObjectName(QStringLiteral("expContent"));
-    auto *column = new QVBoxLayout(content);
+    expShell_ = new shell::Backdrop(this);
+    expShell_->setObjectName(QStringLiteral("expShell"));
+    auto *column = new QVBoxLayout(expShell_);
     column->setContentsMargins(0, 0, 0, 0);
     column->setSpacing(0);
-    auto *top = new QFrame;
-    top->setObjectName(QStringLiteral("expTopbar"));
-    auto *topRow = new QHBoxLayout(top);
-    topRow->setContentsMargins(theme::GAP_L, theme::GAP_XS, theme::GAP_M, theme::GAP_XS);
-    topRow->setSpacing(theme::GAP_S);
-    auto *titles = new QVBoxLayout;
-    titles->setSpacing(0);
-    expPath_ = new QLabel;
-    expPath_->setObjectName(QStringLiteral("expTopPath"));
-    expTitle_ = new QLabel;
-    expTitle_->setObjectName(QStringLiteral("expTopTitle"));
-    titles->addWidget(expPath_);
-    // The title, then one muted line on what the page is for (clips first on a narrow window).
-    auto *titleRow = new QHBoxLayout;
-    titleRow->setSpacing(theme::GAP_M);
-    titleRow->addWidget(expTitle_);
-    expHint_ = new QLabel;
-    expHint_->setObjectName(QStringLiteral("expTopHint"));
-    expHint_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    titleRow->addWidget(expHint_, 1, Qt::AlignBottom);
-    titles->addLayout(titleRow);
-    topRow->addWidget(expBadge_ = new experimentalui::PageBadge, 0, Qt::AlignVCenter);
-    topRow->addLayout(titles, 1);
-    // What the machine is doing right now, on every page: the power profile and the
+    expBar_ = new shell::TopBar;
+    expBar_->setModel(sysinfo::dmiClean(QStringLiteral("product_version")).value_or(QStringLiteral("v" CENTURION_VERSION)));
+    column->addWidget(expBar_);
+
+    // What the machine is doing right now, on every page: its health, the power profile and the
     // active scene. Read-only (same sources as the MangoHud line); a click opens the page.
-    auto chip = [this, topRow](const char *page) {
+    connect(expBar_->healthChip(), &QPushButton::clicked, this, [this] { showTab(QStringLiteral("Health")); });
+    connect(health_, &HealthTab::levelChanged, this, &MainWindow::syncHealthChip);
+    theme::bindPresentation(expBar_, [this] { syncHealthChip(expBar_->healthChip()->property("healthLevel").isValid()
+        ? expBar_->healthChip()->property("healthLevel").toInt() : -1); });
+    const auto chip = [this](const char *page) {
         auto *c = new QPushButton;
         c->setObjectName(QStringLiteral("expChip"));
         c->setCursor(Qt::PointingHandCursor);
-        c->setFocusPolicy(Qt::NoFocus);
         c->hide();
         const QString id = QString::fromLatin1(page);
         connect(c, &QPushButton::clicked, this, [this, id] { showTab(id); });
-        topRow->addWidget(c);
+        expBar_->addState(c);
         return c;
     };
     expProfileChip_ = chip("Home");
+    expProfileChip_->setIconSize(QSize(10, 10));
     expSceneChip_ = chip("Scenes");
+    expSceneChip_->setIconSize(QSize(16, 16));
     theme::bindPresentation(expSceneChip_, [chip=expSceneChip_] { chip->setIcon(experimentalui::navigationIcon(QStringLiteral("Scenes"))); });
-    expSceneChip_->setIconSize(QSize(14, 14));
     connect(&theme::events(), &theme::ThemeEvents::themeChanged, this, [this](quint64) { refreshStatusChipTheme(); });
     connect(scenes_, &SceneEngine::finished, this, &MainWindow::syncStatusChips);
     connect(scenes_, &SceneEngine::activeSceneChanged, this, &MainWindow::syncStatusChips);
     connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &MainWindow::syncStatusChips);
-    syncStatusChips();
-    // A search field in looks, a button in behaviour: it opens the navigator.
-    auto *find = new QPushButton;
-    find->setObjectName(QStringLiteral("expSearch"));
-    find->setToolTip(tr("Jump to a page or a control"));
-    find->setAccessibleName(tr("Jump to a page or a control"));
-    find->setCursor(Qt::PointingHandCursor);
-    find->setMinimumWidth(150);  // narrow window: the field gives way before the title does
-    find->setMaximumWidth(292);
-    find->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    auto *findRow = new QHBoxLayout(find);
-    findRow->setContentsMargins(theme::GAP_S, 0, theme::GAP_XS, 0);
-    findRow->setSpacing(theme::GAP_S);
-    auto *findIcon = new QLabel;
-    theme::bindPresentation(findIcon, [findIcon] { findIcon->setPixmap(experimentalui::searchIcon(theme::MUTED).pixmap(14, 14)); });
-    auto *findText = new QLabel(tr("Jump to a page or a control"));
-    findText->setObjectName(QStringLiteral("expSearchText"));
-    findText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // clips instead of forcing the width
-    auto *findKey = new QLabel(QStringLiteral("Ctrl K"));
-    findKey->setObjectName(QStringLiteral("expKeycap"));
-    for (QLabel *l : {findIcon, findText, findKey}) l->setAttribute(Qt::WA_TransparentForMouseEvents);
-    findRow->addWidget(findIcon);
-    findRow->addWidget(findText, 1);
-    findRow->addWidget(findKey, 0, Qt::AlignVCenter);
+
+    // Four round keys of one size: find, lock, operations, favourites.
+    const auto tool = [this](const QString &name, const QString &keys) {
+        auto *b = new QPushButton;
+        b->setObjectName(QStringLiteral("expRound"));
+        b->setCursor(Qt::PointingHandCursor);
+        b->setIconSize(QSize(18, 18));
+        b->setAccessibleName(name);
+        b->setToolTip(name + QStringLiteral("  ·  ") + keys);
+        return b;
+    };
+    auto *find = tool(tr("Jump to a page or a control"), QStringLiteral("Ctrl+K"));
+    theme::bindPresentation(find, [find] { find->setIcon(experimentalui::searchIcon(theme::FG_DIM)); });
     connect(find, &QPushButton::clicked, this, &MainWindow::showQuickNavigator);
-    topRow->addWidget(find, 2);
-    column->addWidget(top);
-    // The top bar's hairline (the profile's colour stays on the chip's dot).
-    expSignal_ = new QFrame;
-    expSignal_->setObjectName(QStringLiteral("expSignal"));
-    expSignal_->setFixedHeight(1);
-    column->addWidget(expSignal_);
-    syncStatusChips();
+    expOperations_ = tool(tr("Active operations"), QStringLiteral("Ctrl+Shift+O"));
+    connect(expOperations_, &QPushButton::clicked, this, &MainWindow::showOperations);
+    expFavorites_ = tool(tr("Navigation favorites and startup page"), QStringLiteral("Ctrl+Shift+F"));
+    connect(expFavorites_, &QPushButton::clicked, this, &MainWindow::showNavigationPreferences);
+    theme::bindPresentation(expOperations_, [this] {
+        expOperations_->setIcon(experimentalui::navigationIcon(QStringLiteral("Operations")));
+        expFavorites_->setIcon(experimentalui::navigationIcon(QStringLiteral("Favorites")));
+    });
+    lockButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    lockButton_->setPopupMode(QToolButton::DelayedPopup);
+    lockButton_->setIconSize(QSize(20, 20));
+    lockButton_->setMinimumHeight(0);
+    lockButton_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(lockButton_, &QWidget::customContextMenuRequested, this, [this](const QPoint &at) { lockButton_->menu()->popup(lockButton_->mapToGlobal(at)); });
+    for (QWidget *key : std::initializer_list<QWidget *>{find, lockButton_, expOperations_, expFavorites_}) expBar_->addTool(key);
+
     tabs_->tabBar()->hide();
     tabs_->setObjectName(QStringLiteral("expPageStack"));
-    // A gutter around every page, so content never touches the rail or the window edge.
+    tabs_->setAttribute(Qt::WA_StyledBackground, false);
+    // A gutter around every page, so content never touches the window edge.
     auto *pageHost = new QWidget;
     auto *pageLayout = new QVBoxLayout(pageHost);
-    pageLayout->setContentsMargins(theme::GAP_XS, theme::GAP_XS, theme::GAP_XS, theme::GAP_XS);  // pages add their own 8 px
+    pageLayout->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);  // pages add their own 8 px
     pageLayout->addWidget(tabs_);
     column->addWidget(pageHost, 1);
-    expSplitter_->addWidget(content);
-    expSplitter_->setStretchFactor(0, 0);
-    expSplitter_->setStretchFactor(1, 1);
-    connect(expSplitter_, &QSplitter::splitterMoved, this, [this](int, int) {
-        if (expCollapsed_) return;
-        expExpandedWidth_ = expRail_->width();
-        QSettings st(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
-        st.setValue(QStringLiteral("ui/rail_width"), expExpandedWidth_);
-    });
-    setCentralWidget(shell);
+    setCentralWidget(expShell_);
 
     auto *quick = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
     quick->setContext(Qt::ApplicationShortcut);
     connect(quick, &QShortcut::activated, this, &MainWindow::showQuickNavigator);
-    // Ctrl+1…9: the Nth page in the rail (the rail lists only the pages this machine has).
+    auto *names = new QShortcut(QKeySequence(QStringLiteral("Ctrl+B")), this);
+    names->setContext(Qt::ApplicationShortcut);
+    connect(names, &QShortcut::activated, this, [this] { setNavigationNamesHidden(!expNamesHidden_); });
+    // Ctrl+1…9: the Nth page in the top bar (it lists only the pages this machine has).
     for (int n = 1; n <= 9; ++n) {
         auto *page = new QShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(n)), this);
         connect(page, &QShortcut::activated, this, [this, n] {
@@ -730,147 +619,79 @@ void MainWindow::installExperimentalShell() {
             else if (coSearchNavigationLocked_) statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);
         });
     }
-    QSettings widthSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
-    expExpandedWidth_ = qBound(0, widthSettings.value(QStringLiteral("ui/rail_width"), 0).toInt(), 480);
+    // A narrow window drops the names by itself; this is the user's own choice.
+    expNamesHidden_ = QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
+        .value(QStringLiteral("ui/rail_collapsed"), false).toBool();
+    expBar_->setNamesWanted(!expNamesHidden_);
     rebuildExperimentalNavigation();
-    // Compact automatically on small screens; manual choice persists per user.
-    QSettings st(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
-    expUserToggled_ = st.contains(QStringLiteral("ui/rail_collapsed"));
-    setExperimentalCollapsed(expUserToggled_ ? st.value(QStringLiteral("ui/rail_collapsed")).toBool() : width() < 1010);
+    syncStatusChips();
 }
 
 void MainWindow::rebuildExperimentalNavigation() {
-    if (!expNavLayout_) return;
-    while (QLayoutItem *item = expNavLayout_->takeAt(0)) {
-        if (QWidget *widget = item->widget()) {
-            // A deferred old auto-exclusive button must not compete with the new rail.
-            if (auto *button = qobject_cast<QPushButton *>(widget)) button->setAutoExclusive(false);
-            widget->hide();
-            widget->deleteLater();
-        }
-        delete item;
+    if (!expBar_) return;
+    for (QPushButton *old : std::as_const(expNavButtons_)) {
+        // A deferred old auto-exclusive button must not compete with the new keys.
+        old->setAutoExclusive(false);
+        old->hide();
+        old->setParent(nullptr);
+        old->deleteLater();
     }
     expNavButtons_.clear();
-    QString previousGroup;
-    const auto groupFor = [](const QString &id) -> QString {
-        if (id == QLatin1String("Home") || id == QLatin1String("Health")) return QStringLiteral("MONITOR");
-        if (id == QLatin1String("Ryzen Curve") || id == QLatin1String("Intel Undervolt") ||
-            id == QLatin1String("NVIDIA Curve") || id == QLatin1String("AMD GPU") ||
-            id == QLatin1String("Firmware")) return QStringLiteral("TUNING");
-        return QStringLiteral("WORKSPACE");
-    };
     for (int i = 0; i < tabs_->count(); ++i) {
         const QString id = tabs_->tabBar()->tabData(i).toString();
-        const QString group = groupFor(id);
-        if (group != previousGroup) {
-            auto *heading = new QLabel(tr(group.toUtf8().constData()));  // same catalogue entries as the top bar's path
-            heading->setObjectName(QStringLiteral("expNavHeading"));
-            heading->setVisible(!expCollapsed_);
-            expNavLayout_->addWidget(heading);
-            previousGroup = group;
-        }
-        QString label = tabs_->tabText(i);
-        if (id == QLatin1String("Home")) label = tr("Overview");
-        if (id == QLatin1String("Health")) label = tr("Health");
-        if (id == QLatin1String("Optimizations")) label = tr("Optimize");
-        const QString code = id == QLatin1String("Home") ? QStringLiteral("HM") :
-            id == QLatin1String("Health") ? QStringLiteral("HL") :
-            id == QLatin1String("Ryzen Curve") ? QStringLiteral("CPU") :
-            id == QLatin1String("Intel Undervolt") ? QStringLiteral("CPU") :
-            id == QLatin1String("NVIDIA Curve") ? QStringLiteral("NV") :
-            id == QLatin1String("AMD GPU") ? QStringLiteral("GPU") :
-            id == QLatin1String("Optimizations") ? QStringLiteral("OPT") :
-            id == QLatin1String("Scenes") ? QStringLiteral("SC") :
-            id == QLatin1String("Lighting") ? QStringLiteral("RGB") : QStringLiteral("FW");
-        auto *button = new experimentalui::NavButton;
+        const QString label = id == QLatin1String("Home") ? tr("Overview") : id == QLatin1String("Health") ? tr("Health")
+            : id == QLatin1String("Optimizations") ? tr("Optimize")
+            : id == QLatin1String("Ryzen Curve") || id == QLatin1String("Intel Undervolt") ? QStringLiteral("CPU")
+            : id == QLatin1String("NVIDIA Curve") ? QStringLiteral("GPU") : tabs_->tabText(i);
+        auto *button = new QPushButton;
         button->setObjectName(QStringLiteral("expNavButton"));
         button->setCheckable(true);
         button->setAutoExclusive(true);
         button->setProperty("navLabel", label);
-        button->setProperty("navCode", code);
         button->setProperty("pageId", id);
+        button->setIconSize(QSize(20, 20));
         theme::bindPresentation(button, [button,id] { button->setIcon(experimentalui::navigationIcon(id)); });
-        button->setText(expCollapsed_ ? QString() : label);
-        const int position = expNavButtons_.size() + 1;
-        button->setToolTip(position <= 9 ? QStringLiteral("%1  ·  Ctrl+%2").arg(label).arg(position) : label);
+        button->setText(label);
+        button->setToolTip(navigationToolTip(id, tabs_->tabText(i), int(expNavButtons_.size()) + 1));
         button->setEnabled(tabs_->isTabEnabled(i));
         button->setCursor(Qt::PointingHandCursor);
-        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        button->setMinimumHeight(std::max(32, button->fontMetrics().height() + theme::GAP_S));
-        button->setAccessibleName(label);
+        button->setAccessibleName(tabs_->tabText(i));
         QWidget *page = tabs_->widget(i);
         connect(button, &QPushButton::clicked, this, [this, page] {
             const int index = tabs_->indexOf(page);
             if (index >= 0 && tabs_->isTabEnabled(index)) tabs_->setCurrentIndex(index);
         });
-        expNavLayout_->addWidget(button);
         expNavButtons_.append(button);
     }
-    expNavLayout_->addStretch(1);
-    setExperimentalCollapsed(expCollapsed_);
+    expBar_->setNavigation(expNavButtons_);
     syncExperimentalNavigation();
 }
 
-void MainWindow::setExperimentalCollapsed(bool collapsed) {
-    if (!expRail_) return;
-    expCollapsed_ = collapsed;
-    int expandedWidth = 154;
-    for (const auto *button : std::as_const(expNavButtons_))
-        expandedWidth = std::max(expandedWidth, button->fontMetrics().horizontalAdvance(button->property("navLabel").toString()) + 54);
-    if (collapsed) {
-        expRail_->setFixedWidth(60);
-    } else {
-        const int maximum = std::max(480, expandedWidth);
-        expRail_->setMaximumWidth(maximum);
-        expRail_->setMinimumWidth(expandedWidth);
-        const int desired = qBound(expandedWidth, expExpandedWidth_, maximum);
-        expSplitter_->setSizes({desired, std::max(1, width() - desired)});
-    }
-    expSplitter_->setHandleWidth(collapsed ? 1 : 6);
-    expSplitter_->handle(1)->setEnabled(!collapsed);
-    expBrandLabel_->setVisible(!collapsed);
-    lockButton_->setToolButtonStyle(collapsed ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
-    lockButton_->setProperty("collapsed", collapsed);
-    lockButton_->style()->unpolish(lockButton_);
-    lockButton_->style()->polish(lockButton_);
-    const QSize iconSize = collapsed ? QSize(24, 24) : QSize(20, 20);
-    lockButton_->setFixedHeight(collapsed ? 36 : RAIL_BOX_HEIGHT);
-    lockButton_->setIconSize(collapsed ? iconSize : QSize(22, 22));
-    expToggle_->setText(collapsed ? QString() : tr("Hide labels"));
-    expToggle_->setAccessibleName(collapsed ? tr("Expand navigation") : tr("Hide labels"));
-    expOperations_->setText(collapsed ? QString() : tr("Operations"));
-    expFavorites_->setText(collapsed ? QString() : tr("Favorites"));
-    expToggle_->setIcon(experimentalui::navigationIcon(collapsed ? QStringLiteral("Expand") : QStringLiteral("Collapse")));
-    for (QPushButton *box : {expToggle_, expOperations_, expFavorites_}) {
-        box->setFixedHeight(collapsed ? 36 : RAIL_BOX_HEIGHT);
-        box->setIconSize(iconSize);
-        box->setProperty("collapsed", collapsed);
-        box->style()->unpolish(box);
-        box->style()->polish(box);
-    }
-    for (auto *button : std::as_const(expNavButtons_)) {
-        button->setMinimumHeight(std::max(collapsed ? 36 : 32, button->fontMetrics().height() + theme::GAP_S));
-        button->setIconSize(iconSize);
-        button->setText(collapsed ? QString() : button->property("navLabel").toString());
-        button->setProperty("collapsed", collapsed);
-        button->style()->unpolish(button);
-        button->style()->polish(button);
-    }
-    for (QLabel *heading : expRail_->findChildren<QLabel *>(QStringLiteral("expNavHeading")))
-        heading->setVisible(!collapsed);
-    for (QLabel *version : expRail_->findChildren<QLabel *>(QStringLiteral("expBrandVersion")))
-        version->setVisible(!collapsed);
-    expRail_->setSizePolicy(collapsed ? QSizePolicy::Ignored : QSizePolicy::Preferred, QSizePolicy::Expanding);
-    expRail_->layout()->setSizeConstraint(collapsed ? QLayout::SetNoConstraint : QLayout::SetDefaultConstraint);
-    expRail_->layout()->invalidate();
-    if (collapsed) {
-        expRail_->setFixedWidth(60);
-        expSplitter_->setSizes({60, std::max(1, expSplitter_->width() - 61)});
-    }
-    if (expUserToggled_) {
-        QSettings st(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
-        st.setValue(QStringLiteral("ui/rail_collapsed"), collapsed);
-    }
+/// The full name, what the page is for and its shortcut.
+QString MainWindow::navigationToolTip(const QString &id, const QString &name, int position) const {
+    static const QHash<QString, const char *> hints{
+        {QStringLiteral("Home"), QT_TR_NOOP("Power profile, device switches, fans and live sensors")},
+        {QStringLiteral("Health"), QT_TR_NOOP("Diagnostics, logs, sleep, network protection and backups")},
+        {QStringLiteral("Ryzen Curve"), QT_TR_NOOP("Per-core Curve Optimizer for the CPU")},
+        {QStringLiteral("Intel Undervolt"), QT_TR_NOOP("CPU voltage offsets, power and current limits")},
+        {QStringLiteral("NVIDIA Curve"), QT_TR_NOOP("Voltage/frequency curve, clock offsets and memory lock")},
+        {QStringLiteral("AMD GPU"), QT_TR_NOOP("Overdrive clocks, voltage, power limit and fan curve")},
+        {QStringLiteral("Firmware"), QT_TR_NOOP("CPU and GPU power limits kept by the firmware")},
+        {QStringLiteral("Optimizations"), QT_TR_NOOP("System tuning knobs, presets and Autotune")},
+        {QStringLiteral("Scenes"), QT_TR_NOOP("One name for the whole machine, switched in one click")},
+        {QStringLiteral("Lighting"), QT_TR_NOOP("Keyboard RGB effects, colours and brightness")}};
+    QString text = id == QLatin1String("Home") ? tr("Overview") : name;
+    if (position <= 9) text += QStringLiteral("  ·  Ctrl+%1").arg(position);
+    if (const char *hint = hints.value(id)) text += QLatin1Char('\n') + tr(hint);
+    return text;
+}
+
+void MainWindow::setNavigationNamesHidden(bool hidden) {
+    if (!expBar_ || hidden == expNamesHidden_) return;
+    expNamesHidden_ = hidden;
+    expBar_->setNamesWanted(!hidden);
+    QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
+        .setValue(QStringLiteral("ui/rail_collapsed"), hidden);
 }
 
 void MainWindow::showNavigationPreferences() {
@@ -1001,39 +822,40 @@ void MainWindow::showNavigationPreferences() {
     };
     addStartup(QStringLiteral("last"), tr("Restore last page"));
     for (const auto &target : targets) if (target.id.startsWith(QLatin1String("page/"))) addStartup(target.id.mid(5), target.label);
+    if (expBar_) {
+        menu.addSeparator();
+        auto *names = menu.addAction(tr("Show page names"));
+        names->setCheckable(true);
+        names->setChecked(!expNamesHidden_);
+        names->setShortcut(QKeySequence(QStringLiteral("Ctrl+B")));
+        connect(names, &QAction::triggered, this, [this](bool on) { setNavigationNamesHidden(!on); });
+    }
     menu.exec(QCursor::pos());
 }
 
 void MainWindow::syncExperimentalNavigation() {
-    if (!expTitle_) return;
+    if (!expBar_) return;
     const int i = tabs_->currentIndex();
     if (i < 0 || i >= tabs_->count()) return;
     const QString id = tabs_->tabBar()->tabData(i).toString();
-    QString label = tabs_->tabText(i);
-    if (id == QLatin1String("Home")) label = tr("Overview");
-    if (id == QLatin1String("Health")) label = tr("Health Center");
-    expTitle_->setText(label);
-    expBadge_->setPage(id);
-    const QString group = id == QLatin1String("Home") || id == QLatin1String("Health") ? tr("MONITOR") :
-        id == QLatin1String("Ryzen Curve") || id == QLatin1String("Intel Undervolt") ||
-        id == QLatin1String("NVIDIA Curve") || id == QLatin1String("AMD GPU") ||
-        id == QLatin1String("Firmware") ? tr("TUNING") : tr("WORKSPACE");
-    expPath_->setText(QStringLiteral("CENTURION  /  ") + group);
-    static const QHash<QString, const char *> hints{
-        {QStringLiteral("Home"), QT_TR_NOOP("Power profile, device switches, fans and live sensors")},
-        {QStringLiteral("Health"), QT_TR_NOOP("Diagnostics, logs, sleep, network protection and backups")},
-        {QStringLiteral("Ryzen Curve"), QT_TR_NOOP("Per-core Curve Optimizer for the CPU")},
-        {QStringLiteral("Intel Undervolt"), QT_TR_NOOP("CPU voltage offsets, power and current limits")},
-        {QStringLiteral("NVIDIA Curve"), QT_TR_NOOP("Voltage/frequency curve, clock offsets and memory lock")},
-        {QStringLiteral("AMD GPU"), QT_TR_NOOP("Overdrive clocks, voltage, power limit and fan curve")},
-        {QStringLiteral("Firmware"), QT_TR_NOOP("CPU and GPU power limits kept by the firmware")},
-        {QStringLiteral("Optimizations"), QT_TR_NOOP("System tuning knobs, presets and Autotune")},
-        {QStringLiteral("Scenes"), QT_TR_NOOP("One name for the whole machine, switched in one click")},
-        {QStringLiteral("Lighting"), QT_TR_NOOP("Keyboard RGB effects, colours and brightness")}};
-    const char *hint = hints.value(id);
-    expHint_->setText(hint ? tr(hint) : QString());
+    expShell_->setPage(id);
     for (auto *button : std::as_const(expNavButtons_))
         button->setChecked(button->property("pageId").toString() == id);
+    expBar_->refit();  // a narrow bar names the current page only
+}
+
+void MainWindow::syncHealthChip(int level) {
+    if (!expBar_) return;
+    QPushButton *chip = expBar_->healthChip();
+    chip->setVisible(level >= 0);
+    if (level < 0) return;
+    chip->setProperty("healthLevel", level);
+    const QString text = level >= 2 ? tr("Problem found") : level == 1 ? tr("Needs a look") : tr("All clear");
+    chip->setProperty("fullText", text);
+    chip->setAccessibleName(tr("Health") + QStringLiteral(": ") + text);
+    chip->setToolTip(chip->accessibleName());
+    chip->setIcon(glyphs::icon(level >= 2 ? QStringLiteral("missing") : level == 1 ? QStringLiteral("notice") : QStringLiteral("ok")));
+    expBar_->refit();
 }
 
 void MainWindow::syncStatusChips() {
@@ -1041,14 +863,19 @@ void MainWindow::syncStatusChips() {
     const QString profile = pp::Watcher::instance().current().value_or(QString());
     expProfileChip_->setVisible(!profile.isEmpty());
     if (!profile.isEmpty()) {
-        expProfileChip_->setText(HomeTab::profileLabel(profile));
-        expProfileChip_->setIconSize(QSize(10, 10));
+        const QString name = HomeTab::profileLabel(profile);
+        expProfileChip_->setProperty("fullText", name);
+        expProfileChip_->setToolTip(tr("Power profile") + QStringLiteral(": ") + name);
+        expProfileChip_->setAccessibleName(expProfileChip_->toolTip());
     }
     expProfileChip_->setProperty("profileId", profile);
     refreshStatusChipTheme();
     const QString scene = scenes::activeScene();
     expSceneChip_->setVisible(!scene.isEmpty());
-    expSceneChip_->setText(QString(scene).replace(QLatin1Char('&'), QLatin1String("&&")));  // no mnemonic
+    expSceneChip_->setProperty("fullText", QString(scene).replace(QLatin1Char('&'), QLatin1String("&&")));  // no mnemonic
+    expSceneChip_->setToolTip(tr("Active scene") + QStringLiteral(": ") + scene);
+    expSceneChip_->setAccessibleName(expSceneChip_->toolTip());
+    expBar_->refit();
 }
 
 void MainWindow::refreshStatusChipTheme() {
@@ -1193,8 +1020,6 @@ void MainWindow::resizeEvent(QResizeEvent *e) {
     QMainWindow::resizeEvent(e);
     fitTabs();
     placeHeaderControls();
-    if (expRail_ && !expUserToggled_ && expCollapsed_ != (width() < 1010)) setExperimentalCollapsed(width() < 1010);
-    if (expBadge_) expBadge_->setVisible(width() >= 1010);  // a narrow top bar needs the width for the words
 }
 
 void MainWindow::showEvent(QShowEvent *e) {
@@ -1377,7 +1202,7 @@ void MainWindow::refreshCoSearchLock() {
             if (id != QLatin1String("Scenes") && id != QLatin1String("Optimizations")) continue;
             button->setEnabled(!searching);
             button->setToolTip(searching ? privileged::coSearchUnavailable()
-                : QStringLiteral("%1  ·  Ctrl+%2").arg(button->property("navLabel").toString()).arg(i + 1));
+                : navigationToolTip(id, button->accessibleName(), i + 1));
         }
     }
     if (!searching && safeModePending_) QTimer::singleShot(0, this, [this] {

@@ -3,7 +3,30 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow the
 `[workspace.package] version` in `Cargo.toml`, which the GUI and every crate share.
 
-## [Unreleased]
+## [2026.12.0] - 2026-12-23
+
+### Centurion Experimental: its own package and version
+- The experimental branch is packaged as **centurion-experimental** (Gentoo and Arch: live from this branch; Fedora: spec) and counts by
+  date: year.month.build. The packages used to build the main branch.
+- It installs the same files, helpers and polkit actions as `centurion`: one package replaces the other. Settings, Scenes and presets stay.
+- The window, the menu entry and `--version` say *Centurion Experimental*.
+- Arch and Fedora build with libpipewire and LayerShellQt. Gentoo: `USE=screencast` for libpipewire, `USE=kde` also covers LayerShellQt.
+
+### New interface (Experimental)
+- A centred navigation bar at the top and symmetric cards on every page. Classic is unchanged.
+- **Overview and Health** fit a 1844×852 window without scrolling.
+- **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
+- **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.
+- **Fixed:** texts above the bar of a page (Kernel Log and other Health pages) were cut when they grew to more lines.
+- **Fixed:** at about 1280 pixels the readings on Overview ran over their dials, notes in Game Launch were cut, and rows of controls in Misc
+  and Backups were cut or needed sideways scrolling.
+- **Fixed:** the fan card on Overview changed its width, and moved its buttons, when a fan's speed grew by a digit.
+- **Health pages share one layout:** filters, chart, table, notes and a bar with the buttons, each at the same height on every tab of a page.
+  Wi-Fi is the last tab of Network Protection and shows its readings in tables. System Tools reports follow the same layout.
+- **CO Search** has the new layout: search, controls and conditions in three cards, the actions in a bar at the bottom.
+- **Fixed:** tabs were cut and got scroll arrows although there was room (Optimizations: Memory, Scheduler, Storage, Devices).
+- **Fixed:** Calibration on Optimizations made the whole page scroll and cut its column names.
+- Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
 
 ### Autotune
 - The model of the calibration misses fewer real effects: it no longer shrinks a few large effects like the many that are nil, no longer

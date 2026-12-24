@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "batterypage.h"
 #include "glyphs.h"
 #include "batteryadvice.h"
@@ -180,7 +181,24 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         resetScenes();
     });
     row->addWidget(reset);
-    (tabs ? scenePart : page)->addLayout(row);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        // The same order on every tab: the chart, the table, what they mean. One bar for the page.
+        delete row;
+        reset->setObjectName(QStringLiteral("btnDanger"));
+        scenePart->insertWidget(0, scenesChart_);
+        auto *wearPart = static_cast<QVBoxLayout *>(tabs->widget(1)->layout());
+        wearPart->insertWidget(0, healthChart_);
+        wearPart->insertWidget(1, capacity_, 1);
+        root->insertWidget(0, drains_, 1);
+        root->insertWidget(1, usbEvents_);
+        for (int i = 0; i < tabs->count(); ++i)
+            for (QLabel *text : tabs->widget(i)->findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) text->setAlignment(Qt::AlignCenter);
+        centred({now_});
+        now_->setMinimumHeight(24);
+        finish(page, new ActionBar(reset, longLife_, nullptr));
+    } else
+    page->addLayout(row);
 
     timer_ = new QTimer(this);
     timer_->setTimerType(Qt::VeryCoarseTimer);
@@ -587,13 +605,13 @@ void BatteryPage::refreshNow(const sysinfo::BatteryState &b) {
     if (!b.present) { now_->setText(tr("No battery reported.")); return; }
     QStringList p;
     if (b.capacity >= 0) p << QStringLiteral("<b>%1%</b>").arg(b.capacity);
-    if (!b.status.isEmpty()) p << b.status;
+    if (!b.status.isEmpty()) p << QCoreApplication::translate("sysinfo", b.status.toUtf8().constData());
     if (b.powerW >= 0.1 && (b.status == QLatin1String("Discharging") || b.status == QLatin1String("Charging")))
         p << QStringLiteral("%1 W").arg(b.powerW, 0, 'f', 1);
     if (const int m = b.minutesLeft(); m >= 0 && m < 48 * 60)
-        p << (b.status == QLatin1String("Charging") ? QStringLiteral("full in ~<b>%1</b>") : QStringLiteral("~<b>%1</b> left at this draw")).arg(sysinfo::formatMinutes(m));
+        p << (b.status == QLatin1String("Charging") ? tr("full in ~<b>%1</b>") : tr("~<b>%1</b> left at this draw")).arg(sysinfo::formatMinutes(m));
     if (b.energyWh >= 0 && b.fullWh > 0) p << QStringLiteral("%1 / %2 Wh").arg(b.energyWh, 0, 'f', 1).arg(b.fullWh, 0, 'f', 1);
-    now_->setText(QStringLiteral("Now: ") + p.join(QStringLiteral(" &nbsp;·&nbsp; ")));
+    now_->setText(tr("Now: ") + p.join(QStringLiteral(" &nbsp;·&nbsp; ")));
 }
 
 void BatteryPage::refreshForecast() {
@@ -653,7 +671,7 @@ void BatteryPage::refreshTables() {
                            .arg(a.value(QStringLiteral("d")).toString()).arg(days).arg(std::abs(lost), 0, 'f', 1)
                            .arg(lost >= 0 ? QStringLiteral("lost") : QStringLiteral("regained (recalibration)")));
     } else {
-        wear_->setText(QStringLiteral("<span style='color:%1'>One sample per day the app runs; the trend shows after the second day.</span>").arg(theme::MUTED));
+        wear_->setText(tr("<span style='color:%1'>One sample per day the app runs; the trend shows after the second day.</span>").arg(theme::MUTED));
     }
     QVector<LineChart::Point> health;
     for (const QJsonValue &v : cap) {

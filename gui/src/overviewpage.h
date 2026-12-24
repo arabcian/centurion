@@ -19,6 +19,11 @@ class QLabel;
 class QTimer;
 class QPushButton;
 class QScrollArea;
+class QBoxLayout;
+class QGroupBox;
+class QVBoxLayout;
+namespace healthboard { class Board; class Seal; }
+namespace dials { class Ring; }
 class QFrame;
 class QFutureWatcherBase;
 class QEvent;
@@ -63,6 +68,10 @@ private:
     void layoutCards();
     void scheduleCardLayout();
     void showRecommendation(const QJsonArray &cards);
+    void buildStudio(QVBoxLayout *root);          // Experimental: emblem, mirrored cards, what was checked
+    QFrame *studioCard(const QJsonObject &card);  // Experimental: one area
+    void placeStudio();
+    void syncSeal();
     static QString cardTitle(const QString &id);
     static QString cardBody(const QJsonObject &card);
     static QString cardFigure(const QJsonObject &card);
@@ -91,9 +100,17 @@ private:
 
     QScrollArea *scroll_ = nullptr;
     QTreeView *events_ = nullptr;
-    QLabel *noEvents_ = nullptr, *checkCount_ = nullptr;
-    QTreeWidget *findings_ = nullptr, *checks_ = nullptr;  // one row per area, one per check; from the same reading as the cards
+    QLabel *noEvents_ = nullptr;
     QList<QFrame *> cards_;
+    healthboard::Board *board_ = nullptr;  // Experimental
+    healthboard::Seal *seal_ = nullptr;
+    QFrame *emblem_ = nullptr;
+    QBoxLayout *halves_ = nullptr;
+    dials::Ring *checkRing_ = nullptr;
+    QWidget *checkList_ = nullptr;
+    QGroupBox *recent_ = nullptr, *side_ = nullptr;
+    QLabel *hint_ = nullptr;
+    QPushButton *triage_ = nullptr, *tools_ = nullptr, *report_ = nullptr;
     QSet<QString> expanded_;
     QString recommendedTarget_;
     QJsonArray latestCards_;

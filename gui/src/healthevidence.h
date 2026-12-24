@@ -14,6 +14,7 @@ class QLabel;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
+namespace healthboard { class Deck; }
 
 class HealthEvidencePage : public QWidget {
     Q_OBJECT
@@ -28,7 +29,10 @@ private:
     void saveFocus();
     QComboBox *focus_ = nullptr;
     QStackedWidget *reports_ = nullptr;
-    QWidget *preview_ = nullptr;  // Studio only: the components, until the first scan
+    healthboard::Deck *deck_ = nullptr;  // Experimental: the components around the scan emblem
+    QWidget *detail_ = nullptr;          // Experimental: the report of the chosen one
+    void choose(int component);
+    void syncDeck();
     QComboBox *component_ = nullptr;
     QPushButton *nextFinding_ = nullptr;
     QPushButton *scan_ = nullptr;

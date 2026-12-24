@@ -411,19 +411,20 @@ static void overviewTest() {
             }
             return used;
         };
+        const int wideColumns = theme::experimentalEnabled() ? 5 : 4;  // Experimental: two on each side of the emblem
         host.setCurrentWidget(overview);
         until([&] { return bool(reply); });
         std::exchange(reply, {})({{"ok", true}, {"cards", areas}});
         CHECK(overview->cards() == beforeShow && beforeShow.size() == areas.size());
         until([&] {
-            return areaScroll->viewport()->width() >= 1100 && usedColumns() == 4 &&
+            return areaScroll->viewport()->width() >= 1100 && usedColumns() == wideColumns &&
                    areaGrid->rowMinimumHeight(0) > 0 && areaGrid->rowMinimumHeight(0) == areaGrid->rowMinimumHeight(1);
         });
         const int firstHeight = areaGrid->rowMinimumHeight(0);
         host.resize(1651, 850);
         QApplication::processEvents();
         QApplication::processEvents();
-        CHECK(usedColumns() == 4);
+        CHECK(usedColumns() == wideColumns);
         CHECK(qAbs(areaGrid->rowMinimumHeight(0) - firstHeight) <= overview->fontMetrics().height());
 
         // A viewport can change even if OverviewPage itself does not (e.g.
@@ -433,7 +434,7 @@ static void overviewTest() {
         until([&] { return usedColumns() == 2 && areaGrid->rowMinimumHeight(3) > 0; });
         CHECK(overview->size() == before);
         areaScroll->viewport()->setFixedWidth(1650);
-        until([&] { return usedColumns() == 4 && areaGrid->rowMinimumHeight(3) == 0; });
+        until([&] { return usedColumns() == wideColumns && areaGrid->rowMinimumHeight(3) == 0; });
 
         auto *areaFilter = overview->findChild<QComboBox *>("healthAreaFilter");
         CHECK(areaFilter);
@@ -441,7 +442,7 @@ static void overviewTest() {
         CHECK(areaGrid->count() == 0);
         for (int r = 0; r < areaGrid->rowCount(); ++r) CHECK(areaGrid->rowMinimumHeight(r) == 0);
         areaFilter->setCurrentIndex(0);
-        until([&] { return areaGrid->count() == 8 && usedColumns() == 4 && areaGrid->rowMinimumHeight(0) > 0; });
+        until([&] { return areaGrid->count() == 8 && usedColumns() == wideColumns && areaGrid->rowMinimumHeight(0) > 0; });
         host.hide();
     }
     testOverviewHelper = {};
@@ -2478,10 +2479,17 @@ static void optimizeLazyTest() {
         QCoreApplication::processEvents();
         CHECK(includes() == 3);
         QPushButton *changed = nullptr;
-        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Changed")) changed = b;
+        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Select changed")) changed = b;
         CHECK(changed);
         changed->click();  // every page, the Network tools page too
         CHECK(includes() == 4);
+        // The key names as many settings as Apply takes: the Network tools row counts too.
+        for (QWidget *w : QApplication::allWidgets())
+            if (auto *box = qobject_cast<QCheckBox *>(w); box && box->toolTip() == QStringLiteral("Include in Apply, Save and boot preset")) box->setChecked(true);
+        QCoreApplication::processEvents();
+        QStringList keys;
+        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text().startsWith(QStringLiteral("Apply "))) keys << b->text();
+        CHECK(keys.contains(QStringLiteral("Apply 4 settings")));
         // System tools pages live in Health in the window; here nobody owns them.
         for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
     }

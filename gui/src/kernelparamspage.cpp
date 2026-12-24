@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "kernelparamspage.h"
 #include "glyphs.h"
 #include "privileged.h"
@@ -96,6 +97,15 @@ KernelParamsPage::KernelParamsPage(QWidget *parent) : QWidget(parent) {
     tree_->horizontalHeader()->resizeSection(3, 280);
     tree_->setSortingEnabled(true); tree_->sortByColumn(0,Qt::AscendingOrder);
     lay->addWidget(tree_, 1);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({about, status_});
+        filter_->setFixedWidth(420);
+        filter_->setProperty("pill", true);
+        lay->insertWidget(0, (new ActionBar(scope_, filter_, export_))->bare(HEAD_ROW));
+        for (QLabel *remark : {status_, about}) lay->addWidget(remark);
+        finish(lay, new ActionBar(nullptr, primary(btn), nullptr));
+    }
     const auto stateKey=workspace::key(theme::experimentalEnabled(),QStringLiteral("health/kernel-parameters"));
     const auto saved=workspace::read(stateKey);
     const auto scopeIndex=scope_->findData(saved.value(QStringLiteral("scope")).toString());

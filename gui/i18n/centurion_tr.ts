@@ -3,6 +3,10 @@
 <TS version="2.1" language="tr_TR">
     <context>
         <name>BatteryPage</name>
+        <message><source>&lt;span style=&apos;color:%1&apos;&gt;One sample per day the app runs; the trend shows after the second day.&lt;/span&gt;</source><translation>&lt;span style=&apos;color:%1&apos;&gt;Uygulamanın çalıştığı her gün için bir örnek alınır; eğilim ikinci günden sonra görünür.&lt;/span&gt;</translation></message>
+        <message><source>full in ~&lt;b&gt;%1&lt;/b&gt;</source><translation>~&lt;b&gt;%1&lt;/b&gt; sonra dolu</translation></message>
+        <message><source>~&lt;b&gt;%1&lt;/b&gt; left at this draw</source><translation>bu tüketimle ~&lt;b&gt;%1&lt;/b&gt; kaldı</translation></message>
+        <message><source>Now: </source><translation>Şimdi: </translation></message>
         <message>
             <location filename="work/gui/src/batterypage.cpp" line="103"/>
             <source>&lt;b&gt;Charger Use&lt;/b&gt;</source>
@@ -958,6 +962,14 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
     </context>
     <context>
         <name>CoolingPage</name>
+        <message>
+            <source>Set as Baseline</source>
+            <translation>Referans Yap</translation>
+        </message>
+        <message>
+            <source>Forget Results</source>
+            <translation>Sonuçları Unut</translation>
+        </message>
         <message>
             <source>The fan sensors changed or could not be read. No reference was stored.</source>
             <translation>Fan sensörleri değişti veya okunamadı. Referans kaydedilmedi.</translation>
@@ -3223,6 +3235,19 @@ Kernel uptime: %2
     </context>
     <context>
         <name>HomeTab</name>
+        <message><source>Model series, firmware interfaces and the capability list this machine reports (read-only).
+Useful when reporting how Centurion behaves on another model.</source><translation>Bu makinenin bildirdiği model serisi, firmware arayüzleri ve yetenek listesi (salt okunur).
+Centurion&apos;un başka bir modelde nasıl davrandığını bildirirken işe yarar.</translation></message>
+        <message><source>Show each module&apos;s JEDEC timings from its SPD chip (read-only).</source><translation>Her modülün JEDEC zamanlamalarını SPD yongasından gösterir (salt okunur).</translation></message>
+        <message><source>Battery charge mode.
+Long_Life = stop around 80% (conservation), best while mostly plugged in.
+Standard = full charge.  Fast = rapid charge, more heat and wear.</source><translation>Pil şarj modu.
+Long_Life = yüzde 80 dolayında durur (koruma), çoğunlukla prize takılıyken en iyisi.
+Standard = tam şarj.  Fast = hızlı şarj, daha çok ısı ve yıpranma.</translation></message>
+        <message><source>Hand the fan back to the EC (writes 0). The EC resumes its own curve only when
+every fan is on Auto; while another fan is manual this one keeps its last speed.</source><translation>Fanı EC&apos;ye geri verir (0 yazar). EC kendi eğrisine ancak bütün fanlar Otomatik&apos;teyken döner;
+başka bir fan elle ayarlıyken bu fan son hızında kalır.</translation></message>
+        <message><source>Set every fan to its maximum RPM. Controls lock until you press Disable max fans.</source><translation>Bütün fanları en yüksek devrine alır. Azami fanlar kapatılana kadar denetimler kilitlenir.</translation></message>
         <message>
             <source>Accent</source>
             <translation>Vurgu</translation>
@@ -4695,9 +4720,19 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <source>Battery and graphics</source>
             <translation>Pil ve grafik</translation>
         </message>
+        <message><source>Give each page icon in the top bar its own color. Off: one neutral color.</source><translation>Üst çubuktaki her sayfa simgesine kendi rengini verir. Kapalıyken hepsi tek nötr renktedir.</translation></message>
+        <message><source>Profile driver</source><translation>Profil sürücüsü</translation></message>
+        <message><source>Mode</source><translation>Kip</translation></message>
+        <message><source>Hybrid</source><translation>Hibrit</translation></message>
+        <message><source>dGPU</source><translation>dGPU</translation></message>
+        <message><source>iGPU + NVIDIA</source><translation>iGPU + NVIDIA</translation></message>
+        <message><source>MUX · iGPU off</source><translation>MUX · iGPU kapalı</translation></message>
+        <message><source>Dimmed controls need the administrator unlock</source><translation>Soluk denetimler için yönetici kilidini açın</translation></message>
 </context>
     <context>
         <name>KlogPage</name>
+        <message><source>Capturing continuously (a scan runs only when the kernel logs a warning, an error or a recognised hardware fault).</source><translation>Sürekli kaydediliyor (yalnızca çekirdek bir uyarı, hata ya da tanınan bir donanım arızası yazdığında taranır).</translation></message>
+        <message><source>Kernel log is restricted (kernel.dmesg_restrict=1): captured through pkexec when this page is opened or on Refresh, not in the background. sysctl kernel.dmesg_restrict=0 enables continuous capture.</source><translation>Çekirdek günlüğü kısıtlı (kernel.dmesg_restrict=1): bu sayfa açıldığında ya da Yenile ile pkexec üzerinden alınır, arka planda alınmaz. sysctl kernel.dmesg_restrict=0 sürekli kaydı açar.</translation></message>
         <message>
             <source>Could not clear all saved log files.</source>
             <translation>Kayıtlı günlük dosyalarının tümü temizlenemedi.</translation>
@@ -5712,6 +5747,13 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
         <source>Effect, brightness and four zone colours</source>
         <translation>Efekt, parlaklık ve dört bölge rengi</translation>
     </message>
+        <message><source>Set or change the PIN: press and hold, or right-click.</source><translation>PIN belirlemek veya değiştirmek için basılı tutun ya da sağ tıklayın.</translation></message>
+        <message><source>Show page names</source><translation>Sayfa adlarını göster</translation></message>
+        <message><source>Problem found</source><translation>Sorun bulundu</translation></message>
+        <message><source>Needs a look</source><translation>Göz atın</translation></message>
+        <message><source>All clear</source><translation>Sorun yok</translation></message>
+        <message><source>Power profile</source><translation>Güç profili</translation></message>
+        <message><source>Active scene</source><translation>Etkin sahne</translation></message>
         <message>
             <source>The approved copies of the presets could not be checked.</source>
             <translation>Ön ayarların onaylı kopyaları denetlenemedi.</translation>
@@ -5743,6 +5785,134 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
 </context>
     <context>
         <name>NetPage</name>
+        <message>
+            <source>All users (root)</source>
+            <translation>Tüm kullanıcılar (root)</translation>
+        </message>
+        <message>
+            <source>IP info</source>
+            <translation>IP bilgisi</translation>
+        </message>
+        <message>
+            <source>Details</source>
+            <translation>Ayrıntılar</translation>
+        </message>
+        <message>
+            <source>Whitelist program</source>
+            <translation>Programı beyaz listeye al</translation>
+        </message>
+        <message>
+            <source>Kill connection</source>
+            <translation>Bağlantıyı kes</translation>
+        </message>
+        <message>
+            <source>Blacklist IP</source>
+            <translation>IP’yi kara listeye al</translation>
+        </message>
+        <message>
+            <source>Export…</source>
+            <translation>Dışa aktar…</translation>
+        </message>
+        <message>
+            <source>Local</source>
+            <translation>Yerel</translation>
+        </message>
+        <message>
+            <source>Remote</source>
+            <translation>Uzak</translation>
+        </message>
+        <message>
+            <source>State</source>
+            <translation>Durum</translation>
+        </message>
+        <message>
+            <source>Whitelist folder</source>
+            <translation>Klasörü beyaz listeye al</translation>
+        </message>
+        <message>
+            <source>Clear log</source>
+            <translation>Kaydı temizle</translation>
+        </message>
+        <message>
+            <source>Last seen</source>
+            <translation>Son görülme</translation>
+        </message>
+        <message>
+            <source>Destination</source>
+            <translation>Hedef</translation>
+        </message>
+        <message>
+            <source>DNS name</source>
+            <translation>DNS adı</translation>
+        </message>
+        <message>
+            <source>Hits</source>
+            <translation>Sayı</translation>
+        </message>
+        <message>
+            <source>Blocked</source>
+            <translation>Engellenenler</translation>
+        </message>
+        <message>
+            <source>Blocked (%1)</source>
+            <translation>Engellenenler (%1)</translation>
+        </message>
+        <message>
+            <source>Time</source>
+            <translation>Zaman</translation>
+        </message>
+        <message>
+            <source>Dir</source>
+            <translation>Yön</translation>
+        </message>
+        <message>
+            <source>Remote Address</source>
+            <translation>Uzak adres</translation>
+        </message>
+        <message>
+            <source>Note</source>
+            <translation>Not</translation>
+        </message>
+        <message>
+            <source>Log</source>
+            <translation>Kayıt</translation>
+        </message>
+        <message>
+            <source>Whitelist — Windows programs allowed online</source>
+            <translation>Beyaz liste — çevrimiçi olabilen Windows programları</translation>
+        </message>
+        <message>
+            <source>Browse…</source>
+            <translation>Gözat…</translation>
+        </message>
+        <message>
+            <source>Blocked Linux programs — kept off the internet</source>
+            <translation>Engelli Linux programları — internete çıkamaz</translation>
+        </message>
+        <message>
+            <source>Blacklist — addresses blocked for every program</source>
+            <translation>Kara liste — her programa kapalı adresler</translation>
+        </message>
+        <message>
+            <source>Add many…</source>
+            <translation>Toplu ekle…</translation>
+        </message>
+        <message>
+            <source>Subscriptions…</source>
+            <translation>Abonelikler…</translation>
+        </message>
+        <message>
+            <source>Rules</source>
+            <translation>Kurallar</translation>
+        </message>
+        <message>
+            <source>Reading</source>
+            <translation>Okuma</translation>
+        </message>
+        <message>
+            <source>Value</source>
+            <translation>Değer</translation>
+        </message>
         <message><source>Only observations within 60 s</source><translation>Yalnızca son 60 saniyedeki gözlemler</translation></message>
         <message>
             <source>Adapter: %1 · Cached scan received: %2. Ages are lower bounds at dialog opening. Width is unknown; markers do not establish channel overlap.</source>
@@ -8098,6 +8268,21 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <source>%n kernel or driver event(s) recorded.</source>
         <translation><numerusform>%n çekirdek veya sürücü olayı kayıtlı.</numerusform></translation>
     </message>
+        <message><source>Not covered on this computer</source><translation>Bu bilgisayarda kapsam dışı</translation></message>
+        <message><source>No open issues</source><translation>Açık sorun yok</translation></message>
+        <message><source>%1 needing attention</source><translation>%1 ilgi bekliyor</translation></message>
+        <message><source>%1 to review</source><translation>%1 incelenecek</translation></message>
+        <message><source>%1 normal</source><translation>%1 normal</translation></message>
+        <message><source>%1 not checked</source><translation>%1 denetlenmedi</translation></message>
+        <message><source>%1 reviewed</source><translation>%1 incelendi</translation></message>
+        <message><source>1 day ago</source><translation>1 gün önce</translation></message>
+        <message><source>%1 days ago</source><translation>%1 gün önce</translation></message>
+        <message><source>Verified</source><translation>Doğrulandı</translation></message>
+        <message><source>Yes</source><translation>Evet</translation></message>
+        <message><source>Not yet</source><translation>Henüz değil</translation></message>
+        <message><source>Failed</source><translation>Başarısız</translation></message>
+        <message><source>Last verified</source><translation>Son doğrulama</translation></message>
+        <message><source>Last tried</source><translation>Son deneme</translation></message>
 </context>
     <context>
         <name>ReportPreview</name>
@@ -9297,9 +9482,18 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <source>Nothing has been applied since Centurion started. The result of each step appears here.</source>
             <translation>Centurion açıldığından beri bir şey uygulanmadı. Her adımın sonucu burada görünür.</translation>
         </message>
+        <message><source>Active now</source><translation>Şu an etkin</translation></message>
+        <message><source>Previous scene</source><translation>Önceki sahne</translation></message>
+        <message><source>Next scene</source><translation>Sonraki sahne</translation></message>
+        <message><source>Switch with the power source</source><translation>Güç kaynağına göre değiştir</translation></message>
+        <message><source>Reapply after suspend</source><translation>Uykudan sonra yeniden uygula</translation></message>
+        <message><source>App and game rules…</source><translation>Uygulama ve oyun kuralları…</translation></message>
+        <message><source>Show in games (MangoHud)</source><translation>Oyunlarda göster (MangoHud)</translation></message>
+        <message><source>Apply scene</source><translation>Sahneyi uygula</translation></message>
     </context>
     <context>
         <name>SleepPage</name>
+        <message><source>Untick a device to stop it from waking the machine (e.g. a USB controller whose mouse wakes the laptop in a bag, or a PCIe port that ends sleep at once). The choice is remembered and restored at boot by the centurion-tune service. Keep the lid (LID*) and the power button enabled.</source><translation>Bir aygıtın makineyi uyandırmasını önlemek için işaretini kaldırın (ör. çantadaki dizüstünü faresiyle uyandıran bir USB denetleyicisi ya da uykuyu hemen bitiren bir PCIe bağlantı noktası). Seçim hatırlanır ve açılışta centurion-tune hizmetiyle geri yüklenir. Kapağı (LID*) ve güç düğmesini etkin bırakın.</translation></message>
         <message>
             <source>%1 records in selected mode; unavailable measurements are omitted.</source>
             <translation>Seçili modda %1 kayıt; alınamayan ölçümler gösterilmez.</translation>
@@ -14746,9 +14940,43 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <source>Plan copied to the draft: %1 MHz at %2 mV. Validate it, then apply.</source>
             <translation>Plan taslağa aktarıldı: %2 mV’ta %1 MHz. Önce doğrulayın, sonra uygulayın.</translation>
         </message>
+        <message><source>Selected point</source><translation>Seçili nokta</translation></message>
+        <message><source>memory %1</source><translation>bellek %1</translation></message>
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message>
+            <source>Apply at Boot</source>
+            <translation>Açılışta Uygula</translation>
+        </message>
+        <message><source>Launch boost  (saved in the preset&apos;s &quot;run&quot; block)</source><translation>Başlatma desteği  (ön ayarın &quot;run&quot; bloğunda saklanır)</translation></message>
+        <message><source>Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio.</source><translation>Oyunun süreç ağacının önceliği. -5 makul bir başlangıçtır; -15…-20 birleştiriciyi ve sesi aç bırakabilir.</translation></message>
+        <message><source>Pins the game to the P-cores (or E-cores). Pair it with &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; on the E-cores.</source><translation>Oyunu P çekirdeklerine (ya da E çekirdeklerine) sabitler. E çekirdeklerinde &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; ile birlikte kullanın.</translation></message>
+        <message><source>Pins the game to one CCD. Pair it with &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; on the other CCD.</source><translation>Oyunu tek bir CCD&apos;ye sabitler. Diğer CCD&apos;de &quot;Unbound workqueue CPUs&quot; / &quot;IRQ affinity&quot; ile birlikte kullanın.</translation></message>
+        <message><source>EEVDF slice for the game&apos;s threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner
+(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP.</source><translation>Oyunun iş parçacıkları için EEVDF dilimi (sched_setattr, çekirdek 6.12+). Kısa dilimde uyanan iş parçacığı daha erken öne geçer
+(kare aralıkları daha düzenli); fazla kısası işlem hacmini düşürür. sched_ext ya da Project C altında etkisizdir. RUN / WRAP gerekir.</translation></message>
+        <message><source>The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work
+(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends.</source><translation>Oyun, geri kalan her şeye karşı (varsayılan 100) bu cpu.weight ile kendi cgroup&apos;unda çalışır: arka plan işleri
+(derlemeler, dizinleyiciler) sürer ama öncelik verir. cpu denetleyicili cgroup v2 gerekir; oyun modu bitince kaldırılır.</translation></message>
+        <message><source>memory.low is best-effort protection of this game&apos;s active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required.</source><translation>memory.low, bellek baskısında oyunun etkin sayfalarını elden geldiğince korur; ayrılmış RAM değildir. cgroup v2 bellek denetleyicisi gerekir.</translation></message>
+        <message><source>While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game&apos;s live cache use is shown with the game status.</source><translation>Oyun çalışırken L3 önbelleğin yalnızca bu payı ona ayrılır (resctrl): geri kalan her şey kalan yollarla sınırlanır; böylece X3D yongada arka plan programları oyunu V-Cache&apos;ten çıkaramaz. L3 önbellek ayırmayı (cat_l3) destekleyen bir CPU gerekir; oyunun o anki önbellek kullanımı oyun durumuyla birlikte gösterilir.</translation></message>
+        <message><source>System at game start</source><translation>Oyun başlarken sistem</translation></message>
+        <message><source>With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, the scene loads without touching the curves. Without a scene: the &quot;%1&quot; curve profiles are applied (CPU first, GPU 2 s later). Run by centurion-gamemode PRE / WRAP.</source><translation>Sahne seçiliyken: undervolt kutuları sahnenin CPU / GPU eğrisinin uygulanıp uygulanmayacağını belirler; işaretsizse sahne eğrilere dokunmadan yüklenir. Sahne yokken: &quot;%1&quot; eğri profilleri uygulanır (önce CPU, 2 sn sonra GPU). centurion-gamemode PRE / WRAP tarafından çalıştırılır.</translation></message>
+        <message><source>/dev/ntsync ready</source><translation>/dev/ntsync hazır</translation></message>
+        <message><source>/dev/ntsync is not read / write for you: a udev rule KERNEL==&quot;ntsync&quot;, MODE=&quot;0666&quot; (kernels before 6.14)</source><translation>/dev/ntsync size okuma / yazma için açık değil: KERNEL==&quot;ntsync&quot;, MODE=&quot;0666&quot; udev kuralı gerekir (6.14 öncesi çekirdekler)</translation></message>
+        <message><source>/dev/ntsync missing: modprobe ntsync (or a kernel with CONFIG_NTSYNC)</source><translation>/dev/ntsync yok: modprobe ntsync (ya da CONFIG_NTSYNC içeren bir çekirdek)</translation></message>
+        <message><source>CPU topology</source><translation>CPU topolojisi</translation></message>
+        <message><source>Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)</source><translation>Lutris / Steam  (lutris-game-tune-wrapper yerine geçer, setuid yok)</translation></message>
+        <message><source>Lutris pre-game script</source><translation>Lutris oyun öncesi betiği</translation></message>
+        <message><source>Lutris post-game script</source><translation>Lutris oyun sonrası betiği</translation></message>
+        <message><source>Lutris command prefix</source><translation>Lutris komut öneki</translation></message>
+        <message><source>Steam launch options</source><translation>Steam başlatma seçenekleri</translation></message>
+        <message><source>Lutris: Configure → System options (per game or in Preferences for all games). Without a preset name the ★ game preset is used; append a name to pin one per game, e.g. PRE &quot;Competitive&quot;. Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost (nice, affinity) comes from the RUN prefix / WRAP.</source><translation>Lutris: Yapılandır → Sistem seçenekleri (oyun başına ya da bütün oyunlar için Tercihler&apos;de). Ön ayar adı yoksa ★ oyun ön ayarı kullanılır; oyuna özel bir ön ayar için adını ekleyin, ör. PRE &quot;Competitive&quot;. Oyun modu sayaçlıdır: ilk PRE uygular, son POST geri alır. Başlatma desteği (nice, affinity) RUN öneki / WRAP ile gelir.</translation></message>
+        <message><source>⚠ no ★ game preset chosen yet — the hooks will refuse to run</source><translation>⚠ ★ oyun ön ayarı seçilmedi, kancalar çalışmayı reddeder</translation></message>
+        <message><source>uses ★ &quot;%1&quot;</source><translation>★ &quot;%1&quot; kullanılır</translation></message>
+        <message><source>✓ found</source><translation>✓ bulundu</translation></message>
+        <message><source>✗ missing</source><translation>✗ yok</translation></message>
         <message><source>%1 (live)</source><translation>%1 (geçerli)</translation></message>
         <message><source>Allowed range: %1 – %2</source><translation>İzin verilen aralık: %1 – %2</translation></message>
         <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>
@@ -17306,6 +17534,18 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>NPU size  %1 columns × %2 rows</source>
             <translation>NPU boyutu  %1 sütun × %2 satır</translation>
         </message>
+        <message><source>Select changed</source><translation>Değişenleri seç</translation></message>
+        <message><source>Select none</source><translation>Seçimi kaldır</translation></message>
+        <message><source>Find a setting in every group</source><translation>Bütün gruplarda ayar ara</translation></message>
+        <message><source>Keep Wi-Fi and Bluetooth power management off</source><translation>Wi-Fi ve Bluetooth güç yönetimini kapalı tut</translation></message>
+        <message><source>Apply 1 setting</source><translation>1 ayarı uygula</translation></message>
+        <message><source>Apply %1 settings</source><translation>%1 ayarı uygula</translation></message>
+        <message><source>Limits</source><translation>Sınırlar</translation></message>
+        <message><source>1 conflict</source><translation>1 çakışma</translation></message>
+        <message><source>%1 conflicts</source><translation>%1 çakışma</translation></message>
+        <message><source>Use</source><translation>Kullan</translation></message>
+        <message><source>%1 is active</source><translation>%1 etkin</translation></message>
+        <message><source>%1 settings changed</source><translation>%1 ayar değiştirildi</translation></message>
         <message>
             <source>Waiting for approval…</source>
             <translation>Onay bekleyenler…</translation>
@@ -18290,6 +18530,9 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>Fixed SMU slot layout: a slot number is the hardware&apos;s own, not the OS core number.</source>
             <translation>Sabit SMU yuva düzeni: yuva numarası donanımın kendi numarasıdır, işletim sisteminin çekirdek numarası değildir.</translation>
         </message>
+        <message><source>CCD0 only</source><translation>Yalnızca CCD0</translation></message>
+        <message><source>All CCDs</source><translation>Bütün CCD’ler</translation></message>
+        <message><source>Apply to all</source><translation>Hepsine uygula</translation></message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -21816,6 +22059,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>No curve loaded — press “Read Current Curve”.</source>
             <translation>Eğri yüklenmedi — “Geçerli Eğriyi Oku”ya basın.</translation>
         </message>
+        <message><source>%1 mV · %2 MHz</source><translation>%1 mV · %2 MHz</translation></message>
     </context>
     <context>
         <name>KeyboardView</name>
@@ -22271,6 +22515,11 @@ Düzen: %1 · harfler: %2</translation>
             <source>Temperature over the last 10 minutes</source>
             <translation>Son 10 dakikanın sıcaklığı</translation>
         </message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>%1 min</source><translation>%1 dk</translation></message>
+        <message><source>%1 to %2 °C</source><translation>%1 – %2 °C</translation></message>
+        <message><source>limit %1</source><translation>sınır %1</translation></message>
+        <message><source>peak %1</source><translation>en yüksek %1</translation></message>
   </context>
     <context>
         <name>distroprofile</name>
@@ -24456,6 +24705,30 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
     <context>
         <name>CoSearchDialog</name>
         <message>
+            <source>What the search does is listed here.</source>
+            <translation>Aramanın yaptıkları burada listelenir.</translation>
+        </message>
+        <message>
+            <source>Repeat confirmation until unchecked</source>
+            <translation>İşaret kaldırılana kadar doğrulamayı yinele</translation>
+        </message>
+        <message>
+            <source>Search</source>
+            <translation>Arama</translation>
+        </message>
+        <message>
+            <source>Mode</source>
+            <translation>Kip</translation>
+        </message>
+        <message>
+            <source>Search Controls</source>
+            <translation>Arama Denetimleri</translation>
+        </message>
+        <message>
+            <source>Conditions</source>
+            <translation>Koşullar</translation>
+        </message>
+        <message>
             <source>Refine by 1</source>
             <translation>1 adım hassaslaştır</translation>
         </message>
@@ -26312,6 +26585,14 @@ kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&
             <source>%1 · Review</source>
             <translation>%1 · İncele</translation>
         </message>
+        <message><source>Nothing scanned yet</source><translation>Henüz tarama yapılmadı</translation></message>
+        <message><source>%1 to review</source><translation>%1 incelenecek</translation></message>
+        <message><source>Clean</source><translation>Temiz</translation></message>
+        <message><source>Not available</source><translation>Kullanılamıyor</translation></message>
+        <message><source>1 finding to review</source><translation>1 bulgu incelenecek</translation></message>
+        <message><source>%1 findings to review</source><translation>%1 bulgu incelenecek</translation></message>
+        <message><source>Nothing to review</source><translation>İncelenecek bir şey yok</translation></message>
+        <message><source>%1 of %2 components read</source><translation>%2 bileşenin %1 tanesi okundu</translation></message>
     </context>
     <context>
         <name>diag</name>
@@ -34257,6 +34538,7 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
     </context>
     <context>
         <name>FwattrTab</name>
+        <message><source>Power profile is currently &quot;%1&quot;, not Custom. The firmware only accepts changes to these attributes in Custom mode, so editing is disabled here. Switch to Custom on the Home tab to unlock it.</source><translation>Güç profili şu an &quot;%1&quot;, Özel değil. Firmware bu özniteliklerdeki değişiklikleri yalnızca Özel modda kabul eder; bu yüzden düzenleme burada kapalı. Açmak için Ana sayfada Özel profiline geçin.</translation></message>
         <message><source>This parameter has no recoverable original value. Apply a single sysfs parameter separately; automatic or WMI batch writes are refused.</source><translation>Bu parametrenin geri yüklenebilir özgün değeri yok. Tek bir sysfs parametresini ayrı uygulayın; otomatik veya toplu WMI yazmaları reddedilir.</translation></message>
         <message><source>Warning: %1 has no recoverable original value. If this write fails, rollback is not guaranteed.</source><translation>Uyarı: %1 için geri yüklenebilir özgün değer yok. Bu yazma başarısız olursa geri alma garanti edilmez.</translation></message>
         <message><source>%1 has no recoverable original value. Use its individual Apply button and review the rollback warning. No batch was sent.</source><translation>%1 için geri yüklenebilir özgün değer yok. Kendi Uygula düğmesini kullanın ve geri alma uyarısını okuyun. Toplu yazma gönderilmedi.</translation></message>
@@ -34688,6 +34970,16 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>The kernel gives no range for these three. They are written with acpi_call and read back after each write.</source>
             <translation>Çekirdek bu üçü için aralık vermiyor. acpi_call ile yazılır ve her yazmadan sonra geri okunurlar.</translation>
         </message>
+        <message><source>Discard</source><translation>Vazgeç</translation></message>
+        <message><source>Put every row back to the value the firmware has now. Nothing is written.</source><translation>Bütün satırları firmware’in şu anki değerine döndürür. Hiçbir şey yazılmaz.</translation></message>
+        <message><source>No changes waiting</source><translation>Bekleyen değişiklik yok</translation></message>
+        <message><source>changes not applied</source><translation>uygulanmamış değişiklik</translation></message>
+        <message><source>of %1 W</source><translation>/ %1 W</translation></message>
+        <message><source>Power budget</source><translation>Güç bütçesi</translation></message>
+        <message><source>What the firmware allows now</source><translation>Firmware’in şu an izin verdiği</translation></message>
+        <message><source>sustained</source><translation>sürekli</translation></message>
+        <message><source>slow / boost</source><translation>yavaş / artış</translation></message>
+        <message><source>thermal</source><translation>termal</translation></message>
 </context>
     <context>
         <name>FanCurveDialog</name>
@@ -34797,6 +35089,7 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>lighting-helper invalid reply or unsuccessful exit (%1)</source>
             <translation>lighting-helper geçersiz yanıt verdi veya hatayla kapandı (%1)</translation>
         </message>
+        <message><source>Release rights</source><translation>Yetkiyi bırak</translation></message>
     </context>
     <context>
         <name>LightingTab</name>
@@ -35466,6 +35759,17 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Unknown (%1)</source>
             <translation>Bilinmeyen (%1)</translation>
         </message>
+        <message><source>Fit</source><translation>Sığdır</translation></message>
+        <message><source>Effects</source><translation>Efektler</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Legends</source><translation>Tuş yazıları</translation></message>
+        <message><source>Keyboard memory</source><translation>Klavye belleği</translation></message>
+        <message><source>Animate</source><translation>Canlandır</translation></message>
+        <message><source>Apply to keyboard</source><translation>Klavyeye uygula</translation></message>
+        <message><source>%1 of %2 bytes</source><translation>%1 / %2 bayt</translation></message>
+        <message><source>Not applied yet</source><translation>Henüz uygulanmadı</translation></message>
+        <message><source>As on the keyboard</source><translation>Klavyedekiyle aynı</translation></message>
 </context>
     <context>
         <name>sceneicons</name>
@@ -41738,6 +42042,8 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>%1 passes</source>
         <translation>%1 geçiş</translation>
     </message>
+        <message><source>GPU curve back to stock after an Xid</source><translation>Xid sonrası GPU eğrisini varsayılana al</translation></message>
+        <message><source>CPU curve back to stock after a machine check</source><translation>Donanım hatası sonrası CPU eğrisini varsayılana al</translation></message>
 </context>
     <context>
         <name>FanAssistDialog</name>
@@ -42644,6 +42950,7 @@ Etkin kaldığı süre %3 · %4 hata</translation>
         <source>Every row of keys and every light strip fills symmetrically from its middle.</source>
         <translation>Her tuş sırası ve her ışık şeridi ortasından iki yana simetrik dolar.</translation>
     </message>
+        <message><source>Key groups</source><translation>Tuş grupları</translation></message>
 </context>
 <context>
     <name>QuickPanel</name>

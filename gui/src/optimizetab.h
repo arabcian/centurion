@@ -34,6 +34,9 @@ class QTabBar;
 class QTabWidget;
 class QTimer;
 class QStringListModel;
+class QVBoxLayout;
+namespace tunerail { class Rail; }
+namespace dials { class Ring; }
 
 /// Whether two presets hold the same values: a number or switch equals its text form (60 and "60", true and "1").
 bool sameVerificationValues(const QJsonObject &a, const QJsonObject &b);
@@ -137,6 +140,8 @@ private:
         QWidget *page = nullptr;
         QGridLayout *grid = nullptr;
         bool built = false;
+        QList<QLabel *> heads = {};
+        QWidget *parts = nullptr, *filter = nullptr;  // Experimental: they stand in the head of the table panel
     };
 
     void buildUi();
@@ -155,7 +160,16 @@ private:
     /// Tooltip beside that panel: the value each preset gives this setting, and the allowed range.
     QString presetTip(const Row &r) const;
     QWidget *about_ = nullptr;
-    QLabel *aboutTitle_ = nullptr, *aboutText_ = nullptr;
+    QLabel *aboutTitle_ = nullptr, *aboutText_ = nullptr, *aboutKeyLine_ = nullptr;
+    QLabel *aboutFacts_[5] = {};           // live, boot default, saved for boot, new value, state
+    tunerail::Rail *rail_ = nullptr;       // Experimental: the groups beside the table; a narrow window shows the tabs instead
+    dials::Ring *changed_ = nullptr;       // Experimental: how many settings are changed now
+    QWidget *partsHost_ = nullptr, *filterHost_ = nullptr;
+    QPushButton *conflictKey_ = nullptr;
+    bool wideColumns_ = true;              // all columns of the table: the panel beside it is away
+    void fitColumns(const RowSection &section);
+    void countChecked();
+    QTimer *countTimer_ = nullptr;
     QString aboutKey_;
     void jumpToSetting(const QString &query);
     bool focusSettingKey(const QString &key);
@@ -196,6 +210,7 @@ private:
     Row *row(const QString &key);
 
     QJsonObject collectValues() const;
+    QJsonObject valuesToApply(const QString &home = {}) const;  // what Apply takes: home as in applySelected()
     QJsonObject collectRun() const;
     /// How a preset's rows were filled by loadPresetObject.
     struct Fill { int preset = 0, boot = 0, live = 0, unchecked = 0, radios = 0; };

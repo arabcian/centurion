@@ -32,7 +32,7 @@ int main(int argc, char **argv) {
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, tmp.path());
     CHECK(theme::saveTheme(QStringLiteral("dracula")));
     theme::load();
-    CHECK(theme::experimentalEnabled() && QString::fromLatin1(theme::heading()) == QString::fromLatin1(theme::ACCENT));
+    CHECK(theme::experimentalEnabled() && QString::fromLatin1(theme::heading()) == QString::fromLatin1(theme::FG));
     theme::apply(app);
 
     QWidget window;

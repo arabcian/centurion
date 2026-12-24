@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "curvepage.h"
 #include "glyphs.h"
 #include "curvevalues.h"
@@ -127,7 +128,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     auto *tests = new QTabWidget;
     auto *root = outer;
     if (theme::experimentalEnabled()) {
-        tests->setDocumentMode(true);
+        tests->setDocumentMode(!theme::experimentalEnabled());
         auto *history = new QWidget;
         root = new QVBoxLayout(history);
         root->setContentsMargins(0, 0, 0, 0);
@@ -194,6 +195,20 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     row->addWidget(bRefresh);
     root->addLayout(row);
     tests->setIconSize(QSize(18, 18));
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({intro, note_, static_cast<QLabel *>(row->itemAt(0)->widget())});
+        glyphs::button(bRefresh, "sync");
+        static_cast<QLabel *>(row->itemAt(0)->widget())->setWordWrap(true);
+        for (const auto &[box, brief] : {std::pair{gpuReset_, tr("GPU curve back to stock after an Xid")},
+                                         std::pair{cpuReset_, tr("CPU curve back to stock after a machine check")}}) {
+            box->setAccessibleName(box->text());
+            box->setToolTip(box->toolTip().isEmpty() ? box->text() : box->text() + QLatin1Char('\n') + box->toolTip());
+            box->setText(brief);
+        }
+        root->insertWidget(root->indexOf(note_) + 1, intro);
+        finish(root, new ActionBar(gpuReset_, primary(bRefresh), cpuReset_));
+    }
     if (!theme::experimentalEnabled()) root->addWidget(tests, 1);
     const auto cpuBox = [this]() -> QWidget * {
         cpuTest_ = new CpuStressBox;

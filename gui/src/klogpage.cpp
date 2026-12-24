@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "klogpage.h"
 #include "glyphs.h"
 #include "monitorstatus.h"
@@ -216,6 +217,17 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     info_->setWordWrap(true);
     info_->setProperty("role", "muted");
     v->addWidget(info_);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        centred({about, filterInfo_, info_});
+        filter_->setFixedWidth(420);
+        filter_->setProperty("pill", true);
+        bClear->setObjectName(QStringLiteral("btnDanger"));
+        v->addWidget(about);
+        v->insertWidget(0, (new ActionBar(strip({scope_, level_}), filter_, strip({bPresets, typedToggle})))->bare(HEAD_ROW));
+        v->insertWidget(1, (new ActionBar(nullptr, new FoldRow({group_, onlyNew_, showMuted_, follow_}), nullptr))->bare());
+        finish(v, new ActionBar(bClear, new Keys(bCopy, primary(bRefresh), bSave), bOpen));
+    }
 
     connect(scope_, &QComboBox::currentIndexChanged, this, &KlogPage::render);
     connect(level_, &QComboBox::currentIndexChanged, this, &KlogPage::render);
@@ -469,9 +481,9 @@ void KlogPage::updateInfo() {
     const QFileInfo a(logPath()), b(logPath() + QStringLiteral(".1"));
     const qint64 sz = (a.exists() ? a.size() : 0) + (b.exists() ? b.size() : 0);
     QString s = tr("Saved log: %1 · %2 KiB").arg(a.absoluteFilePath()).arg((sz + 1023) / 1024);
-    if (needsRoot_) s += QStringLiteral("\nKernel log is restricted (kernel.dmesg_restrict=1): captured through pkexec when this page is opened or on Refresh, "
+    if (needsRoot_) s += QLatin1Char('\n') + tr("Kernel log is restricted (kernel.dmesg_restrict=1): captured through pkexec when this page is opened or on Refresh, "
                                         "not in the background. sysctl kernel.dmesg_restrict=0 enables continuous capture.");
-    else s += QStringLiteral("\nCapturing continuously (a scan runs only when the kernel logs a warning, an error or a recognised hardware fault).");
+    else s += QLatin1Char('\n') + tr("Capturing continuously (a scan runs only when the kernel logs a warning, an error or a recognised hardware fault).");
     s += QLatin1Char('\n') + tr("%1 displayed row(s).").arg(displayedRows_);
     if (tailLimited_) s += QLatin1Char(' ') + tr("Showing at most the newest %1 matching records before grouping. Refine the filter to see older records.").arg(MAX_SHOWN_LINES);
     if (hiddenMuted_) s += QLatin1Char('\n') + tr("%1 muted line(s) hidden — right-click a line to unmute its message.").arg(hiddenMuted_);

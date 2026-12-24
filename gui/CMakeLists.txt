@@ -42,6 +42,8 @@ set(CENTURION_GUI_SOURCES
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
     src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
     src/mainwindow.cpp   src/mainwindow.h
+    src/shell.cpp        src/shell.h
+    src/dials.h src/pageparts.h src/homeparts.h src/sceneflow.h src/keylight.h src/healthboard.h src/tunerail.h src/wraprow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h
@@ -203,7 +205,15 @@ qt_add_resources(centurion theme
         data/theme/chev-down.png data/theme/chev-down@2x.png
         data/theme/chev-up.png data/theme/chev-up@2x.png
         data/theme/chev-down-off.png data/theme/chev-down-off@2x.png
-        data/theme/chev-up-off.png data/theme/chev-up-off@2x.png)
+        data/theme/chev-up-off.png data/theme/chev-up-off@2x.png
+        data/theme/knob-off.png data/theme/knob-off@2x.png data/theme/knob-on.png data/theme/knob-on@2x.png
+        data/theme/knob-mid.png data/theme/knob-mid@2x.png data/theme/knob-off-dim.png data/theme/knob-off-dim@2x.png
+        data/theme/knob-on-dim.png data/theme/knob-on-dim@2x.png)
+# Display faces of the Experimental interface (static subsets of Saira and Cinzel; SIL OFL 1.1, data/fonts/OFL-*.txt).
+qt_add_resources(centurion fonts
+    PREFIX /fonts
+    BASE data/fonts
+    FILES data/fonts/CenturionDisplay.ttf data/fonts/CenturionBrand.ttf)
 # What's New page, one per language (whatsnew.cpp picks the UI language's).
 qt_add_resources(centurion whatsnew
     PREFIX /whatsnew
@@ -340,12 +350,18 @@ if(CENTURION_XKB)
     endif()
 endif()
 
-find_package(PkgConfig QUIET)
-if(PkgConfig_FOUND)
-    pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3>=0.3.40)
+# Screen color sync on Wayland reads the portal's stream itself. Optional: without it the GUI starts gst-launch-1.0.
+option(CENTURION_PIPEWIRE "Read the Wayland screen capture stream with libpipewire" ON)
+if(CENTURION_PIPEWIRE)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3>=0.3.40)
+    endif()
     if(PIPEWIRE_FOUND)
         target_link_libraries(centurion PRIVATE PkgConfig::PIPEWIRE)
         target_compile_definitions(centurion PRIVATE CENTURION_NATIVE_PIPEWIRE)
+    else()
+        message(STATUS "libpipewire >= 0.3.40 not found: Wayland screen capture needs gst-launch-1.0 at runtime")
     endif()
 endif()
 
@@ -540,6 +556,12 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-columnbox-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME columnbox COMMAND centurion-columnbox-test)
     set_tests_properties(columnbox PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    add_executable(centurion-layoutrest-test tests/layoutrest_test.cpp src/sceneicons.cpp src/sceneicons.h src/wraprow.h src/healthboard.h src/homeparts.h src/experimentalui.h src/shell.cpp src/shell.h src/livetiles.cpp src/livetiles.h
+        src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-layoutrest-test PRIVATE Qt6::Widgets Qt6::Svg)
+    target_compile_definitions(centurion-layoutrest-test PRIVATE QT_NO_KEYWORDS CENTURION_VERSION="fixture")
+    add_test(NAME layoutrest COMMAND centurion-layoutrest-test)
+    set_tests_properties(layoutrest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-outputtables-test tests/outputtables_test.cpp src/outputtables.cpp src/outputtables.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h)
     target_link_libraries(centurion-outputtables-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-outputtables-test PRIVATE QT_NO_KEYWORDS)
@@ -770,7 +792,8 @@ if(CENTURION_BUILD_TESTS)
         src/platformprofile.cpp src/platformprofile.h
         src/vfclockprobe.h src/unlock.cpp src/unlock.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h
         src/consolelog.cpp src/consolelog.h src/trialbar.cpp src/trialbar.h src/nvregdialog.cpp src/nvregdialog.h
-        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h)
+        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h
+        src/livetiles.cpp src/livetiles.h)
     target_link_libraries(centurion-gpucurve-test PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
     target_compile_definitions(centurion-gpucurve-test PRIVATE QT_NO_KEYWORDS
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")

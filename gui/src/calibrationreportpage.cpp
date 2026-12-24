@@ -3,7 +3,9 @@
 #include "consolelog.h"
 #include "calibrationreportmodel.h"
 #include "charts.h"
+#include "pageparts.h"
 #include "simulationguard.h"
+#include "theme.h"
 #include <QDateTime>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -34,6 +36,10 @@ QTableWidget *table(const QStringList &columns,QWidget *parent=nullptr) {
     t->verticalHeader()->hide();
     t->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     t->horizontalHeader()->setStretchLastSection(true);
+    if(theme::experimentalEnabled()) {
+        t->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);  // whole column names
+        t->setShowGrid(false);t->setAlternatingRowColors(true);
+    }
     return t;
 }
 void append(QTableWidget *table,const QStringList &cells) {
@@ -52,12 +58,24 @@ QString compact(const QJsonValue &v) {
     return v.toVariant().toString();
 }
 }
+bool CalibrationReportPage::hasHeightForWidth() const { return !theme::experimentalEnabled() && QWidget::hasHeightForWidth(); }
+QSize CalibrationReportPage::sizeHint() const {
+    const QSize full=QWidget::sizeHint();
+    return theme::experimentalEnabled()?QSize(full.width(),minimumHeight()):full;
+}
 CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program):QWidget(parent),program_(std::move(program)) {
     auto *root=new QVBoxLayout(this);
     auto *bar=new QHBoxLayout;root->addLayout(bar);
     refresh_=new QPushButton(tr("Refresh model"));bar->addWidget(refresh_);
     planButton_=new QPushButton(tr("Inspect current plan"));bar->addWidget(planButton_);
     status_=new QLabel(tr("Preparing read-only report…"));status_->setObjectName("calibrationReportStatus");status_->setWordWrap(true);bar->addWidget(status_,1);
+    if(theme::experimentalEnabled()) {
+        delete root->takeAt(0);  // only the row: its three widgets move
+        root->setContentsMargins(0,0,0,0);
+        root->addWidget((new pageparts::ActionBar(nullptr,pageparts::strip({refresh_,planButton_}),nullptr))->bare());
+        status_->setAlignment(Qt::AlignCenter);root->addWidget(status_);
+        setMinimumHeight(360);  // the tables give way before the page scrolls
+    }
     auto *tabs=new QTabWidget;tabs_=tabs;root->addWidget(tabs,1);
     QVBoxLayout *layout=nullptr;
     page(tabs,tr("Model quality"),layout);

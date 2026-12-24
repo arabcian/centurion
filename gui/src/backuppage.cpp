@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "operationevents.h"
 #include "glyphs.h"
 #include "backuppage.h"
@@ -10,6 +11,7 @@
 #include "sysinfo.h"
 #include "systools.h"
 #include "theme.h"
+#include "wraprow.h"
 
 #include <QAbstractItemView>
 #include <QCheckBox>
@@ -110,6 +112,8 @@ bool isImageName(const QString &n) {
 }
 bool isConfigName(const QString &n) { return n.startsWith(QLatin1String("centurion-config-")) && n.endsWith(QLatin1String(".tar.gz")); }
 
+constexpr int FORM_LINES = 8;  // Experimental: both forms are this tall
+
 class BackupForms : public QTabWidget {
 public:
     QSize sizeHint() const override {
@@ -161,6 +165,8 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
         return b;
     };
 
+    QWidget *configBar = nullptr, *imageBar = nullptr;  // Experimental: the bar under the page, one for each form
+
     // ── Centurion configuration ──
     auto *cb = new QGroupBox(tr("Centurion Configuration"));
     auto *cv = new QGridLayout(cb);
@@ -210,6 +216,10 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     glyphs::button(configNow, "archive");
     connect(configNow, &QPushButton::clicked, this, &BackupPage::configBackup);
     addConfigRow(new QLabel(tr("Backup contents")), cr);
+    if (theme::experimentalEnabled()) {
+        cr->addStretch(1);
+        cv->addWidget(ci, configRow++, 1);
+    }
     auto *archives = new QHBoxLayout;
     auto *restoreConfig = action(tr("Restore selected…"), archives);
     glyphs::button(restoreConfig, "history");
@@ -272,7 +282,11 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     ar->addWidget(autoNote_, 1);
     addConfigRow(new QLabel(tr("Automatic backup")), ar);
     archives->addStretch(1);
-    addConfigRow(new QLabel(tr("Archive actions")), archives);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        delete archives;
+        configBar = new ActionBar(strip({restoreConfig, verifyConfig}), primary(configNow), strip({bCmp, bNow}));
+    } else addConfigRow(new QLabel(tr("Archive actions")), archives);
     const bool experimental = theme::experimentalEnabled();
     if (!experimental) v->addWidget(cb);
 
@@ -288,7 +302,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     fr->addWidget(free_);
     sv->addLayout(fr);
 
-    auto *o = new QHBoxLayout;
+    auto *o = theme::experimentalEnabled() ? new pageparts::WrapRow : new QHBoxLayout;
     comp_ = new QComboBox;
     for (const Comp &c : COMPS) comp_->addItem(QString::fromUtf8(c.label), QLatin1String(c.id));
     comp_->setCurrentIndex(std::max(0, comp_->findData(st.value(QStringLiteral("compressor"), QStringLiteral("pigz")))));
@@ -431,8 +445,28 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     rm->addWidget(remindNote_, 1);
     sv->addLayout(rm);
     if (experimental) {
+        cv->setAlignment(Qt::AlignVCenter);
+        // What to save at the left, what to leave out at the right: as tall as the other form, so nothing under the
+        // tabs moves when they change.
+        using namespace pageparts;
+        imageBar = new ActionBar(strip({restoreImage, verifyImage}), primary(imageNow), strip({previewRestoreButton, bDef}));
+        auto *keepName = o->itemAt(o->indexOf(keep_) - 1)->widget();  // with the reminder: both are about old images
+        for (QWidget *w : {keepName, static_cast<QWidget *>(keep_)}) rm->addWidget(w);
+        auto *left = new QVBoxLayout;
+        left->setSpacing(theme::GAP_S);
+        for (QLayout *line : std::initializer_list<QLayout *>{fr, o, ir, rr, rm}) { sv->removeItem(line); line->setParent(nullptr); left->addLayout(line); }
+        left->addStretch(1);
+        sv->removeItem(er);
+        er->setParent(nullptr);
+        excludes_->setMinimumHeight(0);
+        auto *both = new QHBoxLayout;
+        both->setSpacing(theme::GAP_XL);
+        both->addLayout(left, 3);
+        both->addLayout(er, 2);
+        sv->insertLayout(0, both, 1);
+        distroNote_->setAlignment(Qt::AlignCenter);
         auto *forms = new BackupForms;
-        forms->setDocumentMode(true);
+        forms->setDocumentMode(!theme::experimentalEnabled());
         for (auto *form : {cb, sb}) {
             auto *scroll = new QScrollArea;
             scroll->setFrameShape(QFrame::NoFrame);
@@ -450,8 +484,13 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
             v->setStretchFactor(forms, config ? 0 : 3);
             forms->updateGeometry();
         };
-        connect(forms, &QTabWidget::currentChanged, this, fitForms);
-        fitForms(forms->currentIndex());
+        Q_UNUSED(fitForms);
+        forms->setFixedHeight(FORM_LINES * (fontMetrics().height() + 20) + 40);
+        connect(forms, &QTabWidget::currentChanged, this, [configBar, imageBar](int index) {
+            configBar->setVisible(index == 0);
+            imageBar->setVisible(index == 1);
+        });
+        imageBar->hide();
     } else {
         v->addWidget(sb, 3);
     }
@@ -495,6 +534,12 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     cancel_->setEnabled(false);
     connect(cancel_, &QPushButton::clicked, this, &BackupPage::cancel);
     pr->addWidget(cancel_);
+    if (experimental) {
+        delete pr;
+        status_->setAlignment(Qt::AlignCenter);
+        status_->setWordWrap(false);
+        v->addWidget((new pageparts::ActionBar(bAdd, pageparts::strip({bar_, status_}), cancel_))->bare(pageparts::HEAD_ROW));
+    } else
     v->addLayout(pr);
 
     log_ = new QPlainTextEdit;
@@ -506,6 +551,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     if (experimental)
         log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
     v->addWidget(log_);
+    if (experimental) for (QWidget *bar : {configBar, imageBar}) v->addWidget(bar);
 
     for (QLineEdit *e : {cfgDir_, sysDir_})
         connect(e, &QLineEdit::editingFinished, this, [this] { saveSettings(); refreshList(); updateFree(); });

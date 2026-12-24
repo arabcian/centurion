@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "insights.h"
 #include "theme.h"
 #include "glyphs.h"
@@ -359,7 +360,7 @@ QWidget *capabilityPage(QWidget *parent) {
     using runtimedeps::Need;
     const std::array tiles{new CountTile("checklist", Insights::tr("Features available")), new CountTile("shield", needName(Need::Required)),
                            new CountTile("star", needName(Need::Recommended)), new CountTile("plug", needName(Need::Optional))};
-    for (auto *tile : tiles) counts->addWidget(tile, 1);
+    counts->addWidget(new pageparts::FoldRow({tiles[0], tiles[1], tiles[2], tiles[3]}, theme::GAP_S));
     v->addLayout(counts);
     v->addWidget(view, 1);
     auto *note = new QLabel;
@@ -367,8 +368,9 @@ QWidget *capabilityPage(QWidget *parent) {
     note->setProperty("role", "muted");
     auto *foot = new QHBoxLayout;
     foot->addWidget(note, 1);
-    foot->addWidget(refresh);
     v->addLayout(foot);
+    pageparts::centred({note});
+    pageparts::finish(v, new pageparts::ActionBar(nullptr, pageparts::primary(refresh), nullptr));
     const auto scan = [view, note, tiles] {
         // "[state] feature", then its source and, where it is missing, what to check; the dependencies follow.
         const QStringList lines = capabilities();

@@ -1,8 +1,8 @@
 # Fedora / COPR. Source0 is the self-contained tarball from ./make-dist.sh (crates vendored:
 # COPR builds offline). File layout: packaging/install-files.sh (same list as install.sh).
 #
-#   ./make-dist.sh && cp dist/centurion-%{version}.tar.xz ~/rpmbuild/SOURCES/
-#   rpmbuild -ba packaging/fedora/centurion.spec      (or: copr-cli build … the SRPM)
+#   ./make-dist.sh && cp dist/centurion-experimental-%{version}.tar.xz ~/rpmbuild/SOURCES/
+#   rpmbuild -ba packaging/fedora/centurion-experimental.spec      (or: copr-cli build … the SRPM)
 #
 # SELinux: the helpers in %{_libexecdir}/centurion get the default bin_t context, the same as
 # other pkexec targets there; no policy module is needed.
@@ -13,13 +13,11 @@
 %global _vpath_builddir gui/build
 %global units centurion-boot-guard.service nvcurve-autoload.service centurion-tune.service centurion-netguard.service centurion-intel-uv.service centurion-intel-uv-daemon.service centurion-calibrate-boot.service
 
-Name:           centurion
-# Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
-Epoch:          1
-Version:        0.9.0
+Name:           centurion-experimental
+Version:        2026.12.0
 Release:        1%{?dist}
-Summary:        Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops
-License:        GPL-3.0-or-later AND (Apache-2.0 OR MIT) AND Unicode-3.0
+Summary:        Centurion with the new interface: power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops
+License:        GPL-3.0-or-later AND (Apache-2.0 OR MIT) AND Unicode-3.0 AND OFL-1.1
 URL:            https://github.com/arabcian/centurion
 Source0:        %{name}-%{version}.tar.xz
 ExclusiveArch:  x86_64
@@ -34,9 +32,13 @@ BuildRequires:  qt6-qtmultimedia-devel
 BuildRequires:  qt6-linguist
 BuildRequires:  libxkbcommon-devel
 BuildRequires:  wayland-devel
+BuildRequires:  pkgconfig(libpipewire-0.3) >= 0.3.40
+BuildRequires:  cmake(LayerShellQt) >= 6.6
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  desktop-file-utils
 
+# Same files, helpers and polkit actions as centurion: one replaces the other.
+Conflicts:      centurion
 Requires:       polkit
 Requires:       hicolor-icon-theme
 Recommends:     nftables
@@ -44,7 +46,6 @@ Recommends:     pigz
 Recommends:     zstd
 Recommends:     vulkan-loader
 Recommends:     pulseaudio-utils
-Recommends:     pipewire-gstreamer
 Suggests:       mangohud
 
 %description
@@ -52,6 +53,9 @@ Centurion is a Qt6 tray application with Rust root helpers for Lenovo Legion
 (and related) laptops: power profiles, firmware limits, fans, NVIDIA / Ryzen /
 Intel curves, keyboard lighting, scenes, system optimizations and health checks.
 Not an official Lenovo product.
+
+This is the experimental branch with the new interface. It cannot be installed
+next to the centurion package.
 
 %prep
 %autosetup -p1
@@ -148,8 +152,6 @@ fi
 %dir %{_sysconfdir}/nvcurve/profiles
 
 %changelog
-* Mon Dec 21 2026 Cihan <arabcian@users.noreply.github.com> - 1:0.9.0-1
-- Renumber to 0.9.0 (Epoch 1 keeps it an upgrade over 2.0.0)
-
-* Sat Oct 24 2026 Cihan <arabcian@users.noreply.github.com> - 2.0.0-1
-- First package
+* Wed Dec 23 2026 Cihan <arabcian@users.noreply.github.com> - 2026.12.0-1
+- First package of the experimental branch under its own name and version
+- Build with libpipewire (Wayland screen capture without GStreamer) and LayerShellQt (Quick Settings on Plasma)

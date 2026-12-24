@@ -483,7 +483,7 @@ inline void items(QComboBox *box, std::initializer_list<const char *> names) {
 class Caption final : public QLabel {
 public:
     explicit Caption(const QString &text, const QString &glyph, int size = 12) : QLabel(text), glyph_(glyph), size_(size) {
-        setIndent(size_ + 5);
+        setIndent(size_ + (size_ > 14 ? 8 : 5));
         setMinimumHeight(size_);
     }
 protected:
@@ -497,17 +497,25 @@ private:
     const int size_;
 };
 
-/// The glyph before a card's title (Experimental). The style sheet leaves room for it: [titleGlyph="true"].
+/// A group inside another card. Its title stands at the left, a card's own in the middle (theme.cpp, CardTitle).
+inline bool nested(const QWidget *card) {
+    for (const QWidget *w = card->parentWidget(); w && !w->isWindow(); w = w->parentWidget())
+        if (qobject_cast<const QGroupBox *>(w)) return true;
+    return false;
+}
+
+/// The glyph before a nested group's title (Experimental). The style sheet leaves room for it: [titleGlyph="true"].
 class CardGlyph final : public QWidget {
 public:
     CardGlyph(QGroupBox *card, const QString &glyph) : QWidget(card), glyph_(glyph) {
         card->setProperty("titleGlyph", true);
+        card->setProperty("glyph", glyph);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         resize(SIZE, SIZE);
         card->installEventFilter(this);
         place();
     }
-    static constexpr int SIZE = 14;
+    static constexpr int SIZE = 16;
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override {
         if (watched == parent() && (event->type() == QEvent::Show || event->type() == QEvent::Resize ||
@@ -515,6 +523,7 @@ protected:
         return false;
     }
     void paintEvent(QPaintEvent *) override {
+        if (!nested(parentWidget())) return;  // the title paints it
         QPainter p(this);
         paint(p, rect(), glyph_, isEnabled());
     }
@@ -526,7 +535,8 @@ private:
         option.text = card->title();
         option.subControls = QStyle::SC_GroupBoxLabel | QStyle::SC_GroupBoxFrame;
         const QRect title = card->style()->subControlRect(QStyle::CC_GroupBox, &option, QStyle::SC_GroupBoxLabel, card);
-        move(10, title.center().y() + 1 - SIZE / 2);
+        // Nested sections start at the left edge, card titles stand in the middle: the glyph goes with the words.
+        move(title.left() - 21, title.center().y() + 1 - SIZE / 2);
         raise();
     }
     const QString glyph_;

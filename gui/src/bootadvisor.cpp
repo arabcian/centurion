@@ -488,7 +488,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     QTabWidget *groups = nullptr;  // Experimental: one tab per section, the resulting command line always in view
     if (theme::experimentalEnabled()) {
         groups = new QTabWidget;
-        groups->setDocumentMode(true);
+        groups->setDocumentMode(!theme::experimentalEnabled());
         groups->setMinimumHeight(160);  // its lists scroll: the command line below stays on screen
         v->addWidget(groups, 1);
     }

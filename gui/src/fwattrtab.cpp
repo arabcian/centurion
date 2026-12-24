@@ -7,6 +7,7 @@
 #include <QFontMetrics>
 #include <memory>
 #include "fwattrtab.h"
+#include "hometab.h"
 #include "nextbootcheck.h"
 #include <QDir>
 #include <QFile>
@@ -28,6 +29,7 @@
 #include "systools.h"
 #include "theme.h"
 #include "experimentalui.h"
+#include "pageparts.h"
 #include "limitrow.h"
 
 #include <QDir>
@@ -246,7 +248,7 @@ static QString category(const QString &n) {
 FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     auto *lay = new QVBoxLayout(this);
     lay->setContentsMargins(8, 6, 8, 6);
-    lay->setSpacing(6);
+    lay->setSpacing(theme::experimentalEnabled() ? theme::GAP_S : 6);
 
     banner_ = new QLabel;
     banner_->setWordWrap(true);
@@ -260,28 +262,33 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     // BIOS setup page; applied by the firmware at the next boot.
     {
         const bool studio = theme::experimentalEnabled();
-        auto *oc = studio ? new QGroupBox : new QGroupBox(tr("CPU Overclocking (Firmware, Next Boot)"));
-        auto *ol = new QHBoxLayout(oc);
+        QWidget *oc = studio ? new QWidget : new QGroupBox(tr("CPU Overclocking (Firmware, Next Boot)"));
+        QBoxLayout *ol = studio ? static_cast<QBoxLayout *>(new QVBoxLayout(oc)) : new QHBoxLayout(oc);
         ol->setSpacing(10);
-        if (studio) {  // the title stands in the row, so the strip is one line high
-            oc->setObjectName(QStringLiteral("limitPanel"));
+        if (studio) {
             oc->setAccessibleName(tr("CPU Overclocking (Firmware, Next Boot)"));
-            ol->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, 0);
-            auto *title = new QLabel(tr("CPU overclocking"));
-            title->setProperty("role", "limitName");
-            title->setProperty("domain", "cpu");
-            title->setToolTip(oc->accessibleName());
-            ol->addWidget(new limitui::LimitIcon(QStringLiteral("cpu"), false, false));
-            ol->addWidget(title);
-            ol->addSpacing(theme::GAP_S);
+            ol->setContentsMargins(0, 0, 0, 0);
         }
-        auto *note = new QLabel;
+        QLabel *note = studio ? new pageparts::Note : new QLabel;
         note->setProperty("role", "muted");
         oc->hide();
         lay->addWidget(oc);
         privileged::run(gpuHelperPath(), QJsonObject{{"op", "fw_oc"}}, this, [this, oc, ol, note, studio](const privileged::Result &r) {
+            // Experimental: one strip, the title at the left, the tunes in the middle, the switch and Apply at the right.
+            const auto strip = [&](QWidget *tunes, std::initializer_list<QWidget *> ends) {
+                QWidget *title = pageparts::cardTitle(tr("CPU overclocking"), "chip");
+                title->setToolTip(oc->accessibleName());
+                note->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                ol->addWidget(new pageparts::ActionBar(title, tunes, pageparts::strip(ends)));
+            };
             if (!r.ok()) {
                 if (r.message().contains(QLatin1String("unknown"))) return;  // not a Legion / old helper
+                if (studio) {
+                    note->setText(QStringLiteral("Firmware OC unavailable: ") + r.message());
+                    strip(nullptr, {note});
+                    oc->show();
+                    return;
+                }
                 ol->addWidget(note); note->setWordWrap(true);
                 note->setText(QStringLiteral("Firmware OC unavailable: ") + r.message());
                 oc->show();
@@ -305,6 +312,9 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
                 for (const auto &[k, sb] : *spins) any |= sb->value() != sb->property("stored").toInt();
                 btn->setEnabled(any);
             };
+            auto *middle = studio ? new QWidget : nullptr;
+            auto *tunes = studio ? new QHBoxLayout(middle) : nullptr;
+            if (tunes) { tunes->setContentsMargins(0, 0, 0, 0); tunes->setSpacing(theme::GAP_S); }
             for (const auto &d : DEFS) {
                 if (!t.contains(d.key)) continue;
                 const QJsonObject v = t.value(d.key).toObject();
@@ -317,7 +327,12 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
                 sb->setToolTip(d.tip);
                 connect(sb, &QSpinBox::valueChanged, this, dirty);
                 spins->append({QString::fromLatin1(d.key), sb});
-                ol->addWidget(lbl); ol->addWidget(sb); ol->addSpacing(8);
+                if (studio) {
+                    if (tunes->count()) tunes->addSpacing(theme::GAP_M);
+                    lbl->setProperty("role", "muted");
+                    tunes->addWidget(lbl);
+                    tunes->addWidget(sb);
+                } else { ol->addWidget(lbl); ol->addWidget(sb); ol->addSpacing(8); }
             }
             connect(btn, &QPushButton::clicked, this, [this, spins, btn, note, dirty] {
                 QJsonObject vals;
@@ -339,7 +354,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
                     }, privileged::FIRMWARE_TIMEOUT_MS);
                 });
             });
-            if (studio) { note->setWordWrap(true); note->setAlignment(Qt::AlignRight | Qt::AlignVCenter); ol->addWidget(note, 1); }
+            QCheckBox *biosSwitch = nullptr;
             if (!spins->isEmpty() && !studio) ol->addWidget(btn);
             if (r.json.contains("cpu_oc")) {
                 const QJsonValue state = r.json.value("cpu_oc");
@@ -370,10 +385,14 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
                         }, privileged::FIRMWARE_TIMEOUT_MS);
                     });
                 });
-                ol->addWidget(sw);
+                if (studio) biosSwitch = sw;
+                else ol->addWidget(sw);
             }
             if (!studio) { ol->addStretch(1); ol->addWidget(note); }
-            else if (!spins->isEmpty()) ol->addWidget(btn);
+            else {
+                if (spins->isEmpty()) { delete btn; btn = nullptr; }
+                strip(middle, {biosSwitch, note, btn});
+            }
             QString status = mode == 0 ? QStringLiteral("OC is disabled in BIOS setup — values are ignored")
                                        : QStringLiteral("Takes effect after reboot");
             if (const QString check = pendingNextBootReport(t); !check.isEmpty()) status = check;
@@ -385,15 +404,15 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         });
     }
 
+    const bool studio = theme::experimentalEnabled();
     auto *top = new QHBoxLayout;
     auto *src = new QLabel(BASE);
     src->setProperty("role", "muted");
     src->setObjectName(QStringLiteral("fwSource"));
-    top->addWidget(src);
-    top->addStretch();
+    if (!studio) { top->addWidget(src); top->addStretch(); }
     rescan_ = new QPushButton(tr("Rescan"));
     connect(rescan_, &QPushButton::clicked, this, &FwattrTab::rebuild);
-    top->addWidget(rescan_);
+    if (!studio) top->addWidget(rescan_);
     auto *inspect = new QPushButton(tr("Parameter inspector…"));
     navigationtargets::mark(inspect, QStringLiteral("fw.inspector"), QStringLiteral("Parameter inspector"), QStringLiteral("firmware readback parametre inceleyici"));
     connect(inspect, &QPushButton::clicked, this, [this] {
@@ -465,16 +484,17 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
         layout->addWidget(bb); dlg.exec();
     });
-    top->addWidget(inspect);
+    if (!studio) top->addWidget(inspect);
     applyAll_ = new QPushButton(tr("Apply All"));
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     applyAll_->setObjectName("btnAccent");
     connect(applyAll_, &QPushButton::clicked, this, &FwattrTab::applyAll);
-    top->addWidget(applyAll_);
+    if (!studio) top->addWidget(applyAll_);
     lay->addLayout(top);
 
     auto *compare = new QPushButton(tr("Compare GPU power limits"));
-    top->addWidget(compare);
+    compare_ = compare;
+    if (!studio) top->addWidget(compare);
     comparison_ = new QPlainTextEdit;
     comparison_->setReadOnly(true);
     comparison_->setMaximumBlockCount(80);
@@ -490,8 +510,8 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         if (comparison_->isVisible()) QTimer::singleShot(500, this, &FwattrTab::readWmi);
     });
     tabs_ = new QTabWidget;
-    tabs_->setDocumentMode(true);
-    tabs_->setTabBarAutoHide(theme::experimentalEnabled());  // one device: its name stands beside the path
+    tabs_->setDocumentMode(!studio);
+    tabs_->setTabBarAutoHide(studio);  // one device: its name stands in the bar below
     lay->addWidget(tabs_, 1);
 
     status_ = new QLabel;
@@ -501,7 +521,23 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     lay->addWidget(status_);
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
-    connect(statusTimer_, &QTimer::timeout, status_, &QLabel::clear);
+    connect(statusTimer_, &QTimer::timeout, this, [this] { showStatus({}, 0); });
+    if (studio) {
+        status_->hide();
+        status_->setAlignment(Qt::AlignCenter);
+        waitingCount_ = new QLabel;
+        waitingCount_->setObjectName(QStringLiteral("countBadge"));
+        waitingCount_->setAlignment(Qt::AlignCenter);
+        waiting_ = new QLabel;
+        discard_ = new QPushButton(tr("Discard"));
+        discard_->setToolTip(tr("Put every row back to the value the firmware has now. Nothing is written."));
+        connect(discard_, &QPushButton::clicked, this, [this] {
+            entryWmiDrafts_.clear();
+            for (const Row &row : std::as_const(rows_)) row.spin->setValue(row.info.current);
+        });
+        lay->addWidget(new pageparts::ActionBar(pageparts::strip({waitingCount_, waiting_}), new pageparts::Keys(discard_, applyAll_, rescan_),
+                                                pageparts::strip({src, compare_, inspect})));
+    }
 
     rebuild();
     // Lock state follows profile-change notifications instead of a 2 s poll.
@@ -511,6 +547,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
 
 void FwattrTab::showStatus(const QString &m, int t) {
     status_->setText(m);
+    if (theme::experimentalEnabled()) status_->setVisible(!m.isEmpty());
     if (t) statusTimer_->start(t);
 }
 
@@ -518,7 +555,10 @@ void FwattrTab::setBusy(bool b) {
     busy_ = b;
     operations::notifyChanged();
     const bool canEdit = !b && !locked_ && !wmiReading_ && unlock::Manager::instance().unlocked();
-    tabs_->setEnabled(canEdit);
+    if (theme::experimentalEnabled()) {  // the rows, not the page: the budget and its key stay readable
+        for (const Row &row : std::as_const(rows_)) if (row.line) row.line->setEnabled(canEdit);
+        refreshDrafts();
+    } else tabs_->setEnabled(canEdit);
     applyAll_->setEnabled(canEdit);
     rescan_->setEnabled(!b && !wmiReading_);
     if (!b && !wmiReading_ && entryRefreshPending_ && isVisible())
@@ -538,13 +578,9 @@ void FwattrTab::refreshLockState() {
         setBusy(busy_);
     }
     if (locked) {
-        QString label = *profile;
-        label.replace('-', ' ');
-        if (!label.isEmpty()) label[0] = label[0].toUpper();
-        banner_->setText(QStringLiteral(
-            "Power profile is currently \"%1\", not Custom. The firmware only accepts changes to these "
+        banner_->setText(tr("Power profile is currently \"%1\", not Custom. The firmware only accepts changes to these "
             "attributes in Custom mode, so editing is disabled here. Switch to Custom on the Home tab to unlock it.")
-            .arg(label));
+            .arg(HomeTab::profileLabel(*profile)));
         banner_->show();
     } else {
         banner_->hide();
@@ -572,7 +608,7 @@ static LimitLook limitLook(const FwAttr &a) {
     return {shown, n, "other", "", 9};
 }
 // The name column of a row: tinted title, quiet second line, and a tag on limits written over WMI.
-static QWidget *limitName(QLabel *title, const QString &detail, bool gpu, bool wmi) {
+static QWidget *limitName(QLabel *title, const QString &detail, bool gpu, bool wmi, bool right) {
     auto *host = new QWidget;
     auto *v = new QVBoxLayout(host);
     v->setContentsMargins(0, 0, 0, 0);
@@ -580,9 +616,11 @@ static QWidget *limitName(QLabel *title, const QString &detail, bool gpu, bool w
     title->setWordWrap(true);
     title->setProperty("role", "limitName");
     title->setProperty("domain", gpu ? "gpu" : "cpu");
+    title->setAlignment((right ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
     v->addWidget(title);
     auto *line = new QHBoxLayout;
     line->setSpacing(6);
+    if (right) line->addStretch(1);
     auto *sub = new QLabel(detail);
     sub->setProperty("role", "muted");
     line->addWidget(sub);
@@ -591,7 +629,7 @@ static QWidget *limitName(QLabel *title, const QString &detail, bool gpu, bool w
         tag->setObjectName(QStringLiteral("limitTag"));
         line->addWidget(tag);
     }
-    line->addStretch(1);
+    if (!right) line->addStretch(1);
     v->addLayout(line);
     return host;
 }
@@ -636,33 +674,37 @@ void FwattrTab::refreshDrafts() {
         delta->setToolTip(delta->text().isEmpty() ? QString() : tr("Difference from the default"));
     }
     for (const Summary &sum : std::as_const(summaries_)) {
-        if (!sum.scale) continue;
+        if (!sum.card) continue;
         const auto find = [&](const char *name) -> const Row * {
             for (const Row &row : std::as_const(rows_))
                 if (row.info.device == sum.device && row.info.name == QLatin1String(name) && (row.info.ranged || row.wmiKnown)) return &row;
             return nullptr;
         };
-        QList<limitui::PowerScale::Mark> marks;
-        int full = 0;
-        if (sum.gpu) {
-            const Row *tgp = find("gpu_nv_ctgp"), *boost = find("gpu_nv_ppab");
-            if (tgp) {
-                marks.append({tr("Graphics"), tgp->spin->value()});
-                full = tgp->spin->maximum();
-                if (boost) {
-                    marks.append({tr("With boost"), tgp->spin->value() + boost->spin->value()});
-                    full += boost->spin->maximum();
-                }
-            }
-        } else {
-            for (const auto &[name, shown] : {std::pair("ppt_pl1_spl", tr("Sustained")), std::pair("ppt_pl2_sppt", tr("Slow")), std::pair("ppt_pl3_fppt", tr("Fast"))})
-                if (const Row *row = find(name)) {
-                    marks.append({shown, row->spin->value()});
-                    full = std::max(full, row->spin->maximum());
-                }
-        }
-        sum.scale->set(marks, full);
+        const Row *sustained = find("ppt_pl1_spl"), *slow = find("ppt_pl2_sppt"), *fast = find("ppt_pl3_fppt"), *tgp = find("gpu_nv_ctgp"),
+                  *boost = find("gpu_nv_ppab"), *cpuHeat = find("cpu_temp"), *gpuHeat = find("gpu_temp");
+        limitui::BudgetDial::Half cpu, gpu;
+        for (const Row *row : {fast, slow, sustained})  // the highest limit the firmware knows
+            if (row) { cpu = {row->info.current, row->spin->value(), row->spin->maximum()}; break; }
+        if (tgp) gpu = {tgp->info.current + (boost ? boost->info.current : 0), tgp->spin->value() + (boost ? boost->spin->value() : 0),
+                        tgp->spin->maximum() + (boost ? boost->spin->maximum() : 0)};
+        const auto say = [](const Row *row, const char *unit) { return row ? QStringLiteral("%1 %2").arg(row->info.current).arg(QString::fromUtf8(unit)) : QString(); };
+        const QString levels[3][2] = {{say(sustained, "W"), say(tgp, "W")},
+                                      {say(slow, "W"), tgp && boost ? QStringLiteral("%1 W").arg(tgp->info.current + boost->info.current) : QString()},
+                                      {say(cpuHeat, "°C"), say(gpuHeat, "°C")}};
+        sum.card->set(cpu, gpu, levels);
     }
+    if (!waiting_) return;
+    QStringList changes;
+    for (const Row &row : std::as_const(rows_))
+        if (row.line && row.line->property("dirty").toBool()) {
+            const LimitLook look = limitLook(row.info);
+            changes << tr("%1: %2 → %3").arg(look.title, QString::number(row.info.current), QString::number(snapped(row)) + (*look.unit ? QLatin1Char(' ') + QString::fromUtf8(look.unit) : QString()));
+        }
+    waitingCount_->setText(QString::number(changes.size()));
+    waitingCount_->setVisible(!changes.isEmpty());
+    waiting_->setText(changes.isEmpty() ? tr("No changes waiting") : changes.size() == 1 ? changes.first() : tr("changes not applied"));
+    waiting_->setToolTip(changes.join(QLatin1Char('\n')));
+    discard_->setEnabled(!changes.isEmpty() && !busy_);
 }
 
 void FwattrTab::rebuild() {
@@ -688,6 +730,10 @@ void FwattrTab::rebuild() {
         }
         writeRangeCache(cache);
     }
+    if (theme::experimentalEnabled()) {
+        const auto known = [&](const char *prefix) { return std::any_of(attrs.cbegin(), attrs.cend(), [&](const FwAttr &a) { return category(a.name) == QLatin1String(prefix); }); };
+        compare_->setVisible(!known("CPU") && !known("GPU"));  // else it stands in the budget card
+    }
     if (attrs.isEmpty()) { tabs_->addTab(new QLabel(tr("No firmware-attributes device found.")), QStringLiteral("—")); return; }
 
     QMap<QString, QList<FwAttr>> byDev;
@@ -698,48 +744,36 @@ void FwattrTab::rebuild() {
     for (auto it = byDev.cbegin(); it != byDev.cend(); ++it) {
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
+        if (theme::experimentalEnabled()) pageparts::even(scroll);
         auto *page = new QWidget;
         auto *pl = new QVBoxLayout(page);
-        pl->setContentsMargins(2, 4, 2, 2);
+        const bool studio = theme::experimentalEnabled();
+        pl->setContentsMargins(studio ? 0 : 2, studio ? 0 : 4, studio ? 0 : 2, studio ? 0 : 2);
         pl->setSpacing(6);
-        // Experimental: processor and graphics side by side, equal halves, instead of page-wide sliders.
-        auto *halves = theme::experimentalEnabled() ? new experimentalui::ColumnBox(theme::GAP_S) : nullptr;
-        if (halves) pl->addWidget(halves, 1);
-        QList<limitui::LimitRow *> pageLines;
+        // Experimental: processor rows left, graphics rows right as their mirror image, the power budget between them.
+        limitui::LimitBoard *board = nullptr;
+        if (studio) {
+            limitui::BudgetCard *card = nullptr;
+            if (std::any_of(it->cbegin(), it->cend(), [](const FwAttr &a) { return category(a.name) != QLatin1String("Other"); })) {
+                auto *key = new QPushButton(compare_->text());
+                key->setCheckable(true);
+                key->setChecked(compare_->isChecked());
+                connect(key, &QPushButton::toggled, compare_, &QPushButton::setChecked);
+                connect(compare_, &QPushButton::toggled, key, &QPushButton::setChecked);
+                card = new limitui::BudgetCard(key);
+                summaries_.append({it.key(), card});
+            }
+            board = new limitui::LimitBoard(card);
+            pl->addWidget(board, 1);
+        }
         for (const QString &group : {QStringLiteral("CPU"), QStringLiteral("GPU"), QStringLiteral("Other")}) {
             QList<FwAttr> items;
             for (const FwAttr &a : *it) if (category(a.name) == group) items.append(a);
             if (items.isEmpty()) continue;
-            // Experimental: a headed panel of equal rows, the general limits first; Classic: a grid of plain rows.
-            const bool gpu = group == QLatin1String("GPU");
-            auto *box = halves ? new QGroupBox : new QGroupBox(group);
-            auto *panel = halves ? new QVBoxLayout(box) : nullptr;
-            auto *g = halves ? nullptr : new QGridLayout(box);
-            QList<limitui::LimitRow *> lines;
-            const auto place = [&](limitui::LimitRow *line) { panel->addWidget(line, 1); lines.append(line); return line; };
-            if (halves) {
-                std::stable_sort(items.begin(), items.end(), [](const FwAttr &a, const FwAttr &b) { return limitLook(a).rank < limitLook(b).rank; });
-                box->setObjectName(QStringLiteral("limitPanel"));
-                box->setAccessibleName(group);
-                panel->setSpacing(6);
-                auto *head = new QHBoxLayout;
-                head->setContentsMargins(theme::GAP_M, 0, theme::GAP_M, 0);
-                head->setSpacing(theme::GAP_M);
-                auto *title = new QLabel(group == QLatin1String("Other") ? tr("Other") : group);
-                title->setProperty("role", "limitHead");
-                title->setProperty("domain", gpu ? "gpu" : "cpu");
-                auto *caption = new QLabel(gpu ? tr("Graphics power and boost") : group == QLatin1String("CPU") ? tr("Package power limits") : QString());
-                caption->setProperty("role", "muted");
-                head->addWidget(new limitui::LimitIcon(gpu ? QStringLiteral("gpu") : group == QLatin1String("CPU") ? QStringLiteral("cpu") : QStringLiteral("other"), gpu, false));
-                head->addWidget(stacked({title, caption}));
-                head->addSpacing(theme::GAP_XL);
-                if (group != QLatin1String("Other")) {
-                    auto *scale = new limitui::PowerScale(gpu);
-                    head->addWidget(scale, 1);
-                    summaries_.append({it.key(), gpu, scale});
-                } else head->addStretch(1);
-                panel->addLayout(head);
-            }
+            const bool gpu = group == QLatin1String("GPU"), other = group == QLatin1String("Other");
+            auto *box = board ? nullptr : new QGroupBox(group);
+            auto *g = board ? nullptr : new QGridLayout(box);
+            if (board) std::stable_sort(items.begin(), items.end(), [](const FwAttr &a, const FwAttr &b) { return limitLook(a).rank < limitLook(b).rank; });
             if (g) {
                 g->setHorizontalSpacing(8);
                 g->setVerticalSpacing(2);
@@ -749,31 +783,32 @@ void FwattrTab::rebuild() {
             for (const FwAttr &a : items) {
                 const int index = rows_.size();
                 const LimitLook look = limitLook(a);
-                auto *label = new QLabel(halves ? look.title : a.displayName);
+                const bool right = board && (other ? board->rows(true) < board->rows(false) : gpu);  // the rest fills the shorter side
+                auto *label = new QLabel(board ? look.title : a.displayName);
                 QString tip = QStringLiteral("%1\nmin=%2  max=%3  step=%4  default=%5")
                                   .arg(a.name).arg(a.min).arg(a.max).arg(a.step).arg(a.def);
                 if (a.viaWmi()) tip += QStringLiteral("\n⚙ no firmware range — written via Lenovo WMI (acpi_call), range %1–%2").arg(a.wmiMin).arg(a.wmiMax);
                 else if (a.readOnly) tip += QStringLiteral("\n🔒 read-only here: a status value, or a write that is a hardware action (dgpu_enable hot-unplugs the GPU)");
                 else if (!a.ranged) tip += QStringLiteral("\n⚠ firmware reports no valid range for this attribute");
-                label->setToolTip(halves ? a.displayName + QLatin1Char('\n') + tip : tip);
-                if (!halves) g->addWidget(label, r, 0);
+                label->setToolTip(board ? a.displayName + QLatin1Char('\n') + tip : tip);
+                if (!board) g->addWidget(label, r, 0);
 
                 QSlider *slider = nullptr;
                 QLabel *noRange = nullptr;
                 const int lo = std::max(1, a.viaWmi() ? a.wmiMin : a.min), hi = std::max(lo, a.viaWmi() ? a.wmiMax : a.max);
                 if (a.ranged || a.viaWmi()) {
-                    slider = halves ? new limitui::LimitRail(gpu, a.def >= lo ? std::optional(a.def) : std::nullopt) : new QSlider(Qt::Horizontal);
+                    slider = board ? new limitui::LimitRail(right, a.def >= lo ? std::optional(a.def) : std::nullopt) : new QSlider(Qt::Horizontal);
                     slider->setRange(lo, hi);
                     slider->setSingleStep(a.viaWmi() ? 1 : a.step);
                     slider->setPageStep(a.viaWmi() ? 1 : a.step);
                     slider->setValue(a.current);
-                    if (a.viaWmi() && !halves) theme::setLiveSheet(slider, [] { return QStringLiteral("QSlider::sub-page:horizontal { background: %1; }"
+                    if (a.viaWmi() && !board) theme::setLiveSheet(slider, [] { return QStringLiteral("QSlider::sub-page:horizontal { background: %1; }"
                                                                          "QSlider::sub-page:horizontal:disabled { background: %2; }").arg(theme::PURPLE, theme::BG4); });
-                    if (!halves) g->addWidget(slider, r, 1);
+                    if (!board) g->addWidget(slider, r, 1);
                 } else {
                     noRange = new QLabel(tr("⚠ no range"));
                     noRange->setProperty("tone", "warn");
-                    if (!halves) g->addWidget(noRange, r, 1);
+                    if (!board) g->addWidget(noRange, r, 1);
                 }
                 auto *spin = new QSpinBox;
                 navigationtargets::mark(spin, QStringLiteral("fw/") + a.device + QLatin1Char('/') + a.name, a.displayName, a.name + QLatin1Char(' ') + a.device + QStringLiteral(" firmware WMI BIOS güç limit"));
@@ -782,7 +817,7 @@ void FwattrTab::rebuild() {
                 else if (a.ranged) { spin->setRange(std::max(1, a.min), std::max(1, a.max)); spin->setSingleStep(a.step); }
                 else spin->setRange(1, std::max({1, a.current, a.def}));
                 spin->setValue(a.current);
-                if (!halves) g->addWidget(spin, r, 2);
+                if (!board) g->addWidget(spin, r, 2);
                 if (slider) {
                     connect(slider, &QSlider::valueChanged, spin, &QSpinBox::setValue);
                     connect(spin, &QSpinBox::valueChanged, slider, &QSlider::setValue);
@@ -790,12 +825,12 @@ void FwattrTab::rebuild() {
                 auto *apply = new QPushButton(tr("Apply"));
                 apply->setMinimumWidth(64);
                 connect(apply, &QPushButton::clicked, this, [this, index] { applyRow(index); });
-                if (!halves) g->addWidget(apply, r, 3);
-                auto *def = halves ? new limitui::GlyphKey(QStringLiteral("undo"), a.def >= lo ? tr("Back to the default, %1").arg(a.def) : tr("Default"))
+                if (!board) g->addWidget(apply, r, 3);
+                auto *def = board ? new limitui::GlyphKey(QStringLiteral("undo"), a.def >= lo ? tr("Back to the default, %1").arg(a.def) : tr("Default"))
                                    : new QPushButton(tr("Default"));
-                if (!halves) def->setMinimumWidth(std::max(72, def->sizeHint().width()));
+                if (!board) def->setMinimumWidth(std::max(72, def->sizeHint().width()));
                 connect(def, &QPushButton::clicked, spin, [spin, d = a.def] { spin->setValue(d); });
-                if (!halves) g->addWidget(def, r, 4);
+                if (!board) g->addWidget(def, r, 4);
                 // No authoritative range → nothing safe to offer: whole row disabled.
                 if (!a.ranged && !a.viaWmi()) { spin->setEnabled(false); apply->setEnabled(false); def->setEnabled(false); }
                 QLabel *baselineNote = nullptr;
@@ -810,11 +845,11 @@ void FwattrTab::rebuild() {
                     baselineNote->setProperty("tone", "warn");
                     baselineNote->setWordWrap(true);
                     baselineNote->hide();
-                    if (!halves) g->addWidget(baselineNote, r, 1, 1, 2);
+                    if (!board) g->addWidget(baselineNote, r, 1, 1, 2);
                 }
                 rows_.append({a, slider, spin, apply, def, baselineNote});
                 ++r;
-                if (halves) {
+                if (board) {
                     spin->setObjectName(QStringLiteral("limitValue"));
                     spin->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
                     if (*look.unit) spin->setSuffix(QLatin1Char(' ') + QString::fromUtf8(look.unit));
@@ -822,14 +857,17 @@ void FwattrTab::rebuild() {
                     kept.setRetainSizeWhenHidden(true);  // a note in place of the rail hides the value, not its column
                     spin->setSizePolicy(kept);
                     apply->setObjectName(QStringLiteral("limitApply"));
+                    QFont heavy = apply->font();  // a changed row names its key in bold
+                    heavy.setBold(true);
+                    apply->setMinimumWidth(std::max(64, QFontMetrics(heavy).horizontalAdvance(apply->text()) + 30));
                     auto *delta = new QLabel;
                     delta->setProperty("role", "limitDelta");
-                    delta->setProperty("domain", gpu ? "gpu" : "cpu");
+                    delta->setProperty("domain", right ? "gpu" : "cpu");
                     auto *scale = slider ? new limitui::RailScale(static_cast<limitui::LimitRail *>(slider)) : nullptr;
                     rows_.last().scale = scale;
-                    rows_.last().line = place(new limitui::LimitRow({new limitui::LimitIcon(QString::fromLatin1(look.picture), gpu),
-                        limitName(label, look.detail, gpu, a.viaWmi()), stacked({slider ? static_cast<QWidget *>(slider) : noRange, scale, baselineNote}),
-                        spin, stacked({def, apply}, true), delta}));
+                    rows_.last().line = board->add(new limitui::LimitRow({new limitui::LimitIcon(QString::fromLatin1(look.picture), right),
+                        limitName(label, look.detail, right, a.viaWmi(), right), stacked({slider ? static_cast<QWidget *>(slider) : noRange, scale, baselineNote}),
+                        spin, right ? stacked({apply, def}, true) : stacked({def, apply}, true), delta}, right), right);
                     connect(spin, &QSpinBox::valueChanged, this, &FwattrTab::refreshDrafts);
                 }
             }
@@ -851,14 +889,14 @@ void FwattrTab::rebuild() {
                 tauSpin_->setSuffix(QStringLiteral(" s"));
                 tauSpin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
                 tauSpin_->setEnabled(false);
-                tauNote_ = halves ? new glyphs::Caption(tr("read-only"), QStringLiteral("lock")) : new QLabel(tr("🔒 read-only"));
+                tauNote_ = board ? new glyphs::Caption(tr("read-only"), QStringLiteral("lock")) : new QLabel(tr("🔒 read-only"));
                 tauNote_->setProperty("role", "muted");
-                tauNote_->setEnabled(!halves);  // a quiet lock: nothing to press here
+                tauNote_->setEnabled(!board);  // a quiet lock: nothing to press here
                 tauNote_->setAlignment(Qt::AlignCenter);
                 for (QWidget *w : {static_cast<QWidget *>(tauLabel_), static_cast<QWidget *>(tauSlider_),
                                    static_cast<QWidget *>(tauSpin_), static_cast<QWidget *>(tauNote_)})
                     w->setToolTip(tip);
-                if (halves) {
+                if (board) {
                     delete tauSlider_;
                     auto *rail = new limitui::LimitRail(false, std::nullopt);
                     rail->setRange(20, 160);
@@ -871,8 +909,8 @@ void FwattrTab::rebuild() {
                     tauSpin_->setSpecialValueText(QStringLiteral("—"));
                     auto *icon = new limitui::LimitIcon(QStringLiteral("clock"), false);
                     icon->setEnabled(false);
-                    tauLine_ = place(new limitui::LimitRow({icon, limitName(tauLabel_, tr("CPU PL1 tau"), false, false),
-                        stacked({rail, new limitui::RailScale(rail)}), tauSpin_, stacked({tauNote_}, true), new QLabel}));
+                    tauLine_ = board->add(new limitui::LimitRow({icon, limitName(tauLabel_, tr("CPU PL1 tau"), false, false, false),
+                        stacked({rail, new limitui::RailScale(rail)}), tauSpin_, stacked({tauNote_}, true), new QLabel}), false);
                 } else {
                     g->addWidget(tauLabel_, r, 0);
                     g->addWidget(tauSlider_, r, 1);
@@ -895,7 +933,7 @@ void FwattrTab::rebuild() {
                 note->setTextFormat(Qt::RichText);
                 note->setWordWrap(true);
                 note->setProperty("role", "muted");
-                if (halves) {
+                if (board) {
                     auto *title = new QLabel(tr("Written through Lenovo WMI"));
                     auto *details = new QPushButton(tr("Details"));
                     connect(details, &QPushButton::clicked, this, [this, note] {
@@ -905,21 +943,17 @@ void FwattrTab::rebuild() {
                     auto *summary = new QLabel(tr("The kernel gives no range for these three. They are written with acpi_call and read back after each write."));
                     summary->setProperty("role", "muted");
                     summary->setWordWrap(true);
-                    place(new limitui::LimitRow({new limitui::LimitIcon(QStringLiteral("rom"), true), limitName(title, tr("Limits marked"), true, true),
-                        stacked({summary, note}), nullptr, details, nullptr}))->setProperty("info", true);
+                    summary->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                    board->add(new limitui::LimitRow({new limitui::LimitIcon(QStringLiteral("rom"), true), limitName(title, tr("Limits marked"), true, true, true),
+                        stacked({summary, note}), nullptr, details, nullptr}, true), true)->setProperty("info", true);
                 } else g->addWidget(note, r++, 0, 1, 5);
             }
-            if (halves) {
-                halves->addPart(box);
-                pageLines += lines;
-            } else {
-                pl->addWidget(box);
-            }
+            if (box) pl->addWidget(box);
         }
-        if (!halves) pl->addStretch();
+        if (!board) pl->addStretch();
         scroll->setWidget(page);
         tabs_->addTab(scroll, it.key());
-        alignRows(pageLines);
+        if (board) alignRows(board->lines(false) + board->lines(true));
     }
     for (int i = 0; i < tabs_->count(); ++i)
         if (tabs_->tabText(i) == selectedTab) { tabs_->setCurrentIndex(i); break; }

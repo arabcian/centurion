@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Centurion
+Name=Centurion Experimental
 Comment=Sit in the system tray for quick power and curve profile switching
 Comment[tr]=Hızlı güç ve eğri profili değişimi için sistem tepsisinde bekler
 Exec=centurion

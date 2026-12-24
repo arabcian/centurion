@@ -30,6 +30,7 @@
 #include "traffic.h"
 #include "wifiage.h"
 
+namespace pageparts { class Facts; }
 class FirewallTab;
 class LookupTab;
 class QCheckBox;
@@ -114,6 +115,9 @@ private:
     QCheckBox *guard_, *lan_, *logConns_, *accounting_, *listening_;
     QTabWidget *tabs_;
     QStackedLayout *stack_ = nullptr;
+    void setWifiText(const QString &lines);
+    void setWifiHardware(const QString &lines);
+    pageparts::Facts *wifiFacts_ = nullptr, *wifiHwFacts_ = nullptr;  // Experimental: the same lines as tables
     QLabel *wifiText_;                        // Wi-Fi tab: link and station counters
     class QComboBox *wifiIface_ = nullptr;    // adapter picker, shown only when there are several
     QLabel *wifiIfaceLabel_ = nullptr, *wifiHw_ = nullptr, *wifiNetInfo_ = nullptr;

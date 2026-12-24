@@ -1,4 +1,6 @@
 #include "lightingaccess.h"
+#include "pageparts.h"
+#include <QStyle>
 #include "glyphs.h"
 #include "privileged.h"
 
@@ -40,25 +42,40 @@ void LightingAccess::release() {
 }
 
 QWidget *LightingAccess::controls(QWidget *parent) {
-    auto *box = new QGroupBox(tr("Keyboard lighting access"), parent);
-    glyphs::title(box, "keyboard");
+    const bool studio = theme::experimentalEnabled();
+    // Experimental: one line beside the section names instead of a panel of its own.
+    QWidget *box = studio ? new QWidget(parent) : new QGroupBox(tr("Keyboard lighting access"), parent);
+    if (studio) box->setAccessibleName(tr("Keyboard lighting access"));
+    else glyphs::title(static_cast<QGroupBox *>(box), "keyboard");
     auto *row = new QHBoxLayout(box);
-    auto *status = new QLabel(box);
+    if (studio) { row->setContentsMargins(0, 0, 0, 0); row->setSpacing(theme::GAP_M); }
+    QLabel *status = studio ? new pageparts::Note(300) : new QLabel(box);
     status->setTextFormat(Qt::PlainText);
     status->setWordWrap(true);
+    auto *mark = studio ? new QLabel(box) : nullptr;
+    if (mark) row->addWidget(mark);
     auto *toggle = new QPushButton(box);
-    row->addWidget(status, 1);
+    row->addWidget(status, studio ? 0 : 1);
     row->addWidget(toggle);
+    if (studio) row->addStretch(1);
     connect(toggle, &QPushButton::clicked, this, [this] {
         if (granted_) release();
         else grant();
     });
-    const auto refresh = [this, status, toggle] {
+    const auto refresh = [this, status, toggle, mark] {
         if (pending_) status->setText(tr("Waiting for administrator authorization…"));
         else if (granted_) status->setText(tr("Keyboard lighting unlocked"));
         else if (!error_.isEmpty()) status->setText(error_);
         else status->setText(tr("Unlock to change keyboard lighting."));
         toggle->setText(granted_ ? tr("Release administrator rights") : tr("Enable administrator rights"));
+        if (mark) {
+            mark->setPixmap(glyphs::icon(granted_ ? QStringLiteral("check") : QStringLiteral("lock")).pixmap(16, 16));
+            status->setProperty("tone", granted_ ? "ok" : !error_.isEmpty() ? "warn" : "");
+            status->style()->unpolish(status);
+            status->style()->polish(status);
+            toggle->setText(granted_ ? tr("Release rights") : tr("Enable administrator rights"));
+            toggle->setToolTip(granted_ ? tr("Release administrator rights") : QString());
+        }
         toggle->setEnabled(!pending_);
     };
     connect(this, &LightingAccess::changed, box, refresh);

@@ -20,6 +20,9 @@ class CalibrationReportPage final : public QWidget {
     Q_OBJECT
 public:
     explicit CalibrationReportPage(QWidget *parent=nullptr,QString program=QStringLiteral("/usr/bin/centurion-calibrate"));
+    /// Experimental: the page fits the window; neither a wrapped hint nor the tables ask for their full height.
+    bool hasHeightForWidth() const override;
+    QSize sizeHint() const override;
     ~CalibrationReportPage() override;
     void showVerifyHistory(const QString &runId={});
 private:

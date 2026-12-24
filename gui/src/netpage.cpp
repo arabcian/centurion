@@ -1,3 +1,4 @@
+#include "pageparts.h"
 #include "pagerefresh.h"
 #include "glyphs.h"
 #include "outputtables.h"
@@ -74,6 +75,7 @@
 #include <QShowEvent>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTextDocument>
 #include <QTimer>
@@ -300,6 +302,14 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     lockedBox->addWidget(unlockBtn, 0, Qt::AlignCenter);
     lockedBox->addStretch(1);
     stack_->addWidget(lockedView);  // 0
+    if (theme::experimentalEnabled()) {
+        auto *scroll = pageparts::even(new QScrollArea);  // in a low window the page scrolls as a whole
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        content->setMinimumWidth(1);
+        scroll->setWidget(content);
+        stack_->addWidget(scroll);
+    } else
     stack_->addWidget(content);     // 1
     auto *v = new QVBoxLayout(content);
     v->setContentsMargins(8, 6, 8, 6);
@@ -328,12 +338,20 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
                                "A connection is counted when it closes. Totals are kept for 90 days.\n"
                                "Needs the daemon running; switching it on turns on conntrack byte counters."));
     top->addWidget(accounting_);
+    if (theme::experimentalEnabled()) {
+        status_->setAlignment(Qt::AlignCenter);
+        v->addWidget((new pageparts::ActionBar(nullptr, new pageparts::FoldRow({guard_, lan_, logConns_, accounting_}), nullptr))->bare());
+    }
     v->addLayout(top);
 
     tabs_ = new QTabWidget;
     v->addWidget(tabs_, 1);
+    if (theme::experimentalEnabled()) {
+        tabs_->setMinimumHeight(380);
+        tabs_->tabBar()->setProperty("dense", true);  // nine tabs, also in a 1280 px window
+    }
     auto button = [](const char *text, QBoxLayout *l, bool danger = false) {
-        auto *b = new QPushButton(QString::fromUtf8(text));
+        auto *b = new QPushButton(tr(text));
         if (danger) b->setObjectName(QStringLiteral("btnDanger"));
         l->addWidget(b);
         return b;
@@ -356,37 +374,43 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     connInfo_->setProperty("role", "muted");
     connInfo_->setWordWrap(true);
     rc->addStretch(1);
-    auto *bAll = button("All users (root)", rc);
+    auto *bAll = button(QT_TR_NOOP("All users (root)"), rc);
     glyphs::button(bAll, "shield");
     bAll->setToolTip("One snapshot through pkexec: also names the processes of other users (system daemons).");
-    auto *bInfoC = button("IP info", rc);
+    auto *bInfoC = button(QT_TR_NOOP("IP info"), rc);
     glyphs::button(bInfoC, "globe");
     bInfoC->setToolTip("Reverse DNS and whois record (owner, network, country) of the remote address.");
-    auto *bDetC = button("Details", rc);
+    auto *bDetC = button(QT_TR_NOOP("Details"), rc);
     glyphs::button(bDetC, "note");
     bDetC->setToolTip("Process (parent chain, command line, service), the address's history in the connection log, and a link to IP info.");
     auto *connectionActions = new QHBoxLayout;
-    auto *bWlC = button("Whitelist program", connectionActions);
+    auto *bWlC = button(QT_TR_NOOP("Whitelist program"), connectionActions);
     glyphs::button(bWlC, "ok");
-    auto *bKill = button("Kill connection", connectionActions);
+    auto *bKill = button(QT_TR_NOOP("Kill connection"), connectionActions);
     glyphs::button(bKill, "stop");
-    auto *bBlC = button("Blacklist IP", connectionActions, true);
+    auto *bBlC = button(QT_TR_NOOP("Blacklist IP"), connectionActions, true);
     glyphs::button(bBlC, "missing");
     connectionActions->addStretch(1);
-    auto *bExpC = button("Export…", connectionActions);
+    auto *bExpC = button(QT_TR_NOOP("Export…"), connectionActions);
     glyphs::button(bExpC, "export");
     bExpC->setToolTip(tr("Save the rows shown as a CSV file."));
     vc->addLayout(rc);
     vc->addLayout(connectionActions);
     vc->addWidget(connInfo_);
-    conns_ = makeTree({"Program", "PID", "Proto", "Local", "Remote", "State", tr("Program Today")});
+    conns_ = makeTree({tr("Program"), tr("PID"), tr("Proto"), tr("Local"), tr("Remote"), tr("State"), tr("Program Today")});
     conns_->headerItem()->setToolTip(6, tr("Recorded bytes for the program path, not this process or socket. Missing data is unknown."));
     conns_->setColumnWidth(0, 220);
     conns_->setColumnWidth(3, 190);
     conns_->setColumnWidth(4, 230);
     conns_->sortByColumn(0, Qt::AscendingOrder);
     vc->addWidget(conns_, 1);
-    tabs_->addTab(pc, "Connections");
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        filter_->setFixedWidth(320);
+        filter_->setProperty("pill", true);
+        tablePage(vc, (new ActionBar(listening_, filter_, bAll))->bare(HEAD_ROW), {connInfo_}, new ActionBar(strip({bBlC, bKill}), new Keys(bInfoC, bWlC, bDetC), bExpC));
+    }
+    tabs_->addTab(pc, tr("Connections"));
 
     // ── Blocked ──
     auto *pb = new QWidget;
@@ -397,24 +421,32 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     about->setProperty("role", "muted");
     about->setWordWrap(true);
     rb->addWidget(about, 1);
-    auto *bWlB = button("Whitelist program", rb);
+    auto *bWlB = button(QT_TR_NOOP("Whitelist program"), rb);
     glyphs::button(bWlB, "ok");
-    auto *bWlDir = button("Whitelist folder", rb);
+    auto *bWlDir = button(QT_TR_NOOP("Whitelist folder"), rb);
     glyphs::button(bWlDir, "folder");
-    auto *bBlB = button("Blacklist IP", rb, true);
+    auto *bBlB = button(QT_TR_NOOP("Blacklist IP"), rb, true);
     glyphs::button(bBlB, "missing");
-    auto *bExpB = button("Export…", rb);
+    auto *bExpB = button(QT_TR_NOOP("Export…"), rb);
     glyphs::button(bExpB, "export");
-    auto *bClear = button("Clear log", rb, true);
+    auto *bClear = button(QT_TR_NOOP("Clear log"), rb, true);
     glyphs::button(bClear, "trash");
     vb->addLayout(rb);
-    blocked_ = makeTree({"Last seen", "Program", "Destination", "DNS name", "Hits"});
+    blocked_ = makeTree({tr("Last seen"), tr("Program"), tr("Destination"), tr("DNS name"), tr("Hits")});
     blocked_->setColumnWidth(0, 150);
     blocked_->setColumnWidth(1, 220);
     blocked_->setColumnWidth(2, 210);
     blocked_->setColumnWidth(3, 240);
     vb->addWidget(blocked_, 1);
-    tabs_->addTab(pb, "Blocked");
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        auto *bInfoB = new QPushButton(tr("IP info"));
+        glyphs::button(bInfoB, "globe");
+        bInfoB->setToolTip(bInfoC->toolTip());
+        connect(bInfoB, &QPushButton::clicked, this, [this] { if (auto *it = blocked_->currentItem()) ipInfo(it->data(0, IpRole).toString()); });
+        tablePage(vb, about, {}, new ActionBar(strip({bBlB, bClear}), new Keys(bInfoB, bWlB, bWlDir), bExpB));
+    }
+    tabs_->addTab(pb, tr("Blocked"));
 
     // ── Log ──
     auto *pl = new QWidget;
@@ -429,20 +461,20 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     logInfo_ = new QLabel;
     logInfo_->setProperty("role", "muted");
     rlog->addWidget(logInfo_, 1);
-    auto *bDetL = button("Details", rlog);
+    auto *bDetL = button(QT_TR_NOOP("Details"), rlog);
     glyphs::button(bDetL, "note");
     bDetL->setToolTip(bDetC->toolTip());
-    auto *bInfoL = button("IP info", rlog);
+    auto *bInfoL = button(QT_TR_NOOP("IP info"), rlog);
     glyphs::button(bInfoL, "globe");
     bInfoL->setToolTip(bInfoC->toolTip());
-    auto *bBlL = button("Blacklist IP", rlog, true);
+    auto *bBlL = button(QT_TR_NOOP("Blacklist IP"), rlog, true);
     glyphs::button(bBlL, "missing");
-    auto *bExpL = button("Export…", rlog);
+    auto *bExpL = button(QT_TR_NOOP("Export…"), rlog);
     glyphs::button(bExpL, "export");
-    auto *bClearL = button("Clear log", rlog, true);
+    auto *bClearL = button(QT_TR_NOOP("Clear log"), rlog, true);
     glyphs::button(bClearL, "trash");
     vl->addLayout(rlog);
-    connLog_ = makeTree({"Time", "Dir", "Program", "Proto", "Remote Address", "Port", "Note"});
+    connLog_ = makeTree({tr("Time"), tr("Dir"), tr("Program"), tr("Proto"), tr("Remote Address"), tr("Port"), tr("Note")});
     connLog_->setColumnWidth(0, 130);
     connLog_->setColumnWidth(1, 50);
     connLog_->setColumnWidth(2, 220);
@@ -452,7 +484,14 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     connLog_->setSortingEnabled(true);  // click a header to sort; newest first until then
     connLog_->sortByColumn(0, Qt::DescendingOrder);
     vl->addWidget(connLog_, 1);
-    tabs_->addTab(pl, "Log");
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        logFilter_->setFixedWidth(320);
+        logFilter_->setProperty("pill", true);
+        tablePage(vl, (new ActionBar(nullptr, logFilter_, nullptr))->bare(HEAD_ROW), {logInfo_},
+                  new ActionBar(strip({bBlL, bClearL}), strip({bInfoL, bDetL}), bExpL));
+    }
+    tabs_->addTab(pl, tr("Log"));
 
     // ── Rules ──
     auto *pr = new QWidget;
@@ -478,42 +517,47 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     bl_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     auto column = [&](const char *title, const char *hint, QWidget *list, QLineEdit *&edit) {
         auto *col = new QVBoxLayout;
-        col->addWidget(new QLabel(QStringLiteral("<b>%1</b>").arg(QString::fromUtf8(title))));
+        auto *name = new QLabel(QStringLiteral("<b>%1</b>").arg(tr(title)));
+        if (theme::experimentalEnabled()) { name->setAlignment(Qt::AlignCenter); name->setMinimumHeight(pageparts::HEAD_ROW); col->setSpacing(6); }
+        col->addWidget(name);
         col->addWidget(list, 1);
         auto *row = new QHBoxLayout;
         edit = new QLineEdit;
         edit->setPlaceholderText(QString::fromUtf8(hint));
-        row->addWidget(edit, 1);
+        if (theme::experimentalEnabled()) {  // the field over its keys: beside them it had no room for a path
+            col->addWidget(edit);
+            row->setAlignment(Qt::AlignCenter);
+        } else row->addWidget(edit, 1);
         col->addLayout(row);
         hr->addLayout(col, 1);
         return row;
     };
-    auto *rw = column("Whitelist — Windows programs allowed online", "/path/game.exe  ·  /games/folder/  ·  game.exe", wl_, wlEdit_);
-    auto *bWlAdd = button("Add", rw);
+    auto *rw = column(QT_TR_NOOP("Whitelist — Windows programs allowed online"), "/path/game.exe  ·  /games/folder/  ·  game.exe", wl_, wlEdit_);
+    auto *bWlAdd = button(QT_TR_NOOP("Add"), rw);
     glyphs::button(bWlAdd, "plus");
-    auto *bWlBrowse = button("Browse…", rw);
+    auto *bWlBrowse = button(QT_TR_NOOP("Browse…"), rw);
     glyphs::button(bWlBrowse, "folder");
-    auto *bWlDel = button("Remove", rw, true);
+    auto *bWlDel = button(QT_TR_NOOP("Remove"), rw, true);
     glyphs::button(bWlDel, "trash");
-    auto *ra = column("Blocked Linux programs — kept off the internet", "/usr/bin/curl  ·  /opt/app/  ·  firefox", apps_, appEdit_);
-    auto *bAppAdd = button("Add", ra);
+    auto *ra = column(QT_TR_NOOP("Blocked Linux programs — kept off the internet"), "/usr/bin/curl  ·  /opt/app/  ·  firefox", apps_, appEdit_);
+    auto *bAppAdd = button(QT_TR_NOOP("Add"), ra);
     glyphs::button(bAppAdd, "plus");
-    auto *bAppBrowse = button("Browse…", ra);
+    auto *bAppBrowse = button(QT_TR_NOOP("Browse…"), ra);
     glyphs::button(bAppBrowse, "folder");
-    auto *bAppDel = button("Remove", ra, true);
+    auto *bAppDel = button(QT_TR_NOOP("Remove"), ra, true);
     glyphs::button(bAppDel, "trash");
-    auto *rl = column("Blacklist — addresses blocked for every program", "203.0.113.7  ·  198.51.100.0/24  ·  192.0.2.10 - 192.0.2.80", bl_, blEdit_);
-    auto *bBlAdd = button("Add", rl);
+    auto *rl = column(QT_TR_NOOP("Blacklist — addresses blocked for every program"), "203.0.113.7  ·  198.51.100.0/24  ·  192.0.2.10 - 192.0.2.80", bl_, blEdit_);
+    auto *bBlAdd = button(QT_TR_NOOP("Add"), rl);
     glyphs::button(bBlAdd, "plus");
-    auto *bBlMany = button("Add many…", rl);
+    auto *bBlMany = button(QT_TR_NOOP("Add many…"), rl);
     glyphs::button(bBlMany, "plus");
     bBlMany->setToolTip("Paste or load a list of addresses, CIDR blocks and ranges; they are banned as one group\n"
                         "that can be removed again with one click.");
-    auto *bSubs = button("Subscriptions…", rl);
+    auto *bSubs = button(QT_TR_NOOP("Subscriptions…"), rl);
     glyphs::button(bSubs, "list");
     bSubs->setToolTip("Published address lists (e.g. FireHOL) kept as one group each. Nothing is fetched until\n"
                       "you press Update now; the update asks for the administrator password once.");
-    auto *bBlDel = button("Remove", rl, true);
+    auto *bBlDel = button(QT_TR_NOOP("Remove"), rl, true);
     glyphs::button(bBlDel, "trash");
     auto *rulesBox = new QVBoxLayout;
     auto *bRulesOut = new QPushButton(tr("Export rules…"));
@@ -528,7 +572,18 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     hr->addLayout(rulesBox);
     connect(bRulesOut, &QPushButton::clicked, this, &NetPage::exportRules);
     connect(bRulesIn, &QPushButton::clicked, this, &NetPage::importRules);
-    tabs_->addTab(pr, "Rules");
+    if (theme::experimentalEnabled()) {
+        auto *lists = pr;
+        pr = new QWidget;
+        auto *vr = new QVBoxLayout(pr);
+        vr->setContentsMargins(6, 6, 6, 6);
+        hr->setContentsMargins(0, 0, 0, 0);
+        hr->setSpacing(theme::GAP_L);
+        for (int i = 0; i < 3; ++i) hr->setStretch(i, 1);
+        vr->addWidget(lists, 1);
+        pageparts::tablePage(vr, nullptr, {}, new pageparts::ActionBar(nullptr, pageparts::strip({bRulesOut, bRulesIn}), pageparts::strip({bSubs})));
+    }
+    tabs_->addTab(pr, tr("Rules"));
 
     // ── Wi-Fi ── (hidden until the status says this machine has a wireless interface)
     auto *pw = new QWidget;
@@ -776,9 +831,31 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     wifiNetNote->setWordWrap(true);
     vwn->addWidget(wifiNetNote);
     wifiPages_->addTab(pwn, tr("Nearby Networks"));
-    wifiTab_ = tabs_->addTab(pw, tr("Wi-Fi"));
+    const auto addWifiTab = [this, pw] {
+        wifiTab_ = tabs_->addTab(pw, tr("Wi-Fi"));
+        tabs_->setTabVisible(wifiTab_, false);
+    };
     glyphs::tabs(wifiPages_, {"wifi", "chip", "globe"});
-    tabs_->setTabVisible(wifiTab_, false);
+    if (theme::experimentalEnabled()) {
+        using namespace pageparts;
+        // Its own tabs stand where the other tabs have their row; the texts stay as the source of Copy details.
+        const auto facts = [this](QVBoxLayout *page, QLabel *source) {
+            source->hide();
+            auto *table = new Facts({tr("Reading"), tr("Value")});
+            page->insertWidget(0, table, 1);
+            page->setContentsMargins(0, theme::GAP_S, 0, 0);
+            page->setStretch(page->count() - 1, 0);
+            return table;
+        };
+        wifiFacts_ = facts(vwc, wifiText_);
+        wifiHwFacts_ = facts(vwh, wifiHw_);
+        vwn->setContentsMargins(0, theme::GAP_S, 0, 0);
+        centred({wifiNote});
+        tablePage(vwn, nullptr, {wifiNetInfo_, wifiNetNote}, nullptr);
+        // They belong to the list of networks, so they show it.
+        for (QPushButton *key : {bWifiNets, wifiRescan_}) connect(key, &QPushButton::clicked, this, [this] { wifiPages_->setCurrentIndex(2); });
+        tablePage(vw, nullptr, {}, new ActionBar(strip({wifiIfaceLabel_, wifiIface_}), new Keys(bWifiNets, wifiRescan_, channelView), bWifiCopy));
+    } else addWifiTab();  // Experimental: the last tab, see below
     connect(wifiIface_, &QComboBox::activated, this, [this] {
         resetWifiAdapterView();
         refreshWifi();
@@ -929,7 +1006,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); update(); dlg.exec();
     });
-    auto *bExpT = button("Export…", rt);
+    auto *bExpT = button(QT_TR_NOOP("Export…"), rt);
     glyphs::button(bExpT, "export");
     vt->addLayout(rt);
     trafficTree_ = makeTree({tr("Day"), tr("Program"), tr("Sent"), tr("Received"), tr("Connections")});
@@ -938,6 +1015,9 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     trafficTree_->setColumnWidth(2, 110);
     trafficTree_->setColumnWidth(3, 110);
     vt->addWidget(trafficTree_, 1);
+    if (theme::experimentalEnabled())
+        pageparts::tablePage(vt, (new pageparts::ActionBar(nullptr, trafficMode_, nullptr))->bare(pageparts::HEAD_ROW), {trafficInfo_},
+                             new pageparts::ActionBar(nullptr, pageparts::primary(chartTraffic), bExpT));
     trafficTab_ = tabs_->addTab(pt, tr("Traffic"));
     connect(trafficMode_, &QComboBox::currentIndexChanged, this, [this] { trafficSeen_ = QDateTime(); trafficTree_->clear(); fillTraffic(); });
     connect(bExpT, &QPushButton::clicked, this, [this] { exportTree(trafficTree_, QStringLiteral("traffic")); });
@@ -966,7 +1046,7 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     bPortClose->setToolTip(tr("Firewall: block incoming connections to the selected port. The program keeps running."));
     bPortDefault->setToolTip(tr("Firewall: remove this port's own rules, so the default incoming policy decides."));
     for (QPushButton *b : {bPortOpen, bPortLan, bPortClose, bPortDefault}) rp->addWidget(b);
-    auto *bExpP = button("Export…", rp);
+    auto *bExpP = button(QT_TR_NOOP("Export…"), rp);
     glyphs::button(bExpP, "export");
     vp->addLayout(rp);
     ports_ = makeTree({tr("Program"), tr("Proto"), tr("Port"), tr("Bound to"), tr("Bind scope"), tr("Usually"), tr("Saved firewall"), tr("PID"), tr("UID"), tr("Family")});
@@ -981,6 +1061,8 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     portsNote->setProperty("role", "muted");
     portsNote->setWordWrap(true);
     vp->addWidget(portsNote);
+    if (theme::experimentalEnabled())
+        pageparts::tablePage(vp, portsInfo_, {portsNote}, new pageparts::ActionBar(bPortClose, new pageparts::Keys(bPortLan, bPortOpen, bPortDefault), bExpP));
     portsTab_ = tabs_->addTab(pp, tr("Open Ports"));
     connect(bExpP, &QPushButton::clicked, this, [this] { exportTree(ports_, QStringLiteral("open-ports")); });
     connect(bPortOpen, &QPushButton::clicked, this, [this] { setPortState(QStringLiteral("open")); });
@@ -1000,7 +1082,8 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     // ── Lookup ── whois, DNS, port check, ping, traceroute
     lookup_ = new LookupTab([this](const QJsonObject &req, std::function<void(const QJsonObject &)> done, int ms) { runUser(req, std::move(done), ms); });
     tabs_->addTab(lookup_, tr("Lookup"));
-    glyphs::tabs(tabs_, {"link", "missing", "list", "checklist", "wifi", "pulse", "plug", "shield", "lens"});
+    if (theme::experimentalEnabled()) addWifiTab();
+    glyphs::tabs(tabs_, {"link", "missing", "list", "checklist", "pulse", "plug", "shield", "lens", "wifi"});
 
     rememberColumns(conns_, QStringLiteral("connections"));
     rememberColumns(blocked_, QStringLiteral("blocked"));
@@ -1658,7 +1741,7 @@ void NetPage::filterConns(bool rebuilt, const QString &keep) {
 void NetPage::resetBlocked() {
     blocked_->clear();
     rows_.clear();
-    tabs_->setTabText(1, QStringLiteral("Blocked"));
+    tabs_->setTabText(1, tr("Blocked"));
 }
 
 /// Moves the block log rows that were seen again to the top and adds the new ones (keys oldest first).
@@ -1687,7 +1770,7 @@ void NetPage::showBlocked(const QStringList &keys) {
         rows_.remove(old->data(0, KeyRole).toString());
         delete old;
     }
-    tabs_->setTabText(1, rows_.isEmpty() ? QStringLiteral("Blocked") : QStringLiteral("Blocked (%1)").arg(rows_.size()));
+    tabs_->setTabText(1, rows_.isEmpty() ? tr("Blocked") : tr("Blocked (%1)").arg(rows_.size()));
 }
 
 // The newest MAX_LOG_ROWS records with a remote address among the whole lines of f from `from` on,
@@ -2130,12 +2213,22 @@ void NetPage::resetWifiAdapterView() {
     wifiScanSnapshot_ = {};
     wifiScanReceived_ = {};
     wifiScanTick_.reset();
-    wifiText_->clear();
-    wifiHw_->clear();
+    setWifiText({});
+    setWifiHardware({});
     wifiNetInfo_->clear();
     wifiNets_->clear();
     wifiCanRescan_ = false;
     wifiRescan_->setEnabled(false);
+}
+
+void NetPage::setWifiText(const QString &lines) {
+    wifiText_->setText(lines);
+    if (wifiFacts_) wifiFacts_->setLines(lines);
+}
+
+void NetPage::setWifiHardware(const QString &lines) {
+    wifiHw_->setText(lines);
+    if (wifiHwFacts_) wifiHwFacts_->setLines(lines);
 }
 
 void NetPage::refreshWifi() {
@@ -2151,7 +2244,7 @@ void NetPage::refreshWifi() {
             return;
         }
         if (!stamp.isEmpty() && iface == str(w, "iface") && stamp != wifiAdapterStamp(iface)) {
-            wifiText_->setText(tr("The wireless adapter changed during capture."));
+            setWifiText(tr("The wireless adapter changed during capture."));
             return;
         }
         applyWifi(w);
@@ -2183,7 +2276,7 @@ void NetPage::applyWifi(const QJsonObject &w) {
     if (wifiTab_ < 0) return;
     if (!w.value(QStringLiteral("present")).isBool()) {
         const auto error = str(w, "error");
-        wifiText_->setText(error.isEmpty() ? tr("No answer from the helper.") : error.toHtmlEscaped());
+        setWifiText(error.isEmpty() ? tr("No answer from the helper.") : error.toHtmlEscaped());
         return;
     }
     const bool present = w.value(QLatin1String("present")).toBool();
@@ -2216,15 +2309,15 @@ void NetPage::applyWifi(const QJsonObject &w) {
     wifiIface_->setVisible(names.size() > 1);
     wifiIfaceLabel_->setVisible(names.size() > 1);
     if (!w.value(QLatin1String("ok")).toBool()) {
-        wifiText_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::DANGER), str(w, "error").toHtmlEscaped()));
+        setWifiText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::DANGER), str(w, "error").toHtmlEscaped()));
         return;
     }
     if (!w.value(QLatin1String("iw")).toBool()) {
-        wifiText_->setText(tr("Install <code>iw</code> to read the Wi-Fi link of %1.").arg(iface));
+        setWifiText(tr("Install <code>iw</code> to read the Wi-Fi link of %1.").arg(iface));
         return;
     }
     if (!w.value(QLatin1String("connected")).toBool()) {
-        wifiText_->setText(tr("%1: not connected to a Wi-Fi network.").arg(iface));
+        setWifiText(tr("%1: not connected to a Wi-Fi network.").arg(iface));
         return;
     }
     const auto num = [&w](const char *k, int prec) {
@@ -2276,7 +2369,7 @@ void NetPage::applyWifi(const QJsonObject &w) {
                      tr("%n Wi-Fi firmware event(s) from this boot found in saved logs (Health → Monitor).", nullptr, fw));
     if (warn.isEmpty() && !fw && wifiSignal(w.value(QStringLiteral("signal_dbm"))) && w.value(QStringLiteral("tx_packets")).toInteger() > 0)
         lines << QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::OK), tr("The link looks healthy."));
-    wifiText_->setText(lines.join(QStringLiteral("<br>")));
+    setWifiText(lines.join(QStringLiteral("<br>")));
 }
 
 void NetPage::refreshWifiHw() {
@@ -2292,7 +2385,7 @@ void NetPage::refreshWifiHw() {
         if (h.value(QStringLiteral("ok")).toBool() && h.value(QStringLiteral("present")).toBool()
             && ((!iface.isEmpty() && iface != str(h, "iface")) || (!expected.isEmpty() && expected != live)
                 || (!reported.isEmpty() && reported != live))) {
-            wifiHw_->setText(tr("The wireless adapter changed during capture."));
+            setWifiHardware(tr("The wireless adapter changed during capture."));
             return;
         }
         applyWifiHw(h);
@@ -2302,11 +2395,11 @@ void NetPage::refreshWifiHw() {
 /// The adapter, its driver and what the radio is allowed to do. Rarely changes, so it is read when the page opens.
 void NetPage::applyWifiHw(const QJsonObject &h) {
     if (!h.value(QLatin1String("ok")).toBool()) {
-        wifiHw_->setText(h.isEmpty() ? tr("No answer from the helper.") : str(h, "error").toHtmlEscaped());
+        setWifiHardware(h.isEmpty() ? tr("No answer from the helper.") : str(h, "error").toHtmlEscaped());
         return;
     }
     if (!h.value(QStringLiteral("present")).toBool()) {
-        wifiHw_->setText(tr("No wireless adapter is available."));
+        setWifiHardware(tr("No wireless adapter is available."));
         return;
     }
     const auto text = [&h](const char *k) { return str(h, k).toHtmlEscaped(); };
@@ -2358,7 +2451,7 @@ void NetPage::applyWifiHw(const QJsonObject &h) {
     if (!modes.isEmpty()) lines << wifiLine(tr("Can work as"), modes.join(QStringLiteral(", ")).toHtmlEscaped());
     if (!h.value(QLatin1String("iw")).toBool())
         lines << tr("Install <code>iw</code> to read bands, regulatory country and power save.");
-    wifiHw_->setText(lines.join(QStringLiteral("<br>")));
+    setWifiHardware(lines.join(QStringLiteral("<br>")));
 }
 
 void NetPage::refreshWifiNets() {
