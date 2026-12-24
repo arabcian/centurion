@@ -15333,9 +15333,6 @@ Kırmızı ! işaretli seçenekler sistemin açılmasını engelleyebilir. Her s
         <message><source>✓ found</source><translation>✓ bulundu</translation></message>
         <message><source>✗ missing</source><translation>✗ yok</translation></message>
         <message><source>%1 (live)</source><translation>%1 (geçerli)</translation></message>
-        <message><source>Allowed range: %1 – %2</source><translation>İzin verilen aralık: %1 – %2</translation></message>
-        <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>
-        <message><source>Value in the presets</source><translation>Ön ayarlardaki değeri</translation></message>
         <message><source>&quot;%1&quot; has no recorded goal. Which goal should the measurement be judged by (with that goal&apos;s default weights)?</source><translation>&quot;%1&quot; için kayıtlı hedef yok. Ölçüm hangi hedefe göre (o hedefin varsayılan ağırlıklarıyla) değerlendirilsin?</translation></message>
         <message><source>Against the boot value: %1</source><translation>Açılış değerine göre: %1</translation></message>
         <message><source>Also plan for my own weights (%1)</source><translation>Kendi ağırlıklarım için de planla (%1)</translation></message>
@@ -52379,6 +52376,9 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Every value of this preset is in place.</source><translation>Bu ön ayarın bütün değerleri yerinde.</translation></message>
         <message numerus="yes"><source>%n go(es) back to stock.</source><translation><numerusform>%n tanesi stoka dönüyor.</numerusform></translation></message>
         <message numerus="yes"><source>%n setting(s) found on the tuning pages of System tools.</source><translation><numerusform>Sistem araçlarının ayar sayfalarında %n ayar bulundu.</numerusform></translation></message>
+        <message><source>Allowed</source><translation>İzin verilen</translation></message>
+        <message><source>Value in the presets</source><translation>Ön ayarlardaki değeri</translation></message>
+        <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>
     </context>
     <context>
         <name>TuneReasons</name>

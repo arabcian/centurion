@@ -3196,7 +3196,7 @@ pub fn forecast(goal: Goal, p: &Profile, values: &Map<String, Value>, table: boo
             }
         }
     }
-    let unknown: Vec<&&String> = changed.iter().filter(|k| owner(k).is_none_or(|m| !placed.contains(&m))).collect();
+    let unknown: Vec<&&String> = changed.iter().filter(|k| owner(k).map_or(true, |m| !placed.contains(&m))).collect();
     let mut out = json!({"ok": true, "calibrated": true, "changed": changed.len(), "change": change, "now": total, "then": after, "per_key": per, "unknown": unknown});
     // A model row that stands for several settings, so a reader of the reply needs no list of its own.
     let groups: Map<String, Value> = names.iter().filter(|m| !group_rows(m).is_empty()).map(|m| (m.clone(), json!(group_rows(m)))).collect();
@@ -3221,7 +3221,7 @@ pub fn forecast_req(req: &Value) -> Value {
         _ => return json!({"ok": false, "error": "values must be an object of known settings"}),
     };
     let mut p = Profile::gather();
-    if p.calibration.as_ref().is_none_or(|c| c.rows.is_empty()) { return json!({"ok": true, "calibrated": false}); }
+    if p.calibration.as_ref().map_or(true, |c| c.rows.is_empty()) { return json!({"ok": true, "calibrated": false}); }
     p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
     if let Some(c) = p.calibration.as_mut() { c.merge_hyp_cache(); c.use_fit_store(); }
     let _ = prefit(goal, &p);

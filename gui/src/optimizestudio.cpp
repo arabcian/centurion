@@ -228,7 +228,7 @@ QWidget *Page::buildTabRow() {
 }
 
 void Page::resizeEvent(QResizeEvent *e) { QWidget::resizeEvent(e); arrange(); }
-void Page::showEvent(QShowEvent *e) { QWidget::showEvent(e); arrange(); updateSoon(); forecastSoon(); }
+void Page::showEvent(QShowEvent *e) { QWidget::showEvent(e); arrange(); update_(); forecastSoon(); }
 
 void Page::arrange() {
     const int side = width() >= ROOMY ? 264 : 212;
@@ -291,7 +291,7 @@ void Page::updateSoon() { if (!updateTimer_.isActive()) updateTimer_.start(); }
 
 void Page::update_() {
     updateTimer_.stop();
-    if (!isVisible() && !homeBars_.isEmpty()) { updateBars(); forecastSoon(); return; }
+    if (!isVisible()) { updateBars(); forecastSoon(); return; }
     loadHistory();
     fillGroups();
     if (view_ == View::Settings && page_ < 0) { listRows(true); about(); }

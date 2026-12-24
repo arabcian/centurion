@@ -98,7 +98,7 @@ pub fn worker(id: &str) -> i32 {
             std::thread::sleep(Duration::from_millis(left.min(500) as u64));
         }
         let _ = locked(|_| json!({"ok": true}));
-        if load().is_none_or(|t| t.id != id) {
+        if load().map_or(true, |t| t.id != id) {
             tune::write_debugfs_snapshot();
             centurion_helpers::stability::record_now();
             return 0;

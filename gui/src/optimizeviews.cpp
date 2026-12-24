@@ -452,10 +452,25 @@ void Page::about() {
     if (!r->current.isEmpty()) fact(about_, tr("Now"), shown(*r, r->current));
     else if (r->debugfs && r->available) fact(about_, tr("Now"), tr("readable by root only"));
     if (const QString boot = text(tab_->boot_.value("values").toObject().value(id)); !boot.isEmpty()) fact(about_, tr("Written at boot"), shown(*r, boot));
-    if (const QString name = tab_->state_.value("preset").toString(); !name.isEmpty())
-        if (const QString v = text(tab_->presetObject(name).value("values").toObject().value(id)); !v.isEmpty()) fact(about_, name, shown(*r, tab_->canonicalCcd(v)));
     if (pending(*r)) fact(about_, tr("Waiting"), shown(*r, wanted));
+    if (r->kind == QLatin1String("int") && r->available) fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(r->min).arg(r->max));
     if (r->liveTip.contains(QLatin1Char('\n'))) words(about_, r->liveTip.section(QLatin1Char('\n'), 1), "muted")->setTextFormat(Qt::PlainText);
+
+    // Which presets set it, and to what: one line per value, in the order of the presets.
+    QStringList given;
+    QHash<QString, QStringList> givers;
+    for (const QString &name : tab_->presetNames()) {
+        const QJsonObject preset = tab_->presetObject(name);
+        QString v = text(preset.value("values").toObject().value(id));
+        // A stored value of a drive belongs to the drive it was saved for, not to whatever has its name now.
+        if (v.isEmpty() || (r->storageBound && (r->storageTarget.isEmpty() || preset.value("storage_targets").toObject().value(id).toString() != r->storageTarget))) continue;
+        v = tab_->canonicalCcd(v);
+        if (!givers.contains(v)) given << v;
+        givers[v] << name;
+    }
+    caption(about_, tr("Value in the presets"));
+    if (given.isEmpty()) words(about_, tr("No preset sets this."), "muted");
+    for (const QString &v : std::as_const(given)) fact(about_, shown(*r, v), givers.value(v).join(QStringLiteral(", ")));
 
     QStringList paths;
     for (const auto &p : r->last.value("paths").toArray()) paths << p.toString();

@@ -8,11 +8,14 @@
 #include <QLineEdit>
 #include "../src/notifyprefs.h"
 #include "../src/optimizetab.h"
+#include "../src/knobrow.h"
+#include "../src/int64spinbox.h"
 #include "../src/launcherwatch.h"
 #include "../src/smartwatch.h"
 #include <QCheckBox>
 #include <QSpinBox>
 #include <QToolTip>
+#include <QElapsedTimer>
 #include <QHelpEvent>
 #include "../src/scenes.h"
 #include "../src/smartpage.h"
@@ -2524,7 +2527,7 @@ static void optimizeLazyTest() {
     qputenv("XDG_CONFIG_HOME", root.path().toLocal8Bit());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
     QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
-    qputenv("CENTURION_UI", "experimental");
+    qputenv("CENTURION_UI", "classic");
     theme::load();
     theme::apply(*qApp);
     const QString describe = root.filePath(QStringLiteral("describe.json"));
@@ -2561,68 +2564,74 @@ static void optimizeLazyTest() {
         QCoreApplication::processEvents();
         CHECK(includes() == 3);
         QPushButton *changed = nullptr;
-        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Select changed")) changed = b;
+        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Changed")) changed = b;
         CHECK(changed);
         changed->click();  // every page, the Network tools page too
         CHECK(includes() == 4);
-        // The key names as many settings as Apply takes: the Network tools row counts too.
-        for (QWidget *w : QApplication::allWidgets())
-            if (auto *box = qobject_cast<QCheckBox *>(w); box && box->toolTip() == QStringLiteral("Include in Apply, Save and boot preset")) box->setChecked(true);
-        QCoreApplication::processEvents();
-        QStringList keys;
-        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text().startsWith(QStringLiteral("Apply "))) keys << b->text();
-        CHECK(keys.contains(QStringLiteral("Apply 4 settings")));
         // System tools pages live in Health in the window; here nobody owns them.
         for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
     }
+    // The Experimental page: the same rule for its rows, and the panel at the right says what the presets set.
+    qputenv("CENTURION_UI", "experimental");
+    theme::load();
+    theme::apply(*qApp);
+    CHECK(theme::experimentalEnabled());
+    const auto rows = [] {
+        QStringList keys;
+        for (QWidget *w : QApplication::allWidgets())
+            if (auto *row = qobject_cast<knobs::Row *>(w)) keys << row->face().title;
+        keys.sort();
+        return keys;
+    };
+    CHECK(QDir().mkpath(OptimizeTab::presetsDir()));
+    for (const auto &[name, value] : {std::pair{"Mine", "60"}, std::pair{"Other", "35"}, std::pair{"Third", "35"}}) {
+        QFile preset(OptimizeTab::presetsDir() + QStringLiteral("/%1.json").arg(QLatin1String(name)));
+        CHECK(preset.open(QIODevice::WriteOnly));
+        preset.write(QByteArray(R"({"values":{"vm.swappiness":)") + value + "}}");
+    }
     {
         OptimizeTab tab;
+        CHECK(rows().isEmpty());  // nothing shown yet
+        tab.resize(1700, 900);
         tab.show();
         QCoreApplication::processEvents();
+        CHECK(rows() == QStringList{QStringLiteral("Frequency governor")});  // the current group: CPU
         auto *search = tab.findChild<QLineEdit *>(QStringLiteral("optimizeSettingSearch"));
-        CHECK(search && includes() == 1);
+        CHECK(search);
         search->setText(QStringLiteral("swappiness"));
-        Q_EMIT search->returnPressed();
-        QCoreApplication::processEvents();
-        CHECK(tab.findChild<QTabWidget *>()->tabText(tab.findChild<QTabWidget *>()->currentIndex()).startsWith(QStringLiteral("Memory")));
-        CHECK(includes() == 4);
-        for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
-    }
-    {   // Beside the explanation panel the tooltip says what the presets set; without the panel it explains the setting.
-        CHECK(QDir().mkpath(OptimizeTab::presetsDir()));
-        for (const auto &[name, value] : {std::pair{"Mine", "60"}, std::pair{"Other", "35"}, std::pair{"Third", "35"}}) {
-            QFile preset(OptimizeTab::presetsDir() + QStringLiteral("/%1.json").arg(QLatin1String(name)));
-            CHECK(preset.open(QIODevice::WriteOnly));
-            preset.write(QByteArray(R"({"values":{"vm.swappiness":)") + value + "}}");
-        }
-        OptimizeTab tab;
-        tab.resize(1700, 700);
-        tab.show();
-        QCoreApplication::processEvents();
-        auto *groups = tab.findChild<QTabWidget *>();
-        for (int i = 0; i < groups->count(); ++i)
-            if (groups->tabText(i).startsWith(QStringLiteral("Memory"))) groups->setCurrentIndex(i);
-        QCoreApplication::processEvents();
+        QElapsedTimer waited;
+        waited.start();
+        while (!rows().contains(QStringLiteral("Swap tendency")) && waited.elapsed() < 3000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        knobs::Row *found = nullptr;
+        for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible()) { CHECK(!found); found = row; }
+        CHECK(found && found->face().title == QStringLiteral("Swap tendency"));
         QWidget *editor = nullptr;
-        for (auto *spin : tab.findChildren<QAbstractSpinBox *>())
-            if (spin->property("settingKey").toString() == QStringLiteral("vm.swappiness")) editor = spin;
-        CHECK(editor && editor->toolTip().contains(QStringLiteral("vm.swappiness")));
-        const auto hover = [&] {
-            QToolTip::hideText();
-            const QPoint at = editor->rect().center();
-            QHelpEvent help(QEvent::ToolTip, at, editor->mapToGlobal(at));
-            QApplication::sendEvent(editor, &help);
-            return QToolTip::text();
-        };
-        const QString presets = hover();
-        CHECK(!presets.contains(QStringLiteral("vm.swappiness")));
-        CHECK(presets.contains(QStringLiteral("<b>60 (live)</b>")) && presets.contains(QStringLiteral("Mine</td>")));  // built-in presets come first
-        CHECK(presets.contains(QStringLiteral("<b>35</b></td><td>Other, Third")));
-        CHECK(presets.contains(QStringLiteral("Allowed range: 0 – 200")));
-        tab.resize(900, 700);
+        for (auto *spin : found->findChildren<QAbstractSpinBox *>()) editor = spin;
+        CHECK(editor);
+        Q_EMIT found->picked(true);
         QCoreApplication::processEvents();
-        CHECK(hover() == editor->toolTip());
-        for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
+        QStringList said;
+        for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible()) said << l->text();
+        CHECK(said.contains(QStringLiteral("Value in the presets")) && said.contains(QStringLiteral("Other, Third")));
+        CHECK(std::any_of(said.cbegin(), said.cend(), [](const QString &t) { return t.endsWith(QStringLiteral("Mine")); }));  // built-in presets come first
+        CHECK(said.contains(QStringLiteral("0 – 200")));
+        // The key names as many settings as Apply takes: none while nothing differs, then the changed one.
+        const auto counted = [&] {
+            for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text().startsWith(QStringLiteral("Apply 1 "))) return true;
+            return false;
+        };
+        CHECK(!counted());
+        auto *number = qobject_cast<Int64SpinBox *>(editor);
+        CHECK(number);
+        number->setValue(35);
+        QCoreApplication::processEvents();
+        CHECK(counted());
+        number->setValue(60);
+        QCoreApplication::processEvents();
+        CHECK(!counted());
+        QList<QWidget *> owned;  // all of them first: a new page reads the boot line of the others
+        for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
+        qDeleteAll(owned);
     }
     qunsetenv("CENTURION_TUNE_FAKE");
 }
