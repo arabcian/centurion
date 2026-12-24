@@ -1352,7 +1352,7 @@ void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out) {
     const auto hctm = [](const Side &s) -> std::optional<QPair<double, double>> {
         const auto t1 = number(s.thermal.value("tmt1_k")), t2 = number(s.thermal.value("tmt2_k"));
         if (!t1 || !t2) return {};
-        return QPair{*t1, *t2};
+        return QPair<double, double>{*t1, *t2};
     };
     const auto shownHctm = [](const std::optional<QPair<double, double>> &value) {
         if (!value) return Text::tr("Unknown");

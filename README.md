@@ -102,7 +102,7 @@ Copy [`packaging/gentoo/sys-power/centurion/`](packaging/gentoo/sys-power/centur
 sudo emerge --ask =sys-power/centurion-9999
 ```
 
-This live ebuild builds from git and installs dependencies according to USE flags. External tools not available in the main Gentoo repository can be installed separately.
+This live ebuild builds from git and installs dependencies according to USE flags. With `lto` or `pgo` set it builds with clang and lld (pulled in as build dependencies); without them it uses your own compiler. External tools not available in the main Gentoo repository can be installed separately.
 
 ### Arch Linux (AUR)
 
