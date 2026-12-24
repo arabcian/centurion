@@ -567,7 +567,8 @@ void OptimizeTab::buildUi() {
     connect(gameBtn_, &QPushButton::clicked, this, &OptimizeTab::useForGames);
     connect(bootBtn_, &QPushButton::clicked, this, [this] { setBoot(); });
     connect(bootClear_, &QPushButton::clicked, this, &OptimizeTab::clearBoot);
-    auto *summary = muted({});
+    QLabel *summary = studio ? new pageparts::Line : muted({});
+    if (studio) summary->setProperty("role", "muted");
     connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this, summary] {
         const QString n = presetCombo_->currentData().toString();
         const bool isGamePreset = !n.isEmpty() && n == gamePreset();
@@ -681,7 +682,8 @@ void OptimizeTab::buildUi() {
     fieldBtn->setToolTip(QCoreApplication::translate("OptimizeTab", "Import FLM or MangoHud frame-time logs from your own recorded game sessions. "
         "This does not modify hardware settings; matching A/B game sessions are needed before they affect the model."));
     connect(fieldBtn, &QPushButton::clicked, this, &OptimizeTab::importFieldData);
-    calLabel_ = muted({});
+    calLabel_ = studio ? new pageparts::Line : muted({});
+    if (studio) calLabel_->setProperty("role", "muted");
     calLabel_->setTextFormat(Qt::PlainText);
     autoRow->addWidget(autoLbl);
     autoRow->addWidget(autoGoal_);
@@ -1225,17 +1227,20 @@ void OptimizeTab::buildUi() {
         auto *autoLeft = strip({autoGoal_, autoCtx_, autoMode_, autoBtn_}), *autoRight = strip({autoExploreBtn_, weightsBtn, fieldBtn, calBtn, inspectMenu});
         while (QLayoutItem *item = autoRow->takeAt(0)) { if (item->widget() && item->widget()->parentWidget() == pbox) delete item->widget(); delete item; }
         delete autoRow;
-        for (QWidget *w : {autoLeft, autoRight}) w->hide();
-        top->addWidget((new ActionBar(strip({presetLeft, autoLeft}, 0), workflowTabs, strip({presetRight, autoRight}, 0)))->bare());
-        summary->setAlignment(Qt::AlignCenter);
-        calLabel_->setAlignment(Qt::AlignCenter);
-        summary->setWordWrap(true);
+        // The picture instead of the sign: a sign the font lacks made this key twice as tall as its neighbours.
+        bootBtn_->setText(tr("Apply at Boot"));
+        glyphs::button(bootBtn_, "power");
+        auto *leftKeys = new Swap(presetLeft, autoLeft, Qt::AlignLeft), *rightKeys = new Swap(presetRight, autoRight, Qt::AlignRight);
+        top->addWidget((new ActionBar(leftKeys, workflowTabs, rightKeys))->bare());
         calLabel_->hide();
         top->addWidget(summary);
         top->addWidget(calLabel_);
-        connect(workflowTabs, &QTabBar::currentChanged, this, [this, summary, presetLeft, presetRight, autoLeft, autoRight](int index) {
-            for (QWidget *w : {presetLeft, presetRight, static_cast<QWidget *>(summary)}) w->setVisible(index == 0);
-            for (QWidget *w : {autoLeft, autoRight, static_cast<QWidget *>(calLabel_)}) w->setVisible(index == 1);
+        connect(workflowTabs, &QTabBar::currentChanged, this, [this, summary, leftKeys, rightKeys](int index) {
+            leftKeys->setCurrentIndex(index);
+            rightKeys->setCurrentIndex(index);
+            // Out before in: for a moment both lines would push the page down.
+            (index ? summary : calLabel_)->hide();
+            (index ? calLabel_ : summary)->show();
         });
         pbox->hide();
         pbox->setParent(this);
@@ -1259,7 +1264,19 @@ void OptimizeTab::buildUi() {
 
         // Groups | their settings | the setting under the pointer.
         rail_ = new tunerail::Rail(groups_);
+        // Every group keeps the row of tabs at one height and one width, those without tabs too.
         partsHost_ = strip({}, 0);
+        auto *strut = new QTabBar;
+        strut->addTab(QStringLiteral("X"));
+        strut->setFixedWidth(1);
+        strut->setEnabled(false);
+        strut->setFocusPolicy(Qt::NoFocus);
+        strut->setObjectName(QStringLiteral("tabStrut"));
+        auto keep = strut->sizePolicy();
+        keep.setRetainSizeWhenHidden(true);
+        strut->setSizePolicy(keep);
+        strut->hide();
+        partsHost_->layout()->addWidget(strut);
         filterHost_ = strip({}, 0);
         auto *panel = new QFrame;
         panel->setObjectName(QStringLiteral("tunePanel"));
@@ -1316,6 +1333,7 @@ void OptimizeTab::buildUi() {
             line->addWidget(caption);
             line->addWidget(aboutFacts_[i], 1);
             column->addWidget(fact);
+            aboutRows_[i] = fact;
         }
         box->hide();
         auto *work = new QHBoxLayout;
@@ -1786,7 +1804,12 @@ void OptimizeTab::placeAbout() {
     rail_->setVisible(roomy);
     groups_->tabBar()->setVisible(!roomy);
     for (QWidget *w : {static_cast<QWidget *>(rail_), about_}) if (w->minimumWidth() != side) w->setFixedWidth(side);
-    about_->setVisible(section.isValid() && width() >= ABOUT_WIDTH);
+    // The pages without settings keep the panel: it explains the page, and the middle stays where it is.
+    about_->setVisible(width() >= ABOUT_WIDTH);
+    for (QFrame *fact : aboutRows_) fact->setVisible(section.isValid());
+    if (!section.isValid()) hostTabs();
+    for (auto it = pageTabs_.cbegin(); it != pageTabs_.cend(); ++it) it.value()->setVisible(!section.isValid() && it.key() == groups_->currentWidget());
+    fitParts();
     for (int i = 0; i < sections_.size(); ++i)
         for (QWidget *w : {sections_.at(i).parts, sections_.at(i).filter})
             if (w) w->setVisible(section.isValid() && section.toInt() == i);
@@ -1796,6 +1819,7 @@ void OptimizeTab::placeAbout() {
         for (Row &r : rows_) if (r.name && r.home.isEmpty()) updateRowPresentation(r);
     }
     if (about_->isHidden()) return;
+    if (!section.isValid()) { aboutPage(); return; }
     const auto open = [&section](const Row &r) {
         return r.section == section.toInt() && (!r.parts || !r.parts->isEnabled() || r.parts->currentIndex() == r.part);
     };
@@ -1805,6 +1829,75 @@ void OptimizeTab::placeAbout() {
         if (open(r)) shown = &r;
     }
     showAbout(shown ? shown->key : QString());
+}
+
+static QString rowPart(const QString &group, const QString &home, const QString &key);
+
+/// Game Launch, Boot Options and Calibration have tabs of their own: they stand in the row where the groups have theirs.
+void OptimizeTab::hostTabs() {
+    QWidget *page = groups_->currentWidget();
+    if (!page || pageTabs_.contains(page)) return;
+    if (auto *lazy = dynamic_cast<LazyWidget *>(page); lazy && isVisible()) lazy->content();
+    auto *inner = page->findChild<QTabWidget *>();
+    if (!inner) return;
+    auto *bar = new QTabBar;
+    bar->setObjectName(QStringLiteral("settingParts"));
+    bar->setDrawBase(false);
+    bar->setExpanding(false);
+    for (int i = 0; i < inner->count(); ++i) bar->addTab(inner->tabText(i));
+    bar->setCurrentIndex(inner->currentIndex());
+    inner->tabBar()->hide();
+    static_cast<QHBoxLayout *>(partsHost_->layout())->addWidget(bar, 1, Qt::AlignCenter);
+    pageTabs_.insert(page, bar);
+    connect(bar, &QTabBar::currentChanged, inner, &QTabWidget::setCurrentIndex);
+    connect(inner, &QTabWidget::currentChanged, bar, &QTabBar::setCurrentIndex);
+    connect(inner, &QTabWidget::currentChanged, this, &OptimizeTab::placeAbout);
+}
+
+/// The row of tabs takes the width of the widest one, so the search and the filter beside it never change their place.
+void OptimizeTab::fitParts() {
+    int widest = 0;
+    for (const RowSection &s : std::as_const(sections_)) if (s.home.isEmpty()) {
+        if (!s.parts && s.partsWidth < 0) {
+            QTabBar probe(partsHost_);
+            probe.setObjectName(QStringLiteral("settingParts"));
+            probe.setDrawBase(false);
+            probe.setExpanding(false);
+            QStringList names;
+            for (const Row &r : std::as_const(rows_))
+                if (&sections_.at(std::max(0, r.section)) == &s)
+                    if (const QString part = rowPart(r.group, s.home, r.key); !part.isEmpty() && !names.contains(part)) names << part;
+            for (const QString &name : std::as_const(names)) probe.addTab(name);
+            probe.ensurePolished();  // the style sheet gives the tabs their padding
+            s.partsWidth = names.size() > 1 ? probe.sizeHint().width() : 0;
+        }
+        widest = std::max(widest, s.parts ? s.parts->sizeHint().width() : s.partsWidth);
+    }
+    for (QTabBar *bar : std::as_const(pageTabs_)) widest = std::max(widest, bar->sizeHint().width());
+    const int inside = partsHost_->parentWidget()->width();
+    // In a window too narrow for it the tabs scroll, instead of making the page wider than the window.
+    const int beside = (rail_->isHidden() ? 0 : rail_->minimumWidth() + theme::GAP_M) + (about_->isHidden() ? 0 : about_->minimumWidth() + theme::GAP_M);
+    const int room = std::max(240, width() - beside - 80);  // 80: the margins of the page and the panel, a scroll bar
+    widest = std::min(widest + 2, room);
+    if (partsHost_->maximumWidth() != room) partsHost_->setMaximumWidth(room);
+    if (partsHost_->minimumWidth() != widest) partsHost_->setMinimumWidth(widest);
+    const int side = std::clamp((inside - widest) / 2 - theme::GAP_M, 190, 270);
+    if (settingSearch_->width() != side) settingSearch_->setFixedWidth(side);
+}
+
+/// What the open page is about: its open tab may say it ("aboutTitle", "aboutText"), else the page does.
+void OptimizeTab::aboutPage() {
+    QWidget *page = groups_->currentWidget();
+    aboutKey_.clear();
+    aboutKeyLine_->clear();
+    const auto *inner = page ? page->findChild<QTabWidget *>() : nullptr;
+    const QWidget *tab = inner ? inner->currentWidget() : nullptr;
+    const QWidget *from = tab && tab->property("aboutText").isValid() ? tab : page;
+    aboutTitle_->setText(from && from->property("aboutTitle").isValid() ? from->property("aboutTitle").toString() : groups_->tabText(groups_->currentIndex()));
+    QString html;
+    if (from) for (const QString &part : from->property("aboutText").toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+        html += QStringLiteral("<p style='color:%1'>%2</p>").arg(QLatin1String(theme::FG), part.toHtmlEscaped());
+    aboutText_->setText(html);
 }
 
 void OptimizeTab::showAbout(const QString &key) {
@@ -2294,6 +2387,12 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     // and a long freeze right after start, almost all of them on pages that were never opened.
     for (const RowSection &old : std::as_const(sections_)) for (QWidget *w : {old.parts, old.filter}) if (w) { w->hide(); w->deleteLater(); }
     sections_.clear();
+    for (auto it = pageTabs_.begin(); it != pageTabs_.end();) {  // the page of Calibration outlives a rebuild
+        if (it.key() == calibrationPage) { ++it; continue; }
+        it.value()->hide();
+        it.value()->deleteLater();
+        it = pageTabs_.erase(it);
+    }
     for (const char *gname : GROUPS) sections_.append(RowSection{QString::fromLatin1(gname), QString()});
     for (const char *h : {"network", "storage", "kernel"}) sections_.append(RowSection{QString(), QString::fromLatin1(h)});
     const auto setHome = [this](const QString &home, QWidget *content) {
@@ -2362,6 +2461,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         }
         if (tab >= 0) groups_->setTabText(tab, QStringLiteral("%1  %2").arg(displayGroup).arg(available));
     }
+    for (const RowSection &s : std::as_const(sections_)) s.partsWidth = -1;  // asked for while the rows had no page yet
     groups_->addTab(buildLaunchPage(), tr("Game Launch"));
     groups_->addTab(new LazyWidget([] { return new BootAdvisor; }), tr("Boot Options"));  // built on first open
     if(!calibrationPage){
@@ -2372,6 +2472,12 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     if (rail_) {
         const char *last[] = {"play", "terminal", "curve"};
         for (int i = 0; i < 3; ++i) groups_->widget(groups_->count() - 3 + i)->setProperty("glyph", QString::fromLatin1(last[i]));
+        const auto about = [this](int fromEnd, const QString &text) { groups_->widget(groups_->count() - fromEnd)->setProperty("aboutText", text); };
+        about(3, tr("What happens when a game starts: how strongly it is preferred over other programs, which scene and undervolt it gets, and the lines Lutris or Steam need for it.\n"
+                    "These choices are used at the next game start. Nothing here changes the running system."));
+        about(2, tr("Options for the kernel command line. They cannot be changed while the system runs.\n"
+                    "Tick what you want, copy the finished line under the list into your boot loader and restart. Centurion does not write to the boot loader.\n"
+                    "Options marked ! in red can keep the system from starting. Test one at a time and keep a boot entry that works."));
         rail_->sync();
     }
     if (settingSearchModel_) {
@@ -2513,7 +2619,7 @@ void OptimizeTab::buildSection(int index) {
             partRow->removeWidget(filter);
             sections_[index].parts = parts;
             sections_[index].filter = filter;
-            partsHost_->layout()->addWidget(parts);
+            static_cast<QHBoxLayout *>(partsHost_->layout())->addWidget(parts, 1, Qt::AlignCenter);
             filterHost_->layout()->addWidget(filter);
         }
         connect(parts, &QTabBar::currentChanged, this, [this, parts] {

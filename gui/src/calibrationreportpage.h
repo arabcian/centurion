@@ -14,6 +14,7 @@ class QTabWidget;
 class ForestChart;
 class BarChart;
 class LineChart;
+namespace calibrationcharts { class ScoreChart; }
 
 /// Fits run in the unprivileged CLI. The page never starts calibration or applies settings.
 class CalibrationReportPage final : public QWidget {
@@ -56,6 +57,10 @@ private:
     QLineEdit *filter_=nullptr;
     ForestChart *forest_=nullptr;
     BarChart *coverage_=nullptr;
+    // Experimental: five tabs whose first view is a drawing; tables and records are the next views.
+    void arrangeStudio();
+    calibrationcharts::ScoreChart *scores_=nullptr;
+    ForestChart *pairs_=nullptr,*objectiveChart_=nullptr,*predictions_=nullptr;
     QJsonObject report_;
     qsizetype page_=0;
 };

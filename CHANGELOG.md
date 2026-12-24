@@ -14,6 +14,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### New interface (Experimental)
 - A centred navigation bar at the top and symmetric cards on every page. Classic is unchanged.
+- **Optimizations keeps still:** Preset and Autotune, groups with tabs and groups without them share one layout, so nothing moves when you
+  switch. Game Launch, Boot Options and Calibration have their tabs in the same row, and the panel at the right explains the open page.
+- **Calibration is readable:** five tabs instead of nine. Each opens with a chart that says better or worse, how sure that is and whether the
+  model can be trusted; the tables and records are one key away.
 - **Overview and Health** fit a 1844×852 window without scrolling.
 - **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
 - **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.
