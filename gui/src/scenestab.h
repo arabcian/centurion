@@ -27,10 +27,11 @@ private:
     SceneEngine *engine_;
     QList<StepEvent> history_;
     QString status_, lastApply_;
+    QString rejected_;  // why nothing of the last apply ran
     const char *statusColor_ = nullptr;
     bool applying_ = false;
     // The last apply step by step, for the ring and its lists (Experimental). Empty: only lastApply_ says something.
-    struct Step { QString name, state, outcome, detail; };
+    struct Step { QString name, state, outcome, detail; };  // detail: in full
     QList<Step> steps_;
     QString stepsHead_;
 };

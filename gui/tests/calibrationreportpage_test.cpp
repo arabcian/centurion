@@ -78,7 +78,7 @@ int main(int argc,char **argv){
     metric->setCurrentText("wake_p99");
     CHECK(drift->rowCount()==2&&drift->item(0,1)->text()=="1"&&drift->item(0,3)->text()=="1.5");
     CHECK(drift->item(1,3)->text()=="Unknown"&&drift->item(1,6)->text()=="Yes"&&drift->item(0,6)->text()=="No");
-    driftPhase->setCurrentText("load");
+    driftPhase->setCurrentIndex(driftPhase->findData("load"));
     CHECK(metric->count()==1&&drift->rowCount()==1&&drift->item(0,6)->text()=="Unknown");
     // Missing phase data, with legacy mean but no fabricated confidence interval.
     report["phases"]=QJsonArray{QJsonObject{{"phase","idle"},{"effects",QJsonArray{}},{"model",QJsonValue()}}};

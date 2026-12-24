@@ -236,6 +236,26 @@ static void editorTests() {
         Q_EMIT chips.last()->clicked();
         check(!tab.hasUnappliedChanges(), "a colour picked for an effect that is gone changes nothing");
     }
+    if (theme::experimentalEnabled()) {
+        // A message lies over the keyboard's box: the keyboard neither moves nor changes its size.
+        LightingTab tab(access);
+        tab.resize(1400, 850);
+        tab.show();
+        open(tab);
+        auto *keyboard = tab.findChild<KeyboardView *>();
+        waitFor([] { return false; }, 100);
+        const QRect before = keyboard->geometry();
+        const QPoint at = keyboard->mapTo(&tab, QPoint());
+        tab.activateProfile(1);
+        QLabel *note = nullptr;
+        check(waitFor([&] {
+            for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text() == "Profile 1 active.") note = l;
+            return note && !tab.busy();
+        }), "the new profile is reported");
+        waitFor([] { return false; }, 100);
+        check(keyboard->geometry() == before && keyboard->mapTo(&tab, QPoint()) == at, "a message does not move the keyboard");
+        check(note->parentWidget() == keyboard->parentWidget() && before.contains(note->geometry()), "the message is in the keyboard's box");
+    }
     {
         // Painting in the colour of an effect that covers all lights keeps them all.
         put(R"([{"type":11,"speed":0,"direction":0,"clockwise":0,"color_mode":2,"colors":["e0a458"],"keys":[101]}])");

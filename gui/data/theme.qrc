@@ -13,5 +13,9 @@
     <file alias="chev-down-off@2x.png">theme/chev-down-off@2x.png</file>
     <file alias="chev-up-off.png">theme/chev-up-off.png</file>
     <file alias="chev-up-off@2x.png">theme/chev-up-off@2x.png</file>
+    <file alias="chev-right.png">theme/chev-right.png</file>
+    <file alias="chev-right@2x.png">theme/chev-right@2x.png</file>
+    <file alias="chev-right-off.png">theme/chev-right-off.png</file>
+    <file alias="chev-right-off@2x.png">theme/chev-right-off@2x.png</file>
   </qresource>
 </RCC>

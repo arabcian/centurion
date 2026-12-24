@@ -143,6 +143,8 @@ protected:
 };
 }
 
+static QString shortened(const QString &detail) { return detail.size() > 160 ? detail.left(160) + QStringLiteral("…") : detail; }
+
 SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(engine) {
     connect(engine_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state, const QString &detail) {
         history_.append(StepEvent{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
@@ -173,11 +175,13 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
             status_ = ScenesTab::tr("%1 — %2. See Execution Log.").arg(name, scenes::outcomeLabel(outcome));
             statusColor_ = theme::WARN;
         }
-        // Nothing ran: the components on record belong to the previous apply.
-        if (outcome == QLatin1String("rejected")) steps_.clear();
-        if (outcome == QLatin1String("rejected"))
+        if (outcome == QLatin1String("rejected")) {
+            // Nothing ran: the components on record belong to the previous apply.
+            steps_.clear();
+            rejected_ = log.join(QLatin1Char('\n'));
+            stepsHead_ = QStringLiteral("<b>%1</b> · %2").arg(name.toHtmlEscaped(), QTime::currentTime().toString(QStringLiteral("HH:mm")));
             lastApply_ = ScenesTab::tr("<b>Last apply:</b> %1 · rejected: %2").arg(name.toHtmlEscaped(), log.join(QLatin1Char(' ')).toHtmlEscaped());
-        else updateLastApply(name);
+        } else updateLastApply(name);
     });
     connect(engine_, &SceneEngine::activeSceneChanged, this, [this](const QString &name, bool game) {
         status_ = name.isEmpty() ? ScenesTab::tr("No active scene is recorded.")
@@ -187,10 +191,66 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
         lastApply_ = name.isEmpty() ? QString() : ScenesTab::tr("<b>Last apply:</b> %1<br>Trigger: %2 (centurion-gamemode; per-component results are in its own log)")
             .arg(name.toHtmlEscaped(), game ? ScenesTab::tr("game start/exit") : ScenesTab::tr("external"));
         steps_.clear();
+        rejected_.clear();
     });
 }
 
 namespace {
+/// A small window at a key: a title and rows that scroll. A click beside it or Esc closes it.
+class DetailPopup final : public QFrame {
+public:
+    DetailPopup(QWidget *parent, const QString &title, const QString &html) : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint) {
+        setAttribute(Qt::WA_DeleteOnClose);
+        setAttribute(Qt::WA_TranslucentBackground);  // round corners: the card inside is what one sees
+        auto *all = new QVBoxLayout(this);
+        all->setContentsMargins(0, 0, 0, 0);
+        auto *card = new QFrame;
+        card->setObjectName(QStringLiteral("trayCard"));
+        all->addWidget(card);
+        auto *v = new QVBoxLayout(card);
+        v->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_L);
+        v->setSpacing(theme::GAP_S);
+        auto *head = new QLabel(title);
+        head->setProperty("role", "cardTitle");
+        head->setAlignment(Qt::AlignCenter);
+        v->addWidget(head);
+        auto *text = new QLabel(html);
+        text->setObjectName(QStringLiteral("applyDetails"));
+        text->setTextFormat(Qt::RichText);
+        text->setWordWrap(true);
+        text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        text->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        auto *scroll = new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setWidget(text);
+        scroll->viewport()->setAutoFillBackground(false);
+        text->setAutoFillBackground(false);
+        v->addWidget(scroll, 1);
+        ensurePolished();
+        text->ensurePolished();
+        head->ensurePolished();
+        const int room = WIDE - 2 * theme::GAP_L - 2, bar = 14;
+        const int high = text->heightForWidth(room - bar);
+        scroll->setFixedHeight(std::min(high, 340));
+        setFixedWidth(WIDE);
+        adjustSize();
+    }
+    /// Centred on `key`: below it, or above it where there is no room below.
+    void open(const QWidget *key) {
+        const QRect at(key->mapToGlobal(QPoint(0, 0)), key->size()), area = key->screen()->availableGeometry();
+        QPoint p(at.center().x() - width() / 2, at.bottom() + theme::GAP_S);
+        if (p.y() + height() > area.bottom()) p.setY(at.top() - theme::GAP_S - height());
+        p.setX(std::clamp(p.x(), area.left(), std::max(area.left(), area.right() - width())));
+        p.setY(std::max(p.y(), area.top()));
+        move(p);
+        show();
+    }
+private:
+    static constexpr int WIDE = 460;
+};
+
 using namespace sceneflow;
 constexpr int TILE = 54, TILE_TOP = 7, TILE_GAP = 4;
 
@@ -296,8 +356,12 @@ public:
         top->addWidget(ring_);
         top->addWidget(counts_, 2);
         top->addStretch(1);
-        trouble_ = text();
-        trouble_->setObjectName(QStringLiteral("troubleNote"));
+        trouble_ = new QPushButton;
+        trouble_->setObjectName(QStringLiteral("applyExceptions"));
+        trouble_->hide();
+        QObject::connect(trouble_, &QPushButton::clicked, trouble_, [this] {
+            (new DetailPopup(trouble_, ScenesTab::tr("Rejected or unconfirmed options"), details_))->open(trouble_);
+        });
         fine_ = text();
         fine_->setAlignment(Qt::AlignCenter);
         for (QLabel *l : {none_, plain_}) l->setAlignment(Qt::AlignCenter);
@@ -306,25 +370,34 @@ public:
         v->addLayout(top);
         v->addWidget(none_);
         v->addWidget(plain_);
-        v->addWidget(trouble_);
+        v->addWidget(trouble_, 0, Qt::AlignHCenter);
         v->addWidget(fine_);
         v->addStretch(1);
     }
     void show(const SceneTabState &state) {
         using namespace sceneapplysummary;
-        const bool steps = !state.steps_.isEmpty();
-        for (QWidget *w : {static_cast<QWidget *>(head_), static_cast<QWidget *>(counts_)}) w->setVisible(steps);
-        plain_->setVisible(!steps && !state.lastApply_.isEmpty());
+        const bool steps = !state.steps_.isEmpty(), refused = !steps && !state.rejected_.isEmpty();
+        head_->setVisible(steps || refused);
+        counts_->setVisible(steps);
+        plain_->setVisible(!steps && !refused && !state.lastApply_.isEmpty());
         none_->setVisible(!steps && state.lastApply_.isEmpty());
         if (!steps) {
             ring_->setValue(std::nullopt, QString());
-            trouble_->hide();
             fine_->hide();
+            trouble_->setVisible(refused);
+            if (!refused) return;
+            // Nothing ran at all: the ring stays empty and the reason waits behind the key.
+            head_->setText(state.stepsHead_);
+            ring_->setInk(theme::DANGER);
+            ring_->setValue(0, scenes::outcomeLabel(QStringLiteral("rejected")));
+            details_ = state.rejected_.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"));
+            trouble_->setText(ScenesTab::tr("Why it was rejected…"));
+            trouble_->setToolTip(ScenesTab::tr("Click for the reasons"));
             return;
         }
         QList<std::pair<QString, int>> kinds;
         QHash<QString, Bucket> of;
-        QStringList trouble, names, details;
+        QStringList trouble, troubled, names, details;
         int through = 0;
         for (const auto &s : state.steps_) {
             const Bucket b = bucket(s.state.toStdString());
@@ -334,10 +407,11 @@ public:
             else ++kind->second;
             through += b == Bucket::Applied;
             if (b != Bucket::Applied || s.state == QLatin1String("partly_verified"))
-                trouble << QStringLiteral("<div><span style='color:%1'>%2</span> <b>%3</b> — %4%5</div>").arg(QLatin1String(ink(b)), mark(b), s.name.toHtmlEscaped(),
-                                s.outcome.toHtmlEscaped(), s.detail.isEmpty() ? QString() : QStringLiteral(": ") + s.detail.toHtmlEscaped());
+                troubled << s.name, trouble << QStringLiteral("<p style='margin:0 0 10px 0'><span style='color:%1'>%2</span> <b>%3</b> <span style='color:%4'>%5</span>%6</p>")
+                                .arg(QLatin1String(ink(b)), mark(b), s.name.toHtmlEscaped(), QLatin1String(theme::MUTED), s.outcome.toHtmlEscaped(),
+                                     s.detail.isEmpty() ? QString() : QStringLiteral("<br>") + s.detail.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
             else names << s.name;
-            if (!s.detail.isEmpty()) details << s.name + QStringLiteral(": ") + s.detail;
+            if (!s.detail.isEmpty()) details << s.name + QStringLiteral(": ") + shortened(s.detail);
         }
         const int all = int(state.steps_.size());
         ring_->setInk(through == all ? theme::OK : theme::WARN);
@@ -348,7 +422,9 @@ public:
             rows += QStringLiteral("<tr><td style='color:%1; padding-right:8px'>%2</td><td align='right' style='padding-right:8px'><b>%3</b></td><td>%4</td></tr>")
                         .arg(QLatin1String(ink(of.value(outcome))), mark(of.value(outcome))).arg(n).arg(outcome.toHtmlEscaped());
         counts_->setText(QStringLiteral("<table cellspacing='0' cellpadding='2'>") + rows + QStringLiteral("</table>"));
-        trouble_->setText(trouble.join(QString()));
+        details_ = trouble.join(QString());
+        trouble_->setText(ScenesTab::tr("Rejected or unconfirmed: %1…").arg(trouble.size()));
+        trouble_->setToolTip(troubled.join(QStringLiteral(" · ")) + QLatin1Char('\n') + ScenesTab::tr("Click for the reasons"));
         trouble_->setVisible(!trouble.isEmpty());
         QString list;
         for (int i = 0; i < names.size(); ++i) {
@@ -374,7 +450,9 @@ private:
         return b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗") : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
     }
     dials::Ring *ring_;
-    QLabel *head_, *counts_, *trouble_, *fine_, *plain_, *none_;
+    QLabel *head_, *counts_, *fine_, *plain_, *none_;
+    QPushButton *trouble_;  // opens details_
+    QString details_;
 };
 
 ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(win->scenes()), state_(state) {
@@ -2336,6 +2414,7 @@ void SceneTabState::updateLastApply(const QString &scene) {
     const auto &sum = engine_->lastComponents();
     QStringList rows;
     steps_.clear();
+    rejected_.clear();
     stepsHead_ = QStringLiteral("<b>%1</b> · %2 · %3").arg(scene.toHtmlEscaped(), QTime::currentTime().toString(QStringLiteral("HH:mm")), engine_->lastTrigger().toHtmlEscaped());
     for (const auto &c : sum.items()) {
         const auto b = bucket(c.state);
@@ -2343,9 +2422,8 @@ void SceneTabState::updateLastApply(const QString &scene) {
         const char *color = b == Bucket::Applied ? theme::OK : b == Bucket::Failed ? theme::DANGER : theme::WARN;
         const QString mark = b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗")
                            : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");
-        QString detail = QString::fromStdString(c.detail);
-        if (detail.size() > 160) detail = detail.left(160) + QStringLiteral("…");
-        steps_.append({scenes::stepLabel(QString::fromStdString(c.step)), QString::fromStdString(c.state), scenes::outcomeLabel(QString::fromStdString(c.state)), detail});
+        const QString full = QString::fromStdString(c.detail), detail = shortened(full);
+        steps_.append({scenes::stepLabel(QString::fromStdString(c.step)), QString::fromStdString(c.state), scenes::outcomeLabel(QString::fromStdString(c.state)), full.left(16384)});
         rows << QStringLiteral("<span style='color:%1'>%2</span> %3 — %4%5")
                     .arg(QLatin1String(color), mark, scenes::stepLabel(QString::fromStdString(c.step)).toHtmlEscaped(),
                          scenes::outcomeLabel(QString::fromStdString(c.state)).toHtmlEscaped(),

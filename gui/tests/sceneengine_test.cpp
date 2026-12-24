@@ -16,6 +16,7 @@
 #include "../src/scenestab.h"
 #include "../src/theme.h"
 #include "../src/tray.h"
+#include "../src/traymenu.h"
 #include "../src/unlock.h"
 #include "../src/userhelper.h"
 
@@ -815,8 +816,43 @@ int sceneEngineTest(int argc, char **argv) {
         outside("custom");
         wait(1000);
         CHECK(n->sent.size() == 6);
-        // The desktop gets the menu itself: without one a right click does nothing on Plasma.
-        CHECK(tray.contextMenu() == tray.menu_ && !tray.menu_->isEmpty());
+        // The desktop always gets a menu: without one a right click does nothing on Plasma.
+        CHECK(tray.contextMenu() == tray.menu_ && !tray.menu_->isEmpty() && !tray.card_);
+        if (theme::experimentalEnabled()) {  // on Plasma an empty one, and the entries on a card of our own
+            const QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
+            qputenv("XDG_CURRENT_DESKTOP", "KDE");
+            Tray own(&window);
+            qputenv("XDG_CURRENT_DESKTOP", desktop);
+            CHECK(own.card_ && own.contextMenu() == own.shell_ && own.shell_->isEmpty() && !own.menu_->isEmpty());
+            const auto press = [&own](int k) { QKeyEvent key(QEvent::KeyPress, k, Qt::NoModifier); QApplication::sendEvent(own.card_, &key); };
+            const auto rightClick = [&own] { wait(450); Q_EMIT own.shell_->aboutToShow(); wait(50); };
+            rightClick();
+            CHECK(own.card_->isVisible() && own.card_->drawn() && own.shell_->isEmpty());
+            QAction *scenesPage = nullptr;
+            for (auto *a : own.menu_->actions()) if (a->menu() && a->text() == "Scene") scenesPage = a;
+            CHECK(scenesPage && scenesPage->property(TrayMenu::VALUE) == e.active());
+            own.card_->activate(scenesPage);
+            CHECK(own.card_->isVisible() && own.card_->title_->text() == "Scene" && own.card_->path_.size() == 2);
+            press(Qt::Key_Left);
+            CHECK(own.card_->isVisible() && own.card_->path_.size() == 1);
+            press(Qt::Key_Escape);
+            CHECK(!own.card_->isVisible());
+            // An entry closes the card and does what the menu's entry does.
+            rightClick();
+            QAction *pause = nullptr;
+            for (auto *menu : own.menu_->findChildren<QMenu *>())
+                for (auto *a : menu->actions()) if (a->text() == "Pause scenes") pause = a;
+            CHECK(pause);
+            const bool paused = e.paused();
+            own.card_->activate(pause);
+            CHECK(!own.card_->isVisible() && e.paused() != paused);
+            e.setPaused(paused);
+            // A card that never comes up: the desktop has the entries at the next right click.
+            own.giveMenuToDesktop();
+            CHECK(!own.card_ && own.contextMenu() == own.menu_ && !own.menu_->isEmpty());
+            Q_EMIT own.contextMenu()->aboutToShow();
+            CHECK(!own.menu_->isEmpty() && !own.menuOpen());
+        }
     } else if (test == "grid") {  // the scenes as tiles
         for (const char *name : {"C", "D", "E", "F", "G"}) scene(name, R"({"platform_profile":"custom","studio":{"icon":"🎮","color":"#00ff00","effect":"wave"}})");
         ScenesTab tab(&window, new SceneTabState(&e));
@@ -832,6 +868,31 @@ int sceneEngineTest(int argc, char **argv) {
             const QRect centre = rect(middle), before = rect((middle + n - 1) % n), after = rect((middle + 1) % n);
             CHECK(std::abs(centre.center().x() - list->viewport()->rect().center().x()) <= 2);
             CHECK(before.width() < centre.width() && std::abs(before.width() - after.width()) <= 1);
+            // Rejected options stand behind one key of Last Apply, with their reasons in full.
+            auto *key = tab.findChild<QPushButton *>("applyExceptions");
+            CHECK(key && key->isHidden());
+            const QString reason = QString(300, 'x') + " <refused>";
+            tab.state_->lastApply_ = "-";
+            tab.state_->stepsHead_ = "<b>C</b> · 10:56 · manual";
+            tab.state_->steps_ = {{"Fan curve", "verified", "Confirmed by readback", {}}, {"Optimizations", "partial", "Partial or skipped changes", reason}};
+            tab.syncLastApply();
+            CHECK(!key->isHidden() && key->text().contains("1") && key->toolTip().contains("Optimizations") && !key->toolTip().contains("Fan curve"));
+            const auto popup = [&]() -> QString {
+                key->click();
+                auto *open = QApplication::activePopupWidget();
+                auto *text = open ? open->findChild<QLabel *>("applyDetails") : nullptr;
+                const QString shown = text ? text->text() : QString();
+                if (open) open->close();
+                return shown;
+            };
+            CHECK(popup().contains(reason.toHtmlEscaped()));
+            tab.state_->steps_.clear();
+            tab.state_->rejected_ = "CO search is running";
+            tab.syncLastApply();
+            CHECK(!key->isHidden() && popup().contains("CO search is running"));
+            tab.state_->rejected_.clear();
+            tab.syncLastApply();
+            CHECK(key->isHidden());
             CHECK(std::abs((centre.center().x() - before.center().x()) - (after.center().x() - centre.center().x())) <= 2);
         } else {
             int columns = 1;

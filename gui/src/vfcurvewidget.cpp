@@ -349,25 +349,27 @@ void VfCurveWidget::paintBackground(QPainter &p) {
 // Experimental: the one selected or pointed-at point, named beside itself.
 void VfCurveWidget::paintBubble(QPainter &p, const QRectF &r) {
     const int i = dragIndex_ >= 0 ? dragIndex_ : hover_ >= 0 ? hover_ : sel_.size() == 1 ? *sel_.cbegin() : -1;
-    if (i < 0 || i >= pts_.size() || live_.size() == 1) return;
+    // One live point has its own crosshair and tags: only a point the user holds or points at is named then.
+    if (i < 0 || i >= pts_.size() || (live_.size() == 1 && dragIndex_ < 0 && hover_ < 0)) return;
     const QPointF at = toPixel(pts_[i], r);
     if (!r.contains(at)) return;
     const QColor ink = C(theme::ACCENT);
     p.setPen(QPen(dials::alpha(ink, 0.8), 1.2, Qt::DashLine));
     p.drawLine(at + QPointF(0, 8), QPointF(at.x(), r.bottom()));
-    const QString first = tr("%1 mV · %2 MHz").arg(pts_[i].x()).arg(pts_[i].y());
-    const QString second = i < baseRef_.size() && baseRef_[i].x() == pts_[i].x()
-        ? tr("Base %1 MHz · offset %2 MHz").arg(baseRef_[i].y()).arg(pts_[i].y() - baseRef_[i].y()) : QString();
+    const QString first = QStringLiteral("#%1 · ").arg(i) + tr("%1 mV · %2 MHz").arg(pts_[i].x()).arg(pts_[i].y());
+    const QStringList notes = pointNotes(i);
     QFont big = font(), small = font();
     if (!theme::displayFamily().isEmpty()) big.setFamily(theme::displayFamily());
     big.setPointSizeF(font().pointSizeF() * 1.2);
     big.setWeight(QFont::DemiBold);
     small.setPointSizeF(font().pointSizeF() * 0.9);
     const QFontMetrics bm(big), sm(small);
-    const double w = std::max(bm.horizontalAdvance(first), sm.horizontalAdvance(second)) + 28;
-    const double h = bm.height() + (second.isEmpty() ? 0 : sm.height() + 2) + 16;
+    int widest = bm.horizontalAdvance(first);
+    for (const QString &note : notes) widest = std::max(widest, sm.horizontalAdvance(note));
+    const double w = widest + 28, h = bm.height() + notes.size() * (sm.height() + 2) + 16;
     QRectF box(std::clamp(at.x() - w / 2, r.left(), std::max(r.left(), r.right() - w)), at.y() + 20, w, h);
     if (box.bottom() > r.bottom() - 4) box.moveBottom(at.y() - 20);
+    if (box.top() < r.top()) box.moveTop(r.top());
     p.setPen(QPen(dials::alpha(ink, 0.75), 1.2));
     QColor face = C(theme::BG1);
     face.setAlphaF(0.94f);
@@ -378,7 +380,23 @@ void VfCurveWidget::paintBubble(QPainter &p, const QRectF &r) {
     p.drawText(QRectF(box.left(), box.top() + 8, w, bm.height()), Qt::AlignCenter, first);
     p.setPen(C(theme::FG_DIM));
     p.setFont(small);
-    p.drawText(QRectF(box.left(), box.top() + 10 + bm.height(), w, sm.height()), Qt::AlignCenter, second);
+    double y = box.top() + 10 + bm.height();
+    for (const QString &note : notes) {
+        p.drawText(QRectF(box.left(), y, w, sm.height()), Qt::AlignCenter, note);
+        y += sm.height() + 2;
+    }
+}
+
+// What there is to say about a point besides its own voltage and clock, a line each.
+QStringList VfCurveWidget::pointNotes(int i) const {
+    const QPointF point = pts_.at(i);
+    QStringList notes;
+    if (i < baseRef_.size() && baseRef_[i].x() == point.x())
+        notes << tr("Base %1 MHz · offset %2 MHz").arg(baseRef_[i].y()).arg(point.y() - baseRef_[i].y());
+    if (i < readRef_.size() && readRef_[i].x() == point.x())
+        notes << tr("Last read %1 MHz · difference %2 MHz").arg(readRef_[i].y()).arg(point.y() - readRef_[i].y());
+    if (analysis_ && !anomaly(i).isEmpty()) notes << anomaly(i);
+    return notes;
 }
 
 QString VfCurveWidget::anomaly(int i) const {
@@ -396,13 +414,13 @@ bool VfCurveWidget::event(QEvent *event) {
     auto *help = static_cast<QHelpEvent *>(event);
     const int i = hitTest(help->pos());
     if (i < 0) return QWidget::event(event);
+    if (theme::experimentalEnabled()) {  // paintBubble() names the point: no second box over it
+        QToolTip::hideText();
+        return true;
+    }
     const auto point = pts_.at(i);
     QString tip = tr("#%1 · %2 mV · draft %3 MHz").arg(i).arg(point.x()).arg(point.y());
-    if (i < baseRef_.size() && baseRef_[i].x() == point.x())
-        tip += "\n" + tr("Base %1 MHz · offset %2 MHz").arg(baseRef_[i].y()).arg(point.y()-baseRef_[i].y());
-    if (i < readRef_.size() && readRef_[i].x() == point.x())
-        tip += "\n" + tr("Last read %1 MHz · difference %2 MHz").arg(readRef_[i].y()).arg(point.y()-readRef_[i].y());
-    if (analysis_ && !anomaly(i).isEmpty()) tip += "\n" + anomaly(i);
+    for (const QString &note : pointNotes(i)) tip += QLatin1Char('\n') + note;
     QToolTip::showText(help->globalPos(), tip, this);
     return true;
 }
@@ -546,7 +564,6 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
             QString::number(v.x(),'f',1));
         p.restore();
     }
-    if (glass) paintBubble(p, r);
     // Keep the point centre free for selection and validation markers.
     p.setBrush(Qt::NoBrush);
     for (const auto &value : std::as_const(live_)) {
@@ -562,6 +579,7 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
         p.setPen(QPen(C(theme::OK), 3));
         p.drawEllipse(px, radius, radius);
     }
+    if (glass) paintBubble(p, r);  // over the live rings
 }
 
 void VfCurveWidget::mousePressEvent(QMouseEvent *e) {

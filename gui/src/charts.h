@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QVector>
 #include <QWidget>
+#include <optional>
 
 // Shared frozen presentation data; export fields from numericFrom onward must
 // be numeric or empty, preceding text fields are spreadsheet-safe escaped.
@@ -122,7 +123,8 @@ private:
 /// Callers paginate and supply only finite, ordered estimates.
 class ForestChart : public QWidget {
 public:
-    struct Estimate { QString label; double mean; double lo; double hi; };
+    struct Estimate { QString label; double mean; double lo; double hi;
+                      std::optional<double> measured = {}; };  ///< Experimental: what came out, a mark on the row
     explicit ForestChart(QWidget *parent = nullptr);
     void setEstimates(const QVector<Estimate> &rows,double sharedScale=0.0);
     /// Experimental: log ratios are written as percentages.

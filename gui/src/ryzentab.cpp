@@ -69,6 +69,7 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QTabBar>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QGridLayout>
 #include <QVBoxLayout>
@@ -356,6 +357,37 @@ static QGroupBox *box(const QString &title, const char *objName) {
     return b;
 }
 
+namespace {
+// A strip that stays in place between a tab row and its pages, whichever page is shown: the pages' stack keeps the
+// room free at its top.
+class PagesHeader final : public QWidget {
+public:
+    explicit PagesHeader(QTabWidget *tabs)
+        : QWidget(tabs->findChild<QStackedWidget *>(QStringLiteral("qt_tabwidget_stackedwidget"), Qt::FindDirectChildrenOnly)) {
+        if (parentWidget()) parentWidget()->installEventFilter(this);
+    }
+protected:
+    bool event(QEvent *e) override {
+        const bool done = QWidget::event(e);
+        if (e->type() == QEvent::LayoutRequest) place();
+        return done;
+    }
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show) place();
+        return false;
+    }
+private:
+    void place() {
+        QWidget *stack = parentWidget();
+        if (!stack || !layout()) return;
+        const int wide = stack->width();
+        const int tall = layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(wide) : layout()->totalSizeHint().height();
+        setGeometry(0, 0, wide, tall);
+        if (stack->contentsMargins().top() != tall) stack->setContentsMargins(0, tall, 0, 0);
+    }
+};
+}
+
 RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) {
     ccdCount_ = layout_.ccdCount ? layout_.ccdCount : CCD_FALLBACK;
     if (qEnvironmentVariableIsSet("CENTURION_RYZEN_CCDS")) ccdCount_ = qEnvironmentVariableIntValue("CENTURION_RYZEN_CCDS");  // dev only
@@ -386,7 +418,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         tabs->addTab(curveScroll, tr("Curve Optimizer"));
     }
 
-    // The Curve Optimizer monitor runs only while its own page is shown, not behind SMU Telemetry.
+    // Classic: the Curve Optimizer monitor runs only while its own page is shown, not behind SMU Telemetry.
     connect(tabs, &QTabWidget::currentChanged, this, [this] { QTimer::singleShot(0, this, &RyzenTab::updateCurveMonitor); });
     auto *root = new QVBoxLayout(curveControls_);
     trial_ = new TrialBar(QStringLiteral("ryzen/trial"), TrialBar::Mode::Helper);
@@ -624,7 +656,17 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         limitReadings_[QStringLiteral("TDC")] = ringed(QStringLiteral("TDC"), QStringLiteral("TDC"), theme::ACCENT);
         limitReadings_[QStringLiteral("EDC")] = ringed(QStringLiteral("EDC"), QStringLiteral("EDC"), theme::ACCENT);
         tctl_ = traced(QStringLiteral("Tctl"));
-        root->addWidget(tiles);
+        readings_ = new PagesHeader(tabs);
+        auto *strip = new QVBoxLayout(readings_);
+        strip->setContentsMargins(8, 6, 8, 0);
+        strip->setSpacing(theme::GAP_S);
+        strip->addWidget(tiles);
+        // Without the VID + power monitor the SMU pages' own stream still tells the limits.
+        connect(smu, &SmuTelemetryTab::limitsRead, this, [this](const QJsonArray &limits) {
+            if (msrOn_->isChecked()) return;
+            msr_ = limits.isEmpty() ? QJsonObject() : QJsonObject{{"pm", QJsonObject{{"limits", limits}}}};
+            showMsr(msr_);
+        });
     }
     auto *monitorBox = experimental ? nullptr : box(tr("Live telemetry"), "box_blue");
     auto *monitor = experimental ? nullptr : new QVBoxLayout(monitorBox);
@@ -650,7 +692,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     connect(msrOn_, &QCheckBox::toggled, this, [this](bool on) {
         QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
                   QSettings::IniFormat).setValue("ryzen/msr_monitor", on);
-        if (on && curveControls_->isVisible()) startMsrStream(); else { stopMsrStream(); showMsr({}); }
+        if (on && monitorShown()) startMsrStream(); else { stopMsrStream(); showMsr({}); }
     });
     recordButton_ = new QPushButton(tr("Record telemetry…"));
     recordButton_->setToolTip(tr("Record VID, power and SMU limits from the visible monitor."));
@@ -687,7 +729,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     monitorDetails_->hide();
     if (experimental) {  // one line under the tiles: headroom, and what holds the clocks
         monitorDetails_->setAlignment(Qt::AlignCenter);
-        root->addWidget(monitorDetails_);
+        readings_->layout()->addWidget(monitorDetails_);
     } else {
         monitor->addWidget(monitorDetails_);
         root->addWidget(monitorBox);
@@ -1768,10 +1810,18 @@ void RyzenTab::showEvent(QShowEvent *e) {
     updateCurveMonitor();
 }
 
+bool RyzenTab::monitorShown() const { return (readings_ ? readings_ : curveControls_)->isVisible(); }
+
 void RyzenTab::updateCurveMonitor() {
-    if (!curveControls_->isVisible()) {
+    if (!monitorShown()) {
         monTimer_->stop();
         stopMsrStream();
+        return;
+    }
+    if (!curveControls_->isVisible()) {  // another page under the same readings
+        monitorTick();
+        monTimer_->start();
+        if (msrOn_->isChecked()) startMsrStream();
         return;
     }
     updateVerified();
@@ -2148,7 +2198,7 @@ static QString findHwmon(const QStringList &names) {
 }
 
 void RyzenTab::monitorTick() {
-    if (!curveControls_->isVisible()) return;
+    if (!monitorShown()) return;
     // Effective clock per CPU: /proc/cpuinfo "cpu MHz" is the kernel's APERF/MPERF sample on
     // x86 (what CoreFreq computes from the same counters), readable without root.
     QHash<int, double> mhz;
@@ -2318,7 +2368,10 @@ void RyzenTab::showMsr(const QJsonObject &s) {
     }
     limitReadings_.value(QStringLiteral("PPT"))->setToolTip(powerLimits.join(QLatin1Char('\n')));
     monitorDetails_->setText(details.join(limitRings_.isEmpty() ? QStringLiteral("<br>") : QStringLiteral("&nbsp;&nbsp;·&nbsp; ")));
-    monitorDetails_->setVisible(!details.isEmpty());
+    if (readings_) {  // the line keeps its place while the monitor is on: the pages below must not move
+        if (details.isEmpty()) monitorDetails_->setText(QStringLiteral("&nbsp;"));
+        monitorDetails_->setVisible(msrOn_->isChecked());
+    } else monitorDetails_->setVisible(!details.isEmpty());
 }
 
 void RyzenTab::toggleRecording() {
@@ -2458,9 +2511,9 @@ void RyzenTab::startMsrStream() {
             return;  // no re-prompt loop; untick and tick again to retry
         }
         // The helper's 4 h ceiling (or a crash after samples): carry on if still wanted.
-        if (msrGotSample_ && msrOn_->isChecked() && curveControls_->isVisible())
+        if (msrGotSample_ && msrOn_->isChecked() && monitorShown())
             QTimer::singleShot(MONITOR_MS, this, [this] {
-                if (msrOn_->isChecked() && curveControls_->isVisible()) startMsrStream();
+                if (msrOn_->isChecked() && monitorShown()) startMsrStream();
             });
     });
     connect(p, &QProcess::errorOccurred, p, [self, this, p](QProcess::ProcessError e) {

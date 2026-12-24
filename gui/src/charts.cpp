@@ -451,20 +451,24 @@ void LineChart::paintEvent(QPaintEvent *) {
         for (qsizetype s = 0; s + 1 < starts.size(); ++s) {
             const qsizetype first = starts.at(s), last = starts.at(s + 1) - 1;
             addSmooth(path, plotted_, first, last);
-            QPolygonF band;
+            QVector<QPointF> above, below;
             bool wide = false;
-            const auto edge = [&](qsizetype i, int side) {
+            for (qsizetype i = first; i <= last; ++i) {
                 const auto &pt = points_.at(plottedIndices_.at(i));
                 const double spread = std::isfinite(pt.spread) ? std::max(0.0, pt.spread) : 0.0;
                 wide |= spread > 0;
-                band << QPointF(plotted_.at(i).x(), Y(pt.y + side * spread));
-            };
-            for (qsizetype i = first; i <= last; ++i) edge(i, 1);
-            for (qsizetype i = last; i >= first; --i) edge(i, -1);
+                above << QPointF(plotted_.at(i).x(), Y(pt.y + spread));
+                below << QPointF(plotted_.at(i).x(), Y(pt.y - spread));
+            }
             if (!wide) continue;
+            QPainterPath band, under;
+            addSmooth(band, above, 0, above.size() - 1);
+            addSmooth(under, below, 0, below.size() - 1);
+            band.connectPath(under.toReversed());
+            band.closeSubpath();
             p.setPen(Qt::NoPen);
             p.setBrush(faded(ink, 0.16));
-            p.drawPolygon(band);
+            p.drawPath(band);
         }
         // The light under the line, segment by segment: a gap stays empty.
         const double floor = ticks.front() < 0 && ticks.back() > 0 ? Y(0) : r.bottom();
@@ -994,7 +998,7 @@ ForestChart::ForestChart(QWidget *parent) : QWidget(parent) {
 int ForestChart::rowHeight() const { return theme::experimentalEnabled()?std::max(30,fontMetrics().height()+13):barRowHeight(fontMetrics()); }
 double ForestChart::readableScale(const QVector<Estimate> &rows) {
     double mean=0,widest=0;
-    for(const auto &r:rows){mean=std::max(mean,std::abs(r.mean));widest=std::max({widest,std::abs(r.lo),std::abs(r.hi)});}
+    for(const auto &r:rows){mean=std::max({mean,std::abs(r.mean),std::abs(r.measured.value_or(0))});widest=std::max({widest,std::abs(r.lo),std::abs(r.hi)});}
     return mean>0?std::min(widest,2.5*mean):widest;
 }
 void ForestChart::setEstimates(const QVector<Estimate> &rows,double sharedScale) {
@@ -1066,10 +1070,9 @@ void ForestChart::changeEvent(QEvent *e) {
 /// Which way a value acts and how sure that is: the colour says it before the numbers do. An interval on both sides
 /// of zero is grey, because it settles nothing.
 void ForestChart::paintStudio(QPainter &p) const {
-    const auto say=[](const char *text){return QCoreApplication::translate("ForestChart",text);};
     if(rows_.isEmpty()){
         p.setPen(colorFrom(theme::MUTED));
-        p.drawText(rect(),Qt::AlignCenter,say("Nothing to show for this choice."));
+        p.drawText(rect(),Qt::AlignCenter,QCoreApplication::translate("ForestChart","Nothing to show for this choice."));
         return;
     }
     const auto fm=fontMetrics();
@@ -1098,11 +1101,11 @@ void ForestChart::paintStudio(QPainter &p) const {
 
     // Over the rows: the two directions. Under them: the scale.
     p.setPen(colorFrom(theme::DANGER));
-    p.drawText(QRectF(left,0,centre-left-theme::GAP_S,rowH),Qt::AlignRight|Qt::AlignVCenter,QStringLiteral("←  ")+say("Worse"));
+    p.drawText(QRectF(left,0,centre-left-theme::GAP_S,rowH),Qt::AlignRight|Qt::AlignVCenter,QStringLiteral("←  ")+QCoreApplication::translate("ForestChart","Worse"));
     p.setPen(colorFrom(theme::OK));
-    p.drawText(QRectF(centre+theme::GAP_S,0,right-centre,rowH),Qt::AlignLeft|Qt::AlignVCenter,say("Better")+QStringLiteral("  →"));
+    p.drawText(QRectF(centre+theme::GAP_S,0,right-centre,rowH),Qt::AlignLeft|Qt::AlignVCenter,QCoreApplication::translate("ForestChart","Better")+QStringLiteral("  →"));
     p.setPen(colorFrom(theme::MUTED));
-    if(rangeW)p.drawText(QRectF(width()-rangeW,0,rangeW,rowH),Qt::AlignRight|Qt::AlignVCenter,fm.elidedText(say("90% range"),Qt::ElideRight,rangeW));
+    if(rangeW)p.drawText(QRectF(width()-rangeW,0,rangeW,rowH),Qt::AlignRight|Qt::AlignVCenter,fm.elidedText(QCoreApplication::translate("ForestChart","90% range"),Qt::ElideRight,rangeW));
     for(const double at:{-1.0,-0.5,0.5,1.0}){
         const double gx=centre+at*(right-left)/2;
         p.setPen(QPen(colorFrom(theme::BORDER_SOFT),1));
@@ -1137,4 +1140,11 @@ void ForestChart::paintStudio(QPainter &p) const {
     }
     p.setPen(QPen(colorFrom(theme::FG_DIM),1));
     p.drawLine(QPointF(centre,top),QPointF(centre,bottom));
+    for(int i=0;i<rows_.size();++i){
+        const auto &measured=rows_.at(i).measured;
+        if(!measured||!std::isfinite(*measured))continue;
+        const QPointF at(x(*measured),top+(i+0.5)*rowH);
+        p.setPen(QPen(colorFrom(theme::BG1),1.5));p.setBrush(colorFrom(theme::FG));
+        p.drawPolygon(QPolygonF{at+QPointF(0,-7),at+QPointF(6,0),at+QPointF(0,7),at+QPointF(-6,0)});
+    }
 }

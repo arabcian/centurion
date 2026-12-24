@@ -80,6 +80,9 @@ protected:
 
 private:
     void updateCurveMonitor();
+    /// The live readings are on screen. Experimental: they stand over every page, not only the curve's.
+    bool monitorShown() const;
+    QWidget *readings_ = nullptr;      // Experimental: the strip that holds them
     void ensureCores();
     void fitCoreScroll();
     /// Experimental: CCD0 | all cores | CCD1 where they fit, else the middle above them, else all in one column.

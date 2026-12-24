@@ -8,6 +8,7 @@
 class MainWindow;
 class QMenu;
 class QuickPanel;
+class TrayMenu;
 
 QIcon appIcon();
 QIcon sessionLockIcon(bool unlocked);
@@ -21,6 +22,11 @@ public:
 
 private:
     void rebuild();
+    void setUpMenu();
+    /// The card did not come up: from now on the desktop draws the menu.
+    void giveMenuToDesktop();
+    void openCard();
+    bool menuOpen() const;
     void addLightingMenu();
     bool claimCooldown();
     /// `image`: shown instead of the application's icon. `topic`: messages on the same one replace each other (default: the title).
@@ -43,7 +49,10 @@ private:
     void checkCoVerifyAlert();
 
     MainWindow *win_;
-    QMenu *menu_;
+    QMenu *menu_;             // the entries
+    QMenu *shell_ = nullptr;  // what the desktop is given: menu_ itself, or an empty menu that only reports the right click
+    TrayMenu *card_ = nullptr;  // draws menu_ in the look of the application (Experimental, on Plasma)
+    QTimer cardCheck_;
     QuickPanel *quick_ = nullptr;  // left click: Quick Settings
     Notifier *notifier_;
     bool cooldown_ = false;

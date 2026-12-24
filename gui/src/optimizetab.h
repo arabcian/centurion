@@ -23,14 +23,15 @@ class QAction;
 class QEvent;
 class QCheckBox;
 class QComboBox;
+class QFrame;
 class QGridLayout;
+class QTabBar;
 class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSpinBox;
 class SceneEngine;
 class Int64SpinBox;
-class QTabBar;
 class QTabWidget;
 class QTimer;
 class QStringListModel;
@@ -142,6 +143,7 @@ private:
         bool built = false;
         QList<QLabel *> heads = {};
         QWidget *parts = nullptr, *filter = nullptr;  // Experimental: they stand in the head of the table panel
+        mutable int partsWidth = -1;                  // what its tabs will take before the page is built
     };
 
     void buildUi();
@@ -161,6 +163,11 @@ private:
     QString presetTip(const Row &r) const;
     QWidget *about_ = nullptr;
     QLabel *aboutTitle_ = nullptr, *aboutText_ = nullptr, *aboutKeyLine_ = nullptr;
+    QFrame *aboutRows_[5] = {};
+    QHash<QWidget *, QTabBar *> pageTabs_;  // Experimental: the tabs of the pages without settings, by page
+    void hostTabs();
+    void fitParts();
+    void aboutPage();
     QLabel *aboutFacts_[5] = {};           // live, boot default, saved for boot, new value, state
     tunerail::Rail *rail_ = nullptr;       // Experimental: the groups beside the table; a narrow window shows the tabs instead
     dials::Ring *changed_ = nullptr;       // Experimental: how many settings are changed now

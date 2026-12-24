@@ -21,9 +21,14 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTextDocument>
+#include <QHelpEvent>
+#include <QPainter>
+#include <QStyle>
+#include <QToolTip>
 #include <QTreeWidget>
 #include <QWheelEvent>
 
@@ -73,6 +78,44 @@ public:
     QSize minimumSizeHint() const override { return sizeHint(); }
 private:
     const int limit_;
+};
+
+/// A remark that always takes one line: what does not fit is cut with "…" and stands in the tooltip. For places where
+/// a text that changes must not move what is under it.
+class Line final : public QLabel {
+public:
+    Line() { setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); setAlignment(Qt::AlignCenter); }
+    QSize sizeHint() const override { ensurePolished(); return {200, fontMetrics().height() + 4}; }
+    QSize minimumSizeHint() const override { return {40, sizeHint().height()}; }
+    bool hasHeightForWidth() const override { return false; }
+protected:
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::ToolTip && toolTip().isEmpty() && fontMetrics().horizontalAdvance(plain()) > width())
+            QToolTip::showText(static_cast<QHelpEvent *>(e)->globalPos(), QStringLiteral("<div style='max-width:420px;'>%1</div>").arg(plain().toHtmlEscaped()), this);
+        return QLabel::event(e);
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        style()->drawItemText(&p, rect(), int(alignment()), palette(), isEnabled(), fontMetrics().elidedText(plain(), Qt::ElideRight, width()), foregroundRole());
+    }
+private:
+    QString plain() const { return text().simplified(); }
+};
+
+/// Two sets of controls for one place, of which one is shown. The place is as large as the larger set, so the row
+/// around it does not move when they change.
+class Swap final : public QStackedWidget {
+public:
+    Swap(QWidget *first, QWidget *second, Qt::Alignment side) {
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        for (QWidget *part : {first, second}) {
+            auto *page = new QWidget;
+            auto *row = new QHBoxLayout(page);
+            row->setContentsMargins(0, 0, 0, 0);
+            row->addWidget(part, 0, side | Qt::AlignVCenter);
+            addWidget(page);
+        }
+    }
 };
 
 /// A group that takes more lines when a bar has no room for it on one.

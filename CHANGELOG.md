@@ -14,7 +14,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### New interface (Experimental)
 - A centred navigation bar at the top and symmetric cards on every page. Classic is unchanged.
+- **Optimizations keeps still:** Preset and Autotune, groups with tabs and groups without them share one layout, so nothing moves when you
+  switch. Game Launch, Boot Options and Calibration have their tabs in the same row, and the panel at the right explains the open page.
+- **Calibration is readable:** five tabs instead of nine. Each opens with a chart that says better or worse, how sure that is and whether the
+  model can be trusted; the tables and records are one key away.
 - **Overview and Health** fit a 1844×852 window without scrolling.
+- **Ryzen Curve Optimizer:** the live readings keep their place on all four tabs and replace the tiles of SMU Telemetry.
+- **Fixed:** the NVIDIA curve named a point twice, in two boxes over each other. One box now says it all.
 - **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
 - **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.
 - **Fixed:** texts above the bar of a page (Kernel Log and other Health pages) were cut when they grew to more lines.
@@ -24,7 +30,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Health pages share one layout:** filters, chart, table, notes and a bar with the buttons, each at the same height on every tab of a page.
   Wi-Fi is the last tab of Network Protection and shows its readings in tables. System Tools reports follow the same layout.
 - **CO Search** has the new layout: search, controls and conditions in three cards, the actions in a bar at the bottom.
-- **Tray:** Quick Settings has the new look and follows the theme. The right-click menu has the new icons; the desktop draws it.
+- **Tray:** Quick Settings and the right-click menu have the new look and follow the theme. On Plasma the menu opens beside the icon as a card
+  with pages instead of submenus (on Wayland with LayerShellQt). Other desktops draw the menu themselves and show the new icons.
+- **Menus in the window** have round corners without a square behind them, and submenus an arrow that points sideways.
 - **Application icon** drawn anew: the same helmet in profile, with a layered crest, shaded metal and a raised frame. The tray shows the helmet
   without the frame, larger and simpler, readable on light and dark panels. In the window and the tray it follows the theme's accent. The menu
   entry is one file for both interfaces and changes for Classic too; inside, Classic keeps its icon.
@@ -46,6 +54,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Lighting:** the keyboard keeps one place, size and look on Profile editor, Live effects and Resource Reactive, between panels of equal
   width. All three share one drawing that repaints only the keys that changed; drawing a whole frame takes about a seventh of the time.
   Indicator cards are no longer cut at the right. A lit key group belongs to the chosen indicator as a whole.
+- **Lighting, Animate:** Rain, Ripple and Type lighting move too (the last two with made-up typing), and every pulse of Colour pulse has one
+  colour and goes dark in between. Messages such as *Profile 2 active* appear inside the keyboard's box and no longer push the page.
+- **Scenes:** *Last Apply* names rejected and unconfirmed options on one small key; it opens a window with the full reasons.
 - **Health:** Diagnostics has its check and *Run* in the middle of one row, Curve Stability shows its list and the chosen curve in two equal
   cards and marks the curves in effect, and the charts of Misc fill the page while a test runs. Charts have round numbers at their axes.
 - Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
