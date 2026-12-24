@@ -2,6 +2,7 @@
 // Small painted charts for Health: the capacity line and the per-scene draw bars (Battery use), and the kernel
 // events per day (Monitor). QPainter only, in the theme colours; they hold what they are given and nothing else.
 #include <QColor>
+#include <QHash>
 #include <QMap>
 #include <QPair>
 #include <QStringList>
@@ -23,7 +24,9 @@ public:
     struct Point { double x; double y; QString label; bool breakBefore = false; QString detail = {}; // detail: hover only
                    double spread = 0; };  ///< Experimental: a soft band of ± this around the line
     /// A value drawn as steps behind the samples, on the same axes: a limit beside what was measured.
-    struct Reference { QVector<Point> points; const char *color; Qt::PenStyle style = Qt::SolidLine; };
+    /// Experimental: `stepped` off draws a line from sample to sample; one with a `name` stands in the legend, in the
+    /// reading under the pointer and in the exported table.
+    struct Reference { QVector<Point> points; const char *color; Qt::PenStyle style = Qt::SolidLine; bool stepped = true; QString name = {}; };
     explicit LineChart(QWidget *parent = nullptr);
     // Optional CSV column name identifies a chart-specific display unit (default schema unchanged).
     void setPoints(const QVector<Point> &points, const QString &yUnit,
@@ -32,6 +35,13 @@ public:
     void setReferences(const QVector<Reference> &references) { references_ = references; }
     /// Experimental: the colour of the line, `&theme::INFO` for one that follows the palette.
     void setAccent(const char *const *colour) { accent_ = colour; update(); }
+    /// Experimental: the line's own name in the legend, beside named references.
+    void setLineName(const QString &name) { name_ = name; update(); }
+    /// Experimental: an axis that starts at zero, for amounts; and an end where the record broke off.
+    void setFromZero(bool on) { fromZero_ = on; update(); }
+    void setStopped(bool on) { stopped_ = on; update(); }
+    /// Experimental: said where there is no sample yet.
+    void setEmptyText(const QString &text) { emptyText_ = text; update(); }
     /// A view-only half-open sample range; invalid requests are clamped.
     void setViewRange(qsizetype begin, qsizetype end);
     QPair<qsizetype,qsizetype> viewRange() const { return {begin_,end_}; }
@@ -57,8 +67,11 @@ private:
     QString unit_;
     QString csvYColumn_ = QStringLiteral("y");
     const char *const *accent_;
+    QString name_, emptyText_;
+    bool fromZero_ = false, stopped_ = false;
     void updateAccessibleDescription();
     void paintReadout(QPainter &p, const QRectF &line, const QString &unit) const;
+    double paintLegend(QPainter &p, const QRectF &line) const;
 };
 
 /// One horizontal bar per row, scaled to the largest value; `text` is printed after the bar.
@@ -67,6 +80,8 @@ public:
     struct Bar { QString label; double value; QString text; };
     explicit BarChart(QWidget *parent = nullptr);
     void setBars(const QVector<Bar> &bars);
+    /// Experimental: a short list inside a card. Names stand at the left edge and nothing counts the rows while all show.
+    void setInCard(const char *const *colour) { card_ = colour; refreshView(); }
     void setViewRange(qsizetype begin, qsizetype end);
     QPair<qsizetype, qsizetype> viewRange() const { return {begin_, end_}; }
 protected:
@@ -79,6 +94,7 @@ private:
     QVector<Bar> bars_;
     qsizetype begin_ = 0, end_ = 0;
     double minV_ = 0, maxV_ = 0;
+    const char *const *card_ = nullptr;
     QString rangeLabel() const;
     void refreshView();
 };
