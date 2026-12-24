@@ -1950,6 +1950,97 @@ impl Target {
     }
 }
 
+/// What an experiment is worth: the expected drop in the chance of a wrong call, or the expected gain of
+/// deciding after the run instead of now (the knowledge gradient: a doubt between two equals is worth little).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Worth { Calls, Gain }
+
+/// E[max(X, 0)] - max(E[X], 0) for X ~ N(d, s²): what learning X before choosing between X and 0 is worth.
+pub fn gain_of_knowing(d: f64, s: f64) -> f64 {
+    if !d.is_finite() || !s.is_finite() || s <= 1e-12 { return 0.0; }
+    let z = d.abs() / s;
+    (s * ((-0.5 * z * z).exp() / std::f64::consts::TAU.sqrt() - z * norm_cdf(-z))).max(0.0)
+}
+
+impl Target {
+    /// Distance of the posterior mean from the point where the call flips.
+    fn distance(&self) -> f64 { if self.pair.is_some() { self.mean.abs() - self.margin } else { self.mean - self.margin } }
+    /// The utility a wrong call on this contrast is expected to cost now: what perfect knowledge would save.
+    pub fn regret(&self) -> f64 { gain_of_knowing(self.distance(), self.sd) }
+    /// Worth of runs that take `red` off the posterior variance. An interaction counts half, as in `analyse`'s risk.
+    pub fn worth(&self, red: f64, how: Worth) -> f64 {
+        let red = red.clamp(0.0, self.sd * self.sd);
+        match how {
+            Worth::Calls => (self.pwrong - self.pwrong_after(self.sd * self.sd - red)).max(0.0),
+            Worth::Gain => gain_of_knowing(self.distance(), red.sqrt()) * if self.pair.is_some() { 0.5 } else { 1.0 },
+        }
+    }
+}
+
+/// The next `want` runs out of `pool`, chosen one after the other by worth per `cost`. What a chosen run
+/// teaches is taken off before the next one is judged. A Gaussian posterior's variance does not depend on
+/// the outcome, so the batch is planned as if every earlier run of it had been made already. The problems
+/// are goals over the same single-phase fits. Returns indices into `pool`.
+pub fn plan_batch(problems: &[(&Problem, &[Target])], pool: &[Cfg], cost: &[f64], want: usize, how: Worth) -> Vec<usize> {
+    struct Obj { o: usize, s2: f64, scale: f64, fit: Arc<Fit>, p: Vec<Vec<f64>>, v: Vec<f64>, learned: Vec<Vec<f64>> }
+    struct Goal<'a> { t: &'a Target, red: f64, parts: Vec<(usize, f64, Vec<f64>)> }
+    let Some((first, model)) = problems.first().and_then(|(p, _)| Some((*p, p.joint.model(p.joint.single_phase()?)?))) else { return Vec::new() };
+    let Some(which) = first.joint.single_phase() else { return Vec::new() };
+    let funcs: Vec<Func> = pool.iter().map(|c| {
+        let mut with: Cfg = c.clone();
+        for kv in &first.obs_ctx { if !with.iter().any(|(k, _)| *k == kv.0) { with.push(kv.clone()); } }
+        first.joint.feats_raw(&with, which)
+    }).collect();
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let mut objs: Vec<Obj> = (0..4).filter(|&o| problems.iter().any(|(p, _)| p.joint.model(which).is_some_and(|m| m.wts[o] != 0.0)))
+        .filter_map(|o| {
+            let fit = model.fits[o].clone()?;
+            let p: Vec<Vec<f64>> = funcs.iter().map(|f| fit.proj(f)).collect();
+            let v = funcs.iter().zip(&p).map(|(f, p)| (fit.prior(f, f) - dot(p, p)).max(0.0) * fit.var_scale).collect();
+            Some(Obj { o, s2: fit.sigma().powi(2), scale: fit.var_scale, fit, p, v, learned: Vec::new() })
+        }).collect();
+    let mut goals: Vec<Goal> = problems.iter().flat_map(|(p, ts)| {
+        let wts = p.joint.model(which).map_or([0.0; 4], |m| m.wts);
+        let (objs, funcs) = (&objs, &funcs);
+        ts.iter().map(move |t| Goal { t, red: 0.0, parts: t.proj.iter().filter_map(|(o, tp)| {
+            let i = objs.iter().position(|x| x.o == *o)?;
+            let ob = &objs[i];
+            Some((i, wts[*o], funcs.iter().zip(&ob.p).map(|(f, p)| (ob.fit.prior(&t.func, f) - dot(tp, p)) * ob.scale).collect()))
+        }).collect() })
+    }).collect();
+    let mut open = vec![true; pool.len()];
+    let mut picks = Vec::new();
+    while picks.len() < want {
+        let mut best: Option<(f64, usize)> = None;
+        for c in (0..pool.len()).filter(|&c| open[c]) {
+            let score = goals.iter().map(|g| {
+                let more: f64 = g.parts.iter().map(|(i, w, cov)| w * w * cov[c] * cov[c] / (objs[*i].s2 + objs[*i].v[c]).max(1e-14)).sum();
+                (g.t.worth(g.red + more, how) - g.t.worth(g.red, how)).max(0.0)
+            }).sum::<f64>() / cost[c].max(0.1);
+            if score.is_finite() && score > best.map_or(0.0, |b| b.0) { best = Some((score, c)); }
+        }
+        let Some((_, c)) = best else { break };
+        open[c] = false;
+        picks.push(c);
+        for (i, ob) in objs.iter_mut().enumerate() {
+            let sd = (ob.s2 + ob.v[c]).max(1e-14).sqrt();
+            let u: Vec<f64> = (0..pool.len()).map(|x| {
+                let now = (ob.fit.prior(&funcs[x], &funcs[c]) - dot(&ob.p[x], &ob.p[c])) * ob.scale - ob.learned.iter().map(|l| l[x] * l[c]).sum::<f64>();
+                now / sd
+            }).collect();
+            for (v, u) in ob.v.iter_mut().zip(&u) { *v = (*v - u * u).max(0.0); }
+            for g in goals.iter_mut() { for (j, w, cov) in g.parts.iter_mut().filter(|p| p.0 == i) {
+                debug_assert_eq!(*j, i);
+                let k = cov[c] / sd;
+                g.red += *w * *w * k * k;
+                for (x, u) in cov.iter_mut().zip(&u) { *x -= k * u; }
+            } }
+            ob.learned.push(u);
+        }
+    }
+    picks
+}
+
 /// A change already in effect (`incumbent`, not the reference at index 0) earns `delta` among its
 /// knob's candidates: it paid for the switch once, so it is kept unless it falls below
 /// margin - delta, where a new change must clear the margin. The reference gets no head start -
@@ -2135,6 +2226,11 @@ impl<'a> Problem<'a> {
         }
         out
     }
+    /// How uncertain a target's contrast was before any run (sd of the model's prior).
+    pub fn prior_sd(&self, t: &Target) -> f64 {
+        let Some(m) = self.joint.single_phase().and_then(|w| self.joint.model(w)) else { return 0.0 };
+        m.parts().map(|(_, w, f)| w * w * f.prior(&t.func, &t.func) * f.var_scale).sum::<f64>().sqrt()
+    }
     /// Interactions still in doubt among the knobs that matter here (changed in `sel`, or the
     /// strongest alternatives): the 2x2 contrast of knobs i and j in the context of `sel`, and
     /// the probability of misjudging whether it exceeds the margin. At most `k`, most doubtful first.
@@ -2204,10 +2300,10 @@ impl<'a> Problem<'a> {
     /// call, summed over the doubtful contrasts (decisions and interactions). Each contrast's posterior
     /// variance after the run comes from `shrink`; its expected probability of a wrong call then from
     /// `Target::pwrong_after`. The caller divides by what the run costs (`analyse`).
-    pub fn acquisition(&self, targets: &[Target], pool: &[Cfg]) -> Vec<f64> {
+    pub fn acquisition(&self, targets: &[Target], pool: &[Cfg], how: Worth) -> Vec<f64> {
         pool.iter().map(|c| {
             let red = self.shrink(targets, c);
-            targets.iter().zip(&red).map(|(t, r)| (t.pwrong - t.pwrong_after(t.sd * t.sd - r)).max(0.0)).sum()
+            targets.iter().zip(&red).map(|(t, r)| t.worth(*r, how)).sum()
         }).collect()
     }
     /// Candidate experiments: each doubtful decision toggled (alone and with a companion), the
@@ -2879,7 +2975,7 @@ mod tests {
         t.extend(prob.pair_targets(&sel, 0.03, 6));
         assert!(t.iter().any(|x| x.pair.is_some()));
         let pool = prob.pool(&sel, &t, 40, &mut rng);
-        let a = prob.acquisition(&t, &pool);
+        let a = prob.acquisition(&t, &pool, Worth::Calls);
         assert!(!pool.is_empty() && a.iter().all(|x| x.is_finite() && *x >= 0.0));
         // The report names the synergy and the overlap.
         let top = joint.idle.as_ref().unwrap().interactions(2, 6);
@@ -3117,7 +3213,7 @@ mod tests {
         let p = Problem::new(&j, keys, cands, Vec::new(), RISK_Z, 0.03, Vec::new());
         // A doubt target with a real spread (an interaction of a and b nobody measured much).
         let t = p.pair_targets(&[0, 0], 0.0, 1);
-        let s = p.acquisition(&t, &[vec![c("cpu.a", "1"), c("cpu.b", "1")], vec![c("cpu.a", "1"), c("cpu.b", "1"), c("ctx.heat", "hot")]]);
+        let s = p.acquisition(&t, &[vec![c("cpu.a", "1"), c("cpu.b", "1")], vec![c("cpu.a", "1"), c("cpu.b", "1"), c("ctx.heat", "hot")]], Worth::Calls);
         assert!(s.iter().all(|x| x.is_finite() && *x >= 0.0), "{s:?}");
         // What the two runs would teach differs. (Read from the variance they take away: the interaction is
         // nil and the fit knows it well, so the chance of a wrong call moves by less than its integration grid.)
@@ -3217,7 +3313,7 @@ mod tests {
         assert!((old_after - want).abs() > 1e-3 * want, "{old_after} vs {want}");
         // Expected drop of a wrong call: positive, at most the chance itself; a run that measures
         // the contrast is worth more than one that does not touch it.
-        let a = p.acquisition(std::slice::from_ref(&t), &[cfg.clone(), vec![c("cpu.d", "1")]]);
+        let a = p.acquisition(std::slice::from_ref(&t), &[cfg.clone(), vec![c("cpu.d", "1")]], Worth::Calls);
         assert!(a[0] > 0.0 && a[0] <= t.pwrong + 1e-12 && a[0] > a[1], "{a:?} (pwrong {})", t.pwrong);
         // A contrast right on its margin (pwrong 0.5) still gains from a run (preposterior mean move).
         let on = Target { mean: 0.03, pwrong: 0.5, ..t };

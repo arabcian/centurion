@@ -811,7 +811,7 @@ came up during the sysfs review, as one tab backed by a Rust root helper.
     boost / boot / tools. Raw values and driver options stay in tune-helper, which accepts them through pkexec
     only from the Centurion window unlocked with the user's PIN (crates/centurion-helpers/src/unlock.rs).
     It is also built as tune-admin-helper (polkit com.centurion.tune.admin, password every time): set_boot,
-    calibrate_on_boot, wakeup_set, set_wireless_pm_lock and pin_set. preset_save/delete stay in tune-helper,
+    calibrate_now, calibrate_on_boot, wakeup_set, set_wireless_pm_lock and pin_set. preset_save/delete stay in tune-helper,
     behind the same unlock PIN as every other new value.
     crates/centurion-helpers/src/bin/centurion-gamemode Lutris/Steam front end (user process)
     gui/src/optimizetab.{h,cpp}             the tab

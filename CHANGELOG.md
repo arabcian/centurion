@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration
+- **A new calibration window:** leave everything to the automatic choice, or tick the groups to measure (processor, sleep and wake-ups,
+  scheduler timing, core placement, BORE, memory, huge pages, storage, devices). Bars show which groups need data most, and one key picks them.
+  Depth, situations, warm runs, disk writing, the final check and more can be set. *Now* and *At next boot* share the window.
+- **Fixed:** *Calibrate now* did nothing visible while a preset was active. It now asks to return to the defaults first, starts, and can
+  apply the preset again at the end. When a calibration ends early, a window says why.
+- **Fans:** a calibration no longer sets the fans to full speed by itself. It is a choice in the window (`--fan-max`).
+- Up to 12 sessions in one go, with the time left on the status line.
+- `centurion-calibrate`: new `--groups` and `--list --json --need`; `--phase` takes several names.
+
 ### Diagnostics, Live measurements
 - Several measurements can run at the same time, and they keep running while another page is open or the window is minimized. The list
   says which ones run.

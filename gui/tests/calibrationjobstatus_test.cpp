@@ -26,5 +26,13 @@ int main() {
     o["preset"]="--restore"; CHECK(!parse(o,101).valid);
     o["preset"]="Gaming test";o["sessions"]=3;CHECK(!parse(o,101).valid);
     o["sessions"]=4;o["goal"]="invalid";CHECK(!parse(o,101).valid);
+    // A calibration may have up to twelve sessions; what is left of its time and the preset that comes back.
+    QJsonObject c{{"version",1},{"run_id",id},{"state","running"},{"updated",1000},{"session",2},{"sessions",12},{"phase","load"},{"started",400},{"budget",15}};
+    s=parse(c,1000);CHECK(s.valid && s.sessions==12 && s.minutesLeft==170 && s.reapply.isEmpty() && s.reapplied==-1);
+    CHECK(parse(c,400+12*15*60+90).minutesLeft==0);
+    c["sessions"]=13;CHECK(!parse(c,1000).valid);
+    c["sessions"]=2;c["state"]="done";c["reapply"]="Gaming";CHECK(parse(c,1000).reapplied==-1);
+    c["reapplied"]=true;CHECK(parse(c,1000).reapplied==1 && parse(c,1000).reapply=="Gaming");
+    c["reapplied"]=false;CHECK(parse(c,1000).reapplied==0);
     return 0;
 }
