@@ -38,6 +38,27 @@ namespace {
 int barRowHeight(const QFontMetrics &fm) { return std::max(20, fm.height() + 8); }
 
 QColor colorFrom(const char *hex) { return QColor(hex); }
+QColor faded(QColor colour, double alpha) { colour.setAlphaF(float(alpha)); return colour; }
+
+/// Adds the samples from `first` to the path as a curve that never overshoots them (monotone cubic).
+void addSmooth(QPainterPath &path, const QVector<QPointF> &at, qsizetype first, qsizetype last) {
+    path.moveTo(at.at(first));
+    const auto slope = [&at](qsizetype i) {
+        const double dx = at.at(i + 1).x() - at.at(i).x();
+        return dx > 0 ? (at.at(i + 1).y() - at.at(i).y()) / dx : 0.0;
+    };
+    const auto tangent = [&](qsizetype i) {
+        if (i == first) return slope(i);
+        if (i == last) return slope(i - 1);
+        const double a = slope(i - 1), b = slope(i);
+        return a * b <= 0 ? 0.0 : 2 * a * b / (a + b);
+    };
+    for (qsizetype i = first; i < last; ++i) {
+        const double third = (at.at(i + 1).x() - at.at(i).x()) / 3;
+        if (third <= 1) { path.lineTo(at.at(i + 1)); continue; }  // too dense to show a bend
+        path.cubicTo(at.at(i) + QPointF(third, third * tangent(i)), at.at(i + 1) - QPointF(third, third * tangent(i + 1)), at.at(i + 1));
+    }
+}
 
 template<typename Items, typename Predicate>
 qsizetype uniqueIndex(const Items &items, Predicate matches) {
@@ -191,7 +212,7 @@ void exportRows(QWidget *parent,const QString &header,const QList<QStringList> &
 
 // ── LineChart ────────────────────────────────────────────────────────────────
 
-LineChart::LineChart(QWidget *parent) : QWidget(parent) { setAccessibleName(QCoreApplication::translate("LineChart", "Line chart")); setMouseTracking(true); setFocusPolicy(Qt::StrongFocus); }
+LineChart::LineChart(QWidget *parent) : QWidget(parent), accent_(&theme::ACCENT) { setAccessibleName(QCoreApplication::translate("LineChart", "Line chart")); setMouseTracking(true); setFocusPolicy(Qt::StrongFocus); }
 
 void LineChart::setPoints(const QVector<Point> &points, const QString &yUnit, const QString &csvYColumn) {
     csvYColumn_ = csvYColumn;
@@ -336,11 +357,13 @@ void LineChart::paintEvent(QPaintEvent *) {
         const auto &pt=points_.at(i);
         x0 = std::min(x0, pt.x); x1 = std::max(x1, pt.x);
         y0 = std::min(y0, pt.y); y1 = std::max(y1, pt.y);
+        if (theme::experimentalEnabled() && std::isfinite(pt.spread) && pt.spread > 0) { y0 = std::min(y0, pt.y - pt.spread); y1 = std::max(y1, pt.y + pt.spread); }
     }
     const auto shown = [&](const Point &pt) { return pt.x >= x0 && pt.x <= x1 && std::isfinite(pt.y); };
     for (const auto &reference : std::as_const(references_))
         for (const auto &pt : reference.points) if (shown(pt)) { y0 = std::min(y0, pt.y); y1 = std::max(y1, pt.y); }
     const bool studio = theme::experimentalEnabled();
+    const QColor ink = colorFrom(studio ? *accent_ : theme::ACCENT);
     const auto xr = chartaxis::Range::make(x0,x1);
     auto yr = chartaxis::Range::make(y0,y1);
     if (!xr || !yr) return;
@@ -366,16 +389,17 @@ void LineChart::paintEvent(QPaintEvent *) {
     for (const auto &label : labels) axis = std::max(axis, fm.horizontalAdvance(label));
     axis = std::min(axis + 8, width() / 2);
     const int rowH = fm.height();
-    const QRectF r = QRectF(rect()).adjusted(axis, rowH / 2 + 2, -10, -rowH - 5);
+    const int head = studio && height() >= 6 * rowH ? rowH + theme::GAP_S : 0;  // the line with the reading
+    const QRectF r = QRectF(rect()).adjusted(axis, rowH / 2 + 2 + head, -10, -rowH - 5);
     if (r.width() <= 0 || r.height() <= 0) return;
     auto X = [&](double x) { return r.left() + xr->fraction(x) * r.width(); };
     auto Y = [&](double y) { return r.bottom() - yr->fraction(y)*r.height(); };
     p.setPen(QPen(colorFrom(theme::BORDER_SOFT)));
     p.drawLine(r.bottomLeft(), r.bottomRight());
-    p.drawLine(r.topLeft(), r.bottomLeft());
+    if (!studio) p.drawLine(r.topLeft(), r.bottomLeft());
     for (size_t i=0; i<ticks.size(); ++i) {
         const double y=Y(ticks[i]);
-        p.setPen(QPen(colorFrom(theme::BORDER_SOFT),1,Qt::DotLine));
+        p.setPen(QPen(colorFrom(theme::BORDER_SOFT), 1, studio ? Qt::SolidLine : Qt::DotLine));
         p.drawLine(QPointF(r.left(),y),QPointF(r.right(),y));
         p.setPen(colorFrom(theme::MUTED));
         p.drawText(QRectF(0,y-rowH/2.0,axis-4,rowH),Qt::AlignRight|Qt::AlignVCenter,
@@ -399,6 +423,7 @@ void LineChart::paintEvent(QPaintEvent *) {
     }
 
     QPainterPath path;
+    QVector<qsizetype> starts;  // where a new stretch of the line begins
     // Each bucket retains its first/last and extrema. If any gap occurs inside it,
     // break the line instead of inventing continuity through unavailable readings.
     const qsizetype bucket=std::max(qsizetype(1),(end_-begin_+std::max(1,width())-1)/std::max(1,width()));
@@ -416,14 +441,38 @@ void LineChart::paintEvent(QPaintEvent *) {
         for (auto it = indices.begin(); it != stop; ++it) {
             const auto index = *it;
             const auto &pt=points_.at(index); const QPointF q(X(pt.x),Y(pt.y));
-            if(plotted_.isEmpty() || gap || pt.breakBefore) path.moveTo(q); else path.lineTo(q);
+            if(plotted_.isEmpty() || gap || pt.breakBefore) { path.moveTo(q); starts << plotted_.size(); } else path.lineTo(q);
             plotted_.append(q); plottedIndices_.append(index);
         }
     }
     if (studio) {
+        path.clear();
+        starts << plotted_.size();
+        for (qsizetype s = 0; s + 1 < starts.size(); ++s) {
+            const qsizetype first = starts.at(s), last = starts.at(s + 1) - 1;
+            addSmooth(path, plotted_, first, last);
+            QVector<QPointF> above, below;
+            bool wide = false;
+            for (qsizetype i = first; i <= last; ++i) {
+                const auto &pt = points_.at(plottedIndices_.at(i));
+                const double spread = std::isfinite(pt.spread) ? std::max(0.0, pt.spread) : 0.0;
+                wide |= spread > 0;
+                above << QPointF(plotted_.at(i).x(), Y(pt.y + spread));
+                below << QPointF(plotted_.at(i).x(), Y(pt.y - spread));
+            }
+            if (!wide) continue;
+            QPainterPath band, under;
+            addSmooth(band, above, 0, above.size() - 1);
+            addSmooth(under, below, 0, below.size() - 1);
+            band.connectPath(under.toReversed());
+            band.closeSubpath();
+            p.setPen(Qt::NoPen);
+            p.setBrush(faded(ink, 0.16));
+            p.drawPath(band);
+        }
         // The light under the line, segment by segment: a gap stays empty.
         const double floor = ticks.front() < 0 && ticks.back() > 0 ? Y(0) : r.bottom();
-        QColor lit = colorFrom(theme::ACCENT), none = lit;
+        QColor lit = ink, none = lit;
         lit.setAlphaF(0.26F);
         none.setAlphaF(0.02F);
         QLinearGradient fill(0, r.top(), 0, r.bottom());
@@ -440,11 +489,11 @@ void LineChart::paintEvent(QPaintEvent *) {
             p.drawPolygon(area);
         }
     }
-    p.setPen(QPen(colorFrom(theme::ACCENT), 2, Qt::SolidLine, studio ? Qt::RoundCap : Qt::SquareCap, studio ? Qt::RoundJoin : Qt::BevelJoin));
+    p.setPen(QPen(ink, 2, Qt::SolidLine, studio ? Qt::RoundCap : Qt::SquareCap, studio ? Qt::RoundJoin : Qt::BevelJoin));
     p.setBrush(Qt::NoBrush);
     p.drawPath(path);
     p.setPen(Qt::NoPen);
-    p.setBrush(colorFrom(theme::ACCENT));
+    p.setBrush(ink);
     // Marks only where they stand apart: on a dense line they are a string of beads. A lone sample keeps its mark.
     if (!studio || plotted_.size() * 14 < r.width() || plotted_.size() == 1)
         for (const QPointF &pt : plotted_) p.drawEllipse(pt, 2.5, 2.5);
@@ -454,15 +503,39 @@ void LineChart::paintEvent(QPaintEvent *) {
             : plotted_.at(hover_);
         p.setPen(QPen(colorFrom(theme::FG_DIM), 1, Qt::DashLine));
         p.drawLine(QPointF(pt.x(), r.top()), QPointF(pt.x(), r.bottom()));
-        p.setPen(QPen(colorFrom(theme::FG), 1)); p.setBrush(colorFrom(theme::ACCENT)); p.drawEllipse(pt, 4, 4);
+        p.setPen(QPen(colorFrom(theme::FG), 1)); p.setBrush(ink); p.drawEllipse(pt, 4, 4);
     }
+    if (head) paintReadout(p, QRectF(axis, 0, width() - axis - 10, rowH + 4), unit);
+}
+
+/// The sample under the pointer (or chosen by key), else the last one.
+void LineChart::paintReadout(QPainter &p, const QRectF &line, const QString &unit) const {
+    const bool chosen = keyboardSample_ >= begin_ && keyboardSample_ < end_, pointed = hover_ >= 0 && hover_ < plottedIndices_.size();
+    const Point &pt = points_.at(chosen ? keyboardSample_ : pointed ? plottedIndices_.at(hover_) : end_ - 1);
+    QFont strong = font();
+    strong.setWeight(QFont::DemiBold);
+    const QFontMetrics fm(font()), bold(strong);
+    const QString value = QString::number(pt.y, 'g', 6) + unit;
+    const int wide = bold.horizontalAdvance(value) + 2;
+    QString words = pt.label;
+    if ((chosen || pointed) && !pt.detail.isEmpty()) words += QStringLiteral("  ·  ") + QString(pt.detail).replace(QLatin1Char('\n'), QStringLiteral("  ·  "));
+    p.setFont(strong);
+    p.setPen(colorFrom(theme::FG));
+    p.drawText(line, Qt::AlignRight | Qt::AlignVCenter, value);
+    p.setFont(font());
+    p.setPen(colorFrom(chosen || pointed ? theme::FG_DIM : theme::MUTED));
+    const int room = int(line.width()) - wide - theme::GAP_M;
+    if (room > 0) p.drawText(QRectF(line.left(), line.top(), room, line.height()), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(words, Qt::ElideRight, room));
 }
 
 void LineChart::mouseMoveEvent(QMouseEvent *e) {
     const auto pos = e->position();
-    int best = -1; double distance = 144;
+    const bool studio = theme::experimentalEnabled();
+    // Experimental: the nearest moment, wherever the pointer is over the chart.
+    int best = -1; double distance = studio ? 40.0 * 40.0 : 144;
+    if (studio && plotted_.size() > 1) distance = std::pow(width() / double(plotted_.size() - 1) + 40.0, 2);
     for (int i=0; i<plotted_.size(); ++i) {
-        const auto d = plotted_.at(i) - pos; const double d2=d.x()*d.x()+d.y()*d.y();
+        const auto d = plotted_.at(i) - pos; const double d2=d.x()*d.x()+(studio ? 0.0 : d.y()*d.y());
         if (d2 < distance) { best=i; distance=d2; }
     }
     if (keyboardSample_ >= 0) {
@@ -471,6 +544,7 @@ void LineChart::mouseMoveEvent(QMouseEvent *e) {
         update();
     }
     if (best != hover_) { hover_=best; update(); }
+    if (studio && height() >= 6 * fontMetrics().height()) return;  // the chart says it itself
     if (best >= 0) {
         const auto &pt=points_.at(plottedIndices_.at(best));
         QToolTip::showText(e->globalPosition().toPoint(), QStringLiteral("%1\n%2%3").arg(pt.label.toHtmlEscaped()).arg(pt.y,0,'g',10).arg(unit_.toHtmlEscaped())
@@ -637,7 +711,13 @@ void BarChart::paintEvent(QPaintEvent *) {
         const int to = int(std::round(barMax * std::max(zero,value)));
         p.setPen(Qt::NoPen);
         p.setBrush(colorFrom(theme::ACCENT_SOFT));
-        if (to > from) p.drawRoundedRect(QRect(labelW+from,y+4,to-from,rowH-8),2,2);
+        if (theme::experimentalEnabled()) {
+            const double thick = std::min(10.0, rowH - 10.0), top = y + (rowH - thick) / 2;
+            p.setBrush(faded(colorFrom(theme::FG), 0.07));
+            p.drawRoundedRect(QRectF(labelW, top, barMax, thick), thick / 2, thick / 2);
+            p.setBrush(faded(colorFrom(theme::ACCENT), 0.85));
+            if (to > from) p.drawRoundedRect(QRectF(labelW + from, top, std::max(to - from, int(thick)), thick), thick / 2, thick / 2);
+        } else if (to > from) p.drawRoundedRect(QRect(labelW+from,y+4,to-from,rowH-8),2,2);
         if (minV < 0 && maxV > 0) {
             p.setPen(colorFrom(theme::FG_DIM));
             const int x=labelW+int(std::round(barMax*zero)); p.drawLine(x,y+2,x,y+rowH-2);
@@ -913,6 +993,13 @@ void DayBars::contextMenuEvent(QContextMenuEvent *e) {
 
 ForestChart::ForestChart(QWidget *parent) : QWidget(parent) {
     setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Minimum);
+    setMouseTracking(theme::experimentalEnabled());
+}
+int ForestChart::rowHeight() const { return theme::experimentalEnabled()?std::max(30,fontMetrics().height()+13):barRowHeight(fontMetrics()); }
+double ForestChart::readableScale(const QVector<Estimate> &rows) {
+    double mean=0,widest=0;
+    for(const auto &r:rows){mean=std::max({mean,std::abs(r.mean),std::abs(r.measured.value_or(0))});widest=std::max({widest,std::abs(r.lo),std::abs(r.hi)});}
+    return mean>0?std::min(widest,2.5*mean):widest;
 }
 void ForestChart::setEstimates(const QVector<Estimate> &rows,double sharedScale) {
     rows_.clear();
@@ -922,9 +1009,11 @@ void ForestChart::setEstimates(const QVector<Estimate> &rows,double sharedScale)
         if(rows_.size()>=20) break; // bounded painting, page navigation is outside the widget
     }
     scale_=std::isfinite(sharedScale)&&sharedScale>0.0?sharedScale:0.0;
+    hover_=-1;
+    const bool given=theme::experimentalEnabled()&&scale_>0;
     QStringList description;
     for(const auto &r:rows_){
-        scale_=std::max({scale_,std::abs(r.lo),std::abs(r.hi)});
+        if(!given)scale_=std::max({scale_,std::abs(r.lo),std::abs(r.hi)});
         description<<QStringLiteral("%1: %2 [%3, %4]").arg(r.label,QString::number(r.mean,'g',5),QString::number(r.lo,'g',5),QString::number(r.hi,'g',5));
     }
     if(scale_==0.0)scale_=1.0;
@@ -933,10 +1022,12 @@ void ForestChart::setEstimates(const QVector<Estimate> &rows,double sharedScale)
     updateGeometry(); update();
 }
 QSize ForestChart::minimumSizeHint() const {
+    if(theme::experimentalEnabled())return {280,(std::max(2,int(rows_.size()))+2)*rowHeight()};
     return {280, std::max(72,int(rows_.size())*barRowHeight(fontMetrics())+30)};
 }
 void ForestChart::paintEvent(QPaintEvent *) {
     QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+    if(theme::experimentalEnabled()){paintStudio(p);return;}
     const auto fm=fontMetrics();
     const int rowH=barRowHeight(fm), textW=std::max(80,width()/2-16);
     const double left=textW+12,right=width()-12,center=(left+right)/2;
@@ -961,4 +1052,99 @@ void ForestChart::paintEvent(QPaintEvent *) {
     p.drawText(QRectF(left,top,(right-left)/2,24),Qt::AlignLeft|Qt::AlignVCenter,QString::number(-scale,'g',3));
     p.drawText(QRectF(center-20,top,40,24),Qt::AlignCenter,QStringLiteral("0"));
     p.drawText(QRectF(center,top,(right-left)/2,24),Qt::AlignRight|Qt::AlignVCenter,QString::number(scale,'g',3));
+}
+
+void ForestChart::mouseMoveEvent(QMouseEvent *e) {
+    if(!theme::experimentalEnabled()){QWidget::mouseMoveEvent(e);return;}
+    const int row=int(std::floor(e->position().y()/rowHeight()))-1;
+    const int now=row>=0&&row<rows_.size()?row:-1;
+    if(now==hover_)return;
+    hover_=now;
+    update();
+}
+void ForestChart::leaveEvent(QEvent *e) { hover_=-1; update(); QWidget::leaveEvent(e); }
+void ForestChart::changeEvent(QEvent *e) {
+    QWidget::changeEvent(e);
+    if(e->type()==QEvent::FontChange&&theme::experimentalEnabled()){setMinimumHeight(minimumSizeHint().height());updateGeometry();}
+}
+/// Which way a value acts and how sure that is: the colour says it before the numbers do. An interval on both sides
+/// of zero is grey, because it settles nothing.
+void ForestChart::paintStudio(QPainter &p) const {
+    if(rows_.isEmpty()){
+        p.setPen(colorFrom(theme::MUTED));
+        p.drawText(rect(),Qt::AlignCenter,QCoreApplication::translate("ForestChart","Nothing to show for this choice."));
+        return;
+    }
+    const auto fm=fontMetrics();
+    const int rowH=rowHeight();
+    const auto written=[this](double v){
+        const double shown=logRatio_?100.0*std::expm1(v):v;
+        const int digits=logRatio_?(std::abs(shown)>=99.5?0:1):3;
+        QString text=logRatio_?QString::number(shown,'f',digits)+QStringLiteral(" %"):QString::number(shown,'g',digits);
+        return shown>0?QLatin1Char('+')+text:text;
+    };
+    const auto range=[&](const Estimate &r){return QStringLiteral("%1 … %2").arg(written(r.lo),written(r.hi));};
+    int valueW=0,rangeW=0,labelW=0;
+    QFont strong=font();strong.setWeight(QFont::DemiBold);
+    for(const auto &r:rows_){
+        valueW=std::max(valueW,QFontMetrics(strong).horizontalAdvance(written(r.mean)));
+        rangeW=std::max(rangeW,fm.horizontalAdvance(range(r)));
+        labelW=std::max(labelW,fm.horizontalAdvance(r.label));
+    }
+    if(width()<640)rangeW=0;  // the drawing says it too
+    labelW=std::min(labelW+theme::GAP_L,int(width()*0.38));
+    const int side=valueW+theme::GAP_L+(rangeW?rangeW+theme::GAP_L:0);
+    const double left=labelW+theme::GAP_S,right=width()-side-theme::GAP_S,centre=(left+right)/2;
+    if(right-left<40)return;
+    const auto x=[&](double v){return centre+std::clamp(v/scale_,-1.0,1.0)*(right-left)/2;};
+    const double top=rowH,bottom=top+rows_.size()*rowH;
+
+    // Over the rows: the two directions. Under them: the scale.
+    p.setPen(colorFrom(theme::DANGER));
+    p.drawText(QRectF(left,0,centre-left-theme::GAP_S,rowH),Qt::AlignRight|Qt::AlignVCenter,QStringLiteral("←  ")+QCoreApplication::translate("ForestChart","Worse"));
+    p.setPen(colorFrom(theme::OK));
+    p.drawText(QRectF(centre+theme::GAP_S,0,right-centre,rowH),Qt::AlignLeft|Qt::AlignVCenter,QCoreApplication::translate("ForestChart","Better")+QStringLiteral("  →"));
+    p.setPen(colorFrom(theme::MUTED));
+    if(rangeW)p.drawText(QRectF(width()-rangeW,0,rangeW,rowH),Qt::AlignRight|Qt::AlignVCenter,fm.elidedText(QCoreApplication::translate("ForestChart","90% range"),Qt::ElideRight,rangeW));
+    for(const double at:{-1.0,-0.5,0.5,1.0}){
+        const double gx=centre+at*(right-left)/2;
+        p.setPen(QPen(colorFrom(theme::BORDER_SOFT),1));
+        p.drawLine(QPointF(gx,top),QPointF(gx,bottom));
+        p.setPen(colorFrom(theme::MUTED));
+        const double half=(right-left)/8;
+        p.drawText(QRectF(gx-half,bottom+2,2*half,rowH-2),Qt::AlignHCenter|Qt::AlignVCenter,written(at*scale_));
+    }
+    p.drawText(QRectF(centre-30,bottom+2,60,rowH-2),Qt::AlignHCenter|Qt::AlignVCenter,QStringLiteral("0"));
+
+    for(int i=0;i<rows_.size();++i){
+        const auto &r=rows_.at(i);
+        const QRectF row(0,top+i*rowH,width(),rowH);
+        const double y=row.center().y();
+        const bool clear=r.lo>0||r.hi<0;
+        const QColor ink=colorFrom(r.lo>0?theme::OK:r.hi<0?theme::DANGER:theme::MUTED);
+        if(i==hover_){p.setPen(Qt::NoPen);p.setBrush(faded(colorFrom(theme::FG),0.06));p.drawRoundedRect(row.adjusted(0,1,0,-1),8,8);}
+        p.setPen(colorFrom(clear||i==hover_?theme::FG:theme::FG_DIM));
+        p.drawText(QRectF(theme::GAP_XS,row.top(),labelW-theme::GAP_XS,rowH),Qt::AlignLeft|Qt::AlignVCenter,fm.elidedText(r.label,Qt::ElideMiddle,labelW-theme::GAP_S));
+        // The interval: a soft bar; one that runs past the scale fades out at the edge.
+        const QRectF bar(x(r.lo),y-5,std::max(3.0,x(r.hi)-x(r.lo)),10);
+        QLinearGradient fill(bar.topLeft(),bar.topRight());
+        const QColor body=faded(ink,clear?0.42:0.26),gone=faded(ink,0);
+        fill.setColorAt(0,r.lo<-scale_?gone:body);fill.setColorAt(0.12,body);
+        fill.setColorAt(0.88,body);fill.setColorAt(1,r.hi>scale_?gone:body);
+        p.setPen(Qt::NoPen);p.setBrush(fill);p.drawRoundedRect(bar,5,5);
+        p.setBrush(ink);p.drawEllipse(QPointF(x(r.mean),y),5,5);
+        p.setFont(strong);p.setPen(clear?ink:colorFrom(theme::FG_DIM));
+        p.drawText(QRectF(right+theme::GAP_L,row.top(),valueW+2,rowH),Qt::AlignRight|Qt::AlignVCenter,written(r.mean));
+        p.setFont(font());
+        if(rangeW){p.setPen(colorFrom(theme::MUTED));p.drawText(QRectF(width()-rangeW-2,row.top(),rangeW+2,rowH),Qt::AlignRight|Qt::AlignVCenter,range(r));}
+    }
+    p.setPen(QPen(colorFrom(theme::FG_DIM),1));
+    p.drawLine(QPointF(centre,top),QPointF(centre,bottom));
+    for(int i=0;i<rows_.size();++i){
+        const auto &measured=rows_.at(i).measured;
+        if(!measured||!std::isfinite(*measured))continue;
+        const QPointF at(x(*measured),top+(i+0.5)*rowH);
+        p.setPen(QPen(colorFrom(theme::BG1),1.5));p.setBrush(colorFrom(theme::FG));
+        p.drawPolygon(QPolygonF{at+QPointF(0,-7),at+QPointF(6,0),at+QPointF(0,7),at+QPointF(-6,0)});
+    }
 }

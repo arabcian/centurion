@@ -15071,6 +15071,14 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>What happens when a game starts: how strongly it is preferred over other programs, which scene and undervolt it gets, and the lines Lutris or Steam need for it.
+These choices are used at the next game start. Nothing here changes the running system.</source><translation>Bir oyun başladığında olanlar: diğer programlara göre ne kadar öncelik aldığı, hangi sahneyi ve düşük voltajı kullandığı ve Lutris ya da Steam için gereken satırlar.
+Bu seçimler bir sonraki oyun açılışında kullanılır. Buradaki hiçbir şey çalışan sistemi değiştirmez.</translation></message>
+        <message><source>Options for the kernel command line. They cannot be changed while the system runs.
+Tick what you want, copy the finished line under the list into your boot loader and restart. Centurion does not write to the boot loader.
+Options marked ! in red can keep the system from starting. Test one at a time and keep a boot entry that works.</source><translation>Çekirdek komut satırı seçenekleri. Sistem çalışırken değiştirilemezler.
+İstediklerinizi işaretleyin, listenin altındaki hazır satırı önyükleyicinize kopyalayın ve yeniden başlatın. Centurion önyükleyiciye yazmaz.
+Kırmızı ! işaretli seçenekler sistemin açılmasını engelleyebilir. Her seferinde birini deneyin ve çalışan bir açılış girdisini saklayın.</translation></message>
         <message>
             <source>Apply at Boot</source>
             <translation>Açılışta Uygula</translation>
@@ -48579,6 +48587,64 @@ Now: %2</source>
     </context>
     <context>
         <name>CalibrationReportPage</name>
+        <message><source>session %1</source><translation>oturum %1</translation></message>
+        <message><source>Idle</source><translation>Boşta</translation></message>
+        <message><source>Load</source><translation>Yük</translation></message>
+        <message><source>Storage</source><translation>Depolama</translation></message>
+        <message><source>Devices</source><translation>Aygıtlar</translation></message>
+        <message><source>Name</source><translation>Ad</translation></message>
+        <message><source>Can the predictions be trusted?
+Bar: how much of the difference in a session the model never saw it can explain. Longer is better. The white mark is the easier test, a single run it never saw.
+Dot: how often the measured value was inside the range the model gave. The green zone around 90 % is right. Left of it the model is too sure of itself.
+Measure again: another session is predicted no better than by its average. More sessions of this phase help.</source><translation>Tahminlere güvenilebilir mi?
+Çubuk: modelin hiç görmediği bir oturumdaki farkın ne kadarını açıklayabildiği. Uzun olması iyidir. Beyaz çizgi daha kolay sınavdır: hiç görmediği tek bir koşu.
+Nokta: ölçülen değerin, modelin verdiği aralığın içinde kalma sıklığı. % 90 çevresindeki yeşil bölge doğru olandır. Solunda kalıyorsa model kendinden fazla emindir.
+Yeniden ölçün: başka bir oturum, ortalamasından daha iyi tahmin edilemiyor. Bu fazda daha çok oturum işe yarar.</translation></message>
+        <message><source>Chart</source><translation>Grafik</translation></message>
+        <message><source>How well the calibration predicts a session it has not seen, by phase and objective.</source><translation>Kalibrasyonun görmediği bir oturumu ne kadar iyi tahmin ettiği, faza ve hedefe göre.</translation></message>
+        <message><source>Table</source><translation>Tablo</translation></message>
+        <message><source>LOO leaves out one run, LOSO an entire session. Missing values are not zero.</source><translation>LOO bir koşuyu, LOSO bütün bir oturumu dışarıda bırakır. Eksik değerler sıfır demek değildir.</translation></message>
+        <message><source>Details</source><translation>Ayrıntılar</translation></message>
+        <message><source>What the report is made of.</source><translation>Raporun nelerden oluştuğu.</translation></message>
+        <message><source>Combinations</source><translation>Birleşimler</translation></message>
+        <message><source>What does a setting change?
+Every row is one value of a setting, compared with the reference value before the arrow.
+Dot: the most likely change. Bar: the true change is inside it with 90 % probability.
+Green is better, red is worse. Grey reaches both sides of zero: not decided yet, so more measurements are needed.
+The clearest effects come first. Percentages are the model&apos;s estimate for the chosen objective, not FPS.</source><translation>Bir ayar neyi değiştiriyor?
+Her satır bir ayarın bir değeridir ve oktan önceki referans değerle karşılaştırılır.
+Nokta: en olası değişim. Çubuk: gerçek değişim % 90 olasılıkla bunun içindedir.
+Yeşil daha iyi, kırmızı daha kötü. Gri, sıfırın iki yanına da uzanır: henüz belli değil, daha çok ölçüm gerekir.
+En net etkiler en üsttedir. Yüzdeler, seçilen hedef için modelin tahminidir; FPS değildir.</translation></message>
+        <message><source>Change against the reference value. Green helps, red hurts, grey is not decided.</source><translation>Referans değere göre değişim. Yeşil iyileştirir, kırmızı kötüleştirir, gri henüz belli değil.</translation></message>
+        <message><source>The same values as model log ratios (+ is better), with the check against noise and known unsafe values.</source><translation>Aynı değerler model log oranı olarak (+ daha iyi); gürültü sınaması ve bilinen güvensiz değerlerle birlikte.</translation></message>
+        <message><source>Settings that act differently together than alone: the strongest pairs and triples of all phases.</source><translation>Birlikteyken tek başlarına olduğundan farklı davranan ayarlar: bütün fazların en güçlü ikili ve üçlüleri.</translation></message>
+        <message><source>Reference result</source><translation>Referans sonucu</translation></message>
+        <message><source>Session history</source><translation>Oturum geçmişi</translation></message>
+        <message><source>Did the machine stay the same between sessions?
+Reference result: the same unchanged settings measured in every session. A flat line is good. A step means that something else changed, such as a kernel, a driver or the temperature. The soft band is the usual spread.
+Run noise: how much repeated runs differ. Lower is better. A noisy session counts less.</source><translation>Makine oturumlar arasında aynı kaldı mı?
+Referans sonucu: her oturumda ölçülen, değiştirilmemiş aynı ayarlar. Düz çizgi iyidir. Bir basamak, çekirdek, sürücü veya sıcaklık gibi başka bir şeyin değiştiğini gösterir. Yumuşak bant olağan yayılımdır.
+Koşu gürültüsü: tekrarlanan koşuların birbirinden ne kadar ayrıldığı. Düşük olması iyidir. Gürültülü oturum daha az sayılır.</translation></message>
+        <message><source>Reference runs by session: a flat line and little noise are good.</source><translation>Oturumlara göre referans koşuları: düz çizgi ve az gürültü iyidir.</translation></message>
+        <message><source>Reference-run median per session in the metric&apos;s own unit, with its robust SD.</source><translation>Oturum başına referans koşularının medyanı, ölçütün kendi biriminde ve dayanıklı standart sapmasıyla.</translation></message>
+        <message><source>Sessions</source><translation>Oturumlar</translation></message>
+        <message><source>Every calibration session and how many of its runs count. Select one for its record.</source><translation>Bütün kalibrasyon oturumları ve kaç koşularının sayıldığı. Kaydını görmek için birini seçin.</translation></message>
+        <message><source>Verification</source><translation>Doğrulama</translation></message>
+        <message><source>Did a preset really help?
+Verification runs a preset and the reference in turns and compares them. Select a run in the table: its result stands below, one bar per objective.
+A bar that stays right of zero is a measured gain. A bar over zero is no proof in either direction.
+A passed test is a record of the past. It does not allow or apply anything.</source><translation>Ön ayar gerçekten işe yaradı mı?
+Doğrulama, ön ayarı ve referansı sırayla çalıştırıp karşılaştırır. Tablodan bir çalıştırma seçin: sonucu altında, hedef başına bir çubukla durur.
+Bütünüyle sıfırın sağında kalan çubuk ölçülmüş bir kazançtır. Sıfırın üstüne gelen çubuk hiçbir yönde kanıt değildir.
+Geçilen sınav geçmişin kaydıdır. Hiçbir şeye izin vermez ve hiçbir şey uygulamaz.</translation></message>
+        <message><source>Preset tests</source><translation>Ön ayar sınavları</translation></message>
+        <message><source>Historical measurements only. Intervals are in model utility units, not FPS.</source><translation>Yalnızca geçmiş ölçümler. Aralıklar model fayda birimindedir, FPS değildir.</translation></message>
+        <message><source>Bar: what the model expected, with its 90% range. Diamond: what was measured. The newest checks come first.</source><translation>Çubuk: modelin beklediği değer ve % 90 aralığı. Baklava: ölçülen değer. En yeni sınamalar en üsttedir.</translation></message>
+        <message><source>What would the next calibration measure?
+One row per setting, with the values it would try and the time that takes. Reading the plan starts nothing.</source><translation>Sonraki kalibrasyon neyi ölçer?
+Her ayar için bir satır: deneyeceği değerler ve bunun süresi. Planı okumak hiçbir şey başlatmaz.</translation></message>
+        <message><source>What the next calibration would measure and how long it takes.</source><translation>Sonraki kalibrasyonun neyi ölçeceği ve ne kadar süreceği.</translation></message>
         <message><source>%1 run(s) %2 (×%3)</source><translation>%1 koşu: %2 (×%3)</translation></message>
         <message><source>%1: %2 — another session is predicted no better than by its average. Too few or too noisy runs: measure this phase again.</source><translation>%1: %2 — başka bir oturum, kendi ortalamasından daha iyi tahmin edilemiyor. Koşular çok az veya çok gürültülü: bu fazı yeniden ölçün.</translation></message>
         <message><source>%1: runs that count less: %2</source><translation>%1: daha az sayılan koşular: %2</translation></message>
@@ -50634,5 +50700,25 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
             <source>Charge cycles</source>
             <translation>Şarj döngüsü</translation>
         </message>
+    </context>
+    <context>
+        <name>calibrationcharts::ScoreChart</name>
+        <message><source>Model quality</source><translation>Model kalitesi</translation></message>
+        <message><source>No fitted model yet. Run a calibration first.</source><translation>Henüz uydurulmuş model yok. Önce bir kalibrasyon çalıştırın.</translation></message>
+        <message><source>Predicts an unseen session</source><translation>Görülmemiş oturumu tahmini</translation></message>
+        <message><source>90% range holds the result</source><translation>% 90 aralığının isabeti</translation></message>
+        <message><source>Verdict</source><translation>Sonuç</translation></message>
+        <message><source>Reliable</source><translation>Güvenilir</translation></message>
+        <message><source>Usable</source><translation>Kullanılabilir</translation></message>
+        <message><source>Weak</source><translation>Zayıf</translation></message>
+        <message><source>Measure again</source><translation>Yeniden ölçün</translation></message>
+        <message><source>Not known</source><translation>Bilinmiyor</translation></message>
+    </context>
+    <context>
+        <name>ForestChart</name>
+        <message><source>Worse</source><translation>Daha kötü</translation></message>
+        <message><source>Better</source><translation>Daha iyi</translation></message>
+        <message><source>90% range</source><translation>% 90 aralığı</translation></message>
+        <message><source>Nothing to show for this choice.</source><translation>Bu seçim için gösterilecek bir şey yok.</translation></message>
     </context>
 </TS>
