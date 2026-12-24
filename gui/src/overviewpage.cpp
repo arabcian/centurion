@@ -117,8 +117,30 @@ QByteArray reviewEvidence(QJsonObject card) {
         card.remove(QStringLiteral("hours"));
     } else if (id == QLatin1String("backup") && card.contains(QStringLiteral("backup_at"))) {
         card.remove(QStringLiteral("age_days"));
+    } else if (id == QLatin1String("disk") && card.contains(QStringLiteral("media_errors"))) {
+        card.remove(QStringLiteral("date"));  // a new daily sample with the same wear and errors is no news
     }
     return QJsonDocument(card).toJson(QJsonDocument::Compact);
+}
+
+/// Whether the review saved for this card still covers what it says now. Readings that move a little every day
+/// (battery health, drain while asleep) reopen it only when they got worse by more than their usual spread.
+bool stillReviewed(const QByteArray &saved, const QJsonObject &card) {
+    if (saved.isEmpty()) return false;
+    if (saved == reviewEvidence(card)) return true;
+    const QJsonObject then = QJsonDocument::fromJson(saved).object();
+    const auto same = [&](const char *key) { return then.value(QLatin1String(key)) == card.value(QLatin1String(key)); };
+    const auto both = [&](const char *key) { return then.value(QLatin1String(key)).isDouble() && card.value(QLatin1String(key)).isDouble(); };
+    if (then.isEmpty() || !same("id") || !same("level")) return false;
+    const QString id = card.value(QStringLiteral("id")).toString();
+    if (id == QLatin1String("battery"))
+        return both("health") && card.value(QStringLiteral("health")).toDouble() > then.value(QStringLiteral("health")).toDouble() - 1.0;
+    if (id == QLatin1String("sleep") && card.contains(QStringLiteral("error_at"))) {
+        if (!same("error_at")) return false;  // another sleep ended with a dGPU error
+        return !card.value(QStringLiteral("per_hour")).isDouble()
+            || (both("per_hour") && card.value(QStringLiteral("per_hour")).toDouble() < then.value(QStringLiteral("per_hour")).toDouble() + 0.5);
+    }
+    return false;
 }
 
 const char *levelColor(int level) {
@@ -638,7 +660,7 @@ void OverviewPage::updateCards() {
                 card.insert(QStringLiteral("unclean"), 0);
             }
         } else if (level > kOk) {
-            seen = settings.value(reviewKey(id)).toByteArray() == reviewEvidence(card);
+            seen = stillReviewed(settings.value(reviewKey(id)).toByteArray(), card);
         }
         if (id == QLatin1String("unclean") && level == kOk)
             seen = card.value(QStringLiteral("unclean")).toInt() == 0
@@ -858,6 +880,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
             connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
             buttons->addWidget(reviewed);
         }
+        if (canReopen(c)) buttons->addWidget(reopenButton(id));
         auto *show = new QPushButton(tr("View details"));
         glyphs::button(show, "list");
         const QString target = targetFor(id);
@@ -1083,11 +1106,43 @@ QFrame *OverviewPage::studioCard(const QJsonObject &c) {
         connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
         col->addWidget(reviewed);
     }
+    if (canReopen(c)) col->addWidget(reopenButton(id));
     auto *show = new QPushButton(tr("View details"));
     show->setAccessibleName(tr("Details for %1").arg(cardTitle(id)));
     connect(show, &QPushButton::clicked, this, [this, target = targetFor(id)] { Q_EMIT openPage(target); });
     col->addWidget(show);
     return card;
+}
+
+bool OverviewPage::canReopen(const QJsonObject &card) {
+    return card.value(QStringLiteral("acknowledged")).toBool();
+}
+
+QPushButton *OverviewPage::reopenButton(const QString &id) {
+    auto *button = new QPushButton(tr("Undo review"));
+    button->setObjectName(QStringLiteral("healthUndoReview"));
+    glyphs::button(button, "undo");
+    button->setToolTip(tr("Counts this finding as open again."));
+    connect(button, &QPushButton::clicked, this, [this, id] { undoReview(id); });
+    return button;
+}
+
+void OverviewPage::undoReview(const QString &id) {
+    QSettings settings = guiSettings();
+    if (id == QLatin1String("unclean")) {
+        // Back to what was reviewed before this one, so that older boots stay reviewed.
+        const QString before = QStringLiteral("health/unclean_seen_before");
+        settings.setValue(QStringLiteral("health/unclean_seen"), settings.value(before, 0));
+        settings.remove(before);
+    } else settings.remove(reviewKey(id));
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        QMessageBox::warning(this, tr("Undo review"), tr("Could not save the review."));
+        return;
+    }
+    // The helper leaves reviewed shutdowns out of the count, so that card has to be read again.
+    if (id == QLatin1String("unclean")) refresh();
+    else updateCards();
 }
 
 void OverviewPage::markReviewed(QJsonObject card) {
@@ -1107,7 +1162,9 @@ void OverviewPage::markReviewed(QJsonObject card) {
         const qint64 newest = uncleanReviewTime(card);
         if (!newest) return;
         const QString key = QStringLiteral("health/unclean_seen");
-        settings.setValue(key, std::max(settings.value(key).toLongLong(), newest));
+        const qint64 before = settings.value(key).toLongLong();
+        settings.setValue(QStringLiteral("health/unclean_seen_before"), before);
+        settings.setValue(key, std::max(before, newest));
     } else {
         settings.setValue(reviewKey(id), reviewEvidence(card));
     }

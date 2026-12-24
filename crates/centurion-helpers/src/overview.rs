@@ -224,7 +224,12 @@ pub fn cooling_latest(store: &Value) -> Option<(i64, Level)> {
 // ── drives (smart.json, the GUI's daily SMART record) ────────────────────────
 
 #[derive(Default, Debug, PartialEq)]
-pub struct Disks { pub disks: u64, pub faulty: u64, pub caution: u64, pub date: String, pub name: String }
+pub struct Disks {
+    pub disks: u64, pub faulty: u64, pub caution: u64, pub date: String, pub name: String,
+    /// Media errors of all judged drives, and the highest life used in whole percent: a finding that was reviewed
+    /// reopens when one of them grows, not with every daily sample.
+    pub media_errors: u64, pub life_used: u64,
+}
 
 /// The drives of smart.json with a sample dated `cutoff` ("YYYY-MM-DD") or later, judged by the rules of the
 /// Drive health page: faulty = critical warning, failed self-assessment or spare below its threshold;
@@ -248,6 +253,8 @@ pub fn disk_health(store: &Value, cutoff: &str) -> Option<Disks> {
                     else if life.is_some_and(|l| l >= DISK_WORN_PCT) || media_up { WARN }
                     else { OK };
         d.disks += 1;
+        d.media_errors += media.unwrap_or(0.0) as u64;
+        d.life_used = d.life_used.max(life.unwrap_or(0.0) as u64);
         match level { BAD => d.faulty += 1, WARN => d.caution += 1, _ => {} }
         let day = last["d"].as_str().unwrap_or("");
         if day > d.date.as_str() { d.date = day.to_owned(); }
@@ -262,7 +269,11 @@ pub fn disk_health(store: &Value, cutoff: &str) -> Option<Disks> {
 // ── sleeps (sleep.log) ───────────────────────────────────────────────────────
 
 #[derive(Default, Debug, PartialEq)]
-pub struct SleepStats { pub sleeps: u64, pub pct: f64, pub hours: f64, pub dgpu_errors: u64, pub newest: i64 }
+pub struct SleepStats {
+    pub sleeps: u64, pub pct: f64, pub hours: f64, pub dgpu_errors: u64, pub newest: i64,
+    /// Start of the newest sleep after which the dGPU reported an error; 0 for none.
+    pub error_at: i64,
+}
 
 /// Sleeps of the last week. Drain counts sleeps that started on battery and lasted SLEEP_MIN_H or more.
 pub fn sleep_stats(log: &str, now: i64) -> SleepStats {
@@ -273,7 +284,7 @@ pub fn sleep_stats(log: &str, now: i64) -> SleepStats {
         if !(0..=WEEK).contains(&(now - start)) { continue; }
         s.sleeps += 1;
         s.newest = s.newest.max(start);
-        if o["dgpu_after"] == "error" { s.dgpu_errors += 1; }
+        if o["dgpu_after"] == "error" { s.dgpu_errors += 1; s.error_at = s.error_at.max(start); }
         let h = (o["end"].as_i64().unwrap_or(start) - start) as f64 / 3600.0;
         let (e0, e1, full) = (o["energy_before"].as_f64().unwrap_or(0.0), o["energy_after"].as_f64().unwrap_or(0.0), o["full"].as_f64().unwrap_or(0.0));
         let compatible = (o.get("unit_after").is_none() || (o["unit_after"].as_str().is_some_and(|u| !u.is_empty()) && o["unit_after"] == o["unit"]))
@@ -450,7 +461,8 @@ pub fn cards(i: &Inputs) -> Vec<Value> {
     match i.smart.as_ref().and_then(|s| disk_health(s, &since)) {
         Some(d) => {
             let lvl = if d.faulty > 0 { BAD } else if d.caution > 0 { WARN } else { OK };
-            out.push(card("disk", lvl, json!({"disks": d.disks, "faulty": d.faulty, "caution": d.caution, "date": d.date, "name": d.name})));
+            out.push(card("disk", lvl, json!({"disks": d.disks, "faulty": d.faulty, "caution": d.caution, "date": d.date, "name": d.name,
+                "media_errors": d.media_errors, "life_used": d.life_used})));
         }
         None => out.push(card("disk", NODATA, json!({}))),
     }
@@ -483,7 +495,7 @@ pub fn cards(i: &Inputs) -> Vec<Value> {
     let s = sleep_stats(&i.sleep_log, i.now);
     let per_hour = (s.hours > 0.0).then(|| s.pct / s.hours);
     let lvl = if s.dgpu_errors > 0 { BAD } else if s.sleeps == 0 { NODATA } else if per_hour.is_some_and(|p| p > SLEEP_WARN_PCT_H) { WARN } else { OK };
-    out.push(card("sleep", lvl, json!({"sleeps": s.sleeps, "per_hour": per_hour, "dgpu_errors": s.dgpu_errors, "newest": s.newest})));
+    out.push(card("sleep", lvl, json!({"sleeps": s.sleeps, "per_hour": per_hour, "dgpu_errors": s.dgpu_errors, "newest": s.newest, "error_at": s.error_at})));
 
     out
 }
@@ -657,7 +669,7 @@ mod tests {
         let one = |samples: Value| smart_store(json!({"id": {"model": "Disk A", "samples": samples}}));
         let cutoff = "2026-10-15";
 
-        assert_eq!(disk_health(&one(json!([healthy])), cutoff), Some(Disks { disks: 1, date: "2026-11-10".into(), name: "Disk A".into(), ..Default::default() }));
+        assert_eq!(disk_health(&one(json!([healthy])), cutoff), Some(Disks { disks: 1, date: "2026-11-10".into(), name: "Disk A".into(), life_used: 3, ..Default::default() }));
         for bad in [with("critical_warning", json!(4)), with("passed", json!(false)), with("spare_pct", json!(5))] {
             assert_eq!(disk_health(&one(json!([bad])), cutoff).unwrap().faulty, 1, "{bad}");
         }
@@ -666,6 +678,7 @@ mod tests {
         let mut earlier = with("media_errors", json!(2));
         earlier["d"] = json!("2026-11-01");
         assert_eq!(disk_health(&one(json!([earlier, with("media_errors", json!(3))])), cutoff).unwrap().caution, 1);
+        assert_eq!(disk_health(&one(json!([earlier, with("media_errors", json!(3))])), cutoff).unwrap().media_errors, 3);
         assert_eq!(disk_health(&one(json!([earlier, with("media_errors", json!(2))])), cutoff).unwrap().caution, 0);
     }
 
@@ -679,7 +692,7 @@ mod tests {
             "d": {"model": "Silent", "samples": [{"d": "2026-11-10"}]},            // no indicators: not judged
         }));
         assert_eq!(disk_health(&store, "2026-10-15"),
-                   Some(Disks { disks: 2, faulty: 1, caution: 0, date: "2026-11-10".into(), name: "Failing".into() }));
+                   Some(Disks { disks: 2, faulty: 1, caution: 0, date: "2026-11-10".into(), name: "Failing".into(), ..Default::default() }));
         // Nothing recent, nothing recorded, not the expected shape: no verdict.
         assert_eq!(disk_health(&store, "2026-12-01"), None);
         assert_eq!(disk_health(&smart_store(json!({})), "2026-10-15"), None);
@@ -717,7 +730,7 @@ mod tests {
             "{broken".to_owned(),
         ]
         .join("\n");
-        assert_eq!(sleep_stats(&log, now), SleepStats { sleeps: 3, pct: 10.0, hours: 10.0, dgpu_errors: 1, newest: now - 3600 });
+        assert_eq!(sleep_stats(&log, now), SleepStats { sleeps: 3, pct: 10.0, hours: 10.0, dgpu_errors: 1, newest: now - 3600, error_at: now - 9000 });
     }
 
     #[test]

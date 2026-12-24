@@ -32,6 +32,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Fixed:** Calibration on Optimizations made the whole page scroll and cut its column names.
 - Turkish: the Firmware notice for profiles other than Custom, Game Launch, the kernel log state, battery use and several tooltips.
 
+### Health Center: easier to find things
+- **New page System Information** (Health → Start): model, BIOS, Secure Boot, kernel, desktop, processor, memory, graphics, displays, drives and
+  their free space, network and battery on one page, with live temperatures, fan speed and CPU power. It has a search, *Copy All* for support
+  requests (network addresses are left out), and a *Details* button on each card to the page that has more. It never wakes the dGPU.
+- **System Tools:** every tool can be opened with one click from the closed categories; the last tools used stand above them.
+- **Navigation:** Advanced starts folded, and the groups you fold stay so. *Events & Alerts* shows how many events wait for a review. In the
+  search, Enter opens the best match, Down moves into the list, and a search without a result says so.
+- *Mark reviewed* on Overview can be taken back with *Undo review*. A symptom check has a way back to all symptoms.
+- **Fixed:** at every start the app announced errors since boot that were already marked reviewed.
+- **Fixed:** reviewed battery, drive and sleep findings came back every day. They now come back when the reading has got worse.
+- **Fixed:** This Boot's Evidence showed "watch" for findings that need attention, and "Nothing to review" when nothing could be read.
+- **Fixed:** the live audio measurement read the first pass of `pw-top`, which has no numbers yet.
+
 ### Autotune
 - The model of the calibration misses fewer real effects: it no longer shrinks a few large effects like the many that are nil, no longer
   takes "little data" for "certainly no effect", and one disturbed run no longer inflates the noise of all others. On simulated machines

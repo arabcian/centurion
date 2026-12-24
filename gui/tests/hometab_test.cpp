@@ -332,6 +332,49 @@ static void overviewTest() {
     respond({datedWarning});
     CHECK(reviewButton()->isEnabled() && !page.cards().first().toObject()["acknowledged"].toBool());
 
+    // A review can be taken back; readings that drift a little every day do not reopen it, a worse one does.
+    const auto accept = [&] {
+        QTimer::singleShot(0, &page, [] {
+            auto *confirm = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            CHECK(confirm);
+            confirm->button(QMessageBox::Yes)->click();
+        });
+        reviewButton()->click();
+    };
+    const auto undoButton = [&] { return grid->itemAt(0)->widget()->findChild<QPushButton *>("healthUndoReview"); };
+    const auto reviewed = [&](const QJsonObject &card) {
+        respond({card});
+        return page.cards().first().toObject()["acknowledged"].toBool();
+    };
+    CHECK(!undoButton());
+    accept();
+    CHECK(readMarker().toLongLong() == now - 60 && undoButton());
+    CHECK(!reply);
+    undoButton()->click();
+    CHECK(readMarker().toLongLong() == now - 120);  // the boot reviewed before this one stays reviewed
+    respond({datedWarning});
+    CHECK(reviewButton() && !undoButton());
+
+    const auto worn = [](double health, const char *date, int level = 1) {
+        return QJsonObject{{"id", "battery"}, {"level", level}, {"health", health}, {"full_wh", 60.0}, {"date", date}};
+    };
+    respond({worn(74.6, "2026-12-20")});
+    accept();
+    CHECK(reviewed(worn(74.6, "2026-12-20")) && reviewed(worn(74.2, "2026-12-21")) && reviewed(worn(75.3, "2026-12-22")));
+    CHECK(!reviewed(worn(73.5, "2026-12-23")) && !reviewed(worn(74.6, "2026-12-23", 2)));
+    const auto drive = [](int errors, const char *date) {
+        return QJsonObject{{"id", "disk"}, {"level", 1}, {"disks", 1}, {"caution", 1}, {"media_errors", errors}, {"life_used", 3}, {"date", date}};
+    };
+    respond({drive(2, "2026-12-20")});
+    accept();
+    CHECK(reviewed(drive(2, "2026-12-21")) && !reviewed(drive(3, "2026-12-22")));
+    const auto slept = [](qint64 error, double drain, int sleeps) {
+        return QJsonObject{{"id", "sleep"}, {"level", 2}, {"sleeps", sleeps}, {"per_hour", drain}, {"dgpu_errors", 1}, {"newest", sleeps}, {"error_at", error}};
+    };
+    respond({slept(100, 1.0, 3)});
+    accept();
+    CHECK(reviewed(slept(100, 1.2, 4)) && !reviewed(slept(100, 1.8, 5)) && !reviewed(slept(200, 1.0, 6)));
+
     const auto bodyFor = [&](const QJsonObject &card) {
         respond({card});
         const auto *label = grid->itemAt(0)->widget()->findChild<QLabel *>("healthCardBody");
@@ -2548,6 +2591,9 @@ static void optimizeLazyTest() {
 int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp
 int sceneEngineTest(int argc, char **argv);
 
+void healthNavigationTest();  // healthnavigation_test.cpp
+void systemInfoTest();
+
 int main(int argc, char **argv) {
     if (argc > 1 && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return sceneTestHelper(argc, argv);
     if (argc > 1 && QByteArray(argv[1]) == "--scenes") return sceneEngineTest(argc, argv);
@@ -2557,6 +2603,8 @@ int main(int argc, char **argv) {
     else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
     else if (app.arguments().contains("--overview")) overviewTest();
+    else if (app.arguments().contains("--health-nav")) healthNavigationTest();
+    else if (app.arguments().contains("--system-info")) systemInfoTest();
     else if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
     else if (app.arguments().contains("--sensor-clients")) SensorBatchTest::clients();
     else if (app.arguments().contains("--dgpu")) DgpuPageTest::run();
