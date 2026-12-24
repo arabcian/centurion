@@ -328,6 +328,7 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
     t.headers = {tr("Device"), tr("Driver"), tr("Link now"), tr("Possible"), tr("Power"), tr("AER (corr / non-fatal / fatal)"), tr("Status")};
     Table topology;
     topology.title = tr("PCIe Upstream Relationships");
+    topology.viewKind = QStringLiteral("pcie-ports");
     topology.headers = {tr("Device"), tr("Upstream PCI address"), tr("Device maximum"), tr("Upstream maximum"), tr("Upstream current link"), tr("Target link speed"), tr("Cooling state (current / max)"), tr("Upstream runtime state"), tr("Capture (UTC)")};
     topology.note = tr("Parent relationships require a resolved PCI device path and a stable boot-scoped identity. Upstream link reads require active runtime state; unknown parents are not inferred.");
     topology.note += QLatin1Char('\n') + tr("A cooling state is derived from the current link speed. It does not identify the cause of a slower link.");

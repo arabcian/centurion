@@ -1,4 +1,5 @@
 #pragma once
+#include "charts.h"
 #include "testingknobdialog.h"
 #include "testingmodel.h"
 #include "testingexperiment.h"
@@ -12,7 +13,6 @@ class AcpiEvents;
 class HelperStream;
 class LimitSampler;
 class LimitWatch;
-class LineChart;
 class NvmeLoad;
 class DiagReportView;
 class QComboBox;
@@ -44,11 +44,13 @@ private:
         QString guide;
         DiagReportView *view = nullptr;
     };
-    /// The first four are the tabs of the PCIe page, in this order.
-    enum Index { PcieState, PcieCompare, PcieLatency, PcieJournal, Nvme, Limits, Wmi, Sleep, TabCount };
+    /// The first four are the tabs of the PCIe page. Experimental shows PcieState on three tabs, one table on each.
+    enum Index { PcieState, PcieCompare, PcieLatency, PcieJournal, Nvme, Limits, Wmi, Sleep, PciePower, PciePorts, TabCount };
     enum class Capture { Idle, LinkA, LinkB, LinkRegisters, LinkState, Experiment, NvmeLoad };
     Pane &addTab(Index index, const QString &name, const QString &guide, QTabWidget *tabs = nullptr);
     void showReport(Index index, diag::Report report);
+    void showPcieState(const healthtesting::LinkRun &run);
+    void setStatus(Index index, const QString &text);  ///< the tabs of one PCIe reading say the same
     void capture(Capture mode);
     void tick();
     void showReadings();
@@ -59,6 +61,8 @@ private:
     void arrangeBars();  ///< Experimental: what each tab is for in the middle of its bar
     void balance(Index index);  ///< Experimental: charts take the page while there is no report
     QWidget *addCharts(Pane &pane, const QList<QPair<LineChart **, QLabel *>> &charts);
+    void showNvmeCharts(const QVector<LineChart::Point> &temperature, const QVector<LineChart::Point> &speed, const QString &speedName, double limit);
+    void splitNvme();
     void readNvme();
     void showNvme();
     void startNvmeWatch(bool besideLoad);
@@ -90,7 +94,8 @@ private:
     void endSleep(const QString &error);
 
     Pane panes_[TabCount];
-    QTabWidget *tabs_, *pcieTabs_;
+    QTabWidget *tabs_, *pcieTabs_, *nvmeTabs_ = nullptr;
+    DiagReportView *nvmeRunsView_ = nullptr;
     TestingPresets *presets_;
     QCheckBox *enableWrites_;
     QList<QPushButton *> editButtons_;
@@ -98,12 +103,13 @@ private:
     QLabel *notice_;
     healthtesting::ChangeLog changes_;
     bool restoring_ = false;
-    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *nvmeRead_, *nvmePin_, *nvmeWatchButton_, *nvmeLoadStart_, *nvmeLoadStop_;
+    QList<QPushButton *> linkReads_;
+    QPushButton *linkA_, *linkB_, *latency_, *linkStop_, *nvmeRead_, *nvmePin_, *nvmeWatchButton_, *nvmeLoadStart_, *nvmeLoadStop_;
     QPushButton *linkLatency_[2];
     QComboBox *nvmeDrive_;
     QWidget *nvmeCharts_;
     LineChart *nvmeTemperature_, *nvmeSpeed_;
-    QLabel *nvmeSpeedName_;
+    QLabel *nvmeTemperatureName_, *nvmeSpeedName_;
     diag::Report nvmeReport_; // the last SMART reading or load test; the watched temperatures are added to it
     std::optional<healthtesting::NvmeRun> nvmeWatch_; // the running one
     QTimer *nvmeWatchTimer_;

@@ -341,7 +341,8 @@ void inspectAcpiNotifications(QWidget *owner, const diag::Table &inventory, std:
     QObject::disconnect(events,nullptr,&dlg,nullptr);
 }
 
-QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &hardwareState) {
+/// `most`: rows shown before the table scrolls on its own.
+QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &hardwareState, int most = 14) {
     const bool studio = theme::experimentalEnabled();
     QWidget *box = nullptr;
     QVBoxLayout *col = nullptr;
@@ -409,9 +410,10 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
                 tree->sortByColumn(column, Qt::AscendingOrder);
             }
         });
-        // Sized to its rows (up to 14) so the page scrolls as one, not a stack of small scroll boxes.
+        // Sized to its rows (up to `most`) so the page scrolls as one, not a stack of small scroll boxes.
         const int rowH = tree->sizeHintForRow(0) > 0 ? tree->sizeHintForRow(0) : tree->fontMetrics().height() + 6;
-        const int shown = qMin(int(t.rows.size()), 14);
+        const int shown = qMin(int(t.rows.size()), most);
+        tree->setProperty("mostRows", most);
         // Room for a horizontal scroll bar: wide tables (many columns, long values) get one, and it must not cover the last row.
         tree->setFixedHeight(rowH * shown + (t.headers.isEmpty() ? 0 : tree->header()->sizeHint().height()) + 2 * tree->frameWidth() + 4 +
                              tree->horizontalScrollBar()->sizeHint().height());
@@ -1046,7 +1048,8 @@ void DiagReportView::setReport(const diag::Report &r) {
         if (table.viewKind == QStringLiteral("edid-bytes")) edidBytes = table;
     }
     for (const diag::Table &t : current.tables) {
-        auto *w = tableWidget(t, t.viewKind == QStringLiteral("acpi-wmi-tree") ? acpiTreeState_ : hardwareTreeState_);
+        auto *w = tableWidget(t, t.viewKind == QStringLiteral("acpi-wmi-tree") ? acpiTreeState_ : hardwareTreeState_,
+                              theme::experimentalEnabled() && current.tables.size() == 1 ? 40 : 14);  // alone, it has the page
         auto *tree = w->findChild<QTreeWidget *>();
         if (tree) tables_ << tree;
         if (tree && t.parameterNameColumn >= 0) {
@@ -1221,8 +1224,13 @@ void DiagReportView::filterReport() {
             visible += match;
             ++allRows;
         }
-        const int rowH = tree->fontMetrics().height() + 8;
-        tree->setFixedHeight(rowH * qBound(1, visible, 14) + (tree->isHeaderHidden() ? 0 : tree->header()->sizeHint().height())
+        int rowH = tree->fontMetrics().height() + 8;
+        if (theme::experimentalEnabled()) {  // the row as drawn: no empty strip under the last one
+            tree->ensurePolished();
+            tree->doItemsLayout();
+            if (const int drawn = tree->sizeHintForRow(0); drawn > 0) rowH = drawn;
+        }
+        tree->setFixedHeight(rowH * qBound(1, visible, tree->property("mostRows").toInt()) + (tree->isHeaderHidden() ? 0 : tree->header()->sizeHint().height())
                              + 2 * tree->frameWidth() + 4 + tree->horizontalScrollBar()->sizeHint().height());
     }
     filterInfo_->setText(tr("Showing %1/%2 findings and %3/%4 table rows. Export includes the full report.")

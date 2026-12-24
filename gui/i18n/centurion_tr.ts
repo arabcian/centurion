@@ -12582,7 +12582,16 @@ Devam etmek için RESTORE yazın:</translation>
             <source>&lt;br&gt;&lt;br&gt;&lt;span style='color:%1'&gt;&lt;b&gt;This backup comes from another model (%2).&lt;/b&gt; Firmware limits, curves and calibration from it may not suit this machine.&lt;/span&gt;</source>
             <translation>&lt;br&gt;&lt;br&gt;&lt;span style='color:%1'&gt;&lt;b&gt;Bu yedek başka bir modele (%2) ait.&lt;/b&gt; Yedekteki donanım yazılımı sınırları, eğriler ve kalibrasyon bu bilgisayara uygun olmayabilir.&lt;/span&gt;</translation>
         </message>
-</context>
+    <message><source>The places it came from. The system profile is kept for reference only.</source><translation>Yedeğin alındığı yerler. Sistem profili yalnızca başvuru için saklanır.</translation></message>
+        <message><source>Reminder</source><translation>Hatırlatma</translation></message>
+        <message><source>Included</source><translation>Yedeğe girenler</translation></message>
+        <message><source>Scenes and presets</source><translation>Sahneler ve ön ayarlar</translation></message>
+        <message><source>CPU and GPU curves</source><translation>CPU ve GPU eğrileri</translation></message>
+        <message><source>Lighting</source><translation>Aydınlatma</translation></message>
+        <message><source>Boot profiles</source><translation>Önyükleme profilleri</translation></message>
+        <message><source>Network-guard rules</source><translation>Ağ koruması kuralları</translation></message>
+        <message><source>Calibration</source><translation>Kalibrasyon</translation></message>
+    </context>
     <context>
         <name>blocklistsubs</name>
         <message>
@@ -41293,6 +41302,25 @@ Sonuçlar karşılaştırılamayabilir. Önce bunları kendiniz değiştirin ya 
         <message><source>An earlier session ended unexpectedly while Misc changes were in effect. The restart reset them.</source><translation>Misc sayfasındaki değişiklikler etkinken önceki bir oturum beklenmedik şekilde sona erdi. Yeniden başlatma bu değişiklikleri sıfırladı.</translation></message>
         <message><source>The Misc tools have changed nothing that is still in effect.</source><translation>Misc sayfasında yapılmış ve hâlâ etkin olan bir değişiklik yok.</translation></message>
         <message><source>Unlock Centurion with your PIN to use the Misc tools.</source><translation>Misc araçlarını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
+        <message><source>Links</source><translation>Bağlantılar</translation></message>
+        <message><source>Power State</source><translation>Güç Durumu</translation></message>
+        <message><source>Ports</source><translation>Bağlantı Noktaları</translation></message>
+        <message><source>The speed, width and error counters of every PCIe device. Reading changes nothing.</source><translation>Her PCIe aygıtının hızı, genişliği ve hata sayaçları. Okuma hiçbir şeyi değiştirmez.</translation></message>
+        <message><source>The power state of every PCIe device, and whether it may switch off completely (D3cold). Reading changes nothing.</source><translation>Her PCIe aygıtının güç durumu ve tamamen kapanmasına (D3cold) izin verilip verilmediği. Okuma hiçbir şeyi değiştirmez.</translation></message>
+        <message><source>The port every device hangs on: what both ends can do, and the link they run now. Reading changes nothing.</source><translation>Her aygıtın bağlı olduğu bağlantı noktası: iki ucun yapabildiği ve şu an kullandığı bağlantı. Okuma hiçbir şeyi değiştirmez.</translation></message>
+        <message><source>PCIe Power State</source><translation>PCIe Güç Durumu</translation></message>
+        <message><source>PCIe Ports</source><translation>PCIe Bağlantı Noktaları</translation></message>
+        <message><source>Charts</source><translation>Grafikler</translation></message>
+        <message><source>Readings</source><translation>Okumalar</translation></message>
+        <message><source>Watched Runs</source><translation>İzlenen Koşular</translation></message>
+        <message><source>The load test runs the same reads every time and shows temperature and speed as it goes. Watch temperatures starts no load: use it for your own workload.</source><translation>Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı o sırada gösterir. Sıcaklığı izle yük başlatmaz: kendi iş yükünüz için kullanın.</translation></message>
+        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds.</source><translation>Bir kez boştayken, bir kez de aynı depolama iş yükünden sonra okuyun. Sıcaklık payını ve yeni kısma geçişlerini karşılaştırın. HCTM ayarını değiştirirseniz iş yükünü yeni eşiklerle yineleyin.</translation></message>
+        <message><source>The runs of Watch temperatures, to compare HCTM or APST values over several of them.</source><translation>Sıcaklığı izle koşuları: HCTM veya APST değerlerini birkaç koşu üzerinden karşılaştırmak için.</translation></message>
+        <message><source>%1 °C</source><translation>%1 °C</translation></message>
+        <message><source>highest %1 °C</source><translation>en yüksek %1 °C</translation></message>
+        <message><source>limit %1 °C (dashed)</source><translation>sınır %1 °C (kesikli)</translation></message>
+        <message><source>%1 MB/s</source><translation>%1 MB/sn</translation></message>
+        <message><source>lowest %1 MB/s</source><translation>en düşük %1 MB/sn</translation></message>
     </context>
     <context>
         <name>TestingExperiment</name>

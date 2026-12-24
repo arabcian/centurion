@@ -398,6 +398,7 @@ diag::Report pcieState(const LinkRun &run) {
     if (!run.targetsError.isEmpty()) out.add(diag::Level::Unknown, Text::tr("Target register read unavailable"), run.targetsError);
     diag::Table power;
     power.title = Text::tr("PCIe Power State");
+    power.viewKind = QStringLiteral("pcie-power");
     power.headers = {Text::tr("PCI address"), Text::tr("Hardware"), Text::tr("Upstream port"), Text::tr("Runtime state"),
                      Text::tr("PCI power state"), Text::tr("D3cold allowed")};
     power.note = Text::tr("D3cold depends on the device, other functions and the upstream port. Width is shown in the link tables.");

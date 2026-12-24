@@ -36,6 +36,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   copies a curve as text and pastes one), *Quieter* / *Cooler* move the whole curve, undo and redo, *Revert*, arrow keys, and the
   temperature the CPU has now on the chart. It says when a curve was not applied before it closes, and offers the way to the Custom
   profile when the curve would not take effect.
+- **Backups:** both tabs have the same lines at the same height, a list at the right and a note under it. Nothing moves when the tab changes.
+- **Misc → PCIe:** *Links and Power* is three tabs, *Links*, *Power State* and *Ports*, each with one table. One reading fills all three.
+- **Misc → NVMe Thermal** has the tabs *Charts*, *Readings* and *Watched Runs*. The charts are drawn anew and show the drive's temperature limit.
 - **Every window** (PIN, Memory timings, Typography, Palette Contrast Audit, Monitoring, messages, …) stands on the ground of its page, with
   even buttons. The PIN is typed into four boxes and accepted at the fourth digit; a new one is repeated in the same window.
 - **Memory timings:** the editor names every value that will be written, marks what differs, and *Reset changes* takes it back.
