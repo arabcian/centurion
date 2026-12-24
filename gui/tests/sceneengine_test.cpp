@@ -16,6 +16,7 @@
 #include "../src/ryzentab.h"
 #include "../src/sceneicons.h"
 #include "../src/scenes.h"
+#include "../src/sceneoptionsdialog.h"
 #include "../src/scenerulesdialog.h"
 #include "../src/scenestab.h"
 #include "../src/theme.h"
@@ -878,6 +879,97 @@ int sceneEngineTest(int argc, char **argv) {
             const auto kind = table->topLevelItem(i)->data(0, Qt::UserRole).toInt();
             CHECK(open->text() == (kind == Waiting::Scene ? "Open Scenes" : kind == Waiting::CpuTrial ? "Open CPU Curve" : "Open Optimizations"));
         }
+    } else if (test == "optionswindow") {  // Scene options of the Experimental interface
+        scene("DAILY", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":80},"fan_table":[1,1,2,2,3,4,5,6,7,8]})");
+        scene("SILENT", R"({"platform_profile":"low-power","display":{"brightness":40}})");
+        // Every kind of value a window could spoil: an unknown icon, a mode that is not offered, an own colour, parent and layers.
+        scene("RICH", R"({"display":{"refresh":60},"studio":{"parent":"DAILY","layers":["SILENT"],"icon":"unknown","color":"#123456","exactColor":true,
+            "mode":"3840x2160@120","scale":1.1,"hdr":"on","effect":"gone","before":"no-such-program x","after":"echo a | cat","adaptive":true,"cpuLimit":90,"gpuLimit":80,"osd":true,"seconds":7}})");
+        // The table's keys are the keys of the result, and it names where each comes from.
+        QMap<QString, QString> origin;
+        const auto rich = scenes::resolve(*scenes::load("RICH"), nullptr, &origin);
+        CHECK(rich && origin.keys() == scenes::settings(*rich).keys());
+        CHECK(origin.value("display/brightness") == "SILENT" && origin.value("platform_profile") == "SILENT" && !origin.contains("firmware/ppt_pl1_spl") && !origin.contains("fan_table"));
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        tab.display_ = QJsonDocument::fromJson(R"({"ok":true,"modes":[{"width":2560,"height":1600,"refresh":60.0,"current":false},
+            {"width":2560,"height":1600,"refresh":165.0156,"current":true}],"hdr":null,"color_profile":false})").object();
+        const auto open = [&](const char *name, auto use) {
+            tab.reloadList(name);
+            bool done = false;
+            withDialog([&] { tab.editStudio(); }, [&](QWidget *w) {
+                auto *dialog = qobject_cast<SceneOptionsDialog *>(w);
+                if (!dialog || std::exchange(done, true)) return;
+                wait(50);
+                use(*dialog);
+            });
+            CHECK(done);
+        };
+        const auto stored = scenes::load("RICH")->studio;
+        open("RICH", [&](SceneOptionsDialog &d) {
+            // Nothing shifts between the tabs.
+            QSet<int> tops;
+            for (int i = 0; i < d.tabs_->count(); ++i) {
+                d.tabs_->setCurrentIndex(i);
+                wait(30);
+                tops.insert(d.tabs_->widget(i)->findChild<QWidget *>("sceneFields")->mapTo(&d, QPoint()).y());
+            }
+            CHECK(tops.size() == 1);
+            auto *mode = d.findChild<QComboBox *>("mode");
+            CHECK(mode && mode->count() == 4 && mode->currentText() == "3840x2160@120 (not offered now)" && mode->itemData(1).toString() == "2560x1600@165.0156" && mode->itemText(1).contains("(now)"));
+            CHECK(d.findChild<QLabel *>("modeNote")->text().contains("60 Hz"));
+            CHECK(d.findChild<QComboBox *>("hdr")->isEnabled() && !d.findChild<QComboBox *>("colorProfile")->isEnabled());  // a stored choice can be removed
+            CHECK(d.commandNotes_["before"]->text() == "Program not found: no-such-program" && d.commandNotes_["after"]->text().startsWith("No shell"));
+            CHECK(d.works_->text().startsWith("Has no effect"));  // the profile comes from a layer
+            CHECK(d.result_->topLevelItemCount() == origin.size());
+            CHECK(d.ok_->isEnabled());
+            d.ok_->click();
+        });
+        CHECK(tab.studio_ == stored && tab.fromEditor() == tab.loaded_);
+        open("RICH", [&](SceneOptionsDialog &d) {
+            d.setOrder({"SILENT", "DAILY"});
+            CHECK(d.studio().value("parent").toString() == "SILENT" && d.studio().value("layers").toArray() == QJsonArray{"DAILY"});
+            CHECK(d.works_->text().contains("temperature"));  // Custom now
+            d.setOrder({"SILENT"});
+            CHECK(!d.studio().contains("layers"));
+            d.setOrder({"SILENT", "LOST"});
+            CHECK(!d.ok_->isEnabled() && d.layersProblem_->text() == "Missing scene: LOST");
+            d.setOrder({"DAILY", "SILENT"});
+            CHECK(d.studio() == stored && d.ok_->isEnabled());
+            d.tones_.at(2)->click();
+            CHECK(!d.studio().contains("exactColor") && d.studio().value("color").toString() == sceneicons::tones().at(2));
+            auto *menu = d.add_->menu();
+            Q_EMIT menu->aboutToShow();
+            QStringList offered;
+            for (auto *a : menu->actions()) offered << a->text();
+            CHECK(offered.contains("A") && !offered.contains("RICH") && !offered.contains("DAILY"));
+            d.reject();
+        });
+        CHECK(tab.studio_ == stored);
+        // Without a reply of the display tool the mode is typed, and checked.
+        tab.display_ = {};
+        open("DAILY", [&](SceneOptionsDialog &d) {
+            Q_EMIT d.add_->menu()->aboutToShow();
+            for (auto *a : d.add_->menu()->actions()) CHECK(a->text() != "RICH");  // it is built on this one: a circle
+            const auto type = [&](const char *text) { d.modeEdit_->setText(text); Q_EMIT d.modeEdit_->textEdited(text); };
+            CHECK(d.modeEdit_);
+            type("1920x1080");
+            CHECK(!d.ok_->isEnabled() && d.modeNote_->text().startsWith("Use WIDTHxHEIGHT@HZ"));
+            type("1920x1080@60");
+            CHECK(d.ok_->isEnabled() && d.works_->text().contains("Custom"));
+            // The editor was reloaded meanwhile: nothing is stored and the window stays open.
+            ++tab.editorRevision_;
+            QTimer::singleShot(100, &d, [&d] { if (auto *box = d.findChild<QMessageBox *>()) box->accept(); });
+            d.ok_->click();
+            CHECK(d.isVisible());
+            d.reject();
+        });
+        CHECK(!tab.studio_.contains("mode"));
+        QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).setValue("locks/DAILY", true);
+        open("DAILY", [&](SceneOptionsDialog &d) {
+            CHECK(!d.ok_->isEnabled() && !d.modeEdit_->isEnabled());
+            d.reject();
+        });
     } else if (test == "options") {  // SC-22, SC-31, K-02
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();
@@ -1231,6 +1323,13 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(list->item(0)->toolTip().contains("On AC power · Locked") && list->item(0)->text() == "G");
         // Scene options offers the pictures by name and stores the character older versions know.
         withDialog([&] { tab.reloadList("D"); tab.editStudio(); }, [&](QWidget *w) {
+            if (auto *dialog = qobject_cast<SceneOptionsDialog *>(w)) {
+                const auto all = sceneicons::icons();
+                CHECK(dialog->icons_.size() == all.size() && dialog->icons_.at(all.indexOf("🎮"))->isChecked());
+                dialog->icons_.at(all.indexOf("search"))->click();
+                dialog->ok_->click();
+                return;
+            }
             for (auto *box : w->findChildren<QComboBox *>()) {
                 if (box->currentData().toString() != "🎮") continue;
                 CHECK(box->currentText() == "Gamepad" && box->count() == sceneicons::icons().size() + 1 && !box->itemIcon(1).isNull());

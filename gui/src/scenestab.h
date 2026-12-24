@@ -105,6 +105,7 @@ private:
     QPushButton *zone4Capture_ = nullptr, *zone4Clear_ = nullptr;
     QJsonObject zone4_;              // editor copy of the captured 4-zone state
     QList<double> rates_;            // refresh rates the panel offers now (centurion-display list)
+    QJsonObject display_;            // the whole reply, for Scene options
     bool ratesAsked_ = false;
     void updateZone4Label();
     void fillRefresh(double keep);

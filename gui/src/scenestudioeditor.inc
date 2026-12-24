@@ -30,6 +30,22 @@ void ScenesTab::decorateCard(QListWidgetItem *item, const Scene &s) {
 void ScenesTab::editStudio() {
     if (loaded_.name.isEmpty()) return;
     const auto revision = editorRevision_;
+    const auto cannotStore = [this,revision](QWidget *window) {
+        if (revision != editorRevision_ || scenes::locked(loaded_.name)) {
+            QMessageBox::warning(window,tr("Scene options"),tr("The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again."));
+            return true;
+        }
+        return false;
+    };
+    if (theme::experimentalEnabled()) {
+        SceneOptionsDialog(win_,eng_,fromEditor(),display_,[&](const QJsonObject &options,QWidget *window) {
+            if (cannotStore(window)) return false;
+            studio_ = options;
+            updateDirty();
+            return true;
+        },this).exec();
+        return;
+    }
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Scene options · %1").arg(loaded_.name));
     dialog.resize(650,495);
@@ -170,10 +186,7 @@ void ScenesTab::editStudio() {
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     buttons->button(QDialogButtonBox::Ok)->setEnabled(!scenes::locked(loaded_.name));
     connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
-        if (revision != editorRevision_ || scenes::locked(loaded_.name)) {
-            QMessageBox::warning(&dialog,tr("Scene options"),tr("The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again."));
-            return;
-        }
+        if (cannotStore(&dialog)) return;
         auto o = studio_;
         for (auto it=choices.begin();it!=choices.end();++it) {
             const auto value = it.value()->currentData().toString();

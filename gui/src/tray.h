@@ -1,6 +1,7 @@
 #pragma once
 // System tray icon + menu — port of tray.py.
 #include "notify.h"
+#include <QIcon>
 #include <QStringList>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -13,6 +14,8 @@ class TrayMenu;
 QIcon appIcon();
 QIcon sessionLockIcon(bool unlocked);
 QIcon sceneMenuIcon();
+/// The picture of a live lighting effect (a ReactiveLighting::sceneModes() id); none in Classic.
+QIcon effectIcon(const QString &sceneMode);
 
 class Tray : public QSystemTrayIcon {
     Q_OBJECT

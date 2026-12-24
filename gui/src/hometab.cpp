@@ -1773,6 +1773,20 @@ std::optional<int> HomeTab::gpuTempC() const {
     return std::nullopt;
 }
 
+HomeTab::RecentTemperature HomeTab::recentTemperature(bool cpu) const {
+    RecentTemperature out;
+    if (!cpu) if (const auto gpu = gpuTempC()) out.now = *gpu;
+    if (!temperatureLog_) return out;
+    const qint64 at = temperatureLog_->clock.elapsed();
+    for (const auto &sample : temperatureLog_->samples) {
+        const auto &value = cpu ? sample.cpu : sample.gpu;
+        if (!value || sample.ms < at - 3600000) continue;
+        out.highest = std::max(out.highest.value_or(*value), *value);
+        if (cpu && at - sample.ms < 60000) out.now = *value;
+    }
+    return out;
+}
+
 void HomeTab::wantGpuTemp() {
 #ifndef CENTURION_HOME_TEST
     probeDgpu();

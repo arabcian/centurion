@@ -12,6 +12,7 @@
 #include "scenestab.h"
 #include "sceneicons.h"
 #include "scenepolicy.h"
+#include "sceneoptionsdialog.h"
 #include "scenerulesdialog.h"
 #include "consolelog.h"
 #include "diagsources.h"
@@ -1745,6 +1746,7 @@ void ScenesTab::queryRates() {
         const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
         p->deleteLater();
         if (!o.value("ok").toBool()) return;
+        display_ = o;
         rates_.clear();
         for (const QJsonValue &v : o.value("rates").toArray()) rates_ << v.toDouble();
         const double keep = refresh_->currentData().toDouble();
@@ -2467,6 +2469,9 @@ void ScenesTab::updatePowerLabel() {
     QString t = !ac ? tr("Power source: unknown (no charger or battery reported)")
                     : *ac ? tr("Now on AC power") : tr("Now on battery");
     if (!active.isEmpty()) t += QStringLiteral("  ·  ") + tr("active scene: %1").arg(active);
+    // Temperature control shows nowhere else that it lowered the profile.
+    if (const auto cooling = eng_->coolingProfile(); applyCard_ && !cooling.isEmpty())
+        t += QStringLiteral("  ·  ") + tr("cooling: %1 for now").arg(HomeTab::profileLabel(cooling));
     power_->setText(t);
     if (!rulesNote_) return;
     const auto a = eng_->autoConfig();

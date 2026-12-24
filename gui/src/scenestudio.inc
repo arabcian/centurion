@@ -249,6 +249,11 @@ static void sceneToast(const QString &name, const QJsonObject &options, bool suc
     QTimer::singleShot(std::clamp(options.value("seconds").toInt(3),1,10)*1000, toast, &QObject::deleteLater);
 }
 
+void scenes::showOverlayExample(const QString &name, QJsonObject studio) {
+    studio.insert("osd", true);
+    sceneToast(name, studio, true);
+}
+
 void SceneEngine::commitStudio(const QString &previous, bool success) {
     policyTimer_->stop();
     dwell_.invalidate();

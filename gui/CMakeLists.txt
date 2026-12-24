@@ -84,6 +84,7 @@ set(CENTURION_GUI_SOURCES
     src/scenestab.cpp    src/scenestab.h
     src/scenechecks.cpp  src/scenechecks.h
     src/scenerulesdialog.cpp src/scenerulesdialog.h
+    src/sceneoptionsdialog.cpp src/sceneoptionsdialog.h
     src/bootadvisor.cpp  src/bootadvisor.h
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
@@ -444,13 +445,16 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-hometab-test PRIVATE
         $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
     set_source_files_properties(tests/sceneengine_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock hooks game amd policy rule fullrule inherit tab import rules ruleswindow log limits light ryzen options translate values source tray grid approvals)
+    foreach(scenario lock hooks game amd policy rule fullrule inherit tab import rules ruleswindow log limits light ryzen options optionswindow translate values source tray grid approvals)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
-    # Both looks of the rules window, whatever the user's own setting.
+    # Both looks of the scene windows, whatever the user's own setting.
     set_property(TEST scenes-rules APPEND PROPERTY ENVIRONMENT "CENTURION_UI=classic")
-    set_property(TEST scenes-ruleswindow APPEND PROPERTY ENVIRONMENT "CENTURION_UI=experimental")
+    set_property(TEST scenes-options APPEND PROPERTY ENVIRONMENT "CENTURION_UI=classic")
+    foreach(window ruleswindow optionswindow)
+        set_property(TEST scenes-${window} APPEND PROPERTY ENVIRONMENT "CENTURION_UI=experimental")
+    endforeach()
     # Read once at start-up by fwattrtab.cpp, so the test cannot set it itself.
     set_property(TEST scenes-limits APPEND PROPERTY ENVIRONMENT "CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/scenes-fwattr")
     set_property(TEST scenes-approvals APPEND PROPERTY ENVIRONMENT "CENTURION_FWATTR_BASE=${CMAKE_CURRENT_BINARY_DIR}/approvals-fwattr")

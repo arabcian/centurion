@@ -548,6 +548,11 @@ static QColor hueColor(int hue) {
 }
 static QIcon entryIcon(const trayicons::Art &art) { return entryIcon(trayicons::body(art), hueColor(art.hue)); }
 
+QIcon effectIcon(const QString &sceneMode) {
+    const auto *art = trayicons::find(trayicons::EFFECTS, sceneMode);
+    return art ? entryIcon(*art) : QIcon();
+}
+
 /// The pictures of the live effects, by the data ReactiveLighting gives its entries.
 static void drawEffects(QMenu *menu) {
     if (!theme::experimentalEnabled()) return;
