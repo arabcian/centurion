@@ -310,7 +310,7 @@ target_link_libraries(centurion PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::
 find_package(LayerShellQt 6.6 QUIET)
 if(TARGET LayerShellQt::Interface)
     target_link_libraries(centurion PRIVATE LayerShellQt::Interface)
-    set_property(SOURCE src/quickpanel.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_LAYER_SHELL)
+    set_property(SOURCE src/quickpanel.cpp src/scenes.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_LAYER_SHELL)
 endif()
 if(TARGET Qt6::Multimedia)
     target_link_libraries(centurion PRIVATE Qt6::Multimedia)

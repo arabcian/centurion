@@ -78,6 +78,9 @@
 #include <sys/file.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef CENTURION_LAYER_SHELL
+#include <LayerShellQt/Window>
+#endif
 
 #ifdef CENTURION_HOME_TEST
 namespace sysinfo { extern QString testPower; }
