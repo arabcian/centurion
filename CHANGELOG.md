@@ -3,6 +3,13 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow the
 `[workspace.package] version` in `Cargo.toml`, which the GUI and every crate share.
 
+## [Unreleased]
+
+### Autotune
+- The model of the calibration misses fewer real effects: it no longer shrinks a few large effects like the many that are nil, no longer
+  takes "little data" for "certainly no effect", and one disturbed run no longer inflates the noise of all others. On simulated machines
+  only; not tried on a real Legion. Existing calibrations are kept; their models are fitted again once.
+
 ## [0.9.1] - 2026-12-23
 
 ### Everything that waits for approval in one list

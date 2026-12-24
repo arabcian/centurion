@@ -76,7 +76,7 @@ const KEEP_FITS: usize = 8;
 /// 2 = screening hyperparameters per objective ("screen" holds four entries).
 const FIT_STORE_VERSION: u64 = 2;
 /// Objective scale of the cached fit scales (`fit-scales.json`): 1 = metric families (BENCH_VERSION 6).
-const HYP_CACHE_VERSION: u64 = 1;
+const HYP_CACHE_VERSION: u64 = 2;
 
 /// One benchmark metric and its direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -883,7 +883,7 @@ impl std::fmt::Debug for FitStore { fn fmt(&self, f: &mut std::fmt::Formatter<'_
 fn store_entry(key: &str, phase: Phase, pf: &PhaseFit) -> Value {
     let fits: Vec<Value> = pf.fits.iter().map(|f| f.as_ref().map_or(Value::Null, |f| {
         let m = f.meta();
-        json!({"h": bits(&m.hyper.to_vec()), "w": bits(&m.w), "s": bits(&[m.loo_rmse, m.loo_r2, m.cover90, m.var_scale, m.loso_r2, m.loso_cover])})
+        json!({"h": bits(&m.hyper.to_vec()), "w": bits(&m.w), "p": bits(&m.wide), "s": bits(&[m.loo_rmse, m.loo_r2, m.cover90, m.var_scale, m.loso_r2, m.loso_cover])})
     })).collect();
     json!({"key": key, "phase": phase.name(), "order": pf.set.space.order, "heredity": bits(&pf.set.space.heredity),
            "screen": pf.set.screen.iter().map(|h| h.map_or(Value::Null, |h| bits(&h.to_vec()))).collect::<Vec<_>>(), "fits": fits})
@@ -1453,7 +1453,7 @@ impl Calibration {
                 if f.is_null() { continue; }
                 let s = unbits(&f["s"]).filter(|s| s.len() == 6)?;
                 let h = unbits(&f["h"]).filter(|h| h.len() == 6)?;
-                let meta = model::FitMeta { hyper: Hyper { sigma: h[0], main: h[1], pin: h[2], px: h[3], tri: h[4], ou: h[5] }, w: unbits(&f["w"])?,
+                let meta = model::FitMeta { hyper: Hyper { sigma: h[0], main: h[1], pin: h[2], px: h[3], tri: h[4], ou: h[5] }, w: unbits(&f["w"])?, wide: unbits(&f["p"])?,
                                             loo_rmse: s[0], loo_r2: s[1], cover90: s[2], var_scale: s[3], loso_r2: s[4], loso_cover: s[5] };
                 out[o] = Some(set.refit_obj(o, &meta)?);
             }
@@ -1560,7 +1560,7 @@ impl Calibration {
         let v = self.build_phase(phase, Some(passes)).map(Arc::new);
         if let Some(pf) = &v {
             let src = self.pwr_source(phase);
-            for (o, f) in pf.fits.iter().enumerate() { if let Some(f) = f { self.hyp.insert(self.protocol_key(phase, hyp_key(phase, o, src)), f.hyper.to_vec()); } }
+            for (o, f) in pf.fits.iter().enumerate() { if let Some(f) = f { self.hyp.insert(self.protocol_key(phase, hyp_key(phase, o, src)), f.start.to_vec()); } }
             for (o, h) in pf.set.screen.iter().enumerate() { if let Some(h) = h { self.hyp.insert(self.screen_key(phase, o), h.to_vec()); } }
         }
         // The power model of the other source keeps its own scales (`hyp_key`): without them every
@@ -1578,7 +1578,7 @@ impl Calibration {
                 if self.pwr_source(phase) != Some(alt) { continue; }
                 let init = self.hyper(phase, 2);
                 if let Some(f) = self.build_set(phase).and_then(|s| s.fit_obj(2, init, passes)) {
-                    self.hyp.insert(self.protocol_key(phase, hyp_key(phase, 2, Some(alt))), f.hyper.to_vec());
+                    self.hyp.insert(self.protocol_key(phase, hyp_key(phase, 2, Some(alt))), f.start.to_vec());
                 }
             }
             self.pwr_pref.set(pref);
@@ -1714,7 +1714,7 @@ impl Calibration {
             let Some(Some(pf)) = self.cache.0[pidx(ph)].borrow().clone() else { continue };
             let src = self.pwr_source(ph);
             for (o, h) in pf.set.screen.iter().enumerate() { if let Some(h) = h { add.insert(self.screen_key(ph, o), h.to_vec()); } }
-            for (o, f) in pf.fits.iter().enumerate() { if let Some(f) = f { add.insert(self.protocol_key(ph, hyp_key(ph, o, src)), f.hyper.to_vec()); } }
+            for (o, f) in pf.fits.iter().enumerate() { if let Some(f) = f { add.insert(self.protocol_key(ph, hyp_key(ph, o, src)), f.start.to_vec()); } }
         }
         add.retain(|k, _| !self.hyp.contains_key(k));
         if add.is_empty() { return; }
@@ -1953,7 +1953,7 @@ impl Calibration {
     /// Every field of the signature but the two large ones, `keys` and `rows`.
     fn meta_json(&self) -> Map<String, Value> {
         let mut signature = json!({"version": SIGNATURE_VERSION, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
-               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling,
+               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "hyp_model": model::MODEL_VERSION, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling,
                "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
         if self.masked_battery_power_rows > 0 {
             signature["masked_battery_power_rows"] = json!(self.masked_battery_power_rows);
@@ -2131,7 +2131,10 @@ impl Calibration {
             let u: Cfg = u.as_array().into_iter().flatten().filter_map(pair).collect();
             if c.unsafe_sets.contains(&u) && !c.unsafe_pinned.contains(&u) { c.unsafe_pinned.push(u); }
         }
-        for (k, x) in v["hyp"].as_object().into_iter().flatten().filter(|(k, _)| !old && version >= 10 && (version >= 11 || !k.ends_with("2b"))) {
+        // Scales another version of the model found are not this one's: a kept scale is used as it is, so
+        // they are left out and searched for again.
+        let same_model = v["hyp_model"].as_u64() == Some(model::MODEL_VERSION as u64);
+        for (k, x) in v["hyp"].as_object().filter(|_| same_model).into_iter().flatten().filter(|(k, _)| !old && version >= 10 && (version >= 11 || !k.ends_with("2b"))) {
             let h: Vec<f64> = x.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
             if Hyper::from_slice(&h).is_some() { c.hyp.insert(k.clone(), h); }
         }
@@ -2908,6 +2911,11 @@ mod tests {
         for o in 0..4 {
             assert_eq!(kept.fits[o].as_ref().map(|x| x.meta()), fresh.fits[o].as_ref().map(|x| x.meta()));
         }
+        // Scales kept by another version of the model are searched for again, not used as they are.
+        let mut older = c.to_json();
+        assert!(!Calibration::from_json(&older).hyp.is_empty());
+        older["hyp_model"] = json!(model::MODEL_VERSION - 1);
+        assert!(Calibration::from_json(&older).hyp.is_empty());
         a.now = 295 + 30 * 3600;
         assert_ne!(a.store_input(Phase::Load).unwrap().3, key, "a day later the rows have aged");
     }

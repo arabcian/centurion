@@ -26,8 +26,9 @@
 //! * Nuisance: every session has its own offset, linear trend and an
 //!   Ornstein-Uhlenbeck drift in wall-clock time (thermals, background work), so the
 //!   interleaved reference runs absorb drift instead of the knobs. Prior scales, noise
-//!   and drift come from evidence maximisation; outlier runs are down-weighted
-//!   (Student-t style, from leave-one-out residuals).
+//!   and drift come from evidence maximisation. The noise of a run is Student-t, so
+//!   outlier runs are down-weighted, and so is the prior of the main terms, so a large
+//!   effect is not shrunk like the many that are nil.
 //! * Everything is a posterior of a linear functional (`Func`): a configuration, the
 //!   difference of two, a 2x2 or 2x2x2 interaction contrast. Decisions are risk-aware
 //!   and the next experiment goes where it changes a decision - or the verdict on an
@@ -74,6 +75,15 @@ const NC: usize = 5;
 /// whatever its knobs do. Wide on purpose: the data decide how much of it is real.
 const TEMP_SD: f64 = 0.01;
 const BUDGET_SD: f64 = 0.10; // log-objective prior per unit of centered power budget
+/// Degrees of freedom of the Student-t noise of a run: the usual robust choice (Lange et al. 1989). A
+/// benchmark run is mostly quiet and now and then hit by something else on the machine.
+const NOISE_NU: f64 = 4.0;
+/// Degrees of freedom of the Student-t prior of the main coefficients (a Cauchy prior, the usual weakly
+/// informative one): most knobs do next to nothing and a few do a lot, which one common scale cannot say.
+const MAIN_NU: f64 = 1.0;
+/// Rounds the noise weights and prior scales are updated at most, and the largest relative change that ends them.
+const EM_ROUNDS: usize = 12;
+const EM_TOL: f64 = 0.02;
 /// Version of the model code: part of every kept fit's key (`input_hash`), with the constants above.
 /// Bump it whenever a change alters what a fit of the same rows is - the kernel, the nuisance terms,
 /// the outlier reweighting, the `var_scale` formula, the screening - so fits kept by an older build
@@ -85,7 +95,9 @@ const BUDGET_SD: f64 = 0.10; // log-objective prior per unit of centered power b
 /// 6 = rows of signature format 11 (power objective of one power source only; older battery
 ///     idle/load power objectives masked): fits kept from older inputs are not read back.
 /// 8 = outlier weights that hold, and the noise searched again under them.
-pub const MODEL_VERSION: u32 = 8;
+/// 9 = Student-t noise, a heavy-tailed prior of the main coefficients (`Fit::wide`) and a main scale
+///     that cannot collapse to zero.
+pub const MODEL_VERSION: u32 = 9;
 /// Sessions the leave-one-session-out check leaves out in turn (the newest; bounds its cost).
 const LOSO_SESSIONS: usize = 8;
 
@@ -429,12 +441,17 @@ pub struct Fit {
     /// misspecified model (an interaction it has no term for, a drift it cannot see) does not
     /// make decisions with confidence it has not earned.
     pub var_scale: f64,
+    /// Prior variance of each measured main step in units of the common one (`main_steps` order, >= 1).
+    wide: Vec<f64>,
+    /// The hyperparameters to keep for the next fit: it starts its weights and scales from them, and from
+    /// `hyper` (the noise after them) it would not come back to this fit.
+    pub start: Hyper,
     /// Leave-one-session-out R² and 90 % coverage (`loso`; NaN with fewer than two sessions): what
     /// the model is worth in a session it has not seen - rows of one session share its offset and
     /// drift, so the row-wise leave-one-out above is optimistic.
     pub loso_r2: f64,
     pub loso_cover: f64,
-    /// Final observation weights (after the outlier reweighting): with `hyper` they fix the
+    /// Final observation weights (after the outlier reweighting): with `hyper` and `wide` they fix the
     /// factorisation, so a kept fit is rebuilt by one evaluation (`FitMeta`, `refit`).
     w: Vec<f64>,
     /// Posterior-mean coefficients of every term the data touched.
@@ -720,26 +737,26 @@ fn inv_block(l: &[f64], n: usize, b: &[usize]) -> Vec<f64> {
     a
 }
 
-/// What a fit is besides its data: the hyperparameters, the final observation weights and the
-/// leave-one-out statistics. The search and the outlier reweighting (five factorisations and three
-/// leave-one-out sweeps) depend only on the rows, never on the objective weights; with this kept,
+/// What a fit is besides its data: the hyperparameters, the final observation weights, prior scales and the
+/// leave-one-out statistics. The search and the outlier reweighting (a factorisation per
+/// trial and per round) depend only on the rows, never on the objective weights; with this kept,
 /// a fit of the same rows is rebuilt by one factorisation and is the same fit, bit for bit (every
 /// step is deterministic).
 #[derive(Clone, Debug)]
-pub struct FitMeta { pub hyper: Hyper, pub w: Vec<f64>, pub loo_rmse: f64, pub loo_r2: f64, pub cover90: f64, pub var_scale: f64,
+pub struct FitMeta { pub hyper: Hyper, pub w: Vec<f64>, pub wide: Vec<f64>, pub loo_rmse: f64, pub loo_r2: f64, pub cover90: f64, pub var_scale: f64,
                      pub loso_r2: f64, pub loso_cover: f64 }
 
 /// Field by field; the leave-one-session-out values by bits (NaN = not measured, equal to itself).
 impl PartialEq for FitMeta {
     fn eq(&self, o: &Self) -> bool {
-        self.hyper == o.hyper && self.w == o.w && self.loo_rmse == o.loo_rmse && self.loo_r2 == o.loo_r2 && self.cover90 == o.cover90
+        self.hyper == o.hyper && self.w == o.w && self.wide == o.wide && self.loo_rmse == o.loo_rmse && self.loo_r2 == o.loo_r2 && self.cover90 == o.cover90
             && self.var_scale == o.var_scale && self.loso_r2.to_bits() == o.loso_r2.to_bits() && self.loso_cover.to_bits() == o.loso_cover.to_bits()
     }
 }
 
 impl Fit {
     pub fn meta(&self) -> FitMeta {
-        FitMeta { hyper: self.hyper, w: self.w.clone(), loo_rmse: self.loo_rmse, loo_r2: self.loo_r2, cover90: self.cover90, var_scale: self.var_scale,
+        FitMeta { hyper: self.hyper, w: self.w.clone(), wide: self.wide.clone(), loo_rmse: self.loo_rmse, loo_r2: self.loo_r2, cover90: self.cover90, var_scale: self.var_scale,
                   loso_r2: self.loso_r2, loso_cover: self.loso_cover }
     }
 }
@@ -752,7 +769,7 @@ pub fn fit(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize) -
     if passes > 0 && obs.len() > 384 && feature_flag("CENTURION_GP_COARSE") {
         let sample = coarse_observations(obs, 384);
         if let Some(coarse) = fit_core(space.clone(), &sample, init, passes, None) {
-            if let Some(full) = fit_core(space.clone(), obs, Some(coarse.hyper), 0, None) {
+            if let Some(full) = fit_core(space.clone(), obs, Some(coarse.start), 0, None) {
                 // Bad cold-start coverage is a reason to use the established full search.
                 if full.cover90 >= 0.70 && (!full.loso_cover.is_finite() || full.loso_cover >= 0.65) { return Some(full); }
             }
@@ -882,6 +899,40 @@ fn kernel_parts_in(space: &Arc<Space>, obs: &[Obs], cache: Option<&std::sync::Mu
     parts
 }
 
+/// A fit's noise weights and main prior scales with the hyperparameters and evaluation they belong to.
+struct Mixture { h: Hyper, w: Vec<f64>, wide: Vec<f64>, res: (f64, Vec<f64>, Vec<f64>) }
+
+/// One main coefficient (a step of a knob): its prior length and the rows that contain it.
+struct Step { f: usize, st: usize, len: f64, rows: Vec<(usize, f64)> }
+
+impl Step {
+    /// Posterior mean and variance of the coefficient under prior variance `prior`, from the Cholesky
+    /// factor `l` of K and `alpha` = K⁻¹ y.
+    fn posterior(&self, prior: f64, l: &[f64], alpha: &[f64], n: usize) -> (f64, f64) {
+        let mean = prior * self.rows.iter().map(|(i, x)| x * alpha[*i]).sum::<f64>();
+        let mut u = vec![0.0; n];
+        for (i, x) in &self.rows { u[*i] = *x; }
+        fwd(l, n, &mut u);
+        (mean, (prior - prior * prior * dot(&u, &u)).max(0.0))
+    }
+}
+
+/// The main steps some row contains, in the order of the space.
+fn main_steps(space: &Space, obs: &[Obs]) -> Vec<Step> {
+    let mut rows: std::collections::BTreeMap<(usize, usize), Vec<(usize, f64)>> = std::collections::BTreeMap::new();
+    for (i, o) in obs.iter().enumerate() {
+        for (f, st) in &o.x.0 { for (s, v) in st { rows.entry((*f as usize, *s as usize)).or_default().push((i, *v)); } }
+    }
+    rows.into_iter().filter_map(|((f, st), rows)| Some(Step { f, st, len: *space.len[f].get(st)?, rows })).collect()
+}
+
+/// The space with every main step's prior length times its own scale.
+fn widened(space: &Space, steps: &[Step], wide: &[f64]) -> Arc<Space> {
+    let mut s = space.clone();
+    for (st, l) in steps.iter().zip(wide) { s.len[st.f][st.st] *= l; }
+    Arc::new(s)
+}
+
 fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, known: Option<&FitMeta>) -> Option<Fit> {
     let n = obs.len();
     if n < 6 { return None; }
@@ -898,10 +949,13 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     let kt = &parts.kt;
     let y: Vec<f64> = obs.iter().map(|o| o.y).collect();
     let w0: Vec<f64> = obs.iter().map(|o| o.w.max(1e-3)).collect();
+    let steps = main_steps(&space, obs);
+    let ones = vec![1.0; steps.len()];
     // `k`: an n x n buffer to factorise in (a fresh one when empty). Only its lower triangle is
     // written, and every entry of it before the factorisation, so a buffer of an earlier evaluation
     // gives the same factor; nothing reads the upper triangle. A failed factorisation hands it back.
-    let eval = |h: &Hyper, w: &[f64], mut k: Vec<f64>| -> Result<(f64, Vec<f64>, Vec<f64>), Vec<f64>> {
+    // `wide`: prior variance of each main step in units of the common one (`steps`).
+    let eval = |h: &Hyper, w: &[f64], wide: &[f64], mut k: Vec<f64>| -> Result<(f64, Vec<f64>, Vec<f64>), Vec<f64>> {
         let s = h.scales();
         let d2 = DRIFT_SD * DRIFT_SD;
         let o2 = h.ou * h.ou;
@@ -919,12 +973,20 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
             for c in 0..NC { if let Some(m) = &kc[c] { if s[c] != 0.0 { for (a, b) in row.iter_mut().zip(&m[lo..hi]) { *a += s[c] * b; } } } }
             row[i] += h.sigma * h.sigma / w[i];
         });
+        for (st, lambda) in steps.iter().zip(wide) {
+            let c = s[0] * st.len * (lambda - 1.0);
+            if c == 0.0 { continue; }
+            for (q, (i, a)) in st.rows.iter().enumerate() { for (j, b) in &st.rows[..=q] { k[i * n + j] += c * a * b; } }
+        }
         if !chol(&mut k, n) { return Err(k); }
         let mut a = y.clone();
         fwd(&k, n, &mut a); bwd(&k, n, &mut a);
         let quad: f64 = y.iter().zip(&a).map(|(p, q)| p * q).sum();
         let logdet: f64 = (0..n).map(|i| k[i * n + i].ln()).sum();
-        Ok((-0.5 * quad - logdet - 0.5 * n as f64 * (2.0 * std::f64::consts::PI).ln(), k, a))
+        // The main scale is estimated from few visible effects, and the likelihood alone often has its maximum
+        // at zero: every effect then reads as certainly nil. ln(main) is the boundary-avoiding
+        // Gamma(2, 0) prior of Chung et al. (2013): worth one unit of likelihood per factor e, no more.
+        Ok((-0.5 * quad - logdet - 0.5 * n as f64 * (2.0 * std::f64::consts::PI).ln() + h.main.ln(), k, a))
     };
     let mean_y = y.iter().sum::<f64>() / n as f64;
     let sd_y = (y.iter().map(|v| (v - mean_y).powi(2)).sum::<f64>() / n as f64).sqrt();
@@ -934,69 +996,97 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
         (refs.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (refs.len() - 1) as f64).sqrt()
     } else { 0.6 * sd_y };
     if let Some(m) = known {
-        let res = eval(&m.hyper, &m.w, Vec::new()).ok()?;
-        let mut f = finish(space, obs, m.hyper, m.w.clone(), res, m.loo_rmse, m.loo_r2, m.cover90, m.var_scale);
+        if m.wide.len() != steps.len() { return None; }
+        let res = eval(&m.hyper, &m.w, &m.wide, Vec::new()).ok()?;
+        let mut f = finish(widened(&space, &steps, &m.wide), obs, m.hyper, m.w.clone(), res, m.loo_rmse, m.loo_r2, m.cover90, m.var_scale);
         (f.loso_r2, f.loso_cover) = (m.loso_r2, m.loso_cover);
+        (f.wide, f.start) = (m.wide.clone(), m.hyper);
         return Some(f);
     }
     let mut h = init.unwrap_or(Hyper { sigma: sigma0.max(0.005), ..Hyper::START }).clamp();
-    let mut res = eval(&h, &w0, Vec::new());
-    if let Err(k) = res { h = Hyper { sigma: (sigma0.max(0.005)).max(h.sigma * 2.0), ..h }.clamp(); res = eval(&h, &w0, k); }
-    // The evaluation of the best hyperparameters at the starting weights is kept: the reweighting
-    // starts from exactly it (before, it was factorised a second time, an n^3 step per fit).
-    let mut best_res = res.ok()?;
-    let mut best = best_res.0;
-    // The buffer of the last losing (or replaced) evaluation: the next one factorises in it, so the
-    // search holds two n x n matrices at a time (the best and the trial), as before, without
-    // allocating one per trial. Released before the reweighting, which reuses the factor it replaces.
-    let mut spare: Vec<f64> = Vec::new();
-    for _ in 0..passes {
+    let mut res = eval(&h, &w0, &ones, Vec::new());
+    if let Err(k) = res { h = Hyper { sigma: (sigma0.max(0.005)).max(h.sigma * 2.0), ..h }.clamp(); res = eval(&h, &w0, &ones, k); }
+    let mut res = res.ok()?;
+    // Coordinate search of the hyperparameters under given weights and prior scales. The search holds two
+    // n x n matrices at a time (the best and the trial) without allocating one per trial.
+    let search = |h: &mut Hyper, res: &mut (f64, Vec<f64>, Vec<f64>), w: &[f64], wide: &[f64]| {
+        let mut spare: Vec<f64> = Vec::new();
         for which in 0..6 {
             match which { 2 | 3 if order < 2 => continue, 4 if order < 3 => continue, _ => {} }
-            let base = h;
+            let base = *h;
             for m in [0.35, 0.6, 1.7, 3.0] {
                 let mut c = base;
                 match which { 0 => c.sigma *= m, 1 => c.main *= m, 2 => c.pin *= m, 3 => c.px *= m, 4 => c.tri *= m, _ => c.ou *= m }
                 let c = c.clamp();
-                match eval(&c, &w0, std::mem::take(&mut spare)) {
-                    Ok(r) if r.0 > best => { best = r.0; h = c; spare = std::mem::replace(&mut best_res, r).1; }
+                match eval(&c, w, wide, std::mem::take(&mut spare)) {
+                    Ok(r) if r.0 > res.0 => { *h = c; spare = std::mem::replace(res, r).1; }
                     Ok(r) => spare = r.1,
                     Err(k) => spare = k,
                 }
             }
         }
-    }
-    // Outlier runs count less (Student-t style reweighting from leave-one-out residuals). Each residual is
-    // judged by the variance of a run at its starting weight: by the variance its own weight already
-    // widened, an outlier looked normal in the second round and got its full weight back. The noise was
-    // estimated with the outliers at full weight, so it is searched again under the new weights.
-    let mut w = w0.clone();
-    let mut res = best_res;
-    for _ in 0..2 {
-        let d = inv_diag(&res.1, n);
-        let s2 = h.sigma * h.sigma;
-        for i in 0..n {
-            let e = res.2[i] / d[i];
-            let var = 1.0 / d[i] - s2 / w[i] + s2 / w0[i];
-            w[i] = w0[i] * (2.5 * 2.5 * var.max(0.0) / (e * e).max(1e-300)).min(1.0);
-        }
-        // The weights are all this factor was still needed for: the next one is worked out in it.
-        res = eval(&h, &w, std::mem::take(&mut res.1)).ok()?;
-        for step in [0.8, 1.25] {
-            let from = h.sigma;
-            loop {
-                let c = Hyper { sigma: h.sigma * step, ..h }.clamp();
-                if c.sigma == h.sigma { break; }
-                match eval(&c, &w, std::mem::take(&mut spare)) {
-                    Ok(r) if r.0 > res.0 => { h = c; spare = std::mem::replace(&mut res, r).1; }
-                    Ok(r) => { spare = r.1; break; }
-                    Err(k) => { spare = k; break; }
-                }
+    };
+    // Student-t noise and the heavy-tailed main prior, both as scale mixtures of normals: every run gets a
+    // weight from its own expected squared residual, every main step a prior scale from its own expected
+    // squared coefficient (EM; each round is one factorisation), and the noise follows the weights. It
+    // starts from the hyperparameters alone, so a kept start gives the same fit again, bit for bit.
+    let mix = |start: Hyper, k: Vec<f64>| -> Option<Mixture> {
+        let (mut h, mut w, mut wide) = (start, w0.clone(), ones.clone());
+        let mut res = eval(&h, &w, &wide, k).ok()?;
+        for round in 0..EM_ROUNDS {
+            let mut moved = 0.0f64;
+            let d = inv_diag(&res.1, n);
+            let (s2, mut sum) = (h.sigma * h.sigma, 0.0);
+            for i in 0..n {
+                let v = s2 / w[i];
+                let e2 = (v * res.2[i]).powi(2) + (v - v * v * d[i]).max(0.0);
+                let u = w0[i] * (NOISE_NU + 1.0) / (NOISE_NU + e2 * w0[i] / s2);
+                moved = moved.max((u / w[i]).ln().abs());
+                w[i] = u;
+                sum += u * e2;
             }
-            if h.sigma != from { break; }
+            h.sigma = (sum / n as f64).sqrt();
+            h = h.clamp();
+            let main = h.main * h.main;
+            for (st, l) in steps.iter().zip(wide.iter_mut()) {
+                let unit = main * st.len;
+                let (b, v) = st.posterior(unit * *l, &res.1, &res.2, n);
+                // The first look is at the estimate without shrinkage: from the shrunk one, a large effect
+                // under a narrow prior never shows that the prior is too narrow for it.
+                let e2 = if round == 0 { (b / (1.0 - v / (unit * *l)).max(0.02)).powi(2) } else { b * b + v };
+                // Never narrower than the common scale: a small estimate is no proof of a small effect.
+                let u = ((MAIN_NU + e2 / unit) / (MAIN_NU + 1.0)).max(1.0);
+                moved = moved.max((u / *l).ln().abs());
+                *l = u;
+            }
+            res = eval(&h, &w, &wide, std::mem::take(&mut res.1)).ok()?;
+            if moved < EM_TOL { break; }
         }
+        Some(Mixture { h, w, wide, res })
+    };
+    // Without kept hyperparameters the search first runs at plain weights; `start.sigma` is the scale of
+    // the t, under plain weights it was a standard deviation.
+    let mut start = h;
+    if init.is_none() {
+        for _ in 0..passes { search(&mut h, &mut res, &w0, &ones); }
+        start = Hyper { sigma: h.sigma * ((NOISE_NU - 2.0) / NOISE_NU).sqrt(), ..h }.clamp();
     }
-    drop(spare);
+    let mut m = mix(start, res.1)?;
+    // Searched again under the weights and scales the mixture found. A search that moves nothing leaves the
+    // start as it was: the next one from it then settles at once.
+    for _ in 0..passes {
+        let before = m.h;
+        search(&mut m.h, &mut m.res, &m.w, &m.wide);
+        if m.h == before { break; }
+        start = m.h;
+        m = mix(start, m.res.1)?;
+    }
+    let Mixture { mut h, w, wide, mut res } = m;
+    // The weights carry the full precision of the runs they trust; a location under t noise is known with
+    // the Fisher information (nu + 1) / (nu + 3) of it.
+    h.sigma *= ((NOISE_NU + 3.0) / (NOISE_NU + 1.0)).sqrt();
+    res = eval(&h.clamp(), &w, &wide, std::mem::take(&mut res.1)).ok()?;
+    h = h.clamp();
     let d = inv_diag(&res.1, n);
     let (mut sse, mut cover) = (0.0, 0.0);
     let mut z2: Vec<f64> = Vec::with_capacity(n);
@@ -1020,8 +1110,9 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     let (loso_r2, loso_cover, loso_scale) = loso(&res.1, n, &res.2, obs, mean_y);
     let var_scale = var_scale.max(loso_scale);
     let sst: f64 = y.iter().map(|v| (v - mean_y).powi(2)).sum::<f64>().max(1e-12);
-    let mut f = finish(space, obs, h, w, res, (sse / n as f64).sqrt(), 1.0 - sse / sst, cover / n as f64, var_scale);
+    let mut f = finish(widened(&space, &steps, &wide), obs, h, w, res, (sse / n as f64).sqrt(), 1.0 - sse / sst, cover / n as f64, var_scale);
     (f.loso_r2, f.loso_cover) = (loso_r2, loso_cover);
+    (f.wide, f.start) = (wide, start);
     Some(f)
 }
 
@@ -1105,7 +1196,7 @@ fn finish(space: Arc<Space>, obs: &[Obs], h: Hyper, w: Vec<f64>, res: (f64, Vec<
     let mut tri_ix: FxMap<Vec<(u64, f64)>> = FxMap::default();
     for (k, b) in &tri { tri_ix.entry(k >> 19).or_default().push((k & 0x7FFFF, *b)); }
     Fit { space, nobs: n, x: obs.iter().map(|o| o.x.clone()).collect(), l, alpha, scales: s, hyper: h, loglik,
-          loo_rmse, loo_r2, cover90, var_scale, loso_r2: f64::NAN, loso_cover: f64::NAN, w, main, pair, tri, tri_ix, memo: Arc::new(Memo::default()), tproj: Arc::new(TermProj::default()) }
+          loo_rmse, loo_r2, cover90, var_scale, loso_r2: f64::NAN, loso_cover: f64::NAN, w, wide: Vec::new(), start: h, main, pair, tri, tri_ix, memo: Arc::new(Memo::default()), tproj: Arc::new(TermProj::default()) }
 }
 
 impl Fit {
@@ -1197,8 +1288,8 @@ impl Fit {
         out
     }
     /// Stand-alone effect size of every knob (sum of squared main coefficients per prior length).
-    fn main_strength(&self) -> Vec<f64> {
-        self.main.iter().enumerate().map(|(f, m)| m.iter().enumerate().map(|(s, b)| b * b / self.space.len[f][s].max(1e-9)).sum()).collect()
+    fn main_strength(&self, common: &Space) -> Vec<f64> {
+        self.main.iter().enumerate().map(|(f, m)| m.iter().enumerate().map(|(s, b)| b * b / common.len[f][s].max(1e-9)).sum()).collect()
     }
 }
 
@@ -1241,8 +1332,8 @@ impl PhaseSet {
             let h = screen[o];
             fit(sspace.clone(), &tmp.obs(Some(o)), h, if h.is_some() { passes[o] } else { passes[o].max(1) })
         });
-        let screen_h: Screen = std::array::from_fn(|o| sfits[o].as_ref().map(|m| m.hyper));
-        let heredity = heredity_of(&sfits, nf);
+        let screen_h: Screen = std::array::from_fn(|o| sfits[o].as_ref().map(|m| m.start));
+        let heredity = heredity_of(&sfits, &sspace, nf);
         Some(PhaseSet { space: Arc::new(Space::new(factors, heredity, order)), rows: tmp.rows, screen: screen_h })
     }
     /// The same set from a kept build of the same input (`heredity` and `order` of that build): the
@@ -1300,12 +1391,12 @@ impl PhaseSet {
 
 /// Heredity weights from the per-objective screening fits (see `PhaseSet::build_screened`). None when
 /// no objective could be fitted.
-fn heredity_of(sfits: &[Option<Fit>; 4], nf: usize) -> Option<Vec<f64>> {
+fn heredity_of(sfits: &[Option<Fit>; 4], common: &Space, nf: usize) -> Option<Vec<f64>> {
     let mut c = vec![0.0f64; nf];
     let mut any = false;
     for m in sfits.iter().flatten() {
         let s2 = m.sigma().powi(2).max(1e-12);
-        for (x, st) in c.iter_mut().zip(m.main_strength()) { *x = x.max(st / s2); }
+        for (x, st) in c.iter_mut().zip(m.main_strength(common)) { *x = x.max(st / s2); }
         any = true;
     }
     if !any { return None; }
@@ -1365,7 +1456,7 @@ pub fn input_hash(factors: &[Factor], rows: &[Row], inits: &[Option<Hyper>]) -> 
 /// What a fit depends on besides its input: the model code's version and its fixed constants.
 fn model_stamp() -> Vec<u8> {
     let mut v: Vec<u8> = MODEL_VERSION.to_le_bytes().to_vec();
-    for x in [DRIFT_SD, OU_TAU, TEMP_SD, BUDGET_SD, RISK_Z] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
+    for x in [DRIFT_SD, OU_TAU, TEMP_SD, BUDGET_SD, RISK_Z, NOISE_NU, MAIN_NU, EM_ROUNDS as f64, EM_TOL] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
     v.extend_from_slice(&(fit_row_cap() as u32).to_le_bytes());
     v.push(feature_flag("CENTURION_GP_COARSE") as u8);
     // A rollback must not silently reuse a fit built in the alternate path.
@@ -2734,7 +2825,7 @@ mod tests {
         // The summed screening (the old one) could not tell the trade-off from nothing.
         let sp = Arc::new(Space::new(fs.clone(), None, 1));
         let tmp = PhaseSet { space: sp.clone(), rows, screen: [None; 4] };
-        let sum = fit(sp, &tmp.obs(None), None, 1).unwrap().main_strength();
+        let sum = fit(sp.clone(), &tmp.obs(None), None, 1).unwrap().main_strength(&sp);
         let mean = sum.iter().sum::<f64>() / sum.len() as f64;
         let old: Vec<f64> = sum.iter().map(|x| (0.2 + 0.8 * x / mean).sqrt().clamp(0.35, 2.5)).collect();
         eprintln!("heredity of the summed screening: {old:?}");
@@ -2955,6 +3046,33 @@ mod tests {
         assert!(count(&d3, &factors[0].key) < count(&d3, &factors[1].key), "gaps of earlier runs are filled first");
     }
 
+    /// Forty knobs, two of which do something, a few runs hit by something else: the large effect is read
+    /// at nearly its size, the nil ones stay near nil, and a fit from the kept start is the same fit.
+    #[test]
+    fn a_large_effect_among_nil_ones_is_not_shrunk() {
+        let fs: Vec<Factor> = (0..40).map(|i| fac(&format!("vm.k{i:02}"), "0", &["1"])).collect();
+        let mut rng = Rng::new(5);
+        let mut d = design(&fs, 160, &mut rng, &Mix::lean(), &[]);
+        for _ in 0..24 { d.push(Vec::new()); }
+        rng.shuffle(&mut d);
+        let rows: Vec<Row> = d.iter().enumerate().map(|(i, c)| {
+            let on = |k: &str| c.iter().any(|(x, _)| x == k);
+            let hit = if i % 23 == 7 { -0.25 } else { 0.0 };
+            let y = if on("vm.k00") { 0.15 } else { 0.0 } + if on("vm.k01") { -0.05 } else { 0.0 } + (rng.unit() + rng.unit() - 1.0) * 0.05 + hit;
+            Row { cfg: c.clone(), y: [y, f64::NAN, f64::NAN, f64::NAN], w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 6.0, tc: 0.0, budget: 0.0 }
+        }).collect();
+        let ps = PhaseSet::build(fs.clone(), rows).unwrap();
+        let f = ps.fit_obj(0, None, 1).unwrap();
+        let effect = |i: usize| f.mean(&ps.space.func(&[c(&fs[i].key, "1")], true).unwrap());
+        assert!((effect(0) - 0.15).abs() < 0.015, "{}", effect(0));
+        assert!((effect(1) + 0.05).abs() < 0.02, "{}", effect(1));
+        let nil = ((2..40).map(|i| effect(i).powi(2)).sum::<f64>() / 38.0).sqrt();
+        assert!(nil < 0.006, "{nil}");
+        let hit = f.w.iter().enumerate().filter(|(i, _)| i % 23 == 7).map(|(_, w)| *w).fold(0.0, f64::max);
+        assert!(hit < 0.25, "a run that was hit counts little: {hit}");
+        assert_eq!(ps.fit_obj(0, Some(f.start), 0).unwrap().meta(), f.meta());
+    }
+
     /// A session whose reference runs credibly scatter more counts less; a handful of references
     /// that differ by chance do not; a misspecified model widens its own intervals.
     /// The acquisition scores what a run would observe: a heat-soaked run of the same knobs is another
@@ -2991,7 +3109,12 @@ mod tests {
         // A doubt target with a real spread (an interaction of a and b nobody measured much).
         let t = p.pair_targets(&[0, 0], 0.0, 1);
         let s = p.acquisition(&t, &[vec![c("cpu.a", "1"), c("cpu.b", "1")], vec![c("cpu.a", "1"), c("cpu.b", "1"), c("ctx.heat", "hot")]]);
-        assert!(s.iter().all(|x| x.is_finite() && *x >= 0.0) && s[0] != s[1], "{s:?}");
+        assert!(s.iter().all(|x| x.is_finite() && *x >= 0.0), "{s:?}");
+        // What the two runs would teach differs. (Read from the variance they take away: the interaction is
+        // nil and the fit knows it well, so the chance of a wrong call moves by less than its integration grid.)
+        let learned = |heat: Cfg| p.shrink(&t, &[vec![c("cpu.a", "1"), c("cpu.b", "1")], heat].concat())[0];
+        let (cool, hot) = (learned(Vec::new()), learned(vec![c("ctx.heat", "hot")]));
+        assert!(cool > 0.0 && hot > 0.0 && (cool / hot - 1.0).abs() > 1e-3, "{cool} {hot}");
     }
     /// The search scores on borrowed keys and precomputed context terms: the same bits as scoring
     /// the owned configuration through the public functionals, with and without a context mixture,
@@ -3155,7 +3278,7 @@ mod tests {
             let t1 = t.elapsed();
             let f0 = ps.fit_obj(0, None, 1).unwrap();
             let t2 = t.elapsed();
-            let f1 = ps.fit_obj(1, Some(f0.hyper), 0).unwrap();
+            let f1 = ps.fit_obj(1, Some(f0.start), 0).unwrap();
             let t3 = t.elapsed();
             let m = Model::new(ps.space.clone(), [Some(f0), Some(f1), None, None], [1.0, 0.6, 0.0, 0.0]).unwrap();
             let j = Joint::new(None, Some(m), None, 0.5);
