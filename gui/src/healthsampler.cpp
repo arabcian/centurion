@@ -18,6 +18,7 @@
 
 namespace {
 constexpr int TICK_MS = 10 * 1000;
+constexpr int SYSTEM_STEP = 6;        // ticks per run while centurion-boot-guard records the pressure itself
 constexpr int RING = 360;             // one hour of 10-second samples
 constexpr qint64 EVERY_5_MIN = 30;    // ticks
 constexpr qint64 EVERY_10_MIN = 60;   // ticks
@@ -70,7 +71,7 @@ void work(const Job &job) {
 
 HealthSampler::HealthSampler(QObject *parent) : QObject(parent), timer_(new QTimer(this)) {
     timer_->setInterval(TICK_MS);
-    connect(timer_, &QTimer::timeout, this, &HealthSampler::tick);
+    connect(timer_, &QTimer::timeout, this, [this] { tick(step_); });
     timer_->start();
     // The saved ring of this boot continues; an older boot's ring is not mixed in.
     const QJsonArray saved = healthcenter::loadStore(QStringLiteral("pressure-ring")).value(QStringLiteral("samples")).toArray();
@@ -91,31 +92,40 @@ HealthSampler::HealthSampler(QObject *parent) : QObject(parent), timer_(new QTim
 
 void HealthSampler::persistNow() {
     persistPending_ = true;
-    if (!busy_) tick();
+    if (!busy_) tick(1);
 }
 
-void HealthSampler::tick() {
+void HealthSampler::tick(int step) {
     perfprobe::HealthSpan tickPerf("health_sampler_tick");
     if (busy_) return;
-    const qint64 n = ticks_++;
+    // ticks_ counts ten-second units; one run can stand for several of them. The first run does everything.
+    const qint64 before = std::exchange(ticks_, ticks_ < 0 ? 0 : ticks_ + step);
+    const auto due = [&](qint64 every) { return before < 0 || ticks_ / every != before / every; };
     Job job;
-    job.audio = n % EVERY_5_MIN == 0;
-    job.processes = n % EVERY_10_MIN == 0;
-    job.hourly = n % EVERY_HOUR == 0;
-    job.persist = std::exchange(persistPending_, false) || n % EVERY_10_MIN == 0;
+    job.audio = due(EVERY_5_MIN);
+    job.processes = due(EVERY_10_MIN);
+    job.hourly = due(EVERY_HOUR);
+    job.persist = std::exchange(persistPending_, false) || due(EVERY_10_MIN);
     busy_ = true;
     QPointer<HealthSampler> self(this);
     job.ring = ring_;
     QThreadPool::globalInstance()->start([self, job = std::move(job)]() mutable {
-        const QJsonObject sample = healthcenter::systemPressureFresh(QDateTime::currentSecsSinceEpoch()) ? QJsonObject{} : healthcenter::pressureSample();
+        const bool system = healthcenter::systemPressureFresh(QDateTime::currentSecsSinceEpoch());
+        const QJsonObject sample = system ? QJsonObject{} : healthcenter::pressureSample();
         if (!sample.isEmpty()) job.ring.append(sample);
         while (job.ring.size() > RING) job.ring.removeFirst();
         work(job);
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, ring = std::move(job.ring)]() mutable {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, system, ring = std::move(job.ring)]() mutable {
             if (!self) return;
             self->busy_ = false;
             self->ring_ = std::move(ring);
-            if (self->persistPending_) self->tick();
+            // The root service records the same samples: only look once a minute whether it still does.
+            if (const int step = system ? SYSTEM_STEP : 1; step != self->step_) {
+                self->step_ = step;
+                self->timer_->setTimerType(step > 1 ? Qt::VeryCoarseTimer : Qt::CoarseTimer);
+                self->timer_->setInterval(step * TICK_MS);
+            }
+            if (self->persistPending_) self->tick(1);
         }, Qt::QueuedConnection);
     });
 }
