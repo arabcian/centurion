@@ -164,6 +164,7 @@ struct NvidiaTabTestAccess {
 
 struct VfCurveWidgetTestAccess {
     VfCurveWidget &w;
+    QStringList notes(int i) const { return w.pointNotes(i); }
     const QVector<QPointF> &live() { return w.live_; }
     qint64 background() { return w.background_.isNull() ? 0 : w.background_.cacheKey(); }
     QString anomaly(int i) { return w.anomaly(i); }
@@ -795,10 +796,18 @@ static int widget() {
         }
         return QString();
     };
-    const auto tip = tipAt(draft[100]);
-    CHECK(tip == QStringLiteral("#100 · 950 mV · draft 2400 MHz\nBase 2415 MHz · offset -15 MHz\nLast read 2400 MHz · difference 0 MHz"));
-    CHECK(tipAt(draft[0]).startsWith("#0 · 450 mV · draft 210 MHz\nBase 210 MHz · offset 0 MHz"));
-    CHECK(tipAt(draft[126]).startsWith("#126 · 1080 mV · draft 2400 MHz"));
+    if (theme::experimentalEnabled()) {
+        // The bubble beside the point says it all: no tooltip opens over it.
+        CHECK(tipAt(draft[100]).isEmpty());
+        CHECK(w.notes(100) == QStringList({QStringLiteral("Base 2415 MHz · offset -15 MHz"),
+                                           QStringLiteral("Last read 2400 MHz · difference 0 MHz")}));
+        CHECK(w.notes(0).first() == QStringLiteral("Base 210 MHz · offset 0 MHz"));
+    } else {
+        const auto tip = tipAt(draft[100]);
+        CHECK(tip == QStringLiteral("#100 · 950 mV · draft 2400 MHz\nBase 2415 MHz · offset -15 MHz\nLast read 2400 MHz · difference 0 MHz"));
+        CHECK(tipAt(draft[0]).startsWith("#0 · 450 mV · draft 210 MHz\nBase 210 MHz · offset 0 MHz"));
+        CHECK(tipAt(draft[126]).startsWith("#126 · 1080 mV · draft 2400 MHz"));
+    }
     QToolTip::hideText();
     QHelpEvent empty(QEvent::ToolTip, QPoint(3, 3), curve.mapToGlobal(QPoint(3, 3)));
     QApplication::sendEvent(&curve, &empty);
