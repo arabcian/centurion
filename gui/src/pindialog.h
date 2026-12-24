@@ -8,7 +8,7 @@ class QWidget;
 namespace pindialog {
 
 /// Asks for the PIN, or with `create` for a new one twice. `note` stands over the boxes: a wrong PIN, or why a PIN
-/// is needed. Empty when cancelled, otherwise a valid PIN.
+/// is needed. Empty when cancelled, otherwise a valid PIN or passphrase.
 QString ask(QWidget *parent, const QString &note, bool create);
 
 /// Makes unlock::Manager use it.

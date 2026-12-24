@@ -9,7 +9,7 @@
 #   systemctl enable --now centurion-tune.service
 
 [Unit]
-Wants=centurion-boot-guard.service
+Requires=centurion-boot-guard.service
 Description=Centurion boot tuning preset
 Documentation=file:///usr/share/doc/centurion/README.md
 # Any is enough ("|"): saved wake sources and the Health → Misc boot preset are applied by the same helper call.

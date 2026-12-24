@@ -58,6 +58,11 @@ int main(int argc, char **argv) {
     QWidget window;
     window.show();
     auto &manager = unlock::Manager::instance();
+    if (!unlock::validCredential(QStringLiteral("1234"), false) || unlock::validCredential(QStringLiteral("1234"), true)
+        || !unlock::validCredential(QStringLiteral("123456"), true) || unlock::validCredential(QStringLiteral("12345"), false)
+        || !unlock::validCredential(QStringLiteral("example phrase 42"), true)
+        || unlock::validCredential(QStringLiteral(" short phrase"), true)
+        || unlock::validCredential(QStringLiteral("1234567890123"), true)) return 26;
 
     auto enterPin = [&](const QString &pin = QStringLiteral("1234")) {
         manager.requestUnlock(&window);
@@ -96,7 +101,7 @@ int main(int argc, char **argv) {
 
     auto *timer = manager.findChild<QTimer *>();
     if (!timer || timer->interval() != 600000 || timer->isActive()) return 9;
-    if (!enterPin()) return 10;
+    if (!enterPin(QStringLiteral("example phrase 42"))) return 10;
     reply({{"ok", true}, {"unlocked", true}});
     if (!manager.canWrite(manager.writeSession()) || manager.canWrite(oldSession) || !timer->isActive()) return 11;
 

@@ -5,6 +5,7 @@
 #include "theme.h"
 #include "unlock.h"
 
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QKeyEvent>
@@ -14,6 +15,7 @@
 #include <QPushButton>
 #include <QRegularExpressionValidator>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace pindialog {
 
@@ -97,7 +99,7 @@ QString ask(QWidget *parent, const QString &note, bool create) {
         v->addWidget(label, 0, Qt::AlignHCenter);
         return label;
     };
-    words(create ? tr("Choose a 6–12 Digit PIN") : tr("Enter Your PIN"), "cardTitle");
+    words(create ? tr("Choose a PIN or passphrase") : tr("Enter Your PIN or passphrase"), "cardTitle");
     // A note that comes back with the prompt says what went wrong; for a new PIN it says why one is needed.
     QLabel *said = words(!note.isEmpty() ? note : create ? tr("The administrator password is asked once to store it.")
                                                          : tr("Unlocks writing until you lock Centurion or leave it idle."), "muted");
@@ -106,13 +108,31 @@ QString ask(QWidget *parent, const QString &note, bool create) {
         said->setStyleSheet(color ? QStringLiteral("color:%1").arg(QLatin1String(color)) : QString());
     };
     if (!note.isEmpty() && !create) say(note, theme::DANGER);
+    auto *passwordMode = new QCheckBox(tr("Use a passphrase"));
+    v->addWidget(passwordMode, 0, Qt::AlignHCenter);
+    auto *hint = words(create ? tr("New PIN (6–12 digits):") : tr("PIN (4 or 6–12 digits):"), "muted");
     auto *first = new PinField(create ? tr("New PIN (6–12 digits):") : tr("PIN (4 or 6–12 digits):"));
+    const auto passwordField = [&](const QString &name) {
+        auto *field = new QLineEdit;
+        field->setAccessibleName(name);
+        field->setEchoMode(QLineEdit::Password);
+        field->setInputMethodHints(Qt::ImhSensitiveData | Qt::ImhNoPredictiveText);
+        field->setContextMenuPolicy(Qt::NoContextMenu);
+        field->setFixedWidth(320);
+        field->hide();
+        return field;
+    };
+    auto *password = passwordField(tr("Passphrase (12–64 ASCII characters):"));
     v->addWidget(first, 0, Qt::AlignHCenter);
+    v->addWidget(password, 0, Qt::AlignHCenter);
     PinField *second = nullptr;
+    QLineEdit *passwordAgain = nullptr;
     if (create) {
-        words(tr("The same PIN again"), "muted");
+        words(tr("Enter the same value again"), "muted");
         second = new PinField(tr("The same PIN again:"));
+        passwordAgain = passwordField(tr("The same passphrase again:"));
         v->addWidget(second, 0, Qt::AlignHCenter);
+        v->addWidget(passwordAgain, 0, Qt::AlignHCenter);
     } else first->setWrong(!note.isEmpty());
 
     auto *confirm = pageparts::primary(new QPushButton(create ? tr("Save PIN") : tr("Unlock")));
@@ -128,26 +148,53 @@ QString ask(QWidget *parent, const QString &note, bool create) {
     QObject::connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
     QObject::connect(confirm, &QPushButton::clicked, &dialog, &QDialog::accept);
     const QString calm = said->text();
-    if (!create) {
-        QObject::connect(first, &QLineEdit::textChanged, &dialog, [&, first, confirm] {
-            first->setWrong(false);
-            confirm->setEnabled(first->valid(false));
-        });
-    } else {
-        const auto check = [=] {
-            const bool both = first->valid(true) && second->valid(true), same = first->text() == second->text();
-            second->setWrong(both && !same);
-            confirm->setEnabled(both && same);
-            if (both && !same) say(tr("The two PINs differ. Type the second one again."), theme::DANGER);
-            else if (first->valid(true) && easy(first->text())) say(tr("This PIN is easy to guess. You can use it, but another one is safer."), theme::WARN);
-            else say(calm, nullptr);
-        };
-        QObject::connect(first, &QLineEdit::textChanged, &dialog, check);
+    const auto selected = [=] { return passwordMode->isChecked() ? password->text() : first->text(); };
+    const auto valid = [=] {
+        if (!passwordMode->isChecked()) return first->valid(create);
+        const QString value = password->text();
+        // The passphrase mode requires at least one non-digit, even at a legal PIN length.
+        return unlock::validCredential(value, create)
+            && value.size() >= 12
+            && std::any_of(value.cbegin(), value.cend(), [](QChar c) { return c < QLatin1Char('0') || c > QLatin1Char('9'); });
+    };
+    const auto matches = [=] {
+        return !create || selected() == (passwordMode->isChecked() ? passwordAgain->text() : second->text());
+    };
+    const auto check = [=] {
+        first->setWrong(false);
+        confirm->setEnabled(valid() && matches());
+        if (!create) return;
+        const bool same = matches();
+        if (second) second->setWrong(!passwordMode->isChecked() && second->valid(true) && !same);
+        const QString repeat = passwordMode->isChecked() ? passwordAgain->text() : second->text();
+        if (valid() && !repeat.isEmpty() && !same) say(tr("The two values differ."), theme::DANGER);
+        else if (!passwordMode->isChecked() && valid() && easy(first->text())) say(tr("This PIN is easy to guess. You can use it, but another one is safer."), theme::WARN);
+        else say(calm, nullptr);
+    };
+    const auto switchMode = [=](bool usePassword) {
+        first->clear();
+        password->clear();
+        first->setVisible(!usePassword);
+        password->setVisible(usePassword);
+        if (create) {
+            second->clear();
+            passwordAgain->clear();
+            second->setVisible(!usePassword);
+            passwordAgain->setVisible(usePassword);
+        }
+        hint->setText(usePassword ? tr("Passphrase (12–64 ASCII characters):") : create ? tr("New PIN (6–12 digits):") : tr("PIN (4 or 6–12 digits):"));
+        (usePassword ? password : static_cast<QLineEdit *>(first))->setFocus();
+        check();
+    };
+    QObject::connect(passwordMode, &QCheckBox::toggled, &dialog, switchMode);
+    QObject::connect(first, &QLineEdit::textChanged, &dialog, check);
+    QObject::connect(password, &QLineEdit::textChanged, &dialog, check);
+    if (create) {
         QObject::connect(second, &QLineEdit::textChanged, &dialog, check);
+        QObject::connect(passwordAgain, &QLineEdit::textChanged, &dialog, check);
     }
     first->setFocus();
-    return dialog.exec() == QDialog::Accepted && first->valid(create)
-        && (!create || (second && second->text() == first->text())) ? first->text() : QString();
+    return dialog.exec() == QDialog::Accepted && valid() && matches() ? selected() : QString();
 }
 
 void install() { unlock::Manager::setPrompt(ask); }

@@ -39404,10 +39404,10 @@ Kayıt kimliği: %6
         <message>
             <source>Writing new values (undervolt, curves, power limits, kernel tunables) needs an unlock PIN.
 
-Set a 6–12 digit PIN now? The administrator password is asked once to store it.</source>
+Set a PIN or passphrase now? The administrator password is asked once to store it.</source>
             <translation>Yeni değer yazmak (undervolt, eğriler, güç sınırları, çekirdek ayarları) bir kilit PIN'i gerektirir.
 
-Şimdi 6–12 haneli bir PIN belirlensin mi? Kaydetmek için yönetici parolası bir kez sorulur.</translation>
+Şimdi bir PIN veya parola belirlensin mi? Kaydetmek için yönetici parolası bir kez sorulur.</translation>
         </message>
         <message>
             <source>Too many wrong PINs: the PIN is disabled. Set a new one (administrator password)?</source>
@@ -39422,24 +39422,24 @@ Set a 6–12 digit PIN now? The administrator password is asked once to store it
             <translation>Centurion kilidini aç</translation>
         </message>
         <message>
-            <source>PIN (4 or 6–12 digits):</source>
-            <translation>PIN (4 veya 6–12 hane):</translation>
+            <source>PIN or passphrase:</source>
+            <translation>PIN veya parola:</translation>
         </message>
         <message>
-            <source>Enter 4 or 6–12 digits.</source>
-            <translation>4 veya 6–12 rakam girin.</translation>
+            <source>Enter a valid PIN or passphrase.</source>
+            <translation>Geçerli bir PIN veya parola girin.</translation>
         </message>
         <message>
-            <source>A new PIN must contain 6–12 digits.</source>
-            <translation>Yeni PIN 6–12 rakam içermelidir.</translation>
+            <source>Use 6–12 digits or a 12–64 character ASCII passphrase.</source>
+            <translation>6–12 rakam veya 12–64 ASCII karakterli bir parola kullanın.</translation>
         </message>
         <message>
             <source>Set unlock PIN</source>
             <translation>Kilit PIN'ini belirle</translation>
         </message>
         <message>
-            <source>New PIN (6–12 digits):</source>
-            <translation>Yeni PIN (6–12 hane):</translation>
+            <source>New PIN (6–12 digits) or passphrase (12–64 ASCII characters):</source>
+            <translation>Yeni PIN (6–12 hane) veya parola (12–64 ASCII karakter):</translation>
         </message>
         <message>
             <source>The same PIN again:</source>
@@ -50446,12 +50446,12 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
         <translation>Centurion kilidini aç</translation>
     </message>
     <message>
-        <source>Choose a 6–12 Digit PIN</source>
-        <translation>6–12 Haneli Bir PIN Seçin</translation>
+        <source>Choose a PIN or passphrase</source>
+        <translation>PIN veya Parola Seçin</translation>
     </message>
     <message>
-        <source>Enter Your PIN</source>
-        <translation>PIN’inizi Girin</translation>
+        <source>Enter Your PIN or passphrase</source>
+        <translation>PIN’inizi veya Parolanızı Girin</translation>
     </message>
     <message>
         <source>The administrator password is asked once to store it.</source>
@@ -50496,6 +50496,26 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
     <message>
         <source>This PIN is easy to guess. You can use it, but another one is safer.</source>
         <translation>Bu PIN kolay tahmin edilir. Kullanabilirsiniz ama başka bir PIN daha güvenli olur.</translation>
+    </message>
+    <message>
+        <source>Use a passphrase</source>
+        <translation>Parola kullan</translation>
+    </message>
+    <message>
+        <source>Passphrase (12–64 ASCII characters):</source>
+        <translation>Parola (12–64 ASCII karakter):</translation>
+    </message>
+    <message>
+        <source>Enter the same value again</source>
+        <translation>Aynı değeri tekrar girin</translation>
+    </message>
+    <message>
+        <source>The same passphrase again:</source>
+        <translation>Aynı parola tekrar:</translation>
+    </message>
+    <message>
+        <source>The two values differ.</source>
+        <translation>İki değer farklı.</translation>
     </message>
 </context>
     <context>
