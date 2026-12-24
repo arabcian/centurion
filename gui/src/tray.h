@@ -8,9 +8,11 @@
 class MainWindow;
 class QMenu;
 class QuickPanel;
+class TrayMenu;
 
 QIcon appIcon();
 QIcon sessionLockIcon(bool unlocked);
+QIcon sceneMenuIcon();
 
 class Tray : public QSystemTrayIcon {
     Q_OBJECT
@@ -20,6 +22,8 @@ public:
 
 private:
     void rebuild();
+    void setUpMenu();
+    bool menuOpen() const;
     void addLightingMenu();
     bool claimCooldown();
     /// `image`: shown instead of the application's icon. `topic`: messages on the same one replace each other (default: the title).
@@ -43,6 +47,7 @@ private:
 
     MainWindow *win_;
     QMenu *menu_;
+    TrayMenu *card_ = nullptr;  // draws menu_ where the desktop would draw it in its own style (Experimental)
     QuickPanel *quick_ = nullptr;  // left click: Quick Settings
     Notifier *notifier_;
     bool cooldown_ = false;
