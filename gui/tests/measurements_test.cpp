@@ -99,6 +99,8 @@ static void processor() {
     CHECK(judge(calm).level == Level::Watch);  // all interrupts on one CPU
     calm.perSecond = 4999;
     CHECK(judge(calm).level == Level::Good);
+    calm.load = 95;
+    CHECK(judge(calm).level == Level::Good && !judge(calm).strong.contains("well"));
     CHECK(suggestion({{}, {0}, cpuList("0-7"), false}, "0-1,4-5", 1000, loads(is, was), t.threads).isEmpty());
     CHECK(suggestion({cpuList("0-7"), {0}, cpuList("0-7"), false}, "0-1,4-5", 31, loads(is, was), t.threads).isEmpty());
     CHECK(suggestion({cpuList("0-7"), {0, 1}, cpuList("0-7"), false}, "0-1,4-5", 1000, loads(is, was), t.threads).isEmpty());
@@ -134,6 +136,7 @@ static void waiting() {
     CHECK(judge(worse).level == Level::Problem);
     auto blind = latency({}, {}, machine(), {}, false, 5);
     CHECK(judge(blind).level == Level::Unknown && judge(blind).text.contains("sched_schedstats"));
+    CHECK(judge(latency({}, {}, machine(), 40, true, 5)).level == Level::Problem);
     CHECK(wakerName("0000:00:14.0 (/sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0)").contains("1-2"));
 }
 

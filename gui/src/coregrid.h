@@ -17,6 +17,7 @@ public:
         QString text;   ///< the value as it is read; "–" stands for none
         QString tip;
         bool alarm = false;  ///< past a limit: outlined
+        QString brief = {};  ///< the name where the cells are narrow: "C3"
     };
     explicit CoreGrid(QWidget *parent = nullptr) : QWidget(parent) {
         setMouseTracking(true);
@@ -82,7 +83,7 @@ protected:
                 const QRectF in = box.adjusted(10, 7, -6, -7);
                 p.setFont(font());
                 p.setPen(dials::token(theme::FG_DIM));
-                p.drawText(in, Qt::AlignLeft | Qt::AlignTop, fm.elidedText(c.name, Qt::ElideRight, int(in.width())));
+                p.drawText(in, Qt::AlignLeft | Qt::AlignTop, fm.elidedText(fits_ || c.brief.isEmpty() ? c.name : c.brief, Qt::ElideRight, int(in.width())));
                 const qsizetype cut = c.value ? text.lastIndexOf(QLatin1Char(' ')) : -1;
                 const QString number = cut < 0 ? text : text.left(cut), unit = cut < 0 ? QString() : text.mid(cut + 1);
                 QFont large = strong;
@@ -191,7 +192,11 @@ private:
         label_ = 0;
         wide_ = beside ? double(width() - (many - 1) * apart) / many : width();
         columns_ = (wide_ + gap) / 8 >= least + gap && !beside ? 8 : (wide_ + gap) / 4 >= least + gap ? 4 : 2;
+        int largest = 1;  // a short group fills its line
+        for (const QString &g : std::as_const(groups_)) largest = std::max(largest, int(std::count_if(cells_.cbegin(), cells_.cend(), [&g](const Cell &c) { return c.group == g; })));
+        columns_ = std::min(columns_, largest);
         const double wide = (wide_ - (columns_ - 1) * gap) / columns_;
+        fits_ = std::all_of(cells_.cbegin(), cells_.cend(), [&](const Cell &c) { return fm.horizontalAdvance(c.name) + 16 <= wide; });
         int rows = 0, titles = 0;
         for (const QString &g : std::as_const(groups_)) {
             const int cells = int(std::count_if(cells_.cbegin(), cells_.cend(), [&g](const Cell &c) { return c.group == g; })), lines = (cells + columns_ - 1) / columns_;
@@ -199,7 +204,7 @@ private:
             titles = beside ? 1 : titles + 1;
         }
         if (!rows) { boxes_.clear(); return; }
-        const int fixed = titles * above_ + (rows - 1) * gap, least_ = fixed + rows * floor, most = fixed + rows * std::max(floor, 88);
+        const int fixed = titles * above_ + (rows - 1) * gap, lowest = fixed + rows * floor, most = fixed + rows * std::max(floor, 88);
         const int tall = std::clamp((height() - fixed) / rows, floor, std::max(floor, 88));
         boxes_.clear();
         double y = above_, left = 0;
@@ -212,7 +217,7 @@ private:
             } else if (i && column == columns_) { y += tall + gap; column = 0; }
             boxes_ << QRectF(left + column++ * (wide + gap), y, wide, tall);
         }
-        if (minimumHeight() != least_ || maximumHeight() != most) { setMinimumHeight(least_); setMaximumHeight(most); updateGeometry(); }
+        if (minimumHeight() != lowest || maximumHeight() != most) { setMinimumHeight(lowest); setMaximumHeight(most); updateGeometry(); }
     }
     QList<Cell> cells_;
     QList<QRectF> boxes_;

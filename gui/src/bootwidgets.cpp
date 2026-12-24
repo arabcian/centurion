@@ -55,7 +55,8 @@ QFont smallFont(const QFont &from, double by = 0.9, int weight = QFont::Normal) 
 /// The curves of one kind one after another, on as many lines as they need.
 class Trail final : public QWidget {
 public:
-    Trail(const Boot &boot, const QSet<QString> &ambiguous) {
+    Trail(const Boot &boot, const QSet<QString> &ambiguous)
+        : note_(boot.end == End::Running ? Words::tr("in effect now") : Words::tr("in effect at the end")) {
         for (const QString &kind : kindsOf(boot))
             for (const Step &s : trail(boot, kind))
                 pills_.append({kind, shownName(kind, s.state, ambiguous), s.state, s.gap, isStock(s.state), {}});
@@ -90,7 +91,7 @@ protected:
             p.setPen(dials::token(theme::FG_DIM));
             if (first) p.drawText(QRectF(0, it.box.top(), label_, it.box.height()), Qt::AlignLeft | Qt::AlignVCenter, kindName(it.kind));
             else p.drawText(QRectF(it.box.left() - (it.gap ? GAP_LONG : GAP), it.box.top(), it.gap ? GAP_LONG : GAP, it.box.height()), Qt::AlignCenter, it.gap ? QStringLiteral("→ … →") : QStringLiteral("→"));
-            if (last) p.drawText(QRectF(it.box.right() + 8, it.box.top(), width() - it.box.right() - 8, it.box.height()), Qt::AlignLeft | Qt::AlignVCenter, Words::tr("in effect at the end"));
+            if (last) p.drawText(QRectF(it.box.right() + 8, it.box.top(), width() - it.box.right() - 8, it.box.height()), Qt::AlignLeft | Qt::AlignVCenter, note_);
             p.setFont(bold);
             paintPill(p, it.box, it.text, it.kind, it.stock);
         }
@@ -102,7 +103,7 @@ private:
         const QFontMetrics fm(smallFont(font(), 0.9, QFont::DemiBold)), plain(smallFont(font()));
         label_ = 0;
         for (const Pill &p : std::as_const(pills_)) label_ = std::max(label_, plain.horizontalAdvance(kindName(p.kind)) + 12);
-        const int tall = fm.height() + 7, note = plain.horizontalAdvance(Words::tr("in effect at the end")) + 10;
+        const int tall = fm.height() + 7, note = plain.horizontalAdvance(note_) + 10;
         double x = label_, y = 0;
         for (int i = 0; i < pills_.size(); ++i) {
             Pill &p = pills_[i];
@@ -118,6 +119,7 @@ private:
         update();
     }
     QList<Pill> pills_;
+    QString note_;
     int label_ = 0;
 };
 
@@ -253,7 +255,7 @@ int Calendar::at(const QPointF &p) const {
 
 QString Calendar::reading(int boot) const {
     const Boot &b = boots_.at(boot);
-    QStringList out{span(b, locale())};
+    QStringList out{span(b, bootwidgets::locale())};  // not the widget's own locale
     if (b.duration) out << lasted(*b.duration);
     out << endWords(b.end);
     return out.join(QStringLiteral(" · "));
@@ -305,7 +307,7 @@ void Calendar::paintEvent(QPaintEvent *) {
     const int n = columns();
     const double wide = r.width() / n;
     const QDate last = today_.addDays(-back_), first = last.addDays(1 - n);
-    const QLocale words = locale();
+    const QLocale words = bootwidgets::locale();
     for (int i = 0; i < n; ++i) {
         const QDate day = first.addDays(i);
         const QRectF column(r.left() + i * wide, r.top(), wide, r.height());
@@ -530,7 +532,7 @@ void Rows::paint(QPainter *p, const QStyleOptionViewItem &option, const QModelIn
     const double tall = pm.height() + 6;
     const double most = std::min(130.0, r.width() * 0.2), barFrom = left + words + 10;
     if (b.events) {
-        const QString text = tr("%1 events").arg(b.events);
+        const QString text = Words::tr("%1 events").arg(b.events);
         const double wide = pm.horizontalAdvance(text) + 18;
         const QRectF box(right - wide, middle - tall / 2, wide, tall);
         const QColor warn = dials::token(theme::WARN);
@@ -649,8 +651,8 @@ QWidget *story(const Story &s) {
     QStringList facts;
     const QJsonObject fpdt = s.boot.value(QStringLiteral("fpdt")).toObject();
     if (fpdt.value(QStringLiteral("firmware_ms")).isDouble()) {
-        facts << Words::tr("Firmware %1 s").arg(fpdt.value(QStringLiteral("firmware_ms")).toDouble() / 1000, 0, 'f', 1);
-        if (fpdt.value(QStringLiteral("loader_ms")).isDouble()) facts << Words::tr("boot loader %1 s").arg(fpdt.value(QStringLiteral("loader_ms")).toDouble() / 1000, 0, 'f', 1);
+        facts << Words::tr("Firmware %1 s").arg(locale().toString(fpdt.value(QStringLiteral("firmware_ms")).toDouble() / 1000, 'f', 1));
+        if (fpdt.value(QStringLiteral("loader_ms")).isDouble()) facts << Words::tr("boot loader %1 s").arg(locale().toString(fpdt.value(QStringLiteral("loader_ms")).toDouble() / 1000, 'f', 1));
     }
     QString said = facts.join(QStringLiteral(", ")).toHtmlEscaped();
     if (!b.id.isEmpty()) said += (said.isEmpty() ? QString() : QStringLiteral(" · ")) + QStringLiteral("<a href='copy' style='color:%1; text-decoration:none;'>%2</a>")

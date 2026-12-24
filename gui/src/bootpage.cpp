@@ -166,6 +166,7 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent), studio_(theme::experiment
     glyphs::button(compare, "compare");
     connect(compare, &QPushButton::clicked, this, &BootPage::compareSelectedBoots);
     tools->addWidget(compare);
+    compare_ = compare;
     auto *exportButton = new QPushButton(tr("Export"));
     glyphs::button(exportButton, "export");
     auto *menu = new QMenu(exportButton);
@@ -407,6 +408,7 @@ void BootPage::complain(const QString &why) {
 
 void BootPage::showStrip() {
     using healthboard::Mark;
+    compare_->setEnabled(boots_.size() > 1);
     const auto say = [this](Mark mark, const QString &strong, const QString &text, const QString &key, std::function<void()> action) {
         strip_->say(mark, strong, text);
         stripKey_->setText(key);

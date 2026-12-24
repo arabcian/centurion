@@ -4,6 +4,7 @@
 #include "coregrid.h"
 #include "experimentalui.h"
 #include "glyphs.h"
+#include "i18n.h"
 #include "pageparts.h"
 
 #include <QCoreApplication>
@@ -27,8 +28,10 @@ using namespace measurements;
 namespace {
 struct Words { Q_DECLARE_TR_FUNCTIONS(measurementviews) };
 
+/// Numbers and dates follow the language of the app, as the words around them do.
+QLocale locale() { return QLocale(i18n::effective()); }
 const QString NONE = QStringLiteral("—");
-QString number(double value, int decimals = 0) { return QLocale().toString(value, 'f', decimals); }
+QString number(double value, int decimals = 0) { return measurementviews::locale().toString(value, 'f', decimals); }
 /// Three figures at most: 0.18, 4.2, 38, 1,900.
 QString figures(double value) { return number(value, value < 0.995 && value > 0.0005 ? 2 : value < 9.95 && value > 0 ? 1 : 0); }
 QString now() { return QTime::currentTime().toString(QStringLiteral("HH:mm:ss")); }
@@ -182,7 +185,8 @@ protected:
             for (int c = 1; c < l.cells.size(); ++c) {
                 QRectF box = column(c, y, tall());
                 if (c == 1 && l.bar) {
-                    const QRectF rail(box.left() + 10, box.center().y() - 4, box.width() * 0.62, 8);
+                    const double text = bm.horizontalAdvance(QStringLiteral("100")) + sm.horizontalAdvance(QStringLiteral("%")) + 14;
+                    const QRectF rail(box.left() + 10, box.center().y() - 4, std::max(8.0, box.width() - 10 - text), 8);
                     p.setPen(Qt::NoPen);
                     p.setBrush(dials::pit());
                     p.drawRoundedRect(rail, 4, 4);
@@ -282,6 +286,8 @@ public:
         clock_.start();
     }
     void setFromZero() { chart_->setFromZero(true); }
+    /// Said while there is no sample at all.
+    void setMissing(const QString &why) { if (points_.isEmpty()) chart_->setEmptyText(why); }
     void setMarks(const QList<QPair<QString, double>> &marks) { marks_ = marks; }
     void push(double a, std::optional<double> b, double interval) {
         const double at = double(clock_.elapsed()) / 1000;
@@ -289,7 +295,7 @@ public:
         points_.append({at, a, now(), gap});
         others_.append({at, b.value_or(0), now(), gap || !b});
         if (points_.size() > 120) { points_.removeFirst(); others_.removeFirst(); }
-        if (points_.size() < 2) { chart_->setEmptyText(Words::tr("Turn on “Every %1 s” to see it over time.").arg(QLocale().toString(interval, 'g', 3))); return; }
+        if (points_.size() < 2) { chart_->setEmptyText(Words::tr("Turn on “Every %1 s” to see it over time.").arg(measurementviews::locale().toString(interval, 'g', 3))); return; }
         QVector<LineChart::Reference> lines;
         if (!second_.isEmpty()) lines.append({others_, *other_, Qt::SolidLine, false, second_});
         static const char *const *const inks[] = {&theme::OK, &theme::WARN};
@@ -487,7 +493,7 @@ private:
 // ── Board ───────────────────────────────────────────────────────────────────
 
 namespace {
-constexpr int CARD_LEAST = 488;
+constexpr int CARD_LEAST = 500;
 
 /// A list that is seldom needed, folded away under its name.
 QWidget *folded(QVBoxLayout *into, const QString &name, QWidget *panel) {
@@ -524,13 +530,14 @@ QList<CoreGrid::Cell> cells(const QList<CoreValue> &values, const QString &unit,
         QStringList cpus;
         for (const int c : v.core.cpus) cpus << QString::number(c);
         out << CoreGrid::Cell{Words::tr("Core %1").arg(v.core.number), v.core.group, v.value, v.value ? number(*v.value, decimals) + QLatin1Char(' ') + unit : QString(),
-                              Words::tr("Processor threads %1").arg(cpus.join(QStringLiteral(", "))), v.value && *v.value >= alarm};
+                              Words::tr("Processor threads %1").arg(cpus.join(QStringLiteral(", "))), v.value && *v.value >= alarm, QStringLiteral("C%1").arg(v.core.number)};
     }
     return out;
 }
 }  // namespace
 
 Board::Board(QWidget *parent) : QWidget(parent), tiles_(new pageparts::ReadingTiles), column_(new QVBoxLayout(this)), grid_(new cards::Grid(CARD_LEAST, 2)) {
+    setNumbers(measurementviews::locale());
     column_->setContentsMargins(0, 0, 0, 0);
     column_->setSpacing(theme::GAP_S);
     column_->addWidget(tiles_);
@@ -817,6 +824,7 @@ void LatencyBoard::present(const Latency &l) {
         trace(0, *l.mean);
         trend_->push(*l.mean, l.slowest >= 0 ? l.cores.at(l.slowest).value : std::nullopt, interval_);
     }
+    else trend_->setMissing(l.counted ? Words::tr("This kernel does not count how long programs wait.") : Words::tr("Scheduler statistics are switched off (kernel.sched_schedstats)."));
     programs_->setRows(l.programs, l.counted ? Words::tr("No program had to wait.") : Words::tr("Scheduler statistics are switched off (kernel.sched_schedstats)."));
     wakers_->setRows(l.wakers, Words::tr("No device gave a wake signal."));
     softirqs_->setRows(l.softirqs, Words::tr("None counted."));
@@ -855,6 +863,7 @@ KernelBoard::KernelBoard(QPushButton *save) {
     words->setAlignment(Qt::AlignCenter);
     words->setWordWrap(true);
     column->addWidget(words);
+    column->addSpacing(theme::GAP_M);
     column->addWidget(save, 0, Qt::AlignHCenter);
     column->addStretch(1);
     column_->insertWidget(1, start, 1);
@@ -867,7 +876,7 @@ void KernelBoard::present(const Changes &c) {
     grid_->setVisible(c.saved);
     put(0, c.running.section('-', 0, 0), c.running.section('-', 1), c.running);
     put(1, c.saved ? c.baseline.section('-', 0, 0) : NONE, c.saved ? c.baseline.section('-', 1) : QString(), c.baseline);
-    put(2, c.saved && c.at.isValid() ? QLocale().toString(c.at.date(), QStringLiteral("d MMM")) : NONE, c.saved && c.at.isValid() ? c.at.toString(QStringLiteral("yyyy, HH:mm")) : QString());
+    put(2, c.saved && c.at.isValid() ? measurementviews::locale().toString(c.at.date(), QStringLiteral("d MMM")) : NONE, c.saved && c.at.isValid() ? c.at.toString(QStringLiteral("yyyy, HH:mm")) : QString());
     put(3, c.saved ? QString::number(c.missing.size()) : NONE);
     put(4, c.saved ? QString::number(c.added.size()) : NONE);
     put(5, c.saved ? QString::number(c.same) : NONE);
@@ -958,10 +967,10 @@ void UsbBoard::list() {
         const UsbEvent &e = data_.events.at(i - 1);
         if (!day_.isEmpty() && dayOf(e) != day_) continue;
         const auto at = QDateTime::fromString(e.time.left(19).replace(' ', 'T'), Qt::ISODate);
-        lines << Table::Line{{{at.isValid() ? QLocale().toString(at.date(), QStringLiteral("d MMM")) + at.toString(QStringLiteral(" HH:mm")) : e.time, usbKind(e.kind)}, {QString(), e.text}},
+        lines << Table::Line{{{at.isValid() ? measurementviews::locale().toString(at.date(), QStringLiteral("d MMM")) + at.toString(QStringLiteral(" HH:mm")) : e.time, usbKind(e.kind)}, {QString(), e.text}},
                              e.text + QLatin1Char('\n') + Words::tr("Boot %1").arg(e.boot), {}, usbInk(e.kind)};
     }
-    eventsCard_->setAside(day_.isEmpty() ? Words::tr("newest first") : QLocale().toString(QDate::fromString(day_, Qt::ISODate), QStringLiteral("d MMMM")));
+    eventsCard_->setAside(day_.isEmpty() ? Words::tr("newest first") : measurementviews::locale().toString(QDate::fromString(day_, Qt::ISODate), QStringLiteral("d MMMM")));
     events_->setLines(lines, Words::tr("The saved kernel log has no USB events."));
 }
 
@@ -975,7 +984,7 @@ void UsbBoard::present(const Usb &u, const QJsonArray &captures) {
     if (u.events.isEmpty()) put(5, NONE);
     else {
         const auto at = QDateTime::fromString(u.events.constLast().time.left(19).replace(' ', 'T'), Qt::ISODate);
-        put(5, at.toString(QStringLiteral("HH:mm")), QLocale().toString(at.date(), QStringLiteral("d MMM")), u.events.constLast().text);
+        put(5, at.toString(QStringLiteral("HH:mm")), measurementviews::locale().toString(at.date(), QStringLiteral("d MMM")), u.events.constLast().text);
     }
     QMap<QString, QMap<QString, int>> byDay;
     for (const UsbEvent &e : u.events) ++byDay[dayOf(e)][usbKind(e.kind)];
@@ -1008,7 +1017,7 @@ void UsbBoard::present(const Usb &u, const QJsonArray &captures) {
         const auto at = QDateTime::fromString(capture.value(QStringLiteral("at")).toString(), Qt::ISODate).toLocalTime();
         const auto found = lanes(trace);
         const int seconds = trace.value(QStringLiteral("seconds")).toInt(10);
-        captures_->addWidget(cards::remark(QLocale().toString(at.date(), QStringLiteral("d MMM")) + at.toString(QStringLiteral(" HH:mm · ")) +
+        captures_->addWidget(cards::remark(measurementviews::locale().toString(at.date(), QStringLiteral("d MMM")) + at.toString(QStringLiteral(" HH:mm · ")) +
                                            (found.isEmpty() ? Words::tr("No USB runtime power events observed during the capture.") : Words::tr("%1 s").arg(seconds))));
         if (!found.isEmpty()) captures_->addWidget(new Lanes(found, seconds));
     }
@@ -1052,7 +1061,7 @@ void WifiBoard::present(const Wifi &w) {
     speed(1, l.receive);
     speed(2, l.send);
     put(3, l.retried ? number(*l.retried, 1) : NONE, l.retried ? Words::tr("% of what was sent") : QString());
-    put(4, l.failed ? QLocale().toString(*l.failed) : NONE, l.lost && *l.lost ? Words::tr("+%1 since the last reading").arg(*l.lost) : QString());
+    put(4, l.failed ? measurementviews::locale().toString(*l.failed) : NONE, l.lost && *l.lost ? Words::tr("+%1 since the last reading").arg(*l.lost) : QString());
     put(5, l.network.isEmpty() ? l.connected ? Words::tr("connected") : Words::tr("none") : l.network, band(l.frequency));
     if (l.signal) signal_->push(*l.signal, {}, interval_);
     if (l.receive) speed_->push(*l.receive, l.send, interval_);
@@ -1068,7 +1077,7 @@ void WifiBoard::present(const Wifi &w) {
         }
         if (one.width) add(Words::tr("Channel width"), QString::number(one.width), QStringLiteral("MHz"));
         if (w.links.size() > 1 && one.signal) add(Words::tr("Signal"), QString::number(*one.signal), QStringLiteral("dBm"));
-        if (one.packets) add(Words::tr("Packets sent"), QLocale().toString(*one.packets));
+        if (one.packets) add(Words::tr("Packets sent"), measurementviews::locale().toString(*one.packets));
     }
     details_->setLines(lines, Words::tr("No Wi-Fi device was found."));
 }
@@ -1107,7 +1116,7 @@ AudioBoard::AudioBoard() {
 
 void AudioBoard::present(const Audio &a) {
     put(0, a.compared ? QString::number(a.fresh) : NONE, a.compared ? Words::tr("in %1 s").arg(number(a.seconds)) : QString());
-    put(1, QLocale().toString(a.total), a.total == 1 ? Words::tr("dropout") : Words::tr("dropouts"));
+    put(1, measurementviews::locale().toString(a.total), a.total == 1 ? Words::tr("dropout") : Words::tr("dropouts"));
     put(2, QString::number(a.running.size()), a.resting.isEmpty() ? QString() : Words::tr("%1 at rest").arg(a.resting.size()));
     put(3, a.period ? figures(*a.period) : NONE, a.period ? QStringLiteral("ms") : QString());
     put(4, a.busiest >= 0 ? a.running.at(a.busiest).name : NONE, {}, a.busiest >= 0 ? a.running.at(a.busiest).name : QString());

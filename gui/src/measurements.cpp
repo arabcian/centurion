@@ -1,7 +1,6 @@
 #include "measurements.h"
 
 #include <QCoreApplication>
-#include <QLocale>
 #include <QRegularExpression>
 
 #include <algorithm>
@@ -24,7 +23,8 @@ std::optional<double> leading(const QString &text) {
     return m.captured(1).toDouble() * scale;
 }
 void sortDown(QList<Row> &rows) { std::stable_sort(rows.begin(), rows.end(), [](const Row &a, const Row &b) { return a.value > b.value; }); }
-QString number(double value, int decimals = 0) { return QLocale().toString(value, 'f', decimals); }
+QLocale &numbers() { static QLocale locale; return locale; }
+QString number(double value, int decimals = 0) { return numbers().toString(value, 'f', decimals); }
 QString amount(double value) { return number(value, value < 10 ? 1 : 0); }
 QList<Row> rowsOf(const QMap<QString, double> &values, const QMap<QString, QString> &tips = {}) {
     QList<Row> rows;
@@ -34,6 +34,7 @@ QList<Row> rowsOf(const QMap<QString, double> &values, const QMap<QString, QStri
 }
 }  // namespace
 
+void setNumbers(const QLocale &locale) { numbers() = locale; }
 QString others(int count) { return Words::tr("%1 others").arg(count); }
 
 QSet<int> cpuList(const QString &list) {
@@ -314,6 +315,8 @@ Verdict judge(const Scheduling &s) {
     if (s.oneCore >= limits::IRQ_SHARE && s.perSecond >= limits::IRQ_RATE)
         return {Level::Watch, Words::tr("One processor thread takes most interrupts."),
                 Words::tr("CPU %1 handles %2% of %3 interrupts a second.").arg(s.oneCpu).arg(number(s.oneCore), number(s.perSecond))};
+    if (s.load >= limits::CORE_FULL)
+        return {Level::Good, Words::tr("All cores are busy."), Words::tr("The processor is %1% used; the work is spread over all of it.").arg(number(s.load))};
     return {Level::Good, Words::tr("The work is spread well."), Words::tr("The cores are %1% busy and no core is the bottleneck.").arg(number(s.load))};
 }
 
@@ -368,7 +371,7 @@ Latency latency(const Counts &counts, const Counts &earlier, const Topology &lay
                 waited += double(*wait);
                 slices += double(*more);
             } else if (key.startsWith(QLatin1String("Leader "))) {
-                if (*more) programs[key.section(' ', 2).chopped(int(qstrlen(" runnable wait (ns)")))] += double(*more) / 1e6;
+                if (*more >= 10000) programs[key.section(' ', 2).chopped(int(qstrlen(" runnable wait (ns)")))] += double(*more) / 1e6;
             } else if (key.startsWith(QLatin1String("Wake source "))) {
                 if (!*more) continue;
                 const QString name = wakerName(key.mid(12));
@@ -400,11 +403,16 @@ Latency latency(const Counts &counts, const Counts &earlier, const Topology &lay
 
 Verdict judge(const Latency &l) {
     if (!l.compared) return {Level::Unknown, Words::tr("Measure once more."), Words::tr("Waiting times follow from two readings.")};
+    const double held = l.held.value_or(0);
+    const QString stuck = Words::tr("Programs waited for a free core %1% of the last ten seconds.").arg(number(held));
+    if (!l.mean && held >= limits::CPU_PRESSURE_WATCH)
+        return {held >= limits::CPU_PRESSURE_BAD ? Level::Problem : Level::Watch,
+                held >= limits::CPU_PRESSURE_BAD ? Words::tr("The processor has too much to do.") : Words::tr("Programs share the processor cores."), stuck};
     if (!l.mean) return {Level::Unknown, Words::tr("The kernel does not say how long programs wait."),
                          l.counted ? Words::tr("It has no scheduler statistics (CONFIG_SCHEDSTATS).") : Words::tr("Scheduler statistics are switched off (kernel.sched_schedstats).")};
-    const double slow = l.slowest >= 0 ? l.cores.at(l.slowest).value.value_or(0) : *l.mean, held = l.held.value_or(0);
+    const double slow = l.slowest >= 0 ? l.cores.at(l.slowest).value.value_or(0) : *l.mean;
     const QString core = l.slowest >= 0 ? QString::number(l.cores.at(l.slowest).core.number) : QStringLiteral("–");
-    const QString wait = Words::tr("On core %1 they waited %2 ms on average.").arg(core, number(slow / 1000, 1)), stuck = Words::tr("Programs waited for a free core %1% of the last ten seconds.").arg(number(held));
+    const QString wait = Words::tr("On core %1 they waited %2 ms on average.").arg(core, number(slow / 1000, 1));
     if (slow >= limits::WAIT_BAD_US) return {Level::Problem, Words::tr("Programs start late; this can be felt."), wait};
     if (held >= limits::CPU_PRESSURE_BAD) return {Level::Problem, Words::tr("The processor has too much to do."), stuck};
     if (slow >= limits::WAIT_WATCH_US) return {Level::Watch, Words::tr("Programs sometimes start late."), wait};

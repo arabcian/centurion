@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QLocale>
 #include <QMap>
 #include <QSet>
 #include <QString>
@@ -43,6 +44,8 @@ struct Row { QString name; double value = 0; QString text, tip = {}; };
 /// At most `most` lines; the smaller ones are added up in a last one, "4 others". `say` writes a value.
 template <class Say> QList<Row> shorten(QList<Row> rows, int most, Say say);
 QString others(int count);
+/// How numbers in the sentences are written: the language of the app.
+void setNumbers(const QLocale &locale);
 
 QSet<int> cpuList(const QString &list);
 /// The increase of a counter; none where a sample lacks it or it went back.

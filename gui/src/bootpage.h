@@ -102,6 +102,7 @@ private:
     QComboBox *filter_ = nullptr;
     QLabel *patterns_ = nullptr;
     QPushButton *bKlog_ = nullptr;
+    QPushButton *compare_ = nullptr;
     QJsonObject data_;
     QElapsedTimer age_;
     bool busy_ = false;

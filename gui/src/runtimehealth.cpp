@@ -1,6 +1,7 @@
 #include "runtimehealth.h"
 #include "onscreen.h"
 #include "glyphs.h"
+#include "i18n.h"
 #include "consolelog.h"
 #include "diagsources.h"
 #include "measurements.h"
@@ -1156,7 +1157,7 @@ private:
 
     void showInterval() {
         const int step = std::max(1, timer_->interval()), every = (leastInterval(picker_->currentIndex()) + step - 1) / step * step;
-        live_->setText(tr("Every %1 s").arg(QLocale().toString(every / 1000.0, 'g', 3)));
+        live_->setText(tr("Every %1 s").arg(QLocale(i18n::effective()).toString(every / 1000.0, 'g', 3)));
         for (auto *board : std::as_const(boards_)) board->setInterval(every / 1000.0);
     }
 

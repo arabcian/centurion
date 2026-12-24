@@ -51049,7 +51049,7 @@ Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
         <message><source>Shut down normally after %1.</source><translation>%1 sonra normal kapandı.</translation></message>
         <message><source>The computer stopped without shutting down: a crash, a hang or a power loss.</source><translation>Bilgisayar kapatılmadan durdu: çökme, donma ya da elektrik kesintisi.</translation></message>
         <message><source>The computer stopped without shutting down after %1: a crash, a hang or a power loss.</source><translation>Bilgisayar %1 sonra kapatılmadan durdu: çökme, donma ya da elektrik kesintisi.</translation></message>
-        <message><source>Running since %1.</source><translation>%1 süredir çalışıyor.</translation></message>
+        <message><source>Running since %1.</source><translation>Başlangıç %1, hâlâ çalışıyor.</translation></message>
         <message><source>How this boot ended was not recorded.</source><translation>Bu açılışın nasıl bittiği kaydedilmemiş.</translation></message>
         <message><source>running for %1</source><translation>%1 süredir çalışıyor</translation></message>
         <message><source>no shutdown</source><translation>kapanmadı</translation></message>
@@ -51061,7 +51061,7 @@ Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
         <message><source>%1 kernel event(s)</source><translation>%1 çekirdek olayı</translation></message>
         <message><source>%1 of %2 boots without any curve ended without a shutdown.</source><translation>Eğrisiz %2 açılışın %1 tanesi kapanmadan bitti.</translation></message>
         <message><source>So a curve is not the cause; look at the crash records and the hardware.</source><translation>Yani neden bir eğri değil; çökme kayıtlarına ve donanıma bakın.</translation></message>
-        <message><source>“%1” ended in a crash, hang or power loss %2 out of %3 times.</source><translation>“%1” %3 açılışın %2 tanesinde çökme, donma ya da elektrik kesintisiyle bitti.</translation></message>
+        <message><source>“%1” ended in a crash, hang or power loss %2 out of %3 times.</source><translation>“%1” ile geçen %3 açılışın %2 tanesi çökme, donma ya da elektrik kesintisiyle bitti.</translation></message>
         <message><source>This offset may be too low for some of your cores.</source><translation>Bu değer bazı çekirdekleriniz için fazla düşük olabilir.</translation></message>
         <message><source>+%1 more</source><translation>+%1 tane daha</translation></message>
         <message><source>Record without readable text</source><translation>Okunabilir metni olmayan kayıt</translation></message>
@@ -51085,6 +51085,8 @@ Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
     </context>
     <context>
         <name>bootwidgets</name>
+        <message><source>%1 events</source><translation>%1 olay</translation></message>
+        <message><source>in effect now</source><translation>şu an etkin</translation></message>
         <message><source>in effect at the end</source><translation>bittiğinde etkin</translation></message>
         <message><source>Only the first %1 of %2 lines are shown.</source><translation>%2 satırın yalnızca ilk %1 satırı gösteriliyor.</translation></message>
         <message><source>−%1 s</source><translation>−%1 sn</translation></message>
@@ -51133,11 +51135,9 @@ Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
         <message><source>Kernel events</source><translation>Çekirdek olayları</translation></message>
     </context>
     <context>
-        <name>bootwidgets::Rows</name>
-        <message><source>%1 events</source><translation>%1 olay</translation></message>
-    </context>
-    <context>
         <name>measurements</name>
+        <message><source>All cores are busy.</source><translation>Bütün çekirdekler meşgul.</translation></message>
+        <message><source>The processor is %1% used; the work is spread over all of it.</source><translation>İşlemcinin %%1 kadarı kullanılıyor; iş hepsine dağılmış.</translation></message>
         <message><source>%1 others</source><translation>%1 tane daha</translation></message>
         <message><source>%1 TB</source><translation>%1 TB</translation></message>
         <message><source>%1 GB</source><translation>%1 GB</translation></message>
@@ -51253,6 +51253,7 @@ Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
     </context>
     <context>
         <name>measurementviews</name>
+        <message><source>This kernel does not count how long programs wait.</source><translation>Bu çekirdek programların ne kadar beklediğini saymıyor.</translation></message>
         <message><source>Press Measure now.</source><translation>“Şimdi ölç”e basın.</translation></message>
         <message><source>Turn on “Every %1 s” to see it over time.</source><translation>Zaman içinde görmek için “Her %1 saniyede bir”i açın.</translation></message>
         <message><source>Free blocks %1%, partly filled %2%, full %3%.
@@ -51276,7 +51277,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Mean wait</source><translation>Ortalama bekleme</translation></message>
         <message><source>From the request to the answer of the drive, on average.</source><translation>İstekten sürücünün yanıtına kadar geçen ortalama süre.</translation></message>
         <message><source>Waiting requests</source><translation>Bekleyen istekler</translation></message>
-        <message><source>Programs held up</source><translation>Bekleyen programlar</translation></message>
+        <message><source>Programs held up</source><translation>Bekleyen program</translation></message>
         <message><source>How much of the last ten seconds at least one program stood still because of a drive.</source><translation>Son on saniyenin ne kadarında en az bir programın sürücü yüzünden durduğu.</translation></message>
         <message><source>Read and write over time</source><translation>Zaman içinde okuma ve yazma</translation></message>
         <message><source>reading</source><translation>okuma</translation></message>
@@ -51319,7 +51320,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>A service that spreads interrupts over the cores. It can overwrite a manual choice.</source><translation>Kesmeleri çekirdeklere dağıtan bir hizmet. Elle yapılan seçimin üzerine yazabilir.</translation></message>
         <message><source>Scheduler</source><translation>Zamanlayıcı</translation></message>
         <message><source>Load of each core</source><translation>Her çekirdeğin yükü</translation></message>
-        <message><source>Stronger colour = more to do. The busier thread of a core counts.</source><translation>Koyu renk = daha çok iş. Çekirdeğin daha meşgul iş parçacığı sayılır.</translation></message>
+        <message><source>Stronger colour = more to do. The busier thread of a core counts.</source><translation>Belirgin renk = daha çok iş. Çekirdeğin daha meşgul iş parçacığı sayılır.</translation></message>
         <message><source>Busiest interrupts</source><translation>En yoğun kesmeler</translation></message>
         <message><source>%1 per second</source><translation>saniyede %1</translation></message>
         <message><source>Where interrupts run</source><translation>Kesmeler nerede çalışıyor</translation></message>
@@ -51353,7 +51354,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Wait before running, over time</source><translation>Zaman içinde çalışmadan önceki bekleme</translation></message>
         <message><source>slowest core</source><translation>en yavaş çekirdek</translation></message>
         <message><source>Wait on each core</source><translation>Her çekirdekteki bekleme</translation></message>
-        <message><source>Stronger colour = longer wait. Good: below %1 µs. You notice it from about %2 µs: stutter, crackling sound.</source><translation>Koyu renk = daha uzun bekleme. İyi: %1 µs altı. Yaklaşık %2 µs’den sonra fark edilir: takılma, cızırtılı ses.</translation></message>
+        <message><source>Stronger colour = longer wait. Good: below %1 µs. You notice it from about %2 µs: stutter, crackling sound.</source><translation>Belirgin renk = daha uzun bekleme. İyi: %1 µs altı. Yaklaşık %2 µs’den sonra fark edilir: takılma, cızırtılı ses.</translation></message>
         <message><source>These are averages, not the worst case. “Trace latency” in More actions shows the worst waits.</source><translation>Bunlar ortalama, en kötü durum değil. “Diğer işlemler” içindeki gecikme izlemesi en uzun beklemeleri gösterir.</translation></message>
         <message><source>Programs that waited the most</source><translation>En çok bekleyen programlar</translation></message>
         <message><source>What woke the computer’s devices</source><translation>Bilgisayarın aygıtlarını ne uyandırdı</translation></message>
@@ -51454,7 +51455,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>The time one round of sound lasts: the quantum divided by the rate.</source><translation>Bir ses turunun süresi: quantum bölü örnekleme hızı.</translation></message>
         <message><source>Busiest node</source><translation>En meşgul düğüm</translation></message>
         <message><source>Load</source><translation>Yük</translation></message>
-        <message><source>How much of each round is used for work. Close to 100% the sound breaks up.</source><translation>Her turun ne kadarının işle geçtiği. %100’e yaklaşınca ses kesilir.</translation></message>
+        <message><source>How much of each round is used for work. Close to 100% the sound breaks up.</source><translation>Her turun ne kadarının işle geçtiği. Yüzde yüze yaklaşınca ses kesilir.</translation></message>
         <message><source>New dropouts over time</source><translation>Zaman içinde yeni kesintiler</translation></message>
         <message><source>new dropouts</source><translation>yeni kesintiler</translation></message>
         <message><source>Streams</source><translation>Akışlar</translation></message>
