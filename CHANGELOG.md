@@ -15,6 +15,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### New interface (Experimental)
 - A centred navigation bar at the top and symmetric cards on every page. Classic is unchanged.
 - **Overview and Health** fit a 1844×852 window without scrolling.
+- **Ryzen Curve Optimizer:** the live readings keep their place on all four tabs and replace the tiles of SMU Telemetry.
+- **Fixed:** the NVIDIA curve named a point twice, in two boxes over each other. One box now says it all.
 - **Fixed:** turning the all-core Curve Optimizer dial past one end no longer jumps to the other end.
 - **Fixed:** *Apply N settings* on Optimizations counts exactly the settings that Apply writes, those on the System tools pages included.
 - **Fixed:** texts above the bar of a page (Kernel Log and other Health pages) were cut when they grew to more lines.
