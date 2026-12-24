@@ -152,6 +152,12 @@ private:
     void stepHistory(int delta);
     /// The rail's search: Health pages by their search words, and matching System tools in their own group.
     void filterNavigation(const QString &query);
+    /// The first row the search left visible; null for none.
+    QTreeWidgetItem *firstMatch() const;
+    /// Enter in the search: the row that fits the words best.
+    void openBestMatch();
+    /// Folds or unfolds a group and remembers it.
+    void toggleGroup(QTreeWidgetItem *group);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -191,7 +197,9 @@ private:
     int toolAreaFilter_ = -1;  // -1 or a stable toolcatalog::Area value
     QPushButton *groupsButton_ = nullptr, *resetTools_ = nullptr;
     QTreeWidgetItem *toolResults_ = nullptr; // diagnostic shortcuts and tool results
+    QTreeWidgetItem *monitorItem_ = nullptr; // Events & Alerts: its row carries the number of events to review
     QLineEdit *navSearch_ = nullptr;
+    QLabel *noMatch_ = nullptr;
     QToolButton *back_ = nullptr, *forward_ = nullptr;
     QStringList history_;
     int historyPos_ = -1;

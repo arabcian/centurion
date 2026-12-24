@@ -96,6 +96,11 @@ Info tool(const QString &key) { return tools().value(key); }
 QStringList pageKeywords(const QString &key) {
     static const QHash<QString, QStringList> p = {
         {"overview", words("genel bakış|özet|summary|overview|durum|status")},
+        {"sysinfo", words("sistem bilgisi|system information|bilgisayar|computer|model|donanım|hardware|specs|özellikler|bios|ec|uefi|secure boot|güvenli önyükleme|"
+                          "dağıtım|distro|distribution|işletim sistemi|operating system|kernel version|çekirdek sürümü|masaüstü|desktop|wayland|x11|uptime|çalışma süresi|"
+                          "işlemci|processor|cpu|mikrokod|microcode|bellek|memory|ram|swap|takas|ekran kartı|gpu|graphics|driver version|sürücü sürümü|"
+                          "ekran|display|monitor|çözünürlük|resolution|hz|disk|drive|ssd|kapasite|capacity|boş alan|free space|doluluk|usage|"
+                          "ağ|network|ip|wifi|ethernet|pil|battery|neofetch|fastfetch|inxi")},
         {"monitor", words("xid|gsp|mce|aer|hata|error|olay|event|çökme|crash|uyarı|alert|nvidia|lockup|oom|donma|freeze")},
         {"diagnostics", words("boot|açılış|önyükleme|çökme|crash|kapanma|shutdown|donma|freeze|güncelleme sonrası|after update|xid|mce|aer|f2fs|ext4|btrfs|xfs|exfat|ntfs|dosya sistemi|file system|disk|depolama|storage|çekirdek|kernel|bellek|memory|usb|ses|audio|termal|thermal|acpi|sürücü|driver|kanıt|evidence|firmware|radyo|radio|wifi|triage|sorun|problem|regression|fault|incident|bulgu|finding")},
         {"runtimehealth", words("runtime diagnostics|çalışma zamanı tanılama|canlı ölçüm|live measurements|örnek|sample|io|i/o|ssd|disk|scheduler|zamanlayıcı|irq|latency|gecikme|wakeups|kernel changes|çekirdek|usb|wifi|wi-fi|packet loss|paket kaybı|pipewire|xrun|audio|ses")},
@@ -207,6 +212,7 @@ QStringList relatedFor(const QString &triageKey) {
 
 QStringList relatedForPage(const QString &pageKey) {
     static const QHash<QString, QStringList> r = {
+        {"sysinfo", {"tool:Hardware snapshot", "tool:DMI", "tool:PCI", "tool:USB", "tool:Sensors"}},
         {"smart", {"tool:SMART details", "tool:Storage", "tool:Storage tuning"}},
         {"cooling", {"tool:Sensors", "tool:Thermal", "tool:Power Limit Source Map"}},
         {"battery", {"tool:Battery", "tool:USB-C PD / Charger Inspector", "page:sleep"}},

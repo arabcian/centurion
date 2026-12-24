@@ -8307,6 +8307,29 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
         <source>%n kernel or driver event(s) recorded.</source>
         <translation><numerusform>%n çekirdek veya sürücü olayı kayıtlı.</numerusform></translation>
     </message>
+        <message><source>Not covered on this computer</source><translation>Bu bilgisayarda kapsam dışı</translation></message>
+        <message><source>No open issues</source><translation>Açık sorun yok</translation></message>
+        <message><source>%1 needing attention</source><translation>%1 ilgi bekliyor</translation></message>
+        <message><source>%1 to review</source><translation>%1 incelenecek</translation></message>
+        <message><source>%1 normal</source><translation>%1 normal</translation></message>
+        <message><source>%1 not checked</source><translation>%1 denetlenmedi</translation></message>
+        <message><source>%1 reviewed</source><translation>%1 incelendi</translation></message>
+        <message><source>1 day ago</source><translation>1 gün önce</translation></message>
+        <message><source>%1 days ago</source><translation>%1 gün önce</translation></message>
+        <message><source>Verified</source><translation>Doğrulandı</translation></message>
+        <message><source>Yes</source><translation>Evet</translation></message>
+        <message><source>Not yet</source><translation>Henüz değil</translation></message>
+        <message><source>Failed</source><translation>Başarısız</translation></message>
+        <message><source>Last verified</source><translation>Son doğrulama</translation></message>
+        <message><source>Last tried</source><translation>Son deneme</translation></message>
+        <message>
+            <source>Undo review</source>
+            <translation>İncelemeyi geri al</translation>
+        </message>
+        <message>
+            <source>Counts this finding as open again.</source>
+            <translation>Bu bulguyu yeniden açık sayar.</translation>
+        </message>
 </context>
     <context>
         <name>ReportPreview</name>
@@ -26951,6 +26974,18 @@ kabuk sözdizimi veya çalışma klasörü için sh -c &quot;cd ~/klasör &amp;&
             <source>%1 · Review</source>
             <translation>%1 · İncele</translation>
         </message>
+        <message><source>Nothing scanned yet</source><translation>Henüz tarama yapılmadı</translation></message>
+        <message><source>%1 to review</source><translation>%1 incelenecek</translation></message>
+        <message><source>Clean</source><translation>Temiz</translation></message>
+        <message><source>Not available</source><translation>Kullanılamıyor</translation></message>
+        <message><source>1 finding to review</source><translation>1 bulgu incelenecek</translation></message>
+        <message><source>%1 findings to review</source><translation>%1 bulgu incelenecek</translation></message>
+        <message><source>Nothing to review</source><translation>İncelenecek bir şey yok</translation></message>
+        <message><source>%1 of %2 components read</source><translation>%2 bileşenin %1 tanesi okundu</translation></message>
+        <message>
+            <source>No component could be read</source>
+            <translation>Hiçbir bileşen okunamadı</translation>
+        </message>
     </context>
     <context>
         <name>diag</name>
@@ -33632,6 +33667,10 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
         <message>
             <source>A check is still running. Choose the symptom again when it finishes.</source>
             <translation>Bir kontrol sürüyor. Bittiğinde belirtiyi yeniden seçin.</translation>
+        </message>
+        <message>
+            <source>All symptoms</source>
+            <translation>Tüm belirtiler</translation>
         </message>
     </context>
     <context>
@@ -49774,5 +49813,359 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
         <message><source>Delete Preset</source><translation>Preseti Sil</translation></message>
         <message><source>Delete “%1”? The settings in effect now do not change.</source><translation>“%1” silinsin mi? Şu anda etkin olan ayarlar değişmez.</translation></message>
         <message><source>“%1” is deleted.</source><translation>“%1” silindi.</translation></message>
+    </context>
+    <context>
+        <name>SystemInfoPage</name>
+        <message>
+            <source>Find a value: BIOS, driver, SSD, resolution…</source>
+            <translation>Değer ara: BIOS, sürücü, SSD, çözünürlük…</translation>
+        </message>
+        <message>
+            <source>CPU temperature</source>
+            <translation>İşlemci sıcaklığı</translation>
+        </message>
+        <message>
+            <source>CPU power</source>
+            <translation>İşlemci gücü</translation>
+        </message>
+        <message>
+            <source>Fans</source>
+            <translation>Fanlar</translation>
+        </message>
+        <message>
+            <source>Warmest drive</source>
+            <translation>En sıcak disk</translation>
+        </message>
+        <message>
+            <source>Reading…</source>
+            <translation>Okunuyor…</translation>
+        </message>
+        <message>
+            <source>Copy All</source>
+            <translation>Tümünü kopyala</translation>
+        </message>
+        <message>
+            <source>Copies every section as text, for a support request. Network addresses are left out.</source>
+            <translation>Destek isteğinde kullanmak için bütün bölümleri metin olarak kopyalar. Ağ adresleri eklenmez.</translation>
+        </message>
+        <message>
+            <source>Firmware Report…</source>
+            <translation>Donanım yazılımı raporu…</translation>
+        </message>
+        <message>
+            <source>What this computer's firmware offers: model generation, Lenovo interfaces and capabilities.</source>
+            <translation>Bu bilgisayarın donanım yazılımının sundukları: model nesli, Lenovo arayüzleri ve yetenekler.</translation>
+        </message>
+        <message>
+            <source>Refresh</source>
+            <translation>Yenile</translation>
+        </message>
+        <message>
+            <source>Displays</source>
+            <translation>Ekranlar</translation>
+        </message>
+        <message>
+            <source>%1 Hz</source>
+            <translation>%1 Hz</translation>
+        </message>
+        <message>
+            <source>%1 in</source>
+            <translation>%1 inç</translation>
+        </message>
+        <message>
+            <source>scale %1%</source>
+            <translation>ölçek %%1</translation>
+        </message>
+        <message>
+            <source>Built-in</source>
+            <translation>Dahili</translation>
+        </message>
+        <message>
+            <source>Details</source>
+            <translation>Ayrıntılar</translation>
+        </message>
+        <message>
+            <source>Open %1</source>
+            <translation>Aç: %1</translation>
+        </message>
+        <message>
+            <source>Nothing here matches the search. Try fewer words.</source>
+            <translation>Aramayla eşleşen bilgi yok. Daha az sözcük deneyin.</translation>
+        </message>
+        <message>
+            <source>%1 °C</source>
+            <translation>%1 °C</translation>
+        </message>
+        <message>
+            <source>%1 W</source>
+            <translation>%1 W</translation>
+        </message>
+        <message>
+            <source>Stopped</source>
+            <translation>Duruyor</translation>
+        </message>
+        <message>
+            <source>%1 RPM</source>
+            <translation>%1 RPM</translation>
+        </message>
+        <message>
+            <source>Copied</source>
+            <translation>Kopyalandı</translation>
+        </message>
+    </context>
+    <context>
+        <name>systeminfo</name>
+        <message>
+            <source>Computer</source>
+            <translation>Bilgisayar</translation>
+        </message>
+        <message>
+            <source>Model</source>
+            <translation>Model</translation>
+        </message>
+        <message>
+            <source>EC firmware</source>
+            <translation>EC yazılımı</translation>
+        </message>
+        <message>
+            <source>Board</source>
+            <translation>Anakart</translation>
+        </message>
+        <message>
+            <source>Start mode</source>
+            <translation>Açılış kipi</translation>
+        </message>
+        <message>
+            <source>Legacy BIOS</source>
+            <translation>Eski tip BIOS</translation>
+        </message>
+        <message>
+            <source>Secure Boot</source>
+            <translation>Güvenli önyükleme</translation>
+        </message>
+        <message>
+            <source>Unknown</source>
+            <translation>Bilinmiyor</translation>
+        </message>
+        <message>
+            <source>On</source>
+            <translation>Açık</translation>
+        </message>
+        <message>
+            <source>Off</source>
+            <translation>Kapalı</translation>
+        </message>
+        <message>
+            <source>Operating System</source>
+            <translation>İşletim sistemi</translation>
+        </message>
+        <message>
+            <source>Distribution</source>
+            <translation>Dağıtım</translation>
+        </message>
+        <message>
+            <source>Kernel</source>
+            <translation>Çekirdek</translation>
+        </message>
+        <message>
+            <source>Scheduler</source>
+            <translation>Zamanlayıcı</translation>
+        </message>
+        <message>
+            <source>Desktop</source>
+            <translation>Masaüstü</translation>
+        </message>
+        <message>
+            <source>Session</source>
+            <translation>Oturum</translation>
+        </message>
+        <message>
+            <source>Running for</source>
+            <translation>Çalışma süresi</translation>
+        </message>
+        <message>
+            <source>Processor</source>
+            <translation>İşlemci</translation>
+        </message>
+        <message>
+            <source>Layout</source>
+            <translation>Yapı</translation>
+        </message>
+        <message>
+            <source>Power policy</source>
+            <translation>Güç ilkesi</translation>
+        </message>
+        <message>
+            <source>Microcode</source>
+            <translation>Mikrokod</translation>
+        </message>
+        <message>
+            <source>Memory</source>
+            <translation>Bellek</translation>
+        </message>
+        <message>
+            <source>Total</source>
+            <translation>Toplam</translation>
+        </message>
+        <message>
+            <source>In use</source>
+            <translation>Kullanılan</translation>
+        </message>
+        <message>
+            <source>%1 (%2%)</source>
+            <translation>%1 (%%2)</translation>
+        </message>
+        <message>
+            <source>Swap</source>
+            <translation>Takas</translation>
+        </message>
+        <message>
+            <source>None</source>
+            <translation>Yok</translation>
+        </message>
+        <message>
+            <source>%1 of %2 used</source>
+            <translation>%1 / %2 kullanılıyor</translation>
+        </message>
+        <message>
+            <source>Policy</source>
+            <translation>İlke</translation>
+        </message>
+        <message>
+            <source>Graphics</source>
+            <translation>Grafik</translation>
+        </message>
+        <message>
+            <source>Mode</source>
+            <translation>Kip</translation>
+        </message>
+        <message>
+            <source>no driver</source>
+            <translation>sürücü yok</translation>
+        </message>
+        <message>
+            <source>asleep</source>
+            <translation>uykuda</translation>
+        </message>
+        <message>
+            <source>awake</source>
+            <translation>uyanık</translation>
+        </message>
+        <message>
+            <source>Integrated</source>
+            <translation>Tümleşik</translation>
+        </message>
+        <message>
+            <source>GPU</source>
+            <translation>GPU</translation>
+        </message>
+        <message>
+            <source>Discrete</source>
+            <translation>Harici</translation>
+        </message>
+        <message>
+            <source>NVIDIA driver</source>
+            <translation>NVIDIA sürücüsü</translation>
+        </message>
+        <message>
+            <source>Not loaded</source>
+            <translation>Yüklü değil</translation>
+        </message>
+        <message>
+            <source>Drives</source>
+            <translation>Diskler</translation>
+        </message>
+        <message>
+            <source>removable</source>
+            <translation>çıkarılabilir</translation>
+        </message>
+        <message>
+            <source>hard disk</source>
+            <translation>sabit disk</translation>
+        </message>
+        <message>
+            <source>SSD</source>
+            <translation>SSD</translation>
+        </message>
+        <message>
+            <source>firmware %1</source>
+            <translation>yazılım %1</translation>
+        </message>
+        <message>
+            <source>%1 of %2 used (%3%) · %4</source>
+            <translation>%1 / %2 kullanılıyor (%%3) · %4</translation>
+        </message>
+        <message>
+            <source>Network</source>
+            <translation>Ağ</translation>
+        </message>
+        <message>
+            <source>not connected</source>
+            <translation>bağlı değil</translation>
+        </message>
+        <message>
+            <source>connected at %1 Mbit/s</source>
+            <translation>%1 Mbit/s hızında bağlı</translation>
+        </message>
+        <message>
+            <source>connected</source>
+            <translation>bağlı</translation>
+        </message>
+        <message>
+            <source>Wi-Fi (%1)</source>
+            <translation>Wi-Fi (%1)</translation>
+        </message>
+        <message>
+            <source>Ethernet (%1)</source>
+            <translation>Ethernet (%1)</translation>
+        </message>
+        <message>
+            <source>Address</source>
+            <translation>Adres</translation>
+        </message>
+        <message>
+            <source>Battery</source>
+            <translation>Pil</translation>
+        </message>
+        <message>
+            <source>Charging</source>
+            <translation>Şarj oluyor</translation>
+        </message>
+        <message>
+            <source>Discharging</source>
+            <translation>Boşalıyor</translation>
+        </message>
+        <message>
+            <source>Full</source>
+            <translation>Dolu</translation>
+        </message>
+        <message>
+            <source>Not charging</source>
+            <translation>Şarj olmuyor</translation>
+        </message>
+        <message>
+            <source>Charge</source>
+            <translation>Şarj</translation>
+        </message>
+        <message>
+            <source>Health</source>
+            <translation>Sağlık</translation>
+        </message>
+        <message>
+            <source>Capacity</source>
+            <translation>Kapasite</translation>
+        </message>
+        <message>
+            <source>%1 Wh of %2 Wh when new</source>
+            <translation>%1 Wh (yeniyken %2 Wh)</translation>
+        </message>
+        <message>
+            <source>%1 Wh</source>
+            <translation>%1 Wh</translation>
+        </message>
+        <message>
+            <source>Charge cycles</source>
+            <translation>Şarj döngüsü</translation>
+        </message>
     </context>
 </TS>

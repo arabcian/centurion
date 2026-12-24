@@ -229,6 +229,13 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     related_->setMenu(new QMenu(related_));
     related_->hide();
     actions->insertWidget(0, related_);
+    // A symptom's report replaces the symptoms: this leads back to them.
+    allSymptoms_ = new QPushButton(tr("All symptoms"));
+    allSymptoms_->setObjectName(QStringLiteral("healthAllSymptoms"));
+    glyphs::button(allSymptoms_, "undo");
+    allSymptoms_->hide();
+    connect(allSymptoms_, &QPushButton::clicked, this, &AdvancedHealthPage::updateMode);
+    actions->insertWidget(0, allSymptoms_);
 
     stack_ = new QStackedWidget;
     view_ = new DiagReportView;
@@ -474,6 +481,7 @@ void AdvancedHealthPage::updateMode() {
     gpuQuery_->setVisible(code == QStringLiteral("H16"));
     gpuQuery_->setEnabled(false);  // after the passive part has run
     related_->setVisible(false);
+    allSymptoms_->hide();
     scan_->setText(incidents ? tr("Reload") : tr("Run"));
     message_->clear();
     if (!incidents && !guided) view_->setMessage(code.isEmpty() ? tr("Save a preset to run several checks together.")
@@ -549,6 +557,7 @@ void AdvancedHealthPage::present(const QString &code, const QString &category, c
     setBusy(false);
     lastEvidence_ = data.value(QStringLiteral("diagnostics"));
     view_->setReport(report);
+    allSymptoms_->setVisible(code == QStringLiteral("H18"));
     if (code == QStringLiteral("H18")) showRelated(toolcatalog::relatedFor(category));
     // H01 counts faults per boot: the boots and their fault kinds are on Boot History.
     else if (code == QStringLiteral("H01")) showRelated({"page:boot", "page:monitor", "page:curves"});

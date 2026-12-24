@@ -1,4 +1,5 @@
 #include "experimentalui.h"
+#include "wraprow.h"
 #include "glyphs.h"
 #include "insights.h"
 #include "healthtab.h"
@@ -38,6 +39,7 @@
 #include "privileged.h"
 #include "operationevents.h"
 #include "sysinfo.h"
+#include "systeminfopage.h"
 #include "systools.h"
 #include "diagnosticspage.h"
 #include "advanceddiagnostics.h"
@@ -114,6 +116,10 @@ static constexpr int MAX_ROWS = 500;
 static constexpr qint64 LOG_MAX_BYTES = 8 << 20;  // then health.log -> health.log.1
 static constexpr qint64 TAIL_BYTES = 512 << 10;    // resume point: only the tail is scanned (same as KlogPage)
 
+// Roles of the rail's rows, beside Qt::UserRole (the page key) and the heading's own + 1 and + 2.
+static constexpr int PAGE_NAME = Qt::UserRole + 3;  // the page's name; the row's text may carry a count
+static constexpr int GROUP_ID = Qt::UserRole + 4;   // "hardware", the same in every language
+
 static QString helperPath() { return privileged::helperPath(QStringLiteral("tune-profile-helper")); }
 
 static const char *levelColor(const QString &l) {
@@ -150,7 +156,7 @@ static QString uptime(quint64 us) {
 // The pictures of the pages, the tool areas and the tools (glyphs.h).
 static QString pageGlyph(const QString &key) {
     static const QHash<QString, const char *> GLYPHS = {
-        {QStringLiteral("overview"), "overview"}, {QStringLiteral("diagnostics"), "lens"}, {QStringLiteral("investigations"), "checklist"},
+        {QStringLiteral("overview"), "overview"}, {QStringLiteral("sysinfo"), "chip"}, {QStringLiteral("diagnostics"), "lens"}, {QStringLiteral("investigations"), "checklist"},
         {QStringLiteral("evidence"), "clock"}, {QStringLiteral("runtimehealth"), "pulse"}, {QStringLiteral("boot"), "history"},
         {QStringLiteral("monitor"), "bell"}, {QStringLiteral("capabilities"), "plug"}, {QStringLiteral("curves"), "curve"},
         {QStringLiteral("klog"), "list"}, {QStringLiteral("kernelparams"), "sliders"}, {QStringLiteral("console"), "terminal"},
@@ -239,6 +245,7 @@ private:
 static QString pageAbout(const QString &key) {
     static const QHash<QString, const char *> ABOUT = {
         {QStringLiteral("overview"), QT_TRANSLATE_NOOP("HealthTab", "One card per area with its level, and suggested next steps.")},
+        {QStringLiteral("sysinfo"), QT_TRANSLATE_NOOP("HealthTab", "What this computer is: model, firmware, kernel, processor, memory, graphics, displays, drives, network and battery.")},
         {QStringLiteral("diagnostics"), QT_TRANSLATE_NOOP("HealthTab", "Check a symptom, scan this boot, take live measurements or review earlier boots.")},
         {QStringLiteral("evidence"), QT_TRANSLATE_NOOP("HealthTab", "This boot's faults per component: CPU, kernel, memory, PCIe, disks, file systems, GPUs, thermal, USB, audio, radios and firmware.")},
         {QStringLiteral("investigations"), QT_TRANSLATE_NOOP("HealthTab", "Read-only boot regression, NVMe, USB, sleep, CO, GPU and incident investigations.")},
@@ -309,7 +316,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto *navSearch = navSearch_;
     navSearch->setPlaceholderText(tr("Search…"));
     navSearch->setToolTip(tr("Searches page and tool names and the words around them: error codes (Xid 79), symptoms (flicker, overheating), "
-                             "parts (fan, battery). Turkish or English."));
+                             "parts (fan, battery). Turkish or English. Enter opens the best match."));
     navSearch->setClearButtonEnabled(true);
     navSearch->setObjectName(QStringLiteral("healthNavSearch"));
     searchRow->addWidget(back_);
@@ -328,7 +335,16 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     navigation_->setFrameShape(QFrame::NoFrame);
     navigation_->setStyleSheet(QStringLiteral("QTreeWidget{background:transparent;border:0}QTreeWidget::item{padding:4px 6px}QTreeWidget::branch{background:transparent}"));
     if (theme::experimentalEnabled()) navigation_->setItemDelegate(new experimentalui::PageMarkerDelegate(navigation_));
+    noMatch_ = new QLabel(tr("Nothing matches. Try a part, a symptom or an error code."));
+    noMatch_->setWordWrap(true);
+    noMatch_->setAlignment(Qt::AlignCenter);
+    noMatch_->setProperty("tone", "muted");
+    noMatch_->setContentsMargins(6, 10, 6, 0);
+    noMatch_->hide();
+    railLayout->addWidget(noMatch_);
     railLayout->addWidget(navigation_, 1);
+    navSearch->installEventFilter(this);
+    connect(navSearch, &QLineEdit::returnPressed, this, &HealthTab::openBestMatch);
     split->addWidget(rail);
     auto *pageArea = new QWidget;
     auto *pageLayout = new QVBoxLayout(pageArea);
@@ -359,7 +375,9 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     };
     connect(navigation_, &QTreeWidget::itemExpanded, this, syncHeading);
     connect(navigation_, &QTreeWidget::itemCollapsed, this, syncHeading);
-    auto addGroup = [this, syncHeading](const QString &label, bool expanded = false) {
+    // Which groups the user folded is kept; a search or an opened page unfolds a group only for now.
+    const QStringList folded = guiSettings().value(QStringLiteral("health/nav_folded"), QStringList{QStringLiteral("advanced")}).toStringList();
+    auto addGroup = [this, syncHeading, folded](const QString &label, const QString &id) {
         // Locale-aware: Turkish "Gelişmiş" is "GELİŞMİŞ", not QString::toUpper's "GELIŞMIŞ".
         const QString heading = QLocale(i18n::effective()).toUpper(label);
         auto *group = new QTreeWidgetItem(navigation_, {heading});
@@ -369,7 +387,8 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         font.setPointSize(std::max(8, font.pointSize() - 1));
         group->setFont(0, font);
         group->setData(0, Qt::UserRole + 1, heading);
-        group->setExpanded(expanded);
+        group->setData(0, GROUP_ID, id);
+        group->setExpanded(!folded.contains(id));
         syncHeading(group);
         return group;
     };
@@ -377,22 +396,29 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         pages_->addWidget(page);
         auto *item = new QTreeWidgetItem(group, {label});
         item->setData(0, Qt::UserRole, key);
+        item->setData(0, PAGE_NAME, label);
         item->setToolTip(0, pageAbout(key));
         glyphs::cell(item, 0, pageGlyph(key));
         pageItems_.insert(page, item);
     };
-    auto *general = addGroup(tr("Start"), true);
-    auto *hardware = addGroup(tr("Hardware"));
-    auto *maintenance = addGroup(tr("Maintenance"));
-    auto *advanced = addGroup(tr("Advanced"));
+    auto *general = addGroup(tr("Start"), QStringLiteral("start"));
+    auto *hardware = addGroup(tr("Hardware"), QStringLiteral("hardware"));
+    auto *maintenance = addGroup(tr("Maintenance"), QStringLiteral("maintenance"));
+    auto *advanced = addGroup(tr("Advanced"), QStringLiteral("advanced"));
 
     overview_ = new OverviewPage;
     connect(overview_, &OverviewPage::worstChanged, this, &HealthTab::levelChanged);
     addPage(general, overview_, tr("System Overview"), QStringLiteral("overview"));
+    addPage(general, new LazyWidget([this] {
+        auto *page = new SystemInfoPage([this](const QString &target) { return targetLabel(target); });
+        connect(page, &SystemInfoPage::openTarget, this, [this](const QString &target) { followNavigationTarget(target); });
+        return page;
+    }), tr("System Information"), QStringLiteral("sysinfo"));
     auto *monitor = new QWidget;
     diagnostics_ = new DiagnosticsPage([this](const QString &target) { return targetLabel(target); });
     addPage(general, diagnostics_, tr("Diagnostics"), QStringLiteral("diagnostics"));
     addPage(general, monitor, tr("Events & Alerts"), QStringLiteral("monitor"));
+    monitorItem_ = pageItems_.value(monitor);
     connect(diagnostics_, &DiagnosticsPage::sectionChanged, this, [this](const QString &key) {
         if (pages_->currentWidget() != diagnostics_) return;
         record(QStringLiteral("page:") + key);
@@ -449,7 +475,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     directoryHeader->setFont(directoryFont);
     catalogLayout->addWidget(directoryHeader);
     directoryHeader->setVisible(!theme::experimentalEnabled());  // Studio: the line above every page names it
-    auto *directoryHint = new QLabel(tr("Choose a category or search by symptom. Opening a tool may start a check."));
+    auto *directoryHint = new QLabel(tr("Click a tool to open it, or a category to read what its tools do. Opening a tool may start a check."));
     directoryHint->setWordWrap(true);
     directoryHint->setProperty("role", "muted");
     catalogLayout->addWidget(directoryHint);
@@ -614,7 +640,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         return page;
     }), tr("Misc"), QStringLiteral("testing"));
     // Search-only shortcuts to individual Diagnostics sections and system tools.
-    toolResults_ = addGroup(tr("Shortcuts"), true);
+    toolResults_ = addGroup(tr("Shortcuts"), QStringLiteral("shortcuts"));
     for (const QString &key : {QStringLiteral("investigations"), QStringLiteral("evidence"),
                                QStringLiteral("runtimehealth"), QStringLiteral("boot")}) {
         auto *item = new QTreeWidgetItem(toolResults_, {diagnostics_->tabTitle(DiagnosticsPage::tabForKey(key))});
@@ -657,7 +683,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     });
     connect(navigation_, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int) {
         if (!item->parent()) {
-            item->setExpanded(!item->isExpanded());
+            toggleGroup(item);
         } else if (item->parent() == toolResults_) {
             followNavigationTarget(item->data(0, Qt::UserRole).toString());
         } else if (item == pageItems_.value(toolDirectory_) && toolMode_->currentIndex() != 0)
@@ -1191,12 +1217,12 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
     }
     if (newBad) {
         const QString severity = newCritical ? notifyprefs::CRITICAL_LEVEL : notifyprefs::ERROR_LEVEL;
-        if (first_) Q_EMIT alert(notifyprefs::KERNEL, severity, QStringLiteral("Health"), QStringLiteral("%1 hardware/driver error(s) since boot — see the Health tab.").arg(newBad));
+        if (first_) Q_EMIT alert(notifyprefs::KERNEL, severity, tr("Health Center"), tr("%n hardware or driver error(s) since start-up. Open Events & Alerts for details.", nullptr, newBad));
         else if (healthcenter::alertDue(alertState_, QStringLiteral("kernel"), newCritical ? 2 : 1, QDateTime::currentSecsSinceEpoch())) {
             const int earlier = std::exchange(pendingAlerts_, 0);
-            QString text = newBad == 1 ? firstBad : QStringLiteral("%1 new errors — %2").arg(newBad).arg(firstBad);
-            if (earlier) text += QStringLiteral(" (+%1 related in the last minutes)").arg(earlier);
-            Q_EMIT alert(notifyprefs::KERNEL, severity, QStringLiteral("Health"), text);
+            QString text = newBad == 1 ? firstBad : tr("%1 new errors: %2").arg(newBad).arg(firstBad);
+            if (earlier) text += tr(" (+%1 related in the last minutes)").arg(earlier);
+            Q_EMIT alert(notifyprefs::KERNEL, severity, tr("Health Center"), text);
         } else {
             // Summed up: one notification when the quiet window ends.
             pendingAlerts_ += newBad;
@@ -1249,8 +1275,8 @@ void HealthTab::flushPendingAlerts() {
     if (!pendingAlerts_) return;
     const int n = std::exchange(pendingAlerts_, 0);
     alertState_.lastShown = QDateTime::currentSecsSinceEpoch();
-    Q_EMIT alert(notifyprefs::KERNEL, notifyprefs::ERROR_LEVEL, QStringLiteral("Health"),
-                 QStringLiteral("%1 more related hardware/driver error(s) in the last minutes — see the Health tab.").arg(n));
+    Q_EMIT alert(notifyprefs::KERNEL, notifyprefs::ERROR_LEVEL, tr("Health Center"),
+                 tr("%n more related hardware or driver error(s) in the last minutes. Open Events & Alerts for details.", nullptr, n));
 }
 
 void HealthTab::captureSnapshot(const QJsonObject &event, const QString &bootId) {
@@ -1624,6 +1650,27 @@ void HealthTab::rebuildToolCatalog() {
         }
         return result;
     };
+    // Names only, one click each: a category's tools are in sight before it is opened, and the last ones used.
+    auto chips = [this](const QList<const Tool *> &list) -> QWidget * {
+        auto *host = new QWidget;
+        auto *row = new pageparts::WrapRow(host);
+        row->setLeading(true);
+        row->setContentsMargins(4, 0, 4, 0);
+        row->setSpacing(6);
+        for (const Tool *t : list) {
+            auto *chip = new QPushButton(QString(t->label).replace(QLatin1Char('&'), QStringLiteral("&&")));
+            chip->setObjectName(QStringLiteral("healthToolChip"));
+            chip->setProperty("toolKey", t->key);
+            glyphs::button(chip, toolGlyph(t->key).toLatin1().constData());
+            chip->setToolTip(toolDescription(t->page, t->key));
+            chip->setAccessibleName(tr("Open %1").arg(t->label));
+            chip->setCursor(Qt::PointingHandCursor);
+            connect(chip, &QPushButton::clicked, this, [this, page = t->page] { openTool(page); });
+            row->addWidget(chip);
+        }
+        row->addStretch(1);
+        return host;
+    };
     auto matchesFilter = [this, &query, &pins, &recent](const Tool &t) {
         const toolcatalog::Info info = toolcatalog::tool(t.key);
         if (toolAreaFilter_ >= 0 && int(info.area) != toolAreaFilter_) return false;
@@ -1640,6 +1687,12 @@ void HealthTab::rebuildToolCatalog() {
         if (!favorites.isEmpty()) {
             v->addWidget(heading(tr("Favorites"), tr("Only tools you have added to favorites are shown here.")));
             v->addWidget(cardsGrid(favorites, std::min(toolFeaturedColumns_, int(favorites.size())), true));
+        }
+        QList<const Tool *> last;
+        for (const Tool *t : byKeys(recent)) if (!pins.contains(t->key)) last << t;
+        if (!last.isEmpty()) {
+            v->addWidget(heading(tr("Recently used"), tr("The tools you opened last, newest first.")));
+            v->addWidget(chips(last));
         }
     }
 
@@ -1678,6 +1731,12 @@ void HealthTab::rebuildToolCatalog() {
             v->addWidget(cardsGrid(list, toolColumns_, false));
         }
     }
+    // The closed categories' names share one width, so that their tools line up. Beside the name: arrow, picture, padding.
+    QFont categoryFont = font();
+    categoryFont.setBold(true);
+    int categoryWidth = 0;
+    for (const auto area : toolcatalog::areas())
+        categoryWidth = std::max(categoryWidth, QFontMetrics(categoryFont).horizontalAdvance(toolcatalog::areaName(area)) + 90);
     for (const toolcatalog::Area area : toolcatalog::areas()) {
         if (recentOrder) break;
         QList<const Tool *> list;
@@ -1722,8 +1781,12 @@ void HealthTab::rebuildToolCatalog() {
         theme::setLiveSheet(group, [] { return QStringLiteral("QPushButton#healthToolCategory{border:0;background:transparent;"
                                             "font-weight:700;text-align:left;padding:5px 7px;}"
                                             "QPushButton#healthToolCategory:hover{color:%1;}").arg(theme::ACCENT); });
-        groupLayout->addWidget(group, 1);
-        auto *itemCount = new QLabel(tr("%1 tools").arg(list.size()));
+        // With the room for it a closed category is one line: its name, its tools, their number.
+        const bool inlineChips = !expanded && width >= 900;
+        if (inlineChips) group->setFixedWidth(categoryWidth);
+        groupLayout->addWidget(group, inlineChips ? 0 : 1);
+        if (inlineChips) groupLayout->addWidget(chips(list), 1);
+        auto *itemCount = new QLabel(list.size() == 1 ? tr("1 tool") : tr("%1 tools").arg(list.size()));
         theme::setLiveSheet(itemCount, [] { return QStringLiteral("color:%1;font-size:8pt;").arg(theme::FG_DIM); });
         groupLayout->addWidget(itemCount);
         if (browsing) connect(group, &QPushButton::clicked, this, [this, areaId] {
@@ -1734,6 +1797,7 @@ void HealthTab::rebuildToolCatalog() {
         });
         sectionLayout->addWidget(groupRow);
         if (expanded) sectionLayout->addWidget(cardsGrid(list, toolColumns_, false));
+        else if (!inlineChips) sectionLayout->addWidget(chips(list));
         v->addWidget(section);
     }
     if (!shown && !hasPages) {
@@ -1760,11 +1824,18 @@ void HealthTab::rebuildToolCatalog() {
 }
 
 bool HealthTab::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == navSearch_ && event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Down) {
+        if (auto *item = firstMatch()) {
+            navigation_->setFocus(Qt::TabFocusReason);
+            navigation_->setCurrentItem(item);
+        }
+        return true;
+    }
     if (watched == navigation_ && event->type() == QEvent::KeyPress) {
         const int key = static_cast<QKeyEvent *>(event)->key();
         auto *item = navigation_->currentItem();
         if (item && (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space)) {
-            if (!item->parent()) { item->setExpanded(!item->isExpanded()); return true; }
+            if (!item->parent()) { toggleGroup(item); return true; }
             if (item->parent() == toolResults_) {
                 followNavigationTarget(item->data(0, Qt::UserRole).toString());
                 return true;
@@ -1823,13 +1894,60 @@ void HealthTab::filterNavigation(const QString &query) {
     }
     toolResults_->setHidden(!tools);
     toolResults_->setExpanded(true);
+    noMatch_->setVisible(searching && !firstMatch());
+}
+
+QTreeWidgetItem *HealthTab::firstMatch() const {
+    for (int i = 0; i < navigation_->topLevelItemCount(); ++i) {
+        const auto *group = navigation_->topLevelItem(i);
+        if (group->isHidden()) continue;
+        for (int n = 0; n < group->childCount(); ++n)
+            if (!group->child(n)->isHidden()) return group->child(n);
+    }
+    return nullptr;
+}
+
+void HealthTab::openBestMatch() {
+    const QString query = navSearch_->text().trimmed();
+    if (query.isEmpty()) return;
+    QString target;
+    int best = -1;
+    for (int i = 0; i < navigation_->topLevelItemCount(); ++i) {
+        const auto *group = navigation_->topLevelItem(i);
+        if (group->isHidden()) continue;
+        for (int n = 0; n < group->childCount(); ++n) {
+            const auto *item = group->child(n);
+            if (item->isHidden()) continue;
+            QString where = item->data(0, Qt::UserRole).toString();
+            const bool page = !where.startsWith(QLatin1String("tool:"));
+            if (page && !where.startsWith(QLatin1String("page:"))) where.prepend(QStringLiteral("page:"));
+            const QString key = where.mid(5);
+            // A name beats a search word, whichever comes first in the list.
+            const int score = std::max(0, toolcatalog::navigationScore(query, targetLabel(where), page ? toolcatalog::pageKeywords(key) : toolcatalog::tool(key).keywords));
+            // System Information names every part of the computer; a part's own page answers better.
+            const int rank = 2 * score + (key == QLatin1String("sysinfo") ? 0 : 1);
+            if (rank > best) { best = rank; target = where; }
+        }
+    }
+    if (!target.isEmpty()) followNavigationTarget(target);
+}
+
+void HealthTab::toggleGroup(QTreeWidgetItem *group) {
+    group->setExpanded(!group->isExpanded());
+    if (!navSearch_->text().trimmed().isEmpty()) return;  // while searching, folding is not a choice to keep
+    QStringList folded;
+    for (int i = 0; i < navigation_->topLevelItemCount(); ++i) {
+        const auto *g = navigation_->topLevelItem(i);
+        if (g != toolResults_ && !g->isExpanded()) folded << g->data(0, GROUP_ID).toString();
+    }
+    guiSettings().setValue(QStringLiteral("health/nav_folded"), folded);
 }
 
 QList<HealthTab::NavigationEntry> HealthTab::navigationEntries() const {
     QList<NavigationEntry> entries;
     for (auto it = pageItems_.cbegin(); it != pageItems_.cend(); ++it) {
         const QString key = it.value()->data(0, Qt::UserRole).toString();
-        if (!key.isEmpty()) entries.append({QStringLiteral("page:") + key, it.value()->text(0), toolcatalog::pageKeywords(key)});
+        if (!key.isEmpty()) entries.append({QStringLiteral("page:") + key, it.value()->data(0, PAGE_NAME).toString(), toolcatalog::pageKeywords(key)});
     }
     for (int i = 0; i < toolResults_->childCount(); ++i) {
         const QString target = toolResults_->child(i)->data(0, Qt::UserRole).toString();
@@ -1861,9 +1979,9 @@ QString HealthTab::targetLabel(const QString &target) const {
     }
     if (target.startsWith(QLatin1String("page:"))) {
         if (const int tab = DiagnosticsPage::tabForKey(target.mid(5)); tab >= 0)
-            return pageItems_.value(diagnostics_)->text(0) + QStringLiteral(" › ") + diagnostics_->tabTitle(tab);
+            return pageItems_.value(diagnostics_)->data(0, PAGE_NAME).toString() + QStringLiteral(" › ") + diagnostics_->tabTitle(tab);
         QWidget *page = pageByKey(target.mid(5));
-        return page ? pageItems_.value(page)->text(0) : QString();
+        return page ? pageItems_.value(page)->data(0, PAGE_NAME).toString() : QString();
     }
     return {};
 }
@@ -2172,7 +2290,7 @@ void HealthTab::updateRelated(const QString &pageKey) {
         relatedBar_->setVisible(!own);
         row->setSpacing(theme::GAP_S);
         QString title;
-        if (auto *page = pageByKey(pageKey)) title = pageItems_.value(page)->text(0);
+        if (auto *page = pageByKey(pageKey)) title = pageItems_.value(page)->data(0, PAGE_NAME).toString();
         auto *name = new QLabel(title);
         name->setProperty("role", "heading");
         auto *about = new QLabel(pageAbout(pageKey));
@@ -2280,6 +2398,7 @@ void HealthTab::updateSummary() {
                                    tr("No new events to review");
     summary_->setText(label);
     theme::setLiveSheet(summary_, [errors] { return QStringLiteral("color:%1").arg(errors ? theme::WARN : theme::OK); });
+    if (monitorItem_) monitorItem_->setText(0, monitorItem_->data(0, PAGE_NAME).toString() + (errors ? QStringLiteral("  (%1)").arg(errors > 99 ? QStringLiteral("99+") : QString::number(errors)) : QString()));
     summary_->setToolTip(tr("Counts events since startup, or since they were last marked reviewed. "
                             "Reviewing does not resolve underlying issues or erase saved history."));
 }

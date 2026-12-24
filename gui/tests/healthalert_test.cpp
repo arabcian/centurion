@@ -50,7 +50,7 @@ struct HealthTabTest {
         // Reviewed errors stay quiet at the start; a later one is announced all the same.
         CHECK(alerts(QDateTime::currentMSecsSinceEpoch()) == QStringList{"fault 3"});
         const QStringList open = alerts(0);
-        CHECK(!open.isEmpty() && open.first().startsWith("2 hardware/driver error(s) since boot"));
+        CHECK(!open.isEmpty() && open.first().startsWith("2 hardware or driver error(s) since start-up"));
     }
 };
 
