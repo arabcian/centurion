@@ -26,6 +26,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **CO Search** has the new layout: search, controls and conditions in three cards, the actions in a bar at the bottom.
 - **Tray:** the icon, its right-click menu and Quick Settings have the new look and follow the theme. The menu opens beside the icon, with
   pages instead of submenus. Plasma only (on Wayland with LayerShellQt); other desktops draw the menu themselves and show the new icons.
+- **New application icon:** a helmet seen from the front, with a red crest, on a raised tile. The tray shows the helmet without the tile, larger
+  and simpler, readable on light and dark panels. In the window and the tray its steel follows the theme's accent. The menu entry is one file
+  for both interfaces and changes for Classic too; inside, Classic keeps its icon.
 - **Scene and power mode icons** are drawn anew: line pictures on tiles lit in their colour, on the theme's ground. The eight tones of
   scenes are new; a scene keeps its tone, or its own exact colour. Classic keeps the Gruvbox pictures.
 - **Fixed:** tabs were cut and got scroll arrows although there was room (Optimizations: Memory, Scheduler, Storage, Devices).

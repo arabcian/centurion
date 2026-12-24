@@ -221,11 +221,12 @@ qt_add_resources(centurion whatsnew
     PREFIX /whatsnew
     BASE data/whatsnew
     FILES data/whatsnew/whatsnew-en.html data/whatsnew/whatsnew-tr.html)
-# App icon (window, tray, header mark): the same SVG that is installed to hicolor.
+# App icon: centurion.svg (window, header mark) is also installed to hicolor. The tray has its own simpler drawing,
+# and Classic keeps its helmet.
 qt_add_resources(centurion appicon
     PREFIX /
     BASE data
-    FILES data/centurion.svg)
+    FILES data/centurion.svg data/centurion-tray.svg data/centurion-classic.svg)
 
 set(CENTURION_ISSUES_URL "https://github.com/arabcian/centurion/issues/new" CACHE STRING
     "GitHub 'new issue' URL the unknown-model warning opens")
