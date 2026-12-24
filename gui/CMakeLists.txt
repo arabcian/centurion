@@ -97,6 +97,7 @@ set(CENTURION_GUI_SOURCES
     src/monitorstatus.cpp src/monitorstatus.h
     src/healthsampler.cpp src/healthsampler.h
     src/runtimehealth.cpp src/runtimehealth.h src/dimmtemperatures.h
+    src/systeminfo.cpp   src/systeminfo.h   src/systeminfopage.cpp src/systeminfopage.h
     src/overviewpage.cpp src/overviewpage.h
     src/reportpreview.cpp src/reportpreview.h
     src/userhelper.cpp   src/userhelper.h
@@ -432,7 +433,7 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-telemetrycache-test tests/telemetrycache_test.cpp src/telemetrycache.h)
     target_link_libraries(centurion-telemetrycache-test PRIVATE Threads::Threads)
     add_test(NAME telemetrycache COMMAND centurion-telemetrycache-test)
-    add_executable(centurion-hometab-test tests/hometab_test.cpp tests/sceneengine_test.cpp ${CENTURION_GUI_SOURCES})
+    add_executable(centurion-hometab-test tests/hometab_test.cpp tests/healthnavigation_test.cpp tests/sceneengine_test.cpp ${CENTURION_GUI_SOURCES})
     target_link_libraries(centurion-hometab-test PRIVATE $<TARGET_PROPERTY:centurion,LINK_LIBRARIES>)
     target_compile_definitions(centurion-hometab-test PRIVATE
         $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
@@ -447,6 +448,8 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME hometab COMMAND centurion-hometab-test)
     add_test(NAME drivedialog COMMAND centurion-hometab-test --drive-dialog)
     add_test(NAME overviewrefresh COMMAND centurion-hometab-test --overview)
+    add_test(NAME healthnavigation COMMAND centurion-hometab-test --health-nav)
+    add_test(NAME systeminfo COMMAND centurion-hometab-test --system-info)
     add_test(NAME optimizelazy COMMAND centurion-hometab-test --optimize-lazy)
     add_executable(centurion-healthrefresh-test tests/healthrefresh_test.cpp)
     set_target_properties(centurion-healthrefresh-test PROPERTIES AUTOMOC OFF)
@@ -477,7 +480,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME hwmonnames COMMAND centurion-hometab-test --hwmon-names)
     add_test(NAME hwmonlocks COMMAND centurion-hometab-test --hwmon-locks)
     add_test(NAME discoverylocks COMMAND centurion-hometab-test --locks)
-    set_tests_properties(hometab drivedialog overviewrefresh sensorbatch sensorlifetime quickpanel setupwizard homedashboard livetiles dgpulifetime batterylive batteryminute batteryhistory batteryretry hwmonparallel hwmonmetadata hwmoncontended hwmonnames hwmonlocks discoverylocks PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(hometab drivedialog overviewrefresh healthnavigation systeminfo sensorbatch sensorlifetime quickpanel setupwizard homedashboard livetiles dgpulifetime batterylive batteryminute batteryhistory batteryretry hwmonparallel hwmonmetadata hwmoncontended hwmonnames hwmonlocks discoverylocks PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-telemetryservice-test tests/telemetryservice_test.cpp src/telemetryservice.cpp src/telemetryservice.h)
     target_link_libraries(centurion-telemetryservice-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-telemetryservice-test PRIVATE QT_NO_KEYWORDS)

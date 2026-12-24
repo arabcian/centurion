@@ -63,6 +63,10 @@ private:
     void onReply(const QJsonObject &r);
     void updateCards();
     void markReviewed(QJsonObject card);
+    /// The finding was marked reviewed on its card, and can be opened again there.
+    static bool canReopen(const QJsonObject &card);
+    QPushButton *reopenButton(const QString &id);
+    void undoReview(const QString &id);
     void rebuildCards(const QJsonArray &cards);
     void report();
     void layoutCards();

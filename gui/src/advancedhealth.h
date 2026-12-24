@@ -97,5 +97,6 @@ private:
     QPlainTextEdit *note_;
     QJsonObject lastEvidence_;
     QPushButton *related_ = nullptr;
+    QPushButton *allSymptoms_ = nullptr;
     std::function<QString(const QString &)> targetLabel_;
 };

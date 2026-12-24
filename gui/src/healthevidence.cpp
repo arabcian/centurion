@@ -259,20 +259,23 @@ void HealthEvidencePage::display(const QJsonObject &r) {
     if (!deck_) return;
     detail_->show();
     int messages = 0, read = 0;
+    bool attention = false;
     for (int i = 0; i < views_.size(); ++i) {
         const auto &report = views_.at(i)->report();
         const int open = report.count(diag::Level::Review) + report.count(diag::Level::Attention);
         messages += open;
         const auto level = report.verdict();
         if (level != diag::Level::Unknown) ++read;
+        attention |= level == diag::Level::Attention;
         auto *cell = deck_->cells().at(i);
         if (level == diag::Level::Attention) cell->setResult(tr("%1 to review").arg(open), theme::DANGER);
         else if (level == diag::Level::Review) cell->setResult(tr("%1 to review").arg(open), theme::WARN);
         else if (level == diag::Level::Ok) cell->setResult(tr("Clean"), theme::OK);
         else cell->setResult(level == diag::Level::Unknown ? tr("Not available") : diag::levelName(level), theme::FG_DIM);
     }
-    deck_->seal()->setMark(messages ? healthboard::Mark::Watch : healthboard::Mark::Look);
-    deck_->say(messages == 1 ? tr("1 finding to review") : messages ? tr("%1 findings to review").arg(messages) : tr("Nothing to review"), {});
+    deck_->seal()->setMark(attention ? healthboard::Mark::Problem : messages ? healthboard::Mark::Watch : read ? healthboard::Mark::Look : healthboard::Mark::Unknown);
+    deck_->say(messages == 1 ? tr("1 finding to review") : messages ? tr("%1 findings to review").arg(messages)
+               : read ? tr("Nothing to review") : tr("No component could be read"), {});
     status_->setText(tr("%1 of %2 components read").arg(read).arg(views_.size()) + QStringLiteral(" · ") + status_->text());
     syncDeck();
 }

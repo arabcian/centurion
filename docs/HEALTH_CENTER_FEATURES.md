@@ -22,6 +22,12 @@ Code: `gui/src/healthcenter*.{h,cpp}` (reports, Qt Core only), `gui/src/healthsa
 
 The existing targets `page:investigations`, `page:evidence`, `page:runtimehealth` and `page:boot` address the four Diagnostics tabs. Previous favorites and the saved Health page keep their keys.
 
+## System Information
+
+`page:sysinfo` (Health → Start) shows what the computer is, one card per area. `systeminfo.cpp` reads sysfs, procfs and pci.ids on a worker
+and starts no program: a sleeping dGPU is described by the identifiers the kernel keeps in memory. File system sizes are asked only for
+local block devices, because a network mount can block. Rows marked `local` (addresses) are left out of *Copy All*.
+
 ## Check groups
 
 | Section | Codes |
