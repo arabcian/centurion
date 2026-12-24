@@ -2035,7 +2035,15 @@ fn wait_for_game(mut child: std::process::Child) -> i32 {
     let pid = child.id() as i32;
     let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
     let fd = (raw >= 0).then(|| unsafe { OwnedFd::from_raw_fd(raw as i32) });
-    loop {
+    // Blocked except inside ppoll(): a signal between the check below and the wait is not missed.
+    let mut blocked: libc::sigset_t = unsafe { std::mem::zeroed() };
+    let mut before: libc::sigset_t = unsafe { std::mem::zeroed() };
+    unsafe {
+        libc::sigemptyset(&mut blocked);
+        for sig in WRAP_SIGNALS { libc::sigaddset(&mut blocked, sig); }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut before);
+    }
+    let code = loop {
         let pending = WRAP_PENDING.swap(0, Ordering::SeqCst);
         for sig in WRAP_SIGNALS {
             if pending & (1 << sig) == 0 { continue; }
@@ -2047,12 +2055,20 @@ fn wait_for_game(mut child: std::process::Child) -> i32 {
             }
         }
         match child.try_wait() {
-            Ok(Some(st)) => return st.code().unwrap_or(1),
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Ok(Some(st)) => break st.code().unwrap_or(1),
+            Ok(None) => {
+                // The game's end or a signal wakes this at once. The time limit covers a signal that another
+                // thread of this process received; without a pidfd it is the old polling interval.
+                let mut wait = libc::pollfd { fd: fd.as_ref().map_or(-1, |fd| fd.as_raw_fd()), events: libc::POLLIN, revents: 0 };
+                let limit = if fd.is_some() { libc::timespec { tv_sec: 2, tv_nsec: 0 } } else { libc::timespec { tv_sec: 0, tv_nsec: 100_000_000 } };
+                unsafe { libc::ppoll(&mut wait, 1, &limit, &before); }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return 1,
+            Err(_) => break 1,
         }
-    }
+    };
+    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &before, std::ptr::null_mut()); }
+    code
 }
 
 fn wrap(args: &[String]) -> i32 {
