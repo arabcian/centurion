@@ -92,13 +92,13 @@ static QIcon brandIcon(const QString &name) {
     if (!f.open(QIODevice::ReadOnly)) return {};
     QByteArray svg = f.readAll();
     if (theme::experimentalEnabled()) {
-        // The helmet's steel takes the accent, never darker than its eyes and outline can stand out from.
-        // The crest and the gold are the same in every theme.
-        static constexpr float STEEL_LIGHTNESS = 0.66f;
-        QColor steel = QColor(QLatin1String(theme::ACCENT)).toHsl();
-        if (steel.lightnessF() < STEEL_LIGHTNESS)
-            steel = QColor::fromHslF(std::max(0.f, float(steel.hslHueF())), steel.hslSaturationF(), STEEL_LIGHTNESS);
-        svg.replace("#9fbfd4", steel.name().toLatin1()).replace("#33445a", theme::BG4).replace("#131a24", theme::BG0);
+        // The helmet and the frame take the accent, never too dark for the lines drawn on them.
+        // The crest is the same in every theme.
+        static constexpr float MIN_LIGHTNESS = 0.66f;
+        QColor metal = QColor(QLatin1String(theme::ACCENT)).toHsl();
+        if (metal.lightnessF() < MIN_LIGHTNESS)
+            metal = QColor::fromHslF(std::max(0.f, float(metal.hslHueF())), metal.hslSaturationF(), MIN_LIGHTNESS);
+        svg.replace("#eba55b", metal.name().toLatin1()).replace("#33445a", theme::BG4).replace("#131a24", theme::BG0);
         if (QColor(QLatin1String(theme::BG0)).lightnessF() > 0.5) svg.replace("#0a0e14", theme::BORDER);  // the lower edge of a light tile
     } else {
         svg.replace("#eba55b", theme::ACCENT).replace("#191a1e", theme::BG1);
