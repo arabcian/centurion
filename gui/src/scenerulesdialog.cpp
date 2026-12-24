@@ -5,7 +5,6 @@
 #include "mainwindow.h"
 #include "pageparts.h"
 #include "presetapprovals.h"
-#include "presetstorage.h"
 #include "sceneicons.h"
 #include "theme.h"
 
@@ -136,7 +135,7 @@ SceneRulesDialog::SceneRulesDialog(MainWindow *win, SceneEngine *engine, Store s
     head->addWidget(state_);
     page->addLayout(head);
     auto *about = new QLabel(tr("On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again."));
-    about->setProperty("role", "sensorName");
+    about->setProperty("role", "sensorDetail");
     about->setWordWrap(true);
     page->addWidget(about);
 
@@ -234,7 +233,8 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
     row->number->setProperty("role", "limitName");
     row->number->setFixedWidth(20);
     row->when = new QuietBox;
-    row->when->addItems({tr("Any GameMode game"), tr("An app is running"), tr("A specific GameMode game")});
+    row->when->addItems({tr("Any game"), tr("App"), tr("One game")});
+    row->when->setToolTip(tr("Games are the ones that GameMode reports."));
     row->when->setCurrentIndex(kind);
     auto *fresh = new FreshBox;
     row->app = fresh;
@@ -247,7 +247,7 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
     row->status = new QLabel;
     row->status->setProperty("role", "sensorDetail");
     row->status->setAlignment(Qt::AlignCenter);
-    row->status->setFixedWidth(132);
+    row->status->setFixedWidth(126);
     row->notes = new QLabel;
     row->notes->setProperty("role", "sensorDetail");
     row->notes->setTextFormat(Qt::RichText);
@@ -263,13 +263,13 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
     int column = 0;
     for (QWidget *w : std::initializer_list<QWidget *>{row->number, row->when, row->app, arrow, row->scene, row->status, pageparts::strip({row->up, row->down, drop}, 0)})
         grid->addWidget(w, 0, column++);
-    for (QComboBox *box : std::initializer_list<QComboBox *>{row->when, row->app, row->scene}) {
+    for (QComboBox *box : std::initializer_list<QComboBox *>{row->app, row->scene}) {
         box->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        box->setMinimumWidth(120);
+        box->setMinimumWidth(100);
     }
-    grid->setColumnStretch(1, 11);
-    grid->setColumnStretch(2, 10);
-    grid->setColumnStretch(4, 10);
+    row->when->setFixedWidth(136);
+    grid->setColumnStretch(2, 12);
+    grid->setColumnStretch(4, 11);
     grid->addWidget(row->notes, 1, 1, 1, 6);
 
     // Every saved scene, in the order of the Scenes page; then a plain one for each power profile that has none.
@@ -279,7 +279,7 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
         const auto saved = scenes::load(name);
         if (!saved) continue;
         const auto resolved = scenes::resolve(*saved);
-        row->scene->addItem(sceneicons::sceneIcon(saved->studio.value("icon").toString(), sceneicons::color(saved->studio)), presetstorage::label(name), name);
+        row->scene->addItem(sceneicons::sceneIcon(saved->studio.value("icon").toString(), sceneicons::color(saved->studio)), name, name);
         if (resolved && !resolved->platformProfile.isEmpty()) {
             row->scene->setItemData(row->scene->count() - 1, HomeTab::profileLabel(resolved->platformProfile), Qt::ToolTipRole);
             covered.insert(resolved->platformProfile);

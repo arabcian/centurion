@@ -5263,6 +5263,9 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <source>Set up backups, scenes, game launch and health alerts.</source>
             <translation>Yedekleri, sahneleri, oyun başlatmayı ve sağlık uyarılarını ayarlayın.</translation>
         </message>
+        <message><source>Resume automatic scenes</source><translation>Otomatik sahneleri sürdür</translation></message>
+        <message><source>Automatic scenes paused</source><translation>Otomatik sahneler duraklatıldı</translation></message>
+        <message><source>&lt;b&gt;Automatic scenes paused&lt;/b&gt; — %1.</source><translation>&lt;b&gt;Otomatik sahneler duraklatıldı&lt;/b&gt;: %1.</translation></message>
     </context>
     <context>
         <name>LineChart</name>
@@ -9623,6 +9626,14 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
         <message><source>App and game rules…</source><translation>Uygulama ve oyun kuralları…</translation></message>
         <message><source>Show in games (MangoHud)</source><translation>Oyunlarda göster (MangoHud)</translation></message>
         <message><source>Apply scene</source><translation>Sahneyi uygula</translation></message>
+        <message><source>On AC power, applies a scene while an app or game runs and the scene before it when the app closes.</source><translation>Adaptördeyken bir uygulama ya da oyun çalışınca bir sahne uygular, kapanınca önceki sahneye döner.</translation></message>
+        <message><source>On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again. GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it.</source><translation>Adaptördeyken eşleşen ilk kural kendi sahnesini uygular. Uygulama kapanınca önceki sahne yeniden uygulanır. GameMode, Feral GameMode isteyen oyunlarla eşleşir. Bir satırı taşımak ya da kaldırmak için numarasından seçin.</translation></message>
+        <message><source>Use these rules</source><translation>Bu kuralları kullan</translation></message>
+        <message><source>%1 (%2, not available here)</source><translation>%1 (%2, burada yok)</translation></message>
+        <message><source>Rule %1 needs a saved scene and, when required, an exact process name of at most 15 UTF-8 bytes.</source><translation>Kural %1 için kayıtlı bir sahne ve gerekiyorsa en çok 15 UTF-8 baytlık tam bir işlem adı gerekir.</translation></message>
+        <message><source>cooling: %1 for now</source><translation>soğutma: şimdilik %1</translation></message>
+        <message><source>Apply a scene while an app or game runs.</source><translation>Bir uygulama ya da oyun çalışırken sahne uygulayın.</translation></message>
+        <message><source>Rule %1 · %2</source><translation>Kural %1 · %2</translation></message>
     </context>
     <context>
         <name>SleepPage</name>
@@ -37033,6 +37044,27 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>skipped (the NVIDIA tab is still busy after waiting)</source>
             <translation>atlandı (NVIDIA sekmesi beklemeden sonra hâlâ meşgul)</translation>
         </message>
+        <message><source>Rules are off</source><translation>Kurallar kapalı</translation></message>
+        <message><source>Scenes are paused</source><translation>Sahneler duraklatıldı</translation></message>
+        <message><source>Waiting for AC power</source><translation>Adaptörün takılması bekleniyor</translation></message>
+        <message><source>Waiting for a stable power source</source><translation>Güç kaynağının sabitlenmesi bekleniyor</translation></message>
+        <message><source>Waiting for the login scene to prove stable</source><translation>Oturum açılış sahnesinin kararlı olduğunun anlaşılması bekleniyor</translation></message>
+        <message><source>Waiting for the calibration to end</source><translation>Kalibrasyonun bitmesi bekleniyor</translation></message>
+        <message><source>Game Launch manages the scene of this game</source><translation>Bu oyunun sahnesini Oyun başlatma yönetiyor</translation></message>
+        <message><source>Held after a crash · resume on Overview</source><translation>Çökmeden sonra bekletiliyor · Genel Bakış&apos;tan sürdürün</translation></message>
+        <message><source>Waiting for the machine to cool down</source><translation>Makinenin soğuması bekleniyor</translation></message>
+        <message><source>Waiting for the high load scene to end</source><translation>Yüksek yük sahnesinin bitmesi bekleniyor</translation></message>
+        <message><source>Apply a scene first, so there is one to return to</source><translation>Önce bir sahne uygulayın, dönülecek sahne yok</translation></message>
+        <message><source>You chose another scene · the rule waits until the app closes</source><translation>Başka bir sahne seçtiniz · kural, uygulama kapanana kadar bekler</translation></message>
+        <message><source>%1 cannot be applied: %2</source><translation>%1 uygulanamıyor: %2</translation></message>
+        <message><source>%1 could not be applied · see Execution Log</source><translation>%1 uygulanamadı · Yürütme günlüğüne bakın</translation></message>
+        <message><source>Rule active: %1 · returns to %2</source><translation>Kural etkin: %1 · sonra %2</translation></message>
+        <message><source>Watching · no rule matches</source><translation>İzleniyor · eşleşen kural yok</translation></message>
+        <message><source>the scene no longer exists</source><translation>sahne artık yok</translation></message>
+        <message><source>The app rule ended, but scene &apos;%1&apos; is missing or unusable and there is no AC scene. &apos;%2&apos; stays active.</source><translation>Uygulama kuralı bitti, ancak &apos;%1&apos; sahnesi yok ya da kullanılamıyor ve adaptör sahnesi seçilmemiş. &apos;%2&apos; etkin kalıyor.</translation></message>
+        <message><source>a CPU trial is running</source><translation>bir CPU denemesi sürüyor</translation></message>
+        <message><source>The app rule ended, but scene &apos;%1&apos; could not be applied. Apply it by hand; &apos;%2&apos; stays recorded as active.</source><translation>Uygulama kuralı bitti, ancak &apos;%1&apos; sahnesi uygulanamadı. Elle uygulayın; &apos;%2&apos; etkin olarak kayıtlı kalıyor.</translation></message>
+        <message><source>the crash guard could not be armed</source><translation>çökme koruması kurulamadı</translation></message>
     </context>
 <context>
     <name>FirewallDiff</name>
@@ -50769,5 +50801,174 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
         <message><source>Better</source><translation>Daha iyi</translation></message>
         <message><source>90% range</source><translation>% 90 aralığı</translation></message>
         <message><source>Nothing to show for this choice.</source><translation>Bu seçim için gösterilecek bir şey yok.</translation></message>
+    </context>
+    <context>
+        <name>SceneOptionsDialog</name>
+        <message><source>No shell is used, so signs such as ~ | ; $ &apos; are passed on as text. For a shell write: sh -c &quot;…&quot;</source><translation>Kabuk kullanılmaz, bu yüzden ~ | ; $ &apos; gibi işaretler metin olarak iletilir. Kabuk için şöyle yazın: sh -c &quot;…&quot;</translation></message>
+        <message><source>Program not found: %1</source><translation>Program bulunamadı: %1</translation></message>
+        <message><source>Scene options · %1</source><translation>Sahne seçenekleri · %1</translation></message>
+        <message><source>Cancel</source><translation>İptal</translation></message>
+        <message><source>OK</source><translation>Tamam</translation></message>
+        <message><source>Stored when you press Save on the Scenes page.</source><translation>Sahneler sayfasında Kaydet&apos;e bastığınızda saklanır.</translation></message>
+        <message><source>This scene is locked. Unlock it on the Scenes page to change it.</source><translation>Bu sahne kilitli. Değiştirmek için Sahneler sayfasında kilidini açın.</translation></message>
+        <message><source>Unchanged</source><translation>Değiştirme</translation></message>
+        <message><source>%1 (missing)</source><translation>%1 (bulunamadı)</translation></message>
+        <message><source>Card</source><translation>Kart</translation></message>
+        <message><source>How the scene looks in the list, in the tray and in its overlay.</source><translation>Sahnenin listede, tepside ve ekran bildiriminde nasıl göründüğü.</translation></message>
+        <message><source>Own color…</source><translation>Kendi renginiz…</translation></message>
+        <message><source>Own color</source><translation>Kendi renginiz</translation></message>
+        <message><source>Show an overlay when the scene is applied</source><translation>Sahne uygulanınca ekranda bildirim göster</translation></message>
+        <message><source> s</source><translation> sn</translation></message>
+        <message><source>Overlay duration (s)</source><translation>Ekran bildirimi süresi (sn)</translation></message>
+        <message><source>Show example</source><translation>Örnek göster</translation></message>
+        <message><source>Layers</source><translation>Katmanlar</translation></message>
+        <message><source>Build this scene on others: a later scene wins over an earlier one, and this scene wins over all.
+Commands, shortcut, card and rules are never taken over.</source><translation>Bu sahneyi başkalarının üzerine kurun: sonraki sahne öncekini, bu sahne hepsini geçersiz kılar.
+Komutlar, kısayol, kart ve kurallar hiçbir zaman alınmaz.</translation></message>
+        <message><source>Applied in this order</source><translation>Uygulama sırası</translation></message>
+        <message><source>Add scene</source><translation>Sahne ekle</translation></message>
+        <message><source>This scene ends up with</source><translation>Bu sahnenin sonucu</translation></message>
+        <message><source>Setting</source><translation>Ayar</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>From</source><translation>Kaynak</translation></message>
+        <message><source>No other scene can be added</source><translation>Eklenebilecek başka sahne yok</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Remove</source><translation>Kaldır</translation></message>
+        <message><source>This scene</source><translation>Bu sahne</translation></message>
+        <message><source>Nothing yet</source><translation>Henüz bir şey yok</translation></message>
+        <message><source>Devices</source><translation>Aygıtlar</translation></message>
+        <message><source>What the scene sets on the screen and the keyboard besides the choices of the Scenes page.</source><translation>Sahnenin, Sahneler sayfasındaki seçimlerin yanında ekranda ve klavyede ayarladıkları.</translation></message>
+        <message><source>%1 (now)</source><translation>%1 (şu an)</translation></message>
+        <message><source>%1 (not offered now)</source><translation>%1 (şu an sunulmuyor)</translation></message>
+        <message><source>Resolution and Hz</source><translation>Çözünürlük ve Hz</translation></message>
+        <message><source>Scale</source><translation>Ölçek</translation></message>
+        <message><source>On</source><translation>Açık</translation></message>
+        <message><source>Off</source><translation>Kapalı</translation></message>
+        <message><source>HDR</source><translation>HDR</translation></message>
+        <message><source>This screen or desktop does not offer HDR.</source><translation>Bu ekran ya da masaüstü HDR sunmuyor.</translation></message>
+        <message><source>Panel (EDID)</source><translation>Panel (EDID)</translation></message>
+        <message><source>Color source</source><translation>Renk kaynağı</translation></message>
+        <message><source>This screen or desktop does not offer a color source.</source><translation>Bu ekran ya da masaüstü renk kaynağı seçimi sunmuyor.</translation></message>
+        <message><source>Reacts to sound</source><translation>Sese tepki verenler</translation></message>
+        <message><source>Reacts to the screen</source><translation>Ekrana tepki verenler</translation></message>
+        <message><source>Reacts to the computer</source><translation>Bilgisayara tepki verenler</translation></message>
+        <message><source>Live effect</source><translation>Canlı efekt</translation></message>
+        <message><source>AMD GPU trial</source><translation>AMD GPU denemesi</translation></message>
+        <message><source>Needs Apply by hand, and a confirmation on the AMD GPU page.</source><translation>Elle uygulamayı ve AMD GPU sayfasında onayı gerektirir.</translation></message>
+        <message><source>Actions</source><translation>Eylemler</translation></message>
+        <message><source>Commands in the order they run. They run as your user, and each one has to be approved once by applying the scene by hand.</source><translation>Komutlar çalıştıkları sırayla durur. Kendi kullanıcınızla çalışırlar ve her biri, sahne bir kez elle uygulanarak onaylanmalıdır.</translation></message>
+        <message><source>Program and its arguments</source><translation>Program ve argümanları</translation></message>
+        <message><source>Before the settings</source><translation>Ayarlardan önce</translation></message>
+        <message><source>None. It is set on the Scenes page.</source><translation>Yok. Sahneler sayfasında ayarlanır.</translation></message>
+        <message><source>This one is set on the Scenes page.</source><translation>Bu komut Sahneler sayfasında ayarlanır.</translation></message>
+        <message><source>Run command</source><translation>Komut çalıştır</translation></message>
+        <message><source>After success</source><translation>Başarıdan sonra</translation></message>
+        <message><source>If a step fails</source><translation>Bir adım başarısız olursa</translation></message>
+        <message><source>When another scene replaces it</source><translation>Yerine başka sahne geçince</translation></message>
+        <message><source>When returning to it</source><translation>Bu sahneye dönülünce</translation></message>
+        <message><source>If a step fails, restore the power profile and the screen brightness</source><translation>Bir adım başarısız olursa güç profilini ve ekran parlaklığını geri yükle</translation></message>
+        <message><source>Adaptive</source><translation>Uyarlanabilir</translation></message>
+        <message><source>On AC, steps down to Balanced after 6 s above either limit and back after 60 s at 6 °C below both.
+Pausing the automatic scenes pauses this too.</source><translation>Adaptördeyken sınırlardan biri 6 sn aşılınca Dengeli&apos;ye iner, ikisinin de 6 °C altında 60 sn kalınca geri döner.
+Otomatik sahneler duraklatılınca bu da duraklar.</translation></message>
+        <message><source>Step down when it gets hot</source><translation>Isınınca profili düşür</translation></message>
+        <message><source>Temperature control</source><translation>Sıcaklık denetimi</translation></message>
+        <message><source>CPU limit</source><translation>CPU sınırı</translation></message>
+        <message><source>GPU limit</source><translation>GPU sınırı</translation></message>
+        <message><source>High load scene</source><translation>Yüksek yük sahnesi</translation></message>
+        <message><source>On AC with the battery above 20 %: enters after 15 s above 65 % GPU load, returns after 60 s below 20 %. Both scenes need a power profile.</source><translation>Adaptörde ve pil yüzde 20 üzerindeyken: GPU yükü 15 sn yüzde 65 üzerinde kalınca geçer, 60 sn yüzde 20 altında kalınca döner. İki sahnenin de güç profili olmalıdır.</translation></message>
+        <message><source>Has no effect here: no GPU on this machine reports its load.</source><translation>Burada etkisi yok: bu makinede yükünü bildiren bir GPU yok.</translation></message>
+        <message><source>any game</source><translation>herhangi bir oyun</translation></message>
+        <message><source>rule %1 (%2)</source><translation>kural %1 (%2)</translation></message>
+        <message><source>AC scene</source><translation>Adaptör sahnesi</translation></message>
+        <message><source>battery scene</source><translation>Pil sahnesi</translation></message>
+        <message><source>high load scene of %1</source><translation>%1 için yüksek yük sahnesi</translation></message>
+        <message><source>layers of %1</source><translation>%1 katmanları</translation></message>
+        <message><source>Nothing: it is only applied by hand.</source><translation>Hiçbir şey: yalnız elle uygulanır.</translation></message>
+        <message><source>Used by</source><translation>Kullananlar</translation></message>
+        <message><source>Now %1 °C</source><translation>Şu an %1 °C</translation></message>
+        <message><source>Highest in the last hour %1 °C</source><translation>Son bir saatin en yükseği %1 °C</translation></message>
+        <message><source>No reading yet</source><translation>Henüz ölçüm yok</translation></message>
+        <message><source>Use WIDTHxHEIGHT@HZ, for example 1920x1080@60.</source><translation>GENİŞLİKxYÜKSEKLİK@HZ biçimini kullanın, örneğin 1920x1080@60.</translation></message>
+        <message><source>Used instead of the refresh rate on the Scenes page (%1 Hz).</source><translation>Sahneler sayfasındaki yenileme hızının (%1 Hz) yerine kullanılır.</translation></message>
+        <message><source>Works with this scene (%1).</source><translation>Bu sahnede çalışır (%1).</translation></message>
+        <message><source>Has no effect: this scene sets no power profile.</source><translation>Etkisi yok: bu sahne güç profili ayarlamıyor.</translation></message>
+        <message><source>Has no effect: this scene uses %1.</source><translation>Etkisi yok: bu sahnenin güç profili %1.</translation></message>
+        <message><source>Only Performance and Balanced Performance are stepped down.</source><translation>Yalnız Performans ve Dengeli Performans düşürülür.</translation></message>
+        <message><source>In Custom, set the CPU and GPU temperature in the firmware limits instead.</source><translation>Özel profilde bunun yerine donanım yazılımı sınırlarındaki CPU ve GPU sıcaklığını ayarlayın.</translation></message>
+        <message><source>Something here has to be corrected</source><translation>Burada düzeltilmesi gereken bir şey var</translation></message>
+        <message><source>Has settings</source><translation>Ayarı var</translation></message>
+    </context>
+    <context>
+        <name>SceneRulesDialog</name>
+        <message><source>Automatic app and game rules</source><translation>Otomatik uygulama ve oyun kuralları</translation></message>
+        <message><source>Use these rules</source><translation>Bu kuralları kullan</translation></message>
+        <message><source>On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again.</source><translation>Adaptördeyken eşleşen ilk kural kendi sahnesini uygular. Uygulama kapanınca önceki sahne yeniden uygulanır.</translation></message>
+        <message><source>No rules yet. A rule applies one of your scenes while an app or a game runs.</source><translation>Henüz kural yok. Kural, bir uygulama ya da oyun çalışırken sahnelerinizden birini uygular.</translation></message>
+        <message><source>Add rule</source><translation>Kural ekle</translation></message>
+        <message><source>Cancel</source><translation>İptal</translation></message>
+        <message><source>Save</source><translation>Kaydet</translation></message>
+        <message><source>Any game</source><translation>Her oyun</translation></message>
+        <message><source>App</source><translation>Uygulama</translation></message>
+        <message><source>One game</source><translation>Bir oyun</translation></message>
+        <message><source>Games are the ones that GameMode reports.</source><translation>Oyunlar, GameMode&apos;un bildirdikleridir.</translation></message>
+        <message><source>Pick a running app, or type its process name. Upper and lower case count.</source><translation>Çalışan bir uygulama seçin ya da işlem adını yazın. Büyük ve küçük harf ayrımı vardır.</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Remove rule</source><translation>Kuralı kaldır</translation></message>
+        <message><source>Choose a scene…</source><translation>Bir sahne seçin…</translation></message>
+        <message><source>Create a %1 scene</source><translation>%1 sahnesi oluştur</translation></message>
+        <message><source>%1 (missing)</source><translation>%1 (bulunamadı)</translation></message>
+        <message><source>Every game</source><translation>Bütün oyunlar</translation></message>
+        <message><source>App or process name</source><translation>Uygulama ya da işlem adı</translation></message>
+        <message><source>Shortened to 15 bytes: Linux keeps no more of a process name.</source><translation>15 bayta kısaltıldı: Linux işlem adının fazlasını tutmaz.</translation></message>
+        <message><source>%1 (%2)</source><translation>%1 (%2)</translation></message>
+        <message><source>Start the app once to pick it here</source><translation>Burada seçmek için uygulamayı bir kez açın</translation></message>
+        <message><source>Not running</source><translation>Çalışmıyor</translation></message>
+        <message><source>Matches · rule %1 wins</source><translation>Eşleşti · önce kural %1</translation></message>
+        <message><source>Active</source><translation>Etkin</translation></message>
+        <message><source>Matches</source><translation>Eşleşti</translation></message>
+        <message><source>Could not save rules: %1</source><translation>Kurallar kaydedilemedi: %1</translation></message>
+    </context>
+    <context>
+        <name>scenechecks</name>
+        <message><source>Power profile</source><translation>Güç profili</translation></message>
+        <message><source>Fan curve</source><translation>Fan eğrisi</translation></message>
+        <message><source>Fan boost</source><translation>Fan artırımı</translation></message>
+        <message><source>CPU curve</source><translation>CPU eğrisi</translation></message>
+        <message><source>GPU curve</source><translation>GPU eğrisi</translation></message>
+        <message><source>Optimizations</source><translation>Optimizasyonlar</translation></message>
+        <message><source>Keyboard lighting</source><translation>Klavye aydınlatması</translation></message>
+        <message><source>Lighting brightness</source><translation>Aydınlatma parlaklığı</translation></message>
+        <message><source>4-zone lighting</source><translation>4 bölge aydınlatma</translation></message>
+        <message><source>Keyboard backlight</source><translation>Klavye arka ışığı</translation></message>
+        <message><source>Live effect</source><translation>Canlı efekt</translation></message>
+        <message><source>Screen brightness</source><translation>Ekran parlaklığı</translation></message>
+        <message><source>Refresh rate</source><translation>Yenileme hızı</translation></message>
+        <message><source>Resolution and Hz</source><translation>Çözünürlük ve Hz</translation></message>
+        <message><source>Scale</source><translation>Ölçek</translation></message>
+        <message><source>HDR</source><translation>HDR</translation></message>
+        <message><source>Color source</source><translation>Renk kaynağı</translation></message>
+        <message><source>Panel Over Drive</source><translation>Panel tepki süresi hızlandırma</translation></message>
+        <message><source>AMD GPU trial</source><translation>AMD GPU denemesi</translation></message>
+        <message><source>Command</source><translation>Komut</translation></message>
+        <message><source>Restore originals</source><translation>Orijinalleri geri yükle</translation></message>
+        <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>On</source><translation>Açık</translation></message>
+        <message><source>Off</source><translation>Kapalı</translation></message>
+        <message><source>Auto</source><translation>Otomatik</translation></message>
+        <message><source>Panel (EDID)</source><translation>Panel (EDID)</translation></message>
+        <message><source>Rule %1 needs an app.</source><translation>Kural %1 için bir uygulama seçin.</translation></message>
+        <message><source>Rule %1 never acts: rule %2 already covers it. Move it above that rule or remove it.</source><translation>Kural %1 hiç çalışmaz: kural %2 onu zaten kapsıyor. O kuralın üstüne taşıyın ya da kaldırın.</translation></message>
+        <message><source>GameMode (gamemoded) is not installed, so this never matches.</source><translation>GameMode (gamemoded) kurulu değil, bu yüzden hiç eşleşmez.</translation></message>
+        <message><source>Rule %1 needs a scene.</source><translation>Kural %1 için bir sahne seçin.</translation></message>
+        <message><source>Rule %1: scene %2 no longer exists.</source><translation>Kural %1: %2 sahnesi artık yok.</translation></message>
+        <message><source>Rule %1: scene %2 cannot be used (%3).</source><translation>Kural %1: %2 sahnesi kullanılamıyor (%3).</translation></message>
+        <message><source>The power profile %1 is not available here.</source><translation>%1 güç profili bu makinede yok.</translation></message>
+        <message><source>Apply %1 once by hand: a rule never approves new limits, curves or commands.</source><translation>%1 sahnesini bir kez elle uygulayın: kural yeni sınırları, eğrileri ya da komutları onaylamaz.</translation></message>
+        <message><source>The AMD GPU trial is left out: it needs Apply by hand.</source><translation>AMD GPU denemesi atlanır: elle uygulanması gerekir.</translation></message>
+        <message><source>Stays after the app closes, because %1 does not set it: %2.</source><translation>%1 bunları ayarlamadığı için uygulama kapandıktan sonra kalır: %2.</translation></message>
+        <message><source>Its commands run each time and are not undone.</source><translation>Komutları her seferinde çalışır ve geri alınmaz.</translation></message>
     </context>
 </TS>

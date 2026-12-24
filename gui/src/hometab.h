@@ -72,6 +72,9 @@ public:
     QString limiterText() const;
     /// The EC's dGPU temperature while the GPU is awake and the sample is recent.
     std::optional<int> gpuTempC() const;
+    /// The last temperature the Home chart kept and the highest of the last hour. Asks nothing of the hardware.
+    struct RecentTemperature { std::optional<double> now, highest; };
+    RecentTemperature recentTemperature(bool cpu) const;
     // Keeps the EC stream running for ~10 s while the tab is hidden (scene thermal policy, renewed each tick).
     void wantGpuTemp();
     /// charge_types choices and the selected one ("Long_Life"); empty without charge_types.

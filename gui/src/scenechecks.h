@@ -20,7 +20,7 @@ struct Note {
 struct Machine {
     QStringList profiles;             // platform profiles offered here
     QSet<QString> waiting;            // scenes with values that were never applied by hand
-    std::optional<scenes::Scene> base;  // resolved scene a rule would return to now
+    std::optional<scenes::Scene> base;  // resolved scene a rule would return to now; without it nothing is said about the return
     bool gameMode = true;             // gamemoded is installed
 };
 

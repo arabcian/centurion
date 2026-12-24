@@ -30,6 +30,22 @@ void ScenesTab::decorateCard(QListWidgetItem *item, const Scene &s) {
 void ScenesTab::editStudio() {
     if (loaded_.name.isEmpty()) return;
     const auto revision = editorRevision_;
+    const auto cannotStore = [this,revision](QWidget *window) {
+        if (revision != editorRevision_ || scenes::locked(loaded_.name)) {
+            QMessageBox::warning(window,tr("Scene options"),tr("The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again."));
+            return true;
+        }
+        return false;
+    };
+    if (theme::experimentalEnabled()) {
+        SceneOptionsDialog(win_,eng_,fromEditor(),display_,[&](const QJsonObject &options,QWidget *window) {
+            if (cannotStore(window)) return false;
+            studio_ = options;
+            updateDirty();
+            return true;
+        },this).exec();
+        return;
+    }
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Scene options · %1").arg(loaded_.name));
     dialog.resize(650,495);
@@ -170,10 +186,7 @@ void ScenesTab::editStudio() {
     connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     buttons->button(QDialogButtonBox::Ok)->setEnabled(!scenes::locked(loaded_.name));
     connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
-        if (revision != editorRevision_ || scenes::locked(loaded_.name)) {
-            QMessageBox::warning(&dialog,tr("Scene options"),tr("The scene editor was reloaded or the scene was locked while this window was open, so these options cannot be stored. Note them, then close this window and open Scene options again."));
-            return;
-        }
+        if (cannotStore(&dialog)) return;
         auto o = studio_;
         for (auto it=choices.begin();it!=choices.end();++it) {
             const auto value = it.value()->currentData().toString();
@@ -213,20 +226,12 @@ void ScenesTab::healthReport() {
     const auto all = scenes::names();
     for (const auto &name : {config.onAc,config.onBattery})
         if (!name.isEmpty() && !all.contains(name)) warnings << tr("Missing power-source scene · %1").arg(name);
-    for (int i = 0; i < config.rules.size(); ++i) {
-        const auto &r = config.rules[i];
-        const auto target = scenes::load(r.scene);
-        if (!target || !scenes::resolve(*target)) warnings << tr("Rule %1 · missing or unusable scene %2").arg(i+1).arg(r.scene);
-        for (int j = 0; j < i; ++j) {
-            const auto &higher = config.rules[j];
-            const bool same = higher.process == r.process;
-            const bool covers = higher.gameMode == r.gameMode && (same || (higher.gameMode && higher.process.isEmpty()));
-            const bool overlaps = higher.gameMode != r.gameMode && (same || higher.process.isEmpty() || r.process.isEmpty());
-            if (covers || (overlaps && higher.scene != r.scene))
-                warnings << tr("Rules %1 / %2 · %3 · %4 wins").arg(j+1).arg(i+1)
-                    .arg(covers ? tr("shadowed") : tr("process and GameMode overlap"), higher.scene);
-        }
-    }
+    scenechecks::Machine machine;
+    machine.profiles = win_->home()->offeredProfiles();
+    machine.gameMode = !QStandardPaths::findExecutable(QStringLiteral("gamemoded")).isEmpty();
+    const auto notes = scenechecks::rules(config.rules,machine);
+    for (int i = 0; i < notes.size(); ++i)
+        for (const auto &note : notes[i]) warnings << (note.error ? note.text : tr("Rule %1 · %2").arg(i+1).arg(note.text));
     QMap<QString,QString> bindings;
     for (const auto &name : all) {
         auto draft = scenes::load(name);

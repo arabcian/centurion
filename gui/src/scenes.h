@@ -112,6 +112,8 @@ void dropStaleLock(const QString &name);
 bool gpuLoadReadable();
 /// centurion-display (internal-panel refresh rate and brightness; runs as the user).
 QString displayTool();
+/// The overlay of a scene with these options, whether they switch it on or not. Applies nothing.
+void showOverlayExample(const QString &name, QJsonObject studio);
 QString outcomeLabel(const QString &state);
 /// How a step name reads on screen. The name itself stays English: the Execution Log and the policy compare it.
 QString stepLabel(const QString &step);

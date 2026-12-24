@@ -245,8 +245,29 @@ static void sceneToast(const QString &name, const QJsonObject &options, bool suc
     tile->setGeometry(18, (toast->height() - 44) / 2, 44, 44);
     const auto area = QGuiApplication::primaryScreen()->availableGeometry();
     toast->move(area.center().x() - toast->width()/2, area.top() + 48);
+#ifdef CENTURION_LAYER_SHELL
+    // On Wayland a window cannot place itself: Plasma puts this one at the top in the middle, over the other windows.
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
+        && qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains(QStringLiteral("KDE"), Qt::CaseInsensitive)) {
+        toast->winId();
+        using Layer = LayerShellQt::Window;
+        auto *layer = Layer::get(toast->windowHandle());
+        layer->setLayer(Layer::LayerOverlay);
+        layer->setWantsToBeOnActiveScreen(true);
+        layer->setAnchors(Layer::AnchorTop);
+        layer->setMargins(QMargins(0, 48, 0, 0));
+        layer->setExclusiveZone(0);
+        layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
+        layer->setScope(QStringLiteral("centurion-scene"));
+    }
+#endif
     toast->show();
     QTimer::singleShot(std::clamp(options.value("seconds").toInt(3),1,10)*1000, toast, &QObject::deleteLater);
+}
+
+void scenes::showOverlayExample(const QString &name, QJsonObject studio) {
+    studio.insert("osd", true);
+    sceneToast(name, studio, true);
 }
 
 void SceneEngine::commitStudio(const QString &previous, bool success) {
