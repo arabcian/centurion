@@ -1,5 +1,10 @@
 #include "pageparts.h"
 #include "bootpage.h"
+#include "bootwidgets.h"
+#include "cardgrid.h"
+#include "homeparts.h"
+#include "i18n.h"
+#include "verdict.h"
 #include "glyphs.h"
 #include "curvevalues.h"
 #include "flightrec.h"
@@ -37,6 +42,8 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QScrollBar>
+#include <QScrollArea>
+#include <QCheckBox>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <memory>
@@ -79,7 +86,7 @@ static QString lastCurvesText(const QJsonObject &c) {
     return p.join(QStringLiteral("; "));
 }
 
-BootPage::BootPage(QWidget *parent) : QWidget(parent) {
+BootPage::BootPage(QWidget *parent) : QWidget(parent), studio_(theme::experimentalEnabled()) {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
@@ -137,8 +144,8 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(highlightBar_);
 
     auto *tools = new QHBoxLayout;
-    tools->addWidget(new QLabel(tr("Show:")));
-    filter_ = new QComboBox;
+    if (!studio_) tools->addWidget(new QLabel(tr("Show:")));
+    filter_ = studio_ ? new homeparts::SegmentCombo : new QComboBox;
     filter_->addItem(tr("All boots"), QStringLiteral("all"));
     filter_->addItem(tr("Unclean only"), QStringLiteral("unclean"));
     filter_->addItem(tr("With kernel events"), QStringLiteral("events"));
@@ -162,13 +169,13 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     auto *exportButton = new QPushButton(tr("Export"));
     glyphs::button(exportButton, "export");
     auto *menu = new QMenu(exportButton);
-    menu->addAction(tr("Copy details"), this, [this] { QApplication::clipboard()->setText(detail_->toPlainText()); });
+    menu->addAction(tr("Copy details"), this, [this] { QApplication::clipboard()->setText(detailText(currentBoot())); });
     menu->addAction(tr("Save report…"), this, &BootPage::saveReport);
     exportButton->setMenu(menu);
     tools->addWidget(exportButton);
     if (!theme::experimentalEnabled()) root->addLayout(tools);
 
-    auto *split = new QSplitter(Qt::Vertical);
+    auto *split = split_ = new QSplitter(studio_ ? Qt::Horizontal : Qt::Vertical);
     list_ = new QTreeWidget;
     list_->setColumnCount(5);
     list_->setHeaderLabels({tr("Started"), tr("Lasted"), tr("Ended"), tr("Kernel Events"), tr("Curves in Effect")});
@@ -185,13 +192,14 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     split->setStretchFactor(0, 2);
     split->setStretchFactor(1, 3);
     root->addWidget(split, 1);
+    if (studio_) detail_->hide();
     const QString stateKey = workspace::key(theme::experimentalEnabled(), QStringLiteral("boot/view"));
     const auto saved = workspace::read(stateKey);
     const int filterIndex = filter_->findData(saved.value("filter").toString());
     if (filterIndex >= 0) filter_->setCurrentIndex(filterIndex);
     savedBoot_ = saved.value("boot").toString();
     if (!klogview::fullBootId(savedBoot_)) savedBoot_.clear();
-    workspace::rememberSplitter(split, workspace::key(theme::experimentalEnabled(), QStringLiteral("boot/splitter")));
+    workspace::rememberSplitter(split, workspace::key(studio_, studio_ ? QStringLiteral("boot/splitter_h") : QStringLiteral("boot/splitter")));
     connect(filter_, &QComboBox::currentIndexChanged, this, [this,stateKey]{
         applyFilter();
         auto state = workspace::read(stateKey); state.insert("filter",filter_->currentData().toString()); workspace::write(stateKey,state);
@@ -216,19 +224,244 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
     root->addWidget(hint);
-    if (theme::experimentalEnabled()) {
-        using namespace pageparts;
-        centred({info_, patterns_, hint});
-        root->insertLayout(0, tools);
-        root->setContentsMargins(8, 7, 8, 6);
-        root->setSpacing(theme::GAP_S);
-        for (QLabel *remark : {info_, patterns_, hint}) root->addWidget(remark);
-        filter_->setMinimumHeight(HEAD_ROW - 4);
-        tools->insertStretch(0, 1);
-        tools->addStretch(1);
-        filter_->setMinimumWidth(300);
-        finish(root, new ActionBar(settings, new Keys(bKlog_, primary(bRefresh), compare), exportButton));
+    if (studio_) {
+        delete hint;  // said by the calendar's legend
+        auto *keys = new pageparts::Keys(bKlog_, pageparts::primary(bRefresh), compare);
+        buildStudio(root, panel, settings, keys, exportButton);
+        delete tools;
+        delete top;
     }
+}
+
+// ── Experimental ────────────────────────────────────────────────────────────
+
+void BootPage::buildStudio(QVBoxLayout *root, QWidget *panel, QWidget *left, QWidget *keys, QWidget *right) {
+    using namespace pageparts;
+    while (QLayoutItem *item = root->takeAt(0)) if (!item->layout()) delete item;  // the two rows go with their layouts
+    root->setContentsMargins(8, 7, 8, 7);
+    root->setSpacing(theme::GAP_S);
+    for (QWidget *w : std::initializer_list<QWidget *>{info_, patterns_}) w->hide();
+    for (auto *l : findChildren<QLabel *>(QString(), Qt::FindDirectChildrenOnly)) if (l != info_ && l != patterns_) l->hide();
+    filter_->setItemText(0, tr("All"));
+    filter_->setItemText(1, tr("Without shutdown"));
+    filter_->setItemText(3, tr("With a curve"));
+    filter_->setMinimumHeight(HEAD_ROW - 4);
+    filter_->setFixedWidth(620);
+    filter_->setAccessibleName(tr("Boots to show"));
+    root->addWidget((new ActionBar(nullptr, filter_, nullptr))->bare(HEAD_ROW));
+
+    auto *tiles = new ReadingTiles;
+    tileRow_ = tiles;
+    auto *ring = new dials::Ring(theme::OK, 50);
+    cleanRing_ = [ring](double share) { ring->setValue(share < 0 ? std::nullopt : std::optional(share), share < 0 ? QString() : QStringLiteral("%1%").arg(int(share * 100 + 0.5))); };
+    for (const auto &[name, picture] : {std::pair<QString, QWidget *>{tr("Boots recorded"), nullptr}, {tr("Shut down normally"), ring}, {tr("Ended without shutdown"), nullptr},
+                                        {tr("Average session"), nullptr}, {tr("Longest session"), nullptr}, {tr("Crash records"), nullptr}}) {
+        auto *value = tiles->add(name, picture);
+        value->setTextFormat(Qt::RichText);
+        value->setMinimumWidth(1);
+        tiles_ << value;
+    }
+    root->addWidget(tiles);
+
+    strip_ = new verdict::Strip;
+    stripKey_ = new QPushButton;
+    strip_->addKey(stripKey_);
+    connect(stripKey_, &QPushButton::clicked, this, [this] { if (const auto act = stripAction_) act(); });
+    strip_->hide();
+    root->addWidget(strip_);
+
+    empty_ = new QLabel(tr("No boots recorded yet. The first entry appears after the next start."));
+    empty_->setObjectName(QStringLiteral("healthCard"));
+    empty_->setAlignment(Qt::AlignCenter);
+    empty_->setWordWrap(true);
+    empty_->hide();
+    root->addWidget(empty_, 1);
+
+    calendarCard_ = new QFrame;
+    calendarCard_->setObjectName(QStringLiteral("healthCard"));
+    auto *inside = new QVBoxLayout(calendarCard_);
+    inside->setContentsMargins(0, 0, 0, 0);
+    calendar_ = new bootwidgets::Calendar;
+    inside->addWidget(calendar_);
+    root->addWidget(calendarCard_);
+    connect(calendar_, &bootwidgets::Calendar::picked, this, [this](const QString &id) {
+        for (int i = 0; i < list_->topLevelItemCount(); ++i) {
+            auto *it = list_->topLevelItem(i);
+            if (it->data(0, ROLE_BOOT).toString() != id) continue;
+            if (it->isHidden()) filter_->setCurrentIndex(filter_->findData(QStringLiteral("all")));
+            list_->setCurrentItem(it);
+            list_->scrollToItem(it);
+            return;
+        }
+    });
+
+    rows_ = new bootwidgets::Rows(list_);
+    list_->setItemDelegate(rows_);
+    list_->setHeaderHidden(true);
+    list_->setAlternatingRowColors(false);
+    list_->setUniformRowHeights(true);
+    list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list_->setFrameShape(QFrame::NoFrame);
+    list_->setAccessibleName(tr("Recorded boots"));
+    for (int c = 1; c < list_->columnCount(); ++c) list_->hideColumn(c);
+    list_->header()->setStretchLastSection(false);
+    list_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    theme::setLiveSheet(list_, [] { return QStringLiteral("QTreeWidget { background: transparent; border: none; }"); });
+    noMatch_ = new QLabel(tr("No boots match."));
+    noMatch_->setAlignment(Qt::AlignCenter);
+    noMatch_->setProperty("role", "muted");
+    noMatch_->hide();
+    story_ = new QScrollArea;
+    story_->setFrameShape(QFrame::NoFrame);
+    story_->setWidgetResizable(true);
+    story_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    const auto card = [](std::initializer_list<QWidget *> parts) {
+        auto *frame = new QFrame;
+        frame->setObjectName(QStringLiteral("healthCard"));
+        auto *column = new QVBoxLayout(frame);
+        column->setContentsMargins(6, 8, 6, 8);
+        for (QWidget *w : parts) column->addWidget(w, 1);
+        return frame;
+    };
+    listCard_ = card({list_, noMatch_});
+    storyCard_ = card({story_});
+    detail_->setParent(this);
+    split_->addWidget(listCard_);
+    split_->addWidget(storyCard_);
+    split_->setHandleWidth(theme::GAP_S);
+    split_->setChildrenCollapsible(false);
+    split_->setStretchFactor(0, 44);
+    split_->setStretchFactor(1, 56);
+    root->addWidget(split_, 1);
+    root->addWidget(panel);
+    finish(root, new ActionBar(left, keys, right));
+    arrangeStudio();
+}
+
+void BootPage::arrangeStudio() {
+    if (!studio_ || !split_) return;
+    const bool stacked = width() < 1000;
+    if (const auto wanted = stacked ? Qt::Vertical : Qt::Horizontal; split_->orientation() != wanted) {
+        split_->setOrientation(wanted);
+        if (stacked) split_->setSizes({260, 420});
+        else split_->setSizes({width() * 44 / 100, width() * 56 / 100});
+    }
+    if (!stacked && !split_->property("placed").toBool() && isVisible()) {
+        split_->setProperty("placed", true);
+        const QString key = workspace::key(true, QStringLiteral("boot/splitter_h"));
+        if (!workspace::settings().contains(key)) split_->setSizes({width() * 44 / 100, width() * 56 / 100});
+    }
+    listCard_->setMinimumSize(220, stacked ? 200 : 150);
+    storyCard_->setMinimumSize(260, stacked ? 340 : 150);
+    split_->setMinimumHeight(stacked ? 620 : 330);
+    calendar_->setMinimumHeight(height() < 700 ? 160 : 206);
+}
+
+void BootPage::resizeEvent(QResizeEvent *e) {
+    QWidget::resizeEvent(e);
+    arrangeStudio();
+}
+
+void BootPage::showTotals() {
+    const QLocale words(i18n::effective());
+    const auto t = bootmodel::totals(boots_);
+    const auto put = [this](int i, const QString &value, const QString &aside = {}, const QString &tip = {}) {
+        tiles_.at(i)->setText(value.toHtmlEscaped() + (aside.isEmpty() ? QString() : QStringLiteral("<span style='font-size:8pt; font-weight:400;'> &nbsp;%1</span>").arg(aside.toHtmlEscaped())));
+        tiles_.at(i)->setToolTip(tip.isEmpty() ? aside : tip);
+    };
+    const auto day = [&words](qint64 at, const QString &format) { return words.toString(QDateTime::fromSecsSinceEpoch(at).date(), format); };
+    const QString none = QStringLiteral("—");
+    put(0, QString::number(t.recorded), t.since ? tr("since %1").arg(day(t.since, QStringLiteral("d MMMM"))) : QString());
+    const auto share = t.cleanShare();
+    put(1, share ? tr("%1 of %2").arg(t.clean).arg(t.clean + t.unclean) : none);
+    cleanRing_(share.value_or(-1));
+    put(2, QString::number(t.unclean), t.lastUnclean >= 0 ? tr("last: %1").arg(day(boots_.at(t.lastUnclean).start, QStringLiteral("ddd d MMM")) + QStringLiteral(", ") + bootmodel::clock(boots_.at(t.lastUnclean).start)) : QString());
+    put(3, t.average ? bootmodel::lasted(*t.average) : none);
+    if (t.longest >= 0) {
+        const auto &b = boots_.at(t.longest);
+        const QString from = day(b.start, QStringLiteral("d MMM")), to = day(b.start + *b.duration, QStringLiteral("d MMM"));
+        put(4, bootmodel::lasted(*b.duration), from == to ? from : from + QStringLiteral(" – ") + to);
+    } else put(4, none);
+    const auto records = data_.value(QStringLiteral("pstore")).toObject().value(QStringLiteral("entries")).toArray().size();
+    put(5, QString::number(records), records ? tr("kept by the firmware") : QString(), tr("Records the kernel left in the firmware's memory (pstore) when it crashed."));
+
+    int events = 0, curves = 0;
+    for (const auto &b : std::as_const(boots_)) { events += b.events > 0; curves += !b.states.isEmpty(); }
+    filter_->setItemText(0, tr("All  %1").arg(t.recorded));
+    filter_->setItemText(1, tr("Without shutdown  %1").arg(t.unclean));
+    filter_->setItemText(2, tr("With kernel events  %1").arg(events));
+    filter_->setItemText(3, tr("With a curve  %1").arg(curves));
+
+    const bool any = list_->topLevelItemCount() > 0;
+    empty_->setVisible(!any);
+    split_->setVisible(any);
+    calendarCard_->setVisible(any);
+}
+
+void BootPage::complain(const QString &why) {
+    if (!studio_) { info_->setText(why); return; }
+    complaint_ = why;
+    showStrip();
+}
+
+void BootPage::showStrip() {
+    using healthboard::Mark;
+    const auto say = [this](Mark mark, const QString &strong, const QString &text, const QString &key, std::function<void()> action) {
+        strip_->say(mark, strong, text);
+        stripKey_->setText(key);
+        stripAction_ = std::move(action);
+        strip_->show();
+    };
+    if (!complaint_.isEmpty()) {
+        say(Mark::Problem, complaint_, boots_.isEmpty() ? QString() : tr("The boots below are from an earlier reading."), tr("Refresh"), [this] { reload(); });
+        return;
+    }
+    if (!highlight_.isEmpty()) {
+        say(Mark::Watch, highlightText_->text(), {}, tr("Clear highlight"), [this] { highlight_.clear(); applyHighlight(false); });
+        return;
+    }
+    if (const auto w = bootmodel::warning(bootmodel::suspects(boots_))) {
+        say(Mark::Watch, w->strong, w->text, tr("Show these boots"), [this, ids = w->ids, why = w->strong] { highlightBoots(ids, why); });
+        return;
+    }
+    strip_->hide();
+}
+
+void BootPage::showStory() {
+    const auto *it = list_->currentItem();
+    if (!it || it->isHidden()) {
+        calendar_->select({});
+        story_->setWidget(bootwidgets::emptyState(tr("Choose a boot to see what happened in it.")));
+        return;
+    }
+    const QString id = it->data(0, ROLE_BOOT).toString();
+    calendar_->select(id);
+    bootwidgets::Story s;
+    const QJsonArray entries = data_.value(QStringLiteral("pstore")).toObject().value(QStringLiteral("entries")).toArray();
+    if (id.isEmpty()) {
+        for (const auto &e : entries) if (!e.toObject().contains(QStringLiteral("boot"))) s.records << e.toObject();
+    } else {
+        const QJsonArray boots = data_.value(QStringLiteral("boots")).toArray();  // newest first
+        for (int i = 0; i < boots.size(); ++i) {
+            if (boots.at(i).toObject().value(QStringLiteral("boot")).toString() != id) continue;
+            s.boot = boots.at(i).toObject();
+            s.before = boots.at(i + 1).toObject();
+            break;
+        }
+        for (const auto &i : s.boot.value(QStringLiteral("pstore")).toArray())
+            if (const int at = i.toInt(-1); at >= 0 && at < entries.size() && entries.at(at).isObject()) s.records << entries.at(at).toObject();
+        s.ambiguous = bootmodel::ambiguousNames(boots_);
+        s.details = [this, id] { return detailText(id); };
+        s.kernelMessages = [id] {
+            const QStringList tail = klogview::fullBootId(id) ? kernelLogTail(id, LOG_LINES) : QStringList();
+            return tail.isEmpty() ? tr("No kernel messages of this boot were saved.") : tail.join(QLatin1Char('\n'));
+        };
+    }
+    auto *page = bootwidgets::story(s);
+    page->setMinimumWidth(1);
+    story_->setWidget(page);
+    story_->verticalScrollBar()->setValue(0);
 }
 
 void BootPage::showEvent(QShowEvent *e) {
@@ -239,13 +472,13 @@ void BootPage::showEvent(QShowEvent *e) {
 void BootPage::reload() {
     if (busy_) return;
     const QString helper = privileged::helperPath(QStringLiteral("health-reader"));
-    if (!QFileInfo(helper).isExecutable()) { info_->setText(tr("health-reader is not installed.")); return; }
+    if (!QFileInfo(helper).isExecutable()) { complain(tr("health-reader is not installed.")); return; }
     busy_ = true;
     privileged::run(helper, QJsonObject{{QStringLiteral("op"), QStringLiteral("boots")}}, this, [this](const privileged::Result &r) {
         busy_ = false;
-        if (!r.reached) { info_->setText(tr("Could not read the boot history: %1").arg(r.message())); return; }
-        if (!r.json.value(QStringLiteral("ok")).toBool()) { info_->setText(tr("Could not read the boot history: %1").arg(r.message())); return; }
-        if (!r.json.contains(QStringLiteral("boots"))) { info_->setText(tr("The installed health-reader is too old for this page — reinstall Centurion.")); return; }
+        if (!r.reached) { complain(tr("Could not read the boot history: %1").arg(r.message())); return; }
+        if (!r.json.value(QStringLiteral("ok")).toBool()) { complain(tr("Could not read the boot history: %1").arg(r.message())); return; }
+        if (!r.json.contains(QStringLiteral("boots"))) { complain(tr("The installed health-reader is too old for this page — reinstall Centurion.")); return; }
         apply(r.json);
     });
 }
@@ -253,6 +486,7 @@ void BootPage::reload() {
 void BootPage::apply(const QJsonObject &r) {
     data_ = r;
     age_.start();
+    complaint_.clear();
     const QJsonArray boots = r.value(QStringLiteral("boots")).toArray();
     const QJsonObject ps = r.value(QStringLiteral("pstore")).toObject();
     const QJsonArray entries = ps.value(QStringLiteral("entries")).toArray();
@@ -266,6 +500,11 @@ void BootPage::apply(const QJsonObject &r) {
     list_->blockSignals(true);
     list_->clear();
     QTreeWidgetItem *pick = nullptr, *retained = nullptr;
+    if (studio_) {  // before the rows: their delegate draws from it
+        boots_ = bootmodel::parseAll(boots);
+        rows_->setBoots(boots_);
+        calendar_->setBoots(boots_);
+    }
     const QString prevBoot = r.value(QStringLiteral("previous_unclean")).toObject().value(QStringLiteral("boot")).toString();
     int unclean = 0;
     for (const QJsonValue &v : boots) {
@@ -281,6 +520,12 @@ void BootPage::apply(const QJsonObject &r) {
         it->setData(0, ROLE_BOOT + 1, state);
         it->setData(0, ROLE_BOOT + 2, b.value(QStringLiteral("event_total")).toInt());
         it->setData(0, ROLE_BOOT + 3, !curves.isEmpty());
+        if (studio_) {
+            const bootmodel::Boot &boot = boots_.at(list_->topLevelItemCount());
+            it->setData(0, bootwidgets::Rows::ROLE_INDEX, list_->topLevelItemCount());
+            it->setData(0, Qt::AccessibleTextRole, bootmodel::sentence(boot, QDate::currentDate(), QLocale(i18n::effective())));
+            it->setToolTip(0, curves.isEmpty() ? QString() : curvesText(curves));
+        }
         it->setToolTip(4, tr("Empty: no curve was applied in this boot (stock), or the record is older than the curve journal."));
         const char *c = state == QLatin1String("unclean") ? theme::DANGER : state == QLatin1String("running") ? theme::OK
                         : state == QLatin1String("unknown") ? theme::MUTED : nullptr;
@@ -306,7 +551,8 @@ void BootPage::apply(const QJsonObject &r) {
     applyFilter();
     applyHighlight(selectHighlight_);
     selectHighlight_ = false;
-    patterns_->setText(patterns(false));
+    if (studio_) { showTotals(); showStrip(); }
+    else patterns_->setText(patterns(false));
     if (retainedMatches != 1) retained = nullptr;
     if (retained && !retained->isHidden()) list_->setCurrentItem(retained);
     else if (pick && !pick->isHidden()) list_->setCurrentItem(pick);
@@ -329,10 +575,20 @@ void BootPage::apply(const QJsonObject &r) {
 
 void BootPage::showDetail() {
     auto *it = list_->currentItem();
-    if (!it || it->isHidden()) { bKlog_->setEnabled(false); detail_->clear(); return; }
+    if (!it || it->isHidden()) { bKlog_->setEnabled(false); detail_->clear(); if (studio_) showStory(); return; }
     const QString id = it->data(0, ROLE_BOOT).toString();
     bKlog_->setEnabled(klogview::fullBootId(id));
     bKlog_->setToolTip(tr("Open exact boot UUID records; legacy tags are separate candidates."));
+    if (studio_) showStory();
+    else detail_->setPlainText(detailText(id));
+}
+
+QString BootPage::currentBoot() const {
+    const auto *it = list_->currentItem();
+    return it && !it->isHidden() ? it->data(0, ROLE_BOOT).toString() : QStringLiteral("-");
+}
+
+QString BootPage::detailText(const QString &id) const {
     const QJsonArray entries = data_.value(QStringLiteral("pstore")).toObject().value(QStringLiteral("entries")).toArray();
     auto entryText = [](const QJsonObject &e) {
         return tr("── pstore: %1 (%2, %3, %4) ──\n%5\n").arg(e.value(QStringLiteral("name")).toString(), e.value(QStringLiteral("kind")).toString(),
@@ -341,11 +597,11 @@ void BootPage::showDetail() {
     QString out;
     if (id.isEmpty()) {   // the unattributed pstore records
         for (const QJsonValue &v : entries) if (!v.toObject().contains(QStringLiteral("boot"))) out += entryText(v.toObject()) + QLatin1Char('\n');
-        detail_->setPlainText(out);
-        return;
+        return out;
     }
     QJsonObject b;
     for (const QJsonValue &v : data_.value(QStringLiteral("boots")).toArray()) if (v.toObject().value(QStringLiteral("boot")).toString() == id) b = v.toObject();
+    if (b.isEmpty()) return {};
     const QString state = b.value(QStringLiteral("state")).toString();
     out += tr("Boot %1 — %2\n").arg(id, stateText(state));
     out += tr("Started: %1").arg(when(qint64(b.value(QStringLiteral("start")).toDouble())));
@@ -390,7 +646,7 @@ void BootPage::showDetail() {
             if (!legacy.isEmpty()) out += tr("── Legacy prefix candidates (not verified as this boot) ──\n%1\n").arg(legacy.join(QLatin1Char('\n')));
         }
     }
-    detail_->setPlainText(out);
+    return out;
 }
 
 void BootPage::clearPstore() {
@@ -462,12 +718,19 @@ void BootPage::applyFilter() {
         else if (mode == QLatin1String("curves")) show = it->data(0, ROLE_BOOT + 3).toBool();
         it->setHidden(!show);
     }
+    if (studio_) {
+        QSet<QString> ids;
+        for (int i = 0; i < list_->topLevelItemCount(); ++i) if (!list_->topLevelItem(i)->isHidden()) ids.insert(list_->topLevelItem(i)->data(0, ROLE_BOOT).toString());
+        calendar_->setShown(ids);
+        noMatch_->setVisible(ids.isEmpty() && list_->topLevelItemCount());
+        list_->setVisible(noMatch_->isHidden());
+    }
     if (!list_->currentItem() || list_->currentItem()->isHidden()) {
         QTreeWidgetItem *first = nullptr;
         for (int i = 0; i < list_->topLevelItemCount() && !first; ++i)
             if (!list_->topLevelItem(i)->isHidden()) first = list_->topLevelItem(i);
         list_->setCurrentItem(first);   // none: the detail of a hidden boot must not stay on screen
-        if (!first) { bKlog_->setEnabled(false); detail_->setPlainText(list_->topLevelItemCount() ? tr("No recorded boot matches this filter.") : QString()); }
+        if (!first) { bKlog_->setEnabled(false); detail_->setPlainText(list_->topLevelItemCount() ? tr("No recorded boot matches this filter.") : QString()); if (studio_) showStory(); }
     }
 }
 
@@ -495,14 +758,16 @@ void BootPage::applyHighlight(bool select) {
         const QString id = it->data(0, ROLE_BOOT).toString();
         const bool on = !id.isEmpty() && highlight_.contains(id);
         for (int c = 0; c < list_->columnCount(); ++c) it->setBackground(c, on ? QBrush(tint) : QBrush());
+        if (studio_) it->setData(0, bootwidgets::Rows::ROLE_MARKED, on);
         if (on) { ++shown; if (!first) first = it; }
     }
-    highlightBar_->setVisible(!highlight_.isEmpty());
-    if (highlight_.isEmpty()) return;
+    highlightBar_->setVisible(!studio_ && !highlight_.isEmpty());
+    if (highlight_.isEmpty()) { if (studio_) showStrip(); return; }
     QString text = tr("%1 boot(s) highlighted: %2").arg(shown).arg(highlightWhy_);
     if (shown < highlight_.size() && list_->topLevelItemCount())
         text += QLatin1Char(' ') + tr("(%1 no longer in the recorded history)").arg(highlight_.size() - shown);
     highlightText_->setText(text);
+    if (studio_) showStrip();
     if (select && first) {
         list_->setCurrentItem(first);
         list_->scrollToItem(first, QAbstractItemView::PositionAtCenter);
@@ -616,7 +881,7 @@ QString BootPage::compareBoots(const QJsonObject &before, const QJsonObject &aft
 void BootPage::compareSelectedBoots() {
     QDialog dlg(this); dlg.setObjectName(QStringLiteral("compareBoots")); dlg.setWindowTitle(tr("Compare boots")); dlg.resize(800, 620);
     auto *layout = new QVBoxLayout(&dlg);
-    auto *before = new QComboBox; auto *after = new QComboBox;
+    auto *before = studio_ ? new pageparts::Choice : new QComboBox; auto *after = studio_ ? new pageparts::Choice : new QComboBox;
     // Freeze the visible records; a subsequent helper refresh cannot replace one of the selected boots.
     QMap<QString, QJsonObject> captured;
     QSet<QString> duplicate;
@@ -668,10 +933,91 @@ void BootPage::compareSelectedBoots() {
     layout->addWidget(new QLabel(tr("Before"))); layout->addWidget(before);
     layout->addWidget(new QLabel(tr("After"))); layout->addWidget(after);
     auto *detail = new QPlainTextEdit; detail->setReadOnly(true); layout->addWidget(detail, 1);
+    QTreeWidget *table = nullptr;
+    QCheckBox *onlyChanged = nullptr;
+    QLabel *said = nullptr;
+    if (studio_) {
+        while (QLayoutItem *item = layout->takeAt(0)) { if (auto *label = qobject_cast<QLabel *>(item->widget())) delete label; delete item; }
+        detail->hide();
+        dlg.resize(900, 660);
+        auto *choice = new QHBoxLayout;
+        auto *arrow = new QLabel(QStringLiteral("→"));
+        for (QComboBox *box : {before, after}) {
+            for (int i = 0; i < box->count(); ++i) {
+                const auto id = box->itemData(i).toString();
+                box->setItemData(i, id, Qt::ToolTipRole);
+                box->setItemText(i, bootmodel::sentence(bootmodel::parse(captured.value(id)), QDate::currentDate(), QLocale(i18n::effective())));
+            }
+            box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        }
+        before->setAccessibleName(tr("Before"));
+        after->setAccessibleName(tr("After"));
+        choice->addWidget(before, 1);
+        choice->addWidget(arrow);
+        choice->addWidget(after, 1);
+        layout->addLayout(choice);
+        onlyChanged = new QCheckBox(tr("Only differences"));
+        onlyChanged->setChecked(true);
+        layout->addWidget(onlyChanged);
+        table = new QTreeWidget;
+        table->setHeaderLabels({QString(), tr("Before"), tr("After")});
+        table->setRootIsDecorated(false);
+        table->setUniformRowHeights(true);
+        table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        layout->addWidget(table, 1);
+        said = cards::remark();
+        layout->addWidget(said);
+    }
     if (before->count() > 1) before->setCurrentIndex(1);
     if (const auto *row = list_->currentItem(); row && !row->isHidden()) after->setCurrentIndex(qMax(0, after->findData(row->data(0, ROLE_BOOT))));
+    // The boot before the chosen one stands beside it.
+    if (studio_ && after->currentIndex() + 1 < before->count()) before->setCurrentIndex(after->currentIndex() + 1);
     auto update = [=, this] {
         const QString a = before->currentData().toString(), b = after->currentData().toString();
+        if (table) {
+            table->clear();
+            said->clear();
+            if (a.isEmpty() || b.isEmpty() || a == b) { said->setText(tr("Select two different visible boot records.")); return; }
+            auto rows = bootmodel::changes(captured.value(a), captured.value(b));
+            const auto counts = [&](const QString &id) {
+                const auto it = observations->find(id);
+                return it == observations->end() ? std::map<std::string, uint64_t>{} : it->second.counts();
+            };
+            const auto left = counts(a), right = counts(b);
+            QSet<QString> keys;
+            for (const auto *side : {&left, &right}) for (const auto &[key, count] : *side) { Q_UNUSED(count); keys.insert(QString::fromStdString(key)); }
+            QStringList sorted = keys.values();
+            sorted.sort();
+            for (const QString &key : std::as_const(sorted)) {
+                const auto shown = [&key](const auto &side) {
+                    const auto count = bootcomparison::observed(side, key.toStdString());
+                    return count ? QString::number(qulonglong(*count)) : BootPage::tr("not seen in the saved log");
+                };
+                rows.append({tr("Saved kernel messages"), key, shown(left), shown(right), shown(left) != shown(right)});
+            }
+            QTreeWidgetItem *group = nullptr;
+            int differences = 0;
+            for (const auto &row : std::as_const(rows)) {
+                differences += row.changed;
+                if (onlyChanged->isChecked() && !row.changed) continue;
+                if (!group || group->text(0) != row.group) {
+                    group = new QTreeWidgetItem(table, {row.group});
+                    QFont strong = table->font();
+                    strong.setWeight(QFont::DemiBold);
+                    group->setFont(0, strong);
+                    group->setFirstColumnSpanned(true);
+                }
+                auto *item = new QTreeWidgetItem(group, {row.label, row.before, row.after});
+                if (row.changed) glyphs::cell(item, 0, QStringLiteral("compare"));
+                for (int c = 0; c < 3; ++c) item->setToolTip(c, item->text(c));
+            }
+            table->expandAll();
+            QStringList notes{differences ? tr("%1 difference(s).").arg(differences) : tr("Nothing changed.")};
+            if (!logRead) notes << tr("Saved kernel log unavailable.");
+            else if (logLimited) notes << tr("Only the newest part of the saved kernel log was compared.");
+            said->setText(notes.join(QLatin1Char(' ')));
+            return;
+        }
         if (a.isEmpty() || b.isEmpty() || a == b) { detail->setPlainText(tr("Select two different visible boot records.")); return; }
         QString text = compareBoots(captured.value(a), captured.value(b));
         text += QStringLiteral("\n\n") + tr("Saved kernel observations by kind, severity, code and reported device label (not physical identity):");
@@ -700,6 +1046,12 @@ void BootPage::compareSelectedBoots() {
     };
     connect(before, &QComboBox::currentIndexChanged, &dlg, update);
     connect(after, &QComboBox::currentIndexChanged, &dlg, update);
+    if (table) {
+        connect(onlyChanged, &QCheckBox::toggled, &dlg, update);
+        table->header()->setSectionResizeMode(QHeaderView::Interactive);
+        table->setColumnWidth(0, 300);
+        table->setColumnWidth(1, 270);
+    }
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     update(); dlg.exec();

@@ -516,7 +516,7 @@ private:
             if (ring->width() != size) ring->setFixedSize(size, size);
         }
         QLabel *value = values_.value(tile);
-        const bool big = more && tall() >= 84 && tile->width() >= 210;  // in a narrow tile a big number leaves the trace no room
+        const bool big = more && tall() >= 84 && tile->width() >= 14 * fontMetrics().height();  // in a narrow tile a big number leaves the trace no room
         if (value->property("grown").toBool() == big) return;
         value->setProperty("grown", big);
         value->style()->unpolish(value);

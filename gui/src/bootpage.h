@@ -10,16 +10,22 @@
 // no periodic process spawns. *Archive and clear pstore…* runs `tune-helper {"op":"pstore_clear"}`
 // after a confirmation; the flight recorder's interval runs `tune-helper {"op":"flight_interval"}`.
 #include <QElapsedTimer>
+#include <functional>
 #include <QJsonObject>
 #include <QSet>
 #include <QWidget>
+#include "bootmodel.h"
 
 class QComboBox;
 class QFrame;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
+class QScrollArea;
+class QSplitter;
 class QTreeWidget;
+namespace bootwidgets { class Calendar; class Rows; }
+namespace verdict { class Strip; }
 
 class BootPage : public QWidget {
     Q_OBJECT
@@ -37,6 +43,7 @@ Q_SIGNALS:
 
 protected:
     void showEvent(QShowEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 
 private:
     void apply(const QJsonObject &r);
@@ -58,6 +65,34 @@ private:
     bool uniqueBootPrefix(const QString &id) const;
     void compareSelectedBoots();
     void saveReport();
+    /// The records of one boot as text ("" = the pstore records without a boot): Copy details, the classic page.
+    QString detailText(const QString &id) const;
+    QString currentBoot() const;
+
+    // Experimental: the same data as pictures and sentences (bootwidgets.h).
+    void buildStudio(class QVBoxLayout *root, QWidget *panel, QWidget *left, QWidget *keys, QWidget *right);
+    void showTotals();
+    void showStrip();
+    void showStory();
+    void arrangeStudio();
+    /// A load that failed: said on the page, what was read before stays.
+    void complain(const QString &why);
+    bool studio_ = false;
+    QList<bootmodel::Boot> boots_;
+    QString complaint_;
+    QList<QLabel *> tiles_;
+    class QFrame *listCard_ = nullptr, *storyCard_ = nullptr, *calendarCard_ = nullptr;
+    QWidget *tileRow_ = nullptr;
+    QLabel *empty_ = nullptr;      // no boot was recorded yet
+    QLabel *noMatch_ = nullptr;
+    QScrollArea *story_ = nullptr;
+    QSplitter *split_ = nullptr;
+    bootwidgets::Calendar *calendar_ = nullptr;
+    bootwidgets::Rows *rows_ = nullptr;
+    verdict::Strip *strip_ = nullptr;
+    QPushButton *stripKey_ = nullptr;
+    std::function<void()> stripAction_;
+    std::function<void(double)> cleanRing_;
 
     QLabel *info_;
     QTreeWidget *list_;

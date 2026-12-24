@@ -349,7 +349,8 @@ void LineChart::paintEvent(QPaintEvent *) {
     plotted_.clear(); plottedIndices_.clear();
     if (begin_ >= end_) {
         p.setPen(colorFrom(theme::MUTED));
-        p.drawText(rect(), Qt::AlignCenter, QCoreApplication::translate("LineChart", "No recorded samples."));
+        if (!emptyText_.isEmpty()) p.drawText(rect(), int(Qt::AlignCenter) | int(Qt::TextWordWrap), emptyText_);
+        else p.drawText(rect(), Qt::AlignCenter, QCoreApplication::translate("LineChart", "No recorded samples."));
         return;
     }
     double x0 = points_.at(begin_).x, x1 = x0, y0 = points_.at(begin_).y, y1 = y0;
@@ -363,6 +364,7 @@ void LineChart::paintEvent(QPaintEvent *) {
     for (const auto &reference : std::as_const(references_))
         for (const auto &pt : reference.points) if (shown(pt)) { y0 = std::min(y0, pt.y); y1 = std::max(y1, pt.y); }
     const bool studio = theme::experimentalEnabled();
+    if (studio && fromZero_) { y0 = std::min(0.0, y0); y1 = std::max(y1, y0 + 1e-3); }
     const QColor ink = colorFrom(studio ? *accent_ : theme::ACCENT);
     const auto xr = chartaxis::Range::make(x0,x1);
     auto yr = chartaxis::Range::make(y0,y1);
@@ -412,13 +414,22 @@ void LineChart::paintEvent(QPaintEvent *) {
     p.setBrush(Qt::NoBrush);
     for (const auto &reference : std::as_const(references_)) {
         QPainterPath steps;
-        for (const auto &pt : reference.points) {
+        if (!reference.stepped) {
+            QVector<QPointF> run;
+            const auto flush = [&] { if (!run.isEmpty()) addSmooth(steps, run, 0, run.size() - 1); run.clear(); };
+            for (const auto &pt : reference.points) {
+                if (!shown(pt)) continue;
+                if (pt.breakBefore) flush();
+                run << QPointF(X(pt.x), Y(pt.y));
+            }
+            flush();
+        } else for (const auto &pt : reference.points) {
             if (!shown(pt)) continue;
             const QPointF q(X(pt.x), Y(pt.y));
             if (steps.elementCount() == 0 || pt.breakBefore) steps.moveTo(q);
             else { steps.lineTo(q.x(), steps.currentPosition().y()); steps.lineTo(q); }
         }
-        p.setPen(QPen(colorFrom(reference.color), 1.5, reference.style));
+        p.setPen(QPen(colorFrom(reference.color), reference.stepped ? 1.5 : 2, reference.style));
         p.drawPath(steps);
     }
 
@@ -497,6 +508,10 @@ void LineChart::paintEvent(QPaintEvent *) {
     // Marks only where they stand apart: on a dense line they are a string of beads. A lone sample keeps its mark.
     if (!studio || plotted_.size() * 14 < r.width() || plotted_.size() == 1)
         for (const QPointF &pt : plotted_) p.drawEllipse(pt, 2.5, 2.5);
+    if (studio && stopped_ && !plotted_.isEmpty()) {
+        p.setPen(QPen(colorFrom(theme::DANGER), 1.6, Qt::DashLine));
+        p.drawLine(QPointF(plotted_.last().x(), r.top()), QPointF(plotted_.last().x(), r.bottom()));
+    }
     if ((keyboardSample_ >= begin_ && keyboardSample_ < end_) || (hover_ >= 0 && hover_ < plotted_.size())) {
         const auto pt = keyboardSample_ >= begin_ && keyboardSample_ < end_
             ? QPointF(X(points_.at(keyboardSample_).x), Y(points_.at(keyboardSample_).y))
@@ -505,7 +520,30 @@ void LineChart::paintEvent(QPaintEvent *) {
         p.drawLine(QPointF(pt.x(), r.top()), QPointF(pt.x(), r.bottom()));
         p.setPen(QPen(colorFrom(theme::FG), 1)); p.setBrush(ink); p.drawEllipse(pt, 4, 4);
     }
-    if (head) paintReadout(p, QRectF(axis, 0, width() - axis - 10, rowH + 4), unit);
+    if (head) {
+        QRectF line(axis, 0, width() - axis - 10, rowH + 4);
+        line.setLeft(line.left() + paintLegend(p, line));
+        paintReadout(p, line, unit);
+    }
+}
+
+/// The names of the lines, where there are several. Returns the width it took.
+double LineChart::paintLegend(QPainter &p, const QRectF &line) const {
+    if (std::none_of(references_.cbegin(), references_.cend(), [](const Reference &r) { return !r.name.isEmpty(); })) return 0;
+    const QFontMetrics fm(font());
+    double x = line.left();
+    const auto put = [&](const QString &name, const QColor &ink, Qt::PenStyle style) {
+        const int wide = fm.horizontalAdvance(name);
+        if (name.isEmpty() || x + 20 + wide > line.right()) return;
+        p.setPen(QPen(ink, 2, style));
+        p.drawLine(QPointF(x, line.center().y()), QPointF(x + 14, line.center().y()));
+        p.setPen(colorFrom(theme::FG_DIM));
+        p.drawText(QRectF(x + 20, line.top(), wide + 2, line.height()), Qt::AlignLeft | Qt::AlignVCenter, name);
+        x += 20 + wide + theme::GAP_M;
+    };
+    put(name_, colorFrom(*accent_), Qt::SolidLine);
+    for (const auto &reference : references_) put(reference.name, colorFrom(reference.color), reference.style);
+    return x - line.left();
 }
 
 /// The sample under the pointer (or chosen by key), else the last one.
@@ -515,7 +553,15 @@ void LineChart::paintReadout(QPainter &p, const QRectF &line, const QString &uni
     QFont strong = font();
     strong.setWeight(QFont::DemiBold);
     const QFontMetrics fm(font()), bold(strong);
-    const QString value = QString::number(pt.y, 'g', 6) + unit;
+    QString value = QString::number(pt.y, 'g', name_.isEmpty() ? 6 : 4) + unit;
+    if (!name_.isEmpty() && (chosen || pointed)) {
+        value.prepend(name_ + QLatin1Char(' '));
+        for (const auto &reference : references_) {
+            if (reference.name.isEmpty()) continue;
+            const auto same = std::find_if(reference.points.cbegin(), reference.points.cend(), [&pt](const Point &q) { return q.x == pt.x; });
+            if (same != reference.points.cend()) value += QStringLiteral("  ·  %1 %2").arg(reference.name).arg(same->y, 0, 'g', 4) + unit;
+        }
+    }
     const int wide = bold.horizontalAdvance(value) + 2;
     QString words = pt.label;
     if ((chosen || pointed) && !pt.detail.isEmpty()) words += QStringLiteral("  ·  ") + QString(pt.detail).replace(QLatin1Char('\n'), QStringLiteral("  ·  "));
@@ -557,6 +603,13 @@ void LineChart::leaveEvent(QEvent *e) {
 void LineChart::contextMenuEvent(QContextMenuEvent *e) {
     // Live updates may replace the data and range while the menu is open.
     const auto frozen = points_;
+    QList<QPair<QString, QHash<double, double>>> named;
+    for (const auto &reference : std::as_const(references_)) {
+        if (reference.name.isEmpty() || reference.stepped) continue;
+        QHash<double, double> column;
+        for (const auto &pt : reference.points) if (std::isfinite(pt.y)) column.insert(pt.x, pt.y);
+        named.append({reference.name, column});
+    }
     const auto firstVisible = begin_;
     const auto lastVisible = end_;
     const auto frozenUnit = unit_;
@@ -588,9 +641,16 @@ void LineChart::contextMenuEvent(QContextMenuEvent *e) {
     const qsizetype last = action == exportVisible ? lastVisible : frozen.size();
     const QString title = QCoreApplication::translate("LineChart", "Export plotted samples");
     // Export numeric samples only; labels can contain untrusted spreadsheet formula prefixes.
-    writeCsv(this, title, QStringLiteral("x,%1,break_before").arg(frozenCsvYColumn), last - first, [&](QTextStream &out, qsizetype i) {
+    QString header = QStringLiteral("x,%1,break_before").arg(frozenCsvYColumn);
+    for (const auto &column : std::as_const(named)) header += QLatin1Char(',') + csvText(column.first);
+    writeCsv(this, title, header, last - first, [&](QTextStream &out, qsizetype i) {
         const auto &pt = frozen.at(first + i);
-        out << pt.x << ',' << pt.y << ',' << (pt.breakBefore ? 1 : 0) << '\n';
+        out << pt.x << ',' << pt.y << ',' << (pt.breakBefore ? 1 : 0);
+        for (const auto &column : std::as_const(named)) {
+            out << ',';
+            if (const auto at = column.second.constFind(pt.x); at != column.second.cend()) out << *at;
+        }
+        out << '\n';
     });
 }
 
@@ -636,7 +696,7 @@ void BarChart::setViewRange(qsizetype begin, qsizetype end) {
 }
 
 QString BarChart::rangeLabel() const {
-    if (bars_.isEmpty()) return {};
+    if (bars_.isEmpty() || (card_ && end_ - begin_ == bars_.size())) return {};
     return QCoreApplication::translate("BarChart", "Rows %1–%2 of %3")
         .arg(begin_ + 1).arg(end_).arg(bars_.size());
 }
@@ -647,9 +707,9 @@ void BarChart::refreshView() {
         const auto &b=bars_.at(i);
         rows << b.label + QStringLiteral(": ") + (std::isfinite(b.value)?b.text:QCoreApplication::translate("BarChart","Unavailable"));
     }
-    if (!bars_.isEmpty()) rows.prepend(rangeLabel());
+    if (const auto range = rangeLabel(); !range.isEmpty()) rows.prepend(range);
     setAccessibleDescription(rows.join(QStringLiteral("; ")));
-    const int footer = bars_.isEmpty() ? 0 : fontMetrics().height() + 8;
+    const int footer = rangeLabel().isEmpty() ? 0 : fontMetrics().height() + 8;
     setMinimumHeight(int(end_-begin_) * barRowHeight(fontMetrics()) + footer + 4);
     update();
 }
@@ -704,7 +764,7 @@ void BarChart::paintEvent(QPaintEvent *) {
         const Bar &b = bars_.at(i);
         const int y = int(i-begin_) * rowH;
         p.setPen(colorFrom(theme::FG_DIM));
-        p.drawText(QRect(0, y, labelW - 6, rowH), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(b.label, Qt::ElideRight, labelW - 6));
+        p.drawText(QRect(0, y, labelW - 6, rowH), int(card_ ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, fm.elidedText(b.label, Qt::ElideRight, labelW - 6));
         const bool finite = std::isfinite(b.value);
         const double value = finite ? range->fraction(b.value) : zero;
         const int from = int(std::round(barMax * std::min(zero,value)));
@@ -715,7 +775,7 @@ void BarChart::paintEvent(QPaintEvent *) {
             const double thick = std::min(10.0, rowH - 10.0), top = y + (rowH - thick) / 2;
             p.setBrush(faded(colorFrom(theme::FG), 0.07));
             p.drawRoundedRect(QRectF(labelW, top, barMax, thick), thick / 2, thick / 2);
-            p.setBrush(faded(colorFrom(theme::ACCENT), 0.85));
+            p.setBrush(faded(colorFrom(card_ ? *card_ : theme::ACCENT), 0.85));
             if (to > from) p.drawRoundedRect(QRectF(labelW + from, top, std::max(to - from, int(thick)), thick), thick / 2, thick / 2);
         } else if (to > from) p.drawRoundedRect(QRect(labelW+from,y+4,to-from,rowH-8),2,2);
         if (minV < 0 && maxV > 0) {
