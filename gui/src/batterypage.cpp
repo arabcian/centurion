@@ -1,3 +1,4 @@
+#include "onscreen.h"
 #include "batterypage.h"
 #include "glyphs.h"
 #include "batteryadvice.h"
@@ -187,7 +188,9 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     connect(timer_, &QTimer::timeout, this, [this] { tick(); });
     nowTimer_ = new QTimer(this);
     nowTimer_->setInterval(NOW_MS);
-    connect(nowTimer_, &QTimer::timeout, this, &BatteryPage::requestDisplay);
+    connect(nowTimer_, &QTimer::timeout, this, [this] { if (!pause_->skip()) requestDisplay(); });
+    pause_ = new onscreen::PollPause(this, [this] { nowTimer_->stop(); },
+                                     [this] { if (isVisible()) { requestDisplay(); nowTimer_->start(); } });
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
         timer_->start(TICK_MS);
         QTimer::singleShot(20000, this, [this] { tick(true); });

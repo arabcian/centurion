@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // NVIDIA Curve Optimizer tab — port of nvcurve_gui.py (embedded mode).
 // Reads/applies the V/F curve, memory offset and VRAM lock through
 // nvcurve-root-helper; live stats via NVML (dlopen, only while visible).
@@ -56,6 +57,8 @@ protected:
     void hideEvent(QHideEvent *) override;
 
 private:
+    void closeStats();
+    onscreen::PollPause *pause_ = nullptr;
     using Done = std::function<void(bool ok, const QJsonObject &reply)>;
     bool runHelper(const QJsonObject &payload, const QString &okMsg, const QString &failMsg, Done done = {});
     void setBusy(bool b);

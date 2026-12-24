@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 
 #include <QJsonObject>
 #include <QList>
@@ -33,6 +34,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     enum GroupId { Overview, Power, Breakdown, Rails, Voltages, Clocks, Cores, GroupCount };
     struct Group {
         QList<QWidget *> cards;

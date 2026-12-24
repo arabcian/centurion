@@ -1,4 +1,6 @@
 #include "operationevents.h"
+#include "smartwatch.h"
+#include "onscreen.h"
 #include "platformprofile.h"
 #include "presetstorage.h"
 #include "consolelog.h"
@@ -958,7 +960,18 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
 
     statsTimer_ = new QTimer(this);
     statsTimer_->setInterval(2000);
-    connect(statsTimer_, &QTimer::timeout, this, &NvidiaTab::pollStats);
+    connect(statsTimer_, &QTimer::timeout, this, [this] { if (!pause_->skip()) pollStats(); });
+    pause_ = new onscreen::PollPause(this, [this] {
+        statsTimer_->stop();
+        // At a level that asks for a password the stream stays: starting it again would ask again.
+        if (smart::silentHelperAccess()) stopSensorStream();
+        closeStats();
+    }, [this] {
+        if (!isVisible()) return;
+        pmRefreshPending_ = true;
+        pollStats();
+        statsTimer_->start();
+    });
 
     refreshProfiles();
     // First read happens on first show (it may raise a polkit prompt; don't
@@ -1054,9 +1067,7 @@ void NvidiaTab::hideEvent(QHideEvent *e) {
     stopSensorStream();
     streamFailed_ = false;
     streamAt_ = 0;
-    ++statusGeneration_;
-    statsPending_ = false;
-    pmQueryInFlight_ = false;
+    closeStats();
     gpuUuid_.clear();
     clockMHz_ = 0;
     powerMizer_->clear();
@@ -1066,6 +1077,13 @@ void NvidiaTab::hideEvent(QHideEvent *e) {
     setMetric(hotspot_, "Hotspot", "— °C"); setMetric(vram_, "VRAM", "— °C");
     setMetric(throttle_, "Limit", QStringLiteral("—"));
     theme::setLiveSheet(throttle_, [] { return QStringLiteral("color:%1;").arg(theme::experimentalEnabled() ? theme::FG : theme::FG_DIM); });
+}
+
+// Drops the sample in flight and lets NVML go: an open NVML keeps the graphics card from sleeping.
+void NvidiaTab::closeStats() {
+    ++statusGeneration_;
+    statsPending_ = false;
+    pmQueryInFlight_ = false;
     // A quick hide/show queues close before the new generation's sample.
     // Never wait for driver cleanup on the UI thread.
     if (statusWorker_) {

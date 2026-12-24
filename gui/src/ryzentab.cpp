@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "smartwatch.h"
 #include "presetstorage.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -763,7 +764,16 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
 
     monTimer_ = new QTimer(this);
     monTimer_->setInterval(MONITOR_MS);
-    connect(monTimer_, &QTimer::timeout, this, &RyzenTab::monitorTick);
+    connect(monTimer_, &QTimer::timeout, this, [this] { if (recording_ || !pause_->skip()) monitorTick(); });
+    pause_ = new onscreen::PollPause(this, [this] {
+        monTimer_->stop();
+        if (smart::silentHelperAccess()) stopMsrStream();
+    }, [this] {
+        if (!curveControls_->isVisible()) return;
+        monitorTick();
+        monTimer_->start();
+        if (msrOn_->isChecked()) startMsrStream();
+    });
 
     onscreen::whenShown(curveControls_, [this] { ensureCores(); });
 
