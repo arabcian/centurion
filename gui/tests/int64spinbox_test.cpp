@@ -167,6 +167,25 @@ int main(int argc, char **argv) {
     enter(QStringLiteral("1 KiB"));
     CHECK(duration.value() == 1024);
 
+    // The friendly form: the largest unit that divides the value; what it shows it can read again.
+    CHECK(Int64SpinBox::friendly(268435456, true, U::None) == QStringLiteral("256 MiB"));
+    CHECK(Int64SpinBox::friendly(1025, true, U::None) == QStringLiteral("1025 B"));
+    CHECK(Int64SpinBox::friendly(500000, false, U::Ns) == QStringLiteral("500 µs"));
+    CHECK(Int64SpinBox::friendly(2, false, U::Seconds) == QStringLiteral("2 s"));
+    CHECK(Int64SpinBox::friendly(0, true, U::None) == QStringLiteral("0") && Int64SpinBox::friendly(-1, false, U::Us) == QStringLiteral("-1"));
+    CHECK(Int64SpinBox::friendly(1024, false, U::None) == QStringLiteral("1024"));
+    Int64SpinBox size;
+    size.enableByteUnits();
+    size.setRange(0, std::numeric_limits<qint64>::max());
+    size.setFriendly(true);
+    size.setValue(268435456);
+    CHECK(size.text() == QStringLiteral("256 MiB"));
+    size.stepBy(1);
+    CHECK(size.value() == 257LL << 20);
+    size.setValue(1 << 20);
+    size.stepBy(-1);
+    CHECK(size.value() == 1023LL << 10 && size.text() == QStringLiteral("1023 KiB"));
+
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("int64spinbox: all checks passed");
     return 0;

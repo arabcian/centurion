@@ -49,6 +49,7 @@ public:
     void stage(const QString &key, const QString &value);  ///< puts a value in the editor, to be applied later
     void refreshed();                         ///< a readback, the end of an operation, the lock
     void setTrial(const QJsonObject &trial);  ///< {"id", "deadline_ms"} of a running trial, or empty
+    void bringTriedBack();                    ///< after a readback: the values of a trial that was taken back wait in the editors again
     void say(const QString &text, const char *tone, int ms);
     void showReport(const QJsonObject &report);
     void autotuneFailed(const QString &why);
@@ -290,6 +291,7 @@ private:
     qint64 trialDeadline_ = 0;
     int trialCount_ = 0;
     bool deciding_ = false;
+    std::optional<tuneplan::Plan> takenBack_;  ///< waits for the readback: until then the rows hold the tried values
     std::optional<tuneplan::Plan> trialPlan_;  ///< what goes back into the editors when it is taken back
 
     std::function<void()> unlocked_;     ///< goes on once after the PIN

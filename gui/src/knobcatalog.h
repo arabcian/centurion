@@ -1,6 +1,7 @@
 #pragma once
 // The settings in plain words: a short name, one sentence, the words people search by and the part of the list a
 // setting stands in. A setting that is missing here keeps its technical label and the first sentence of its help.
+#include <algorithm>
 #include <QCoreApplication>
 #include <QHash>
 #include <QString>
@@ -345,12 +346,17 @@ inline int rank(const Searchable &s, const QString &query) {
     int worst = 7;
     for (const QString &t : terms) {
         const auto wordStart = [&t](const QString &in) { return in.startsWith(t) || in.contains(QLatin1Char(' ') + t); };
+        // Turkish adds its endings to the word: "çıtırtısı" finds "çıtırtı".
+        const auto ending = [&t](const QString &in) {
+            const auto words = QStringView(in).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            return std::any_of(words.begin(), words.end(), [&t](QStringView w) { return w.size() >= 4 && t.startsWith(w); });
+        };
         int r = 0;
         if (s.title.startsWith(t)) r = 6;
         else if (s.title.contains(t)) r = 5;
         else if (wordStart(s.words)) r = 4;
         else if (s.key.contains(t)) r = 3;
-        else if (wordStart(s.text)) r = 2;
+        else if (wordStart(s.text) || ending(s.words)) r = 2;
         else if (t.size() > 2 && s.path.contains(t)) r = 1;
         if (!r) return 0;
         worst = std::min(worst, r);

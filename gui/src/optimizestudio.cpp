@@ -758,7 +758,7 @@ void Page::setTrial(const QJsonObject &trial) {
         const auto plan = std::exchange(trialPlan_, std::nullopt);
         if (ran && !deciding_) {
             say(tr("No answer came: the old values are back."), theme::WARN, 0);
-            if (plan) for (const auto &t : plan->targets) stage(t.key, text(t.value));
+            takenBack_ = plan;
         }
     } else {
         trial_ = id;
@@ -768,6 +768,11 @@ void Page::setTrial(const QJsonObject &trial) {
     }
     updateBand();
     updateBars();
+}
+
+void Page::bringTriedBack() {
+    if (!trial_.isEmpty()) return;
+    if (const auto plan = std::exchange(takenBack_, std::nullopt)) for (const auto &t : plan->targets) stage(t.key, text(t.value));
 }
 
 void Page::decideTrial(bool keep) {
@@ -787,7 +792,7 @@ void Page::decideTrial(bool keep) {
         if (keep) say(tr("Kept: %n setting(s).", nullptr, trialCount_), theme::OK, SAID_MS);
         else {
             say(tr("The old values are back."), theme::OK, SAID_MS);
-            if (plan) for (const auto &t : plan->targets) stage(t.key, text(t.value));
+            takenBack_ = plan;
         }
     });
     updateBars();

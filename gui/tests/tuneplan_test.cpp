@@ -42,7 +42,6 @@ static void plans() {
         {"vm.page_cluster", QJsonValue(qint64(0LL)), "3"},
         {"kernel.split_lock_mitigate", QJsonValue(qint64(0LL)), "1"},
         {"kernel.watchdog", QJsonValue(qint64(0LL)), "1"},
-        {"kernel.numa_balancing", QJsonValue(qint64(0LL)), "None"},
         {"kernel.timer_migration", QJsonValue(qint64(0LL)), "1"},
         {"sched.preempt", QJsonValue("full"), "full"},
         {"sched.base_slice_ns", QJsonValue(qint64(1000000LL)), "2800000"},

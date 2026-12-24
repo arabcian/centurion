@@ -1729,7 +1729,6 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
     boot_ = d.value("boot").toObject();
     if (!light) baselineValues_ = bootDefaults();
     reportedConflicts_ = d.value("conflicts").toArray();
-    if (studio_) studio_->setTrial(d.value("trial").toObject());
     {
         QStringList issues;
         for (const QJsonValue &v : d.value("conflicts").toArray()) {
@@ -1876,7 +1875,11 @@ void OptimizeTab::onDescribe(const QJsonObject &d, bool light) {
             lines << QStringLiteral("<span style='color:%1'>Single CCD: affinity, workqueue/IRQ steering and CCD parking do not apply.</span>").arg(theme::MUTED);
         topoLabel_->setText(lines.join("<br>"));
     }
-    if (studio_) startupDraftChecked_ = true;  // the page offers what waited there
+    if (studio_) {
+        startupDraftChecked_ = true;  // the page offers what waited there
+        studio_->setTrial(d.value("trial").toObject());
+        studio_->bringTriedBack();
+    }
     updateLaunchPreview();
     if (!light && !startupDraftChecked_ && !rows_.isEmpty()) {
         if (!busy_ && !autoRunning_ && !state_.value("active").toBool()) restoreStartupDraft();
