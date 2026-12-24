@@ -4,7 +4,7 @@
 //! (packaging/polkit/49-centurion.rules). Any program running as that user could do the same, so the helpers
 //! that write new values (tune-helper, intel-uv-helper, ryzen-co-helper, amdgpu-helper, legion-gpu-helper,
 //! legion-profile-helper, nvcurve-root-helper, fwattr-helper) refuse those writes unless the request comes
-//! from a Centurion window the user unlocked with a 4-digit PIN.
+//! from a Centurion window the user unlocked with a PIN (legacy four digits or six to twelve digits).
 //!
 //!   * The PIN is set with the administrator password (tune-admin-helper "pin_set", polkit auth_admin).
 //!     Stored as a salted, iterated SHA-256 in PIN_FILE (root, 0600): unprivileged code never sees it.
@@ -46,12 +46,13 @@ const MAX_APPROVED: usize = 512;
 const ROUNDS: u32 = 20_000;
 /// Free tries before the waits start.
 const FREE_FAILURES: u32 = 4;
-/// Wrong PINs in a row after which the PIN is disabled (10 of 10 000 PINs: a 0.1 % chance to guess).
+/// Wrong PINs in a row after which the PIN is disabled.
 pub const MAX_FAILURES: u32 = 10;
 
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 
-pub fn pin_ok(pin: &str) -> bool { pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit()) }
+pub fn pin_ok(pin: &str) -> bool { (pin.len() == 4 || (6..=12).contains(&pin.len())) && pin.bytes().all(|b| b.is_ascii_digit()) }
+fn new_pin_ok(pin: &str) -> bool { (6..=12).contains(&pin.len()) && pin_ok(pin) }
 
 fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 
@@ -328,7 +329,7 @@ pub fn lock(scenes: bool) -> Value {
 /// {"op":"pin_set","pin":"1234"} (tune-admin-helper, the administrator password every time): stores a new PIN,
 /// clears the wrong-PIN counter and every grant.
 pub fn set_pin(pin: &str) -> Value {
-    if !pin_ok(pin) { return json!({"ok": false, "error": "the PIN must be exactly 4 digits"}); }
+    if !new_pin_ok(pin) { return json!({"ok": false, "error": "a new PIN must contain 6 to 12 ASCII digits"}); }
     let _l = match crate::helper_lock(LOCK_NAME) { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
     let salt = match random(16) { Ok(s) => s, Err(e) => return json!({"ok": false, "error": e}) };
     let body = json!({"salt": hex(&salt), "hash": hex(&digest(&salt, pin, ROUNDS)), "rounds": ROUNDS});
@@ -352,8 +353,9 @@ mod tests {
 
     #[test]
     fn pin_shape() {
-        assert!(pin_ok("0000") && pin_ok("9381"));
-        for bad in ["", "123", "12345", "12a4", " 123", "١٢٣٤"] { assert!(!pin_ok(bad), "{bad}"); }
+        assert!(pin_ok("0000") && pin_ok("9381") && pin_ok("123456") && pin_ok("123456789012"));
+        assert!(!new_pin_ok("9381") && new_pin_ok("123456") && new_pin_ok("123456789012") && !new_pin_ok("1234567890123"));
+        for bad in ["", "123", "12345", "1234567890123", "12a4", " 123", "١٢٣٤"] { assert!(!pin_ok(bad), "{bad}"); }
     }
 
     #[test]

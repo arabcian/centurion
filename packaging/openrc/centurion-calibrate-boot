@@ -31,7 +31,7 @@ start() {
 		return 0
 	fi
 	ebegin "Starting the scheduled Centurion calibration (waits for AC and an idle machine)"
-	start-stop-daemon --start --background --make-pidfile --pidfile "${pidfile}" --exec "${command}" -- ${command_args}
+	start-stop-daemon --start --no-new-privs --background --make-pidfile --pidfile "${pidfile}" --exec "${command}" -- ${command_args}
 	eend $?
 }
 

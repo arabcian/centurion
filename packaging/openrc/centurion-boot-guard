@@ -17,11 +17,14 @@ depend() {
 
 start() {
 	ebegin "Arming Centurion boot guard"
-	"${GUARD}" arm
-	eend $?
+	if ! "${GUARD}" arm; then
+		eend 1 "Boot guard could not be armed; boot presets must remain disabled"
+		return 1
+	fi
+	eend 0
 	# Stays up: disarms once the boot has been stable for the window (180 s)
 	# and runs the flight recorder (one sensor sample every 5 s).
-	start-stop-daemon --start --background --make-pidfile --pidfile "${pidfile}" \
+	start-stop-daemon --start --no-new-privs --background --make-pidfile --pidfile "${pidfile}" \
 		--exec "${GUARD}" -- watch
 }
 
