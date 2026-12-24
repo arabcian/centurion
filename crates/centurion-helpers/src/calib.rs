@@ -534,6 +534,10 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("sched.feat_hrtick_dl", "SCHED_DEADLINE entities only"), ("sched.feat_paranoid_avg", "bookkeeping check, not a policy"),
     ("sched.feat_attach_age_load", "load-tracking accuracy, not a lever"), ("sched.feat_nontask_capacity", "capacity accounting, not a lever"),
     ("sched.feat_lb_min", "filter for nearly idle tasks: below what a run resolves"), ("sched.feat_ni_rate", "undocumented companion of NI_RANDOM"),
+    ("blk.async_depth", "a limit of the disk scheduler: refused without one, reset when it changes"),
+    ("blk.io_timeout_ms", "error handling: a healthy drive never meets it"), ("blk.discard_max_bytes", "the storage suite never waits for a discard"),
+    // "write through" tells the kernel to stop flushing: on a drive with a volatile cache that risks data at a power cut.
+    ("blk.write_cache", "a statement about data safety, not a dose"),
     ("blk.kyber_read_lat_ns", "elevator tunable: manual only"), ("blk.kyber_write_lat_ns", "elevator tunable: manual only"),
     ("blk.dl_read_expire_ms", "elevator tunable: manual only"), ("blk.dl_write_expire_ms", "elevator tunable: manual only"),
     ("blk.dl_fifo_batch", "elevator tunable: manual only"), ("blk.dl_writes_starved", "elevator tunable: manual only"),
@@ -587,7 +591,9 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         // deny/force are the kernel's emergency/testing switches, not settings.
         "thp.shmem_enabled" => Some(["always", "within_size", "advise", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         "vm.stat_interval" => v(&[1, 10]),
-        "vm.page_lock_unfairness" => v(&[1, 5, 20]),
+        "vm.page_lock_unfairness" => v(&[1, 5, 10]),
+        // The kernel takes 5 to 50 us.
+        "sched.rseq_slice_ext_nsec" => v(&[5000, 20_000, 50_000]),
         "zswap.max_pool_percent" => v(&[10, 20, 30]),
         // 0/1/2 are the whole range: the generic halve/double rule would only offer 1.
         "kernel.sched_burst_inherit_type" => v(&[0, 1, 2]),

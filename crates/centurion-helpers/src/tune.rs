@@ -3342,6 +3342,17 @@ pub fn check_gc_write(t: &Tunable, path: &Path, value: &str) -> Result<(), Strin
     if valid { Ok(()) } else { Err("F2FS GC sleep bounds changed before write".into()) }
 }
 
+/// An original that means nothing any more. The async depth is a limit of the disk scheduler: with "none" the
+/// kernel refuses every write to it (EINVAL) and has put its own default back when the scheduler went away.
+pub fn restore_moot(t: &Tunable, path: &Path) -> bool {
+    matches!(t.target, Target::PerBlock("async_depth"))
+        && read(&path.with_file_name("scheduler")).is_some_and(|s| s.trim() == "none" || s.contains("[none]"))
+}
+
+/// Keys that share one file, each with a part of its own (the scheduler's feature bits): an original per key.
+/// Any other two keys on one file are names of the same value.
+pub fn part_of_file(t: &Tunable) -> bool { matches!(t.target, Target::SchedFeature(_)) }
+
 /// Use the actual opened attribute descriptor for the write. Checking a path
 /// and then calling the normal writer would reopen it after a hotplug race.
 /// No truncate on open: the identity is checked before the first write.
@@ -5305,6 +5316,20 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[test]
+    fn the_async_depth_is_moot_only_without_a_disk_scheduler() {
+        let dir = std::env::temp_dir().join(format!("centurion-moot-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (depth, other) = (find("blk.async_depth").unwrap(), find("blk.nr_requests").unwrap());
+        for (scheduler, moot) in [("[none] mq-deadline kyber bfq", true), ("none", true), ("none [mq-deadline] kyber", false)] {
+            std::fs::write(dir.join("scheduler"), scheduler).unwrap();
+            assert_eq!(restore_moot(depth, &dir.join("async_depth")), moot, "{scheduler}");
+            assert!(!restore_moot(other, &dir.join("nr_requests")));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!restore_moot(depth, &dir.join("async_depth")));  // unknown is not moot
+        assert!(["blk.async_depth", "blk.write_cache", "blk.io_timeout_ms"].iter().all(|k| crate::calib::excluded(k)));
+    }
     #[test]
     fn timed_out_pci_writer_releases_lock_on_exit() {
         let dir = std::env::temp_dir().join(format!("centurion-pci-lock-{}", std::process::id()));

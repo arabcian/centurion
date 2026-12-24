@@ -1102,6 +1102,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
         };
         match res {
             Ok(()) => evidence[i] = RestoreEvidence::WrittenUnknown,
+            Err(_) if tune::find(key).is_some_and(|t| tune::restore_moot(t, f)) => evidence[i] = RestoreEvidence::WrittenUnknown,
             Err(_) if !f.exists() => {
                 errs.push(json!({"key": key, "error": "restore target no longer available"}));
             }
@@ -1126,7 +1127,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
             if evidence[i] != RestoreEvidence::WrittenUnknown { continue; }
             if let Some(t) = tune::find(key) {
                 if let Some(live) = checked_readback(t, f, stamps.get(f)) {
-                    evidence[i] = if tune::same_value(t, &live, orig) { RestoreEvidence::Matched } else { RestoreEvidence::Mismatch };
+                    evidence[i] = if tune::same_value(t, &live, orig) || tune::restore_moot(t, f) { RestoreEvidence::Matched } else { RestoreEvidence::Mismatch };
                 }
             }
             if evidence[i] != RestoreEvidence::Matched { errs.push(json!({"key":key,"error":"restore readback missing or different"})); }
