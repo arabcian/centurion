@@ -1,4 +1,5 @@
 #include "fancurvedialog.h"
+#include "onscreen.h"
 #include "refreshrate.h"
 #include "fanassist.h"
 #include "glyphs.h"
@@ -987,7 +988,7 @@ void FanCurveDialog::measureResponse(const QMap<QString, int> &baseline) {
 }
 
 void FanCurveDialog::refreshLive() {
-    if (!tiles_ || !isVisible()) return;
+    if (!tiles_ || !onscreen::visible(this)) return;
     showProfile(pp::currentProfile(pp::primaryHandler()).value_or(profile_));
     if (fanNow_.isEmpty()) return;
     // The fan speeds are ACPI method calls answered by the EC: not on the GUI thread.

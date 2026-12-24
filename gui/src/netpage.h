@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Health → Network: live TCP/UDP connections with their processes, an IP
 // blacklist, the Wine/.exe guard (a non-whitelisted Windows program that
 // opens an internet connection is cut off and logged by the centurion-netguard
@@ -58,6 +59,7 @@ protected:
     void hideEvent(QHideEvent *e) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     void runUser(const QJsonObject &req, std::function<void(const QJsonObject &)> cb, int timeoutMs = 10000);
     void runRoot(const QJsonObject &req, bool isStatus = true);
     void applyStatus(const QJsonObject &s);

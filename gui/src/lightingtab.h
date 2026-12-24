@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Lighting tab — Legion Gen10 Spectrum per-key RGB keyboard, lid logo and
 // chassis accent LEDs. Edits the effect list of one controller profile
 // (1–6), previews it on a drawing of the keyboard built from the controller's
@@ -123,6 +124,7 @@ protected:
     void hideEvent(QHideEvent *e) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     void buildUi();
     void setBusy(bool b);
     void showStatus(const QString &msg, const char *color = nullptr);

@@ -1,4 +1,5 @@
 #include "systeminfopage.h"
+#include "onscreen.h"
 #include "refreshrate.h"
 
 #include "deviceinfodialog.h"
@@ -120,9 +121,10 @@ SystemInfoPage::SystemInfoPage(std::function<QString(const QString &)> targetLab
     liveTimer_ = new QTimer(this);
     refreshrate::follow(liveTimer_, refreshrate::Group::Home, refreshrate::HOME_MS);
     connect(liveTimer_, &QTimer::timeout, this, [this] {
-        if (isVisible()) updateLive();
-        else liveTimer_->stop();
+        if (!isVisible()) liveTimer_->stop();
+        else if (!pause_->skip()) updateLive();
     });
+    pause_ = new onscreen::PollPause(this, [this] { liveTimer_->stop(); }, [this] { if (isVisible()) { updateLive(); liveTimer_->start(); } });
     visit_ = new PageRefresh(this, this, [this] {
         refresh();
         updateLive();

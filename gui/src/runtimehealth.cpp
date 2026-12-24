@@ -1,4 +1,5 @@
 #include "runtimehealth.h"
+#include "onscreen.h"
 #include "glyphs.h"
 #include "consolelog.h"
 #include "diagsources.h"
@@ -613,7 +614,7 @@ public:
         });
         connect(timer, &QTimer::timeout, this, [this] {
             const auto page = picker_->currentIndex();
-            if (isVisible() && page != 3 && page != 4) refresh();
+            if (onscreen::visible(this) && page != 3 && page != 4) refresh();
         });
         more_ = new QPushButton(tr("More actions"));
         glyphs::button(more_, "sliders");

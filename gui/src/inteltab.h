@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 #include <optional>
 // Intel Undervolt tab — OC mailbox voltage offsets (5 planes), IccMax,
 // TCC offset and package power limits, via intel-uv-helper (pkexec).
@@ -39,6 +40,7 @@ protected:
     void hideEvent(QHideEvent *e) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     friend struct IntelTabTestAccess;  // gui/tests/inteltrial_test.cpp
     void showTransitions();
     void showStock();

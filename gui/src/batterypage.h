@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Health → Battery: time left at the current draw, battery drain per scene, and the capacity
 // (wear) history with its chart and the wear forecast (tune-profile-helper "battery_trend"), and the
 // battery's maker / manufacture date / age where the firmware reports them (health-reader "battery_info").
@@ -48,6 +49,7 @@ protected:
     void hideEvent(QHideEvent *e) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
 #ifdef CENTURION_HOME_TEST
     friend struct BatteryHistoryTest;
 #endif

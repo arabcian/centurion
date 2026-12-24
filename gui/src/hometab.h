@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Home tab: power-profile switcher + hardware inventory + live sensors.
 // Port of home_tab.py.
 #include "platformprofile.h"
@@ -105,6 +106,7 @@ private Q_SLOTS:
     void onCameraPrepareForSleep(bool sleeping);
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     /// A minimized window reads nothing; restored, it reads at once instead of at the next poll.
     void readWhenShown();
 #ifdef CENTURION_HOME_TEST
@@ -220,6 +222,8 @@ private:
     bool ecFailed_ = false;            // unsupported firmware / not authorized: don't retry
     int ecGpuTemp_ = 0;                // °C, 0 = no reading
     qint64 ecAt_ = 0;                  // monotonic ms of the last EC reading
+    void startLive();
+    bool keepEcStream() const;
     void startEcStream();
     void stopEcStream();
     // Extra EC readings on the same stream (firmware capability list permitting):
