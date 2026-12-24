@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QStyle>
 #include <QTimer>
@@ -29,7 +30,7 @@
 
 namespace {
 
-constexpr int LABEL_W = 130, LACK_W = 150;
+constexpr int LABEL_W = 110, LACK_W = 170;
 
 using calibrationplan::Lack;
 
@@ -48,6 +49,7 @@ QLabel *text(const QString &words, const char *role, bool wrap = false) {
     l->setText(words);
     l->setProperty("role", role);
     l->setWordWrap(wrap);
+    l->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     return l;
 }
 
@@ -56,13 +58,13 @@ struct About { QString name, words; const char *glyph; };
 About about(const QString &id) {
     using D = CalibrationDialog;
     if (id == QLatin1String("cpu")) return {D::tr("Processor"), D::tr("Boost, energy preference and frequency limits"), "chip"};
-    if (id == QLatin1String("idle")) return {D::tr("Sleep and wake-ups"), D::tr("How deep the cores sleep and what wakes them"), "moon"};
-    if (id == QLatin1String("sched")) return {D::tr("Scheduler timing"), D::tr("When a program gets its turn and how long it lasts"), "clock"};
-    if (id == QLatin1String("balance")) return {D::tr("Core placement"), D::tr("Which core a program runs on and when it moves"), "cores"};
-    if (id == QLatin1String("bore")) return {D::tr("Short bursts (BORE)"), D::tr("How strongly brief work such as input is favoured"), "boost"};
-    if (id == QLatin1String("memory")) return {D::tr("Memory"), D::tr("Swapping, freeing memory and write-back"), "memory"};
-    if (id == QLatin1String("thp")) return {D::tr("Huge pages (THP)"), D::tr("Large memory blocks and how they are kept ready"), "table"};
-    if (id == QLatin1String("storage")) return {D::tr("Storage"), D::tr("Disk scheduler, queues and read-ahead"), "disk"};
+    if (id == QLatin1String("idle")) return {D::tr("Sleep and wake-ups"), D::tr("Sleep depth and what ends it"), "moon"};
+    if (id == QLatin1String("sched")) return {D::tr("Scheduler timing"), D::tr("Whose turn it is and for how long"), "clock"};
+    if (id == QLatin1String("balance")) return {D::tr("Core placement"), D::tr("On which core a program runs"), "cores"};
+    if (id == QLatin1String("bore")) return {D::tr("Short bursts (BORE)"), D::tr("How much brief work is favoured"), "boost"};
+    if (id == QLatin1String("memory")) return {D::tr("Memory"), D::tr("Swapping, freeing and write-back"), "memory"};
+    if (id == QLatin1String("thp")) return {D::tr("Huge pages (THP)"), D::tr("Large memory blocks"), "table"};
+    if (id == QLatin1String("storage")) return {D::tr("Storage"), D::tr("Scheduler, queues and read-ahead"), "disk"};
     return {D::tr("Devices at rest"), D::tr("Power saving of PCIe, USB and sound"), "plug"};
 }
 
@@ -105,6 +107,10 @@ public:
         grid->setVerticalSpacing(1);
         box = new QCheckBox;
         box->setAccessibleName(a.name);
+        // Automatic: no switch, because an open one would say that the group is left out. Its place stays.
+        QSizePolicy keep = box->sizePolicy();
+        keep.setRetainSizeWhenHidden(true);
+        box->setSizePolicy(keep);
         auto *mark = new QLabel;
         mark->setPixmap(glyphs::icon(QLatin1String(a.glyph)).pixmap(20, 20));
         grid->addWidget(box, 0, 0, 2, 1, Qt::AlignVCenter);
@@ -117,6 +123,7 @@ public:
         bar_->setFixedWidth(LACK_W);
         grid->addWidget(word_, 0, 3);
         grid->addWidget(bar_, 1, 3, Qt::AlignVCenter);
+        grid->setColumnMinimumWidth(2, 150);
         grid->setColumnStretch(2, 1);
         connect(box, &QCheckBox::toggled, this, [this, changed = std::move(changed)] { mark_(); changed(); });
     }
@@ -147,7 +154,7 @@ public:
         setToolTip(CalibrationDialog::tr("○ still open   ● settled") + QStringLiteral("\n\n") + lines.join(QLatin1Char('\n')));
     }
     void waiting(const QString &words) { say(words, &theme::MUTED); bar_->set(0, nullptr); }
-    void lock(bool locked) { box->setEnabled(!locked && present_); setCursor(box->isEnabled() ? Qt::PointingHandCursor : Qt::ArrowCursor); mark_(); }
+    void lock(bool locked) { box->setVisible(!locked); box->setEnabled(!locked && present_); setCursor(box->isEnabled() ? Qt::PointingHandCursor : Qt::ArrowCursor); mark_(); }
 
     QCheckBox *box;
 
@@ -210,15 +217,15 @@ QFrame *card(QVBoxLayout *&column) {
 CalibrationDialog::CalibrationDialog(const Setup &setup, QWidget *parent) : QDialog(parent), setup_(setup) {
     setObjectName(QStringLiteral("calibrationMenu"));  // DialogSizes keeps the size under it
     setWindowTitle(tr("Calibration"));
-    setMinimumSize(860, 560);
-    resize(980, 700);
+    setMinimumHeight(560);
+    resize(1080, 700);
     auto *all = new QVBoxLayout(this);
     all->setContentsMargins(theme::GAP_L, theme::GAP_M, theme::GAP_L, theme::GAP_M);
     all->setSpacing(theme::GAP_M);
     auto *cards = new QHBoxLayout;
     cards->setSpacing(theme::GAP_M);
-    cards->addWidget(groupsCard(), 11);
-    cards->addWidget(optionsCard(), 9);
+    cards->addWidget(groupsCard(), 1);
+    cards->addWidget(optionsCard(), 1);
     all->addLayout(cards, 1);
 
     baselineMark_ = new QLabel;
@@ -251,6 +258,7 @@ CalibrationDialog::CalibrationDialog(const Setup &setup, QWidget *parent) : QDia
     if (setup_.atBoot) sessions_->setValue(4);
     mode_->button(0)->setChecked(true);
     refresh();
+    start_->setFocus();
     load(false);
 }
 
@@ -328,6 +336,12 @@ QWidget *CalibrationDialog::optionsCard() {
         grid->addWidget(box, grid->rowCount(), 0, 1, 2);
         return box;
     };
+    /// What an option costs, in one line under it.
+    const auto remark = [grid](const QString &words) {
+        auto *l = text(words, "sensorDetail", true);
+        l->setIndent(theme::experimentalEnabled() ? 43 : 25);  // under the words of the option
+        grid->addWidget(l, grid->rowCount(), 0, 1, 2);
+    };
     const auto choice = [](std::initializer_list<std::pair<QString, const char *>> values) {
         auto *box = new QuietBox;
         for (const auto &v : values) box->addItem(v.first, QString::fromLatin1(v.second));
@@ -360,12 +374,16 @@ QWidget *CalibrationDialog::optionsCard() {
     timeRow->addWidget(sessions_, 1);
     timeRow->addWidget(new QLabel(QStringLiteral("×")));
     timeRow->addWidget(minutes_, 1);
+    fit_ = new QPushButton(tr("Fill the gaps"));
+    fit_->setToolTip(tr("Sets as many sessions as the missing data of the chosen groups takes, twelve at most."));
+    timeRow->addWidget(fit_);
     line(tr("Sessions"), time, tr("Every session goes on where the last one stopped. Several short ones are worth more than a single long one."));
     scene_ = new QuietBox;
     for (const auto &[shown, name] : setup_.scenes) scene_->addItem(shown, name);
     line(tr("Power context"), scene_, tr("What a setting does depends on the power profile and its limits. A scene lends its profile, limits and fan mode, never its Optimizations preset."));
     fan_ = option(tr("Run the fans at maximum"), tr("Off: the fans follow their own curve, as in daily use.\nOn: full speed on AC power for the whole calibration. "
                                                    "The temperature varies less from run to run, but it is loud."), false);
+    remark(tr("Steadier temperatures, but loud. Not needed for a good result."));
 
     title(tr("Accuracy"));
     depth_ = choice({{tr("Automatic, by the time given"), "auto"}, {tr("Broad: single settings"), "lean"}, {tr("Deep: settings and pairs"), "deep"},
@@ -394,6 +412,7 @@ QWidget *CalibrationDialog::optionsCard() {
     ioBudget_->setSuffix(tr(" GiB per day"));
     line(tr("Disk writing"), ioBudget_, tr("The storage tests write no more than this in a day, to spare the disk."));
     confirm_ = option(tr("Check the best result once more"), tr("At the end the predicted best settings are measured against the starting point. This finds predictions that are too good to be true."), true);
+    remark(tr("Finds predictions that are too good to be true."));
     thorough_ = option(tr("Longer measurements"), tr("Every measurement takes 1.6 times as long: calmer numbers, but fewer runs in the same time."), false);
     strict_ = option(tr("Stop when the computer is not quiet"), tr("Ends the session when its first readings do not match the earlier ones, for example because another program is busy."), false);
     if (!setup_.ownWeights.isEmpty()) {
@@ -410,7 +429,19 @@ QWidget *CalibrationDialog::optionsCard() {
     connect(when_, &QButtonGroup::idToggled, this, [this](int, bool on) { if (on) refresh(); });
     connect(sessions_, &QSpinBox::valueChanged, this, &CalibrationDialog::refresh);
     connect(minutes_, &QSpinBox::valueChanged, this, &CalibrationDialog::refresh);
+    connect(fit_, &QPushButton::clicked, this, [this] {
+        sessions_->setValue(int(std::ceil(calibrationplan::minutesLeft(plan_, options().groups) / minutes_->value())));
+    });
     return frame;
+}
+
+/// Wide enough for every group and option: words are longer in some languages, and only the theme knows the controls' sizes.
+void CalibrationDialog::showEvent(QShowEvent *e) {
+    for (auto *scroll : findChildren<QScrollArea *>())
+        scroll->setMinimumWidth(scroll->widget()->minimumSizeHint().width() + scroll->verticalScrollBar()->sizeHint().width());
+    layout()->activate();
+    setMinimumWidth(layout()->minimumSize().width());
+    QDialog::showEvent(e);
 }
 
 bool CalibrationDialog::atBoot() const { return when_->checkedId() == 1; }
@@ -483,6 +514,7 @@ void CalibrationDialog::refresh() {
     for (auto *row : rows_) row->lock(!pick);
     neediest_->setEnabled(pick && plan_.valid);
     all_->setEnabled(pick);
+    fit_->setEnabled(plan_.valid && !(pick && chosen().isEmpty()));
     about_->setText(pick ? tr("Only the ticked groups are measured. The long bars show where new data helps the most.")
                          : tr("Every group takes part. Each run goes where it teaches the most, so repeated calibrations fill the gaps by themselves."));
     const auto o = options();
@@ -499,7 +531,7 @@ void CalibrationDialog::refresh() {
     }
     summary_->setText(words);
     const char *mark = "ok";
-    if (atBoot()) baseline_->setText(setup_.scheduled ? tr("One is already scheduled for the next boot. This one would replace it.") : tr("Runs right after the start, before a preset is applied."));
+    if (atBoot()) baseline_->setText(setup_.scheduled ? tr("One is already scheduled for the next boot. This one would replace it.") : tr("Waits for AC power and five quiet minutes after the start."));
     else if (!setup_.canStart) { baseline_->setText(tr("A calibration or verification is running.")); mark = "notice"; }
     else if (setup_.changed > 0) {
         baseline_->setText(setup_.preset.isEmpty() ? tr("%n setting(s) differ from the defaults. You are asked before they are put back.", nullptr, setup_.changed)

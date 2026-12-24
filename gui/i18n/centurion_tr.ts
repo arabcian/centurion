@@ -83,7 +83,7 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
         <message><source>enough for the missing data</source><translation>eksik veriye yeter</translation></message>
         <message><source>the missing data takes about %1</source><translation>eksik veri yaklaşık %1 sürer</translation></message>
         <message><source>One is already scheduled for the next boot. This one would replace it.</source><translation>Sonraki açılış için zaten bir kalibrasyon zamanlandı. Bu onun yerine geçer.</translation></message>
-        <message><source>Runs right after the start, before a preset is applied.</source><translation>Açılışın hemen ardından, preset uygulanmadan önce çalışır.</translation></message>
+        <message><source>Waits for AC power and five quiet minutes after the start.</source><translation>Açılıştan sonra prizi ve beş sessiz dakikayı bekler.</translation></message>
         <message><source>A calibration or verification is running.</source><translation>Bir kalibrasyon veya doğrulama sürüyor.</translation></message>
         <message numerus="yes"><source>%n setting(s) differ from the defaults. You are asked before they are put back.</source><translation><numerusform>%n ayar varsayılandan farklı. Geri alınmadan önce size sorulur.</numerusform></translation></message>
         <message><source>“%1” is active. You are asked before the settings go back to the defaults.</source><translation>“%1” etkin. Ayarlar varsayılana dönmeden önce size sorulur.</translation></message>
@@ -100,21 +100,25 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
         <message><source>Processor</source><translation>İşlemci</translation></message>
         <message><source>Boost, energy preference and frequency limits</source><translation>Boost, enerji tercihi ve frekans sınırları</translation></message>
         <message><source>Sleep and wake-ups</source><translation>Uyku ve uyanma</translation></message>
-        <message><source>How deep the cores sleep and what wakes them</source><translation>Çekirdekler ne kadar derin uyur, onları ne uyandırır</translation></message>
+        <message><source>Sleep depth and what ends it</source><translation>Uyku derinliği ve uyanma nedenleri</translation></message>
         <message><source>Scheduler timing</source><translation>Zamanlayıcı (sched)</translation></message>
-        <message><source>When a program gets its turn and how long it lasts</source><translation>Bir programa sıra ne zaman gelir ve ne kadar sürer</translation></message>
+        <message><source>Whose turn it is and for how long</source><translation>Sıra kimde ve ne kadar sürüyor</translation></message>
         <message><source>Core placement</source><translation>Çekirdek yerleşimi</translation></message>
-        <message><source>Which core a program runs on and when it moves</source><translation>Bir program hangi çekirdekte çalışır, ne zaman taşınır</translation></message>
+        <message><source>On which core a program runs</source><translation>Program hangi çekirdekte çalışır</translation></message>
         <message><source>Short bursts (BORE)</source><translation>Kısa işler (BORE)</translation></message>
-        <message><source>How strongly brief work such as input is favoured</source><translation>Tuş ve fare gibi kısa işlere ne kadar öncelik verilir</translation></message>
+        <message><source>How much brief work is favoured</source><translation>Kısa işlere verilen öncelik</translation></message>
         <message><source>Memory</source><translation>Bellek</translation></message>
-        <message><source>Swapping, freeing memory and write-back</source><translation>Takas, bellek boşaltma ve geri yazma</translation></message>
+        <message><source>Swapping, freeing and write-back</source><translation>Takas, boşaltma ve geri yazma</translation></message>
         <message><source>Huge pages (THP)</source><translation>Büyük sayfalar (THP)</translation></message>
-        <message><source>Large memory blocks and how they are kept ready</source><translation>Büyük bellek blokları ve hazır tutulmaları</translation></message>
+        <message><source>Large memory blocks</source><translation>Büyük bellek blokları</translation></message>
         <message><source>Storage</source><translation>Depolama</translation></message>
-        <message><source>Disk scheduler, queues and read-ahead</source><translation>Disk zamanlayıcısı, kuyruklar ve ileri okuma</translation></message>
+        <message><source>Scheduler, queues and read-ahead</source><translation>Zamanlayıcı, kuyruk ve ileri okuma</translation></message>
         <message><source>Devices at rest</source><translation>Boştaki aygıtlar</translation></message>
-        <message><source>Power saving of PCIe, USB and sound</source><translation>PCIe, USB ve ses aygıtlarının güç tasarrufu</translation></message>
+        <message><source>Power saving of PCIe, USB and sound</source><translation>PCIe, USB ve seste güç tasarrufu</translation></message>
+        <message><source>Fill the gaps</source><translation>Eksiğe göre</translation></message>
+        <message><source>Sets as many sessions as the missing data of the chosen groups takes, twelve at most.</source><translation>Oturum sayısını seçili grupların eksik verisine yetecek kadar ayarlar, en çok on iki.</translation></message>
+        <message><source>Steadier temperatures, but loud. Not needed for a good result.</source><translation>Sıcaklık daha sabit kalır ama gürültülüdür. İyi sonuç için şart değildir.</translation></message>
+        <message><source>Finds predictions that are too good to be true.</source><translation>Fazla iyimser tahminleri ortaya çıkarır.</translation></message>
     </context>
     <context>
         <name>BatteryPage</name>
