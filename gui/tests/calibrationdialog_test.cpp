@@ -76,18 +76,18 @@ int main(int argc, char **argv) {
     // Choosing starts from the groups that need data most, as soon as they are known.
     CHECK(until([&] { return group(d, "thp")->isChecked() && group(d, "sched")->isChecked(); }));
     CHECK(!group(d, "cpu")->isChecked() && group(d, "cpu")->isEnabled() && !group(d, "devices")->isEnabled());
-    CHECK(d.request()["options"].toObject()["groups"] == QJsonArray({"sched", "thp"}));
+    CHECK(d.request()["options"].toObject()["groups"].toArray() == QJsonArray({"sched", "thp"}));
     group(d, "thp")->setChecked(false);
     group(d, "sched")->setChecked(false);
     CHECK(!start->isEnabled());
     named<QPushButton>(d, "All")->click();
     CHECK(start->isEnabled() && !d.request().contains("options"));  // every group: the automatic choice
     named<QCheckBox>(d, "Run the fans at maximum")->setChecked(true);
-    CHECK(d.request()["options"] == QJsonObject({{"fan_max", true}}));
+    CHECK(d.request()["options"].toObject() == QJsonObject({{"fan_max", true}}));
     for (const char *phase : {"At rest", "Under load", "Storage work", "On battery"}) named<QCheckBox>(d, phase)->setChecked(false);
     CHECK(!start->isEnabled());
     named<QCheckBox>(d, "Under load")->setChecked(true);
-    CHECK(start->isEnabled() && d.request()["options"].toObject()["phases"] == QJsonArray({"load"}));
+    CHECK(start->isEnabled() && d.request()["options"].toObject()["phases"].toArray() == QJsonArray({"load"}));
     named<QRadioButton>(d, "At next boot")->setChecked(true);
     CHECK(d.atBoot() && d.request()["op"] == "calibrate_on_boot" && d.request()["cancel"] == false);
 
