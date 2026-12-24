@@ -294,12 +294,13 @@ void LampCanvas::setLampLayout(const lighting::LampLayout &layout) {
     targets_ = keys_;
     for (const Key &k : std::as_const(strips_))
         if (stripOf(k.id)) targets_.append(k);
-    bounds_ = {};
+    bounds_ = frame_ = {};
     for (const Key &k : keys_) bounds_ |= k.bounds();
     if (theme::experimentalEnabled() && !layout_.roles.isEmpty() && std::abs(bounds_.width() - kblayout::WIDTH) < 1e-6) {
         // A keyboard drawn with its real key positions stands as in the profile editor: the same case around it, and
         // the lid logo below the keys.
         bounds_.adjust(-0.55, -0.55 * kblayout::KeyAspect, 0.55, 0.55 * kblayout::KeyAspect);
+        frame_ = bounds_.adjusted(0.1, 0.1 * kblayout::KeyAspect, -0.1, -0.1 * kblayout::KeyAspect);
         for (Key &k : strips_) {
             if (k.id) continue;
             k.rect = QRectF(bounds_.center().x() - 2, bounds_.bottom() + 0.35 * kblayout::KeyAspect, 4, 0.8 * kblayout::KeyAspect);
@@ -331,7 +332,7 @@ void LampCanvas::layBoard() {
         caps.append({rect, k.foot.isEmpty() ? QRectF() : at(k.foot).adjusted(space, space, -space, -space), !key && !logo,
                      logo ? QStringLiteral("LOGO") : k.usage ? label(k.usage) : QString()});
     }
-    board_.lay(std::move(caps), keyHeight, keylight::margin(width()) * 0.92, font());
+    board_.lay(std::move(caps), keyHeight, keylight::margin(width()) * 0.92, font(), frame_.isEmpty() ? QRectF() : at(frame_));
 }
 
 void LampCanvas::resizeEvent(QResizeEvent *e) {
@@ -472,7 +473,7 @@ void LampCanvas::paintStudio(QPainter &p, const QRegion &dirty) {
         if (id && mark != marks_.cend()) ring(mark->color, mark->strong ? 2.6 : 1.6, mark->strong ? 2 : 1.2);
         if (id && id == hover_ && interactive_ && isEnabled()) ring(themed(theme::ACCENT), 2, 1);
         if (!id || mark == marks_.cend() || mark->badge.isEmpty()) continue;
-        const double size = std::clamp(cap.rect.height() * 0.42, 11.0, 18.0);
+        const double size = std::clamp(cap.rect.height() * 0.42, 8.0, 18.0);
         const QRectF dot(cap.rect.left() - size * 0.28, cap.rect.top() - size * 0.28, size, size);
         p.setPen(QPen(keylight::night(), 1));
         p.setBrush(mark->color);

@@ -79,19 +79,20 @@ public:
     void clear() { *this = {}; }
 
     /// `keyHeight`: a regular key's, which sizes the legends and the light. `pad`: the case around the keys.
-    void lay(QList<Cap> caps, double keyHeight, double pad, QFont font) {
+    /// `frame`: what the case holds besides the caps, for a keyboard whose side lights are not drawn here.
+    void lay(QList<Cap> caps, double keyHeight, double pad, QFont font, const QRectF &frame = {}) {
         caps_ = std::move(caps);
         keyHeight_ = keyHeight;
         font.setWeight(QFont::DemiBold);
         font_ = font;
         QPainterPathStroker rim;
         rim.setWidth(1.4);
-        QRectF all;
+        QRectF all = frame;
         for (Cap &c : caps_) {
             all |= c.rect | c.foot;
             const double radius = c.bar ? std::min(c.rect.height(), c.rect.width()) / 2 : std::min(9.0, c.rect.height() * 0.20);
-            const double grow = c.bar ? 3 : 2.5;
             c.shape = outline(c.rect, c.foot, radius);
+            const double grow = c.bar ? 3 : 2.5;
             c.halo = outline(c.rect.adjusted(-grow, -grow, grow, grow), c.foot.isEmpty() ? QRectF() : c.foot.adjusted(-grow, -grow, grow, grow), radius + grow);
             if (!c.bar) c.rim = rim.createStroke(c.shape);
             if (c.label.isEmpty()) continue;
@@ -127,13 +128,28 @@ public:
         const QImage glow = mix(colors);
         p.drawImage(QRectF(deck_.topLeft(), QSizeF(glow.size()) * Coarse), glow);
         p.restore();
+        // The ring of light around a cap, as it looks on the case where the cap stands. Solid colours: a hundred
+        // see-through fills would take longer than all the rest of the picture.
+        const auto on = [&](const QRectF &r, const QColor &c, double strength) {
+            double red = 0, green = 0, blue = 0;
+            for (const QPointF &at : {QPointF(r.center().x(), r.top()), QPointF(r.center().x(), r.bottom()), QPointF(r.left(), r.center().y()), QPointF(r.right(), r.center().y())}) {
+                const int row = std::clamp(int((at.y() - deck_.top()) / Coarse), 0, glow.height() - 1);
+                const QRgb dot = reinterpret_cast<const QRgb *>(glow.constScanLine(row))[std::clamp(int((at.x() - deck_.left()) / Coarse), 0, glow.width() - 1)];
+                const double left = 1 - qAlpha(dot) / 255.0, high = std::clamp((at.y() - deck_.top()) / deck_.height(), 0.0, 1.0);
+                const QColor under = dials::blend(night(), cream(), 0.06 * (1 - high));
+                red += qRed(dot) + left * under.red();
+                green += qGreen(dot) + left * under.green();
+                blue += qBlue(dot) + left * under.blue();
+            }
+            return dials::blend(QColor(int(red / 4), int(green / 4), int(blue / 4)), c, strength);
+        };
         const QTransform view = p.worldTransform();
         const auto seen = [&](const QRectF &r) { return dirty.intersects(view.mapRect(r).toAlignedRect().adjusted(-1, -1, 1, 1)); };
         for (qsizetype i = 0; i < caps_.size(); ++i) {
             const Cap &c = caps_[i];
             if (!seen(c.halo.boundingRect())) continue;
             const bool lit = colors[i].isValid() && shines(colors[i]);
-            if (lit) p.fillPath(c.halo, dials::alpha(colors[i], c.bar ? 0.22 : 0.20));
+            if (lit) p.fillPath(c.halo, on(c.rect, colors[i], c.bar ? 0.22 : 0.20));
             if (c.bar) {
                 p.fillPath(c.shape, lit ? colors[i] : dials::blend(night(), cream(), 0.12));
                 continue;
@@ -144,7 +160,7 @@ public:
             face.setColorAt(0.5, base);
             face.setColorAt(1, lit ? dials::blend(base, edge, 0.30) : dials::blend(base, Qt::black, 0.15));
             p.fillPath(c.shape, face);
-            p.fillPath(c.rim, dials::alpha(edge, lit ? 0.92 : 0.45));
+            p.fillPath(c.rim, dials::blend(base, edge, lit ? 0.92 : 0.45));
         }
         // Legends after all caps, by size: the font changes a few times instead of a hundred.
         QFont font = font_;

@@ -671,7 +671,7 @@ void LightingTab::buildUi() {
         // The profile and the view at the ends, what selects keys in the middle; the paint tools centred under the keys.
         groupsBtn->setObjectName(QString());
         auto *select = rail({selKb, selEdge, selLogo, selAll, selNone});
-        kl->addWidget((new ActionBar(strip({muted(tr("Profile")), profile_, selLabel_}), select, strip({groupsBtn, zoomOut, zoomIn, fit})))->bare());
+        kl->addWidget((new ActionBar(strip({muted(tr("Profile")), profile_, selLabel_}), select, strip({groupsBtn, zoomOut, zoomIn, fit})))->bare(HEAD_ROW));
         layoutNote_->setAlignment(Qt::AlignCenter);
         kl->addWidget(layoutNote_);
         kl->addWidget(kb_, 1);
@@ -681,7 +681,7 @@ void LightingTab::buildUi() {
         paintColor_->setObjectName(QStringLiteral("paintSwatch"));
         paintColor_->setFixedSize(34, 32);
         auto *paint = strip({zonePreview, savedColors, paintColor_, paintBtn, offBtn});
-        kl->addWidget((new ActionBar(nullptr, paint, nullptr))->bare());
+        kl->addWidget((new ActionBar(nullptr, paint, nullptr))->bare(HEAD_ROW));
         editParts_ = {kb_, select, groupsBtn, zoomOut, zoomIn, fit, paint, animatePreview_};
     } else {
         auto *viewControls = new QHBoxLayout;
@@ -784,12 +784,16 @@ void LightingTab::buildUi() {
     chips_ = new QHBoxLayout(chipHost);
     chips_->setContentsMargins(0, 0, 0, 0);
     chips_->setSpacing(3);
-    cl->addWidget(chipHost);
+    cl->addWidget(chipHost, 0, studio ? Qt::AlignHCenter : Qt::Alignment());
     eg->addWidget(colorRow_, row++, 0, 1, 2);
     keysLabel_ = muted(QString());
+    if (studio) {  // which lights it has stands at the foot, across from the keys of the list
+        keysLabel_->setAlignment(Qt::AlignCenter);
+        eg->setRowStretch(row++, 1);
+    }
     eg->addWidget(keysLabel_, row++, 0, 1, 2);
     auto *keysRow = new QHBoxLayout;
-    keysRow->setSpacing(4);
+    keysRow->setSpacing(studio ? theme::GAP_S : 4);
     auto *assign = mini(tr("Use selection"), tr("This effect takes the selected keys (they leave any other effect)"));
     auto *show = mini(tr("Select them"), tr("Select the lights this effect uses"));
     keysRow->addWidget(assign, 1);
@@ -823,6 +827,10 @@ void LightingTab::buildUi() {
     undo_ = new QPushButton(tr("Undo"));
     redo_ = new QPushButton(tr("Redo"));
     undo_->setToolTip(tr("Undo a draft effect change; nothing is written to the keyboard."));
+    if (studio) {
+        glyphs::button(undo_, "undo");
+        glyphs::button(redo_, "redo");
+    }
     redo_->setToolTip(tr("Redo a draft effect change; nothing is written to the keyboard."));
     connect(undo_, &QPushButton::clicked, this, [this] { stepEditHistory(-1); });
     connect(redo_, &QPushButton::clicked, this, [this] { stepEditHistory(1); });
@@ -836,7 +844,6 @@ void LightingTab::buildUi() {
             for (QLabel *l : std::as_const(group)) l->setFixedWidth(widest);
         }
         eg->setVerticalSpacing(theme::GAP_S);
-        eg->setRowStretch(row, 1);
         for (QPushButton *b : {assign, show}) b->setObjectName(QString());
         editor_->setProperty("tint", "purple");
         fxBox->setProperty("tint", "purple");
@@ -889,7 +896,7 @@ void LightingTab::buildUi() {
         const int foot = std::max(memory->sizeHint().height(), dev->sizeHint().height());  // equal feet
         memory->setMinimumHeight(foot);
         dev->setMinimumHeight(foot);
-        auto *deck = new Flanks(side(fxBox, memory), kbBox, side(settings, dev), 272, 640);
+        auto *deck = new Flanks(side(fxBox, memory), kbBox, side(settings, dev), KEYBOARD_SIDE, KEYBOARD_MIDDLE);
         deck->setObjectName(QStringLiteral("lightingWorkspace"));
         auto *page = new QWidget;
         auto *pl = new QVBoxLayout(page);

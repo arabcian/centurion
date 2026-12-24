@@ -565,8 +565,17 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         b->setText(text);
         b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         const auto paint = [b, target] {
-            QPixmap swatch(18, 12);
-            swatch.fill(QColor(*target));
+            const bool round = theme::experimentalEnabled();
+            QPixmap swatch(round ? QSize(22, 16) : QSize(18, 12));
+            swatch.fill(round ? QColor(Qt::transparent) : QColor(*target));
+            if (round) {
+                QPainter p(&swatch);
+                p.setRenderHint(QPainter::Antialiasing);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor(*target));
+                p.drawEllipse(1, 1, 14, 14);
+            }
+            if (round) b->setIconSize(swatch.size());
             b->setIcon(QIcon(swatch));
             b->setToolTip(QColor(*target).name());
         };
@@ -585,7 +594,8 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     auto *wasd = colorButton(tr("WASD"), &wasdColor_, WasdKey);
     letters->setObjectName(QStringLiteral("liveLetters"));
     wasd->setObjectName(QStringLiteral("liveWasd"));
-    auto *areaNote = new QLabel(area);
+    auto *areaNote = studio ? new pageparts::Note(460) : new QLabel(area);
+    areaNote->setParent(area);
     areaNote->setProperty("role", "muted");
     areaNote->setWordWrap(true);
     areaRow->addWidget(areaChoice);
@@ -604,8 +614,8 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     });
 
     // ── the keyboard as the running effect lights it ──
-    auto *keyboard = new QGroupBox(tr("Keyboard colors"), page);
-    glyphs::title(keyboard, "keyboard");
+    auto *keyboard = new QGroupBox(studio ? QString() : tr("Keyboard colors"), page);
+    if (!studio) glyphs::title(keyboard, "keyboard");
     auto *keyboardLayout = new QVBoxLayout(keyboard);
     auto *preview = new LampCanvas(keyboard);
     preview->setObjectName(QStringLiteral("lampPreview"));
@@ -613,16 +623,26 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     keyboardLayout->addWidget(preview, 1);
     if (studio) {
         using namespace pageparts;
+        // The rows above and below the keys stand as on the other two pages, so the keyboard keeps its place.
+        keyboard->setAccessibleName(tr("Keyboard colors"));
+        keyboard->setProperty("bare", true);
+        auto *zoomOut = new QPushButton(QStringLiteral("−")), *zoomIn = new QPushButton(QStringLiteral("+")), *fit = new QPushButton(tr("Fit"));
+        zoomOut->setToolTip(tr("Zoom out (Ctrl+wheel)"));
+        zoomIn->setToolTip(tr("Zoom in (Ctrl+wheel)"));
+        fit->setToolTip(tr("Show the whole keyboard (double click beside the keys)"));
+        connect(zoomOut, &QPushButton::clicked, preview, [preview] { preview->zoomBy(1 / 1.2); });
+        connect(zoomIn, &QPushButton::clicked, preview, [preview] { preview->zoomBy(1.2); });
+        connect(fit, &QPushButton::clicked, preview, &LampCanvas::fit);
         areaNote->setAlignment(Qt::AlignCenter);
+        keyboardLayout->insertWidget(0, (new ActionBar(nullptr, areaNote, strip({zoomOut, zoomIn, fit})))->bare(HEAD_ROW));
         auto *caption = new QLabel(area->title());
         caption->setProperty("role", "muted");
         areaRow->setContentsMargins(0, 0, 0, 0);
         area->setTitle(QString());
         area->setAccessibleName(caption->text());
-        keyboardLayout->addWidget((new ActionBar(nullptr, strip({caption, areaChoice, letters, wasd}), nullptr))->bare());
-        keyboardLayout->addWidget(areaNote);
+        keyboardLayout->addWidget((new ActionBar(nullptr, strip({caption, areaChoice, letters, wasd}), nullptr))->bare(HEAD_ROW));
         area->deleteLater();
-        root->addWidget(new Flanks(soundBox, keyboard, screenBox, 300, 560), 1);
+        root->addWidget(new Flanks(soundBox, keyboard, screenBox, KEYBOARD_SIDE, KEYBOARD_MIDDLE), 1);
         root->addWidget(new ActionBar(status, off, rotate));
         head->deleteLater();
     } else {
@@ -644,7 +664,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         letters->setEnabled(access_.granted() && rearOnly_);
         wasd->setEnabled(access_.granted() && rearOnly_);
         const bool known = !layout_.lamps.isEmpty();
-        areaNote->setText(!rearOnly_ ? QString()
+        areaNote->setText(!rearOnly_ ? (studio ? tr("The keyboard as the running effect lights it") : QString())
                           : known && lighting::rearStripLamps(layout_).isEmpty()
                               ? tr("This keyboard reports no rear strip: the whole keyboard shows the effect.")
                               : tr("Applies to screen effects."));

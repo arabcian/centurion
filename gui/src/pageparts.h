@@ -56,6 +56,9 @@ inline QScrollArea *even(QScrollArea *area) {
 /// Hidden by the page, not merely not shown yet.
 inline bool dropped(const QWidget *w) { return !w || (w->isHidden() && w->testAttribute(Qt::WA_WState_ExplicitShowHide)); }
 
+/// The pages that show the keyboard give it one place and size: equal panels beside it, one row above and one below.
+inline constexpr int KEYBOARD_SIDE = 304, KEYBOARD_MIDDLE = 600;
+
 /// A remark in a strip: one line while it fits `limit`, else as many as it needs.
 class Note final : public QLabel {
 public:

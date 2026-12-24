@@ -1238,11 +1238,11 @@ QPushButton#segmentKey:focus { border-color: @ACCENT; }
 QPushButton#segmentKey:disabled { color: @MUTED; }
 QToolButton#paintSwatch { background: @PIT; border: 1px solid @RIM; border-radius: 15px; padding: 0; }
 QToolButton#paintSwatch:hover, QToolButton#paintSwatch:focus { border-color: @ACCENT; }
-QToolButton#effectTile { background: @WELL_FACE; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 13px; padding: 4px 6px; font-weight: 500; }
-QToolButton#effectTile:hover { color: @FG; border-color: @RIM; }
-QToolButton#effectTile:checked { background: @SEG_ON; color: @FG; border: 1px solid @ACCENT; font-weight: 600; }
-QToolButton#effectTile:focus { border-color: @ACCENT; }
-QToolButton#effectTile:disabled { color: @MUTED; }
+QToolButton#effectTile, QPushButton[tile="true"] { background: @WELL_FACE; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 13px; padding: 4px 6px; font-weight: 500; }
+QToolButton#effectTile:hover, QPushButton[tile="true"]:hover { color: @FG; border-color: @RIM; }
+QToolButton#effectTile:checked, QPushButton[tile="true"]:checked { background: @SEG_ON; color: @FG; border: 1px solid @ACCENT; font-weight: 600; }
+QToolButton#effectTile:focus, QPushButton[tile="true"]:focus { border-color: @ACCENT; }
+QToolButton#effectTile:disabled, QPushButton[tile="true"]:disabled { color: @MUTED; }
 QToolButton#liveLetters, QToolButton#liveWasd, QToolButton#rrBackground, QToolButton[key="true"] { background: @KEY; color: @FG; border: 1px solid @RIM; border-top-color: @KEY_LIT; border-radius: 10px; padding: 5px 11px; }
 QToolButton#rrBackground { padding: 3px 20px 3px 6px; }
 QToolButton[key="true"]:hover, QToolButton#liveLetters:hover, QToolButton#liveWasd:hover, QToolButton#rrBackground:hover { border-color: @ACCENT; }

@@ -123,6 +123,7 @@ private:
     QList<lampcanvas::Key> targets_;  // what can be picked: the keys, then the lights of the strips
     QHash<int, QString> legends_;
     QRectF bounds_;
+    QRectF frame_;  // the case of a known keyboard, in the units of the keys
     keylight::Board board_;
     QVector<QRgb> colors_;
     QHash<int, Mark> marks_;
