@@ -27,6 +27,7 @@
 #include "experimentalui.h"
 #include "telemetryreadout.h"
 #include "pageparts.h"
+#include "curvefit.h"
 #include "ryzenadvanced.h"
 #include "ryzenverification.h"
 
@@ -363,9 +364,12 @@ namespace {
 // room free at its top.
 class PagesHeader final : public QWidget {
 public:
+    /// These tiles grow with the height of the whole page, which is the same on every tab; the pages' stack is not.
+    void setTiles(pageparts::ReadingTiles *tiles) { tiles_ = tiles; }
     explicit PagesHeader(QTabWidget *tabs)
         : QWidget(tabs->findChild<QStackedWidget *>(QStringLiteral("qt_tabwidget_stackedwidget"), Qt::FindDirectChildrenOnly)) {
         if (parentWidget()) parentWidget()->installEventFilter(this);
+        page_ = tabs->parentWidget();
     }
 protected:
     bool event(QEvent *e) override {
@@ -382,10 +386,13 @@ private:
         QWidget *stack = parentWidget();
         if (!stack || !layout()) return;
         const int wide = stack->width();
+        if (tiles_ && page_) tiles_->setTall(curvefit::tile(tiles_->floorTall(), page_->height(), tiles_->tileRows()));
         const int tall = layout()->hasHeightForWidth() ? layout()->totalHeightForWidth(wide) : layout()->totalSizeHint().height();
         setGeometry(0, 0, wide, tall);
         if (stack->contentsMargins().top() != tall) stack->setContentsMargins(0, tall, 0, 0);
     }
+    pageparts::ReadingTiles *tiles_ = nullptr;
+    QWidget *page_ = nullptr;
 };
 }
 
@@ -658,6 +665,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         limitReadings_[QStringLiteral("EDC")] = ringed(QStringLiteral("EDC"), QStringLiteral("EDC"), theme::ACCENT);
         tctl_ = traced(QStringLiteral("Tctl"));
         readings_ = new PagesHeader(tabs);
+        static_cast<PagesHeader *>(readings_)->setTiles(tiles);
         auto *strip = new QVBoxLayout(readings_);
         strip->setContentsMargins(8, 6, 8, 0);
         strip->setSpacing(theme::GAP_S);
@@ -856,7 +864,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         fitCoreScroll();
         cl->addWidget(scroll, 1);
     }
-    root->addWidget(coreBox, experimental ? 5 : 1);
+    root->addWidget(coreBox, experimental ? 0 : 1);
 
     auto *logBox = experimental ? new QWidget : box(tr("Output / Log"), "box_grey");
     auto *ll = new QVBoxLayout(logBox);
@@ -866,11 +874,20 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     log_->setObjectName("terminal");
     log_->setMaximumBlockCount(2000);
     ll->addWidget(log_);
-    if (experimental) log_->setFixedHeight(log_->fontMetrics().lineSpacing() * 3 + theme::GAP_L);
-    else log_->setMinimumHeight(54);
+    if (experimental) {  // three lines at least; it takes what the rows leave
+        log_->setMinimumHeight(log_->fontMetrics().lineSpacing() * 3 + theme::GAP_L);
+        log_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+        log_->installEventFilter(this);
+    } else log_->setMinimumHeight(54);
     if (experimental) root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Diagnostics"), logBox, true));
     else log_->setMaximumHeight(90);
-    root->addWidget(logBox);
+    root->addWidget(logBox, experimental ? 1 : 0);
+    if (experimental) {
+        root->addStretch(0);  // with the log closed the rest stays free
+        logBox_ = logBox;
+        curveControls_->installEventFilter(this);
+        curveScroll->viewport()->installEventFilter(this);
+    }
 
     monTimer_ = new QTimer(this);
     refreshrate::follow(monTimer_, refreshrate::Group::Processor, MONITOR_MS);
@@ -903,6 +920,8 @@ namespace {
 class MeterLabel : public QLabel {
 public:
     MeterLabel() : QLabel(QStringLiteral("–")) {}
+    /// 0 to 1: how much larger the bar and the number are drawn.
+    void setGrowth(double g) { if (g != growth_) { growth_ = g; update(); } }
     void setShare(double share) { if (share != share_) { share_ = share; update(); } }
     /// The bar grows from the middle of the page outwards; `inkOf` is the CCD's colour. `rail` off: the number alone.
     void setLook(bool mirrored, const char *const *inkOf, bool rail) { mirrored_ = mirrored; ink_ = inkOf; rail_ = rail; }
@@ -924,12 +943,12 @@ protected:
         QFont f = font();
         if (!theme::displayFamily().isEmpty()) f.setFamily(theme::displayFamily());
         f.setWeight(QFont::DemiBold);
-        f.setPointSizeF(f.pointSizeF() * 1.1);
+        f.setPointSizeF(f.pointSizeF() * (1.1 + 0.3 * growth_));
         p.setFont(f);
         const int number = QFontMetrics(f).horizontalAdvance(QStringLiteral("00000")) + 2;
         p.setPen(dials::token(isEnabled() ? theme::FG : theme::MUTED));
         p.drawText(QRect(mirrored_ ? 0 : width() - number, 0, number, height()), Qt::AlignCenter, text());
-        const double tall = 14, left = mirrored_ ? number + theme::GAP_S : 0;
+        const double tall = 14 + 8 * growth_, left = mirrored_ ? number + theme::GAP_S : 0;
         QRectF rail(left, height() / 2.0 - tall / 2, width() - number - theme::GAP_S, tall);
         if (rail.width() < 20) return;
         p.setPen(QPen(dials::alpha(dials::token(theme::FG), 0.07), 1));
@@ -949,7 +968,7 @@ protected:
 private:
     bool mirrored_ = false, rail_ = true;
     const char *const *ink_ = &theme::ACCENT;
-    double share_ = 0;
+    double share_ = 0, growth_ = 0;
 };
 
 void meter(QLabel *label, double value, double peak) {
@@ -1084,11 +1103,11 @@ void RyzenTab::ensureCores() {
             if (studio) {
                 id->setFixedSize(30, 30);
                 id->setAlignment(Qt::AlignCenter);
-                theme::setLiveSheet(id, [ink] {
+                theme::setLiveSheet(id, [ink, id] {
                     const QColor c = dials::token(*ink);
                     const QString rgb = QStringLiteral("%1, %2, %3").arg(c.red()).arg(c.green()).arg(c.blue());
-                    return QStringLiteral("color:%1; font-weight:600; border-radius:15px; border:1px solid rgba(%2, 0.55); background:rgba(%2, 0.18);")
-                        .arg(dials::light() ? dials::blend(c, Qt::black, 0.45).name() : c.name(), rgb);
+                    return QStringLiteral("color:%1; font-weight:600; border-radius:%3px; border:1px solid rgba(%2, 0.55); background:rgba(%2, 0.18);")
+                        .arg(dials::light() ? dials::blend(c, Qt::black, 0.45).name() : c.name(), rgb).arg(id->width() / 2);
                 });
             } else {
                 theme::setLiveSheet(id, [accent] { return QStringLiteral("color:%1; font-weight:600; background:transparent;").arg(accent); });
@@ -1102,7 +1121,7 @@ void RyzenTab::ensureCores() {
             e->setPlaceholderText(QStringLiteral("–"));
             e->setMinimumWidth(std::max(72, e->fontMetrics().horizontalAdvance(QString::number(CO_MIN)) + 18));
             e->setMinimumHeight(std::max(studio ? 24 : 20, e->fontMetrics().height() + 6));
-            if (studio) { e->setObjectName(QStringLiteral("stepField")); e->setFixedWidth(std::max(104, e->minimumWidth() + 36)); }
+            if (studio) { e->setObjectName(QStringLiteral("stepField")); fieldWide_ = std::max(104, e->minimumWidth() + 36); e->setFixedWidth(fieldWide_); }
             else e->setStyleSheet("padding: 0 4px;");
             e->setAlignment(Qt::AlignCenter);
             e->setValidator(new QIntValidator(CO_MIN, CO_MAX, e));
@@ -1168,6 +1187,7 @@ void RyzenTab::ensureCores() {
         if (!studio) coreCards_->setColumnStretch(ccd, 1);
     }
     coreShape_ = -1;
+    slotPitch_ = curvefit::BASE;
     placeCores();
 
     // Queued: the layout counts the new cards only once they are shown, which Qt does from its event loop.
@@ -1784,6 +1804,70 @@ void RyzenTab::placeCores() {
             coreCards_->setColumnStretch(across ? i : 0, 1);
         }
     }
+    queueFit();
+}
+
+bool RyzenTab::eventFilter(QObject *o, QEvent *e) {
+    if (o == log_) {
+        if (e->type() == QEvent::Resize) {  // asked before the log takes its new size: its end stays in sight
+            QScrollBar *bar = log_->verticalScrollBar();
+            if (bar->value() == bar->maximum()) QMetaObject::invokeMethod(bar, [bar] { bar->setValue(bar->maximum()); }, Qt::QueuedConnection);
+        }
+    } else if (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest) {
+        queueFit();
+    }
+    return QWidget::eventFilter(o, e);
+}
+
+void RyzenTab::queueFit() {
+    if (!logBox_ || fitQueued_) return;
+    fitQueued_ = true;
+    QMetaObject::invokeMethod(this, [this] { fitQueued_ = false; fitCurvePage(); }, Qt::QueuedConnection);
+}
+
+void RyzenTab::fitCurvePage() {
+    if (!logBox_ || !centreBox_ || slots_.isEmpty()) return;
+    QLayout *page = curveControls_->layout();
+    page->activate();
+    const int shape = coreShape_ % 10, gap = coreCards_->spacing(), opened = SLOTS_PER_CCD * (slotPitch_ - curvefit::BASE);
+    int shown = 0, tallest = 0, sum = 0;
+    for (QWidget *card : std::as_const(ccdColumns_)) {
+        if (card->isHidden()) continue;
+        const int least = card->minimumSizeHint().height() - opened;
+        ++shown;
+        tallest = std::max(tallest, least);
+        sum += least + gap;
+    }
+    if (!shown) return;
+    // What the page takes with the rows at their closest, whatever they are now. Beside the CCDs a middle card that
+    // is a little taller leaves their rows its height.
+    const int centre = centreBox_->minimumSizeHint().height();
+    const int cards = shape == 0 ? tallest : shape == 1 ? centre + gap + tallest : centre + sum;
+    const int rows = shape == 2 ? shown * SLOTS_PER_CCD : SLOTS_PER_CCD;
+    const int need = page->totalMinimumSize().height() - coreCards_->totalMinimumSize().height() + cards;
+    const int pitch = curvefit::pitch({curveControls_->parentWidget()->height(), need, rows, !logBox_->isHidden()});
+    if (pitch == slotPitch_) return;
+    slotPitch_ = pitch;
+    const double grow = curvefit::growth(pitch);
+    const bool grown = grow >= 0.5;
+    for (QWidget *card : std::as_const(ccdColumns_))
+        for (int s = 0; s < SLOTS_PER_CCD; ++s) static_cast<QGridLayout *>(card->layout())->setRowMinimumHeight(3 + s, pitch - 4);
+    const int circle = 30 + int(12 * grow) / 2 * 2;
+    for (const Slot &s : std::as_const(slots_)) {
+        for (QWidget *w : std::initializer_list<QWidget *>{s.entry, s.volt}) {
+            if (w->property("grown").toBool() == grown) continue;
+            w->setProperty("grown", grown);
+            w->style()->unpolish(w);
+            w->style()->polish(w);
+        }
+        if (s.row->width() != circle) {
+            s.row->setFixedSize(circle, circle);
+            theme::refreshLiveSheet(s.row);
+        }
+        s.entry->setFixedSize(fieldWide_ + int(20 * grow), std::max(27 + int(10 * grow), s.entry->fontMetrics().height() + 8));
+        static_cast<MeterLabel *>(s.mhz)->setGrowth(grow);
+        static_cast<MeterLabel *>(s.watt)->setGrowth(grow);
+    }
 }
 
 void RyzenTab::resizeEvent(QResizeEvent *e) {
@@ -1800,6 +1884,7 @@ void RyzenTab::changeEvent(QEvent *e) {
         QMetaObject::invokeMethod(this, [this] {
             fitCoreScroll();
             placeCores();
+            queueFit();
         }, Qt::QueuedConnection);
     }
 }

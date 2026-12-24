@@ -155,7 +155,7 @@ set(CENTURION_GUI_SOURCES
     src/coolingpage.cpp  src/coolingpage.h
     src/i18n.cpp         src/i18n.h
     src/trialbar.cpp     src/trialbar.h
-    src/curvepage.cpp    src/curvepage.h      src/curvevalues.h
+    src/curvepage.cpp    src/curvepage.h      src/curvevalues.h src/curvefit.h
     src/outputtables.cpp src/outputtables.h
     src/memtest.cpp      src/memtest.h
     src/memtestbox.cpp   src/memtestbox.h
@@ -641,6 +641,8 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-combopopupdefer-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME combopopupdefer COMMAND centurion-combopopupdefer-test)
     set_tests_properties(combopopupdefer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(centurion-curvefit-test tests/curvefit_test.cpp src/curvefit.h)
+    add_test(NAME curvefit COMMAND centurion-curvefit-test)
     add_executable(centurion-scenerules-test tests/scenerules_test.cpp src/scenerules.h)
     target_link_libraries(centurion-scenerules-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-scenerules-test PRIVATE QT_NO_KEYWORDS)

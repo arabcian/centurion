@@ -1048,6 +1048,7 @@ QFrame#telemetryReading { background: @GLASS; border: 1px solid @RIM; border-top
 QLabel[role="telemetryValue"] { font-size: 14pt; font-weight: 600;@DISPLAYFONT }
 QWidget#liveTiles QLabel[role="muted"] { color: @FG_DIM; }
 QWidget#liveTiles QLabel[role="telemetryValue"] { font-size: 12pt; font-weight: 600; }
+QLabel[role="telemetryValue"][grown="true"] { font-size: 17pt; }
 QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
 QLabel[role="tileValue"] { color: @FG; font-size: 16pt; font-weight: 600;@DISPLAYFONT }
 QWidget#liveTiles QLabel[role="tileValue"] { font-size: 16pt; }
@@ -1094,6 +1095,7 @@ QLabel[role="rowValue"] { color: @FG; font-weight: 700; }
 QLabel[role="sensorName"] { color: @FG_DIM; font-size: 9pt; }
 QLabel[role="sensorValue"] { color: @FG; font-size: 10pt; font-weight: 600; }
 QLabel[role="sensorDetail"] { color: @FG_DIM; font-size: 8pt; }
+QLabel[role="sensorDetail"][grown="true"] { font-size: 9pt; }
 QLabel[role="cardTitle"] { color: @FG; font-size: 11pt; font-weight: 600;@DISPLAYFONT }
 QLabel[role="groupTitle"] { color: @FG; font-weight: 600; }
 QLabel[role="heading"] { color: @FG; font-weight: 700; }
@@ -1106,6 +1108,7 @@ QFrame#ccdCard[tint="purple"] { background: @TINT_PURPLE; }
 QLineEdit#dialField { background: transparent; border: 0; padding: 0; color: @FG; font-size: 19pt; font-weight: 600;@DISPLAYFONT }
 QLineEdit#dialField:focus, QLineEdit#dialField:disabled { background: transparent; border: 0; }
 QLineEdit#stepField { padding: 1px 20px; font-size: 10pt; font-weight: 600; min-height: 22px;@DISPLAYFONT }
+QLineEdit#stepField[grown="true"] { font-size: 12pt; }
 /* Two or three choices in one rail, the same look as the tabs. */
 QFrame#segmentRail { background: @PIT; border: 1px solid @PIT_EDGE; border-bottom-color: @GLASS_LINE; border-radius: 17px; }
 QRadioButton#segment { color: @FG_DIM; border: 1px solid transparent; border-radius: 13px; padding: 0 14px; spacing: 0;
@@ -1765,6 +1768,10 @@ void setLiveSheet(QWidget *widget, std::function<QString()> render) {
     if (!binding) binding = new LiveSheetBinding(widget);
     binding->render = std::move(render);
     binding->refresh(widget);
+}
+
+void refreshLiveSheet(QWidget *widget) {
+    for (QObject *child : widget->children()) if (auto *binding = dynamic_cast<LiveSheetBinding *>(child)) binding->refresh(widget);
 }
 
 void apply(QApplication &app) {

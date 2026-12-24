@@ -87,6 +87,13 @@ private:
     void fitCoreScroll();
     /// Experimental: CCD0 | all cores | CCD1 where they fit, else the middle above them, else all in one column.
     void placeCores();
+    /// Experimental: gives the slot rows their share of the window's height (curvefit.h).
+    void fitCurvePage();
+    void queueFit();
+    bool eventFilter(QObject *o, QEvent *e) override;
+    int slotPitch_ = 38, fieldWide_ = 0;
+    bool fitQueued_ = false;
+    QWidget *logBox_ = nullptr;
     QWidget *curveControls_;
     QWidget *curvePage_ = nullptr;     // Experimental: the scrolled page over its action bar
     QBoxLayout *centre_ = nullptr;     // Experimental: the dial beside or over its keys

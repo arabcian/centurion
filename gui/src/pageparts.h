@@ -473,14 +473,25 @@ public:
         if (picture && !leads && !dynamic_cast<livetiles::Sparkline *>(picture)) row->addStretch(1);
         if (picture && !leads) row->addWidget(picture, dynamic_cast<livetiles::Sparkline *>(picture) ? 1 : 0, Qt::Alignment());
         tiles_.append(tile);
+        values_[tile] = value;
+        if (auto *ring = dynamic_cast<dials::Ring *>(picture)) rings_[tile] = ring;
         place();
         return value;
     }
     QSize minimumSizeHint() const override {
-        const int rows = columns_ ? int((shown() + columns_ - 1) / columns_) : 1;
+        const int rows = tileRows();
         return {2 * 120, rows * tall() + std::max(0, rows - 1) * theme::GAP_S};
     }
     QSize sizeHint() const override { return minimumSizeHint(); }
+    /// The least height of a tile, and the height a page with room to spare gives it. Rings and numbers grow along.
+    int floorTall() const { return std::max(68, fontMetrics().height() * 3 + 22); }
+    void setTall(int height) {
+        if (height == wish_) return;
+        wish_ = height;
+        for (QWidget *t : std::as_const(tiles_)) { t->setMinimumHeight(tall()); enlarge(t); }
+        updateGeometry();
+    }
+    int tileRows() const { return columns_ ? int((shown() + columns_ - 1) / columns_) : 1; }
     static livetiles::Sparkline *trace(livetiles::Sparkline::Series series = livetiles::Sparkline::Series::Other) {
         auto *line = new livetiles::Sparkline;
         line->setHistory(120);
@@ -492,18 +503,37 @@ protected:
         if (isVisible() && (e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest)) place();
         return QWidget::event(e);
     }
-    bool eventFilter(QObject *, QEvent *e) override {
+    bool eventFilter(QObject *o, QEvent *e) override {
         if (e->type() == QEvent::ShowToParent || e->type() == QEvent::HideToParent) place();
+        if (wish_ && e->type() == QEvent::Resize) enlarge(static_cast<QWidget *>(o));
         return false;
     }
 private:
+    void enlarge(QWidget *tile) {
+        const bool more = tall() > floorTall();
+        if (dials::Ring *ring = rings_.value(tile)) {
+            const int size = more ? std::max(50, int(std::min({tall() - 18.0, tile->width() * 0.34, 76.0}))) : 50;
+            if (ring->width() != size) ring->setFixedSize(size, size);
+        }
+        QLabel *value = values_.value(tile);
+        const bool big = more && tall() >= 84 && tile->width() >= 210;  // in a narrow tile a big number leaves the trace no room
+        if (value->property("grown").toBool() == big) return;
+        value->setProperty("grown", big);
+        value->style()->unpolish(value);
+        value->style()->polish(value);
+        value->updateGeometry();
+    }
     int shown() const { return int(std::count_if(tiles_.begin(), tiles_.end(), [](const QWidget *t) { return !dropped(t); })); }
-    int tall() const { return std::max(68, fontMetrics().height() * 3 + 22); }
+    int tall() const { return std::max(floorTall(), wish_); }
     void place() {
         const int count = shown();
         if (!count) return;
-        int widest = 0;
-        for (const QWidget *t : std::as_const(tiles_)) if (!dropped(t)) widest = std::max(widest, t->layout()->minimumSize().width());
+        // Enlarged contents must not push tiles into a second row, where they would shrink and fit again.
+        if (tall() == floorTall() || !widest_) {
+            widest_ = 0;
+            for (const QWidget *t : std::as_const(tiles_)) if (!dropped(t)) widest_ = std::max(widest_, t->layout()->minimumSize().width());
+        }
+        const int widest = widest_;
         const int fit = std::max(1, (width() + theme::GAP_S) / (std::max(widest, 150) + theme::GAP_S));
         int columns = count;
         // Whole rows only: eight as 4 + 4 or 2 × 4, never 7 + 1.
@@ -525,7 +555,9 @@ private:
     }
     QGridLayout *grid_;
     QList<QWidget *> tiles_;
-    int columns_ = 0, placed_ = 0;
+    QHash<QWidget *, QLabel *> values_;
+    QHash<QWidget *, dials::Ring *> rings_;
+    int columns_ = 0, placed_ = 0, wish_ = 0, widest_ = 0;
 };
 
 /// A number field in the middle of a round dial. The dial writes into the field and nothing else: dragging it,
