@@ -4428,12 +4428,14 @@ mod tests {
 
     /// A load-phase signature in which every listed knob (key, boot value, tested value) measured
     /// `gain` better on latency and throughput.
-    fn gaining_signature(knobs: &[(&str, &str, &str)], gain: f64) -> Profile {
+    fn gaining_signature(knobs: &[(&str, &str, &str)], gain: f64) -> Profile { gaining_signature_of(11, knobs, gain) }
+    /// `gaining_signature` with another draw of the design and the noise.
+    fn gaining_signature_of(seed: u64, knobs: &[(&str, &str, &str)], gain: f64) -> Profile {
         let kv: Vec<(&str, &str)> = knobs.iter().map(|(k, r, _)| (*k, *r)).collect();
         let mut p = with_defaults(legion(), &kv);
         for (k, v) in &kv { p.current.insert(k.to_string(), v.to_string()); }
         let facs: Vec<model::Factor> = knobs.iter().map(|(k, r, v)| model::Factor { key: k.to_string(), reference: r.to_string(), values: vec![v.to_string()] }).collect();
-        let mut rng = model::Rng::new(11);
+        let mut rng = model::Rng::new(seed);
         let mut design = model::initial_design(&facs, 70, &mut rng);
         for _ in 0..12 { design.push(Vec::new()); }
         let n = design.len();
@@ -4503,9 +4505,13 @@ mod tests {
         // zram swap: the rule wants swappiness 150; the calibration measured 150 against the boot 60
         // and saw nothing (noise only). Before, the zero-effect candidates lost to the boot value and
         // the rule was skipped: swappiness went back to 60.
-        let p = gaining_signature(&[("vm.swappiness", "60", "150"), ("vm.page_lock_unfairness", "5", "3")], 0.0);
-        let (d, _, notes) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(get(&d, "vm.swappiness"), Some(&json!(150)), "{notes:?}");
+        // Over many draws of the noise: KEEP_Z gives the rule up on a chance result worse than one
+        // standard deviation, about one draw in six, so a single draw says little.
+        let kept = (1..=100).filter(|seed| {
+            let p = gaining_signature_of(*seed, &[("vm.swappiness", "60", "150"), ("vm.page_lock_unfairness", "5", "3")], 0.0);
+            get(&decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming)).0, "vm.swappiness") == Some(&json!(150))
+        }).count();
+        assert!(kept >= 75, "the rule's value kept in {kept} of 100 draws of pure noise");
         // Seen and credibly harmful: the measurement decides.
         let p = gaining_signature(&[("vm.swappiness", "60", "150"), ("vm.page_lock_unfairness", "5", "3")], -0.2);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));

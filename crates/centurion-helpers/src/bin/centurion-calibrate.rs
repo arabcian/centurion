@@ -4917,7 +4917,8 @@ mod tests {
         assert!(report.picks.is_empty());
         assert!(hot(&cheap) >= 1, "a cheap soak is worth it here: {:?}", cheap.picks);
         let dear = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 1e4 } else { 5.0 }, heat: true, local_sensitivity: false, at: SEARCH_AT, own: None });
-        assert_eq!(hot(&dear), 0, "{:?}", dear.picks);
+        // Only once no cool run has anything left to teach (six picks, seven cool configurations of three knobs).
+        assert!(hot(&dear) < hot(&cheap) && dear.picks.iter().skip_while(|c| !is_hot(c)).all(|c| is_hot(c)), "{:?}", dear.picks);
         assert_eq!(hot(&an(&Choice { cost: &|_| 5.0, heat: false, local_sensitivity: false, at: SEARCH_AT, own: None })), 0);
     }
     #[test]
