@@ -147,7 +147,7 @@ QList<QList<Note>> rules(const QList<scenes::Rule> &rules, const Machine &machin
         if (machine.base && !scene.name.isEmpty() && scene.name != machine.base->name)
             if (const auto stays = staysAfter(scene, *machine.base); !stays.isEmpty())
                 warn(tr("Stays after the app closes, because %1 does not set it: %2.").arg(machine.base->name, stays.join(QStringLiteral(", "))));
-        if (runsCommands(scene)) warn(tr("Its commands run each time and are not undone."));
+        if (machine.base && runsCommands(scene)) warn(tr("Its commands run each time and are not undone."));
         out.append(notes);
     }
     return out;

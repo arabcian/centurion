@@ -60,11 +60,22 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 
 **Make one:** Scenes → *New…* → *Capture current* (copies firmware limits and the fan table) → pick profiles per component → *Save*. *Apply* tests it.
 
-**The scene panel** shows each scene as its picture and name; point at one for what it sets. Corner badges: lightning = the scene for AC, battery = the scene for battery, padlock = locked. Drag to reorder. *Scene options… → Card* picks the picture and its colour; a colour you pick or type yourself is used exactly as it is. Untick *Use exactly this color* for the nearest of the eight tones.
+**The scene panel** shows each scene as its picture and name; point at one for what it sets. Corner badges: lightning = the scene for AC, battery = the scene for battery, padlock = locked. Drag to reorder. *Scene options… → Card* picks the picture and its colour: one of eight tones, or your own colour, which is used exactly as it is (Classic: untick *Use exactly this color* for the nearest tone).
 
 **Automatic switching:** tick *Switch scenes with the power source*, choose a scene for AC and for battery. The tray has *Pause scenes* — while paused nothing is written automatically, even on plug / unplug.
 
-**Automatic app and game rules:** choose a running process or games that request Feral GameMode, then select a power-profile scene. On AC power, the first matching rule temporarily applies its power profile. Centurion returns to the AC scene when no rule matches. The editor can create scenes for the standard power profiles and activate the selected AC scene using the usual automatic switching checks.
+**Automatic app and game rules:** each rule names an app (its process, picked from the running ones or typed), any game that Feral GameMode reports, or one such game, and **any of your saved scenes**. On AC power the first matching rule applies its whole scene. When the app closes, Centurion applies the scene that was active before, also one you applied by hand. Rules have their own switch and work without *Switch scenes with the power source*.
+- What the scene before does not set stays as the rule's scene left it; the window names these settings under the rule.
+- A rule never approves new firmware limits, curves or commands. Apply its scene once by hand first.
+- If you apply another scene while the app runs, your choice stays: the rule waits until the app has closed and started again.
+- Rules wait on battery, while the automatic scenes are paused, after a crash (*Resume* on Overview) and for a game that Game Launch looks after. The Scenes page says which.
+
+**Scene options…** (stored with *Save* on the Scenes page; a dot marks the tabs that hold settings):
+- **Card** — picture, colour and the overlay shown when the scene is applied.
+- **Layers** — build a scene on others. They are applied in the listed order, a later one wins, and the scene itself wins over all. The table shows what comes out and from which scene. Commands, shortcut, card and rules are not taken over.
+- **Devices** — resolution and rate from the modes the screen offers now, scale, HDR, colour source, live lighting effect. A resolution replaces the refresh rate on the Scenes page.
+- **Actions** — commands before, after, on failure, when another scene takes over and on return. No shell is used: write `sh -c "…"` for pipes, `~` or variables.
+- **Adaptive** — temperature control for Performance and Balanced Performance. Custom has the temperature limits of the firmware instead.
 
 **Game start:** Optimizations → Game launch → *System at game start*: the first game switches to the chosen scene, the last exit switches back.
 

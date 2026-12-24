@@ -137,7 +137,6 @@ SceneRulesDialog::SceneRulesDialog(MainWindow *win, SceneEngine *engine, Store s
     auto *about = new QLabel(tr("On AC power the first matching rule applies its scene. When the app closes, the scene that was active before is applied again."));
     about->setProperty("role", "sensorDetail");
     about->setWordWrap(true);
-    about->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     page->addWidget(about);
 
     auto *body = new QWidget;
@@ -264,7 +263,7 @@ void SceneRulesDialog::add(const scenes::Rule &rule, int kind) {
     int column = 0;
     for (QWidget *w : std::initializer_list<QWidget *>{row->number, row->when, row->app, arrow, row->scene, row->status, pageparts::strip({row->up, row->down, drop}, 0)})
         grid->addWidget(w, 0, column++);
-    for (QComboBox *box : std::initializer_list<QComboBox *>{row->when, row->app, row->scene}) {
+    for (QComboBox *box : std::initializer_list<QComboBox *>{row->app, row->scene}) {
         box->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         box->setMinimumWidth(100);
     }

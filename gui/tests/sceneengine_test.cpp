@@ -921,7 +921,7 @@ int sceneEngineTest(int argc, char **argv) {
             CHECK(d.findChild<QComboBox *>("hdr")->isEnabled() && !d.findChild<QComboBox *>("colorProfile")->isEnabled());  // a stored choice can be removed
             CHECK(d.commandNotes_["before"]->text() == "Program not found: no-such-program" && d.commandNotes_["after"]->text().startsWith("No shell"));
             CHECK(d.works_->text().startsWith("Has no effect"));  // the profile comes from a layer
-            CHECK(d.result_->topLevelItemCount() == origin.size());
+            CHECK(d.result_->topLevelItemCount() == scenechecks::ordered(origin.keys()).size() && d.result_->topLevelItemCount() == 7);
             CHECK(d.ok_->isEnabled());
             d.ok_->click();
         });

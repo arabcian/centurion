@@ -64,6 +64,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   Indicator cards are no longer cut at the right. A lit key group belongs to the chosen indicator as a whole.
 - **Lighting, Animate:** Rain, Ripple and Type lighting move too (the last two with made-up typing), and every pulse of Colour pulse has one
   colour and goes dark in between. Messages such as *Profile 2 active* appear inside the keyboard's box and no longer push the page.
+- **Scenes, app and game rules:** a rule can use **every saved scene**, with everything it sets, not only plain power profiles. When the app
+  closes, the scene that was active before comes back. The new window has one card per rule: pick a running app by name and icon, see at once
+  which rule matches, and read what would keep a rule from acting or what stays after it. Rules have their own switch.
+  **Changed:** a rule now also starts from a scene you applied by hand on AC, and returns to that one instead of the AC scene.
+- **Scenes, Scene options** is a new window whose five tabs share one grid. *Layers* is one ordered list beside a table of what comes out and
+  from which scene; *Devices* lists the modes the screen offers; *Actions* warns about programs that are not found and about shell signs;
+  *Adaptive* says whether it has any effect on the scene, with the temperatures of now and of the last hour. Classic keeps its windows.
 - **Scenes:** *Last Apply* names rejected and unconfirmed options on one small key; it opens a window with the full reasons.
 - **Scenes:** *Last Apply* has its ring at the top in the middle, the results below it and the rejected options at the bottom edge. The panels
   on both sides share one width of labels, fields and keys and one height of rows.
