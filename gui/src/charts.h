@@ -19,7 +19,8 @@ void exportRows(QWidget *parent,const QString &header,const QList<QStringList> &
 /// labels are printed under the axis.
 class LineChart : public QWidget {
 public:
-    struct Point { double x; double y; QString label; bool breakBefore = false; QString detail = {}; }; // detail: hover only
+    struct Point { double x; double y; QString label; bool breakBefore = false; QString detail = {}; // detail: hover only
+                   double spread = 0; };  ///< Experimental: a soft band of ± this around the line
     /// A value drawn as steps behind the samples, on the same axes: a limit beside what was measured.
     struct Reference { QVector<Point> points; const char *color; Qt::PenStyle style = Qt::SolidLine; };
     explicit LineChart(QWidget *parent = nullptr);
@@ -28,6 +29,8 @@ public:
                    const QString &csvYColumn = QStringLiteral("y"));
     /// Call before setPoints(). Without samples nothing is drawn.
     void setReferences(const QVector<Reference> &references) { references_ = references; }
+    /// Experimental: the colour of the line, `&theme::INFO` for one that follows the palette.
+    void setAccent(const char *const *colour) { accent_ = colour; update(); }
     /// A view-only half-open sample range; invalid requests are clamped.
     void setViewRange(qsizetype begin, qsizetype end);
     QPair<qsizetype,qsizetype> viewRange() const { return {begin_,end_}; }
@@ -52,7 +55,9 @@ private:
     qsizetype keyboardSample_ = -1;
     QString unit_;
     QString csvYColumn_ = QStringLiteral("y");
+    const char *const *accent_;
     void updateAccessibleDescription();
+    void paintReadout(QPainter &p, const QRectF &line, const QString &unit) const;
 };
 
 /// One horizontal bar per row, scaled to the largest value; `text` is printed after the bar.
@@ -120,10 +125,21 @@ public:
     struct Estimate { QString label; double mean; double lo; double hi; };
     explicit ForestChart(QWidget *parent = nullptr);
     void setEstimates(const QVector<Estimate> &rows,double sharedScale=0.0);
+    /// Experimental: log ratios are written as percentages.
+    void setLogRatio(bool on) { logRatio_=on; update(); }
+    /// Experimental: the half axis that keeps typical rows readable; one very wide interval runs off the edge instead.
+    static double readableScale(const QVector<Estimate> &rows);
 protected:
     void paintEvent(QPaintEvent *) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void leaveEvent(QEvent *e) override;
+    void changeEvent(QEvent *e) override;
     QSize minimumSizeHint() const override;
 private:
+    int rowHeight() const;
+    void paintStudio(QPainter &p) const;
     QVector<Estimate> rows_;
     double scale_=1.0;
+    bool logRatio_=false;
+    int hover_=-1;
 };
