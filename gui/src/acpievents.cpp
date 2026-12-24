@@ -112,7 +112,7 @@ void AcpiEvents::drain() {
         if(!parsed){Q_EMIT captureGap();continue;}
         for(const auto &e:*parsed){
             const auto cls=QString::fromStdString(e.deviceClass),id=QString::fromStdString(e.busId);
-            Q_EMIT event(cls,id,e.type,e.data);
+            Q_EMIT received(cls,id,e.type,e.data);
             Q_EMIT notification(cls,id,e.type,e.data,e.sequence);
         }
     }

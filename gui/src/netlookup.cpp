@@ -308,11 +308,11 @@ void LookupTab::runPorts(const QString &target) {
             const int port = ports.at((*next)++);
             auto *s = new QTcpSocket(job_);
             s->setProxy(QNetworkProxy::NoProxy);
-            connect(s, &QTcpSocket::connected, job_, [=, this] { report(port, tr("open")); s->abort(); });
-            connect(s, &QTcpSocket::errorOccurred, job_, [=, this](QAbstractSocket::SocketError e) {
+            connect(s, &QTcpSocket::connected, job_, [=] { report(port, tr("open")); s->abort(); });
+            connect(s, &QTcpSocket::errorOccurred, job_, [=](QAbstractSocket::SocketError e) {
                 report(port, e == QAbstractSocket::ConnectionRefusedError ? tr("closed (refused)") : s->errorString());
             });
-            QTimer::singleShot(PORT_TIMEOUT_MS, s, [=, this] { report(port, tr("no answer (filtered, or the host is down)")); s->abort(); });
+            QTimer::singleShot(PORT_TIMEOUT_MS, s, [=] { report(port, tr("no answer (filtered, or the host is down)")); s->abort(); });
             s->connectToHost(target, quint16(port));
         }
     };

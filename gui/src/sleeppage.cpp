@@ -496,7 +496,7 @@ void SleepPage::historyWorkspace() {
     layout->addWidget(new QLabel(tr("Recorded sleep duration (hours)"))); layout->addWidget(duration,1);
     layout->addWidget(new QLabel(tr("Recorded hardware sleep residency (%)"))); layout->addWidget(residency,1);
     auto *count = new QLabel; layout->addWidget(count);
-    const auto refresh = [=, this] {
+    const auto refresh = [=] {
         QVector<LineChart::Point> lengths, shares;
         const double missing = std::numeric_limits<double>::quiet_NaN();
         for (const auto &o : rows) {

@@ -3236,7 +3236,9 @@ void SceneEngine::verifyPass() {
     // what was just observed. sysfs has no atomic compare-and-swap: the helper's re-check narrows the window.
     const QString want = expectedProfile_, generation = transactionId_;
     QJsonObject req{{"profile", want}, {"expect", *cur}};
-    if (h) req["handler"] = h->node;
+    if (h) {
+        req["handler"] = h->node;
+    }
     Q_EMIT finished(QString(), true, {tr("the firmware changed the power profile to %1 after the switch — setting '%2' again")
                                           .arg(HomeTab::profileLabel(*cur), HomeTab::profileLabel(want))});
     privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), req, this, [this, want, generation](const privileged::Result &r) {

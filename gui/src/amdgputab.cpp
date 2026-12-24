@@ -181,7 +181,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
         table->setEditTriggers(QAbstractItemView::NoEditTriggers);
         table->verticalHeader()->hide();
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-        const auto add = [table, this](const QString &name, bool offered) {
+        const auto add = [table](const QString &name, bool offered) {
             const int r = table->rowCount(); table->insertRow(r);
             table->setItem(r, 0, new QTableWidgetItem(name));
             table->setItem(r, 1, new QTableWidgetItem(offered ? tr("Exposed in editor") : tr("Not exposed")));

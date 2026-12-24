@@ -422,7 +422,7 @@ void TestingKnobDialog::apply() {
             showPcieChange(operation);
             const auto samples = operation.value("samples").toArray();
             const auto latest = samples.isEmpty() ? QJsonObject{} : samples.last().toObject();
-            const auto generation = [this](const QJsonValue &value) {
+            const auto generation = [](const QJsonValue &value) {
                 return value.isDouble() ? QStringLiteral("Gen %1").arg(value.toInt()) : tr("Unknown");
             };
             auto message = tr("Previous %1 · Requested %2 · Target %3 · Link %4").arg(
@@ -447,7 +447,7 @@ void TestingKnobDialog::apply() {
 
 void TestingKnobDialog::showPcieChange(const QJsonObject &operation) {
     if (!details_) return;
-    const auto text = [this](const QJsonValue &value) {
+    const auto text = [](const QJsonValue &value) {
         return value.isString() ? value.toString() : value.isDouble() ? QString::number(value.toInt()) : tr("Unknown");
     };
     QStringList lines, functions;
@@ -490,7 +490,7 @@ void TestingKnobDialog::showPcieChange(const QJsonObject &operation) {
 void TestingKnobDialog::showAspmChange(const QJsonObject &before, const QJsonObject &after) {
     if (!details_) return;
     QStringList lines;
-    const auto enabled = [this](const QJsonValue &value) {
+    const auto enabled = [](const QJsonValue &value) {
         if (value.toString() == QLatin1String("1")) return tr("Enabled");
         return value.toString() == QLatin1String("0") ? tr("Disabled") : tr("Unknown");
     };

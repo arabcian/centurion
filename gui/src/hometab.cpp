@@ -2711,7 +2711,7 @@ void HomeTab::addFirmwareLevels(const std::function<void(QWidget *, bool)> &plac
     // Reads the state back after every write, refused or not; `show` puts it into the box.
     const auto wire = [this](QComboBox *box, const QString &key, std::function<void(const QJsonObject &)> show) {
         const auto lock = [box] { box->setEnabled(unlock::Manager::instance().unlocked() && box->property("usable").toBool()); };
-        const auto reload = [this, box, key, show, lock] {
+        const auto reload = [box, key, show, lock] {
             privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, box, [key, show, lock](const privileged::Result &r) {
                 if (r.ok()) show(r.json.value("levels").toObject().value(key).toObject());
                 lock();
