@@ -9864,14 +9864,6 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
-        <message>
-            <source>No active scene</source>
-            <translation>Etkin sahne yok</translation>
-        </message>
-        <message>
-            <source>Max</source>
-            <translation>Azami</translation>
-        </message>
         <message><source>Applying…</source><translation>Uygulanıyor…</translation></message>
         <message><source>Power mode: %1</source><translation>Güç modu: %1</translation></message>
         <message><source>Previously: %1</source><translation>Önceki: %1</translation></message>
@@ -43743,13 +43735,6 @@ Yedek: %1</translation>
         <source>Click keys or strip lights to add or remove them, or drag across several. Numbers show the fill order.</source>
         <translation>Eklemek veya çıkarmak için tuşlara ya da şerit ışıklarına tıklayın veya birkaçının üzerinden sürükleyin. Sayılar dolma sırasını gösterir.</translation>
     </message>
-</context>
-<context>
-    <name>TrayMenu</name>
-        <message>
-            <source>Back</source>
-            <translation>Geri</translation>
-        </message>
 </context>
 <context>
     <name>QuickPanel</name>

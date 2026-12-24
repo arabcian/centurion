@@ -20,7 +20,6 @@ class QLabel;
 class QPushButton;
 class QSlider;
 class QVBoxLayout;
-class TrayPopup;
 
 class QuickPanel : public QFrame {
     Q_OBJECT
@@ -32,7 +31,6 @@ public:
     /// Hidden a moment ago: a click on the tray icon first takes the focus from the panel (which hides it),
     /// then arrives as the click; that click closed the panel and must not open it again.
     bool justHidden() const { return hiddenAt_.isValid() && hiddenAt_.elapsed() < 400; }
-    void dismiss();
 
 Q_SIGNALS:
     /// "Allow keyboard control…": the tray grants the rights and releases them a minute after the panel closes.
@@ -42,13 +40,13 @@ Q_SIGNALS:
 protected:
     bool event(QEvent *e) override;
     void keyPressEvent(QKeyEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 
 private:
     class Meter;
     void refresh();
-    /// The new look (Experimental): the card of the tray menu, one row per setting. Returns where a row's control goes.
+    /// The new look (Experimental): a card with one row per setting. Returns where a row's control goes.
     QHBoxLayout *settingRow(QVBoxLayout *column, QWidget *picture, const QString &name);
-    void startLive();
     void refreshLimiter();
     void refreshLive();
 
@@ -57,9 +55,9 @@ private:
     explicit QuickPanel(HomeTab *home) : win_(nullptr), home_(home) {}
 #endif
     MainWindow *win_;
-    TrayPopup *host_ = nullptr;  // carries this card near the tray icon (Experimental, on Plasma)
     Meter *meters_[4] = {};  // CPU, GPU, power, battery
     bool fresh_ = false;     // Experimental
+    QFrame *ground_ = nullptr;
     HomeTab *home_;
     std::function<bool()> claim_;
     QButtonGroup *profiles_;

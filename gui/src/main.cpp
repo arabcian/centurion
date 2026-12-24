@@ -28,7 +28,6 @@
 #include "simulationguard.h"
 #include "theme.h"
 #include "tray.h"
-#include "traypopup.h"
 #include "helperdrain.h"
 #include "unlock.h"
 #include <QApplication>
@@ -315,8 +314,8 @@ protected:
         if (e->type() == QEvent::PolishRequest) return true;
         if (e->type() != QEvent::Polish || !obj->isWidgetType() || !static_cast<QWidget *>(obj)->isWindow()) return false;
         if (qobject_cast<QMenu *>(obj) && obj->objectName().isEmpty()) return false;
-        // Quick Settings or the menu from the tray: the main window behind it stays unstyled.
-        if (qobject_cast<QuickPanel *>(obj) || qobject_cast<TrayPopup *>(obj)) { theme::applySheetTo(static_cast<QWidget *>(obj)); return false; }
+        // Quick Settings from the tray: the main window behind it stays unstyled.
+        if (auto *panel = qobject_cast<QuickPanel *>(obj)) { theme::applySheetTo(panel); return false; }
         qApp->removeEventFilter(this);
         deleteLater();
         theme::applySheet(*qApp);

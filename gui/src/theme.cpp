@@ -1277,7 +1277,7 @@ QTreeWidget#healthNav::item:selected { color: @FG; background: @NAV_ON; }
 QMenu { background: @BG1; border: 1px solid @BORDER; border-radius: 12px; padding: @GAP_XSpx; }
 QMenu::item { padding: 5px 24px 5px 10px; margin: 0 3px; border-radius: 6px; }
 QMenu::item:selected { background: @ACCENT_TINT; color: @FG; }
-/* The menu of the tray icon: a card of its own over other windows, so its ground is not see-through. */
+/* Quick Settings from the tray icon: a card of its own over other windows, so its ground is not see-through. */
 QFrame#trayCard { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @BG2, stop:1 @BG0); border: 1px solid @RIM;
     border-top-color: @GLASS_LIT; border-radius: @PANEL_Rpx; }
 QFrame#trayRule { background: @BORDER_SOFT; border: 0; }
@@ -1652,15 +1652,15 @@ static void watchPlasma(QApplication &app) {
     }
 }
 
-static QList<QPointer<QWidget>> g_sheetWindows;  // carry the sheet themselves until the application does
+static QPointer<QWidget> g_sheetWindow;  // carries the sheet itself until the application does
 
 void applySheetTo(QWidget *window) {
-    g_sheetWindows << window;
+    g_sheetWindow = window;
     window->setStyleSheet(stylesheet());
 }
 
 void applySheet(QApplication &app) {
-    for (const auto &window : std::exchange(g_sheetWindows, {})) if (window) window->setStyleSheet(QString());
+    if (g_sheetWindow) std::exchange(g_sheetWindow, nullptr)->setStyleSheet(QString());
     const QString sheet = stylesheet();
     if (app.styleSheet() != sheet) {
         // A new application sheet also re-applies the sheet of every polished widget below a widget with

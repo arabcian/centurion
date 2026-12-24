@@ -64,8 +64,6 @@ set(CENTURION_GUI_SOURCES
     src/smulayout.cpp src/smulayout.h
     src/livetiles.cpp src/livetiles.h
     src/quickpanel.cpp src/quickpanel.h
-    src/traymenu.cpp src/traymenu.h
-    src/traypopup.cpp src/traypopup.h
     src/cosearchdialog.cpp src/cosearchdialog.h
     src/costrategy.cpp src/costrategy.h
     src/coevidence.cpp src/coevidence.h
@@ -222,11 +220,12 @@ qt_add_resources(centurion whatsnew
     PREFIX /whatsnew
     BASE data/whatsnew
     FILES data/whatsnew/whatsnew-en.html data/whatsnew/whatsnew-tr.html)
-# App icon (window, tray, header mark): the same SVG that is installed to hicolor.
+# App icon: centurion.svg (window, header mark) is also installed to hicolor. The tray has its own simpler drawing,
+# and Classic keeps its helmet.
 qt_add_resources(centurion appicon
     PREFIX /
     BASE data
-    FILES data/centurion.svg)
+    FILES data/centurion.svg data/centurion-tray.svg data/centurion-classic.svg)
 
 set(CENTURION_ISSUES_URL "https://github.com/arabcian/centurion/issues/new" CACHE STRING
     "GitHub 'new issue' URL the unknown-model warning opens")
@@ -323,7 +322,7 @@ target_link_libraries(centurion PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::
 find_package(LayerShellQt 6.6 QUIET)
 if(TARGET LayerShellQt::Interface)
     target_link_libraries(centurion PRIVATE LayerShellQt::Interface)
-    set_property(SOURCE src/quickpanel.cpp src/traypopup.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_LAYER_SHELL)
+    set_property(SOURCE src/quickpanel.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_LAYER_SHELL)
 endif()
 if(TARGET Qt6::Multimedia)
     target_link_libraries(centurion PRIVATE Qt6::Multimedia)
