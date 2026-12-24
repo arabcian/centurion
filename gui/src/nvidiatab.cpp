@@ -2160,7 +2160,7 @@ void NvidiaTab::showCoverageHistory() {
     const auto compare = [&] {
         const auto &a = history->at(history->size() - 1 - first->currentIndex());
         const auto &b = history->at(history->size() - 1 - second->currentIndex());
-        const auto describe = [this](const vfcoverage::Session &s) {
+        const auto describe = [](const vfcoverage::Session &s) {
             const auto [lo, hi] = vfcoverage::estimatedRange(s);
             return tr("%1 samples · %2 points · estimated range %3–%4 mV").arg(s.coverage.samples)
                 .arg(s.coverage.observedPoints()).arg(lo / 1000.0, 0, 'f', 1).arg(hi / 1000.0, 0, 'f', 1);

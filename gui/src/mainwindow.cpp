@@ -236,7 +236,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         fnSpace->setSingleShot(true);
         fnSpace->setInterval(300);
         connect(fnSpace, &QTimer::timeout, lighting_, &LightingTab::refreshIfClean);
-        connect(acpi, &AcpiEvents::event, fnSpace, [fnSpace](const QString &, const QString &, uint type, uint) {
+        connect(acpi, &AcpiEvents::received, fnSpace, [fnSpace](const QString &, const QString &, uint type, uint) {
             if (type == 0xd0 || type == 0xe8) fnSpace->start();
         });
     } else if (zone4) {

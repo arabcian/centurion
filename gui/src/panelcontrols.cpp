@@ -269,7 +269,7 @@ void AudioControlsDialog::change(const QString &endpoint, const Controls &ui, co
     ui.row->setProperty("busy", true);
     ui.row->setEnabled(false);
     const QStringList query{QStringLiteral("audio"), endpoint};
-    auto render = [this, ui](const QJsonObject &state, const QString &error) {
+    auto render = [ui](const QJsonObject &state, const QString &error) {
         const bool ok = state.value("ok").toBool();
         if (ok) {
             const int volume = state.value("volume").toInt();

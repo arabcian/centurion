@@ -142,7 +142,7 @@ static bool ruleDialog(QWidget *parent, QJsonObject &rule, const QString &title)
 FirewallTab::FirewallTab(QWidget *parent) : QWidget(parent) {
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(6, 6, 6, 6);
-    auto policyBox = [this] {
+    auto policyBox = [] {
         auto *c = new QComboBox;
         c->addItem(tr("Allow"), QStringLiteral("allow"));
         c->addItem(tr("Block"), QStringLiteral("block"));
