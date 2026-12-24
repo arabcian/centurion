@@ -13,14 +13,18 @@ using namespace scenepolicy;
 
 // BUG-02: a workload or thermal apply keeps its deferred GPU curve with automatic switching disabled.
 static void deferredGpu() {
-    CHECK(deferredGpuAllowed("workload enter", false, false));
-    CHECK(deferredGpuAllowed("workload restore", false, false));
-    CHECK(deferredGpuAllowed("thermal adjustment", false, false));
-    CHECK(!deferredGpuAllowed("workload enter", true, true));          // Pause stops every automatic change
-    CHECK(!deferredGpuAllowed("power: on AC", false, false));          // automatic switching needs `enabled`
-    CHECK(!deferredGpuAllowed("automatic process rule", false, false));
-    CHECK(deferredGpuAllowed("power: on AC", true, false));
-    CHECK(!deferredGpuAllowed("power: on AC", true, true));
+    CHECK(deferredGpuAllowed("workload enter", false, false, false));
+    CHECK(deferredGpuAllowed("workload restore", false, false, false));
+    CHECK(deferredGpuAllowed("thermal adjustment", false, false, false));
+    CHECK(!deferredGpuAllowed("workload enter", true, true, true));      // Pause stops every automatic change
+    CHECK(!deferredGpuAllowed("power: on AC", false, true, false));      // automatic switching needs `enabled`
+    CHECK(deferredGpuAllowed("power: on AC", true, false, false));
+    CHECK(!deferredGpuAllowed("power: on AC", true, true, true));
+    CHECK(!deferredGpuAllowed("automatic process rule", true, false, false));  // the rules have their own switch
+    CHECK(deferredGpuAllowed("automatic process rule", false, true, false));
+    CHECK(deferredGpuAllowed(ruleReturnTrigger(), false, false, false)); // switching the rules off starts the return
+    CHECK(!deferredGpuAllowed(ruleReturnTrigger(), true, true, true));
+    CHECK(ruleTrigger("automatic process rule") && ruleTrigger(ruleReturnTrigger()) && !ruleTrigger("power: on AC") && !ruleTrigger("manual"));
 }
 
 // A scene can be partial for an unrelated reason while its GPU curve is still wanted.
@@ -123,6 +127,11 @@ static void histories() {
     CHECK(stack.isEmpty());
     commitHistory(stack, base, "workload enter", "Daily", false);     // partial entry keeps its way back
     CHECK(base == "Daily");
+    stack = {"Daily"};
+    const auto kept = stack;
+    commitHistory(stack, base, "automatic process rule", "Render", true);  // an app rule comes and goes by itself
+    commitHistory(stack, base, ruleReturnTrigger(), "Game", true);
+    CHECK(stack == kept && base.isEmpty());
     commitHistory(stack, base, "manual", "Render", true);
     CHECK(base.isEmpty() && stack.isEmpty());
     stack = {"A"};

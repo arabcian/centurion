@@ -430,10 +430,11 @@ Auto loadAuto() {
     a.onBattery = o.value("on_battery").toString();
     a.paused = o.value("paused").toBool();
     a.onResume = o.value("on_resume").toBool();
+    a.rulesEnabled = o.value("rules_on").toBool(a.enabled);  // files without it: the rules followed the power-source switch
     for (const auto &v : o.value("rules").toArray()) {
         if (a.rules.size() >= 32) break;
         const auto r = v.toObject();
-        const auto process = r.value("process").toString();
+        const auto process = r.value("process").toString().trimmed();
         const auto scene = r.value("scene").toString();
         const bool gameMode = r.value("gamemode").toBool();
         if ((gameMode || !process.isEmpty()) && process.toUtf8().size() <= 15 && !process.contains(QLatin1Char('\n')) && validName(scene))
@@ -447,7 +448,7 @@ Auto loadAuto() {
 bool saveAuto(const Auto &a, QString *err) {
     QJsonArray rules;
     for (const auto &r : a.rules) rules.append(QJsonObject{{"process", r.process}, {"scene", r.scene}, {"gamemode", r.gameMode}});
-    return writeObject(autoFile(), {{"auto", a.enabled}, {"on_ac", a.onAc}, {"on_battery", a.onBattery}, {"paused", a.paused}, {"on_resume", a.onResume}, {"rules", rules}}, err);
+    return writeObject(autoFile(), {{"auto", a.enabled}, {"on_ac", a.onAc}, {"on_battery", a.onBattery}, {"paused", a.paused}, {"on_resume", a.onResume}, {"rules_on", a.rulesEnabled}, {"rules", rules}}, err);
 }
 
 std::optional<bool> onAc(bool lenient, bool *confirmedOnline) {
@@ -535,7 +536,14 @@ static bool beginScene(const QString &id, QString &previous, const QString &expe
     return writeObject(stateFile(), o, nullptr);
 }
 
-static bool publishScene(const QString &id, const QString &name, bool partial, bool windowOnly, bool deferGpu) {
+/// The way back of the app rule in effect, valid while `generation` is the scene in effect.
+static QJsonValue ruleOwnerValue(const scenerules::Owner &owner, const QString &generation) {
+    return owner.held() ? QJsonValue(QJsonObject{{"scene", owner.scene}, {"base", owner.base}, {"generation", generation}})
+                        : QJsonValue(QJsonValue::Undefined);
+}
+
+static bool publishScene(const QString &id, const QString &name, bool partial, bool windowOnly, bool deferGpu,
+                         const scenerules::Owner &rule) {
     const StateLock lock;
     if (lock.fd < 0) return false;
     QJsonObject o = readObject(stateFile());
@@ -545,6 +553,7 @@ static bool publishScene(const QString &id, const QString &name, bool partial, b
     o["partial_window_only"] = windowOnly ? QJsonValue(id) : QJsonValue(QJsonValue::Null);
     o["published"] = id;  // the generation can also belong to an apply that never finished
     o["gpu_pending"] = deferGpu ? QJsonValue(id) : QJsonValue(QJsonValue::Null);
+    o.insert("rule_owner", ruleOwnerValue(rule, id));  // undefined removes it
     return writeObject(stateFile(), o, nullptr);
 }
 
@@ -758,6 +767,19 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
     // No automatic scenes in install.sh's PGO training run (it uses the real
     // GUI, and privileged::run is disabled there anyway).
     if (qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
+    // A rule's scene of an earlier run of this window (update, theme change) keeps its way back.
+    {
+        const auto state = readObject(stateFile());
+        const auto owner = state.value("rule_owner").toObject();
+        const auto scene = owner.value("scene").toString(), base = owner.value("base").toString();
+        ruleSampleGeneration_ = state.value("scene_generation").toString();
+        if (!ruleSampleGeneration_.isEmpty() && owner.value("generation").toString() == ruleSampleGeneration_
+            && validName(scene) && validName(base) && state.value("active").toString() == scene
+            && state.value("game_scene").toString().isEmpty()) {
+            ruleOwner_ = {scene, base};
+            ruleOwnerGeneration_ = ruleSampleGeneration_;
+        }
+    }
     ruleTimer_ = new QTimer(this);
     ruleTimer_->setInterval(5000);
     ruleTimer_->setTimerType(Qt::CoarseTimer);
@@ -780,6 +802,8 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
 // centurion-boot-guard for the boot presets) marks the apply as in progress and
 // clears it once the session has survived LOGIN_WINDOW_MS; a login that died
 // in between pauses the automatic apply until the user resumes it (Home).
+// An app rule can start with the session just the same, so it arms the guard too
+// when its scene writes a curve or firmware limits.
 static constexpr int LOGIN_WINDOW_MS = 120000;
 
 void SceneEngine::startupApply() {
@@ -800,15 +824,25 @@ void SceneEngine::startupApply() {
     // pollPower() runs this again at the first successful read (and polls fast until then).
     if (!ac_) { startupPending_ = true; retunePoll(); return; }
     if (!validName(*ac_ ? auto_.onAc : auto_.onBattery)) return;
+    QString why;
+    if (armLoginGuard(&why).isEmpty()) {
+        Q_EMIT finished(QString(), false, {why.isEmpty() ? tr("automatic scene at login skipped — could not arm the login guard")
+                                                         : tr("automatic scene at login skipped — %1").arg(why)});
+        return;
+    }
+    guardIsRule_ = false;
+    applyForSource(*ac_, QStringLiteral("login"));
+}
+
+/// Marks a scene apply as in progress. Returns the id of the record; empty = not armed, `why` says what paused the
+/// automatic scenes (empty: the record could not be written).
+QString SceneEngine::armLoginGuard(QString *why) {
     const QString file = loginGuardFile();
     const QString cur = bootId();
     const QString attempt = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const auto guardFailed = [this] {
-        Q_EMIT finished(QString(), false, {tr("automatic scene at login skipped — could not arm the login guard")});
-    };
-    if (cur.isEmpty() || !QDir().mkpath(QFileInfo(file).absolutePath())) { guardFailed(); return; }
+    if (cur.isEmpty() || !QDir().mkpath(QFileInfo(file).absolutePath())) return {};
     QLockFile lock(file + QStringLiteral(".lock"));
-    if (!lock.tryLock()) { guardFailed(); return; }
+    if (!lock.tryLock()) return {};
     QJsonObject g = readObject(file);
     // A login that was still inside its window when the machine went down
     // trips the guard -- unless that boot is known to have shut down cleanly
@@ -823,48 +857,45 @@ void SceneEngine::startupApply() {
         g["reason"] = QStringLiteral("the last login ended without a clean shutdown within 2 minutes of applying its scene");
         writeObject(file, g, nullptr);
     }
-    QString why;
     if (g.value("tripped").toBool()) {
-        why = g.value("reason").toString();
-        if (why.isEmpty()) why = tr("login scenes are paused");
+        *why = g.value("reason").toString();
+        if (why->isEmpty()) *why = tr("login scenes are paused");
     }
-    if (why.isEmpty()) why = bootGuardReason();
-    if (!why.isEmpty()) {
-        lock.unlock();
-        Q_EMIT finished(QString(), false, {tr("automatic scene at login skipped — %1").arg(why)});
-        return;
-    }
-    const bool armed = writeObject(file, {{"state", "applying"}, {"boot_id", cur}, {"attempt", attempt}}, nullptr);
+    if (why->isEmpty()) *why = bootGuardReason();
+    if (!why->isEmpty()) return {};
+    if (!writeObject(file, {{"state", "applying"}, {"boot_id", cur}, {"attempt", attempt}}, nullptr)) return {};
     lock.unlock();
-    if (!armed) { guardFailed(); return; }
-    // The timer and clean exit may clear only the record this login armed.
-    const auto markOk = [file, cur, attempt] {
-        QLockFile guard(file + QStringLiteral(".lock"));
-        if (!guard.tryLock()) return;
-        const QJsonObject o = readObject(file);
-        if (!o.value("tripped").toBool() && o.value("state").toString() == QLatin1String("applying")
-            && o.value("boot_id").toString() == cur && o.value("attempt").toString() == attempt)
-            writeObject(file, {{"state", "ok"}, {"boot_id", cur}}, nullptr);
-    };
-    QTimer::singleShot(LOGIN_WINDOW_MS, this, markOk);
-    connect(qApp, &QCoreApplication::aboutToQuit, this, markOk);
-    // X11 session managers announce logout/shutdown here before the app is
-    // killed; SIGTERM/SIGHUP end in aboutToQuit (main.cpp).
-    connect(qGuiApp, &QGuiApplication::commitDataRequest, this, [markOk](QSessionManager &) { markOk(); });
-    applyForSource(*ac_, QStringLiteral("login"));
+    guardAttempt_ = attempt;
+    QTimer::singleShot(LOGIN_WINDOW_MS, this, [this, attempt] { clearLoginGuard(attempt); });
+    if (!std::exchange(guardWired_, true)) {
+        connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { clearLoginGuard(guardAttempt_); });
+        // X11 session managers announce logout/shutdown here before the app is
+        // killed; SIGTERM/SIGHUP end in aboutToQuit (main.cpp).
+        connect(qGuiApp, &QGuiApplication::commitDataRequest, this, [this](QSessionManager &) { clearLoginGuard(guardAttempt_); });
+    }
+    return attempt;
+}
+
+/// The timer, a clean exit and the end of a rule may clear only the record this engine armed.
+void SceneEngine::clearLoginGuard(const QString &attempt) {
+    const QString file = loginGuardFile(), cur = bootId();
+    QLockFile guard(file + QStringLiteral(".lock"));
+    if (attempt.isEmpty() || !guard.tryLock()) return;
+    const QJsonObject o = readObject(file);
+    if (!o.value("tripped").toBool() && o.value("state").toString() == QLatin1String("applying")
+        && o.value("boot_id").toString() == cur && o.value("attempt").toString() == attempt)
+        writeObject(file, {{"state", "ok"}, {"boot_id", cur}}, nullptr);
 }
 
 bool SceneEngine::setAuto(const Auto &a, QString *err, bool applyAcBaseline) {
     if (privileged::coSearchActive()) { if (err) *err = privileged::coSearchUnavailable(); return false; }
     const bool wasOn = auto_.enabled, wasPaused = auto_.paused;
     if (!saveAuto(a, err)) return false;
+    if (a.rules != auto_.rules || (a.rulesEnabled && !auto_.rulesEnabled)) ruleDeclined_.clear();  // changed rules start afresh
     auto_ = a;
     if (a.paused != wasPaused) Q_EMIT pausedChanged(a.paused);
-    ++ruleObservationEpoch_;
-    ruleProcesses_.reset();
-    ruleGameProcesses_.reset();
-    ruleProcessFailed_ = ruleGameFailed_ = false;
-    ruleReads_ = 0;
+    dropRuleSamples();
+    setRuleHold(scenerules::Hold::None);
     retuneRules();
     retuneResume();
     if (a.enabled && !wasOn && ac_) applyForSource(*ac_, QStringLiteral("auto-switch enabled"));
@@ -880,36 +911,21 @@ bool SceneEngine::setPaused(bool on, QString *err) {
     if (!saveAuto(a, err)) return false;
     auto_ = a;
     if (on) sourcePending_ = false;
-    ++ruleObservationEpoch_;
-    ruleProcesses_.reset();
-    ruleGameProcesses_.reset();
-    ruleProcessFailed_ = ruleGameFailed_ = false;
-    ruleReads_ = 0;
+    dropRuleSamples();
+    setRuleHold(scenerules::Hold::None);
     retuneRules();
     Q_EMIT pausedChanged(on);
     Q_EMIT finished(QString(), true, {on ? tr("scenes paused — no automatic scene changes until resumed")
                                          : tr("scenes resumed")});
     // Resuming catches up with the current power source.
-    if (!on && auto_.enabled && ac_ && (ruleOwner_.isEmpty() || !*ac_))
+    if (!on && auto_.enabled && ac_ && (!ruleHolds() || !*ac_))
         applyForSource(*ac_, QStringLiteral("scenes resumed"));
     return true;
 }
 
-// Limit automatic overlays to ordinary platform profiles. A scene is not a
-// hardware snapshot; arbitrary scene components cannot safely be undone.
-bool scenes::ruleScene(const Scene &s) {
-    Scene plain;
-    plain.name = s.name;
-    for (const auto key : {"icon", "color", "exactColor", "seconds", "osd"})
-        if (s.studio.contains(key)) plain.studio.insert(key, s.studio.value(key));
-    plain.platformProfile = s.platformProfile;
-    plain.shortcut = s.shortcut;
-    return !s.platformProfile.isEmpty() && s.platformProfile != QStringLiteral("custom") && s == plain;
-}
-
 void SceneEngine::retuneRules() {
     if (!ruleTimer_) return;
-    if (!auto_.paused && ((auto_.enabled && !auto_.rules.isEmpty()) || !ruleOwner_.isEmpty())) {
+    if (!auto_.paused && ((auto_.rulesEnabled && !auto_.rules.isEmpty()) || ruleOwner_.held())) {
         if (!ruleTimer_->isActive()) ruleTimer_->start();
     } else ruleTimer_->stop();
 }
@@ -1027,59 +1043,154 @@ void SceneEngine::requestRuleProcesses() {
     });
 }
 
-void SceneEngine::ruleTick() {
-    if (!workloadBase_.isEmpty() || !adaptiveProfile_.isEmpty() || privileged::coSearchActive() || (!auto_.enabled && ruleOwner_.isEmpty()) || auto_.paused || operationActive() || !pending_.isEmpty() ||
-        startupPending_ || loginAfterCalibration_ || calibrationHold() || flapHold_ || candidate_ ||
-        !bootGuardReason().isEmpty() || !loginGuardReason().isEmpty() ||
-        readObject(loginGuardFile()).value("state").toString() == QStringLiteral("applying") ||
-        gameSessions() > 0 || gameStarting() || gameSceneActive()) {
-        ++ruleObservationEpoch_; ruleProcesses_.reset(); ruleGameProcesses_.reset(); ruleReads_ = 0;
-        return;
+void SceneEngine::dropRuleSamples() {
+    ++ruleObservationEpoch_;
+    ruleProcesses_.reset();
+    ruleGameProcesses_.reset();
+    ruleProcessFailed_ = ruleGameFailed_ = false;
+    ruleReads_ = 0;
+}
+
+void SceneEngine::releaseRule() {
+    ruleOwner_ = {};
+    ruleOwnerGeneration_.clear();
+    ruleReturnTries_ = 0;
+    ruleReads_ = 0;
+}
+
+/// A rule's scene is the active one. (An owner whose scene was replaced is dropped at the next tick.)
+bool SceneEngine::ruleHolds() const { return ruleOwner_.held() && active() == ruleOwner_.scene; }
+
+/// Keeps the way back in scene.json up to date when it changed without an apply of ours.
+void SceneEngine::storeRuleOwner() {
+    const StateLock lock;
+    if (lock.fd < 0) return;
+    QJsonObject o = readObject(stateFile());
+    if (ruleOwner_.held() ? o.value("active").toString() != ruleOwner_.scene : !o.contains("rule_owner")) return;
+    ruleOwnerGeneration_ = o.value("scene_generation").toString();
+    o.insert("rule_owner", ruleOwnerValue(ruleOwner_, ruleOwnerGeneration_));
+    writeObject(stateFile(), o, nullptr);
+}
+
+SceneEngine::RuleStatus SceneEngine::ruleStatus() const {
+    using scenerules::Hold;
+    RuleStatus s{ruleHold_, ruleHoldScene_, {}, ruleHoldDetail_};
+    s.active = ruleOwner_.held() && seenActive_ == ruleOwner_.scene;
+    if (s.active) { s.scene = ruleOwner_.scene; s.base = ruleOwner_.base; }
+    // Known without waiting for the next tick, or while the timer is stopped.
+    if (auto_.paused) s.hold = Hold::Paused;
+    else if (!s.active && !auto_.rulesEnabled) s.hold = Hold::Off;
+    else if (!s.active && ac_ && !*ac_) s.hold = Hold::Battery;
+    return s;
+}
+
+QString SceneEngine::ruleStatusText() const {
+    using scenerules::Hold;
+    const auto s = ruleStatus();
+    switch (s.hold) {
+    case Hold::None: break;
+    case Hold::Off: return tr("Rules are off");
+    case Hold::Paused: return tr("Scenes are paused");
+    case Hold::Battery: return tr("Waiting for AC power");
+    case Hold::PowerUnknown: return tr("Waiting for a stable power source");
+    case Hold::Busy: break;  // shorter than a look at the page
+    case Hold::Startup: return tr("Waiting for the login scene to prove stable");
+    case Hold::Calibration: return tr("Waiting for the calibration to end");
+    case Hold::GameLaunch: return tr("Game Launch manages the scene of this game");
+    case Hold::CrashGuard: return tr("Held after a crash · resume on Overview");
+    case Hold::Cooling: return tr("Waiting for the machine to cool down");
+    case Hold::Workload: return tr("Waiting for the high load scene to end");
+    case Hold::NoScene: return tr("Apply a scene first, so there is one to return to");
+    case Hold::ByHand: return tr("You chose another scene · the rule waits until the app closes");
+    case Hold::Unusable: return tr("%1 cannot be applied: %2").arg(s.scene, s.detail);
+    case Hold::Failed: return tr("%1 could not be applied · see Execution Log").arg(s.scene);
     }
+    return s.active ? tr("Rule active: %1 · returns to %2").arg(s.scene, s.base) : tr("Watching · no rule matches");
+}
+
+void SceneEngine::setRuleHold(scenerules::Hold why, const QString &scene, const QString &detail) {
+    ruleHold_ = why;
+    ruleHoldScene_ = scene;
+    ruleHoldDetail_ = detail;
+    if (const auto now = ruleStatus(); now != ruleShown_) {
+        ruleShown_ = now;
+        Q_EMIT ruleStatusChanged();
+    }
+}
+
+/// What keeps the rules from acting. Memory first: on battery with no rule in effect a tick reads no file.
+scenerules::Hold SceneEngine::ruleBlocked() const {
+    using scenerules::Hold;
+    const bool held = ruleOwner_.held();
+    if (auto_.paused) return Hold::Paused;
+    if (!held && !auto_.rulesEnabled) return Hold::Off;
+    if (!ac_ || flapHold_ || candidate_) return Hold::PowerUnknown;
+    if (!held && !*ac_) return Hold::Battery;
+    if (startupPending_) return Hold::Startup;
+    if (loginAfterCalibration_) return Hold::Calibration;
+    if (!workloadBase_.isEmpty()) return Hold::Workload;
+    if (operationActive() || !pending_.isEmpty() || privileged::coSearchActive()) return Hold::Busy;
+    if (calibrationHold()) return Hold::Calibration;
+    if (gameSessions() > 0 || gameStarting() || gameSceneActive()) return Hold::GameLaunch;
+    if (!bootGuardReason().isEmpty() || !loginGuardReason().isEmpty()) return Hold::CrashGuard;
+    // The login scene is still inside its window. A rule's own record does not hold back its return, and one left
+    // by a crashed boot is judged when the next record is armed. A window that was killed cannot clear its record.
+    const auto guard = readObject(loginGuardFile());
+    if (guard.value("state").toString() == QLatin1String("applying") && guard.value("boot_id").toString() == bootId()
+        && !(guardIsRule_ && guard.value("attempt").toString() == guardAttempt_) && clock_.elapsed() < LOGIN_WINDOW_MS)
+        return Hold::Startup;
     const auto source = onAc();
-    if (!source || !ac_ || *source != *ac_) {
-        ++ruleObservationEpoch_; ruleProcesses_.reset(); ruleGameProcesses_.reset(); ruleReads_ = 0;
+    if (!source || *source != *ac_) return Hold::PowerUnknown;
+    return Hold::None;
+}
+
+void SceneEngine::ruleTick() {
+    using scenerules::Do, scenerules::Hold;
+    if (const auto why = ruleBlocked(); why != Hold::None) {
+        if (why == Hold::GameLaunch) ruleAfterGame_ = true;
+        // What matched before a long pause says nothing about now; a running apply is no pause.
+        if (why == Hold::Off || why == Hold::Paused || why == Hold::Battery) ruleCandidate_.clear();
+        dropRuleSamples();
+        setRuleHold(why);
         return;
     }
     const auto state = readObject(stateFile());
     const QString generation = state.value("scene_generation").toString();
-    const QString active = state.value("active").toString();
+    const QString recorded = state.value("active").toString(), active = validName(recorded) ? recorded : QString();
+    const bool afterGame = std::exchange(ruleAfterGame_, false);
     if (generation != ruleSampleGeneration_) {
+        // Another apply since the last tick: ours, the game launcher's, or somebody's choice.
         ruleSampleGeneration_ = generation;
-        ++ruleObservationEpoch_; ruleProcesses_.reset(); ruleGameProcesses_.reset(); ruleReads_ = 0;
-        ruleProcessFailed_ = ruleGameFailed_ = false;
-    }
-    if (!ruleOwner_.isEmpty() && (generation != ruleOwner_ || activeScenePartial())) {
-        ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
-        ruleReads_ = 0;
-        retuneRules();
-        return;
-    }
-    if (!*source) {
-        ++ruleObservationEpoch_; ruleProcesses_.reset(); ruleGameProcesses_.reset(); ruleReads_ = 0;
-        // Do not write an AC baseline on battery, even if automatic switching was disabled.
-        if (!ruleOwner_.isEmpty()) {
-            ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
-            retuneRules();
-            Q_EMIT finished(QString(), false, {tr("automatic rule: AC baseline not restored on battery")});
+        dropRuleSamples();
+        const bool own = transactionId_ == generation && (autoApply_ || trigger_.startsWith(QLatin1String("co-search")));
+        if (ruleOwner_.held() && active == ruleOwner_.scene) {
+            if (ruleOwnerGeneration_ != generation) storeRuleOwner();
+        } else {
+            if (!own && !afterGame) {
+                ruleDeclined_ = ruleOwner_.held() ? ruleOwner_.scene : ruleCandidate_;
+                ruleDeclinedWhy_ = Hold::ByHand;
+            }
+            releaseRule();
         }
-        return;
     }
-    if (generation.isEmpty() || activeScenePartial()) return;
     QString target;
-    if (auto_.enabled) {
-        const bool needProcess = std::any_of(auto_.rules.cbegin(), auto_.rules.cend(), [](const Rule &r) { return !r.gameMode; });
-        const bool needGame = std::any_of(auto_.rules.cbegin(), auto_.rules.cend(), [](const Rule &r) { return r.gameMode; });
+    const bool on = auto_.rulesEnabled && !auto_.rules.isEmpty();
+    const bool needProcess = on && std::any_of(auto_.rules.cbegin(), auto_.rules.cend(), [](const Rule &r) { return !r.gameMode; });
+    const bool needGame = on && std::any_of(auto_.rules.cbegin(), auto_.rules.cend(), [](const Rule &r) { return r.gameMode; });
+    const auto observe = [&] {
+        if (needProcess && !ruleProcesses_) requestRuleProcesses();
+        if (needGame && !ruleGameProcesses_) requestRuleGameMode();
+    };
+    if (on) {
         if (ruleProcessSample_.isValid() && ruleProcessSample_.elapsed() > 7000) ruleProcesses_.reset();
         if (ruleGameSample_.isValid() && ruleGameSample_.elapsed() > 7000) ruleGameProcesses_.reset();
         // Start independent observations together; a missing GameMode sample
         // cannot veto an already established higher-priority process match.
-        if (needProcess && !ruleProcesses_) requestRuleProcesses();
-        if (needGame && !ruleGameProcesses_) requestRuleGameMode();
+        observe();
         const auto decision = scenerules::decide(auto_.rules, ruleProcesses_, ruleGameProcesses_);
         if (!decision.known) {
             // An unknown higher-priority rule might match. Do not fall
-            // through to a lower-priority rule or restore the baseline.
+            // through to a lower-priority rule or return.
             if (decision.blockedByGame ? ruleGameFailed_ : ruleProcessFailed_) ruleReads_ = 0;
             return;
         }
@@ -1092,55 +1203,112 @@ void SceneEngine::ruleTick() {
     }
     if (!ruleDecisionSample_.isValid() || ruleDecisionSample_.elapsed() > 20000) ruleReads_ = 0;
     ruleDecisionSample_.start();
-    if (target != ruleCandidate_) { ruleCandidate_ = target; ruleReads_ = 1; return; }
-    if (ruleReads_ < 2) ++ruleReads_;
-    if (ruleReads_ < 2) return;
-    const QString base = ruleOwner_.isEmpty() ? auto_.onAc : ruleBase_;
-    if (ruleOwner_.isEmpty() && active != base) return;
-    // Configuration changes must restore the original overlay baseline first.
-    if (!ruleOwner_.isEmpty() && base != auto_.onAc) target.clear();
-    const auto previous = load(active), baseline = load(base), next = load(target.isEmpty() ? base : target);
-    if (!previous || !baseline || !ruleScene(*previous) || !ruleScene(*baseline)) {
-        if (!ruleOwner_.isEmpty()) {
-            ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
-            retuneRules();
-            Q_EMIT finished(QString(), false, {tr("automatic rule: baseline or active scene unavailable; manual recovery may be required")});
-        }
-        return;
-    }
-    if (!next || !ruleScene(*next)) return;
-    if (!ruleOwner_.isEmpty() && baseline->platformProfile != ruleBaseProfile_) {
-        ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
-        retuneRules();
-        Q_EMIT finished(QString(), false, {tr("automatic rule: baseline edited; manual recovery may be required")});
-        return;
-    }
-    const auto live = pp::currentProfile(pp::primaryHandler());
-    if (!live || *live != previous->platformProfile || (!ruleOwner_.isEmpty() && *live != ruleProfile_)) {
-        ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
+    if (target != ruleCandidate_) { ruleCandidate_ = target; ruleReads_ = 1; }
+    else if (ruleReads_ < 3) ++ruleReads_;
+    if (!on) ruleReads_ = 3;  // switched off by hand: nothing to confirm
+    if (ruleReads_ >= 2 && target != ruleDeclined_) ruleDeclined_.clear();
+
+    const auto move = scenerules::next(ruleOwner_, {active, target, auto_.onAc, ruleDeclined_, *ac_});
+    if (move.what == Do::Forget) {
+        releaseRule();
+        storeRuleOwner();
+        setRuleHold(Hold::None);
         retuneRules();
         return;
     }
-    if (next->name == active) {
-        if (target.isEmpty()) {
-            ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
-            retuneRules();
-        }
+    if (move.what == Do::Nothing) {
+        setRuleHold(move.why == Hold::ByHand ? ruleDeclinedWhy_ : move.why, move.scene);
+        retuneRules();
         return;
     }
-    // Generation-checked transaction, no approval of new privileged values.
-    rulePending_ = true;
-    rulePendingRestore_ = target.isEmpty();
-    rulePendingBase_ = base;
-    rulePendingBaseProfile_ = baseline->platformProfile;
-    rulePendingProfile_ = next->platformProfile;
-    nextAuto_ = true;
-    applyExpect_ = *live;  // the helper re-checks this under its lock before writing
-    applyScene(next->name, QStringLiteral("automatic process rule"), generation);
-    applyExpect_.clear();
-    // A rejected generation does not start a transaction. Leave the observation retryable.
-    if (!busy_) rulePending_ = false;
+    // Two equal decisions in a row start a rule, three end it. The next look starts now instead of at the next tick.
+    if (ruleReads_ < (move.what == Do::Return ? 3 : 2)) { observe(); return; }
+
+    const auto usable = [](const QString &name, QString *problem) {
+        const auto draft = load(name);
+        if (!draft) { *problem = tr("the scene no longer exists"); return std::optional<Scene>(); }
+        return resolve(*draft, problem);
+    };
+    const bool restore = move.what == Do::Return;
+    QString scene = move.scene, base = move.base, problem;
+    auto next = usable(scene, &problem);
+    if (restore && !next) {  // the scene before the rule is gone: the AC scene is the nearest thing to it
+        scene = auto_.onAc;
+        next = scene.isEmpty() || scene == ruleOwner_.scene ? std::nullopt : usable(scene, &problem);
+        if (!next) {
+            const QString lost = ruleOwner_.base;
+            releaseRule();
+            storeRuleOwner();
+            setRuleHold(Hold::None);
+            retuneRules();
+            Q_EMIT finished(QString(), false, {tr("The app rule ended, but scene '%1' is missing or unusable and there is no AC scene. '%2' stays active.").arg(lost, active)});
+            return;
+        }
+    }
+    if (!next) { setRuleHold(Hold::Unusable, scene, problem); return; }
+    if (!restore) {
+        QString ignored;
+        if (!usable(base, &ignored)) base = auto_.onAc;
+        if (base.isEmpty() || !usable(base, &ignored)) { setRuleHold(Hold::NoScene, scene); return; }
+    }
+    if (win_ && win_->ryzen() && win_->ryzen()->trialActive()) {
+        setRuleHold(Hold::Unusable, scene, tr("a CPU trial is running"));
+        return;
+    }
+    // Temperature control lowered the power profile: do not raise it again before it has let go (as a workload return).
+    // It acts on AC power only, and gives up when somebody else changed the profile.
+    if (*ac_ && !adaptiveProfile_.isEmpty() && pp::currentProfile(pp::primaryHandler()) == adaptiveProfile_
+        && scenepolicy::profileRank(next->platformProfile) > scenepolicy::profileRank(adaptiveProfile_)) {
+        setRuleHold(Hold::Cooling, scene);
+        return;
+    }
+    if (restore && ruleReturnTries_ > 0) {
+        if (ruleReturnTries_ >= 3) {
+            const QString kept = ruleOwner_.scene;
+            releaseRule();
+            storeRuleOwner();
+            setRuleHold(Hold::None);
+            retuneRules();
+            Q_EMIT finished(QString(), false, {tr("The app rule ended, but scene '%1' could not be applied. Apply it by hand; '%2' stays recorded as active.").arg(scene, kept)});
+            return;
+        }
+        if (!ruleReturnDelay_.hasExpired(60000)) { setRuleHold(Hold::Failed, scene); return; }
+    }
+    startRule(scene, base, restore, generation);
     retuneRules();
+}
+
+/// One transaction of the rules, bound to the generation it was decided on. It never approves new privileged values.
+bool SceneEngine::startRule(const QString &name, const QString &base, bool restore, const QString &generation) {
+    const auto draft = load(name);
+    const auto scene = draft ? resolve(*draft) : std::nullopt;
+    if (!scene) return false;
+    // An unstable curve in the scene of an app that starts with the session must not crash every login.
+    QString armed;
+    if (!restore && (scene->cpu.kind == Choice::Profile || scene->gpu.kind == Choice::Profile || !scene->firmware.isEmpty())) {
+        QString why;
+        armed = armLoginGuard(&why);
+        if (armed.isEmpty()) {
+            if (why.isEmpty()) setRuleHold(scenerules::Hold::Unusable, name, tr("the crash guard could not be armed"));
+            else setRuleHold(scenerules::Hold::CrashGuard, name);
+            return false;
+        }
+        guardIsRule_ = true;
+    }
+    rulePending_ = true;
+    rulePendingRestore_ = restore;
+    rulePendingBase_ = base;
+    nextAuto_ = true;
+    applyExpect_ = pp::currentProfile(pp::primaryHandler()).value_or(QString());  // re-checked under the helper's lock
+    // No generation yet (new session): an empty, not a null, expectation.
+    applyScene(name, restore ? scenepolicy::ruleReturnTrigger() : QStringLiteral("automatic process rule"),
+               generation.isNull() ? QStringLiteral("") : generation);
+    applyExpect_.clear();
+    if (busy_) return true;
+    // Refused before it started (another writer, a newer scene): the next tick looks again.
+    rulePending_ = false;
+    clearLoginGuard(armed);
+    return false;
 }
 
 /// Runs the suspend detector only while "reapply after resume" is on (and automatic scenes are enabled),
@@ -1223,10 +1391,11 @@ void SceneEngine::resumePass() {
     if (const auto now = onAc()) {
         if (!ac_ || *now != *ac_) { ac_ = now; candidate_.reset(); debounce_->stop(); Q_EMIT powerSourceChanged(*ac_); }
     }
-    // An active process rule owns the power profile: the scene's own profile would only be replaced again.
-    const bool ruleHolds = !ruleOwner_.isEmpty() && ac_.value_or(false)
-        && pp::currentProfile(pp::primaryHandler()) == ruleProfile_;
-    if (ac_ && !ruleHolds) applyForSource(*ac_, QStringLiteral("resume from sleep"));
+    // A rule's scene is what sleep may have reset: apply that one again, and keep its way back.
+    if (ac_.value_or(false) && ruleHolds()) {
+        if (ruleBlocked() == scenerules::Hold::None)
+            startRule(ruleOwner_.scene, ruleOwner_.base, false, readObject(stateFile()).value("scene_generation").toString());
+    } else if (ac_) applyForSource(*ac_, QStringLiteral("resume from sleep"));
     if (resumePassesLeft_ > 0) resumePass_->start(RESUME_REPASS_MS);
 }
 
@@ -1562,6 +1731,11 @@ void SceneEngine::applyForSource(bool onAc, const QString &why, const QString &e
             pendingTrigger_.clear();
             pendingAuto_ = false;
         }
+        return;
+    }
+    // A rule's scene stays while its app runs; what the power source asks for is where it returns to.
+    if (onAc && ruleHolds()) {
+        if (ruleOwner_.base != n) { ruleOwner_.base = n; storeRuleOwner(); }
         return;
     }
     nextAuto_ = true;
@@ -2181,7 +2355,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 nextTrigger_.clear();
                 return;
             }
-            if (rulePending_ && nextTrigger_ == QStringLiteral("automatic process rule")) {
+            if (rulePending_ && scenepolicy::ruleTrigger(nextTrigger_)) {
                 nextAuto_ = false;
                 nextTrigger_.clear();
                 return;
@@ -2289,7 +2463,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     const auto planned=requestedSteps(s, win_->ryzen()?sceneplan::Cpu::Ryzen:win_->intel()?sceneplan::Cpu::Intel:sceneplan::Cpu::None, win_->optimize());
     const auto has=[&](PlanStep step){return sceneplan::contains(planned,step);};
     const auto before = s.studio.value("recover").toBool() ? pp::currentProfile(pp::primaryHandler()).value_or(QString()) : QString();
-    if (sameOwner && previous != current_ && !trackedDone_ && !rulePending_)
+    if (sameOwner && previous != current_ && !trackedDone_)
         enqueueHook("exit", activeStudio_.value("exit").toString());
     previousBrightness_ = -1;
     brightnessDevice_.clear();
@@ -2679,7 +2853,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         });
     }
 
-    if (!trackedDone_ && !rulePending_) enqueueChecks(s,before);
+    if (!trackedDone_) enqueueChecks(s,before);
     if (steps_.isEmpty()) log_ << tr("nothing to change (every component is 'unchanged')");
     next();
 }
@@ -2756,18 +2930,23 @@ void SceneEngine::finish() {
     bool hardwareOk = ok_;
     ok_ = ok_ && !lightingFailed_;
     incomplete_ = incomplete_ || lightingIncomplete_;
-    const bool ruleCompletion = rulePending_ && trigger_ == QStringLiteral("automatic process rule");
-    if (ruleCompletion && !gameOwns) {
+    const bool ruleCompletion = rulePending_ && scenepolicy::ruleTrigger(trigger_);
+    if (ruleCompletion && !gameOwns && !expectedProfile_.isEmpty()) {
         const auto live = pp::currentProfile(pp::primaryHandler());
-        if (!live || *live != rulePendingProfile_) {
+        if (!live || *live != expectedProfile_) {
             ok_ = hardwareOk = false;
             incomplete_ = true;
             cancelGpu(tr("Automatic process rule: requested power profile was not verified"));
         }
     }
     const bool complete = ok_ && !incomplete_;
+    // A rule's scene keeps its way back even when a step failed: it is in effect all the same. So does another apply
+    // of that scene (temperature control, the same scene by hand); any other scene ends the rule.
+    scenerules::Owner rule;
+    if (ruleCompletion && !rulePendingRestore_) rule = {current_, rulePendingBase_};
+    else if (!ruleCompletion && ruleOwner_.held() && ruleOwner_.scene == current_) rule = ruleOwner_;
     const bool published = !gameOwns && publishScene(transactionId_, current_, !complete || windowPartial_,
-                                                     complete && windowPartial_, !n.isEmpty());
+                                                     complete && windowPartial_, !n.isEmpty(), rule);
     if (published) {
         commitStudio(priorScene_, complete);
         seenActive_ = current_;
@@ -2786,27 +2965,30 @@ void SceneEngine::finish() {
         gpuDeferBusyRetries_ = 0;
         gpuDefer_->start(GPU_DEFER_MS);
     }
+    if (published && rule.held()) { ruleOwner_ = rule; ruleOwnerGeneration_ = transactionId_; }
     if (ruleCompletion) {
         rulePending_ = false;
-        if (published && ok_ && !incomplete_) {
+        if (published) {
+            ruleReturnTries_ = 0;
             if (rulePendingRestore_) {
-                ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
-            } else {
-                ruleOwner_ = transactionId_;
-                ruleBase_ = rulePendingBase_;
-                ruleBaseProfile_ = rulePendingBaseProfile_;
-                ruleProfile_ = rulePendingProfile_;
+                releaseRule();
+                if (guardIsRule_) clearLoginGuard(guardAttempt_);
             }
-        } else {
+        } else if (!gameOwns) {
             // The helper may have written even when it failed. Do not infer the
             // previous live state or attempt a compensating write under lost ownership.
-            if (!gameOwns) {
-                ok_ = hardwareOk = false;
-                incomplete_ = true;
+            ok_ = hardwareOk = false;
+            incomplete_ = true;
+            if (rulePendingRestore_) {
+                ++ruleReturnTries_;
+                ruleReturnDelay_.start();
+            } else {
+                ruleDeclined_ = current_;
+                ruleDeclinedWhy_ = scenerules::Hold::Failed;
             }
-            log_ << tr("automatic rule: profile not verified; manual recovery may be required");
         }
         ruleReads_ = 0;
+        setRuleHold(scenerules::Hold::None);
         retuneRules();
     }
     const auto outcome = sceneoutcome::terminal(ok_, gameOwns, incomplete_,
@@ -2937,7 +3119,7 @@ void SceneEngine::gpuDeferredFire() {
         const auto st = readObject(stateFile());
         if (st.value("scene_generation").toString() == gpuDeferTransactionId_
             && st.value("gpu_pending").toString() == gpuDeferTransactionId_
-            && (!gpuDeferAuto_ || (scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.paused)
+            && (!gpuDeferAuto_ || (scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.rulesEnabled, auto_.paused)
                                  && !gameStarting() && gameSessions() == 0 && !gameSceneActive()))) {
             ++gpuDeferBusyRetries_;
             gpuDefer_->start(1000);
@@ -2965,7 +3147,7 @@ void SceneEngine::gpuDeferredFire() {
     };
     // Same rule as the remaining steps of an automatic switch: a game that started meanwhile wins.
     // Judged by what triggered the apply: a Studio policy (workload, thermal) is not part of automatic switching.
-    if (gpuDeferAuto_ && !scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.paused)) {
+    if (gpuDeferAuto_ && !scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.rulesEnabled, auto_.paused)) {
         report(true, auto_.paused ? tr("skipped (automatic scenes paused)") : tr("skipped (automatic switching disabled)"));
         return;
     }
@@ -2996,10 +3178,11 @@ void SceneEngine::armVerify() {
 
 void SceneEngine::verifyPass() {
     if (privileged::coSearchActive()) return;
-    if (verifyTriesLeft_ <= 0 || busy_ || orphanPruneActive_ || !auto_.enabled || auto_.paused || expectedProfile_.isEmpty()) return;
+    const bool ruled = ruleHolds() && ruleOwner_.scene == current_;
+    if (verifyTriesLeft_ <= 0 || busy_ || orphanPruneActive_ || (!auto_.enabled && !ruled) || auto_.paused || expectedProfile_.isEmpty()) return;
     const auto source = onAc();
     if (!source || calibrationHold() || (*source && flapHold_)
-        || (*source ? auto_.onAc : auto_.onBattery) != current_) return;
+        || (!ruled && (*source ? auto_.onAc : auto_.onBattery) != current_)) return;
     const auto state = readObject(stateFile());
     if (gameSessions() > 0 || gameStarting() || !state.value("game_scene").toString().isEmpty()
         || state.value("active").toString() != current_

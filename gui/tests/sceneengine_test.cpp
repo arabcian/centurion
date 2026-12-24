@@ -329,16 +329,164 @@ int sceneEngineTest(int argc, char **argv) {
         e.ac_ = true;
         e.rulePending_ = true;
         e.rulePendingBase_ = "A";
-        e.rulePendingBaseProfile_ = "balanced";
-        e.rulePendingProfile_ = "performance";
         e.nextAuto_ = true;
         e.applyScene("B", "automatic process rule", state().value("scene_generation").toString());
         idle(e);
-        CHECK(!e.ruleOwner_.isEmpty() && profile() == "performance");
+        CHECK(e.ruleOwner_.held() && profile() == "performance");
+        // A wake applies the rule's scene again and keeps the way back.
+        e.auto_.enabled = e.auto_.onResume = e.auto_.rulesEnabled = true;
+        e.auto_.onAc = "A";
+        e.auto_.rules = {{"game", "B", false}};
+        put(profileFile(), "balanced");
         e.resumePassesLeft_ = 2;
         e.resumePass();
         idle(e);
-        CHECK(!e.ruleOwner_.isEmpty() && e.active() == "B" && profile() == "performance");
+        CHECK(e.ruleOwner_.held() && e.ruleOwner_.base == "A" && e.active() == "B" && profile() == "performance");
+    } else if (test == "fullrule") {  // rules use every saved scene, and return to the scene before
+        using scenerules::Hold;
+        scene("DAILY", R"({"platform_profile":"custom","studio":{"exit":"/bin/true leave-daily","after":"/bin/true daily"}})");
+        scene("GAME", R"({"firmware":{"ppt_pl1_spl":80},"studio":{"parent":"DAILY","restore":"/bin/true never"}})");
+        scene("COOL", R"({"platform_profile":"performance","studio":{"adaptive":true}})");
+        e.auto_.rulesEnabled = true;  // the power-source switch stays off
+        e.auto_.rules = {{"game", "GAME", false}, {"cool", "COOL", false}};
+        e.ac_ = true;
+        const auto tick = [&](const QSet<QString> &seen, int rounds = 3) {
+            for (int i = 0; i < rounds; ++i) {
+                ++e.ruleObservationEpoch_;
+                e.ruleProcessPending_ = false;
+                e.ruleProcesses_ = seen;
+                e.ruleProcessSample_.start();
+                const auto generation = state().value("scene_generation").toString();
+                if (generation != e.ruleSampleGeneration_) {  // this tick only sorts the change out
+                    e.ruleTick();
+                    ++e.ruleObservationEpoch_;
+                    e.ruleProcessPending_ = false;
+                    e.ruleProcesses_ = seen;
+                    e.ruleProcessSample_.start();
+                }
+                e.ruleTick();
+                idle(e);
+            }
+        };
+        const QString guard = root + "/state/centurion/login-guard.json";
+        // No scene is active and there is no AC scene: nothing to return to.
+        tick({"game"});
+        CHECK(e.active().isEmpty() && e.ruleStatus().hold == Hold::NoScene);
+        // Then the AC scene is the way back, even with the power-source switch off.
+        e.auto_.onAc = "A";
+        tick({"cool"});
+        CHECK(e.active() == "COOL" && e.ruleOwner_.base == "A");
+        tick({}, 2);
+        CHECK(e.active() == "COOL");  // three looks end a rule
+        tick({}, 1);
+        CHECK(e.active() == "A" && !e.ruleOwner_.held() && profile() == "balanced");
+        e.auto_.onAc.clear();
+        // A full scene (Custom, firmware limits, a parent): applied whole, and the scene before it comes back whole.
+        e.apply("DAILY", "manual");
+        idle(e);
+        tick({"game"}, 1);
+        CHECK(e.active() == "DAILY");  // one look is not enough
+        tick({"game"}, 1);
+        CHECK(e.active() == "GAME" && e.ruleOwner_.base == "DAILY" && profile() == "custom");
+        CHECK(e.lastTrigger() == "automatic process rule" && !step(e, "Hook · exit").isEmpty() && !step(e, "Live verification").isEmpty());
+        CHECK(e.ruleStatus().active && e.ruleStatusText().contains("returns to DAILY"));
+        // The firmware limit does not exist here, so the scene is partial: the rule keeps its way back.
+        CHECK(scenes::activeScenePartial());
+        auto owner = state().value("rule_owner").toObject();
+        CHECK(owner.value("scene") == "GAME" && owner.value("base") == "DAILY" && owner.value("generation") == state().value("scene_generation"));
+        CHECK(get(guard).contains("applying"));  // it writes limits: a crash now must not repeat at every login
+        {   // The window restarts while the app runs.
+            SceneEngine restarted(&window);
+            CHECK(restarted.ruleOwner_.scene == "GAME" && restarted.ruleOwner_.base == "DAILY");
+        }
+        tick({"game"});
+        CHECK(e.active() == "GAME");
+        tick({});
+        CHECK(e.active() == "DAILY" && profile() == "custom" && e.lastTrigger() == "automatic process rule: return");
+        CHECK(!step(e, "Hook · restore").isEmpty() || scenes::load("DAILY")->studio.value("restore").isUndefined());
+        CHECK(!state().contains("rule_owner") && !get(guard).contains("applying"));
+        // It starts from a partial scene, too.
+        auto partial = state();
+        partial["partial"] = true;
+        put(stateFile(), QJsonDocument(partial).toJson());
+        tick({"game"});
+        CHECK(e.active() == "GAME");
+        // Another rule wins: the way back stays the same.
+        e.auto_.rules.move(1, 0);
+        tick({"game", "cool"});
+        CHECK(e.active() == "COOL" && e.ruleOwner_.base == "DAILY");
+        // Temperature control lowers the profile during a rule: the rule goes on, and its return waits until it is cooler.
+        CHECK(e.policyAllowed());
+        scenes::Scene delta;
+        delta.name = "COOL";
+        delta.platformProfile = "balanced";
+        e.adaptiveProfile_ = "balanced";
+        e.nextAuto_ = true;
+        e.nextTrigger_ = "thermal adjustment";
+        e.start(delta, state().value("scene_generation").toString());
+        idle(e);
+        CHECK(state().value("rule_owner").toObject().value("base") == "DAILY" && e.adaptiveProfile_ == "balanced");
+        tick({});
+        CHECK(e.active() == "COOL" && e.ruleStatus().hold == Hold::Cooling);
+        e.adaptiveProfile_.clear();
+        tick({}, 1);
+        CHECK(e.active() == "DAILY");
+        // Somebody applies another scene during a rule: it stays, until the app was closed and opened again.
+        tick({"game"});
+        CHECK(e.active() == "GAME");
+        e.apply("B", "tray");
+        idle(e);
+        tick({"game"}, 4);
+        CHECK(e.active() == "B" && !e.ruleOwner_.held() && e.ruleStatus().hold == Hold::ByHand);
+        tick({});
+        CHECK(e.active() == "B" && e.ruleStatus().hold == Hold::None);
+        tick({"game"});
+        CHECK(e.active() == "GAME" && e.ruleOwner_.base == "B");
+        // Unplugged: the rule goes on while its app runs, returns when it closes, and no other rule starts.
+        put(root + "/power/ACAD/online", "0");
+        e.ac_ = false;
+        tick({"game"});
+        CHECK(e.active() == "GAME");
+        tick({});
+        CHECK(e.active() == "B");
+        tick({"game"});
+        CHECK(e.active() == "B" && e.ruleStatus().hold == Hold::Battery);
+        put(root + "/power/ACAD/online", "1");
+        e.ac_ = true;
+        // Rules switched off: back at once.
+        tick({"game"});
+        CHECK(e.active() == "GAME");
+        e.auto_.rulesEnabled = false;
+        e.ruleTick();
+        idle(e);
+        CHECK(e.active() == "B" && e.ruleStatus().hold == Hold::Off);
+        // Switching with the power source turned on during a rule: the AC scene becomes the way back.
+        e.auto_.rulesEnabled = true;
+        tick({"game"});
+        CHECK(e.active() == "GAME");
+        auto on = e.autoConfig();
+        on.enabled = true;
+        on.onAc = "A";
+        CHECK(e.setAuto(on));
+        idle(e);
+        CHECK(e.active() == "GAME" && state().value("rule_owner").toObject().value("base") == "A");
+        // The scene to return to is gone: the AC scene takes its place.
+        e.ruleOwner_.base = "GONE";
+        tick({});
+        CHECK(e.active() == "A");
+        // Without a crash guard record the rule is not applied. (guardIsRule_: the login window does not hold it back.)
+        CHECK(QFile::remove(guard) && QDir().mkpath(guard));
+        tick({"game"});
+        CHECK(e.active() == "A" && e.ruleStatus().hold == Hold::Unusable);
+        // An unusable scene says why.
+        scene("GAME", R"({"studio":{"parent":"NOWHERE"}})");
+        tick({"game"});
+        CHECK(e.active() == "A" && e.ruleStatus().hold == Hold::Unusable && !e.ruleStatus().detail.isEmpty());
+        // Older files have no switch of their own for the rules, and could hold a name with a blank behind it.
+        put(automation, R"({"auto":true,"rules":[{"process":"firefox ","scene":"B"}]})");
+        CHECK(scenes::loadAuto().rulesEnabled && scenes::loadAuto().rules.first().process == "firefox");
+        put(automation, R"({"auto":true,"rules_on":false})");
+        CHECK(!scenes::loadAuto().rulesEnabled);
     } else if (test == "inherit") {  // SC-11, SC-12, SC-32
         scene("P", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55},"studio":{"mode":"2560x1600@165"}})");
         scene("K", R"({"platform_profile":"balanced","display":{"refresh":60},"studio":{"parent":"P"}})");
@@ -416,7 +564,7 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(tab.saveCurrent() && scenes::load("C") && scenes::load("C")->command == "/bin/true edited");
     } else if (test == "import") {  // SC-15, SC-16
         scene("Game (1)", R"({"platform_profile":"balanced"})");
-        put(automation, R"({"auto":true,"on_ac":"A"})");
+        put(automation, R"({"auto":false,"rules_on":true,"on_ac":"A"})");  // rules alone act on their own, too
         const QString file = root + "/export.json";
         QString error;
         CHECK(!bundle::exportTo(file, &error).isEmpty());
@@ -443,7 +591,7 @@ int sceneEngineTest(int argc, char **argv) {
         while (result.isEmpty() && t.elapsed() < 5000) wait(20);
         CHECK(asked && QFile::exists(scenes::dir() + "/A.json") && !QFile::exists(scenes::dir() + "/v1.2.json"));
         const auto imported = QJsonDocument::fromJson(get(automation)).object();
-        CHECK(imported.value("on_ac").toString() == "A" && !imported.value("auto").toBool());
+        CHECK(imported.value("on_ac").toString() == "A" && !imported.value("auto").toBool() && imported.value("rules_on") == false);
     } else if (test == "rules") {  // SC-25, SC-26, SC-27
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();
@@ -477,6 +625,18 @@ int sceneEngineTest(int argc, char **argv) {
             static_cast<QComboBox *>(table->cellWidget(0, 1))->setEditText("game");
         }) == 1);
         CHECK(e.autoConfig().onAc == "B");
+        // Every saved scene can be chosen, no AC scene is needed, and a blank behind the name is dropped.
+        scene("FULL", R"({"platform_profile":"custom","firmware":{"ppt_pl1_spl":55},"studio":{"parent":"A"}})");
+        CHECK(edit([&](QWidget *w) {
+            baseline(w)->setCurrentIndex(0);
+            auto *table = w->findChild<QTableWidget *>();
+            static_cast<QComboBox *>(table->cellWidget(0, 0))->setCurrentIndex(1);
+            static_cast<QComboBox *>(table->cellWidget(0, 1))->setEditText("firefox ");
+            auto *target = static_cast<QComboBox *>(table->cellWidget(0, 2));
+            CHECK(target->findData("FULL") > 0);
+            target->setCurrentIndex(target->findData("FULL"));
+        }) == 0);
+        CHECK(e.autoConfig().rules == QList<scenes::Rule>({{"firefox", "FULL", false}}) && e.autoConfig().onAc.isEmpty());
         // The Custom profile firmware limits need may come from the parent scene.
         scene("P", R"({"platform_profile":"custom"})");
         scene("K", R"({"firmware":{"ppt_pl1_spl":55},"studio":{"parent":"P"}})");

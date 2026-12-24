@@ -772,7 +772,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     resumeBoot_ = new QPushButton(tr("Resume boot presets"));
     resumeBoot_->setToolTip("Apply the boot presets again from the next boot on. Fix or lower the offending\n"
                             "undervolt / curve first, or the machine may crash again.");
-    resumeLogin_ = new QPushButton(tr("Resume login scene"));
+    resumeLogin_ = new QPushButton(tr("Resume automatic scenes"));
     resumeLogin_->setToolTip("Apply the automatic scene at login again. Fix the scene's curves first.");
     gb->addWidget(resumeBoot_);
     gb->addWidget(resumeLogin_);
@@ -1267,7 +1267,7 @@ QGroupBox *HomeTab::buildLiveBox() {
         if (!active.isEmpty()) state<<tr("Scene · %1").arg(active);
         if (scenes::activeScenePartial()) state<<tr("Partial apply");
         if (!scenes::bootGuardReason().isEmpty()) state<<tr("Boot presets paused");
-        if (!scenes::loginGuardReason().isEmpty()) state<<tr("Login scene paused");
+        if (!scenes::loginGuardReason().isEmpty()) state<<tr("Automatic scenes paused");
         sceneStatus->setText(state.join(theme::experimentalEnabled() ? "  ·  " : "   /   "));
         sceneStatus->setVisible(!state.isEmpty());
     };
@@ -3112,7 +3112,7 @@ void HomeTab::refreshGuard() {
     const QString boot = scenes::bootGuardReason(), login = scenes::loginGuardReason();
     QStringList lines;
     if (!boot.isEmpty()) lines << tr("<b>Boot presets paused</b> — %1.").arg(boot.toHtmlEscaped());
-    if (!login.isEmpty()) lines << tr("<b>Automatic login scene paused</b> — %1.").arg(login.toHtmlEscaped());
+    if (!login.isEmpty()) lines << tr("<b>Automatic scenes paused</b> — %1.").arg(login.toHtmlEscaped());
     guardText_->setText(lines.join("<br>") + (lines.isEmpty() ? QString()
                 : tr("<br><span style='color:%1'>Lower the offending undervolt / curve, then resume.</span>").arg(theme::FG_DIM)));
     resumeBoot_->setVisible(!boot.isEmpty());

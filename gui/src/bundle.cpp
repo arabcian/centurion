@@ -235,7 +235,7 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
     // Switching with the charger or a process starts acting as soon as it is loaded: another machine's choice
     // is imported switched off unless the user turns it on here.
     for (auto &[file, o] : singleWrites) {
-        if (file != configDir() + "/scenes.json" || !o.value("auto").toBool() || (!replace && QFile::exists(file))) continue;
+        if (file != configDir() + "/scenes.json" || !(o.value("auto").toBool() || o.value("rules_on").toBool()) || (!replace && QFile::exists(file))) continue;
         QMessageBox cb(QMessageBox::Question, Text::tr("Import settings"),
                        Text::tr("This bundle switches scenes automatically (AC: %1, battery: %2, app rules: %3). Turn automatic switching on here?")
                            .arg(o.value("on_ac").toString(QStringLiteral("—")).left(64), o.value("on_battery").toString(QStringLiteral("—")).left(64))
@@ -248,7 +248,7 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         cb.setDefaultButton(off);
         cb.exec();
         if (cb.clickedButton() != off && cb.clickedButton() != on) { done({}, true); return; }
-        if (cb.clickedButton() == off) o["auto"] = false;
+        if (cb.clickedButton() == off) { o["auto"] = false; o["rules_on"] = false; }
     }
 
     if (!unlock::Manager::instance().canWrite(session)) { done(Text::tr("Import failed: the window was locked."), false); return; }
