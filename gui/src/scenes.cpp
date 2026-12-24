@@ -739,7 +739,7 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
         operations::notifyChanged();
     });
     connect(debounce_, &QTimer::timeout, this, [this] { pollPower(false); });
-    connect(uevTimer_, &QTimer::timeout, this, [this] { pollPower(false); });
+    connect(uevTimer_, &QTimer::timeout, this, [this] { pollPower(false); Q_EMIT powerSupplyEvent(); });
     connect(verify_, &QTimer::timeout, this, &SceneEngine::verifyPass);
     connect(flapRelease_, &QTimer::timeout, this, [this] {
         flapHold_ = false;
