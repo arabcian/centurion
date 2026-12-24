@@ -20,7 +20,7 @@ Kullanıcı bütün kod maddelerinin yazılmasını onayladı. Aşağıdaki böl
 | AT-01, 02, 05, 06, 07, 08, 09, 10, 14, 16, A-5 | Kodlandı, birim testli |
 | AT-03, 04, 11, 12, 13, 15, A-4 | Kodlandı, birim testli. Rapor penceresindeki akışlar gerçek pencerede elle denenmedi |
 | A-2 | Ölçüldü, **alınmadı** (aşağıda). Arama 0,03 / 0,10 ile kaldı (`SEARCH_AT`) |
-| AT-A3 | **Açık.** Ölçüt kullanıcı onayıyla yeniden yazıldı: geliştirme makineleri geçti, bağımsız makineler tespitte **kaldı** (0,877; hedef 0,90). Aşağıda "AT-A3 incelemesi" |
+| AT-A3 | **Model 9 ile ölçüt geçti (0,905), iki simülasyon testi kalıyor** (aşağıda, 24 Aralık). Öncesi: ölçüt kullanıcı onayıyla yeniden yazıldı: geliştirme makineleri geçti, bağımsız makineler tespitte **kaldı** (0,877; hedef 0,90). Aşağıda "AT-A3 incelemesi" |
 | A-3 | Bekliyor: gerçek cihaz sonucu gerekli |
 | CAL-A04, M04, M05, M06, M07, M09 | Profil çıkarıldı, kazanç yok, kod yazılmadı (aşağıda) |
 | CAL-M10, K11 | Kod yazılmadı. M10: bellek bütçesi balast için zaten uygulanıyor, faz sırasını değiştirmek için ölçülmüş bir gerekçe yok. K11: örnekleme pilin güncelleme süresine zaten uyuyor; gerçek pil kabulü açık |
@@ -110,6 +110,30 @@ Neden kodla kapanmıyor:
   oradaki verilerde tutmaz. Ölçüt sonuca bakılarak yeniden değiştirilmedi. 1001–1040 artık görüldü; ayar seçmek için kullanma.
 - `sim_regression` 12 tohumla koşuyor. Aynı tohumlarda eski → yeni model: gerçekçi kayıp ortalaması 0,077 → 0,073, `false_seen`
   0,042 → 0,024; `classic` yanlış karar (Gaming) 0,188 → 0,208, `false_seen` 0,017 → 0,050. Baseline yeni modelin değerleridir.
+
+**24 Aralık: model 9. Tespit ölçütü geçti, iki simülasyon testi kalıyor.** Üç neden bulundu ve `fit_core` içinde düzeltildi: ortak
+etki ölçeği az veride sıfıra çöküyordu, birkaç büyük etki sıfır etkilerle aynı ölçüde bastırılıyordu, aykırı koşular gürültüyü
+şişiriyordu. Eşik, tohum, ölçüt ve baseline değişmedi. Seçim yalnız 5001–5040 makinelerinde ve `classic` 500–799 tohumlarında yapıldı.
+Gerçek Legion'da denenmedi.
+
+| Ölçüm, baştan sona (eski → yeni) | Tespit | Yanlış alarm |
+|---|---|---|
+| 7001–7080, kod dondurulduktan sonra ilk ve tek koşu (`1c48493`) | 0,889 → **0,915** (1642/1795) | 0,022 → 0,022; gürültüde 0,014 → 0,015 |
+| `seen_independent_holdout` | 0,877 → **0,905**: geçti | 0,023 → 0,022; gürültüde 0,008 → 0,012 |
+| `seen_test_rates` | 0,932 → 0,922: geçti | 0,016 → 0,025; gürültüde 0,005 → 0,016 |
+
+- İlk sürüm (`d490a52`) `seen_independent_holdout`'ta 0,8994 ile **kalmıştı** (1055/1173). İkinci sürüm hız için yazıldı ve aynı makineler
+  yeniden koşuldu; bu yüzden asıl kanıt 7001–7080'dir. İlk sürüm 6001–6040'ta 0,893 → 0,909 verdi.
+- "Güçlü" tanımı modelin kendi belirsizliğine bağlı: yeni model daha kesin, daha küçük etkiler de sayılıyor. Eski modelin güçlü saydığı
+  etkilerde tespit 7001–7080'de 0,889 → 0,954. Etki hatası orada 0,0164 → 0,0116.
+- `sim_regression` **kalıyor**: gerçekçi Gaming kaybı 0,125 → 0,058 (iyileşme, test iki yönlü), gerçekçi kapsama 0,979 → 0,917 (hedef
+  0,90), `classic` kapsama 0,667 → 0,583. `classic` 300 başka tohumda tersini gösteriyor (0,683 → 0,750), kaybı orada biraz arttı
+  (0,091 → 0,098). Baseline yenilenmedi: kullanıcı kararı.
+- `optimism_sim_regression` **kalıyor**: test korumanın en az bir zararlı seçimi elemesini istiyor, bu koşuda koruma hiçbir seçimi
+  elemedi. 5001–5040'ta değmeyen seçimler 71/636 → 37/634. Test değiştirilmedi.
+- `loso_against_loo` ve `incumbent_head_start_steadies_decisions` geçti; oturum sapması 0,10'da kapsama 0,65, aynı.
+- Hız (1000 satır, 4 çekirdek): sıfırdan kurma ve arama birlikte yaklaşık 4,1 s → 5,8 s, saklı ölçekle 0,72 s → 1,1 s.
+- 71/113/181, 1001–1040, 6001–6040 ve 7001–7080 görüldü; ayar seçmek için kullanma.
 
 Ayrı bir bulgu: büyük etkileri daha az bastıran ayar başına önsel, etki hatasını
 0,0156 → 0,0138 indirdi (aynı kayıtlı koşular). AT-A3'ü etkilemiyor, yazılmadı.

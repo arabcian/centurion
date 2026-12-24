@@ -459,7 +459,7 @@ The models depend on the signature's rows, never on the weights. Every autotune 
 changed weight, a scene) is its own process, and each refitted every phase from scratch -
 hyperparameter search, screening fit, outlier reweighting: seconds per phase on a large signature.
 Autotune now keeps what that work found in `~/.cache/centurion/fit-store.json` (per objective the
-hyperparameters, final observation weights and leave-one-out statistics; per phase the screening
+hyperparameters, final observation weights, prior scales and leave-one-out statistics; per phase the screening
 heredity, the four screening fits' hyperparameters and the interaction order; store format 2),
 bound to the machine fingerprint and to a fingerprint of the exact model input - and of the model
 itself: `model::MODEL_VERSION` and the model's constants (drift and OU priors, temperature prior,
@@ -480,9 +480,10 @@ every new 6-hour step, paid the whole fit.
 The report notes per phase whether its model was kept or fitted and how long that and the decisions
 took. On a 3100-row signature: 4.5 s -> 0.9 s (kept scales), 19 s -> 0.9 s (none kept).
 
-Within one run: a fresh fit no longer factorises the best hyperparameters' kernel twice (the
-search's evaluation is reused by the outlier reweighting: three factorisations per objective instead
-of four, same result), and every fit caches the projection L⁻¹k(X, p) of each configuration term it
+Scales kept in the signature by another version of the model are not used: they are searched for again
+once.
+
+Within one run every fit caches the projection L⁻¹k(X, p) of each configuration term it
 has solved, so the decisions' posterior variances (most of a decision's time: one triangular solve
 per term) reuse the terms the context mixture and the contrasts keep repeating - across the main
 decision, the trade-offs and the sensitivity steps alike. The factor is kept packed (half the
@@ -901,8 +902,13 @@ process per objective (Bayesian regression in kernel form):
 - each session has its own offset and trend, plus a slow drift over wall-clock
   time (thermal, background) that the reference runs pin down; prior scales and
   the noise level come from evidence maximisation and are kept in the signature
-  (re-tuned every few batches), outlier runs are down-weighted (Student-t
-  style, from leave-one-out residuals);
+  (re-tuned every few batches). The noise of a run is Student-t (4 degrees of
+  freedom), so a run something else on the machine hit counts little. The prior of the
+  stand-alone effects is heavy-tailed too (Student-t, 1 degree of freedom, never narrower
+  than the common scale): most knobs do nothing and a few do a lot, and one common scale shrank
+  the large effects and read some of them as nil. The common scale has a boundary-avoiding
+  prior: with little data its most likely value was often zero, which reads as "certainly no
+  effect";
 - **sessions are not equally good**: a session's own noise is read from its reference runs
   (robust sd, shrunk towards the typical session's with the few degrees of freedom a handful of
   references carry); a session that credibly scattered more counts by the variance ratio (down to
