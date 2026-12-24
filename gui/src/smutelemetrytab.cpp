@@ -396,7 +396,8 @@ void SmuTelemetryTab::build() {
         connect(button, &QToolButton::clicked, check, [check] { check->setChecked(false); });
     };
 
-    // Overview: identity line and one row of equal tiles.
+    // Overview: identity line and one row of equal tiles. Experimental: the identity line alone, the readings stand
+    // over every page of the Ryzen tab (RyzenTab) and the clocks in their own card.
     QVBoxLayout *overview = nullptr;
     auto *overviewHeader = card(Overview, titles[Overview], false, &overview);
     const QString cpu = sysinfo::cpuModel().value_or(tr("Unknown CPU model"));
@@ -429,6 +430,7 @@ void SmuTelemetryTab::build() {
         {"UCLK", "clocks.uclk", 0, "MHz", "9,999 MHz"}, {"MCLK", "clocks.mclk", 0, "MHz", "9,999 MHz"},
     };
     for (const auto &spec : tiles) {
+        if (theme::experimentalEnabled()) break;
         auto *frame = new QFrame;
         frame->setObjectName(QStringLiteral("telemetryReading"));
         auto *layout = new QVBoxLayout(frame);
@@ -681,7 +683,7 @@ void SmuTelemetryTab::reflow() {
     // or not never changes the plan.
     const int width = std::max(scroll_->width() - style()->pixelMetric(QStyle::PM_ScrollBarExtent),
                                cardRows_->parentWidget()->minimumWidth());
-    const int columns = smulayout::tileColumns(int(tileFrames_.size()), tileMinWidth_, width - 2 * gap - 2, gap);
+    const int columns = tileFrames_.isEmpty() ? tileColumns_ : smulayout::tileColumns(int(tileFrames_.size()), tileMinWidth_, width - 2 * gap - 2, gap);
     if (columns != tileColumns_) {
         tileColumns_ = columns;
         for (auto *frame : tileFrames_) tileGrid_->removeWidget(frame);
@@ -887,7 +889,10 @@ void SmuTelemetryTab::streamFinished(QProcess *process, const QString &reason) {
 }
 
 void SmuTelemetryTab::showStatus(const QString &message) {
-    if (!message.isEmpty()) freshness_->stop();
+    if (!message.isEmpty()) {
+        freshness_->stop();
+        Q_EMIT limitsRead({});
+    }
     sampleStatus_ = message;
     refreshStatus();
 }
@@ -948,6 +953,18 @@ void SmuTelemetryTab::showSample(const QJsonObject &sample) {
     showStatus();
     render();
     renderRaw();
+    QJsonArray limits;
+    const struct { const char *name, *key, *unit; } known[] = {
+        {"PPT", "ppt_fast", "W"}, {"TDC", "tdc", "A"}, {"EDC", "edc", "A"}, {"THM", "tctl", "°C"},
+    };
+    for (const auto &entry : known) {
+        const auto pair = lookup(sample, QStringLiteral("limits.") + QLatin1String(entry.key)).toObject();
+        const double value = pair.value("value").toDouble(-1), limit = pair.value("limit").toDouble();
+        if (value < 0 || limit <= 0) continue;
+        limits.append(QJsonObject{{"name", QLatin1String(entry.name)}, {"unit", QString::fromUtf8(entry.unit)},
+                                  {"value", value}, {"limit", limit}, {"pct", value / limit * 100}});
+    }
+    Q_EMIT limitsRead(limits);
     freshness_->start();
 }
 
@@ -972,7 +989,7 @@ void SmuTelemetryTab::render() {
     if (shown(Overview)) {
         for (const auto &tile : tiles_)
             tile.value->setText(display(lookup(sample, tile.path), tile.decimals, tile.unit));
-        tiles_[1].value->setToolTip(tr("PPT Fast limit %1").arg(
+        if (!tiles_.isEmpty()) tiles_[1].value->setToolTip(tr("PPT Fast limit %1").arg(
             display(lookup(sample, QStringLiteral("limits.ppt_fast.limit")), 2, QStringLiteral("W"))));
     }
     for (const auto &readout : readouts_) {
