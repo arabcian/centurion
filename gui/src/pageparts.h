@@ -852,7 +852,7 @@ private:
 };
 
 /// A choice whose text is cut with "…" instead of at the edge.
-class Choice final : public QComboBox {
+class Choice : public QComboBox {
 protected:
     void paintEvent(QPaintEvent *) override {
         QStylePainter p(this);

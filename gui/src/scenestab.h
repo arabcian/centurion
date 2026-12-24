@@ -68,6 +68,8 @@ private:
     void reloadAuto();
     void storeAuto();
     void editRules();
+    bool storeRules(scenes::Auto a, bool applyAc, QString *err);
+    void rulesSaved();
     bool saveCurrent();
     void applyCurrent();
     void newScene(bool duplicate);
