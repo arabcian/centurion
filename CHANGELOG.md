@@ -84,6 +84,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Scenes, Scene options** is a new window whose five tabs share one grid. *Layers* is one ordered list beside a table of what comes out and
   from which scene; *Devices* lists the modes the screen offers; *Actions* warns about programs that are not found and about shell signs;
   *Adaptive* says whether it has any effect on the scene, with the temperatures of now and of the last hour. Classic keeps its windows.
+- **Fixed:** the open Scenes page kept one processor thread fully busy: its two field panels laid themselves out again without end.
 - **Scenes:** *Last Apply* names rejected and unconfirmed options on one small key; it opens a window with the full reasons.
 - **Scenes:** *Last Apply* has its ring at the top in the middle, the results below it and the rejected options at the bottom edge. The panels
   on both sides share one width of labels, fields and keys and one height of rows.
