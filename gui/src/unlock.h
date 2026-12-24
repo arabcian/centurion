@@ -14,6 +14,9 @@ class QWidget;
 
 namespace unlock {
 
+/// Shared shape validation for PINs and optional ASCII passphrases. Root revalidates independently.
+bool validCredential(const QString &value, bool create);
+
 /// Other programs of the same user can no longer attach to this process (ptrace) or read its memory, and no
 /// core dump keeps what was typed: the unlocked window holds the PIN grant (unlock.rs). Idempotent. main()
 /// calls it once the desktop portal has identified the process (ScreenPortal::registerEarly), which the

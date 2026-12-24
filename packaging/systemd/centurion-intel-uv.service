@@ -8,7 +8,7 @@
 #   systemctl enable centurion-intel-uv.service
 
 [Unit]
-Wants=centurion-boot-guard.service
+Requires=centurion-boot-guard.service
 Description=Centurion Intel undervolt profile
 ConditionPathExists=/etc/centurion/intel-uv-boot.json
 After=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target centurion-boot-guard.service

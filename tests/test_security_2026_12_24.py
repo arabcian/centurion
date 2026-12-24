@@ -27,6 +27,12 @@ start-stop-daemon() { echo "watcher"; return 0; }
             self.assertEqual(result.returncode, int(code != 0))
             self.assertEqual("watcher" in result.stdout, code == 0)
 
+    def test_systemd_boot_presets_require_guard(self):
+        for name in ("centurion-tune", "nvcurve-autoload", "centurion-intel-uv", "centurion-intel-uv-daemon", "centurion-calibrate-boot"):
+            source = read("packaging/systemd/" + name + ".service")
+            self.assertIn("Requires=centurion-boot-guard.service", source)
+            self.assertRegex(source, r"(?m)^After=.*centurion-boot-guard\.service")
+
     def test_precise_pause_reasons(self):
         for name in ("centurion-tune", "nvcurve-autoload", "centurion-intel-uv", "centurion-intel-uv-daemon"):
             source = read("packaging/openrc/" + name)

@@ -5,7 +5,7 @@
 #   systemctl enable --now nvcurve-autoload.service
 
 [Unit]
-Wants=centurion-boot-guard.service
+Requires=centurion-boot-guard.service
 Description=Apply the nvcurve auto-load GPU profile
 Documentation=file:///usr/share/doc/centurion/README.md
 ConditionPathExists=/etc/nvcurve/config.json
