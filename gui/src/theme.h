@@ -126,6 +126,8 @@ bool applyLiveCustomPreference(QApplication &app, const QStringList &colors);
 /// Replaceable presentation-only stylesheet binding; one callback per widget.
 /// Capture immutable state by value, or read current presentation state at refresh.
 void setLiveSheet(QWidget *widget, std::function<QString()> render);
+/// Renders it again: something else it reads has changed.
+void refreshLiveSheet(QWidget *widget);
 /// Experimental: `selector` drawn as a glass panel, for a page with a style sheet of its own.
 QString panelSheet(const QString &selector);
 void apply(QApplication &app);
