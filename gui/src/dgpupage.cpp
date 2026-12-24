@@ -1,4 +1,5 @@
 #include "pageparts.h"
+#include "onscreen.h"
 #include "dgpupage.h"
 #include "glyphs.h"
 #include "privileged.h"
@@ -463,7 +464,9 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
 
     timer_ = new QTimer(this);
     timer_->setInterval(POLL_MS);
+    pause_ = new onscreen::PollPause(this, [this] { timer_->stop(); }, [this] { if (isVisible()) { refresh(true); timer_->start(); } });
     connect(timer_, &QTimer::timeout, this, [this] {
+        if (pause_->skip()) return;
         ++tick_;
         refresh(tick_ % HOLDER_EVERY == 0);
         if (tick_ % USAGE_EVERY == 0) refreshUsage();

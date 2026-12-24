@@ -1,5 +1,6 @@
 #include <QSaveFile>
 #include "operationevents.h"
+#include "onscreen.h"
 #include "presetstorage.h"
 #include "unlock.h"
 #include "navigationtargets.h"
@@ -337,7 +338,9 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
 
     liveTimer_ = new QTimer(this);
     refreshrate::follow(liveTimer_, refreshrate::Group::Graphics, LIVE_MS);
-    connect(liveTimer_, &QTimer::timeout, this, &AmdGpuTab::pollLive);
+    connect(liveTimer_, &QTimer::timeout, this, [this] { if (recording_ || !pause_->skip()) pollLive(); });
+    pause_ = new onscreen::PollPause(this, [this] { liveTimer_->stop(); },
+                                     [this] { if (isVisible()) { pollLive(); liveTimer_->start(); } });
     connect(cardCombo_, &QComboBox::currentIndexChanged, this, &AmdGpuTab::selectCard);
 
     QDir().mkpath(profilesDir());

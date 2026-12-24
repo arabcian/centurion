@@ -39,6 +39,7 @@ void run(const QString &, const QByteArray &payload, QObject *context, Callback 
 void runUntilExit(const QString &h, const QJsonObject &payload, QObject *ctx, Callback cb, int timeout,
                   std::function<void()>, std::uint64_t) { run(h, payload, ctx, std::move(cb), timeout); }
 }  // namespace privileged
+namespace smart { bool silentHelperAccess() { return true; } }
 
 // The voltage-domain report is not opened here; the real ones pull in every diagnostics source.
 DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {}

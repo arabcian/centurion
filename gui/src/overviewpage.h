@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Health → Overview: one card per health area, colored by its level, and the diagnostic report button.
 // The read-only helper supplies the levels and the page applies saved reviews. It refreshes when
 // shown, at startup, and after debounced kernel faults. CPU temperature uses the shared presentation
@@ -57,6 +58,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     void startRefresh();
     void finishRefresh();
     void requestCards(quint64 generation, const QJsonObject &req, const QString &coverage);

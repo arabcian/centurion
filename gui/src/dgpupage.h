@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Health → dGPU power: everything that decides whether the NVIDIA dGPU can
 // reach runtime D3cold, on one page (no commands to remember).
 //
@@ -39,6 +40,7 @@ protected:
     void hideEvent(QHideEvent *e) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
 #ifdef CENTURION_HOME_TEST
     friend struct DgpuPageTest;
 #endif

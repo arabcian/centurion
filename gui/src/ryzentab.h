@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 #include <QHash>
 // Ryzen Curve Optimizer tab — port of ryzen_curve_optimizer.py.
 // Per-slot CO offsets on the fixed 8-slot-per-CCD SMU grid, all-core
@@ -79,6 +80,7 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     void updateCurveMonitor();
     /// The live readings are on screen. Experimental: they stand over every page, not only the curve's.
     bool monitorShown() const;

@@ -1,4 +1,6 @@
 #include "smutelemetrytab.h"
+#include "smartwatch.h"
+#include "onscreen.h"
 
 #include "consolelog.h"
 #include "pageparts.h"
@@ -289,6 +291,7 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     freshness_ = new QTimer(this);
     freshness_->setSingleShot(true);
     freshness_->setInterval(3500);
+    pause_ = new onscreen::PollPause(this, [this] { updateStream(); }, [this] { updateStream(); });
     connect(freshness_, &QTimer::timeout, this, [this] { showStatus(tr("No new SMU sample received.")); });
 }
 
@@ -672,7 +675,7 @@ void SmuTelemetryTab::build() {
 
 SmuTelemetryTab::~SmuTelemetryTab() { stopStream(); }
 
-bool SmuTelemetryTab::viewed() const { return isVisible() || rawView_->isVisible(); }
+bool SmuTelemetryTab::viewed() const { return (isVisible() || rawView_->isVisible()) && (onscreen::windowSeen(this) || !smart::silentHelperAccess()); }
 
 void SmuTelemetryTab::showEvent(QShowEvent *event) {
     build();
@@ -864,7 +867,7 @@ void SmuTelemetryTab::startStream() {
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
         while (process->canReadLine()) {
             const auto reply = QJsonDocument::fromJson(process->readLine(64 * 1024)).object();
-            if (closing_) continue;
+            if (closing_ || pause_->skip()) continue;
             if (reply.value("stream_end").toBool()) {
                 renew_ = reply.value("renew").toBool();
             } else if (reply.value("pm").isObject()) {

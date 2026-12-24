@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "onscreen.h"
 #include "glyphs.h"
 #include "presetapprovals.h"
 #include "presetstorage.h"
@@ -423,7 +424,9 @@ OptimizeTab::OptimizeTab(QWidget *parent) : QWidget(parent) {
     reloadPresets();
     poll_ = new QTimer(this);
     poll_->setInterval(POLL_MS);
-    connect(poll_, &QTimer::timeout, this, [this] { refresh(true); });
+    connect(poll_, &QTimer::timeout, this, [this] { if (!pause_->skip()) refresh(true); });
+    // The timer also serves the settings shown on other pages: only the window counts here, not this page.
+    pause_ = new onscreen::PollPause(this, [this] { poll_->stop(); }, [this] { if (settingsShown()) { refresh(true); poll_->start(); } });
     refresh();
 }
 
@@ -1989,10 +1992,12 @@ void OptimizeTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     // The manual Network/Storage/Kernel pages belong to Health, not to this tab.
     // Do not stop their live-value updates when Optimize is hidden.
-    bool homeVisible = false;
-    for (QWidget *holder : std::as_const(homeHolders_))
-        if (holder && holder->isVisible()) { homeVisible = true; break; }
-    if (!homeVisible) poll_->stop();
+    if (!settingsShown()) poll_->stop();
+}
+
+/// This page or one of the settings placed on another page is shown.
+bool OptimizeTab::settingsShown() const {
+    return isVisible() || std::any_of(homeHolders_.cbegin(), homeHolders_.cend(), [](const auto &w) { return w && w->isVisible(); });
 }
 
 bool OptimizeTab::eventFilter(QObject *watched, QEvent *event) {

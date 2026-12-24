@@ -1,4 +1,5 @@
 #include "pageparts.h"
+#include "onscreen.h"
 #include "batterypage.h"
 #include "glyphs.h"
 #include "batteryadvice.h"
@@ -166,9 +167,9 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     usbEvents_->setVisible(usbEvents_->topLevelItemCount() > 0);
     root->addWidget(usbEvents_);
 #ifndef CENTURION_HOME_TEST
-    auto *usbTimer = new QTimer(this);
-    connect(usbTimer, &QTimer::timeout, this, &BatteryPage::sampleUsbPower);
-    usbTimer->start(5000);
+    usbTimer_ = new QTimer(this);
+    connect(usbTimer_, &QTimer::timeout, this, &BatteryPage::sampleUsbPower);
+    usbTimer_->start(5000);
     sampleUsbPower();
 #endif
 
@@ -205,7 +206,9 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     connect(timer_, &QTimer::timeout, this, [this] { tick(); });
     nowTimer_ = new QTimer(this);
     nowTimer_->setInterval(NOW_MS);
-    connect(nowTimer_, &QTimer::timeout, this, &BatteryPage::requestDisplay);
+    connect(nowTimer_, &QTimer::timeout, this, [this] { if (!pause_->skip()) requestDisplay(); });
+    pause_ = new onscreen::PollPause(this, [this] { nowTimer_->stop(); },
+                                     [this] { if (isVisible()) { requestDisplay(); nowTimer_->start(); } });
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
         timer_->start(TICK_MS);
         QTimer::singleShot(20000, this, [this] { tick(true); });
@@ -256,10 +259,17 @@ static std::optional<UsbPowerEvent> readUsbEvent(const QString &previous) {
     return UsbPowerEvent{signature, summary, stamp, detail};
 }
 
+void BatteryPage::usePowerEvents() {
+    if (!usbTimer_) return;
+    usbTimer_->setTimerType(Qt::VeryCoarseTimer);
+    usbTimer_->setInterval(60000);
+}
+
 void BatteryPage::sampleUsbPower() {
     // History runs independently of the visible page. Do not stack polls
     // when a firmware read takes longer than the five-second interval.
-    if (usbPending_) return;
+    // An event during a read may be newer than what it read: read once more afterwards.
+    if (usbPending_) { usbAgain_ = true; return; }
     usbPending_ = true;
     QPointer<BatteryPage> self(this);
     QThreadPool::globalInstance()->start([self, previous = lastUsbState_] {
@@ -267,9 +277,11 @@ void BatteryPage::sampleUsbPower() {
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, event] {
             if (!self) return;
             self->usbPending_ = false;
-            if (!event) return;
-            self->lastUsbState_ = event->signature;
-            self->recordUsbEvent(event->summary, event->stamp, event->detail);
+            if (event) {
+                self->lastUsbState_ = event->signature;
+                self->recordUsbEvent(event->summary, event->stamp, event->detail);
+            }
+            if (std::exchange(self->usbAgain_, false)) self->sampleUsbPower();
         }, Qt::QueuedConnection);
     });
 }

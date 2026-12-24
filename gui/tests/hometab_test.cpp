@@ -1005,6 +1005,11 @@ struct HomeTabTest {
         };
         wide();
         CHECK(home.fans_.size() == 3 && home.fullSpeed_ && home.maxAllBtn_);
+        // The fan guard keeps the EC stream (GPU temperature) while a fixed speed below the maximum is set.
+        home.lowManualFans_ = {QStringLiteral("fan1_target")};
+        CHECK(home.keepEcStream());
+        home.lowManualFans_.clear();
+        CHECK(!home.keepEcStream());
         // Just above the one-row cutoff, switch modes without issuing any hardware command.
         int required = 840;
         for (auto *card : top())

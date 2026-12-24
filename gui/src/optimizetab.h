@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Optimizations tab — the GUI for tune-helper / centurion-gamemode.
 //
 // Every row comes from `tune-helper {"op":"describe"}` (run unprivileged: the
@@ -109,6 +110,8 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    bool settingsShown() const;
+    onscreen::PollPause *pause_ = nullptr;
     struct Option { QString value, label; };
     struct Row {
         QString key, group, label, help, kind, current, draftIdentity;
