@@ -51660,4 +51660,309 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Nothing is playing.</source><translation>Hiçbir şey çalmıyor.</translation></message>
         <message><source>Not running (%1)</source><translation>Çalışmayan (%1)</translation></message>
     </context>
+    <context>
+        <name>Knobs</name>
+        <message><source>CPU driver mode</source><translation>İşlemci sürücü modu</translation></message>
+        <message><source>Who picks the clock: the CPU itself or the kernel</source><translation>Saati kim seçer: işlemcinin kendisi mi, çekirdek mi</translation></message>
+        <message><source>Kernel-managed EPP</source><translation>EPP'yi çekirdek yönetsin</translation></message>
+        <message><source>The kernel changes EPP with the power source and overrides the rows below</source><translation>Çekirdek EPP'yi güç kaynağına göre değiştirir, alttaki satırları ezer</translation></message>
+        <message><source>Frequency governor</source><translation>Frekans yöneticisi</translation></message>
+        <message><source>With amd-pstate or intel_pstate, powersave still reaches full clock</source><translation>amd-pstate ve intel_pstate ile powersave de tam hıza çıkar</translation></message>
+        <message><source>Speed or power (EPP)</source><translation>Hız mı, tasarruf mu (EPP)</translation></message>
+        <message><source>How eagerly the cores raise their clock</source><translation>Çekirdeklerin saati yükseltmeye ne kadar istekli olduğu</translation></message>
+        <message><source>EPP boost for busy cores</source><translation>Meşgul çekirdeğe EPP desteği</translation></message>
+        <message><source>A busy core leans to speed for a moment (patched kernels only)</source><translation>Meşgul çekirdek bir süre hıza yönelir (yalnız yamalı çekirdekte)</translation></message>
+        <message><source>Turbo boost</source><translation>Turbo</translation></message>
+        <message><source>Lets cores go above their base clock; more speed, more heat</source><translation>Çekirdekler taban saatin üstüne çıkar: daha hızlı, daha sıcak</translation></message>
+        <message><source>Boost after disk waits</source><translation>Disk beklemesinden sonra hızlanma</translation></message>
+        <message><source>A thread that waited for the disk gets a short clock boost</source><translation>Diski bekleyen iş parçacığı kısa süre daha hızlı çalışır</translation></message>
+        <message><source>Energy bias (EPB)</source><translation>Enerji eğilimi (EPB)</translation></message>
+        <message><source>Older speed-or-power hint, next to EPP</source><translation>EPP'nin yanındaki eski hız ya da tasarruf ipucu</translation></message>
+        <message><source>Lowest clock</source><translation>En düşük saat</translation></message>
+        <message><source>A higher floor answers faster and uses a little more power at idle</source><translation>Yüksek taban daha çabuk tepki verir, boşta biraz daha çok harcar</translation></message>
+        <message><source>Floor under a power limit</source><translation>Güç sınırında taban saat</translation></message>
+        <message><source>How low a core may drop when the power limit is reached</source><translation>Güç sınırına gelince çekirdek en fazla ne kadar yavaşlar</translation></message>
+        <message><source>Governor · CCD0</source><translation>Frekans yöneticisi · CCD0</translation></message>
+        <message><source>The governor for the first group of cores only</source><translation>Yalnız ilk çekirdek grubunun frekans yöneticisi</translation></message>
+        <message><source>Governor · CCD1</source><translation>Frekans yöneticisi · CCD1</translation></message>
+        <message><source>The governor for the second group of cores only</source><translation>Yalnız ikinci çekirdek grubunun frekans yöneticisi</translation></message>
+        <message><source>EPP · CCD0</source><translation>EPP · CCD0</translation></message>
+        <message><source>Speed or power for the first group of cores only</source><translation>Yalnız ilk çekirdek grubu için hız ya da tasarruf</translation></message>
+        <message><source>EPP · CCD1</source><translation>EPP · CCD1</translation></message>
+        <message><source>Speed or power for the second group of cores only</source><translation>Yalnız ikinci çekirdek grubu için hız ya da tasarruf</translation></message>
+        <message><source>EPP · P-cores</source><translation>EPP · P çekirdekleri</translation></message>
+        <message><source>Speed or power for the fast cores only</source><translation>Yalnız hızlı çekirdekler için hız ya da tasarruf</translation></message>
+        <message><source>EPP · E-cores</source><translation>EPP · E çekirdekleri</translation></message>
+        <message><source>Speed or power for the efficient cores only</source><translation>Yalnız verimli çekirdekler için hız ya da tasarruf</translation></message>
+        <message><source>Turbo · CCD0</source><translation>Turbo · CCD0</translation></message>
+        <message><source>Turbo for the first group of cores only</source><translation>Yalnız ilk çekirdek grubunda turbo</translation></message>
+        <message><source>Turbo · CCD1</source><translation>Turbo · CCD1</translation></message>
+        <message><source>Turbo for the second group of cores only</source><translation>Yalnız ikinci çekirdek grubunda turbo</translation></message>
+        <message><source>Highest clock · CCD0</source><translation>En yüksek saat · CCD0</translation></message>
+        <message><source>Caps the first group of cores; lower is cooler</source><translation>İlk çekirdek grubunu sınırlar; düşük değer daha serindir</translation></message>
+        <message><source>Highest clock · CCD1</source><translation>En yüksek saat · CCD1</translation></message>
+        <message><source>Caps the second group of cores; lower is cooler</source><translation>İkinci çekirdek grubunu sınırlar; düşük değer daha serindir</translation></message>
+        <message><source>Lowest uncore clock</source><translation>En düşük uncore saati</translation></message>
+        <message><source>A higher floor lowers memory latency and raises idle power</source><translation>Yüksek taban bellek gecikmesini düşürür, boşta gücü artırır</translation></message>
+        <message><source>Highest uncore clock</source><translation>En yüksek uncore saati</translation></message>
+        <message><source>Caps the shared part of the chip; leaves power to the cores</source><translation>Yonganın ortak kısmını sınırlar, gücü çekirdeklere bırakır</translation></message>
+        <message><source>X3D: which cores first</source><translation>X3D: önce hangi çekirdekler</translation></message>
+        <message><source>New work goes to the V-Cache cores or to the fast-clock cores first</source><translation>Yeni iş önce V-Cache tarafına mı, yüksek saatli tarafa mı gitsin</translation></message>
+        <message><source>Idle state chooser</source><translation>Uyku seviyesi seçici</translation></message>
+        <message><source>How the kernel guesses the depth of a core's next sleep</source><translation>Çekirdek uykusunun ne kadar derin olacağını nasıl tahmin eder</translation></message>
+        <message><source>Deepest CPU sleep</source><translation>En derin işlemci uykusu</translation></message>
+        <message><source>Shallower wakes faster but costs power and heat at idle</source><translation>Sığ uyku çabuk uyanır ama boşta güç ve ısı artar</translation></message>
+        <message><source>Longest wake-up allowed</source><translation>İzin verilen en uzun uyanma</translation></message>
+        <message><source>Skips sleep states that take longer than this to leave (µs)</source><translation>Uyanması bundan uzun süren uyku seviyeleri atlanır (µs)</translation></message>
+        <message><source>SMT threads</source><translation>SMT iş parçacıkları</translation></message>
+        <message><source>Two threads per core. Off frees each core's cache but halves the threads</source><translation>Çekirdek başına iki iş parçacığı. Kapalıyken iş parçacığı yarıya iner</translation></message>
+        <message><source>Park a group of cores</source><translation>Çekirdek grubunu kapat</translation></message>
+        <message><source>Takes half of the cores offline; a test tool, not a daily setting</source><translation>Çekirdeklerin yarısını kapatır; günlük değil, deneme amaçlı</translation></message>
+        <message><source>schedutil update pause</source><translation>schedutil güncelleme arası</translation></message>
+        <message><source>Shortest time between two clock changes (schedutil only)</source><translation>İki saat değişikliği arasındaki en kısa süre (yalnız schedutil)</translation></message>
+        <message><source>System clock source</source><translation>Sistem saat kaynağı</translation></message>
+        <message><source>tsc is the fastest; hpet and acpi_pm slow every time query</source><translation>En hızlısı tsc; hpet ve acpi_pm her saat okumasını yavaşlatır</translation></message>
+        <message><source>Swap tendency</source><translation>Takasa taşıma isteği</translation></message>
+        <message><source>How readily programs move to swap when memory gets tight</source><translation>Bellek daralınca programların takasa ne kadar kolay taşındığı</translation></message>
+        <message><source>Swap read-ahead</source><translation>Takas ön okuması</translation></message>
+        <message><source>Pages read from swap at once (power of two); 0 suits zram and SSD</source><translation>Takastan bir kerede okunan sayfa (ikinin kuvveti); zram ve SSD için 0</translation></message>
+        <message><source>Keep the file cache</source><translation>Dosya önbelleğini koru</translation></message>
+        <message><source>Below 100 keeps folder and file lookups in memory longer</source><translation>100'ün altı klasör ve dosya bilgilerini bellekte daha uzun tutar</translation></message>
+        <message><source>Multi-generation LRU</source><translation>Çok kuşaklı LRU</translation></message>
+        <message><source>Newer, cheaper way to decide which memory to give up</source><translation>Hangi belleğin bırakılacağına daha ucuza karar veren yeni yöntem</translation></message>
+        <message><source>Protect recent memory</source><translation>Yeni belleği koru</translation></message>
+        <message><source>Memory used within this time is not pushed out (ms)</source><translation>Bu süre içinde kullanılan bellek dışarı atılmaz (ms)</translation></message>
+        <message><source>Free memory reserve</source><translation>Boş bellek payı</translation></message>
+        <message><source>RAM the kernel always keeps ready; too much is wasted (KiB)</source><translation>Çekirdeğin hep hazır tuttuğu RAM; fazlası boşa gider (KiB)</translation></message>
+        <message><source>Start reclaim earlier</source><translation>Bellek boşaltmaya erken başla</translation></message>
+        <message><source>Higher starts freeing memory in the background sooner</source><translation>Yüksek değer belleği arka planda daha erken boşaltır</translation></message>
+        <message><source>Extra reclaim on fragmentation</source><translation>Parçalanınca ek boşaltma</translation></message>
+        <message><source>Frees extra cache when free memory is in small pieces; 0 turns it off</source><translation>Boş bellek parçalanınca fazladan önbellek boşaltır; 0 kapatır</translation></message>
+        <message><source>Reclaim from the nearest node</source><translation>Yakın düğümden boşalt</translation></message>
+        <message><source>Only matters with several memory nodes; 0 here</source><translation>Yalnız birden çok bellek düğümünde önemli; burada 0</translation></message>
+        <message><source>zswap</source><translation>zswap</translation></message>
+        <message><source>Compressed store in RAM in front of a disk swap; not with zram</source><translation>Disk takasının önünde sıkıştırılmış RAM alanı; zram ile birlikte değil</translation></message>
+        <message><source>zswap compressor</source><translation>zswap sıkıştırıcısı</translation></message>
+        <message><source>lz4 is quicker, zstd fits more</source><translation>lz4 daha hızlı, zstd daha çok sığdırır</translation></message>
+        <message><source>zswap size limit</source><translation>zswap boyut sınırı</translation></message>
+        <message><source>Largest share of RAM the compressed store may take (%)</source><translation>Sıkıştırılmış alanın RAM'den alabileceği en büyük pay (%)</translation></message>
+        <message><source>zswap writes cold pages out</source><translation>zswap soğuk sayfaları yazsın</translation></message>
+        <message><source>Sends unused compressed pages to the disk before the store is full</source><translation>Kullanılmayan sıkıştırılmış sayfaları alan dolmadan diske yazar</translation></message>
+        <message><source>Huge pages (THP)</source><translation>Büyük sayfalar (THP)</translation></message>
+        <message><source>2 MB pages everywhere, only where asked for, or never</source><translation>2 MB sayfalar: her yerde, yalnız isteyene ya da hiç</translation></message>
+        <message><source>Wait for a huge page</source><translation>Büyük sayfayı bekle</translation></message>
+        <message><source>Whether a program stops until memory is tidied for a huge page</source><translation>Büyük sayfa için bellek toparlanırken program bekletilir mi</translation></message>
+        <message><source>Huge pages in shared memory</source><translation>Paylaşılan bellekte büyük sayfa</translation></message>
+        <message><source>The same choice for memory shared between programs</source><translation>Programların paylaştığı bellek için aynı seçim</translation></message>
+        <message><source>Background merging</source><translation>Arka planda birleştirme</translation></message>
+        <message><source>Builds huge pages in the background; costs a little CPU now and then</source><translation>Arka planda büyük sayfa üretir; ara sıra biraz işlemci harcar</translation></message>
+        <message><source>Merge half-empty ranges</source><translation>Yarı boş alanları birleştir</translation></message>
+        <message><source>How empty a range may be and still become a huge page</source><translation>Bir alan ne kadar boş olsa da büyük sayfaya çevrilsin</translation></message>
+        <message><source>Merge swapped ranges</source><translation>Takastaki alanları birleştir</translation></message>
+        <message><source>How many pages may be read back from swap for one huge page</source><translation>Bir büyük sayfa için takastan en çok kaç sayfa okunur</translation></message>
+        <message><source>Pages per merge pass</source><translation>Bir turda taranan sayfa</translation></message>
+        <message><source>Lower is gentler, higher builds huge pages sooner</source><translation>Düşük değer daha sakin, yüksek değer daha çabuk birleştirir</translation></message>
+        <message><source>Pause between merge passes</source><translation>Birleştirme turları arası</translation></message>
+        <message><source>Longer pauses mean less background work (ms)</source><translation>Uzun ara daha az arka plan işi demek (ms)</translation></message>
+        <message><source>16 KB pages</source><translation>16 KB sayfalar</translation></message>
+        <message><source>Middle size: fewer page faults, little waste</source><translation>Ara boy: daha az sayfa hatası, az israf</translation></message>
+        <message><source>32 KB pages</source><translation>32 KB sayfalar</translation></message>
+        <message><source>64 KB pages</source><translation>64 KB sayfalar</translation></message>
+        <message><source>Middle size: faster large programs, more memory used</source><translation>Ara boy: büyük programlar hızlanır, bellek kullanımı artar</translation></message>
+        <message><source>Tidy memory ahead</source><translation>Belleği önceden toparla</translation></message>
+        <message><source>Background work that keeps large free blocks ready</source><translation>Büyük boş blokları hazır tutan arka plan işi</translation></message>
+        <message><source>Tidy or free first</source><translation>Önce toparla mı, boşalt mı</translation></message>
+        <message><source>Below this fragmentation the kernel frees memory instead of tidying it</source><translation>Parçalanma bunun altındaysa toparlamak yerine boşaltılır</translation></message>
+        <message><source>Unwritten data limit</source><translation>Yazılmamış veri sınırı</translation></message>
+        <message><source>Above this a writing program has to wait for the disk</source><translation>Bunun üstünde yazan program diski beklemek zorunda kalır</translation></message>
+        <message><source>Start writing in the background</source><translation>Arka planda yazmaya başla</translation></message>
+        <message><source>Unwritten data that starts the background writer</source><translation>Bu kadar veri birikince arka planda diske yazma başlar</translation></message>
+        <message><source>Memory maps per program</source><translation>Program başına bellek eşlemesi</translation></message>
+        <message><source>Some Proton games crash below 1048576</source><translation>Bazı Proton oyunları 1048576'nın altında çöker</translation></message>
+        <message><source>Merge identical pages (KSM)</source><translation>Aynı sayfaları birleştir (KSM)</translation></message>
+        <message><source>Saves RAM with virtual machines, wastes CPU without</source><translation>Sanal makinelerde RAM kazandırır, yoksa işlemciyi yorar</translation></message>
+        <message><source>Page lock fairness</source><translation>Sayfa kilidi sırası</translation></message>
+        <message><source>How often a waiting thread may be overtaken; rarely matters</source><translation>Bekleyen iş parçacığının önüne kaç kez geçilebilir; nadiren önemli</translation></message>
+        <message><source>Memory statistics interval</source><translation>Bellek sayaçları aralığı</translation></message>
+        <message><source>Longer means fewer periodic wake-ups (s)</source><translation>Uzun aralık daha az periyodik uyanma demek (sn)</translation></message>
+        <message><source>Free pages kept per CPU</source><translation>İşlemci başına boş sayfa</translation></message>
+        <message><source>Lower numbers keep more free pages close to each CPU; 0 lets the kernel choose</source><translation>Küçük sayı her işlemciye daha çok boş sayfa ayırır; 0'da çekirdek seçer</translation></message>
+        <message><source>Interrupt running kernel work</source><translation>Çekirdek işini bölme</translation></message>
+        <message><source>full answers fastest, lazy and voluntary finish more work</source><translation>full en çabuk tepki verir, lazy ve voluntary daha çok iş bitirir</translation></message>
+        <message><source>Time slice</source><translation>Zaman dilimi</translation></message>
+        <message><source>Shorter: smoother with many programs. Longer: faster long jobs (ns)</source><translation>Kısa: çok program varken daha akıcı. Uzun: uzun işler daha hızlı (ns)</translation></message>
+        <message><source>Shortest time slice (BORE)</source><translation>En kısa zaman dilimi (BORE)</translation></message>
+        <message><source>The time slice row of BORE kernels, such as CachyOS (ns)</source><translation>CachyOS gibi BORE çekirdeklerin zaman dilimi (ns)</translation></message>
+        <message><source>Replacement scheduler (sched_ext)</source><translation>Yedek zamanlayıcı (sched_ext)</translation></message>
+        <message><source>Hands scheduling to a scx program while it runs</source><translation>Çalıştığı sürece zamanlamayı bir scx programına bırakır</translation></message>
+        <message><source>Group tasks by session</source><translation>İşleri oturuma göre grupla</translation></message>
+        <message><source>A build in a terminal does not slow the desktop</source><translation>Uçbirimdeki derleme masaüstünü yavaşlatmaz</translation></message>
+        <message><source>Split-lock penalty</source><translation>Bölünmüş kilit cezası</translation></message>
+        <message><source>The kernel slows programs that lock badly; some Windows games suffer</source><translation>Çekirdek kötü kilitleyen programı yavaşlatır; bazı Windows oyunları etkilenir</translation></message>
+        <message><source>Run the woken task next</source><translation>Uyandırılan iş sıraya girsin</translation></message>
+        <message><source>Helps programs that hand work to each other</source><translation>Birbirine iş devreden programlara yarar</translation></message>
+        <message><source>Let a task use its slice</source><translation>İş dilimini bitirsin</translation></message>
+        <message><source>On: more work done. Off: quicker reactions</source><translation>Açık: daha çok iş. Kapalı: daha çabuk tepki</translation></message>
+        <message><source>Boost for audio and other real-time work</source><translation>Ses gibi gerçek zamanlı işe hız</translation></message>
+        <message><source>Stock asks for full clock whenever real-time work runs (schedutil)</source><translation>Stokta gerçek zamanlı iş çalışınca tam saat istenir (schedutil)</translation></message>
+        <message><source>Moving a task</source><translation>İşi çekirdek değiştirme</translation></message>
+        <message><source>Lower moves waiting work to a free core sooner (ns)</source><translation>Düşük değer bekleyen işi boş çekirdeğe daha çabuk taşır (ns)</translation></message>
+        <message><source>Tasks moved at once</source><translation>Bir seferde taşınan iş</translation></message>
+        <message><source>How many tasks one balancing pass may move</source><translation>Bir dengeleme turunda en çok kaç iş taşınır</translation></message>
+        <message><source>Best cores first</source><translation>Önce en iyi çekirdekler</translation></message>
+        <message><source>Light work goes to the cores that clock highest</source><translation>Hafif işler en yüksek saate çıkan çekirdeklere gider</translation></message>
+        <message><source>Keep a program on one cache</source><translation>Programı tek önbellekte tut</translation></message>
+        <message><source>Threads of one program share an L3 cache (Linux 7.2)</source><translation>Bir programın iş parçacıkları aynı L3 önbelleği paylaşır (Linux 7.2)</translation></message>
+        <message><source>Cores for kernel jobs</source><translation>Çekirdek işleri nerede</translation></message>
+        <message><source>Keeps kernel background jobs off the game's cores</source><translation>Çekirdeğin arka plan işlerini oyunun çekirdeklerinden uzak tutar</translation></message>
+        <message><source>How far kernel jobs may move</source><translation>Çekirdek işleri ne kadar uzağa gider</translation></message>
+        <message><source>cache keeps them near the program that asked</source><translation>cache, işi isteyen programın yakınında tutar</translation></message>
+        <message><source>Cores for device interrupts</source><translation>Aygıt kesmeleri nerede</translation></message>
+        <message><source>Keeps device interrupts off the game's cores</source><translation>Aygıt kesmelerini oyunun çekirdeklerinden uzak tutar</translation></message>
+        <message><source>Lock-up detector</source><translation>Kilitlenme algılayıcı</translation></message>
+        <message><source>Reports a hung CPU; off saves a small timer per core</source><translation>Takılan işlemciyi bildirir; kapatmak çekirdek başına bir zamanlayıcı kazandırır</translation></message>
+        <message><source>Hard lock-up detector</source><translation>Sert kilitlenme algılayıcı</translation></message>
+        <message><source>The same for total lock-ups; uses one performance counter</source><translation>Tam kilitlenmeler için aynısı; bir performans sayacı kullanır</translation></message>
+        <message><source>Move memory between nodes</source><translation>Belleği düğümler arasında taşı</translation></message>
+        <message><source>Useless on a laptop with one memory node</source><translation>Tek bellek düğümlü dizüstünde yararsız</translation></message>
+        <message><source>Move timers to awake cores</source><translation>Zamanlayıcıyı uyanık çekirdeğe ver</translation></message>
+        <message><source>On saves battery; off is more regular for tests</source><translation>Açıkken pil kazandırır; kapalıyken ölçümler daha düzenli olur</translation></message>
+        <message><source>Scheduler statistics</source><translation>Zamanlayıcı istatistikleri</translation></message>
+        <message><source>Only for measuring tools; keep off</source><translation>Yalnız ölçüm araçları için; kapalı kalsın</translation></message>
+        <message><source>Energy-aware placement</source><translation>Enerjiye duyarlı yerleştirme</translation></message>
+        <message><source>Only on chips with cores of different sizes</source><translation>Yalnız farklı boyda çekirdekleri olan yongalarda</translation></message>
+        <message><source>CPU quota slice</source><translation>İşlemci kotası dilimi</translation></message>
+        <message><source>Only matters for containers with a CPU quota (µs)</source><translation>Yalnız işlemci kotası olan kapsayıcılarda önemli (µs)</translation></message>
+        <message><source>Disk queue order</source><translation>Disk sırası</translation></message>
+        <message><source>none suits NVMe; bfq and kyber favour small reads during big writes</source><translation>NVMe için none; bfq ve kyber büyük yazmada küçük okumaları öne alır</translation></message>
+        <message><source>Slow background writes</source><translation>Arka plan yazmayı yavaşlat</translation></message>
+        <message><source>Holds writes back when reads take longer than this (µs); 0 is off</source><translation>Okuma bundan uzun sürerse yazmayı geri tutar (µs); 0 kapalı</translation></message>
+        <message><source>Read ahead</source><translation>Ön okuma</translation></message>
+        <message><source>Reads more of a file than asked; helps large files (KiB)</source><translation>Dosyanın istenenden fazlasını okur; büyük dosyada işe yarar (KiB)</translation></message>
+        <message><source>Requests in the queue</source><translation>Sıradaki istek sayısı</translation></message>
+        <message><source>Longer queues finish more, shorter ones answer sooner</source><translation>Uzun sıra daha çok iş bitirir, kısa sıra daha çabuk yanıt verir</translation></message>
+        <message><source>Where a request ends</source><translation>İsteğin bittiği çekirdek</translation></message>
+        <message><source>2 finishes on the core that asked</source><translation>2 seçilirse isteyen çekirdekte biter</translation></message>
+        <message><source>Merge small requests</source><translation>Küçük istekleri birleştirme</translation></message>
+        <message><source>Not merging saves a little CPU on NVMe</source><translation>NVMe'de birleştirmemek biraz işlemci kazandırır</translation></message>
+        <message><source>Largest request</source><translation>En büyük istek</translation></message>
+        <message><source>Smaller requests let reads slip in between (KiB)</source><translation>Küçük istekler araya okuma girmesine izin verir (KiB)</translation></message>
+        <message><source>Disk statistics</source><translation>Disk istatistikleri</translation></message>
+        <message><source>Needed by monitors; off saves very little</source><translation>İzleyiciler için gerekli; kapatmak çok az kazandırır</translation></message>
+        <message><source>Disk timing as randomness</source><translation>Disk zamanlamasından rastgelelik</translation></message>
+        <message><source>Not needed on current kernels</source><translation>Güncel çekirdeklerde gerekmez</translation></message>
+        <message><source>Upload and download pacing (TCP)</source><translation>Aktarım hızı yöntemi (TCP)</translation></message>
+        <message><source>bbr holds speed on lossy links, cubic is the standard</source><translation>bbr kayıplı bağlantıda hızı korur, standart olan cubic'tir</translation></message>
+        <message><source>Packet queue</source><translation>Paket sırası</translation></message>
+        <message><source>fq and fq_codel keep ping low while something downloads</source><translation>fq ve fq_codel indirme sürerken ping'i düşük tutar</translation></message>
+        <message><source>Wi-Fi power saving</source><translation>Wi-Fi güç tasarrufu</translation></message>
+        <message><source>Off gives a steadier ping, on saves battery</source><translation>Kapalıyken ping daha düzenli, açıkken pil kazanılır</translation></message>
+        <message><source>PCIe link sleep</source><translation>PCIe bağlantı uykusu</translation></message>
+        <message><source>Lets idle links sleep; saves power, wakes a little later</source><translation>Boştaki bağlantılar uyur; güç kazandırır, biraz geç uyanır</translation></message>
+        <message><source>PCIe link sleep, each link</source><translation>PCIe uykusu, bağlantı başına</translation></message>
+        <message><source>Also for links a driver switched off; test your devices after</source><translation>Sürücünün kapattığı bağlantılarda da; sonra aygıtları deneyin</translation></message>
+        <message><source>PCI latency timers</source><translation>PCI gecikme zamanlayıcıları</translation></message>
+        <message><source>A legacy register; no effect is known on PCIe devices</source><translation>Eski bir yazmaç; PCIe aygıtlarda bilinen etkisi yok</translation></message>
+        <message><source>Sound chip sleep</source><translation>Ses yongası uykusu</translation></message>
+        <message><source>Seconds until it sleeps; 0 avoids pops and late sound</source><translation>Kaç saniyede uyur; 0'da çıt sesi ve geç başlayan ses olmaz</translation></message>
+        <message><source>Sound controller sleep</source><translation>Ses denetleyicisi uykusu</translation></message>
+        <message><source>Also lets the controller sleep, not only the chip</source><translation>Yongayla birlikte denetleyici de uyur</translation></message>
+        <message><source>USB sleep for new devices</source><translation>Yeni takılan USB uykusu</translation></message>
+        <message><source>Seconds until a newly connected device sleeps; -1 is never</source><translation>Yeni takılan aygıt kaç saniyede uyur; -1 hiç</translation></message>
+        <message><source>USB sleep for connected devices</source><translation>Takılı USB uykusu</translation></message>
+        <message><source>The same for devices connected now (ms); -1 is never</source><translation>Şu an takılı aygıtlar için aynısı (ms); -1 hiç</translation></message>
+        <message><source>Integrated GPU clock</source><translation>Dahili GPU saati</translation></message>
+        <message><source>low leaves power to the CPU while the discrete GPU plays</source><translation>low, harici GPU çalışırken gücü işlemciye bırakır</translation></message>
+        <message><source>Panel power saving</source><translation>Panel güç tasarrufu</translation></message>
+        <message><source>Dims the backlight and raises contrast; colours shift</source><translation>Arka ışığı kısar, karşıtlığı artırır; renkler değişir</translation></message>
+        <message><source>Integrated GPU profile</source><translation>Dahili GPU profili</translation></message>
+        <message><source>Speed or power for the Intel GPU</source><translation>Intel GPU için hız ya da tasarruf</translation></message>
+        <message><source>Suspend type</source><translation>Askıya alma türü</translation></message>
+        <message><source>deep uses less power where the firmware supports it</source><translation>Donanım yazılımı destekliyorsa deep daha az harcar</translation></message>
+        <message><source>Wake over the network</source><translation>Ağdan uyandırma</translation></message>
+        <message><source>Off saves power while suspended</source><translation>Kapalıyken uykuda güç kazandırır</translation></message>
+        <message><source>SATA disk sleep after</source><translation>SATA diski uyutma süresi</translation></message>
+        <message><source>Idle time before a SATA disk sleeps (ms)</source><translation>SATA disk ne kadar boş kalınca uyur (ms)</translation></message>
+        <message><source>SATA disk sleep</source><translation>SATA disk uykusu</translation></message>
+        <message><source>auto lets idle SATA disks sleep</source><translation>auto, boştaki SATA diskleri uyutur</translation></message>
+        <message><source>SATA port sleep</source><translation>SATA kapı uykusu</translation></message>
+        <message><source>auto lets idle SATA ports sleep</source><translation>auto, boştaki SATA kapılarını uyutur</translation></message>
+        <message><source>Sleep for idle PCI devices</source><translation>Boştaki PCI aygıtları uyusun</translation></message>
+        <message><source>auto saves power; a few devices wake badly</source><translation>auto güç kazandırır; bazı aygıtlar kötü uyanır</translation></message>
+        <message><source>Sleep for idle USB devices</source><translation>Boştaki USB aygıtları uyusun</translation></message>
+        <message><source>Webcam, fingerprint reader and hubs sleep; mouse and keyboard do not</source><translation>Kamera, parmak izi okuyucu ve çoklayıcı uyur; fare ve klavye uyumaz</translation></message>
+        <message><source>SATA link saving</source><translation>SATA bağlantı tasarrufu</translation></message>
+        <message><source>med_power_with_dipm is the safe saving choice</source><translation>Güvenli tasarruf seçeneği med_power_with_dipm</translation></message>
+        <message><source>NVMe sleep depth</source><translation>NVMe uyku derinliği</translation></message>
+        <message><source>0 keeps the drive awake; costs about 0.5 to 1 W at idle</source><translation>0'da disk hep uyanık kalır; boşta yaklaşık 0,5–1 W harcar</translation></message>
+        <message><source>Hardware error check</source><translation>Donanım hatası denetimi</translation></message>
+        <message><source>Seconds between checks; short while testing an undervolt</source><translation>Denetimler arası saniye; undervolt denerken kısa tutun</translation></message>
+        <message><source>Speed and power</source><translation>Hız ve güç</translation></message>
+        <message><source>Sleep and cores</source><translation>Uyku ve çekirdekler</translation></message>
+        <message><source>Swap and reclaim</source><translation>Takas ve geri kazanım</translation></message>
+        <message><source>Huge pages</source><translation>Büyük sayfalar</translation></message>
+        <message><source>Writing to disk</source><translation>Diske yazma</translation></message>
+        <message><source>Other</source><translation>Diğer</translation></message>
+        <message><source>Who runs, and for how long</source><translation>Sıra kimde, ne kadar sürer</translation></message>
+        <message><source>Which core</source><translation>Hangi çekirdekte</translation></message>
+        <message><source>Kernel housekeeping</source><translation>Çekirdeğin kendi işleri</translation></message>
+        <message><source>Disk queue</source><translation>Disk sırası</translation></message>
+        <message><source>Connection</source><translation>Bağlantı</translation></message>
+        <message><source>PCIe</source><translation>PCIe</translation></message>
+        <message><source>Sound and USB</source><translation>Ses ve USB</translation></message>
+        <message><source>Graphics</source><translation>Grafik</translation></message>
+        <message><source>Suspend</source><translation>Uyku</translation></message>
+        <message><source>Sleep while idle</source><translation>Boştayken uyku</translation></message>
+        <message><source>Hardware errors</source><translation>Donanım hataları</translation></message>
+        <message><source>Other settings</source><translation>Diğer ayarlar</translation></message>
+        <message><source>File systems</source><translation>Dosya sistemleri</translation></message>
+        <message><source>Each drive</source><translation>Sürücü başına</translation></message>
+        <message><source>Fine tuning</source><translation>İnce ayar</translation></message>
+    </context>
+    <context>
+        <name>EffectWords</name>
+        <message><source>Latency</source><translation>Gecikme</translation></message>
+        <message><source>Throughput</source><translation>İş hacmi</translation></message>
+        <message><source>Power</source><translation>Güç</translation></message>
+        <message><source>Memory</source><translation>Bellek</translation></message>
+        <message><source>Good: the computer answers sooner, with fewer long waits.</source><translation>İyi: bilgisayar daha çabuk yanıt verir, uzun beklemeler azalır.</translation></message>
+        <message><source>Good: more work is finished in the same time.</source><translation>İyi: aynı sürede daha çok iş biter.</translation></message>
+        <message><source>Good: less power is used, so less heat and a longer battery life.</source><translation>İyi: daha az güç harcanır, yani daha az ısı ve daha uzun pil ömrü.</translation></message>
+        <message><source>Good: less memory is used.</source><translation>İyi: daha az bellek kullanılır.</translation></message>
+        <message><source>slightly good</source><translation>biraz iyi</translation></message>
+        <message><source>good</source><translation>iyi</translation></message>
+        <message><source>very good</source><translation>çok iyi</translation></message>
+        <message><source>slightly bad</source><translation>biraz kötü</translation></message>
+        <message><source>bad</source><translation>kötü</translation></message>
+        <message><source>very bad</source><translation>çok kötü</translation></message>
+        <message><source>unclear</source><translation>belirsiz</translation></message>
+        <message><source>same</source><translation>aynı</translation></message>
+        <message><source>no measurable difference expected</source><translation>ölçülebilir bir fark beklenmiyor</translation></message>
+        <message><source>latency improves a little</source><translation>gecikme biraz iyileşir</translation></message>
+        <message><source>latency improves</source><translation>gecikme iyileşir</translation></message>
+        <message><source>latency improves a lot</source><translation>gecikme çok iyileşir</translation></message>
+        <message><source>throughput improves a little</source><translation>iş hacmi biraz artar</translation></message>
+        <message><source>throughput improves</source><translation>iş hacmi artar</translation></message>
+        <message><source>throughput improves a lot</source><translation>iş hacmi çok artar</translation></message>
+        <message><source>power use falls a little</source><translation>güç harcaması biraz azalır</translation></message>
+        <message><source>power use falls</source><translation>güç harcaması azalır</translation></message>
+        <message><source>power use falls a lot</source><translation>güç harcaması çok azalır</translation></message>
+        <message><source>memory use falls a little</source><translation>bellek kullanımı biraz azalır</translation></message>
+        <message><source>memory use falls</source><translation>bellek kullanımı azalır</translation></message>
+        <message><source>memory use falls a lot</source><translation>bellek kullanımı çok azalır</translation></message>
+        <message><source>latency gets a little worse</source><translation>gecikme biraz kötüleşir</translation></message>
+        <message><source>latency gets worse</source><translation>gecikme kötüleşir</translation></message>
+        <message><source>latency gets much worse</source><translation>gecikme çok kötüleşir</translation></message>
+        <message><source>throughput drops a little</source><translation>iş hacmi biraz düşer</translation></message>
+        <message><source>throughput drops</source><translation>iş hacmi düşer</translation></message>
+        <message><source>throughput drops a lot</source><translation>iş hacmi çok düşer</translation></message>
+        <message><source>power use rises a little</source><translation>güç harcaması biraz artar</translation></message>
+        <message><source>power use rises</source><translation>güç harcaması artar</translation></message>
+        <message><source>power use rises a lot</source><translation>güç harcaması çok artar</translation></message>
+        <message><source>memory use rises a little</source><translation>bellek kullanımı biraz artar</translation></message>
+        <message><source>memory use rises</source><translation>bellek kullanımı artar</translation></message>
+        <message><source>memory use rises a lot</source><translation>bellek kullanımı çok artar</translation></message>
+        <message><source>Close to stock</source><translation>Stoka yakın</translation></message>
+        <message><source>%1 %2</source><translation>%1 %2</translation></message>
+    </context>
 </TS>

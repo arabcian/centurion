@@ -5046,7 +5046,10 @@ mod perf_bench {
     use super::*;
 
     /// A full-size signature (every phase at its row cap, ~30 knobs, every objective measured).
-    pub(crate) fn big_profile(retuned: bool) -> Profile {
+    pub(crate) fn big_profile(retuned: bool) -> Profile { sized_profile(retuned, 1) }
+
+    /// The same with `part` times fewer runs, for tests that only need a model.
+    pub(crate) fn sized_profile(retuned: bool, part: usize) -> Profile {
         let idle_load: &[(&str, &str, &[&str])] = &[
             ("vm.swappiness", "60", &["100", "133", "150", "180"]), ("vm.page_cluster", "3", &["0", "1"]),
             ("vm.vfs_cache_pressure", "100", &["50", "200"]), ("vm.watermark_boost_factor", "15000", &["0", "5000"]),
@@ -5077,6 +5080,7 @@ mod perf_bench {
         let mut t = 1_000u64;
         for (phase, set, n, per) in [(calib::Phase::Idle, idle_load, 1100usize, 100usize), (calib::Phase::Load, idle_load, 1100, 100),
                                      (calib::Phase::Io, io, 600, 100), (calib::Phase::Dev, dev, 300, 60)] {
+            let n = n / part;
             let facs: Vec<model::Factor> = set.iter().filter(|(k, _, _)| tune::find(k).is_some())
                 .map(|(k, r, v)| model::Factor { key: k.to_string(), reference: r.to_string(), values: v.iter().map(|s| s.to_string()).collect() }).collect();
             let eff: BTreeMap<(String, String), [f64; 4]> = facs.iter().flat_map(|f| f.values.iter().map(|v| (f.key.clone(), v.clone()))).map(|kv| {
@@ -5219,14 +5223,14 @@ mod forecast_tests {
 
     #[test]
     fn without_a_calibration_nothing_is_claimed() {
-        let mut p = super::perf_bench::big_profile(true);
+        let mut p = super::perf_bench::sized_profile(true, 8);
         p.calibration = None;
         assert_eq!(ask(&p, json!({"vm.swappiness": 100}), true), json!({"ok": true, "calibrated": false}));
     }
 
     #[test]
     fn a_plan_adds_up_and_names_what_it_cannot_place() {
-        let p = super::perf_bench::big_profile(true);
+        let p = super::perf_bench::sized_profile(true, 8);
         let none = ask(&p, json!({}), false);
         assert_eq!(none["changed"], 0);
         assert!(none["change"].as_object().unwrap().values().all(|v| v[0] == 0.0), "{none}");
