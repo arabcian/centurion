@@ -12,7 +12,7 @@
 
 namespace lighting {
 
-constexpr double FadeSeconds = 0.3;
+constexpr double FadeSeconds = 0.12;
 
 // Fills in the roles and the field of a layout with light strips and at least two rows of keys.
 static void assignRoles(LampLayout &layout) {
@@ -165,13 +165,21 @@ static QRgb vivid(QRgb color) {
 template <int Samples>
 using Spectrum = std::array<std::complex<double>, Samples>;
 
+// The part of a window that rises. A Hann window peaks in its middle and sees a hit fully only 11 ms after it; the
+// effects' short window peaks 3 ms closer to the newest samples. A steeper end would light the neighbours of a loud
+// band. Both halves are half a cosine, so the sum of the weights, and with it the level of a steady tone, stays that of
+// a Hann window. The notes keep the symmetric one, which tells neighbouring notes apart best.
+template <int Samples>
+constexpr double WindowRise = Samples == AudioSamples ? 0.65 : 0.5;
+
 // The windowed spectrum of `Samples` samples of one channel, starting at `from` (samples before the data count as silence).
 template <int Samples>
 static Spectrum<Samples> transform(const QByteArray &pcm, int from, int channel) {
     static const auto window = [] {
         std::array<double, Samples> values{};
+        constexpr double peak = WindowRise<Samples> * (Samples - 1);
         for (int i = 0; i < Samples; ++i)
-            values[i] = 0.5 * (1.0 - std::cos(2.0 * std::numbers::pi * i / (Samples - 1)));
+            values[i] = 0.5 * (1.0 - std::cos(std::numbers::pi * (i <= peak ? i / peak : (Samples - 1 - i) / (Samples - 1 - peak))));
         return values;
     }();
     // The twiddle factors of each stage: those of the stage of length `len` start at len / 2 - 1. Built by the
@@ -353,7 +361,7 @@ static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels
     }
     updateBeat(state, levels[0]);
     for (size_t i = 0; i < pitches.size(); ++i)
-        state.notes[i] = std::lerp(state.notes[i], pitches[i], approach(pitches[i] > state.notes[i] ? 0.45 : 0.1, ticks));
+        state.notes[i] = std::lerp(state.notes[i], pitches[i], approach(pitches[i] > state.notes[i] ? 0.8 : 0.2, ticks));
     // Chord garden scales the notes to the loudest recent one, so a quiet chord grows full stems.
     const double strongest = *std::max_element(state.notes.begin(), state.notes.end());
     state.noteReference = std::max(strongest, state.noteReference * std::pow(0.5, ticks * EffectTick / 2.0));
@@ -551,9 +559,9 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     for (int column = 0; column < columns; ++column) {
         brightness[column] = lit(energy[column]);
         if (levels) {
-            // Fast attack, slow release: a beat fades over about half a second instead of
+            // Instant attack, slower release: a beat fades over about a quarter of a second instead of
             // flickering off on the next frame.
-            brightness[column] = levels->bands[column] = std::max(brightness[column], levels->bands[column] * decay(0.8, ticks));
+            brightness[column] = levels->bands[column] = std::max(brightness[column], levels->bands[column] * decay(0.65, ticks));
         }
     }
     // A peak cap falls with gravity (0.8 s from the top); a bar that catches it throws it up a little, less so near the top.
@@ -573,7 +581,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     for (size_t i = 0; i < raw.size(); ++i) raw[i] = lit(group[i]);
     updateRhythm(state, raw, std::sqrt(group[0]) * 6.0 / AudioSamples, pitches, ticks);
     if (rhythmMode(mode)) {
-        state.presence = std::lerp(state.presence, loudest > 0 ? 1.0 : 0.0, 1 - std::exp(-ticks * EffectTick / (loudest > 0 ? 0.25 : 0.8)));
+        state.presence = std::lerp(state.presence, loudest > 0 ? 1.0 : 0.0, 1 - std::exp(-ticks * EffectTick / (loudest > 0 ? 0.65 : 0.5)));
         const bool sure = state.confidence > 0;
         state.swing += ticks / (sure ? state.period : 1 / EffectTick);
         if (sure) {
@@ -597,7 +605,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
         }
     } else if (mode == LiveMode::SpiralRainbow) {
         const double loud = std::accumulate(brightness.begin(), brightness.begin() + columns, 0.0) / columns;
-        state.sway = std::lerp(state.sway, brightness[0], 1 - std::exp(-seconds / 0.2));
+        state.sway = std::lerp(state.sway, brightness[0], 1 - std::exp(-seconds / 0.16));
         // A kick pushes the turn for 0.4 s.
         const double push = 0.6 * std::max(0.0, 1 - (state.clock - state.lastBeat) / 8);
         state.spin = std::fmod(state.spin + (0.002 + 0.028 * loud) * (1 + push) * ticks, 1.0);
@@ -625,10 +633,10 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
         }
     } else if (mode == LiveMode::StereoWings) {
         for (int ch = 0; ch < AudioChannels; ++ch)
-            state.stereo[ch] = std::max(lit(channelPower[ch]), state.stereo[ch] * decay(0.84, ticks));
-        // A wing is a light spring (3 Hz, a little under critical damping): it opens on a hit, sways and folds. Small
+            state.stereo[ch] = std::max(lit(channelPower[ch]), state.stereo[ch] * decay(0.72, ticks));
+        // A wing is a light spring (6 Hz, a little under critical damping): it opens on a hit, sways and folds. Small
         // steps keep it the same at every frame rate.
-        constexpr double pull = 2 * std::numbers::pi * 3, damping = 0.55, step = 0.0025;
+        constexpr double pull = 2 * std::numbers::pi * 6, damping = 0.55, step = 0.0025;
         for (state.wingTime += ticks * EffectTick; state.wingTime >= step; state.wingTime -= step) {
             for (int ch = 0; ch < AudioChannels; ++ch) {
                 state.wingSpeed[ch] += (pull * pull * (state.stereo[ch] - state.wing[ch]) - 2 * damping * pull * state.wingSpeed[ch]) * step;
@@ -1088,7 +1096,7 @@ static void trackEdge(const QImage &pixels, int columns, MotionHistory &state) {
         const Shade next = shade(stageColor(pixels, x * 64 / columns, (x + 1) * 64 / columns, bottom - 6, bottom, &state.edgeFamily[x]));
         Shade &smooth = state.edgeSmooth[x], &average = state.edgeAverage[x];
         if (!state.edgeReady) smooth = average = next;
-        moveTowards(smooth, next, 1 - std::exp(-seconds / 0.12));
+        moveTowards(smooth, next, 1 - std::exp(-seconds / 0.06));
         moveTowards(average, next, 1 - std::exp(-seconds / 1.0));
         state.waveAge[x] += seconds;
         if (distance(smooth, average) > 48 && (state.wavePower[x] == 0 || state.waveAge[x] >= 0.35)) {
@@ -1169,8 +1177,8 @@ static void trackScreen(LiveMode mode, const QImage &pixels, int columns, Motion
         state.curtainFromRight = right > left;
         state.curtain = 0;
     } else {
-        for (int x = 0; x < columns; ++x) moveTowards(state.drapes[x], drapes[x], approach(0.15, ticks));
-        state.curtain = std::min(1.0, state.curtain + 0.10 * ticks);
+        for (int x = 0; x < columns; ++x) moveTowards(state.drapes[x], drapes[x], approach(0.35, ticks));
+        state.curtain = std::min(1.0, state.curtain + 0.17 * ticks);
     }
 }
 
@@ -1243,7 +1251,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             if (sharpest < 1.2 * tiles[y * columns + x].gradient.manhattanLength()) focusTarget = *state.focus;
         }
         const QPointF last = state.focus.value_or(focusTarget);
-        state.focus = last + (focusTarget - last) * approach(0.38, ticks);
+        state.focus = last + (focusTarget - last) * approach(0.6, ticks);
     }
     const QRgb ambient = mode == LiveMode::Screen || mode == LiveMode::PanCompass ? sceneAmbient(pixels) : qRgb(2, 1, 4);
     QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
@@ -1425,7 +1433,7 @@ void beginFade(FrameHistory &history) {
 }
 
 void easeFrame(QByteArray &frame, FrameHistory &history, double seconds) {
-    constexpr double largestRise = 0.25;
+    constexpr double flashRise = 0.25, largestRise = 0.5;  // what counts as a flash; what one frame may add
     auto colors = frameColors(frame);
     if (colors.isEmpty()) return;
     const int lamps = colors.size();
@@ -1447,7 +1455,7 @@ void easeFrame(QByteArray &frame, FrameHistory &history, double seconds) {
         }
         double allowed = largestRise;
         // The fourth flash within a second stays just below what counts as one.
-        if (!history.raised && history.flashes.back() < 1) allowed = std::clamp(history.low + 0.95 * largestRise - before, 0.0, allowed);
+        if (!history.raised && history.flashes.back() < 1) allowed = std::clamp(history.low + 0.95 * flashRise - before, 0.0, allowed);
         if (rise > allowed && level > before) {
             for (int i = 0; i < lamps; ++i) colors[i] = mix(history.shown[i], colors[i], allowed / rise);
             level = 0;
@@ -1458,10 +1466,10 @@ void easeFrame(QByteArray &frame, FrameHistory &history, double seconds) {
     // A flash: the mean brightness went up by a quarter; the next one counts after it went down by as much.
     if (history.raised) {
         history.high = std::max(history.high, level);
-        if (level < history.high - largestRise) history.raised = false, history.low = level;
+        if (level < history.high - flashRise) history.raised = false, history.low = level;
     } else {
         history.low = std::min(history.low, level);
-        if (level >= history.low + largestRise) {
+        if (level >= history.low + flashRise) {
             history.raised = true;
             history.high = level;
             history.flashes = {0, history.flashes[0], history.flashes[1]};
