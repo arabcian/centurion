@@ -12,6 +12,7 @@
 #include "scenes.h"
 #include "sceneicons.h"
 #include "consolelog.h"
+#include "cpustressbox.h"
 #include "gamemodereply.h"
 #include "profileverify.h"
 #include "scenerules.h"
@@ -1892,7 +1893,7 @@ void SceneEngine::addStep(const QString &what, Step step) {
 }
 
 void SceneEngine::addSoftStep(const QString &what, Step step) {
-    // Lighting and the commands around a scene: errors stay visible without undoing power, display or deferred GPU work.
+    // Lighting, screen brightness and the commands around a scene: errors stay visible without undoing power, display or deferred GPU work.
     steps_.append({what, std::move(step), false});
 }
 
@@ -2713,7 +2714,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         addStep("Optimizations", [this, c = s.tuning](Done done) {
             // By name: tune-profile-helper takes the values from the root-owned approved store, never from this request.
             QJsonObject req{{"op", "apply_scene_preset"}, {"preset", QJsonValue::Null}};
-            auto run = [this, done, c](const QJsonObject &rq) {
+            auto apply = [this, done, c](const QJsonObject &rq) {
                 privileged::runUntilExit(privileged::helperPath("tune-profile-helper"), rq, this, [this, done, c](const privileged::Result &r) {
                     if (!r.reached || r.json.value("state_error").isString()) {
                         done(false, r.message());
@@ -2745,6 +2746,14 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     }
                     done(true, msg);
                 }, 120000, {}, trackedCpuLease_);
+            };
+            // Centurion's own CPU stress test holds its "CO validation" preset as a game session. A scene picked by hand
+            // takes its place: the helper would otherwise refuse the scene's preset as if a game were running.
+            auto run = [this, apply](const QJsonObject &rq) {
+                if (!autoApply_ && !trackedDone_ && gameSessions() <= 1)
+                    for (auto *box : win_->findChildren<CpuStressBox *>())
+                        if (box->holdsPreset()) { box->yieldPreset([apply, rq] { apply(rq); }); return; }
+                apply(rq);
             };
             if (c.kind != Choice::Profile) { run(req); return; }
             const QJsonObject p = win_->optimize()->presetObject(c.name);
@@ -2878,8 +2887,10 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     // 8. Screen brightness — last, after the command (which may switch display mode or GPU and reset the
     // backlight). As the user, through centurion-display (sysfs / logind SetBrightness / brightnessctl).
     if (has(PlanStep::Brightness)) {
-        addStep("Screen brightness", [runDisplay, pct = s.screenBrightness](Done done) {
-            runDisplay({QStringLiteral("set-brightness"), QString::number(pct)}, std::move(done));
+        // Soft: a brightness that does not hold is reported, but it must not cancel the GPU curve or undo the power profile.
+        // After an HDR / mode change the compositor sets the backlight once more by itself: --hold waits for that.
+        addSoftStep("Screen brightness", [runDisplay, args = brightnessRequest(s)](Done done) {
+            runDisplay(args, std::move(done));
         });
     }
 

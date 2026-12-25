@@ -72,6 +72,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Fixed:** closing the window left the interval switch on. Closing now names the running measurements and asks; going on stops them all.
 
 ### Fixed
+- **Changing the scene during the CPU stress test** no longer reports "a game is running". The test holds its "CO validation" preset as a game
+  session; a scene picked by hand now takes its place and gets its own Optimizations preset at once. The test goes on and says so.
+- **Brightness readback failed after a scene that switches HDR off.** KWin writes its own stored brightness some frames after HDR has gone, over the
+  scene's value. A scene that changes the display now watches the backlight until its value stays. A brightness that is not confirmed also no longer
+  cancels the scene's GPU curve or triggers the power profile's recovery.
 - The program builds with clang again.
 - **Incident notebook:** incidents you noted or marked reviewed stay listed after the saved kernel log is cleared or rotated away.
   Notes saved earlier whose log line is already gone are listed too, when they carry a text or a status.

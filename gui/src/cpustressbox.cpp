@@ -413,7 +413,7 @@ void CpuStressBox::launch() {
     partial_.clear();
     faults_ = 0;
     faultCpus_.clear();
-    cancelled_ = false;
+    cancelled_ = presetYielded_ = false;
     cpustress::store(record(QStringLiteral("running")));  // left behind if the machine goes down
     proc_ = new QProcess(this);
     consolelog::watch(proc_);
@@ -455,6 +455,7 @@ void CpuStressBox::tick() {
     if (runMode_ == cpustress::Mode::PerCore && run_state_.cpu >= 0) text += QStringLiteral(" · ") + tr("now on %1").arg(cpuName(run_state_.cpu));
     text += QStringLiteral(" · ") + tr("%n error(s)", nullptr, plural(run_state_.errors));
     if (faults_ > 0) text += QStringLiteral(" · ") + tr("%n machine check(s) / lockup(s)", nullptr, faults_);
+    if (presetYielded_) text += QStringLiteral(" · ") + tr("\"CO validation\" preset given back for the new scene");
     status_->setVisible(true);
     status_->setText(text);
 }
@@ -471,6 +472,15 @@ void CpuStressBox::finished(int exitCode, bool crashed) {
     QTimer::singleShot(SETTLE_MS, this, [this, exitCode, crashed, seconds] { conclude(exitCode, crashed, seconds); });
 }
 
+void CpuStressBox::yieldPreset(std::function<void()> done) {
+    if (!holdsPreset()) { done(); return; }
+    onReleased_.append(std::move(done));
+    if (!presetHeld_) return;  // already on its way back
+    presetYielded_ = proc_ != nullptr;
+    presetApplied_ = false;  // the result must not claim the whole test ran under the preset
+    releasePreset();
+}
+
 void CpuStressBox::releasePreset() {
     if (!presetHeld_) return;
     presetHeld_ = false;
@@ -482,6 +492,7 @@ void CpuStressBox::releasePreset() {
                         operations::notifyChanged();
                         if (!r.ok()) note(tr("The tuning from before the test could not be restored: %1. Use Optimizations → Restore originals.")
                                               .arg(r.message()), theme::WARN);
+                        for (const auto &done : std::exchange(onReleased_, {})) done();
                     });
 }
 
