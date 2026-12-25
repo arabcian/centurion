@@ -25460,6 +25460,108 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
     <context>
         <name>CoSearchDialog</name>
         <message>
+            <source>Verification tests</source>
+            <translation>Doğrulama testleri</translation>
+        </message>
+        <message>
+            <source>Verification tests:</source>
+            <translation>Doğrulama testleri:</translation>
+        </message>
+        <message>
+            <source>Verification:</source>
+            <translation>Doğrulama:</translation>
+        </message>
+        <message>
+            <source>Built-in (30 min)</source>
+            <translation>Yerleşik (30 dk)</translation>
+        </message>
+        <message>
+            <source>Single cores with boost / idle changes, all cores at the power limit, and one thread jumping between the cores.</source>
+            <translation>Boost / boşta geçişleriyle tek çekirdekler, güç sınırında tüm çekirdekler ve çekirdekler arasında atlayan tek bir iş parçacığı.</translation>
+        </message>
+        <message>
+            <source>%1, %2: %3 min</source>
+            <translation>%1, %2: %3 dk</translation>
+        </message>
+        <message>
+            <source>per core</source>
+            <translation>çekirdek başına</translation>
+        </message>
+        <message>
+            <source>all cores</source>
+            <translation>tüm çekirdekler</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n round(s)</source>
+            <translation>
+                <numerusform>%n tur</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>The tests that prove the whole curve, at the end of a search and for Verify a profile. Put your own set together under Health → Curve Stability → CO Search Presets.</source>
+            <translation>Tüm eğriyi sınayan testler: aramanın sonunda ve Profil doğrula… ile çalışır. Kendi setinizi Sağlık → Eğri Kararlılığı → CO Arama Ön Ayarları altında hazırlayın.</translation>
+        </message>
+        <message>
+            <source>The test preset &apos;%1&apos; no longer exists: the built-in verification is chosen.</source>
+            <translation>&apos;%1&apos; test ön ayarı artık yok: yerleşik doğrulama seçildi.</translation>
+        </message>
+        <message>
+            <source>The test preset &apos;%1&apos; could not be read. Choose another one.</source>
+            <translation>&apos;%1&apos; test ön ayarı okunamadı. Başka birini seçin.</translation>
+        </message>
+        <message>
+            <source>This CPU cannot run these tests of the preset &apos;%1&apos;: %2. Remove them from the preset, or choose another one.</source>
+            <translation>Bu işlemci &apos;%1&apos; ön ayarındaki şu testleri çalıştıramıyor: %2. Bunları ön ayardan kaldırın ya da başka bir ön ayar seçin.</translation>
+        </message>
+        <message>
+            <source>Power profile: %1</source>
+            <translation>Güç profili: %1</translation>
+        </message>
+        <message>
+            <source>Optimizations preset: %1 (boost and every idle state on, machine checks read every 10 s)</source>
+            <translation>Optimizasyon ön ayarı: %1 (boost ve tüm boşta durumları açık, makine denetimi hataları 10 saniyede bir okunur)</translation>
+        </message>
+        <message>
+            <source>%1 (read-only)</source>
+            <translation>%1 (salt okunur)</translation>
+        </message>
+        <message>
+            <source>Made for testing offsets; it cannot be changed. The power profile and the optimizations from before the search come back afterwards.</source>
+            <translation>Ofsetleri test etmek için hazırlandı; değiştirilemez. Aramadan önceki güç profili ve optimizasyonlar sonrasında geri gelir.</translation>
+        </message>
+        <message>
+            <source>This scene cannot be loaded.</source>
+            <translation>Bu sahne yüklenemiyor.</translation>
+        </message>
+        <message>
+            <source>Not usable here: it applies a CPU curve, which would replace the values under test.</source>
+            <translation>Burada kullanılamaz: test edilen değerlerin yerine geçecek bir işlemci eğrisi uyguluyor.</translation>
+        </message>
+        <message>
+            <source>Not usable here: it has Scene options (display mode, effects, commands or automatic actions) that a search cannot run.</source>
+            <translation>Burada kullanılamaz: aramanın çalıştıramayacağı sahne seçenekleri var (ekran modu, efektler, komutlar veya otomatik eylemler).</translation>
+        </message>
+        <message>
+            <source>verification: %1</source>
+            <translation>doğrulama: %1</translation>
+        </message>
+        <message>
+            <source>Optimizations are in effect that belong to no approved preset: after the search they go back to their original values.</source>
+            <translation>Onaylı bir ön ayara ait olmayan optimizasyonlar etkin: aramadan sonra özgün değerlerine dönerler.</translation>
+        </message>
+        <message>
+            <source>The Custom power profile comes back after the search. Check its limits then: the firmware may not keep values that no scene holds.</source>
+            <translation>Özel güç profili aramadan sonra geri gelir. O zaman sınırlarını denetleyin: donanım yazılımı, hiçbir sahnede kayıtlı olmayan değerleri korumayabilir.</translation>
+        </message>
+        <message>
+            <source>Verification tests: %1 (%2)</source>
+            <translation>Doğrulama testleri: %1 (%2)</translation>
+        </message>
+        <message>
+            <source>Putting the power profile and the optimizations from before the search back.</source>
+            <translation>Aramadan önceki güç profili ve optimizasyonlar geri getiriliyor.</translation>
+        </message>
+        <message>
             <source>What the search does is listed here.</source>
             <translation>Aramanın yaptıkları burada listelenir.</translation>
         </message>
@@ -26392,16 +26494,16 @@ Saklanan denemeler: %4 · çıkarılan: %5
         <translation>Kalan süre bilinmiyor: stok değerlere sıfırlama doğrulanmadı.</translation>
     </message>
         <message>
-            <source>Finds negative Curve Optimizer offsets with FFT / integer workload and boost/idle transitions. All-core runs 60-second cycles (40 s steady + 20 s transitions) to find one offset for every core, from its Start. Per-core tests one core at a time (the others at stock) from that core&apos;s Start (typed in the table, or taken from a saved preset), going more negative by your step; the first failure ends that core and keeps its last passing value, and nothing as negative as the failed value is tried on it again. If a core&apos;s Start fails, it climbs back towards stock by the step. A value that crashed the machine is never tried on that core again, in any later search either. Untick a core to leave it at stock. The final per-core set is then verified for 30 minutes with the whole curve applied, single-core loads alternating with all-core loads up to the power limit, and one thread hopping from core to core. The curve is reset to stock when the search ends; the result is saved as a Ryzen Curve profile, not applied. Passing is NOT proof of long-term stability. A hard freeze may still require rebooting: the search can resume after it.</source>
-            <translation>FFT / tamsayı iş yükü ve boost/boşta geçişleriyle negatif Curve Optimizer ofsetlerini bulur. Tüm çekirdek modu, her çekirdek için tek bir ofset bulmak üzere kendi Başlangıç değerinden 60 saniyelik döngüler (40 s sabit + 20 s geçiş) çalıştırır. Çekirdek bazlı mod her seferinde tek çekirdeği (diğerleri stokta) o çekirdeğin Başlangıç değerinden (tabloya yazılan ya da kayıtlı bir ön ayardan alınan) test eder ve adımınız kadar daha negatife iner; ilk başarısızlık o çekirdeği bitirir ve son geçen değeri tutar, başarısız değer kadar negatif hiçbir değer o çekirdekte bir daha denenmez. Bir çekirdeğin Başlangıç değeri başarısız olursa adım adım stoka doğru geri çıkar. Makineyi çökerten bir değer o çekirdekte, sonraki aramalarda da, bir daha asla denenmez. Bir çekirdeği stokta bırakmak için işaretini kaldırın. Son çekirdek bazlı set ardından tüm eğri uygulanmış halde 30 dakika doğrulanır; tek çekirdek yükleri güç sınırına kadar tüm çekirdek yükleriyle dönüşümlü çalışır ve tek bir iş parçacığı çekirdekten çekirdeğe atlar. Arama bittiğinde eğri stoka sıfırlanır; sonuç uygulanmaz, bir Ryzen Eğrisi profili olarak kaydedilir. Geçmek uzun vadeli kararlılığın kanıtı DEĞİLDİR. Tam bir donma yine yeniden başlatma gerektirebilir: arama sonrasında devam edebilir.</translation>
+            <source>Finds negative Curve Optimizer offsets with FFT / integer workload and boost/idle transitions. All-core runs 60-second cycles (40 s steady + 20 s transitions) to find one offset for every core, from its Start. Per-core tests one core at a time (the others at stock) from that core&apos;s Start (typed in the table, or taken from a saved preset), going more negative by your step; the first failure ends that core and keeps its last passing value, and nothing as negative as the failed value is tried on it again. If a core&apos;s Start fails, it climbs back towards stock by the step. A value that crashed the machine is never tried on that core again, in any later search either. Untick a core to leave it at stock. The final per-core set is then verified for 30 minutes with the whole curve applied, single-core loads alternating with all-core loads up to the power limit, and one thread hopping from core to core. Your own set of tests, as long as you like, can take the place of those 30 minutes: put it together under Health → Curve Stability → CO Search Presets and choose it under Verification. The curve is reset to stock when the search ends; the result is saved as a Ryzen Curve profile, not applied. Passing is NOT proof of long-term stability. A hard freeze may still require rebooting: the search can resume after it.</source>
+            <translation>FFT / tamsayı iş yükü ve boost/boşta geçişleriyle negatif Curve Optimizer ofsetlerini bulur. Tüm çekirdek modu, her çekirdek için tek bir ofset bulmak üzere kendi Başlangıç değerinden 60 saniyelik döngüler (40 s sabit + 20 s geçiş) çalıştırır. Çekirdek bazlı mod her seferinde tek çekirdeği (diğerleri stokta) o çekirdeğin Başlangıç değerinden (tabloya yazılan ya da kayıtlı bir ön ayardan alınan) test eder ve adımınız kadar daha negatife iner; ilk başarısızlık o çekirdeği bitirir ve son geçen değeri tutar, başarısız değer kadar negatif hiçbir değer o çekirdekte bir daha denenmez. Bir çekirdeğin Başlangıç değeri başarısız olursa adım adım stoka doğru geri çıkar. Makineyi çökerten bir değer o çekirdekte, sonraki aramalarda da, bir daha asla denenmez. Bir çekirdeği stokta bırakmak için işaretini kaldırın. Son çekirdek bazlı set ardından tüm eğri uygulanmış halde 30 dakika doğrulanır; tek çekirdek yükleri güç sınırına kadar tüm çekirdek yükleriyle dönüşümlü çalışır ve tek bir iş parçacığı çekirdekten çekirdeğe atlar. Bu 30 dakikanın yerini, istediğiniz uzunlukta kendi test setiniz alabilir: Sağlık → Eğri Kararlılığı → CO Arama Ön Ayarları altında hazırlayın ve Doğrulama satırında seçin. Arama bittiğinde eğri stoka sıfırlanır; sonuç uygulanmaz, bir Ryzen Eğrisi profili olarak kaydedilir. Geçmek uzun vadeli kararlılığın kanıtı DEĞİLDİR. Tam bir donma yine yeniden başlatma gerektirebilir: arama sonrasında devam edebilir.</translation>
         </message>
         <message>
-            <source>Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then a 30-minute verification of the whole set at every level.
+            <source>Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then the verification of the whole set at every level: 30 minutes, or the test preset chosen under Verification.
 Fast: 1 probe cycle. Medium: 2 probe cycles. Long: 3 probe cycles.
-All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core and 1 / 2 / 5 all-core cycles.</source>
-            <translation>Çekirdek bazlı: 24 saniyelik yoklamalar (12 s sabit + 10 boost/boşta deseninin tamamı), ardından her seviyede tüm setin 30 dakikalık doğrulaması.
+All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core and 1 / 2 / 5 all-core cycles, or the test preset.</source>
+            <translation>Çekirdek bazlı: 24 saniyelik yoklamalar (12 s sabit + 10 boost/boşta deseninin tamamı), ardından her seviyede tüm setin doğrulaması: 30 dakika ya da Doğrulama satırında seçilen test ön ayarı.
 Hızlı: 1 yoklama döngüsü. Orta: 2 yoklama döngüsü. Uzun: 3 yoklama döngüsü.
-Tüm çekirdek denemeleri tam 60 saniyelik döngüler kullanır; onayı çekirdek başına 1 / 2 / 3 döngü ve 1 / 2 / 5 tüm çekirdek döngüsüdür.</translation>
+Tüm çekirdek denemeleri tam 60 saniyelik döngüler kullanır; onayı çekirdek başına 1 / 2 / 3 döngü ve 1 / 2 / 5 tüm çekirdek döngüsü ya da test ön ayarıdır.</translation>
         </message>
         <message>
             <source>Most negative offset to try. The CPU&apos;s own allowed range (ryzen-co-helper) still applies.</source>
@@ -26409,19 +26511,21 @@ Tüm çekirdek denemeleri tam 60 saniyelik döngüler kullanır; onayı çekirde
         </message>
         <message>
             <source>Scene applied for the search: set it to the power level you will use every day, since the
-offsets a CPU holds depend on the clocks and temperatures that level gives. Scenes that apply
-a CPU curve profile are not offered. The previous scene is applied again afterwards.</source>
-            <translation>Arama için uygulanan sahne: bunu her gün kullanacağınız güç seviyesine ayarlayın, çünkü
-bir işlemcinin tutabildiği ofsetler o seviyenin verdiği saat hızlarına ve sıcaklıklara bağlıdır. İşlemci
-eğri profili uygulayan sahneler sunulmaz. Önceki sahne sonrasında yeniden uygulanır.</translation>
+offsets a CPU holds depend on the clocks and temperatures that level gives. The read-only scene
+CO Verification is always there: Performance and the &quot;CO validation&quot; preset. Greyed-out scenes
+cannot be used for a search; their tooltip says why. The previous scene is applied again afterwards.</source>
+            <translation>Arama için uygulanan sahne: bunu her gün kullanacağınız güç seviyesine ayarlayın, çünkü bir işlemcinin
+tutabildiği ofsetler o seviyenin verdiği saat hızlarına ve sıcaklıklara bağlıdır. Salt okunur
+CO Verification sahnesi her zaman listededir: Performans ve &quot;CO validation&quot; ön ayarı. Soluk görünen
+sahneler aramada kullanılamaz; nedeni ipucunda yazar. Önceki sahne sonrasında yeniden uygulanır.</translation>
         </message>
         <message>
             <source>Verify a profile…</source>
             <translation>Profil doğrula…</translation>
         </message>
         <message>
-            <source>Run only the 30-minute verification (per-core profile) or the confirmation (all-core) on a saved Ryzen Curve profile, without searching: after a BIOS update, or when the weather got warmer. A failing core backs off as in a search; the result is saved as a new profile.</source>
-            <translation>Kayıtlı bir Ryzen Eğrisi profilinde arama yapmadan yalnızca 30 dakikalık doğrulamayı (çekirdek bazlı profil) veya onayı (tüm çekirdek) çalıştırır: bir BIOS güncellemesinden sonra ya da havalar ısındığında. Başarısız olan çekirdek aramadaki gibi geri çekilir; sonuç yeni bir profil olarak kaydedilir.</translation>
+            <source>Run only the verification (the test preset chosen under Verification, or the built-in tests) on a saved Ryzen Curve profile, without searching: after a BIOS update, or when the weather got warmer. A failing core backs off as in a search; the result is saved as a new profile.</source>
+            <translation>Kayıtlı bir Ryzen Eğrisi profilinde arama yapmadan yalnızca doğrulamayı çalıştırır (Doğrulama satırında seçilen test ön ayarı ya da yerleşik testler): bir BIOS güncellemesinden sonra ya da havalar ısındığında. Başarısız olan çekirdek aramadaki gibi geri çekilir; sonuç yeni bir profil olarak kaydedilir.</translation>
         </message>
         <message>
             <source>Crash guards…</source>
@@ -37014,6 +37118,10 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>SceneEngine</name>
+        <message>
+            <source>&apos;%1&apos; is a read-only scene of Centurion. Choose another name.</source>
+            <translation>&apos;%1&apos;, Centurion&apos;un salt okunur sahnesidir. Başka bir ad seçin.</translation>
+        </message>
         <message><source>cannot create %1</source><translation>%1 oluşturulamıyor</translation></message>
         <message><source>invalid scene name</source><translation>geçersiz sahne adı</translation></message>
         <message><source>Unlock this scene before saving.</source><translation>Kaydetmeden önce bu sahnenin kilidini açın.</translation></message>
@@ -42951,6 +43059,10 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>CurvePage</name>
+        <message>
+            <source>CO Search Presets</source>
+            <translation>CO Arama Ön Ayarları</translation>
+        </message>
         <message>
             <source>CPU Test</source>
             <translation>CPU testi</translation>
@@ -52914,5 +53026,179 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>s2idle (modern standby): resumes in about a second, the suspend path current laptops and their drivers are validated on; drains more overnight than S3.</source><translation>s2idle (modern bekleme): bir saniyede uyanır, güncel dizüstüler bununla sınanır. Gece boyunca S3'ten çok pil harcar.</translation></message>
         <message><source>teo (timer events oriented) picks the right C-state more often on CPUs with few states: fewer too-deep entries under light load, fewer too-shallow ones at idle.</source><translation>teo, az uyku düzeyi olan işlemcilerde doğru düzeyi daha sık seçer: ne gereksiz derin ne de fazla sığ uyku.</translation></message>
         <message><source>zram is the swap device: zswap in front of it would compress twice.</source><translation>Takas alanı zram: önüne zswap koymak iki kez sıkıştırır.</translation></message>
+    </context>
+    <context>
+        <name>CoTestPresetPage</name>
+        <message>
+            <source>Preset</source>
+            <translation>Ön ayar</translation>
+        </message>
+        <message>
+            <source>Tests</source>
+            <translation>Testler</translation>
+        </message>
+        <message>
+            <source>Duration</source>
+            <translation>Süre</translation>
+        </message>
+        <message>
+            <source>Saved Presets</source>
+            <translation>Kayıtlı Ön Ayarlar</translation>
+        </message>
+        <message>
+            <source>Test</source>
+            <translation>Test</translation>
+        </message>
+        <message>
+            <source>Cores</source>
+            <translation>Çekirdekler</translation>
+        </message>
+        <message>
+            <source>Transitions</source>
+            <translation>Geçişler</translation>
+        </message>
+        <message>
+            <source>Tests of the preset</source>
+            <translation>Ön ayarın testleri</translation>
+        </message>
+        <message>
+            <source>Tests in the Preset</source>
+            <translation>Ön Ayardaki Testler</translation>
+        </message>
+        <message>
+            <source>Idle ↔ load transitions</source>
+            <translation>Boşta ↔ yük geçişleri</translation>
+        </message>
+        <message>
+            <source>New preset</source>
+            <translation>Yeni ön ayar</translation>
+        </message>
+        <message>
+            <source>Duplicate</source>
+            <translation>Çoğalt</translation>
+        </message>
+        <message>
+            <source>Delete</source>
+            <translation>Sil</translation>
+        </message>
+        <message>
+            <source>Add test</source>
+            <translation>Test ekle</translation>
+        </message>
+        <message>
+            <source>Remove test</source>
+            <translation>Testi kaldır</translation>
+        </message>
+        <message>
+            <source>Move up</source>
+            <translation>Yukarı taşı</translation>
+        </message>
+        <message>
+            <source>Move down</source>
+            <translation>Aşağı taşı</translation>
+        </message>
+        <message>
+            <source>How many times the whole list runs, one time after the other.</source>
+            <translation>Tüm listenin art arda kaç kez çalışacağı.</translation>
+        </message>
+        <message>
+            <source> min</source>
+            <translation> dk</translation>
+        </message>
+        <message>
+            <source>Length of this test in one round. Per core, the cores share it: a core gets this time divided by the number of cores.</source>
+            <translation>Bu testin bir turdaki süresi. Çekirdek başına testte süreyi çekirdekler paylaşır: her çekirdeğe bu sürenin çekirdek sayısına bölümü düşer.</translation>
+        </message>
+        <message>
+            <source>The last third of the test alternates short bursts with pauses, so the core keeps leaving idle states and boosting again. The CO cycle and core switching always do.</source>
+            <translation>Testin son üçte birinde kısa yükler ve duraklamalar değişir; çekirdek sürekli boşta durumundan çıkıp yeniden boost yapar. CO döngüsü ve çekirdekler arası geçiş bunu her zaman yapar.</translation>
+        </message>
+        <message>
+            <source>Per core</source>
+            <translation>Çekirdek başına</translation>
+        </message>
+        <message>
+            <source>All cores</source>
+            <translation>Tüm çekirdekler</translation>
+        </message>
+        <message>
+            <source>Per core: one undervolted core after the other, at its highest boost. All cores: every core at once, for heat and current.</source>
+            <translation>Çekirdek başına: undervolt uygulanmış çekirdekler sırayla, en yüksek boost hızlarında. Tüm çekirdekler: ısı ve akım için hepsi aynı anda.</translation>
+        </message>
+        <message>
+            <source>Name</source>
+            <translation>Ad</translation>
+        </message>
+        <message>
+            <source>Rounds</source>
+            <translation>Tur</translation>
+        </message>
+        <message>
+            <source>CO Search runs the chosen preset with the whole curve applied: at the end of a search and for Verify a profile. Choose it there under Verification. Changes are saved at once.</source>
+            <translation>CO Arama, seçilen ön ayarı tüm eğri uygulanmışken çalıştırır: aramanın sonunda ve Profil doğrula… ile. Orada Doğrulama satırında seçin. Değişiklikler hemen kaydedilir.</translation>
+        </message>
+        <message>
+            <source>This CPU cannot run this test.</source>
+            <translation>Bu işlemci bu testi çalıştıramıyor.</translation>
+        </message>
+        <message>
+            <source>CO Search Presets</source>
+            <translation>CO Arama Ön Ayarları</translation>
+        </message>
+        <message>
+            <source>The presets could not be saved to %1.</source>
+            <translation>Ön ayarlar %1 konumuna kaydedilemedi.</translation>
+        </message>
+        <message>
+            <source>%1 copy</source>
+            <translation>%1 kopya</translation>
+        </message>
+        <message>
+            <source>My CO test</source>
+            <translation>CO testim</translation>
+        </message>
+        <message>
+            <source>Delete preset</source>
+            <translation>Ön ayarı sil</translation>
+        </message>
+        <message>
+            <source>Delete the test preset &apos;%1&apos;?</source>
+            <translation>&apos;%1&apos; test ön ayarı silinsin mi?</translation>
+        </message>
+        <message>
+            <source>Another preset has the name &apos;%1&apos;; the old name stays.</source>
+            <translation>&apos;%1&apos; adında başka bir ön ayar var; eski ad kalıyor.</translation>
+        </message>
+        <message>
+            <source>A preset needs a name; the old one stays.</source>
+            <translation>Ön ayarın bir adı olmalı; eski ad kalıyor.</translation>
+        </message>
+        <message>
+            <source>yes</source>
+            <translation>evet</translation>
+        </message>
+        <message>
+            <source>Whole verification: about %1 with all %2 cores undervolted</source>
+            <translation>Tüm doğrulama: %2 çekirdeğin hepsinde undervolt varken yaklaşık %1</translation>
+        </message>
+        <message>
+            <source>Whole verification: about %1</source>
+            <translation>Tüm doğrulama: yaklaşık %1</translation>
+        </message>
+        <message>
+            <source>No preset yet. New preset starts with the built-in tests, 30 minutes; change them as you like.</source>
+            <translation>Henüz ön ayar yok. Yeni ön ayar, 30 dakikalık yerleşik testlerle başlar; dilediğiniz gibi değiştirin.</translation>
+        </message>
+    </context>
+    <context>
+        <name>cotest</name>
+        <message>
+            <source>%1 min</source>
+            <translation>%1 dk</translation>
+        </message>
+        <message>
+            <source>%1 h %2 min</source>
+            <translation>%1 sa %2 dk</translation>
+        </message>
     </context>
 </TS>

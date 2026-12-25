@@ -267,6 +267,39 @@ int sceneEngineTest(int argc, char **argv) {
         e.apply("A", "manual");
         idle(e);
         CHECK(calls == 1 && e.lastOutcome() != "rejected");  // an unrelated apply does not answer the old caller
+    } else if (test == "coverify") {  // the read-only scene of CO Search, and the way back from it
+        const QString name = scenes::coVerificationName();
+        QString why;
+        scenes::Scene own;
+        own.name = name;
+        CHECK(!scenes::save(own, &why) && why.contains("read-only") && !scenes::names().contains(name));
+        const auto builtin = scenes::load(name);
+        CHECK(builtin && scenes::builtin(name) && scenes::trackable(*builtin) && builtin->platformProfile == "performance");
+        const auto before = scenes::captureBefore();
+        CHECK(before.known && before.platformProfile == "balanced");
+        QStringList announced;
+        QObject::connect(&e, &SceneEngine::started, &window, [&](const QString &n) { announced << n; });
+        QObject context;
+        const auto lease = privileged::acquireCoSearchLease(&context);
+        int calls = 0;
+        bool good = false;
+        const auto done = [&](const QString &, bool ok) { ++calls; good = ok; };
+        CHECK(!e.applyTracked("", lease, done, false) && !e.applyTracked("", lease, done, true));  // no scene and nothing to put back
+        CHECK(e.applyTracked(name, lease, done, false));
+        idle(e);
+        CHECK(calls == 1 && good && profile() == "performance" && announced == QStringList{name});
+        CHECK(e.applyTracked("", lease, done, true, before));
+        idle(e);
+        CHECK(calls == 2 && good && profile() == "balanced" && announced == QStringList{name});
+        CHECK(state().value("active").toString().isEmpty());
+        // A scene that sets the profile itself wins over what was read before.
+        CHECK(e.applyTracked("B", lease, done, true, before));
+        idle(e);
+        CHECK(calls == 3 && good && profile() == "performance");
+        // One of that name from an older version stays the user's.
+        scene("CO Verification", R"({"platform_profile":"low-power"})");
+        CHECK(!scenes::builtin(name) && scenes::load(name)->platformProfile == "low-power");
+        privileged::releaseCpuCurveLease(lease);
     } else if (test == "hooks") {  // SC-03, SC-04, SC-19
         scene("A", R"({"platform_profile":"balanced","studio":{"exit":"/bin/true x"}})");
         scene("B", R"({"platform_profile":"performance","gpu_curve":{"profile":"UV"},"studio":{"recover":true}})");

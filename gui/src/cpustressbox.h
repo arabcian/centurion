@@ -40,6 +40,7 @@ public:
     /// The stored results, newest first; without the test tool there is none.
     const QTreeWidget *results() const { return results_; }
     static QString loadName(const QString &load);
+    static QString loadTip(const QString &load);
 
 Q_SIGNALS:
     void alert(const QString &title, const QString &message);
@@ -59,7 +60,6 @@ private:
     void loadChanged();
     void setIdle(bool idle);
     void note(const QString &text, const char *color);
-    static QString loadTip(const QString &load);
     QString cpuName(int cpu) const;
     QString cpuList(const QList<int> &cpus) const;
     int totalSeconds() const;
