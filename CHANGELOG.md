@@ -32,15 +32,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - One piece of core work takes at most 250 ms instead of 500 ms when it is set up, further from the drivers' time limits.
 
 ### Live keyboard effects
-- **Smooth on keyboards that take their colours slowly.** The 16AFR10H needs about 3 ms for every eight lights, 120 ms for all 319 of them, so an effect that
-  changes every light ran at 8 frames a second. A frame now carries only what fits in 40 ms: the lights that change most, keys before the strips. The others
-  follow in the next frames. The Console shows how fast the keyboard was when an effect ends, and no longer a line for every frame.
-- **Quicker answer to sound and screen.** The lighting helper asks for each frame just before the keyboard can take it, so the frame is drawn
-  from the newest sound or picture instead of waiting in line. The time it takes to send a frame no longer adds to the pause between two.
-- **Hits show sooner:** the sound analysis weighs the newest milliseconds more.
-- **Shorter transitions:** bars, wings and notes rise and fall faster, another effect fades in within 0.12 s instead of 0.3 s, and the screen effects
-  follow a change of colour in about half the time. The limit of three flashes of the whole keyboard in a second stays.
-- The last picture of a screen change is no longer lost when the window is busy (PipeWire capture).
+- **Back to the effects before the rework of 22 December.** Sound and screen effects look and move as they did before it, and frames go to the
+  keyboard the way they did then. They had become slow and jerky on the 16AFR10H since. Gone with them: the fade from one effect to the
+  next and the longer sound window of Chord garden.
+- **Kept:** Rain glass, separate **Rotate colors** choices for sound and screen effects, and at most three flashes of the whole keyboard in a second.
 
 ### Fixed
 - **Resizing the window** no longer flickers: a page is arranged completely before its next frame is drawn, and the core rows on Curve Optimizer

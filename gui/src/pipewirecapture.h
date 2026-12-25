@@ -1,13 +1,12 @@
 #pragma once
 
 #include <QImage>
-#include <QMutex>
 #include <QObject>
+#include <atomic>
 #include <functional>
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <fcntl.h>
-#include <utility>
 
 // Read only the portal-provided remote and node. No default system connection.
 // PipeWire callbacks run on the loop thread. Only scaled, owned images cross to Qt.
@@ -80,7 +79,7 @@ private:
     void process() {
         pw_buffer *buffer = pw_stream_dequeue_buffer(stream_);
         if (!buffer) return;
-        if (buffer->buffer->n_datas)
+        if (!pending_.load() && buffer->buffer->n_datas)
             copyFrame(buffer->buffer->datas[0]);
         pw_stream_queue_buffer(stream_, buffer);
     }
@@ -98,19 +97,11 @@ private:
         // copy() also detaches a source that already matches the output size.
         const QImage image = source.scaled(256, 144, Qt::IgnoreAspectRatio).convertToFormat(QImage::Format_RGB32).copy();
         if (image.isNull()) return;
-        // A picture the window has not taken yet is replaced, so the last one of a change always arrives.
-        {
-            const QMutexLocker lock(&mutex_);
-            if (!std::exchange(newest_, image).isNull()) return;
-        }
-        QMetaObject::invokeMethod(this, [this] {
-            QImage picture;
-            {
-                const QMutexLocker lock(&mutex_);
-                picture = std::exchange(newest_, {});
-            }
+        pending_.store(true);
+        QMetaObject::invokeMethod(this, [this, image] {
+            pending_.store(false);
             auto deliver = frame;
-            deliver(picture);
+            deliver(image);
         }, Qt::QueuedConnection);
     }
 
@@ -121,7 +112,6 @@ private:
     pw_stream_events events_{};
     spa_hook listener_{};
     spa_video_info_raw format_{};
-    QMutex mutex_;
-    QImage newest_;  // on its way to the window
+    std::atomic_bool pending_{false};
     bool started_ = false;
 };

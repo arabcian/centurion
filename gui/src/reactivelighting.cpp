@@ -65,16 +65,16 @@ bool usesScreen(lighting::LiveMode mode) {
 QString description(lighting::LiveMode mode) {
     using Mode = lighting::LiveMode;
     switch (mode) {
-    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music under falling caps; kicks run along the front strip.");
-    case Mode::BassBloom: return ReactiveLighting::tr("Every kick sends a ring of light from the center to the edges; treble adds sparks.");
+    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music.");
+    case Mode::BassBloom: return ReactiveLighting::tr("Bass opens light from the center; treble adds sparks.");
     case Mode::SpiralRainbow: return ReactiveLighting::tr("A rainbow spiral turns with the sound.");
-    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads woven over and under each other.");
-    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two feathered wings that sway with the sound.");
-    case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves cross the keys with echoes and spark where they meet.");
-    case Mode::VinylGroove: return ReactiveLighting::tr("A record turns with the beat; its needle circles the keyboard once a measure.");
-    case Mode::Pendulum: return ReactiveLighting::tr("A pendulum of light turns on every beat.");
-    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows a stem with a blossom; the strips show the root of the chord.");
-    case Mode::RhythmWeave: return ReactiveLighting::tr("A step sequencer: bass, snare and treble light their rows; repeated steps turn gold.");
+    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads.");
+    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two wings.");
+    case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves meet in the middle.");
+    case Mode::VinylGroove: return ReactiveLighting::tr("A needle circles the keyboard on each beat.");
+    case Mode::Pendulum: return ReactiveLighting::tr("Light swings to the beat.");
+    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own column.");
+    case Mode::RhythmWeave: return ReactiveLighting::tr("One measure of beats repeats across the keys.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
     case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
     case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
@@ -137,8 +137,6 @@ constexpr int RecoverResetMs = 30000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
 // until the controller is ready, while waiting for the next timer tick would cost a whole interval.
 constexpr int FrameSlackMs = 4;
-// The helper waits for a frame that differs: new input is drawn at most this often meanwhile.
-constexpr int RepeatMs = 8;
 // `streamSession_` of a launch restore's helper: no lighting access session authorized it, and it needs no start signal.
 constexpr quint64 RestoreSession = ~quint64(0);
 
@@ -195,7 +193,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     restore_.setSingleShot(true);
     tick_.setTimerType(Qt::PreciseTimer);
     tick_.setInterval(25);
-    consolelog::watch(helper_, {}, QByteArrayLiteral("{\"due\":true,\"ok\":true}"));  // asked for every frame
+    consolelog::watch(helper_);
     consolelog::watch(&audio_);
     helper_->setStandardErrorFile(QProcess::nullDevice());
     audio_.setStandardErrorFile(QProcess::nullDevice());
@@ -246,7 +244,10 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(&tick_, &QTimer::timeout, this, [this] {
         if (usesAudio(mode_)) renderAudio();
         else if (usesScreen(mode_)) captureScreen();
-        else renderResource();
+        else if (mode_ == Mode::ResourceReactive && frameDue()) {
+            lastRender_.start();
+            submitFrame(resource_->compose());
+        }
     });
     connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
     connect(&audio_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -923,7 +924,6 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
             mode_ = mode;
             levels_ = {};
             motion_ = {};
-            lighting::beginFade(history_);
         }
         Q_EMIT changed();
         return;
@@ -1010,7 +1010,7 @@ void ReactiveLighting::startHelper() {
     startup_.start(90000);
     status_ = tr("Waiting for authorization to use live lighting…");
     QStringList arguments{QStringLiteral("--disable-internal-agent"), privileged::helperPath(QStringLiteral("lighting-helper")),
-                          QStringLiteral("stream"), QStringLiteral("--layout"), QStringLiteral("--pace")};
+                          QStringLiteral("stream"), QStringLiteral("--layout")};
     // With keyboard lighting unlocked the helper waits for a start signal, sent only while that session is still
     // open. A locked scene or launch restore has no session: the stream starts as soon as pkexec has authorized it.
     if (restoreStream_) streamSession_ = RestoreSession;
@@ -1054,16 +1054,7 @@ void ReactiveLighting::readHelper() {
             else recover(tr("Lighting helper: %1").arg(error));
             continue;
         }
-        if (reply.value("due").toBool()) {
-            due_ = true;
-            // Drawn now, from the newest input, the frame reaches the keyboard with no wait in between.
-            if (usesAudio(mode_)) renderAudio(true);
-            else if (usesScreen(mode_)) renderScreen();
-            else renderResource(true);
-            continue;
-        }
         if (streamSession_ && reply.value("streaming").toBool()) {
-            paced_ = reply.value("paced").toBool();
             layout_ = lighting::streamLayout(reply);
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
@@ -1099,20 +1090,16 @@ void ReactiveLighting::readAudio() {
     const auto bytes = audio_.readAllStandardOutput();
     if (!usesAudio(mode_) || bytes.isEmpty()) return;
     pcm_.append(bytes);
-    freshBytes_ += bytes.size();
-    const auto overflow = pcm_.size() - lighting::AudioHistoryBytes;
+    const auto overflow = pcm_.size() - lighting::AudioBlockBytes;
     if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
     lastAudio_.start();
     if (pcm_.size() >= lighting::AudioBlockBytes) startHelper();
-    renderAudio(true);
+    renderAudio();
 }
 
-bool ReactiveLighting::frameDue(bool input) const {
-    if (layout_.lamps.isEmpty() || helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
-    if (paced_ && !due_) return false;
-    // Asked for and new: at once. A frame that changed nothing was not sent, so the helper may be waiting for long.
-    if (paced_ && input && lastRender_.isValid() && lastRender_.elapsed() >= RepeatMs) return true;
-    return !lastRender_.isValid() || lastRender_.elapsed() + FrameSlackMs >= layout_.intervalMs;
+bool ReactiveLighting::frameDue() const {
+    return !layout_.lamps.isEmpty() && helper_->state() == QProcess::Running && helper_->bytesToWrite() == 0
+        && (!lastRender_.isValid() || lastRender_.elapsed() + FrameSlackMs >= layout_.intervalMs);
 }
 
 // The time the effect advances by in this frame: the real time since the previous one.
@@ -1130,16 +1117,16 @@ std::optional<double> ReactiveLighting::paletteTurns() const {
     return double(paletteClock_.elapsed() % cycleMs) / cycleMs;
 }
 
-void ReactiveLighting::renderAudio(bool input) {
-    if (!usesAudio(mode_) || !frameDue(input)) return;
-    // Whole samples only, while playback is flowing.
+void ReactiveLighting::renderAudio() {
+    if (!usesAudio(mode_) || !frameDue()) return;
+    // The newest 1024 samples (21 ms) while playback is flowing.
     const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 75
-        ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes) : QByteArray();
+        ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
+              .right(lighting::AudioBlockBytes) : QByteArray();
     levels_.seconds = frameSeconds();
-    levels_.fresh = int(std::min<qsizetype>(std::exchange(freshBytes_, 0), lighting::AudioHistoryBytes) / lighting::AudioSampleBytes);
     bool hasSignal;
     auto frame = lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns());
-    lighting::easeFrame(frame, history_, levels_.seconds);
+    lighting::limitFlashes(frame, flashes_, levels_.seconds);
     submitFrame(frame);
     if (hasSignal) lastSignal_.start();
     const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
@@ -1148,12 +1135,6 @@ void ReactiveLighting::renderAudio(bool input) {
         status_ = status;
         Q_EMIT changed();
     }
-}
-
-void ReactiveLighting::renderResource(bool input) {
-    if (mode_ != Mode::ResourceReactive || !frameDue(input)) return;
-    lastRender_.start();
-    submitFrame(resource_->compose());
 }
 
 void ReactiveLighting::startPortal() {
@@ -1202,7 +1183,7 @@ void ReactiveLighting::captureScreen() {
     // consumes it if the desktop stops producing frames immediately after a change.
     const bool starting = layout_.lamps.isEmpty() &&
         (!screenRate_.isValid() || screenRate_.elapsed() >= layout_.intervalMs);
-    if (screen_ && screen_->pending.isValid() && (starting || frameDue(true))) {
+    if (screen_ && screen_->pending.isValid() && (starting || frameDue())) {
         screenRate_.start();
         const QImage image = screen_->pending.toImage();
         screen_->pending = {};
@@ -1223,14 +1204,14 @@ void ReactiveLighting::screenImage(const QImage &image) {
 }
 
 void ReactiveLighting::renderScreen() {
-    if (captured_.isNull() || !frameDue(true)) return;
-    const bool animated = rotates(mode_) || history_.moving || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass
+    if (captured_.isNull() || !frameDue()) return;
+    const bool animated = rotates(mode_) || flashes_.held || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass
         || mode_ == Mode::SceneCurtain || (mode_ == Mode::ScreenEdge && motion_.edgeMoving) || mode_ == Mode::DepthOfField
         || mode_ == Mode::RainGlass;
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
-    lighting::easeFrame(frame, history_, motion_.seconds);
+    lighting::limitFlashes(frame, flashes_, motion_.seconds);
     if (rearOnly_) lighting::overlay(frame, lighting::rearOnlyOverlay(layout_, lettersColor_, wasdColor_));
     if (submitFrame(frame)) screenDirty_ = false;
 }
@@ -1252,7 +1233,6 @@ bool ReactiveLighting::submitFrame(const QByteArray &source) {
     const QByteArray &frame = scaled ? scaled_ : source;
     if (frame == previousFrame_) return true;
     if (helper_->write(frame) == frame.size()) {
-        due_ = false;
         // Swapped, not copied: the scaled buffer then holds the older frame's storage for the next one.
         if (scaled) previousFrame_.swap(scaled_);
         else previousFrame_ = source;
@@ -1273,9 +1253,7 @@ void ReactiveLighting::stop(const QString &status) {
     startup_.stop();
     tick_.stop();
     layout_ = {};
-    paced_ = due_ = false;
     pcm_.clear();
-    freshBytes_ = 0;
     captured_ = {};
     previousFrame_.clear();
     Q_EMIT frameShown();
@@ -1287,7 +1265,7 @@ void ReactiveLighting::stop(const QString &status) {
     lastSignal_.invalidate();
     levels_ = {};
     motion_ = {};
-    history_ = {};
+    flashes_ = {};
     if (portal_) portal_->stop();
 #ifdef CENTURION_SCREEN_CAPTURE
     if (screen_) {

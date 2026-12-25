@@ -17,9 +17,6 @@ inline constexpr int AudioRate = 48000;
 inline constexpr int AudioChannels = 2;
 inline constexpr int AudioSampleBytes = AudioChannels * sizeof(qint16);
 inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
-/// What the caller keeps and passes on: 100 ms, so a frame can look at every sample since the previous one
-/// and Chord garden has the longer window that tells neighbouring notes apart.
-inline constexpr int AudioHistoryBytes = AudioRate / 10 * AudioSampleBytes;
 
 inline constexpr int AudioBands = 16;
 
@@ -65,21 +62,12 @@ struct LampLayout {
 struct AudioLevels {
     /// Time since the previous frame; the caller sets it before each frame.
     double seconds = EffectTick;
-    /// How many samples at the end of the playback data are new since the previous frame; the caller sets it too.
-    int fresh = 0;
     std::array<double, AudioBands> bands{};
-    std::array<double, AudioBands> peaks{}, peakSpeed{};
+    std::array<double, AudioBands> peaks{};
     /// Sound loom rows: bass, mids, treble and the hue they were woven with. A row is one tick.
-    std::array<std::array<double, 4>, 32> history{};
+    std::array<std::array<double, 4>, 16> history{};
     double loomTicks = 0;
-    /// Bass bloom: seconds since the latest three kicks and how strong they were.
-    std::array<double, 3> ringAge{10, 10, 10}, ringPower{};
-    /// Spiral rainbow: how far it has turned, and the bass it follows softly.
-    double spin = 0, sway = 0;
     std::array<double, 2> stereo{};
-    /// Stereo wings: how far each wing is open and how fast it moves; time not yet stepped through, in seconds.
-    std::array<double, 2> wing{}, wingSpeed{};
-    double wingTime = 0;
     double hue = 0;
     /// Effect time in ticks.
     double clock = 0;
@@ -90,35 +78,11 @@ struct AudioLevels {
     std::array<double, 4> lastOnset{};
     std::array<bool, 4> onsetSeen{};
     std::array<double, 12> notes{};
-    /// Chord garden: the chord's root note, the hue that follows it, and how much of a chord sounds (0..1).
-    int root = 0;
-    double rootHue = 0, chord = 0;
-    /// Rhythm weave: the sixteen steps of a measure for bass, snare and treble: when each was last struck, how hard,
-    /// and in how many measures in a row.
-    struct Step { double at = -1000, power = 0; int repeats = 0; };
-    std::array<std::array<Step, 16>, 3> steps{};
-    /// The kick detector: the bass amplitude a hit rises from, and the recent strongest rise.
-    double bassFloor = 0, bassRise = 0;
-    double period = 10;
-    /// Beats since the start, modulo a measure, running on between them (at 60 per minute without a beat), and how
-    /// present the music is (0..1): what an effect shows between beats fades out with it.
-    double swing = 0, presence = 0;
+    std::array<double, 16> measure{}, previousMeasure{};
+    double period = 10, vinyl = 0;
     unsigned measureSlot = 0;
-    /// A kick was heard in this frame.
     bool hit = false;
-    /// The beat grid: its latest point (the next one is a period later), how sure it is (0..1), and whether a beat
-    /// falls into this frame. A beat is a kick, or where one is missing the moment it was expected.
-    double grid = 0, lastBeat = -1000, confidence = 0, beatPower = 0, snarePower = 0;
-    int missed = 0;
-    bool beat = false, counted = false;
-    /// The latest kicks and snares, oldest first: the beat length is measured from the distances between them.
-    struct Strike { double at = 0, weight = 0; };
-    std::array<Strike, 16> strikes{};
-    int strikeCount = 0;
 };
-
-/// Red, green and blue with fractions: a colour that moves a little each frame arrives instead of sticking at a rounded step.
-using Shade = std::array<double, 3>;
 
 struct MotionHistory {
     /// Time since the previous frame; the caller sets it before each frame.
@@ -128,14 +92,10 @@ struct MotionHistory {
     double unchanged = 0;
     std::array<double, 96> heat{};
     /// The curtain's drapes, one colour per screen column, and the drapes a wipe uncovers them from.
-    std::array<Shade, 12> drapes{}, drapesFrom{};
+    std::array<QRgb, 12> drapes{}, drapesFrom{};
     double curtain = 1;
     // Bottom-edge colour changes launch a wave from the hinge towards the space bar.
-    // The colours are smoothed; a wave starts where they leave their recent average, and a hue family holds
-    // until another clearly outweighs it, so two balanced colours do not flicker.
     std::array<QRgb, 16> edgeColors{};
-    std::array<Shade, 16> edgeSmooth{}, edgeAverage{};
-    std::array<int, 16> edgeFamily{};
     std::array<double, 16> waveAge{}, wavePower{};
     bool edgeReady = false, edgeMoving = false;
     /// Rain glass: the drops on their way (age and fall time in seconds), how many have fallen, the share of the next
@@ -155,7 +115,6 @@ struct MotionHistory {
 };
 
 LampLayout streamLayout(const QJsonObject &status);
-/// `pcm`: the newest playback samples, at least AudioSamples of them (else the frame is a silent one).
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
                       AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio,
                       std::optional<double> paletteTurns = {});
@@ -170,25 +129,18 @@ QVector<int> frontStripLamps(const LampLayout &layout);
 /// (other keys, the front strip) off. The rear strip keeps the effect. Empty without a rear strip.
 QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wasd);
 
-/// What the keyboard showed last, for the two rules that look at whole frames.
-struct FrameHistory {
-    QVector<QRgb> shown;
-    /// The last frame of the effect before this one and how many seconds it still shines through.
-    QVector<QRgb> from;
-    double fade = 0;
-    /// The flash count: seconds since each of the latest three, and the brightness (0..1) the next one starts from.
+/// The flashes of the whole keyboard so far.
+struct FlashHistory {
+    QVector<QRgb> shown;  // the last frame
+    /// Seconds since each of the latest three, and the brightness (0..1) the next one starts from.
     std::array<double, 3> flashes{10, 10, 10};
     double low = 1, high = 0;
     bool raised = false;
     /// The frame was held back: another one is due even if the effect itself stands still.
-    bool moving = false;
+    bool held = false;
 };
-/// Another effect follows: it fades in over 0.12 s.
-void beginFade(FrameHistory &history);
-/// Eases a frame before it is dimmed and sent: fades from the last effect, and spreads a flash of the whole keyboard
-/// (mean brightness up by at most a half per frame, at most three flashes in a second). Light that moves or flashes
-/// in a small part passes unchanged.
-void easeFrame(QByteArray &frame, FrameHistory &history, double seconds);
+/// Lets the whole keyboard flash at most three times in a second (photosensitivity). Every other frame passes unchanged.
+void limitFlashes(QByteArray &frame, FlashHistory &history, double seconds);
 
 /// An encoded frame (six hex digits per lamp, then a newline) with every channel scaled by brightness / full,
 /// rounded, written into `out` in one pass. `out` keeps its capacity between frames: no per-frame allocation
