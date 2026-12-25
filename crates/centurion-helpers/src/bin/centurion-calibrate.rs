@@ -819,7 +819,7 @@ fn surprise_rate(cal: &Calibration, phase: Phase) -> Option<f64> {
         .take(SURPRISE_SESSIONS).collect();
     let checks: u64 = recent.iter().map(|q| q["checks"].as_u64().unwrap_or(0)).sum();
     let hits: u64 = recent.iter().map(|q| q["surprises"].as_u64().unwrap_or(0)).sum();
-    (checks >= 3).then(|| hits as f64 / checks as f64)
+    (checks >= 3).then_some(hits as f64 / checks as f64)
 }
 const SURPRISE_SESSIONS: usize = 4;
 /// Surprise rate above which progressive sessions chase doubt first (`Depth::progressive`).
@@ -2144,7 +2144,7 @@ impl Clock {
     }
     /// A run's expected seconds: its kind's measured mean, else the full kind's, else the hint (with the soak when hot).
     fn est(&self, full: bool, hot: bool) -> f64 {
-        let mean = |k: usize| { let (s, n) = self.kinds[k]; (n > 0).then(|| s / n as f64) };
+        let mean = |k: usize| { let (s, n) = self.kinds[k]; (n > 0).then_some(s / n as f64) };
         mean(Clock::kind(full, hot)).or_else(|| mean(Clock::kind(true, hot))).unwrap_or(self.hint + if hot { self.heat_s } else { 0.0 })
     }
 }

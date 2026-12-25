@@ -4,7 +4,7 @@
 #   systemctl enable --now centurion-intel-uv-daemon.service
 
 [Unit]
-Wants=centurion-boot-guard.service
+Requires=centurion-boot-guard.service
 Description=Centurion Intel undervolt daemon
 Conflicts=centurion-intel-uv.service
 After=systemd-modules-load.service centurion-boot-guard.service

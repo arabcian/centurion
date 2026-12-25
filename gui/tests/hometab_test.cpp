@@ -966,6 +966,12 @@ struct HomeTabTest {
         };
         wide();
         CHECK(home.fans_.size() == 3 && home.fullSpeed_ && home.maxAllBtn_);
+        // Temperatures that stay unreadable end the fixed speed as well; one missed reading does not.
+        for (int i = 0; i < 4; ++i) CHECK(!home.fanGuardBlind(false));
+        CHECK(!home.fanGuardBlind(true));
+        for (int i = 0; i < 4; ++i) CHECK(!home.fanGuardBlind(false));
+        CHECK(home.fanGuardBlind(false) && !home.fanGuardBlind(false));
+        home.fanGuardMisses_ = 0;
         // Just above the one-row cutoff, switch modes without issuing any hardware command.
         int required = 840;
         for (auto *card : top())

@@ -359,7 +359,7 @@ pub fn dgpu_usage(state: &Value, today: &str) -> Value {
     let bat = &state["days"][today]["bat"];
     let (awake, asleep) = (bat["awake_ms"].as_f64().unwrap_or(0.0), bat["asleep_ms"].as_f64().unwrap_or(0.0));
     let total = awake + asleep;
-    let pct = (total > 0.0).then(|| 100.0 * awake / total);
+    let pct = (total > 0.0).then_some(100.0 * awake / total);
     let wakes: Vec<Value> = state["wakes"].as_array().map(|a| a.iter().rev().take(WAKES_SHOWN).cloned().collect()).unwrap_or_default();
 
     let side = |k: &str| {
@@ -493,7 +493,7 @@ pub fn cards(i: &Inputs) -> Vec<Value> {
     }
 
     let s = sleep_stats(&i.sleep_log, i.now);
-    let per_hour = (s.hours > 0.0).then(|| s.pct / s.hours);
+    let per_hour = (s.hours > 0.0).then_some(s.pct / s.hours);
     let lvl = if s.dgpu_errors > 0 { BAD } else if s.sleeps == 0 { NODATA } else if per_hour.is_some_and(|p| p > SLEEP_WARN_PCT_H) { WARN } else { OK };
     out.push(card("sleep", lvl, json!({"sleeps": s.sleeps, "per_hour": per_hour, "dgpu_errors": s.dgpu_errors, "newest": s.newest, "error_at": s.error_at})));
 

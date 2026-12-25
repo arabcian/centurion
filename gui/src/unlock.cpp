@@ -21,14 +21,24 @@ void sealProcess() {
     (void)sealed;
 }
 
-namespace {
-bool pinShape(const QString &p) { return QRegularExpression(QStringLiteral("^[0-9]{4}$")).match(p).hasMatch(); }
+bool validCredential(const QString &p, bool create) {
+    const auto pattern = create ? QStringLiteral("\\A[0-9]{6,12}\\z") : QStringLiteral("\\A(?:[0-9]{4}|[0-9]{6,12})\\z");
+    if (QRegularExpression(pattern).match(p).hasMatch()) return true;
+    if (p.size() < 12 || p.size() > 64 || p.startsWith(QLatin1Char(' ')) || p.endsWith(QLatin1Char(' '))) return false;
+    bool nonDigit = false;
+    for (const QChar c : p) {
+        if (c.unicode() < 32 || c.unicode() > 126) return false;
+        nonDigit |= c < QLatin1Char('0') || c > QLatin1Char('9');
+    }
+    return nonDigit;
+}
 
+namespace {
 /// One PIN entry; empty when cancelled.
 QString readPin(QWidget *parent, const QString &title, const QString &label) {
     bool ok = false;
     const QString pin = QInputDialog::getText(parent, title, label, QLineEdit::Password, QString(), &ok);
-    return ok ? pin.trimmed() : QString();
+    return ok ? pin : QString();
 }
 }  // namespace
 
@@ -84,7 +94,7 @@ void Manager::requestUnlock(QWidget *parent) {
         if (!s.value(QStringLiteral("pin_set")).toBool()) {
             if (QMessageBox::question(guard, tr("Set an unlock PIN"),
                     tr("Writing new values (undervolt, curves, power limits, kernel tunables) needs an unlock PIN.\n\n"
-                       "Set a 4-digit PIN now? The administrator password is asked once to store it.")) == QMessageBox::Yes
+                       "Set a PIN or passphrase now? The administrator password is asked once to store it.")) == QMessageBox::Yes
                 && guard && !hiddenDuringUnlock_) { setNewPin(guard); return; }
             busy_ = false;
             return;
@@ -108,9 +118,9 @@ void Manager::requestUnlock(QWidget *parent) {
 
 void Manager::askPin(QWidget *parent, const QString &note) {
     QPointer<QWidget> guard(parent);
-    const QString pin = readPin(parent, tr("Unlock Centurion"), (note.isEmpty() ? QString() : note + QStringLiteral("\n\n")) + tr("PIN (4 digits):"));
+    const QString pin = readPin(parent, tr("Unlock Centurion"), (note.isEmpty() ? QString() : note + QStringLiteral("\n\n")) + tr("PIN or passphrase:"));
     if (pin.isEmpty() || !guard || hiddenDuringUnlock_) { busy_ = false; return; }
-    if (!pinShape(pin)) { askPin(guard, tr("The PIN is 4 digits.")); return; }
+    if (!validCredential(pin, false)) { askPin(guard, tr("Enter a valid PIN or passphrase.")); return; }
     submitPin(guard, pin, true);
 }
 
@@ -161,9 +171,9 @@ void Manager::changePin(QWidget *parent) {
 
 void Manager::setNewPin(QWidget *parent) {
     QPointer<QWidget> guard(parent);
-    const QString a = readPin(parent, tr("Set unlock PIN"), tr("New PIN (4 digits):"));
+    const QString a = readPin(parent, tr("Set unlock PIN"), tr("New PIN (6–12 digits) or passphrase (12–64 ASCII characters):"));
     if (a.isEmpty() || !guard || hiddenDuringUnlock_) { busy_ = false; return; }
-    if (!pinShape(a)) { QMessageBox::warning(parent, tr("Set unlock PIN"), tr("The PIN is 4 digits.")); busy_ = false; return; }
+    if (!validCredential(a, true)) { QMessageBox::warning(parent, tr("Set unlock PIN"), tr("Use 6–12 digits or a 12–64 character ASCII passphrase.")); busy_ = false; return; }
     const QString b = readPin(parent, tr("Set unlock PIN"), tr("The same PIN again:"));
     if (hiddenDuringUnlock_ || !guard || b != a) {
         if (guard && !hiddenDuringUnlock_ && !b.isEmpty()) QMessageBox::warning(guard, tr("Set unlock PIN"), tr("The two PINs differ."));

@@ -239,6 +239,7 @@ static constexpr int BATTERY_DISPLAY_GRACE_MS = 10000;
 // Fan guard (see noteFanTarget): temperature at which manual fan targets are dropped, and how often it is checked.
 static constexpr double FAN_GUARD_C = 90.0;
 static constexpr int FAN_GUARD_POLL_MS = 3000;
+static constexpr int FAN_GUARD_BLIND_POLLS = 5;  // this many checks in a row without any temperature count as too hot
 // The Home tab never asks the NVIDIA driver anything (no nvidia-smi, no NVML):
 // every query powers the dGPU up or resets its idle timer, so a page that
 // polls keeps the GPU out of D3cold. The GPU row is built from the PCI
@@ -711,7 +712,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         connect(startup, &QPushButton::clicked, this, [this] { Q_EMIT navigationPreferencesRequested(); });
         preferencesRow->addRow(startup);
         auto *pinButton = new QPushButton(tr("Set or change unlock PIN…"));
-        pinButton->setToolTip(tr("The 4-digit PIN that unlocks Centurion for writing new values. Setting it asks for the administrator password once."));
+        pinButton->setToolTip(tr("The PIN that unlocks Centurion for writing new values. Setting it asks for the administrator password once."));
         connect(pinButton, &QPushButton::clicked, this, [this] { unlock::Manager::instance().changePin(this); });
         preferencesRow->addRow(pinButton);
         auto *settingsButton = new QPushButton(tr("Preferences"));
@@ -2834,12 +2835,22 @@ void HomeTab::noteFanTarget(const QString &key, int rpm) {
     else if (!fanGuard_->isActive()) fanGuard_->start();
 }
 
+/// A fixed speed nobody can check against a temperature is not left standing.
+bool HomeTab::fanGuardBlind(bool readable) {
+    fanGuardMisses_ = readable ? 0 : fanGuardMisses_ + 1;
+    if (fanGuardMisses_ < FAN_GUARD_BLIND_POLLS) return false;
+    fanGuardMisses_ = 0;
+    return true;
+}
+
 void HomeTab::checkFanGuard() {
     if (lowManualFans_.isEmpty()) { fanGuard_->stop(); return; }
-    const double cpu = sysinfo::cpuTempC().value_or(0);
+    const auto cpuTemp = sysinfo::cpuTempC();
+    const double cpu = cpuTemp.value_or(0);
     const int gpu = ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 ? ecGpuTemp_ : 0;  // fresh EC reading only
     const double hottest = std::max(cpu, double(gpu));
-    if (hottest < FAN_GUARD_C) return;
+    const bool blind = fanGuardBlind(cpuTemp.has_value() || gpu > 0);
+    if (hottest < FAN_GUARD_C && !blind) return;
     // All targets to 0 together: the only state in which the EC takes the fans back.
     for (const FanRow &f : std::as_const(fans_)) {
         f.autoBox->setChecked(true);
@@ -2848,7 +2859,8 @@ void HomeTab::checkFanGuard() {
         f.set->setEnabled(false);
         setDevice(f.key, "0");
     }
-    const QString msg = tr("%1 reached %2 °C with a fixed fan speed set: all fans are back on Auto (the EC curve).")
+    const QString msg = blind ? tr("No temperature could be read with a fixed fan speed set: all fans are back on Auto (the EC curve).")
+        : tr("%1 reached %2 °C with a fixed fan speed set: all fans are back on Auto (the EC curve).")
         .arg(gpu > cpu ? QStringLiteral("GPU") : QStringLiteral("CPU")).arg(hottest, 0, 'f', 0);
     showStatus(msg, 10000);
     Q_EMIT alert(tr("Fans back to Auto"), msg);

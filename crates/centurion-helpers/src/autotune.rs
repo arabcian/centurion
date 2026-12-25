@@ -522,7 +522,7 @@ impl Evidence {
     /// (direct reclaim = a stall on that thread). None without enough history.
     pub fn direct_reclaim_share(&self) -> Option<f64> {
         let total = self.pgscan_direct + self.pgscan_kswapd;
-        (self.uptime_s >= 3600 && total >= 200_000).then(|| self.pgscan_direct as f64 / total as f64)
+        (self.uptime_s >= 3600 && total >= 200_000).then_some(self.pgscan_direct as f64 / total as f64)
     }
     /// Direct reclaim is a regular event, not a one-off.
     pub fn reclaim_stalls(&self) -> bool {

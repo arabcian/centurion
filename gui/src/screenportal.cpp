@@ -23,6 +23,7 @@
 #include <cstring>
 #include <memory>
 #include <fcntl.h>
+#include <unistd.h>
 #include <utility>
 
 namespace {
@@ -394,7 +395,7 @@ void ScreenPortal::launch(uint node) {
                            QStringLiteral("video/x-raw,format=BGRx,width=%1,height=%2").arg(Width).arg(Height),
                            QStringLiteral("!"), QStringLiteral("fdsink"), QStringLiteral("fd=1"), QStringLiteral("sync=false")});
     // The descriptor came from the D-Bus library close-on-exec; the child needs it across exec.
-    process_.setChildProcessModifier([fd] { fcntl(fd, F_SETFD, 0); });
+    process_.setChildProcessModifier([fd] { ::setsid(); fcntl(fd, F_SETFD, 0); });  // setsid: childsession.h
     state_ = State::Streaming;
     process_.start(QIODevice::ReadOnly);
 }

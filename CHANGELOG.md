@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Security
+- The PIN unlock belongs to the window alone: programs that Centurion starts can no longer make use of it.
+- A new unlock PIN has 6 to 12 digits, or is a 12 to 64 character ASCII passphrase. An existing four-digit PIN still unlocks.
+- System changes from the Health tools ask for the administrator password every time.
+- OpenRC and systemd: the services that write tuning at boot start only when the boot guard is in place.
+- The udev rules editor reads a rule the way udev does before it accepts it, and refuses anything that is not a plain rule.
+- Wine guard and app block list: stricter with ports that several programs share, with senders that are gone already and under heavy load.
+- Configuration backups: an archive with a file header that cannot be read is refused.
+- **Fixed:** the fan guard works while the window is locked, and ends a fixed fan speed when no temperature can be read.
+
 ### Autotune
 - The model of the calibration misses fewer real effects: it no longer shrinks a few large effects like the many that are nil, no longer
   takes "little data" for "certainly no effect", and one disturbed run no longer inflates the noise of all others. On simulated machines

@@ -1861,7 +1861,8 @@ fn extract_limited(tar: &Path, archive: &Path, dir: &Path, sections: &[&str], ma
         };
         bytes += n as u64;
         scan.feed(&buf[..n], &mut |e| if matches!(e, tarscan::Event::Member(_)) { members += 1; });
-        if bytes > max_bytes || members > max_members { over = true; break Ok(()); }
+        // Past a header it cannot read the scan counts no members any more.
+        if bytes > max_bytes || members > max_members || scan.broken { over = true; break Ok(()); }
         if sink.write_all(&buf[..n]).is_err() { break Ok(()); }  // tar stopped reading: its status tells why
     };
     drop(sink);
@@ -1870,6 +1871,7 @@ fn extract_limited(tar: &Path, archive: &Path, dir: &Path, sections: &[&str], ma
     if over { kill(&kids); }
     let status: Vec<_> = kids.iter_mut().map(|k| k.wait()).collect();
     let err = err.join().unwrap_or_default();
+    if over && scan.broken { return Err("the backup contains a file header that cannot be read; refusing to restore from it".into()); }
     if over {
         return Err(format!("the backup unpacks to more than {} MiB or {max_members} files; refusing to restore from it", max_bytes >> 20));
     }
@@ -2270,6 +2272,11 @@ mod tests {
         assert!(e.contains("refusing"), "{e}");
         let e = extract_limited(&tar, &a, &out("members"), &["user"], 8 << 20, 10).unwrap_err();
         assert!(e.contains("refusing"), "{e}");
+        // tar itself reads on after a block that is no header: the limits would not see what follows.
+        fs::write(base.join("odd.tar"), [b'x'; 512]).unwrap();
+        sh(&format!("tar -C {}/src -cf - user >> {}/odd.tar", base.display(), base.display()));
+        let e = extract_limited(&tar, &base.join("odd.tar"), &out("odd"), &["user"], 8 << 20, 10).unwrap_err();
+        assert!(e.contains("cannot be read"), "{e}");
         let _ = fs::remove_dir_all(&base);
     }
 

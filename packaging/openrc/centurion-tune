@@ -18,8 +18,8 @@ depend() {
 }
 
 start() {
-	if ! "@LIBEXEC@/centurion-boot-guard" check 2>/dev/null; then
-		ewarn "Centurion boot presets are paused after a crashed boot — resume them in the app (Home)"
+	if ! reason=$("@LIBEXEC@/centurion-boot-guard" check 2>&1); then
+		ewarn "${reason:-Centurion boot guard check failed; presets paused}"
 		return 0
 	fi
 	# Saved wake sources and the Health → Misc boot preset are applied by the same helper call.

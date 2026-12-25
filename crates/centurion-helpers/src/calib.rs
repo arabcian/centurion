@@ -1050,7 +1050,7 @@ pub fn aggregate(recs: &[Rec], now: u64, kernel: &str) -> Option<Measured> {
     let field = |i: usize| {
         let (mut s, mut ws) = (0.0, 0.0);
         for (r, wt) in recs.iter().zip(&w) { if let Some(x) = r.m.objectives()[i] { s += x * wt; ws += wt; } }
-        ((ws > 0.0).then(|| s / ws), ws)
+        ((ws > 0.0).then_some(s / ws), ws)
     };
     let f: [(Option<f64>, f64); 4] = std::array::from_fn(field);
     (w.iter().sum::<f64>() > 0.0).then(|| Measured { n: w.iter().sum(), ..Measured::of(f.map(|x| x.0), f.map(|x| x.1)) })
@@ -2278,7 +2278,7 @@ impl Calibration {
     pub fn predcheck_summary(&self, last: usize) -> Option<(usize, f64, [usize; 5])> {
         let zs: Vec<f64> = self.predcheck.iter().rev().take(last).filter_map(|c| {
             let (mu, sd, obs) = (c["mu"].as_f64()?, c["sd"].as_f64()?, c["obs"].as_f64()?);
-            (sd > 0.0).then(|| (obs - mu) / sd)
+            (sd > 0.0).then_some((obs - mu) / sd)
         }).collect();
         if zs.is_empty() { return None; }
         let mut pit = [0usize; 5];
@@ -2404,7 +2404,7 @@ impl Calibration {
             let mut v: Vec<f64> = past.iter().filter_map(|x| {
                 let a = x.get(m.name())?.as_array()?;
                 let (med, sd) = (a.first()?.as_f64()? + m.eps(), a.get(1)?.as_f64()?);
-                (med > 0.0 && sd.is_finite()).then(|| sd / med)
+                (med > 0.0 && sd.is_finite()).then_some(sd / med)
             }).collect();
             median(&mut v).map(|s| (m, s))
         }).collect()

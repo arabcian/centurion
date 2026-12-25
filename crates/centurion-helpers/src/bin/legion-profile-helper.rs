@@ -402,17 +402,7 @@ fn run() -> Value {
     let writes = obj.contains_key("device") || obj.contains_key("profile")
         || obj.get("fan_table").and_then(Value::as_str).is_some_and(|o| o != "get")
         || matches!(obj.get("wmae_toggle").and_then(Value::as_str), Some("set" | "set_level"));
-    // Cooling and firmware switches need the unlocked GUI (centurion_helpers::unlock): the fan table, a fan
-    // target, the firmware toggles, and turning the camera back on (a privacy switch: another program must not
-    // undo it). The platform profile, battery charge mode, Fn lock, camera off, USB charging, keyboard backlight
-    // and fan full speed do not.
-    let camera_on = obj.get("device").and_then(Value::as_str) == Some("camera_power")
-        && obj.get("value").and_then(Value::as_str) != Some("0");
-    let gated = obj.get("fan_table").and_then(Value::as_str).is_some_and(|o| o != "get")
-        || matches!(obj.get("wmae_toggle").and_then(Value::as_str), Some("set" | "set_level"))
-        || obj.get("device").and_then(Value::as_str).is_some_and(|d| fan_index(d).is_some())
-        || camera_on;
-    if gated { if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; } }
+    if needs_unlock(obj) { if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; } }
     if writes { if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; } }
     // Handing the fans back to the EC (or Full Speed) is never held by a CO trial.
     let _hardware = match writes.then(|| if cooling_recovery(obj) { centurion_helpers::calctx::recovery_lock() }
@@ -469,6 +459,19 @@ fn run() -> Value {
         Some(_) => return json!({"ok": false, "error": "'expect' must be a kernel profile name or absent"}),
     };
     set_profile(node, profile, expect)
+}
+
+/// Cooling and firmware switches need the unlocked GUI (centurion_helpers::unlock): the fan table, a fan
+/// target other than Auto, the firmware toggles, and turning the camera back on (a privacy switch: another program must not
+/// undo it). The platform profile, battery charge mode, Fn lock, camera off, USB charging, keyboard backlight,
+/// fan full speed and handing the fans back to the EC (the fan guard does that while the window is locked) do not.
+fn needs_unlock(obj: &serde_json::Map<String, Value>) -> bool {
+    let camera_on = obj.get("device").and_then(Value::as_str) == Some("camera_power")
+        && obj.get("value").and_then(Value::as_str) != Some("0");
+    obj.get("fan_table").and_then(Value::as_str).is_some_and(|o| o != "get")
+        || matches!(obj.get("wmae_toggle").and_then(Value::as_str), Some("set" | "set_level"))
+        || obj.get("device").and_then(Value::as_str).is_some_and(|d| fan_index(d).is_some() && !cooling_recovery(obj))
+        || camera_on
 }
 
 /// Fan writes that only return control to the EC or raise cooling.
@@ -591,7 +594,7 @@ mod tests {
 
 #[cfg(test)]
 mod recovery_tests {
-    use super::cooling_recovery;
+    use super::{cooling_recovery, needs_unlock};
     use serde_json::json;
     #[test]
     fn only_auto_or_full_speed_bypass_the_trial_hold() {
@@ -603,5 +606,19 @@ mod recovery_tests {
         assert!(!ok(json!({"profile": "performance"})));
         assert!(!ok(json!({"fan_table": "set", "levels": [1,2,3,4,5,6,7,8,9,10]})));
         assert!(!ok(json!({"device": "kbd_backlight", "value": "0"})));
+    }
+    #[test]
+    fn the_locked_window_can_only_return_the_fans() {
+        let gated = |v: serde_json::Value| needs_unlock(v.as_object().unwrap());
+        assert!(!gated(json!({"device": "fan1_target", "value": "0"})));
+        assert!(!gated(json!({"device": "fan_fullspeed", "value": "1"})));
+        for v in [json!("1800"), json!("00"), json!("-0"), json!(" 0"), json!(0), json!(null)] {
+            assert!(gated(json!({"device": "fan1_target", "value": v})), "{v}");
+        }
+        assert!(gated(json!({"fan_table": "set", "levels": [1,2,3,4,5,6,7,8,9,10]})));
+        assert!(gated(json!({"fan_table": "set", "device": "fan1_target", "value": "0"})));
+        assert!(gated(json!({"wmae_toggle": "set", "device": "fan1_target", "value": "0"})));
+        assert!(gated(json!({"device": "camera_power", "value": "1"})));
+        assert!(!gated(json!({"device": "camera_power", "value": "0"})));
     }
 }

@@ -1,4 +1,6 @@
 #include "consolelog.h"
+
+#include "childsession.h"
 #include "perfprobe.h"
 
 #include <QCoreApplication>
@@ -226,6 +228,7 @@ void readNew(QProcess *p, QProcess::ProcessChannel ch, const std::shared_ptr<Wat
 
 void watch(QProcess *p, const QByteArray &input) {
     if (!p) return;
+    childsession::install(p);
     notifier();
     auto w = std::make_shared<Watch>();
     w->input = masked(QString::fromUtf8(input)).toUtf8();

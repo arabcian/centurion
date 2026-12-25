@@ -150,7 +150,7 @@
     <message>Authentication is required to change the network guard rules</message>
     <message xml:lang="tr">Ağ koruması kurallarını değiştirmek için kimlik doğrulama gerekiyor</message>
     <!-- Never silent (see the rules file): a guarded program runs as the user and must not be able to whitelist itself. -->
-    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">@LIBEXEC@/netguard-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
@@ -170,7 +170,7 @@
     <message>Authentication is required to change system settings or configuration files</message>
     <message xml:lang="tr">Sistem ayarlarını veya yapılandırma dosyalarını değiştirmek için kimlik doğrulama gerekiyor</message>
     <!-- Never silent (see the rules file): it edits /etc/fstab, sysctl, modprobe and udev configuration. -->
-    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">@LIBEXEC@/sysadmin-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
