@@ -120,9 +120,9 @@ private:
             level[band] = std::max(level[band], now);
             // The valley follows a falling level at once and a rising one slowly: a hit stands out against it.
             const double rise = now - valley_[band];
-            static constexpr std::array threshold{0.30, 0.35, 0.35, 0.30}, rest{0.12, 0.12, 0.10, 0.055};
+            static constexpr std::array threshold{0.30, 0.35, 0.35, 0.30}, rest{0.12, 0.12, 0.16, 0.055};
             // Among strong hits a weak one is no drum: a bass line moves the bass, the bass drum the beat.
-            static constexpr std::array weak{0.62, 0.50, 0.50, 0.40};
+            static constexpr std::array weak{0.62, 0.50, 0.62, 0.40};
             const double since = now_ - struck_[band];
             top_[band] *= sink;
             if (since < 0.03) {
