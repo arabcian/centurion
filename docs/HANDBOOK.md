@@ -407,7 +407,7 @@ $D.PowerProfile
 $D.Sensors                       # Home's Live rows: cpu, fans, storage, power, igpu, battery
 $D.SensorValues                  # the same as numbers: cpu_temp_c, fan1_rpm, battery_percent, …
 $D.HealthSummary                 # Health → Overview: worst level (-1 no data, 0 ok, 1 watch, 2 attention) and the cards
-$D.HealthEvents 0                # this session's kernel events with seq > 0, oldest first; signal HealthEvent(kind, level, title)
+$D.HealthEvents 0                # up to the last 5000 classified kernel events seen this session, seq > 0, oldest first; signal HealthEvent(kind, level, title)
 ```
 
 Any process of your user can call it, like `centurion-gamemode`; root work still asks polkit as usual.

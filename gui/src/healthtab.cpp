@@ -100,6 +100,7 @@
 #include <QShortcut>
 #include <QToolButton>
 #include <algorithm>
+#include <limits>
 
 #include <cerrno>
 #include <cstring>
@@ -956,6 +957,9 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     debounce_->setSingleShot(true);
     debounce_->setInterval(DEBOUNCE_MS);
     connect(debounce_, &QTimer::timeout, this, &HealthTab::scan);
+    pendingTimer_ = new QTimer(this);
+    pendingTimer_->setSingleShot(true);
+    connect(pendingTimer_, &QTimer::timeout, this, &HealthTab::flushPendingAlerts);
     timer_ = new QTimer(this);
     timer_->setTimerType(Qt::VeryCoarseTimer);
     connect(timer_, &QTimer::timeout, this, &HealthTab::scan);
@@ -1012,16 +1016,8 @@ QList<QVariantMap> HealthTab::overviewCards() const {
 
 QList<QVariantMap> HealthTab::eventsSince(quint64 seq) const {
     QList<QVariantMap> out;
-    for (int i = list_->topLevelItemCount() - 1; i >= 0; --i) {  // the list is newest first
-        if (list_->topLevelItem(i)->data(0, Qt::UserRole + 3).toBool()) continue;
-        const QJsonObject e = QJsonDocument::fromJson(list_->topLevelItem(i)->data(0, Qt::UserRole).toByteArray()).object();
-        const quint64 s = quint64(e.value(QStringLiteral("seq")).toDouble());
-        if (s <= seq) continue;
-        out << QVariantMap{{QStringLiteral("seq"), qulonglong(s)}, {QStringLiteral("kind"), e.value(QStringLiteral("kind")).toString()},
-                           {QStringLiteral("level"), e.value(QStringLiteral("level")).toString()},
-                           {QStringLiteral("title"), e.value(QStringLiteral("title")).toString()},
-                           {QStringLiteral("boot_id"), e.value(QStringLiteral("boot_id")).toString()}};
-    }
+    for (const auto &event : sessionEvents_)
+        if (event.value(QStringLiteral("seq")).toULongLong() > seq) out.append(event);
     return out;
 }
 
@@ -1048,8 +1044,7 @@ void HealthTab::scan() {
     }
     if (!QFileInfo(helperPath()).isExecutable()) {
         source_->setText(QStringLiteral("tune-helper is not installed."));
-        scanWarning_->setText(tr("Kernel event monitoring is unavailable: tune-profile-helper was not found."));
-        scanWarning_->setVisible(true);
+        showScanWarning(tr("Kernel event monitoring is unavailable: tune-profile-helper was not found."));
         overview_->setKernelAvailable(false);
         return;
     }
@@ -1062,8 +1057,7 @@ void HealthTab::scan() {
             busy_ = false;
             if (!r.reached) {
                 source_->setText(tr("Kernel log restricted and pkexec failed: ") + r.message());
-                scanWarning_->setText(tr("Kernel monitoring is unavailable: %1").arg(r.message()));
-                scanWarning_->setVisible(true);
+                showScanWarning(tr("Kernel monitoring is unavailable: %1").arg(r.message()));
                 overview_->setKernelAvailable(false);
                 return;
             }
@@ -1090,8 +1084,7 @@ void HealthTab::scan() {
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         busy_ = false;
-        scanWarning_->setText(tr("Kernel monitor could not start."));
-        scanWarning_->setVisible(true);
+        showScanWarning(tr("Kernel monitor could not start."));
         overview_->setKernelAvailable(false);
         p->deleteLater();
     });
@@ -1113,8 +1106,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         }
         monitorstatus::noteHelperFailure(QStringLiteral("health scan"), r.value(QStringLiteral("error")).toString());
         source_->setText(QStringLiteral("Scan failed: ") + r.value(QStringLiteral("error")).toString());
-        scanWarning_->setText(tr("Kernel monitoring failed: %1").arg(r.value(QStringLiteral("error")).toString()));
-        scanWarning_->setVisible(true);
+        showScanWarning(tr("Kernel monitoring failed: %1").arg(r.value(QStringLiteral("error")).toString()));
         overview_->setKernelAvailable(false);
         return;
     }
@@ -1122,8 +1114,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         const auto error = tr("Kernel monitor returned invalid event data.");
         monitorstatus::noteHelperFailure(QStringLiteral("health scan"), QStringLiteral("invalid event data"));
         source_->setText(error);
-        scanWarning_->setText(error);
-        scanWarning_->setVisible(true);
+        showScanWarning(error);
         overview_->setKernelAvailable(false);
     };
     const auto bootId = QString::fromStdString(diagnostichistory::fullBoot(
@@ -1171,6 +1162,10 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
     const bool more = r.value(QStringLiteral("more")).toBool() && saved;
     monitorstatus::noteHelperOk();
     monitorstatus::noteKernelScan(saved, lost, overrun);
+    if (!continuingScan_) { scanLost_ = 0; scanOverrun_ = false; }
+    scanLost_ += std::min(lost, std::numeric_limits<qint64>::max() - scanLost_);
+    scanOverrun_ |= overrun;
+    continuingScan_ = more || !saved;
     scanWarning_->setVisible(false);
     source_->setText(viaRoot
         ? tr("Kernel log is restricted (kernel.dmesg_restrict=1): read through pkexec every %1 min. "
@@ -1185,6 +1180,12 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
     for (const QJsonValue &v : ev) {
         const QJsonObject e = v.toObject();
         if (e.value(QStringLiteral("seq")).toInteger() <= qint64(lastSeq_)) continue;
+        sessionEvents_.append(QVariantMap{{QStringLiteral("seq"), qulonglong(e.value(QStringLiteral("seq")).toInteger())},
+            {QStringLiteral("kind"), e.value(QStringLiteral("kind")).toString()},
+            {QStringLiteral("level"), e.value(QStringLiteral("level")).toString()},
+            {QStringLiteral("title"), e.value(QStringLiteral("title")).toString()},
+            {QStringLiteral("boot_id"), bootId}});
+        if (sessionEvents_.size() > 5000) sessionEvents_.removeFirst();
         addEvent(e, bootId);
         if (!first_) Q_EMIT fault(e);
         const QString lvl = e.value(QStringLiteral("level")).toString();
@@ -1206,33 +1207,35 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         startupCritical_ = startupCritical_ || newCritical;
         if (startupFirstBad_.isEmpty()) startupFirstBad_ = firstBad;
         if (more) {
-            lastSeq_ = quint64(cursor);
-            QTimer::singleShot(0, this, &HealthTab::scan);
-            updateSummary();
-            return;
+            newBad = 0; // publish coverage and rows now; defer only the startup notification
+        } else {
+            newBad = std::exchange(startupBad_, 0);
+            newCritical = std::exchange(startupCritical_, false);
+            firstBad = std::exchange(startupFirstBad_, QString());
         }
-        newBad = std::exchange(startupBad_, 0);
-        newCritical = std::exchange(startupCritical_, false);
-        firstBad = std::exchange(startupFirstBad_, QString());
     }
     if (newBad) {
         const QString severity = newCritical ? notifyprefs::CRITICAL_LEVEL : notifyprefs::ERROR_LEVEL;
         if (first_) Q_EMIT alert(notifyprefs::KERNEL, severity, tr("Health Center"), tr("%n hardware or driver error(s) since start-up. Open Events & Alerts for details.", nullptr, newBad));
         else if (healthcenter::alertDue(alertState_, QStringLiteral("kernel"), newCritical ? 2 : 1, QDateTime::currentSecsSinceEpoch())) {
             const int earlier = std::exchange(pendingAlerts_, 0);
+            const int combinedSeverity = std::max(newCritical ? 2 : 1, std::exchange(pendingSeverity_, 0));
+            pendingTimer_->stop();
+            alertState_.severity = combinedSeverity;
             QString text = newBad == 1 ? firstBad : tr("%1 new errors: %2").arg(newBad).arg(firstBad);
             if (earlier) text += tr(" (+%1 related in the last minutes)").arg(earlier);
-            Q_EMIT alert(notifyprefs::KERNEL, severity, tr("Health Center"), text);
+            Q_EMIT alert(notifyprefs::KERNEL, combinedSeverity == 2 ? notifyprefs::CRITICAL_LEVEL : notifyprefs::ERROR_LEVEL, tr("Health Center"), text);
         } else {
             // Summed up: one notification when the quiet window ends.
             pendingAlerts_ += newBad;
-            if (!pendingTimer_) {
-                pendingTimer_ = true;
-                QTimer::singleShot(300 * 1000, this, &HealthTab::flushPendingAlerts);
+            pendingSeverity_ = std::max(pendingSeverity_, newCritical ? 2 : 1);
+            if (!pendingTimer_->isActive()) {
+                const auto remaining = std::clamp<qint64>(alertState_.lastShown + 300 - QDateTime::currentSecsSinceEpoch(), 1, 300);
+                pendingTimer_->start(int(remaining * 1000));
             }
         }
     }
-    first_ = false;
+    if (!more) first_ = false;
 
     QStringList aer;
     for (const QJsonValue &v : r.value(QStringLiteral("aer")).toArray()) {
@@ -1253,14 +1256,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
     aer_->setText(aer.isEmpty() ? QStringLiteral("<span style='color:%1'>PCIe AER counters: no nonzero totals reported (some devices may be unsupported).</span>").arg(theme::MUTED)
                                 : QStringLiteral("PCIe AER counters (since boot):<br>") + aer.join(QStringLiteral("<br>")));
     overview_->setKernelAvailable(saved);
-    if (!saved) {
-        scanWarning_->setText(logInfo_->text());
-        scanWarning_->setVisible(true);
-    } else if (lost || overrun) {
-        scanWarning_->setText(lost ? tr("The kernel overwrote %n log record(s) before Centurion could read them; events in that range may be missing.", nullptr, int(std::min<qint64>(lost, INT_MAX)))
-                                   : tr("The kernel log buffer overflowed while it was being read; some events may be missing."));
-        scanWarning_->setVisible(true);
-    }
+    showScanWarning(saved ? QString() : logInfo_->text());
     updateSummary();
     if (changed) applyDayFilter();
     if (saved && !ev.isEmpty()) {
@@ -1270,12 +1266,24 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
     if (more) QTimer::singleShot(0, this, &HealthTab::scan);
 }
 
+void HealthTab::showScanWarning(const QString &error) {
+    QString warning = error;
+    if (scanLost_ || scanOverrun_) {
+        const QString coverage = scanLost_ ? tr("The kernel overwrote %n log record(s) before Centurion could read them; events in that range may be missing.", nullptr, int(std::min<qint64>(scanLost_, INT_MAX)))
+                                   : tr("The kernel log buffer overflowed while it was being read; some events may be missing.");
+        if (!warning.isEmpty()) warning += QLatin1Char('\n');
+        warning += coverage;
+    }
+    scanWarning_->setText(warning);
+    scanWarning_->setVisible(!warning.isEmpty());
+}
+
 void HealthTab::flushPendingAlerts() {
-    pendingTimer_ = false;
     if (!pendingAlerts_) return;
     const int n = std::exchange(pendingAlerts_, 0);
     alertState_.lastShown = QDateTime::currentSecsSinceEpoch();
-    Q_EMIT alert(notifyprefs::KERNEL, notifyprefs::ERROR_LEVEL, tr("Health Center"),
+    alertState_.severity = std::exchange(pendingSeverity_, 0);
+    Q_EMIT alert(notifyprefs::KERNEL, alertState_.severity == 2 ? notifyprefs::CRITICAL_LEVEL : notifyprefs::ERROR_LEVEL, tr("Health Center"),
                  tr("%n more related hardware or driver error(s) in the last minutes. Open Events & Alerts for details.", nullptr, n));
 }
 
