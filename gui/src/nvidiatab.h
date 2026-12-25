@@ -131,6 +131,9 @@ private:
 
     VfCurveWidget *vf_;
     QPushButton *liveButton_ = nullptr;
+    // The live view starts by itself once it can; a click that turns it off holds.
+    bool liveWanted_ = true, liveRefused_ = false;
+    bool liveReady() const;
     QLabel *liveLabel_ = nullptr;
     void updateClock(bool probe = true);
     void readVoltage();
