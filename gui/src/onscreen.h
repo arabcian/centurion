@@ -4,6 +4,7 @@
 // it can be seen again.
 #include <QEvent>
 #include <QObject>
+#include <QPointer>
 #include <QWidget>
 #include <QWindow>
 #include <functional>
@@ -15,12 +16,15 @@ namespace onscreen {
 // (minimized, suspended). A window that was just shown is unexposed too until its first expose: that counts as seen.
 inline const char *ExposedProperty = "onscreenExposed";
 
-/// Shown, and its window neither minimized nor hidden by the window system.
-inline bool visible(const QWidget *w) {
-    if (!w->isVisible() || w->window()->isMinimized()) return false;
+/// The window of `w` is neither minimized nor hidden by the window system. Says nothing about `w` itself.
+inline bool windowSeen(const QWidget *w) {
+    if (w->window()->isMinimized()) return false;
     const QWindow *handle = w->window()->windowHandle();
     return !handle || handle->isExposed() || !handle->property(ExposedProperty).toBool();
 }
+
+/// Shown, and its window neither minimized nor hidden by the window system.
+inline bool visible(const QWidget *w) { return w->isVisible() && windowSeen(w); }
 
 /// Calls `f` after `w` is shown, and each time its window is exposed again or leaves the minimized state,
 /// for as long as `w` exists.
@@ -63,5 +67,51 @@ inline void whenShown(QWidget *w, std::function<void()> f) {
     filter->setParent(w);
     w->installEventFilter(filter);
 }
+
+/// Stops a page's polling while its window is minimized or hidden by the window system. On X11 Qt sends the page a
+/// hideEvent for that; on Wayland it does not, the window is only no longer exposed. Ask skip() first in every poll slot. `pause` runs once, `resume` once the window is seen again.
+/// A real hide of the page is left to its own hideEvent and showEvent.
+class PollPause final : public QObject {
+public:
+    PollPause(QWidget *page, std::function<void()> pause, std::function<void()> resume)
+        : QObject(page), page_(page), pause_(std::move(pause)), resume_(std::move(resume)) {
+        page->installEventFilter(this);
+    }
+    /// True when nobody can see the window: read nothing and return.
+    bool skip() {
+        watchWindow();
+        if (windowSeen(page_)) return false;
+        if (!std::exchange(paused_, true)) pause_();
+        return true;
+    }
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (o == page_ && e->type() == QEvent::Hide) paused_ = false;  // showEvent starts the page again
+        if (o == handle_ && e->type() == QEvent::Hide) handle_->setProperty(ExposedProperty, false);
+        if (o == handle_ && (e->type() == QEvent::Expose || e->type() == QEvent::WindowStateChange)) {
+            if (handle_->isExposed()) handle_->setProperty(ExposedProperty, true);
+            // Queued: the widget's own window state is updated after its window got the event.
+            QMetaObject::invokeMethod(this, [this] {
+                if (paused_ && windowSeen(page_)) { paused_ = false; resume_(); }
+            }, Qt::QueuedConnection);
+        }
+        return false;
+    }
+
+private:
+    void watchWindow() {
+        QWindow *now = page_->window()->windowHandle();
+        if (now == handle_) return;
+        if (handle_) handle_->removeEventFilter(this);
+        if (!(handle_ = now)) return;
+        if (now->isExposed()) now->setProperty(ExposedProperty, true);
+        now->installEventFilter(this);
+    }
+    QWidget *page_;
+    QPointer<QWindow> handle_;
+    std::function<void()> pause_, resume_;
+    bool paused_ = false;
+};
 
 } // namespace onscreen

@@ -156,6 +156,8 @@ public:
     void popScene();
     QStringList stack() const { return stack_; }
     explicit SceneEngine(MainWindow *win);
+    /// powerSupplyEvent() is emitted (the kernel event socket could be opened).
+    bool watchesPowerSupplies() const { return uevFd_ >= 0; }
 
     /// Applies a saved scene. While one is running, the latest request is
     /// queued and runs right after (an AC flip mid-apply is never lost).
@@ -204,6 +206,8 @@ Q_SIGNALS:
     /// `log` holds one line per component, failures prefixed with "✗".
     void finished(const QString &name, bool ok, const QStringList &log);
     void powerSourceChanged(bool onAc);
+    /// The kernel reported a change of some power supply (charger, battery, USB-C port); bursts are joined.
+    void powerSupplyEvent();
     void pausedChanged(bool paused);
     /// The active scene was changed from outside the GUI (centurion-gamemode PRE/POST/SCENE): `game` = it is a game scene.
     void activeSceneChanged(const QString &name, bool game);

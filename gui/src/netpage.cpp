@@ -1,3 +1,4 @@
+#include "onscreen.h"
 #include "pagerefresh.h"
 #include "glyphs.h"
 #include "outputtables.h"
@@ -1205,13 +1206,15 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     timer_ = new QTimer(this);
     timer_->setInterval(POLL_MS);
     connect(timer_, &QTimer::timeout, this, [this] {
+        if (pause_->skip()) return;
         if (tabs_->currentIndex() == LOG_TAB) readConnLog();
         else if (tabs_->currentIndex() == trafficTab_) fillTraffic();
         else if (!viaRoot_) refreshConns();
     });
     wifiTimer_ = new QTimer(this);
     wifiTimer_->setInterval(POLL_MS);
-    connect(wifiTimer_, &QTimer::timeout, this, &NetPage::refreshWifi);
+    connect(wifiTimer_, &QTimer::timeout, this, [this] { if (!pause_->skip()) refreshWifi(); });
+    pause_ = new onscreen::PollPause(this, [this] { timer_->stop(); wifiTimer_->stop(); }, [this] { if (isVisible()) poll(); });
 
     // Block log: read and watched by the Health tab's BlockLog (tray alerts work before this page exists).
     connect(blockLog_, &BlockLog::reset, this, &NetPage::resetBlocked);

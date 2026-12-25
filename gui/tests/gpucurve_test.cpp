@@ -79,6 +79,7 @@ void runUntilExit(const QString &h, const QJsonObject &payload, QObject *ctx, Ca
     run(h, payload, ctx, std::move(cb), timeout);
 }
 }  // namespace privileged
+namespace smart { bool silentHelperAccess() { return true; } }
 
 struct NvidiaTabTestAccess {
     NvidiaTab &t;

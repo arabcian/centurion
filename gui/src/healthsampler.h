@@ -23,9 +23,10 @@ private Q_SLOTS:
     void prepareForSleep(bool sleeping);
 
 private:
-    void tick();
+    void tick(int step);
     QTimer *timer_;
-    qint64 ticks_ = 0;
+    qint64 ticks_ = -1;          // ten-second units since the start; -1 = nothing ran yet
+    int step_ = 1;
     bool busy_ = false;
     bool persistPending_ = false;
     QJsonArray ring_;            // pressureSample()s, oldest first

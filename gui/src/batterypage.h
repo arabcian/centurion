@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // Health → Battery: time left at the current draw, battery drain per scene, and the capacity
 // (wear) history with its chart and the wear forecast (tune-profile-helper "battery_trend"), and the
 // battery's maker / manufacture date / age where the firmware reports them (health-reader "battery_info").
@@ -35,6 +36,9 @@ public:
     explicit BatteryPage(QWidget *parent = nullptr);
     ~BatteryPage() override;
     static bool present();
+    /// sampleUsbPower() is called at every power supply event from now on: the timer is only a safety net.
+    void usePowerEvents();
+    void sampleUsbPower();
 
 Q_SIGNALS:
     /// The dGPU stayed awake on battery for `minutes` (DgpuUsage::longAwake, passed on).
@@ -45,6 +49,7 @@ protected:
     void hideEvent(QHideEvent *e) override;
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
 #ifdef CENTURION_HOME_TEST
     friend struct BatteryHistoryTest;
 #endif
@@ -64,9 +69,9 @@ private:
     bool historyPending_ = false;
     std::optional<sensorincarnation::Identity> batterySource_;
     qint64 lastSuspend_ = -1;
-    void sampleUsbPower();
     void recordUsbEvent(const QString &summary, const QString &stamp, const QString &detail);
-    bool usbPending_ = false;
+    QTimer *usbTimer_ = nullptr;
+    bool usbPending_ = false, usbAgain_ = false;
     QString lastUsbState_;
     QTreeWidget *usbEvents_;
     void sampleCapacity(const sysinfo::BatteryState &battery);

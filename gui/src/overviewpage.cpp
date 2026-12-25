@@ -1,4 +1,5 @@
 #include "overviewpage.h"
+#include "onscreen.h"
 #include "glyphs.h"
 
 #include "advanceddiagnostics.h"
@@ -222,8 +223,10 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
 
     sensorTimer_ = new QTimer(this);
     sensorTimer_->setInterval(1000);
+    pause_ = new onscreen::PollPause(this, [this] { sensorTimer_->stop(); }, [this] { if (isVisible()) sensorTimer_->start(); });
     connect(sensorTimer_, &QTimer::timeout, this, [this] {
         if (!isVisible()) { sensorStatus_->clear(); return; }
+        if (pause_->skip()) return;
         // Keep only still-fresh evidence visible while the shared flight runs;
         // do not flash unavailable on every timer tick before its reply arrives.
         if (!lastCpuReading_ || !lastCpuReading_->fresh()) {

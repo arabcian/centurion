@@ -290,11 +290,16 @@ LightingSources::LightingSources(QObject *parent) : QObject(parent), nvml_(std::
     clock_.start();
     timer_.setInterval(SampleMs);
     connect(&timer_, &QTimer::timeout, this, &LightingSources::sample);
-    timer_.start();
+    // Started by demand() or a watched widget coming on screen; sample() stops it once nobody needs the readings.
+}
+
+void LightingSources::resume() {
+    if (!timer_.isActive()) timer_.start();
 }
 
 void LightingSources::demand() {
     demandedAt_ = now();
+    resume();
     // The first reading after a pause should not wait for the next tick.
     if (!sampling_ && (sampledAt_ < 0 || now() - sampledAt_ > 3 * SampleMs)) sample();
 }
@@ -302,6 +307,8 @@ void LightingSources::demand() {
 void LightingSources::watch(QWidget *widget) {
     watched_.removeIf([](const QPointer<QWidget> &w) { return w.isNull(); });
     watched_.append(widget);
+    onscreen::whenShown(widget, [self = QPointer<LightingSources>(this)] { if (self) self->resume(); });
+    if (onscreen::visible(widget)) resume();
 }
 
 bool LightingSources::wanted() const {
@@ -338,6 +345,7 @@ void LightingSources::sample() {
             nvmlNeedsClose_ = false;
             QThreadPool::globalInstance()->start([nvml = nvml_, session = nvmlSession_] { nvml->closeIf(session); });
         }
+        timer_.stop();
         return;
     }
     const qint64 at = now();

@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "onscreen.h"
 #include "glyphs.h"
 #include "lightingtab.h"
 #include "spectrumzone4.h"
@@ -986,7 +987,8 @@ void LightingTab::buildUi() {
     connect(reset_, &QPushButton::clicked, this, &LightingTab::factoryReset);
 
     previewTimer_=new QTimer(this);previewTimer_->setInterval(80);
-    connect(previewTimer_,&QTimer::timeout,this,&LightingTab::refreshPreview);
+    connect(previewTimer_,&QTimer::timeout,this,[this]{if(!pause_->skip())refreshPreview();});
+    pause_=new onscreen::PollPause(this,[this]{previewTimer_->stop();},[this]{syncPreviewTimer();});
     connect(animatePreview_,&QCheckBox::toggled,this,[this]{syncPreviewTimer();refreshPreview();});
     refreshAll();
 }

@@ -1,4 +1,5 @@
 #pragma once
+namespace onscreen { class PollPause; }
 // AMD GPU tab — overclock, undervolt and efficiency tuning for amdgpu cards
 // (discrete Radeon or the CPU's integrated graphics). The form is built from
 // what the driver reports for the selected card, so every generation gets
@@ -44,6 +45,7 @@ private Q_SLOTS:
     void ppdPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
 
 private:
+    onscreen::PollPause *pause_ = nullptr;
     using Pair = QPair<QSpinBox *, QSpinBox *>;
     const amdgpu::Card *card() const;
     void selectCard(int i);

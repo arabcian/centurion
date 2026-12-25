@@ -1,4 +1,6 @@
 #include "operationevents.h"
+#include "smartwatch.h"
+#include "onscreen.h"
 #include "presetstorage.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -182,7 +184,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     root->addLayout(monRow);
     monTimer_ = new QTimer(this);
     monTimer_->setInterval(MONITOR_MS);
-    connect(monTimer_, &QTimer::timeout, this, &IntelTab::pollMonitor);
+    connect(monTimer_, &QTimer::timeout, this, [this] { if (!pause_->skip()) pollMonitor(); });
+    pause_ = new onscreen::PollPause(this, [this] {
+        if (smart::silentHelperAccess()) stopMonitor();
+    }, [this] { if (isVisible() && monOn_->isChecked()) startMonitor(); });
     connect(monOn_, &QCheckBox::toggled, this, [this](bool on) {
         monPrev_ = {};
         if (limRun_) limRun_->setText(on ? tr("Stop counting") : tr("Start counting"));
@@ -1151,6 +1156,7 @@ void IntelTab::startMonitorStream() {
                 continue;
             }
             monStreamGotSample_ = true;
+            if (pause_->skip()) return;
             if (clearLogsNext_) {  // requested before the stream was up
                 clearLogsNext_ = false;
                 p->write("clear\n");

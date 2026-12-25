@@ -146,6 +146,7 @@ private:
         qint64 at = 0;  // steady clock, ms
     };
     bool wanted() const;
+    void resume();
     void sample();
     void apply(const Raw &raw, qint64 captured);
 

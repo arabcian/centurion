@@ -67,6 +67,8 @@
 #include <QSocketNotifier>
 #include <cstring>
 #include <cerrno>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <linux/netlink.h>
 #include <sys/socket.h>
@@ -739,7 +741,7 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
         operations::notifyChanged();
     });
     connect(debounce_, &QTimer::timeout, this, [this] { pollPower(false); });
-    connect(uevTimer_, &QTimer::timeout, this, [this] { pollPower(false); });
+    connect(uevTimer_, &QTimer::timeout, this, [this] { pollPower(false); Q_EMIT powerSupplyEvent(); });
     connect(verify_, &QTimer::timeout, this, &SceneEngine::verifyPass);
     connect(flapRelease_, &QTimer::timeout, this, [this] {
         flapHold_ = false;
@@ -971,22 +973,27 @@ void SceneEngine::requestRuleGameMode() {
 
 static std::optional<QSet<QString>> scanRuleProcesses(bool bestEffort = false) {
     QSet<QString> processes;
-    const QDir proc(QStringLiteral("/proc"));
-    for (const auto &entry : proc.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-        bool pidOk = false;
-        entry.fileName().toUInt(&pidOk);
-        if (!pidOk || entry.ownerId() != ::getuid()) continue;
-        QFile f(entry.filePath() + QStringLiteral("/comm"));
-        if (!f.open(QIODevice::ReadOnly)) {
-            if (!bestEffort && QFileInfo::exists(entry.filePath())) return std::nullopt;
+    const std::unique_ptr<DIR, int (*)(DIR *)> proc(::opendir("/proc"), ::closedir);
+    if (!proc) return bestEffort ? std::optional(processes) : std::nullopt;
+    const int root = ::dirfd(proc.get());
+    while (const dirent *entry = ::readdir(proc.get())) {
+        if (entry->d_name[0] < '1' || entry->d_name[0] > '9') continue;  // only processes start with a digit
+        struct stat info {};
+        if (::fstatat(root, entry->d_name, &info, 0) != 0 || info.st_uid != ::getuid()) continue;
+        const QByteArray name(entry->d_name);
+        const int fd = ::openat(root, (name + "/comm").constData(), O_RDONLY | O_CLOEXEC);
+        char bytes[64];
+        ssize_t size = -1;
+        if (fd >= 0) {
+            do size = ::read(fd, bytes, sizeof bytes); while (size < 0 && errno == EINTR);
+            ::close(fd);
+        }
+        if (size <= 0 || bytes[size - 1] != '\n') {
+            // Gone meanwhile, or unreadable: the second makes the whole sample unknown.
+            if (!bestEffort && (fd >= 0 || ::faccessat(root, name.constData(), F_OK, 0) == 0)) return std::nullopt;
             continue;
         }
-        const auto bytes = f.read(64);
-        if (f.error() != QFileDevice::NoError || !bytes.endsWith('\n')) {
-            if (bestEffort) continue;
-            return std::nullopt;
-        }
-        processes.insert(QString::fromUtf8(bytes.chopped(1)));
+        processes.insert(QString::fromUtf8(bytes, size - 1));
     }
     return processes;
 }

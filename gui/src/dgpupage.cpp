@@ -1,3 +1,4 @@
+#include "onscreen.h"
 #include "dgpupage.h"
 #include "glyphs.h"
 #include "privileged.h"
@@ -42,13 +43,13 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-static constexpr int POLL_MS = 2000, HOLDER_EVERY = 5;  // open-handle scan every 10 s
+static constexpr int POLL_MS = 1000, HOLDER_EVERY = 10;  // open-handle scan every 10 s
 
 using Row = DgpuPage::Row;
 using Report = DgpuPage::Report;
 
 static const QString PCI = QStringLiteral("/sys/bus/pci/devices");
-static constexpr int USAGE_EVERY = 30;  // ticks: the usage view is refreshed about once a minute
+static constexpr int USAGE_EVERY = 60;  // ticks: the usage view is refreshed about once a minute
 
 /// Whole (small) sysfs/procfs file, trimmed; empty when unreadable.
 static QString rd(const QString &p) {
@@ -456,7 +457,9 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
 
     timer_ = new QTimer(this);
     timer_->setInterval(POLL_MS);
+    pause_ = new onscreen::PollPause(this, [this] { timer_->stop(); }, [this] { if (isVisible()) { refresh(true); timer_->start(); } });
     connect(timer_, &QTimer::timeout, this, [this] {
+        if (pause_->skip()) return;
         ++tick_;
         refresh(tick_ % HOLDER_EVERY == 0);
         if (tick_ % USAGE_EVERY == 0) refreshUsage();

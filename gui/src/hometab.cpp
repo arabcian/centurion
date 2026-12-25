@@ -1046,6 +1046,10 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     live_ = new QTimer(this);
     live_->setInterval(LIVE_POLL_MS);
     connect(live_, &QTimer::timeout, this, &HomeTab::refreshLive);
+    pause_ = new onscreen::PollPause(this, [this] {
+        live_->stop();
+        if (smart::silentHelperAccess() && !keepEcStream()) stopEcStream();
+    }, [this] { if (isVisible()) startLive(); });
     readWhenShown();
 }
 
@@ -1351,7 +1355,7 @@ static QHash<QString, int> firmwareLimits();
 
 void HomeTab::refreshLive() {
     // Not visible (hidden to tray / other tab / minimized) → no reads.
-    if (!onscreen::visible(this) || !liveContext_) return;
+    if ((pause_ && pause_->skip()) || !onscreen::visible(this) || !liveContext_) return;
     const bool sensors = livePanel_ && livePanel_->isVisible();
     const bool chart = temperaturePlot_ && temperaturePlot_->isVisible();
 #ifndef CENTURION_HOME_TEST
@@ -1572,7 +1576,7 @@ void HomeTab::wantGpuTemp() {
         gpuLease_ = new QTimer(this);
         gpuLease_->setSingleShot(true);
         gpuLease_->setInterval(10000);
-        connect(gpuLease_, &QTimer::timeout, this, [this] { if (!isVisible()) stopEcStream(); });
+        connect(gpuLease_, &QTimer::timeout, this, [this] { if (!onscreen::visible(this) && !keepEcStream()) stopEcStream(); });
     }
     gpuLease_->start();
     if (!ecStream_ && !ecFailed_) startEcStream();
@@ -2833,6 +2837,7 @@ void HomeTab::noteFanTarget(const QString &key, int rpm) {
     }
     if (lowManualFans_.isEmpty()) fanGuard_->stop();
     else if (!fanGuard_->isActive()) fanGuard_->start();
+    guardGpuTemperature();
 }
 
 /// A fixed speed nobody can check against a temperature is not left standing.
@@ -3015,12 +3020,8 @@ void HomeTab::showEvent(QShowEvent *e) {
     refreshSelection();
 #endif
     if (!liveContext_) liveContext_ = std::make_shared<QObject>();
-    refreshLive();
-    live_->start();
+    startLive();
 #ifndef CENTURION_HOME_TEST
-    // refreshLive() probed the dGPU; the EC stream only makes sense next to one.
-    // …or next to the Lenovo capability interface (EC fan speeds, charger check).
-    if ((!dgpuRuntimeStatus_.isEmpty() || wmiHas("DC2A8805-3A8C-41BA-A6F7-092E0089CD3B")) && !ecStream_ && !ecFailed_) startEcStream();
     refreshGuard();
     if (gpuMode_ && !gpuModeRead_) { gpuModeRead_ = true; readGpuMode(); }
 #endif
@@ -3035,7 +3036,34 @@ void HomeTab::hideEvent(QHideEvent *e) {
     // Queued telemetry is cancelled immediately. Keep the device worker slot
     // occupied until completion so rapid tab changes cannot stack EC reads.
     if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
-    if (!gpuLease_ || !gpuLease_->isActive()) stopEcStream();
+    if (!keepEcStream()) stopEcStream();
+}
+
+// The guard needs the GPU temperature as well while Home is hidden (tray, minimized window).
+void HomeTab::guardGpuTemperature() {
+#ifndef CENTURION_HOME_TEST
+    if (onscreen::visible(this)) return;  // Home runs the stream itself
+    if (!keepEcStream()) { stopEcStream(); return; }
+    probeDgpu();
+    // Unattended: never a password prompt.
+    if (!dgpuRuntimeStatus_.isEmpty() && !ecStream_ && !ecFailed_ && smart::silentHelperAccess()) startEcStream();
+#endif
+}
+
+void HomeTab::startLive() {
+    refreshLive();
+    live_->start();
+#ifndef CENTURION_HOME_TEST
+    // refreshLive() probed the dGPU; the EC stream only makes sense next to one.
+    // …or next to the Lenovo capability interface (EC fan speeds, charger check).
+    if ((!dgpuRuntimeStatus_.isEmpty() || wmiHas("DC2A8805-3A8C-41BA-A6F7-092E0089CD3B")) && !ecStream_ && !ecFailed_) startEcStream();
+#endif
+}
+
+// Nobody looks at Home, but something else still reads the stream: the quick panel's GPU temperature, or the
+// fan guard, which watches the GPU temperature while a fixed fan speed below the maximum is set.
+bool HomeTab::keepEcStream() const {
+    return (gpuLease_ && gpuLease_->isActive()) || !lowManualFans_.isEmpty();
 }
 
 void HomeTab::setSceneEngine(SceneEngine *eng) {

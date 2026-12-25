@@ -41,6 +41,7 @@
 #include "coolingpage.h"
 #include "lidwatch.h"
 #include "firstrunwizard.h"
+#include "batterypage.h"
 #include "presetapprovals.h"
 #include "whatsnew.h"
 #include "mangohud.h"
@@ -320,6 +321,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     scenes_ = new SceneEngine(this);
     home_->setSceneEngine(scenes_);
     optimize_->setSceneEngine(scenes_);
+    if (auto *battery = health_->findChild<BatteryPage *>(); battery && scenes_->watchesPowerSupplies()) {
+        connect(scenes_, &SceneEngine::powerSupplyEvent, battery, &BatteryPage::sampleUsbPower);
+        battery->usePowerEvents();
+    }
     shortcuts_ = new GlobalShortcuts(scenes_, this);
     shortcuts_->sync();  // talks to the portal only when a scene has a shortcut
     auto *sceneState = new SceneTabState(scenes_);
