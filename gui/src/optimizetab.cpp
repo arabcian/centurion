@@ -14,6 +14,7 @@
 #include "calibrationreportpage.h"
 #include "calibrationmath.h"
 #include "abverify.h"
+#include "i18n.h"
 #include "insights.h"
 #include "optimizetab.h"
 #include "mangohud.h"
@@ -4253,6 +4254,7 @@ void OptimizeTab::refreshCalibrationStatus() {
         else if (job.state == "stopped") t = tr("Calibration stopped — recovery journals clear.");
         else if (job.state == "recovery_required") t = tr("Calibration needs recovery: sudo centurion-calibrate --restore");
         else t = tr("Calibration failed — see status details.");
+        if (job.writeLimited && job.state == "done") t += QLatin1Char(' ') + tr("The storage tests ended at the daily write limit, the others got their time.");
         if (job.reapplied == 1) t += QLatin1Char(' ') + tr("“%1” is active again.").arg(job.reapply);
         else if (job.reapplied == 0) t += QLatin1Char(' ') + tr("“%1” could not be applied again.").arg(job.reapply);
         calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
@@ -4286,8 +4288,12 @@ void OptimizeTab::openCalibration(bool atBoot) {
     for (const QString &name : scenes::names()) setup.scenes << qMakePair(presetstorage::label(name), name);
     setup.changed = changedForCalibration(state_);
     if (state_.value("active").toBool()) setup.preset = state_.value("preset").toString();
+    const QString LIMIT = QStringLiteral("optimization/calibration_write_limit");
+    setup.writeLimit = std::clamp(QSettings().value(LIMIT, calibrationplan::WRITE_LIMIT).toInt(), 1, 200);
+    setup.locale = QLocale(i18n::effective());
     CalibrationDialog dlg(setup, this);
     if (dlg.exec() != QDialog::Accepted) return;
+    QSettings().setValue(LIMIT, dlg.writeLimit());
     if (!dlg.atBoot()) { startCalibration(dlg.request()); return; }
     privileged::run(helperForOp(QStringLiteral("calibrate_on_boot")), dlg.request(), this, [this](const privileged::Result &r) {
         if (!r.ok()) { QMessageBox::warning(this, tr("Calibration"), tr("The calibration was not scheduled: %1").arg(r.message())); return; }

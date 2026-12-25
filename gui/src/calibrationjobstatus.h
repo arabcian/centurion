@@ -10,6 +10,7 @@ struct Status {
     int session = 0, sessions = 0;
     int minutesLeft = 0;  ///< of the time given; 0 when unknown or used up
     int reapplied = -1;   ///< the preset active before it: 1 applied again, 0 failed, -1 not asked or not yet
+    bool writeLimited = false;  ///< the daily disk write limit shortened the storage tests or left them out
     bool valid = false, active = false, stale = false, verify = false;
 };
 inline Status parse(const QJsonObject &o, qint64 now) {
@@ -41,6 +42,7 @@ inline Status parse(const QJsonObject &o, qint64 now) {
     s.message = o.value("message").toString().left(500);
     s.detail = o.value("detail").toString().left(500);
     if (!s.verify) {
+        s.writeLimited = o.value("write_limited").toBool();
         const qint64 started = o.value("started").toInteger(0), budget = o.value("budget").toInteger(0);
         if (started > 0 && now >= started && budget >= 5 && budget <= 60) s.minutesLeft = int(std::max<qint64>(0, s.sessions * budget - (now - started) / 60));
         s.reapply = o.value("reapply").toString().left(64);
