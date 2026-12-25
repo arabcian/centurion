@@ -990,6 +990,9 @@ bool NvidiaTab::present() {
 NvidiaTab::~NvidiaTab() {
     stopLive();
     stopSensorStream();
+    // A process that still runs is ended by ~QWidget, after this object's own members are gone: its finished() must not
+    // reach the handlers here any more.
+    for (auto *job : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) job->disconnect(this);
     if (statusThread_) statusThread_->quit(); // worker/driver cleanup occurs on that thread
 }
 
