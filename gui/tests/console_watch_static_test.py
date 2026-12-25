@@ -40,7 +40,8 @@ for header in sorted(SRC.glob("*.h")):
         cpp = header.with_suffix(".cpp")
         text = cpp.read_text() if cpp.exists() else ""
         created += 1
-        watched = text.find(f"consolelog::watch({target})")
+        watch = re.search(r"consolelog::watch\(" + re.escape(target) + r"[,)]", text)
+        watched = watch.start() if watch else -1
         first_use = min([i for i in (text.find(f"connect({target},"), text.find(f"{name}.start("), text.find(f"{name}->start(")) if i >= 0] or [len(text)])
         if watched < 0 or watched > first_use:
             failures.append(f"{header.name}: member {name} is not passed to consolelog::watch({target}) before it is used")

@@ -194,7 +194,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     restore_.setSingleShot(true);
     tick_.setTimerType(Qt::PreciseTimer);
     tick_.setInterval(25);
-    consolelog::watch(helper_);
+    consolelog::watch(helper_, {}, QByteArrayLiteral("{\"due\":true,\"ok\":true}"));  // asked for every frame
     consolelog::watch(&audio_);
     helper_->setStandardErrorFile(QProcess::nullDevice());
     audio_.setStandardErrorFile(QProcess::nullDevice());

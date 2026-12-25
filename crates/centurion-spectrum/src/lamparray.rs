@@ -126,19 +126,11 @@ impl LampArray {
 
     /// One frame: a colour per lamp, in lamp-id order.
     pub fn show(&self, lamps: &[Lamp], colors: &[Rgb]) -> Result<()> {
-        self.frame(lamps, colors, None)?.iter().try_for_each(|r| self.send(r))
-    }
-
-    /// The reports of one frame, to be sent in order: the controller shows them all when the last one arrives.
-    /// With the colours it shows now (`shown`) only the lamps that change are in them: a lamp keeps its colour
-    /// until an update names it. Empty when nothing changes.
-    pub fn frame(&self, lamps: &[Lamp], colors: &[Rgb], shown: Option<&[Rgb]>) -> Result<Vec<Vec<u8>>> {
-        let count = self.count as usize;
-        if lamps.len() != count || colors.len() != count || shown.is_some_and(|s| s.len() != count) {
+        if lamps.len() != self.count as usize || colors.len() != lamps.len() {
             return Err(Error::Range("one colour per lamp"));
         }
-        let encode = |colors: &[Rgb]| lamps.iter().zip(colors).map(|(lamp, color)| rgbi(lamp, *color)).collect::<Vec<_>>();
-        Ok(frame_reports(&encode(colors), shown.map(encode).as_deref()))
+        let colors: Vec<_> = lamps.iter().zip(colors).map(|(lamp, color)| rgbi(lamp, *color)).collect();
+        frame_reports(&colors).iter().try_for_each(|r| self.send(r))
     }
 
     pub fn send(&self, report: &[u8]) -> Result<()> { self.set(report) }
@@ -162,28 +154,103 @@ fn parse_lamp(b: &[u8]) -> Result<Lamp> {
 
 /// Reports for one frame. Runs of 8+ equal colours go as one range update, everything else as
 /// multi updates of 8 lamps; only the last report carries "update complete", so the frame shows at once.
-/// Lamps that have their colour already (`shown`) are left out.
-fn frame_reports(colors: &[[u8; 4]], shown: Option<&[[u8; 4]]>) -> Vec<Vec<u8>> {
-    let changed = |k: &usize| shown.map_or(true, |s| s[*k] != colors[*k]);
+fn frame_reports(colors: &[[u8; 4]]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut pending: Vec<(u16, [u8; 4])> = Vec::new();
-    let mut i = 0;
-    while i < colors.len() {
-        let mut j = i + 1;
-        while j < colors.len() && colors[j] == colors[i] { j += 1; }
-        if (i..j).filter(changed).count() >= MULTI_LAMPS {
+    for (i, j) in runs(colors) {
+        if j - i >= MULTI_LAMPS {
             out.push(range(i as u16, (j - 1) as u16, colors[i]));
         } else {
-            pending.extend((i..j).filter(changed).map(|k| (k as u16, colors[k])));
+            pending.extend((i..j).map(|k| (k as u16, colors[k])));
         }
-        i = j;
     }
     out.extend(pending.chunks(MULTI_LAMPS).map(multi));
-    if let Some(last) = out.last_mut() {
+    complete(out)
+}
+
+/// The runs of equal colours, as `first..end`.
+fn runs(colors: &[[u8; 4]]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < colors.len() {
+        let j = (i + 1..colors.len()).find(|&j| colors[j] != colors[i]).unwrap_or(colors.len());
+        out.push((i, j));
+        i = j;
+    }
+    out
+}
+
+/// Marks the last report: it shows the frame.
+fn complete(mut reports: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    if let Some(last) = reports.last_mut() {
         let flags = if last[0] == RANGE_UPDATE { 1 } else { 2 };
         last[flags] |= UPDATE_COMPLETE;
     }
-    out
+    reports
+}
+
+/// What the lamps of a stream show. A report takes about 3 ms on the 16AFR10H, so a whole frame of its 319 lamps
+/// takes 120 ms: too long for lights that follow sound. Each update therefore carries only as many reports as fit, for
+/// the lamps that are furthest from the colour they should have; the others keep theirs and get their turn in the next.
+#[derive(Default)]
+pub struct Shown {
+    colors: Vec<[u8; 4]>,
+    /// For how many updates each lamp has been waiting for its colour.
+    waiting: Vec<u16>,
+    /// The next lamp of the slow round that repeats every lamp, should the controller ever have missed one.
+    round: usize,
+}
+
+impl Shown {
+    /// The next at most `budget` reports on the way to `colors` (one per lamp), to be sent in order: the controller
+    /// shows them all when the last one arrives. Empty once every lamp shows its colour.
+    pub fn next(&mut self, lamps: &[Lamp], colors: &[Rgb], budget: usize) -> Result<Vec<Vec<u8>>> {
+        if colors.len() != lamps.len() { return Err(Error::Range("one colour per lamp")); }
+        let target: Vec<_> = lamps.iter().zip(colors).map(|(lamp, color)| rgbi(lamp, *color)).collect();
+        Ok(self.advance(&target, |k| lamps[k].key != 0, budget))
+    }
+
+    /// `key`: the lamp is under a key; those go before the strips.
+    fn advance(&mut self, target: &[[u8; 4]], key: impl Fn(usize) -> bool, budget: usize) -> Vec<Vec<u8>> {
+        if self.colors.len() != target.len() {
+            *self = Shown { colors: target.to_vec(), waiting: vec![0; target.len()], round: 0 };
+            return frame_reports(target);
+        }
+        let urgency: Vec<u32> = (0..target.len()).map(|k| {
+            let away = target[k].iter().zip(&self.colors[k]).map(|(a, b)| u32::from(a.abs_diff(*b))).max().unwrap_or(0);
+            if away == 0 { 0 } else { away * if key(k) { 3 } else { 2 } + 2 * u32::from(self.waiting[k]) }
+        }).collect();
+        // One colour over many lamps is one report; the rest go by urgency, eight to a report.
+        let mut reports: Vec<(u32, Vec<usize>, Vec<u8>)> = Vec::new();
+        let mut single: Vec<usize> = Vec::new();
+        for (i, j) in runs(target) {
+            let changed: Vec<usize> = (i..j).filter(|&k| urgency[k] > 0).collect();
+            if changed.len() >= MULTI_LAMPS {
+                reports.push((changed.iter().map(|&k| urgency[k]).sum(), changed, range(i as u16, (j - 1) as u16, target[i])));
+            } else {
+                single.extend(changed);
+            }
+        }
+        if reports.is_empty() && single.is_empty() { return Vec::new(); }
+        single.sort_by_key(|&k| std::cmp::Reverse(urgency[k]));
+        for lamps in single.chunks(MULTI_LAMPS) {
+            let colors: Vec<_> = lamps.iter().map(|&k| (k as u16, target[k])).collect();
+            reports.push((lamps.iter().map(|&k| urgency[k]).sum(), lamps.to_vec(), multi(&colors)));
+        }
+        reports.sort_by_key(|r| std::cmp::Reverse(r.0));
+        // One report of the budget is for the slow round.
+        reports.truncate(budget.saturating_sub(1).max(1));
+        let again: Vec<usize> = (0..MULTI_LAMPS.min(target.len())).map(|n| (self.round + n) % target.len()).collect();
+        self.round = (self.round + MULTI_LAMPS) % target.len();
+        for (wait, urgent) in self.waiting.iter_mut().zip(&urgency) { *wait = if *urgent > 0 { wait.saturating_add(1) } else { 0 }; }
+        for &k in reports.iter().flat_map(|r| &r.1).chain(&again) {
+            self.colors[k] = target[k];
+            self.waiting[k] = 0;
+        }
+        let mut out: Vec<_> = reports.into_iter().map(|r| r.2).collect();
+        if budget > 1 { out.push(multi(&again.iter().map(|&k| (k as u16, target[k])).collect::<Vec<_>>())); }
+        complete(out)
+    }
 }
 
 fn rgbi(lamp: &Lamp, color: Rgb) -> [u8; 4] {
@@ -268,7 +335,7 @@ mod tests {
         lamp.programmable = false;
         assert_eq!(rgbi(&lamp, Rgb(0, 128, 0)), [0, 0, 0, 16]);
         colors.push(rgbi(&lamp, Rgb(255, 255, 128)));
-        let reports = frame_reports(&colors, None);
+        let reports = frame_reports(&colors);
         assert_eq!(reports.len(), 2);
         assert_eq!(&reports[0][6..10], &[7, 0, 8, 32]);
         assert_eq!(&reports[1][19..23], &[0, 0, 0, 32]);
@@ -282,7 +349,7 @@ mod tests {
 
     #[test]
     fn uniform_frame_is_one_range_update() {
-        let r = frame_reports(&[[1, 2, 3, 1]; 319], None);
+        let r = frame_reports(&[[1, 2, 3, 1]; 319]);
         assert_eq!(r, vec![vec![5, 1, 0, 0, 0x3e, 0x01, 1, 2, 3, 1]]);
     }
 
@@ -292,7 +359,7 @@ mod tests {
         let mut c = vec![[9, 0, 0, 1], [0, 9, 0, 1], [0, 0, 9, 1]];
         c.extend([[5, 5, 5, 1]; 10]);
         c.push([7, 7, 7, 1]);
-        let r = frame_reports(&c, None);
+        let r = frame_reports(&c);
         assert_eq!(r.len(), 2);
         assert_eq!(r[0], vec![5, 0, 3, 0, 12, 0, 5, 5, 5, 1]);
         let m = &r[1];
@@ -306,26 +373,74 @@ mod tests {
     #[test]
     fn multi_updates_split_by_eight() {
         let c: Vec<_> = (0..20u8).map(|i| [i, 0, 0, 1]).collect();
-        let r = frame_reports(&c, None);
+        let r = frame_reports(&c);
         assert_eq!(r.iter().map(|m| m[1]).collect::<Vec<_>>(), vec![8, 8, 4]);
         assert_eq!(r.iter().map(|m| m[2]).collect::<Vec<_>>(), vec![0, 0, UPDATE_COMPLETE]);
     }
 
+    /// Applies reports the way the controller does.
+    fn apply(state: &mut [[u8; 4]], reports: &[Vec<u8>]) {
+        for r in reports {
+            if r[0] == RANGE_UPDATE {
+                let at = |o: usize| u16::from_le_bytes([r[o], r[o + 1]]) as usize;
+                for lamp in &mut state[at(2)..=at(4)] { lamp.copy_from_slice(&r[6..10]); }
+            } else {
+                for k in 0..r[1] as usize {
+                    let id = u16::from_le_bytes([r[3 + 2 * k], r[4 + 2 * k]]) as usize;
+                    state[id].copy_from_slice(&r[19 + 4 * k..23 + 4 * k]);
+                }
+            }
+        }
+    }
+
     #[test]
-    fn only_changed_lamps_are_sent() {
-        let before: Vec<_> = (0..40u8).map(|i| [i, 0, 0, 1]).collect();
-        assert!(frame_reports(&before, Some(&before)).is_empty(), "nothing changes: nothing is sent");
-        let mut after = before.clone();
-        after[3] = [9, 9, 9, 1];
-        after[30] = [8, 8, 8, 1];
-        let r = frame_reports(&after, Some(&before));
-        assert_eq!(r.len(), 1);
-        assert_eq!(&r[0][..7], &[4, 2, UPDATE_COMPLETE, 3, 0, 30, 0]);
-        // A long run of one colour in which a single lamp is new needs no range; a run of new ones does.
-        let mut one = vec![[5, 5, 5, 1]; 40];
-        one[7] = [1, 1, 1, 1];
-        let r = frame_reports(&[[5, 5, 5, 1]; 40], Some(&one));
-        assert_eq!((r.len(), r[0][0], r[0][1]), (1, MULTI_UPDATE, 1));
-        assert_eq!(frame_reports(&[[6, 5, 5, 1]; 40], Some(&one)), vec![vec![5, 1, 0, 0, 39, 0, 6, 5, 5, 1]]);
+    fn a_long_frame_is_spread_and_the_largest_changes_go_first() {
+        let start: Vec<_> = (0..319u32).map(|i| [(i % 200) as u8, 10, 0, 1]).collect();
+        let mut shown = Shown::default();
+        let mut lamps = vec![[0; 4]; 319];
+        apply(&mut lamps, &shown.advance(&start, |k| k < 102, 5));
+        assert_eq!(lamps, start, "the first frame is a whole one");
+        assert!(shown.advance(&start, |k| k < 102, 5).is_empty(), "nothing changes: nothing is sent");
+        // Every lamp drifts a little, sixteen keys jump.
+        let mut target: Vec<_> = start.iter().map(|c| [c[0], 14, 0, 1]).collect();
+        for c in &mut target[40..56] { c[2] = 200; }
+        let first = shown.advance(&target, |k| k < 102, 5);
+        assert_eq!(first.len(), 5);
+        assert_eq!(first.iter().map(|r| r[2]).collect::<Vec<_>>(), [0, 0, 0, 0, UPDATE_COMPLETE]);
+        apply(&mut lamps, &first);
+        assert_eq!(lamps[40..56], target[40..56], "the jump is in the first update");
+        let mut updates = 1;
+        loop {
+            let next = shown.advance(&target, |k| k < 102, 5);
+            if next.is_empty() { break; }
+            assert!(next.len() <= 5);
+            apply(&mut lamps, &next);
+            updates += 1;
+        }
+        assert_eq!(lamps, target, "every lamp arrives");
+        assert!(updates <= 11, "{updates} updates");
+    }
+
+    #[test]
+    fn a_waiting_lamp_gets_its_turn_beside_constant_large_changes() {
+        let mut target = vec![[0, 0, 0, 1]; 80];
+        for (i, c) in target.iter_mut().enumerate() { c[1] = i as u8; }
+        let mut shown = Shown::default();
+        let mut lamps = target.clone();
+        shown.advance(&target, |_| true, 2);
+        target[79][0] = 1;
+        let arrived = (0..200).find(|n| {
+            for (i, c) in target[..16].iter_mut().enumerate() { c[2] = if n % 2 == 0 { 100 + i as u8 } else { 0 }; }
+            apply(&mut lamps, &shown.advance(&target, |_| true, 2));
+            lamps[79] == target[79]
+        });
+        assert!(arrived.is_some_and(|n| n <= 10), "{arrived:?}");
+    }
+
+    #[test]
+    fn one_colour_is_one_range() {
+        let mut shown = Shown::default();
+        shown.advance(&[[5, 5, 5, 1]; 40], |_| true, 1);
+        assert_eq!(shown.advance(&[[6, 5, 5, 1]; 40], |_| true, 1), vec![vec![5, 1, 0, 0, 39, 0, 6, 5, 5, 1]]);
     }
 }
