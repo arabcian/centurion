@@ -15,6 +15,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - The scene list also shows the scenes that cannot be used for a search, greyed out with the reason, instead of looking empty.
 - **Apply to next tests** lines up with the All-core start row.
 
+### Fixed
+- **NVIDIA V/F curve with a VRAM overclock:** Apply no longer fails with "post-NVML CT mismatch". Some drivers drop every core offset when
+  the memory offset is set; the core curve is now written again and verified. An active VRAM offset is no longer cleared by the next Apply.
+- **After a failed Apply** the previous curve comes back together with its core cap when that cap was last set or released in Centurion.
+  Before, it always ended at stock.
+
 ### Changed
 - **Home, Processor card (Experimental look):** the dial, the curve and the CCD temperatures are Ryzen red on an AMD processor; on Intel they
   stay blue. The red adapts to the theme. With it, the zone past the temperature limit is amber, and the disc lights up at the limit.
