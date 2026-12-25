@@ -87,8 +87,9 @@ int main(int argc, char **argv) {
     CHECK(faultOf(event("igpu", "", "i915 0000:00:02.0: [drm] GPU HANG"), INTEL, "vk:0"));  // no address for the tested GPU
 
     // What the tool adds to the lines: old output without it reads as before.
-    Run timed = fed({R"j({"ev":"start","mode":"core","load":"exact","name":"RTX","bytes":1})j",
-                     R"j({"ev":"end","status":"device_lost","reason":"timeout","vk_result":2,"passes":1,"errors":0,"gpu_busy_pct":99.1,"submit_ms_max":104.2,"timing":"gpu","timing_invalid":0})j"});
+    Run timed = fed({R"j({"ev":"start","mode":"core","load":"exact","suite":2,"name":"RTX","bytes":1})j",
+                     R"j({"ev":"end","status":"device_lost","reason":"timeout","vk_result":2,"passes":1,"errors":0,"loads":{"exact":{"passes":1,"errors":0,"gpu_s":0.1}},"gpu_busy_pct":99.1,"submit_ms_max":104.2,"timing":"gpu","timing_invalid":0})j"});
+    CHECK(timed.suite == 2 && timed.loads.value("exact").toObject().value("passes").toInt() == 1);
     CHECK(timed.load == "exact" && timed.reason == "timeout" && timed.deviceLost && timed.timing.size() == 4 && timed.timing.value("gpu_busy_pct").toDouble() == 99.1);
     CHECK(ok.load.isEmpty() && ok.reason.isEmpty() && ok.timing.isEmpty());
 

@@ -3,7 +3,7 @@
 //!
 //!   centurion-gpustress list                                           JSON array of the Vulkan devices
 //!   centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s>
-//!   centurion-gpustress core --device <pci> --seconds <s> [--load classic|exact]
+//!   centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step]
 //!
 //! `vram` / `core` print one JSON object per line on stdout (`start`, `progress`, `error`, `end`);
 //! diagnostics go to stderr. Exit code: 0 pass, 1 errors found, 2 device lost, 3 init failure or bad
@@ -12,6 +12,7 @@
 mod cores;
 mod ctx;
 mod device;
+mod droop;
 mod exact;
 mod vram;
 
@@ -39,7 +40,9 @@ const LINES_PER_RUN: u32 = 200;
 #[derive(Default)]
 struct State { passes: u64, errors: u64, bytes_checked: u64, lines: u32, last_progress: f64,
     /// How long the submissions took, for `end`; None when none was measured.
-    gpu: Option<ctx::Measured> }
+    gpu: Option<ctx::Measured>,
+    /// The core test: what each load did.
+    loads: Vec<cores::Done> }
 
 impl State {
     /// At most one `progress` line per second.
@@ -81,6 +84,9 @@ fn end_with(status: &str, t: f64, st: &State, msg: &str, more: &[(&str, Value)])
         line["timing"] = json!(if m.gpu_clock { "gpu" } else { "host" });
         line["timing_invalid"] = json!(m.invalid);
     }
+    if !st.loads.is_empty() {
+        line["loads"] = st.loads.iter().map(|l| (l.name.to_string(), json!({"passes": l.passes, "errors": l.errors, "gpu_s": secs(l.gpu_s)}))).collect::<serde_json::Map<_, _>>().into();
+    }
     for (k, v) in more { line[*k] = v.clone(); }
     emit(&line);
     match status { "pass" => 0, "fail" => 1, "device_lost" => 2, "init_failed" => 3, _ => 4 }
@@ -111,10 +117,10 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     let vram = match argv.first().map(String::as_str) {
         Some("vram") => true,
         Some("core") => false,
-        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> | core --device <pci> --seconds <s> [--load classic|exact]".into()),
+        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> | core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step]".into()),
     };
     let (mut device, mut percent, mut seconds) = (None, None, None);
-    let mut load = cores::Kind::Classic;
+    let mut load = cores::Kind::Mix;
     let mut it = argv[1..].iter();
     while let Some(flag) = it.next() {
         let val = it.next().ok_or(format!("{flag} needs a value"))?;
@@ -122,7 +128,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--device" => device = Some(val.clone()),
             "--percent" if vram => percent = Some(val.parse::<u32>().map_err(|_| "--percent is not a number")?),
             "--seconds" => seconds = Some(val.parse::<u64>().map_err(|_| "--seconds is not a number")?),
-            "--load" if !vram => load = cores::Kind::parse(val).ok_or("--load must be classic or exact")?,
+            "--load" if !vram => load = cores::Kind::parse(val).ok_or("--load must be mix, classic, exact, droop or step")?,
             _ => return Err(format!("unknown argument {flag}")),
         }
     }
@@ -174,9 +180,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn load_is_for_the_core_test_and_classic_by_default() {
+    fn load_is_for_the_core_test_and_mix_by_default() {
         let args = |s: &str| parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
-        assert_eq!(args("core --device x --seconds 5").unwrap().load, cores::Kind::Classic);
+        assert_eq!(args("core --device x --seconds 5").unwrap().load, cores::Kind::Mix);
         assert_eq!(args("core --device x --seconds 5 --load classic").unwrap().load, cores::Kind::Classic);
         assert_eq!(args("core --load exact --device x --seconds 5").unwrap().load, cores::Kind::Exact);
         assert!(args("core --device x --seconds 5 --load power").is_err());

@@ -213,12 +213,13 @@ QStringList UndervoltDialog::evidenceText(int row, QString *tip, const char **in
     const Evidence &e = in_.evidence[v.evidence];
     const bool passed = v.state == Verdict::State::Passed;
     const bool same = uvplan::covers(plans_[row], e.curve, in_.start) && uvplan::covers(e.curve, plans_[row], in_.start);
-    *ink = passed ? theme::OK : theme::DANGER;
+    *ink = !passed ? theme::DANGER : e.weak ? theme::MUTED : theme::OK;
     const QString when = QLocale(i18n::effective()).toString(QDateTime::fromSecsSinceEpoch(e.t), QLocale::ShortFormat);
     QStringList lines;
     if (e.kind == Evidence::Kind::Pass) {
         lines << tr("Passed a %1 minute core test, %2.").arg(e.seconds / 60).arg(when);
         if (!same) lines << tr("That curve asked for at least as much as this one.");
+        if (e.weak) lines << tr("That was an older core test without sudden load changes. Run it again: the test now has them too.");
     } else {
         lines << (e.kind == Evidence::Kind::Crash ? tr("The machine went down during a core test, %1.").arg(when)
                   : e.kind == Evidence::Kind::Use ? tr("%1 GPU errors in %2 hours of use, the last %3.").arg(e.errors).arg(e.hours, 0, 'f', 1).arg(when)
@@ -245,10 +246,12 @@ void UndervoltDialog::advise() {
         for (int i = in_.start; i < in_.applied.size(); ++i) if (in_.applied[i].y() > in_.base[i].y() + uvplan::TOLERANCE) return true;
         return false;
     }();
-    testFirst_ = in_.canTest && raised && uvplan::judge(in_.applied, in_.evidence, in_.start).state == Verdict::State::Unknown;
+    const Verdict inUse = uvplan::judge(in_.applied, in_.evidence, in_.start);
+    const bool weak = inUse.state == Verdict::State::Passed && in_.evidence[inUse.evidence].weak;
+    testFirst_ = in_.canTest && raised && (inUse.state == Verdict::State::Unknown || weak);
     next_->setText(testFirst_ ? tr("Open GPU test") : tr("Choose it"));
     if (testFirst_) {
-        strip_->say(Mark::Watch, tr("The curve in use now has not been tested yet."), tr("Run the core test on it before you go lower."));
+        strip_->say(Mark::Watch, weak ? tr("The curve in use now passed only an older core test.") : tr("The curve in use now has not been tested yet."), tr("Run the core test on it before you go lower."));
         return;
     }
     const auto at = [this](int row) { return row >= 0 && row < steps_.size() ? mv(row) : QString(); };

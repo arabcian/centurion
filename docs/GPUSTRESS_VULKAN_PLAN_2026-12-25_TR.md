@@ -156,6 +156,11 @@ VRAM turlarından hesaplanan ortalama yazma + okuma hızı yaklaşık 544 GB/s (
 ve undervolt eğrisinde `classic` ile `exact` (10'ar dakika) da hatasız geçti; bunlar kullanıcının bildirimidir, çıktıları
 burada yok. AMD ve Intel'de ve kararsız olduğu bilinen bir eğride ölçüm yapılmadı; `exact` yükünün gerçek bir hatayı yakaladığı henüz görülmedi.
 
+**Faz 2 durumu (2026-12-25):** K3 (`droop`), K4 (`step`), `mix` (varsayılan) ve A9 (`suite`, `loads`) yazıldı; `power` (K2) gelene kadar
+payını `classic` alıyor. Dilimler en çok 12 s. Yalnız lavapipe'ta (yazılımsal Vulkan) denendi: bu, denetimin doğru çalıştığını gösterir;
+yükün gerilimi gerçekten düşürdüğünü göstermez. Bitiş ölçütü **açık**: bilinen kararsız bir eğride `classic` ile `mix`in hata bulma süresi
+gerçek kartta karşılaştırılmalı. K4'ün ölçütü (kaydedilen saat aralığı) de ölçülmedi.
+
 Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnini ve `centurion_tr.ts`
 çevirisini aynı değişiklikte günceller.
 

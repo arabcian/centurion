@@ -39,11 +39,11 @@ implemented and described here; the later phases are a proposal.
 ```
 centurion-gpustress list
 centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s>
-centurion-gpustress core --device <pci> --seconds <s> [--load classic|exact]
+centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|droop|step]
 ```
 
-- `--load` chooses the work of the core test: `classic` (§5, the default) or `exact` (§5a). The GUI and the
-  Intel undervolt search do not pass it. `vram` does not take it.
+- `--load` chooses the work of the core test: `mix` (§5d, the default) or one load alone: `classic` (§5), `exact` (§5a),
+  `droop` (§5b), `step` (§5c). The GUI and the Intel undervolt search do not pass it, so they run the mix. `vram` does not take it.
 
 - `<pci>` is the PCI address as in sysfs, e.g. `0000:01:00.0`. Devices are matched through
   `VK_EXT_pci_bus_info`; when a driver lacks it, by `vendorID`/`deviceID` against
@@ -60,11 +60,14 @@ centurion-gpustress core --device <pci> --seconds <s> [--load classic|exact]
 ```
 {"ev":"start","mode":"vram","pci":"…","name":"…","driver":"…","bytes":N,"chunks":K}
 {"ev":"progress","t":12.0,"passes":40,"bytes_checked":N,"errors":0}       ← at most once per second
-{"ev":"error","t":…,"pass":P,"pattern":"addr|walk1|walk0|solid|random|core|exact|exact_cpu","word":W,"expected":X,"actual":Y}
+{"ev":"error","t":…,"pass":P,"pattern":"addr|walk1|walk0|solid|random|core|exact|exact_cpu|droop|droop_cpu|step|step_cpu","word":W,"expected":X,"actual":Y}
 {"ev":"end","status":"pass|fail|stopped|device_lost|init_failed","t":…,"passes":P,"errors":E,"msg":"…","gpu_busy_pct":99.1,"submit_ms_max":104.2,"timing":"gpu","timing_invalid":0}
 ```
 
-- Fields are only ever added. `start` of the core test also has `"load":"classic|exact"`.
+- Fields are only ever added. `start` of the core test also has `"load":"mix|classic|exact|droop|step"` and `"suite":N`.
+- `suite` says how much a core test tries: 2 = droop and load steps are in it (the mix), 1 = not (one load alone, or a mix whose
+  droop load found no room for its table). Tools from before the field ran `classic` alone. It goes up when a later mix tries more.
+- `end` of the core test has `"loads":{"droop":{"passes":P,"errors":E,"gpu_s":S},…}`, one entry per load; the errors of its start-up runs included.
 - `gpu_busy_pct` (GPU timestamps only) and `submit_ms_max` in `end`: see §3a. `timing` says which clock measured (`gpu` or
   `host`), `timing_invalid` how many submissions could not be timed. They are a measurement, not part of the verdict.
 - `end` of a run that a Vulkan error ended has `vk_result` and `reason`: `device_lost`, `timeout` (status `device_lost`, but the driver
@@ -73,8 +76,8 @@ centurion-gpustress core --device <pci> --seconds <s> [--load classic|exact]
 
 - `expected` / `actual` are 32-bit values as `"0x%08x"` strings. For `core` mode `expected` is the
   reference run's value (see §5), not a mathematically known value.
-  With `--load exact`, `exact` lines have the integer unit's value as `expected` and the f32 result as `actual`;
-  `exact_cpu` lines have the end state the CPU computed and the one the GPU reported.
+  For the loads with known results, `exact`, `droop` and `step` lines have the integer unit's value as `expected` and the f32 result as `actual`;
+  `…_cpu` lines have the end state the CPU computed and the one the GPU reported.
 - At most 16 `error` lines per pass and 200 per run; `errors` in `progress` / `end` is the full count.
 - Diagnostics go to stderr, never stdout.
 - Exit code: 0 pass, 1 errors found, 2 device lost, 3 init failure or bad arguments, 4 stopped.
@@ -177,6 +180,43 @@ Goal: find wrong results without a reference run, so also a fault that repeats t
 - Not covered: rounding (every result is exact), f16 / f64, and anything the workload does not load. It is a check of
   correctness, not a power virus: much of its arithmetic is integer.
 
+## 5b. Core mode, `--load droop`
+
+Goal: a sudden rise of current, which makes the voltage sag. An undervolt has the least room for that, and a steady load never does it.
+
+- **Shape.** `cycles` times: `burst` steps of §5a, `workgroupBarrier`, `reads` dependent reads of a table that fits no cache,
+  `workgroupBarrier`. The barriers make a whole workgroup stop and start together. Workgroups are not in step with each other.
+- **Sweep.** Each pass has one pair of burst (16, 32 … 8192 steps) and reads (1, 2, 4, 8); 40 passes try them all, in an order that
+  jumps. Which period hurts differs from card to card and is **not** known here: the tool claims no resonance.
+- **Table.** A power of two of words, up to 256 MiB, at most a quarter of the free memory and at least 16 MiB. `T[i] = (i * A + C) mod size`
+  with `A % 4 == 1` and `C` odd is one cycle through every word, so reads never fall into a short loop. Written anew every 60 s.
+- **Check.** As §5a: the f32 chain follows the table, the integer chain computes the same words, and the CPU computes 64 of them.
+  A wrong word in the table therefore shows here too.
+- **Length.** One step and one stall (with 1 and 8 reads) are timed; the cycles of each pair are worked out for ~100 ms. A burst
+  that would not fit is cut, a GPU too slow for 8 reads gets fewer, and a pass over 250 ms halves the next ones until the next calibration.
+
+## 5c. Core mode, `--load step`
+
+Goal: the clock and voltage changes between idle and load, and partial load.
+
+- The work of §5a in pieces of 10–100 % of a calibrated run, each after the GPU was idle for 1–200 ms. Sizes and pauses come
+  from a fixed hash: the same every time. One submission at a time.
+- The pauses are intended: they are left out of `gpu_busy_pct`, and `step` alone reports none.
+
+## 5d. Core mode, `--load mix`
+
+- Every minute (or the whole test, when shorter) has the turns droop, classic, exact, droop, classic, step, so a turn is at most 12 s and a
+  test of 5 s has them all. Every load is made ready before the time starts, then again when its last calibration is 60 s old.
+
+| Test time | exact | classic | droop | step |
+|---|---|---|---|---|
+| up to 60 s | 20 % | 20 % | 40 % | 20 % |
+| under 30 min | 10 % | 30 % | 40 % | 20 % |
+| 30 min and more | 10 % | 35 % | 35 % | 20 % |
+
+- The shares are a first guess, to be changed when real cards show which load fails first.
+- Loads follow each other without a pause, except before `step` pieces and a new calibration.
+
 ## 6. Failure handling
 
 - `VK_ERROR_DEVICE_LOST` from any call: print `end` with `device_lost`, exit 2. Do not try to
@@ -206,10 +246,12 @@ Mirror `memtest.h`:
   record Incomplete (same idea as `STUCK_GRACE_S`).
 - Results: `$XDG_STATE_HOME/centurion/gpustress.json`, JSON array, newest 50, each with mode, pci,
   device name, size, seconds, passes, errors, verdict, and the GPU curve state in effect at start
-  (taken the same way Curve stability attributes states from `oc-journal.jsonl`); also `test_load`, `submissions` (the timing
-  fields of `end`) and `reason` when the tool gave them.
+  (taken the same way Curve stability attributes states from `oc-journal.jsonl`); also `test_load`, `suite`, `test_loads` (`loads` of `end`),
+  `submissions` (the timing fields of `end`) and `reason` when the tool gave them.
+- The undervolt planner and the profile list take a pass with `suite` under 2, or none, as weaker evidence: any pass of today's test is named
+  instead, the planner says so and asks for a new test of the curve in use. A failure counts the same whichever test found it.
 - Suggested defaults: VRAM 80 %, 10 min; Core 10 min. Text tells the user to run VRAM after a memory
-  offset change and Core after a core curve change, and that a pass is evidence, not proof.
+  offset change and Core after a core curve change, to save their work first, and that a pass is evidence, not proof.
 
 ## 8. Tests
 
@@ -221,9 +263,11 @@ Mirror `memtest.h`:
 - Fault injection behind a cargo feature `fault-inject` (off in release): after the write dispatch of
   pass 3, `vkCmdFillBuffer` flips one word; the integration test asserts exactly one `error` line with
   the right word index and `status == "fail"`, exit 1. Core mode: perturb one invocation's input for
-  one run; assert errors > 0. `--load exact`: pass 3 disturbs one word's f32 chain (the shader must find it), pass 5 both
+  one run; assert errors > 0. `exact`, `droop`, `step` and the mix: pass 3 disturbs one word's f32 chain (the shader must find it), pass 5 both
   chains of a sampled word (only the CPU's copy can); assert exactly those two `error` lines.
 - `exact`: every `a`, `b` pair with four `c`, fused and not, is exact on the CPU; the shader's samples equal the Rust copy.
+- `droop`: the table is one cycle; shader and Rust agree for several shapes; a wrong table word is found; every pair is swept; work fits the target.
+- `mix`: shares and turn lengths for each test time; on lavapipe every load runs in a 10 s test.
 - Calibration (`rescale`), the occupancy arithmetic and the VRAM batching are pure functions with unit tests.
 - CI installs lavapipe and sets `CENTURION_REQUIRE_LAVAPIPE`, so a missing device fails instead of skipping; it also runs `spirv-val`.
 - lavapipe is a CPU: it proves the results and the plumbing, and says nothing about a real GPU's occupancy, timing or faults.

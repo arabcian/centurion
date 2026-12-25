@@ -309,6 +309,9 @@ impl Ctx {
     /// Starts the occupancy measurement over: the start-up's single submissions are not the test.
     pub fn reset_meter(&self) { *self.meter.borrow_mut() = Meter::default(); }
 
+    /// The time until the next submission is a pause on purpose, not a gap to report.
+    pub fn pause(&self) { self.meter.borrow_mut().last_end = None; }
+
     /// The submissions since `reset_meter`; None when there was none.
     pub fn measured(&self) -> Option<Measured> {
         let m = self.meter.borrow();
