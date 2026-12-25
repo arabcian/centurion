@@ -254,7 +254,7 @@ void GpuStressBox::setKernelLog(bool live) {
 }
 
 void GpuStressBox::onFault(const QJsonObject &e) {
-    if (proc_ && gpustress::isGpuFault(e.value(QStringLiteral("kind")).toString(), e.value(QStringLiteral("code")).toInt(), vendorId_)) ++faults_;
+    if (proc_ && gpustress::faultOf(e, vendorId_, pci_)) ++faults_;
 }
 
 void GpuStressBox::chooseCore() {
@@ -378,6 +378,9 @@ QJsonObject GpuStressBox::record(const QString &verdict, qint64 seconds) const {
     if (curveRecord_.contains(QStringLiteral("fp"))) result[QStringLiteral("curve_fp")] = curveRecord_.value(QStringLiteral("fp"));
     if (curveRecord_.contains(QStringLiteral("values"))) result[QStringLiteral("curve_values")] = curveRecord_.value(QStringLiteral("values"));
     if (!kernelLive_) result[QStringLiteral("kernel_log")] = false;  // a pass without kernel events is weaker evidence
+    if (!run_state_.load.isEmpty()) result[QStringLiteral("test_load")] = run_state_.load;  // "load" is what NVML measured
+    if (!run_state_.timing.isEmpty()) result[QStringLiteral("submissions")] = run_state_.timing;
+    if (!run_state_.reason.isEmpty()) result[QStringLiteral("reason")] = run_state_.reason;
     if (const auto measured = load_.summary(); !measured.isEmpty()) result[QStringLiteral("load")] = measured;
     return result;
 }
@@ -399,7 +402,9 @@ void GpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
             tr("No errors. A pass is evidence, not proof: the curve may still fail under another load.").toHtmlEscaped());
     else if (v == gpustress::Verdict::Fail)
         text = QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER,
-            (run_state_.deviceLost
+            (run_state_.deviceLost && run_state_.reason == QLatin1String("timeout") && !run_state_.errors && !faults_
+                 ? tr("The GPU did not finish its work in time. The curve or offset in effect may be the cause, but so may the driver or another program using the GPU.")
+             : run_state_.deviceLost
                  ? tr("The GPU was lost during the test. The curve or offset in effect is not stable.")
                  : tr("GPU errors: %1 wrong result(s) from the test, %2 GPU error(s) in the kernel log. The curve or offset in effect is not stable.")
                        .arg(run_state_.errors).arg(faults_)).toHtmlEscaped());

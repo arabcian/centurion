@@ -15,6 +15,7 @@ struct Params {
     // fault-inject build only, else 0xffffffff: the invocation whose f32 chain / both chains start disturbed
     perturb: u32,
     perturb_both: u32,
+    lanes: u32,    // which of the four words of `perturb` start disturbed, one bit each
 }
 // count of all mismatches, then the first 16 as (word index, integer result, f32 result)
 struct Found { count: atomic<u32>, first: array<u32, 48> }
@@ -47,8 +48,10 @@ fn exact(@builtin(global_invocation_id) gid: vec3<u32>) {
     let lane = vec4<u32>(0u, 1u, 2u, 3u) + vec4<u32>(id * 4u);
     var t = hash4(lane ^ vec4<u32>(hash4(vec4<u32>(p.seed)).x));
     if id == p.perturb_both { t.x ^= 1u; }
+    // Every lane of the f32 chain has an input of its own that only the dispatch knows, so no compiler can prove
+    // the chains equal and drop one, in any lane.
     var s = t;
-    if id == p.perturb { s.x ^= 1u; }
+    if id == p.perturb { s ^= (vec4<u32>(p.lanes) >> vec4<u32>(0u, 1u, 2u, 3u)) & vec4<u32>(1u); }
     // The first step where the two disagreed, per lane: that is where the wrong bits can be read.
     var want = vec4<u32>(0u);
     var got = vec4<u32>(0u);

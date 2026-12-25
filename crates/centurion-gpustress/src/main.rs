@@ -38,8 +38,8 @@ const LINES_PER_RUN: u32 = 200;
 /// What `progress` and `end` report, and the caps on `error` lines.
 #[derive(Default)]
 struct State { passes: u64, errors: u64, bytes_checked: u64, lines: u32, last_progress: f64,
-    /// Occupancy (0..1) and longest submission (seconds) from GPU timestamps, for `end`; None when not measured.
-    gpu: Option<(f64, f64)> }
+    /// How long the submissions took, for `end`; None when none was measured.
+    gpu: Option<ctx::Measured> }
 
 impl State {
     /// At most one `progress` line per second.
@@ -70,12 +70,18 @@ impl State {
 fn secs(t: f64) -> f64 { (t * 1000.0).round() / 1000.0 }
 
 /// Prints the `end` line and returns the exit code that goes with `status`, so the two always agree.
-fn end(status: &str, t: f64, st: &State, msg: &str) -> i32 {
+fn end(status: &str, t: f64, st: &State, msg: &str) -> i32 { end_with(status, t, st, msg, &[]) }
+
+/// `end` with more fields.
+fn end_with(status: &str, t: f64, st: &State, msg: &str, more: &[(&str, Value)]) -> i32 {
     let mut line = json!({"ev": "end", "status": status, "t": secs(t), "passes": st.passes, "errors": st.errors, "msg": msg});
-    if let Some((busy, longest)) = st.gpu {
-        line["gpu_busy_pct"] = json!((busy * 10_000.0).round() / 100.0);
-        line["submit_ms_max"] = json!((longest * 10_000.0).round() / 10.0);
+    if let Some(m) = &st.gpu {
+        if let Some(busy) = m.busy { line["gpu_busy_pct"] = json!((busy * 10_000.0).round() / 100.0); }
+        line["submit_ms_max"] = json!((m.longest * 10_000.0).round() / 10.0);
+        line["timing"] = json!(if m.gpu_clock { "gpu" } else { "host" });
+        line["timing_invalid"] = json!(m.invalid);
     }
+    for (k, v) in more { line[*k] = v.clone(); }
     emit(&line);
     match status { "pass" => 0, "fail" => 1, "device_lost" => 2, "init_failed" => 3, _ => 4 }
 }
@@ -88,10 +94,14 @@ fn init_failed(msg: &str) -> ! {
 /// A Vulkan error after the test started. A lost device (or a hung one, see below) is itself a failed test and is not recreated;
 /// any other error ends the run as `init_failed` (not a verdict about the GPU).
 fn vk_end(e: vk::Result, t: f64, st: &State) -> i32 {
-    if e == vk::Result::ERROR_DEVICE_LOST { end("device_lost", t, st, "the device was lost") }
-    // A fence that never signals is a hung GPU, which under a curve is a failed test.
-    else if e == vk::Result::TIMEOUT { end("device_lost", t, st, "the GPU stopped responding") }
-    else { end("init_failed", t, st, &format!("Vulkan error: {e}")) }
+    let (status, reason, msg) = match e {
+        vk::Result::ERROR_DEVICE_LOST => ("device_lost", "device_lost", "the device was lost".to_string()),
+        // Work that does not finish in 10 s is a failed test, but `reason` keeps it apart: the driver has not
+        // said that the device is gone, and another program or the driver can be what holds it up.
+        vk::Result::TIMEOUT => ("device_lost", "timeout", "the GPU stopped responding".to_string()),
+        _ => ("init_failed", "vulkan_error", format!("Vulkan error: {e}")),
+    };
+    end_with(status, t, st, &msg, &[("reason", json!(reason)), ("vk_result", json!(e.as_raw()))])
 }
 
 #[derive(Debug)]

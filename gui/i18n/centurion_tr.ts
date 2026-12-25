@@ -13125,6 +13125,11 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         </message>
         <message>
             <location filename="../src/gpustressbox.cpp" line="282"/>
+            <source>The GPU did not finish its work in time. The curve or offset in effect may be the cause, but so may the driver or another program using the GPU.</source>
+            <translation>GPU işini zamanında bitirmedi. Bunun nedeni etkin eğri veya ofset olabilir; sürücü ya da GPU'yu kullanan başka bir program da olabilir.</translation>
+        </message>
+        <message>
+            <location filename="../src/gpustressbox.cpp" line="282"/>
             <source>The GPU was lost during the test. The curve or offset in effect is not stable.</source>
             <translation>Test sırasında GPU bağlantısı kesildi. Etkin eğri veya ofset kararlı değil.</translation>
         </message>

@@ -12,8 +12,35 @@ fn main() {
         let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|err| panic!("{}: {}", path.display(), err.emit_to_string(&src)));
         let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::PUSH_CONSTANT)
             .validate(&module).unwrap_or_else(|err| panic!("{}: {err:?}", path.display()));
-        let words = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
+        let mut words = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
+        relax_atomics(&mut words);
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         fs::write(Path::new(&out).join(path.file_stem().unwrap()).with_extension("spv"), bytes).unwrap();
     }
+}
+
+/// naga 22 writes `atomicAdd` with the memory semantics UniformMemory (0x40) and no ordering bit, which Vulkan
+/// forbids (VUID-StandaloneSpirv-MemorySemantics-10871: a storage class needs Acquire / Release). WGSL atomics are relaxed, so
+/// the operand of every OpAtomicIAdd becomes a new constant 0. Nothing else uses it, and other constants stay.
+fn relax_atomics(words: &mut Vec<u32>) {
+    const OP_TYPE_INT: u32 = 21;
+    const OP_CONSTANT: u32 = 43;
+    const OP_FUNCTION: u32 = 54;
+    const OP_ATOMIC_IADD: u32 = 234;
+    let zero = words[3];  // the header's bound: the first free id
+    let (mut uint, mut functions) = (None, None);
+    let mut i = 5;
+    while i < words.len() {
+        let (op, len) = (words[i] & 0xffff, (words[i] >> 16) as usize);
+        match op {
+            OP_TYPE_INT if words[i + 2] == 32 && words[i + 3] == 0 => uint = Some(words[i + 1]),
+            OP_FUNCTION if functions.is_none() => functions = Some(i),
+            OP_ATOMIC_IADD => words[i + 5] = zero,  // type, result, pointer, scope, semantics, value
+            _ => {}
+        }
+        i += len;
+    }
+    let (uint, at) = (uint.expect("a u32 type"), functions.expect("a function"));
+    words.splice(at..at, [4 << 16 | OP_CONSTANT, uint, zero, 0]);
+    words[3] += 1;
 }

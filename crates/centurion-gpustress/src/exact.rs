@@ -4,6 +4,7 @@
 use crate::cores::{supported, Load, Wrong, GROUP, INVOCATIONS, NO_PERTURB};
 use crate::ctx::{self, Buf, Ctx, Mem, DEPTH, REGION};
 use ash::vk;
+use std::time::Instant;
 
 const SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/exact.spv"));
 /// Invocations whose end state the CPU computes too, one per 65536; which ones changes with the seed. Few
@@ -70,7 +71,7 @@ impl Exact {
     pub fn new(ctx: Ctx) -> Result<Exact, vk::Result> {
         if !supported(&ctx) { return Err(vk::Result::ERROR_FEATURE_NOT_PRESENT); }
         let dy = vk::DescriptorType::STORAGE_BUFFER_DYNAMIC;
-        let (dsl, layout) = ctx.layout(&[dy, dy], 20)?;
+        let (dsl, layout) = ctx.layout(&[dy, dy], 24)?;
         let host = || ctx.buffer(REGION * DEPTH as u64, vk::BufferUsageFlags::STORAGE_BUFFER, Mem::Host);
         let (found, samples) = (host()?, host()?);
         let set = ctx.sets(dsl, &[dy, dy], 1)?[0];
@@ -79,7 +80,7 @@ impl Exact {
         Ok(Exact { ctx, set, layout, pipeline, found, samples, want: Default::default() })
     }
 
-    fn record(&self, d: &ash::Device, cmd: vk::CommandBuffer, slot: usize, params: [u32; 5]) {
+    fn record(&self, d: &ash::Device, cmd: vk::CommandBuffer, slot: usize, params: [u32; 6]) {
         let offset = slot as u32 * REGION as u32;
         // SAFETY: recording into a command buffer `Ctx::send` has begun, with handles made by `new`.
         unsafe {
@@ -90,51 +91,62 @@ impl Exact {
         }
     }
 
-    /// Submits pass `pass` with the data of `seed`.
-    fn submit(&mut self, pass: u64, n: u32, seed: u32) -> Result<(), vk::Result> {
-        let slot = (pass % DEPTH as u64) as usize;
+    /// Submits a checked run in `slot`. `disturb` is (f32 chain only, both chains, lanes of the first).
+    fn submit(&mut self, slot: usize, n: u32, seed: u32, disturb: (u32, u32, u32)) -> Result<(), vk::Result> {
         self.want[slot] = expected(seed, n);
         self.found.set(ctx::word(slot, 0), 0);
         // Left at values no pass expects, so a dispatch that never ran does not look like a correct one.
         for (k, &(_, want)) in self.want[slot].iter().enumerate() {
-            let k = k / 4 * 8 + k % 4;
-            self.samples.set(ctx::word(slot, k), !want);
-            self.samples.set(ctx::word(slot, k + 4), !want);
+            for at in places(k) { self.samples.set(ctx::word(slot, at), !want); }
         }
-        let (one, both) = perturbed(pass, seed);
-        self.ctx.send(slot, |d, cmd| self.record(d, cmd, slot, [n, seed, sampled(seed), one, both]))
+        let (one, both, lanes) = disturb;
+        self.ctx.send(slot, |d, cmd| self.record(d, cmd, slot, [n, seed, sampled(seed), one, both, lanes]))
+    }
+
+    /// The findings of the finished run in `slot`.
+    fn findings(&self, slot: usize) -> Vec<Wrong> {
+        let (count, first) = self.found.mismatches(slot);
+        let mut cpu = Vec::new();
+        for (k, &(word, want)) in self.want[slot].iter().enumerate() {
+            let [s, t] = places(k).map(|at| self.samples.get(ctx::word(slot, at)));
+            if s == want && t == want { continue; }
+            // Chains that differ are the shader's to count; only its first 16 say which words those were, so beyond
+            // that it is taken at its word. A sample it did not report (a lost write) counts here.
+            if s != t && (count as usize > first.len() || first.iter().any(|f| f[0] == word as u64)) { continue; }
+            cpu.push([word as u64, want as u64, if s != want { s } else { t } as u64]);
+        }
+        vec![("exact", count, first), ("exact_cpu", cpu.len() as u32, cpu)]
     }
 }
+
+/// Where sample `k` is in a region: the end state of its f32 chain and of its integer chain.
+fn places(k: usize) -> [usize; 2] { let at = k / 4 * 8 + k % 4; [at, at + 4] }
 
 impl Load for Exact {
     fn ctx(&self) -> &Ctx { &self.ctx }
 
-    fn timed(&self, n: u32, seed: u32) -> Result<f64, vk::Result> {
-        self.ctx.submit(|d, cmd| self.record(d, cmd, 0, [n, seed, sampled(seed), NO_PERTURB, NO_PERTURB]))
+    /// Checked like any other run: a fault does not wait for the calibration to end.
+    fn timed(&mut self, n: u32, seed: u32) -> Result<(f64, Vec<Wrong>), vk::Result> {
+        let t = Instant::now();
+        self.submit(0, n, seed, (NO_PERTURB, NO_PERTURB, 0))?;
+        self.ctx.wait(0, t)?;
+        Ok((t.elapsed().as_secs_f64(), self.findings(0)))
     }
 
     /// The data changes every pass: nothing has to be run twice to be compared.
-    fn send(&mut self, pass: u64, n: u32, _seed: u32) -> Result<(), vk::Result> { self.submit(pass, n, pass as u32 + 1) }
-
-    fn wrong(&self, pass: u64) -> Vec<Wrong> {
-        let slot = (pass % DEPTH as u64) as usize;
-        let (count, first) = self.found.mismatches(slot);
-        let mut cpu = Vec::new();
-        for (k, &(word, want)) in self.want[slot].iter().enumerate() {
-            let k = k / 4 * 8 + k % 4;
-            let (s, t) = (self.samples.get(ctx::word(slot, k)), self.samples.get(ctx::word(slot, k + 4)));
-            // Where the two chains differ the shader has counted the word already.
-            if s == t && s != want { cpu.push([word as u64, want as u64, s as u64]); }
-        }
-        vec![("exact", count, first), ("exact_cpu", cpu.len() as u32, cpu)]
+    fn send(&mut self, pass: u64, n: u32, _seed: u32) -> Result<(), vk::Result> {
+        let seed = pass as u32 + 1;
+        let (one, both) = perturbed(pass, seed);
+        self.submit((pass % DEPTH as u64) as usize, n, seed, (one, both, 1))
     }
+
+    fn wrong(&self, pass: u64) -> Vec<Wrong> { self.findings((pass % DEPTH as u64) as usize) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::device;
-    use std::time::Instant;
 
     /// The premise: every a * b + c the test can ask for is exact in f32, fused or not.
     #[test]
@@ -169,15 +181,38 @@ mod tests {
         let gpus = device::list(&instance).unwrap();
         let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else { eprintln!("skipped: no CPU Vulkan device"); return; };
         let mut rig = Exact::new(Ctx::new(&instance, gpu).unwrap()).unwrap();
-        // Passes from 8 on: the fault-inject build disturbs 2 and 4.
-        for (pass, n, seed) in [(8, 1, 1), (9, 2, 5), (10, 333, 70_001), (11, 64, u32::MAX)] {
+        fn run(rig: &mut Exact, slot: usize, n: u32, seed: u32, disturb: (u32, u32, u32)) {
             let t = Instant::now();
-            let slot = (pass % DEPTH as u64) as usize;
-            rig.submit(pass, n, seed).unwrap();
+            rig.submit(slot, n, seed, disturb).unwrap();
             rig.ctx.wait(slot, t).unwrap();
-            for (pattern, count, first) in rig.wrong(pass) { assert_eq!((count, first), (0, vec![]), "{pattern} n {n} seed {seed}"); }
-            rig.want[slot] = expected(seed, n + 1);
-            assert_eq!(rig.wrong(pass)[1].1, SAMPLES * 4);
         }
+        const NONE: (u32, u32, u32) = (NO_PERTURB, NO_PERTURB, 0);
+        for (slot, n, seed) in [(2, 1, 1), (0, 2, 5), (1, 333, 70_001), (2, 64, u32::MAX)] {
+            run(&mut rig, slot, n, seed, NONE);
+            for (pattern, count, first) in rig.findings(slot) { assert_eq!((count, first), (0, vec![]), "{pattern} n {n} seed {seed}"); }
+            rig.want[slot] = expected(seed, n + 1);
+            assert_eq!(rig.findings(slot)[1].1, SAMPLES * 4);
+        }
+        // Each lane alone: its f32 chain is really its own. The word is a sampled one, and is counted once.
+        let id = (2 << 16) | sampled(9);
+        for lane in 0..4 {
+            run(&mut rig, 0, 50, 9, (id, NO_PERTURB, 1 << lane));
+            let found = rig.findings(0);
+            assert_eq!((found[0].1, found[0].2[0][0], found[1].1), (1, (id * 4 + lane) as u64, 0), "lane {lane}");
+        }
+        // Both chains alike: only the CPU sees it.
+        run(&mut rig, 0, 50, 9, (NO_PERTURB, id, 0));
+        let found = rig.findings(0);
+        assert_eq!((found[0].1, found[1].1, found[1].2[0][0]), (0, 1, id as u64 * 4));
+        // A sample that never arrived, in one chain or in both, without a word from the shader.
+        for lost in [&[0][..], &[1], &[0, 1]] {
+            run(&mut rig, 0, 50, 9, NONE);
+            let (word, want) = rig.want[0][5];
+            for &l in lost { rig.samples.set(ctx::word(0, places(5)[l]), !want); }
+            let found = rig.findings(0);
+            assert_eq!((found[0].1, &found[1].2[..]), (0, &[[word as u64, want as u64, !want as u64]][..]), "{lost:?}");
+        }
+        // The calibration's runs are checked as well.
+        assert!(rig.timed(10, 3).unwrap().1.iter().all(|w| w.1 == 0));
     }
 }

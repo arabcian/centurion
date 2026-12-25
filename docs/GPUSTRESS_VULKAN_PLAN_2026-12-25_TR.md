@@ -65,7 +65,7 @@ ile 7/7 geçti; `--features fault-inject` ile de 7/7 geçti. Gerçek GPU'da öl�
 | B7 | Tam yükte kart en yüksek saatinde değildir; hata %40-60 yükte çıkabilir | OCCT geliştiricisi (üretici iddiası) | **K4** ara yükleri de kapsamalı |
 | B8 | Yazmaç işine önbellek ve bellek erişimi eklemek toplam gücü artırıyor; fazlası bekleme yaratıp düşürüyor | FIRESTARTER 2 (CPU ölçümü) | **K2** karışımı ayarlanabilir olmalı; GPU'da ölçülmeli |
 | B9 | GDDR6'da veri yolu ters çevirme (DBI) ve CRC var | Micron TN-ED-03 | Tümü 0 / tümü 1 deseni hatta beklenen geçişi yaratmayabilir. CRC hatasında yeniden deneme yapıldığı ikincil kaynaklarda geçiyor, birincil kaynakla doğrulanamadı |
-| B10 | Sürücü sınırları: amdgpu kuyruk zaman aşımı 2000 ms; Intel xe iş zaman aşımı 5000 ms, öncelik devri 640 ms | Linux çekirdek belgeleri ve Kconfig | Gönderim hedefi 100 ms kalmalı, üst sınır 500 ms'den 250 ms'ye inmeli |
+| B10 | Sürücü sınırları: amdgpu kuyruk zaman aşımı güncel belgede tüm kuyruklar için 2000 ms, 6.14 belgesinde compute için 60 000, diğerleri için 10 000 ms; Intel xe iş zaman aşımı 5000 ms, öncelik devri 640 ms | Linux çekirdek belgeleri ve Kconfig | Gönderim hedefi 100 ms kalmalı, üst sınır 500 ms'den 250 ms'ye inmeli |
 
 ## 3. K1 prototipinin sonucu
 
@@ -165,7 +165,9 @@ Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnin
 - **naga sürümü:** Kullanılan 22.1 `f16` desteklemiyor. 31.0.1'de `SHADER_FLOAT16` ve `COOPERATIVE_MATRIX`
   var, ama Rust 1.87 istiyor (crate bugün 1.77). Yalnızca X1 için gerekli.
 - **Derleyici iyileştirmesi:** Sürücü K1'deki iki hesabı birleştirirse float/tamsayı karşılaştırması anlamsız
-  kalabilir. Bu nedenle CPU'da hesaplanan örnekler zorunludur.
+  kalabilir. CPU'da hesaplanan örnekler ortak
+  hatayı bulur, ama doğru sonuç veren birleşik hesabı ayırt edemez. Bu yüzden her şeridin başlangıcı ayrı bir çalışma
+  zamanı değerine bağlıdır; sürücünün makine kodu gerçek kartta ölçülmedi.
 - **Karar verildi (2026-12-25):** Faz 1'i, o araçların kaynağını açmayan yeni bir oturum yazdı. Proje sahibi aynı gün sonraki
   işler için kaynak okumaya izin verdi; kod alınırsa ya da Rust'a taşınırsa o aracın lisansı ve atıf şartı yine geçerlidir.
 
