@@ -99,7 +99,7 @@ fn known_load_passes(load: &str) -> Option<Value> {
     assert_eq!(lines[0]["suite"], 1, "one load is not the whole suite");
     assert!(lines.iter().all(|l| l["ev"] != "error"), "{lines:?}");
     let end = end(&lines).clone();
-    assert_eq!((end["status"].as_str(), code), (Some("pass"), 0));
+    assert_eq!((end["status"].as_str(), code), (Some("pass"), 0), "{lines:?}");
     assert!(end["passes"].as_u64().unwrap() > 0);
     assert_eq!(end["loads"][load]["passes"], end["passes"]);
     Some(end)
