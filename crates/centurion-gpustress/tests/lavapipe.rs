@@ -4,17 +4,31 @@
 use serde_json::Value;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
 
 const BIN: &str = env!("CARGO_BIN_EXE_centurion-gpustress");
 
-fn cpu_device() -> Option<String> {
+/// The one CPU "GPU", for one test at a time. Run side by side the tools starve each other of cores: on a 4-core CI
+/// runner a first submission then overran the 10 s fence timeout ("device_lost"), or was called too slow.
+static GPU: Mutex<()> = Mutex::new(());
+
+/// Its PCI id, holding the device until it is dropped.
+struct Device(String, #[allow(dead_code)] MutexGuard<'static, ()>);
+
+impl std::ops::Deref for Device {
+    type Target = str;
+    fn deref(&self) -> &str { &self.0 }
+}
+
+fn cpu_device() -> Option<Device> {
+    let guard = GPU.lock().unwrap_or_else(|poisoned| poisoned.into_inner());  // a failed test does not fail the rest
     let out = Command::new(BIN).arg("list").output().unwrap();
     let list: Vec<Value> = serde_json::from_slice(&out.stdout).expect("`list` prints a JSON array");
     let pci = list.iter().find(|d| d["type"] == "cpu").map(|d| d["pci"].as_str().unwrap().to_string());
     // CI installs lavapipe and sets this: there, a skipped test would be a silent pass.
     assert!(pci.is_some() || std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_none(), "no CPU Vulkan device");
     if pci.is_none() { eprintln!("skipped: no CPU Vulkan device (install Mesa lavapipe)"); }
-    pci
+    pci.map(|pci| Device(pci, guard))
 }
 
 /// stdout lines (parsed), exit code, stderr.
