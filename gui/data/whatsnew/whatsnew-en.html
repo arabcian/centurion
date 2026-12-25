@@ -1,102 +1,112 @@
 <html>
 <body>
-<h2>What's new in Centurion Experimental 2026.12.0</h2>
+<h2>What's new in Centurion Experimental 2026.12.1</h2>
+<p>Everything from the last week, 18 to 25 December 2026.</p>
 
-<h3>A name and a version of its own</h3>
-<p>The experimental branch is now packaged as <b>Centurion Experimental</b> and takes its version from the date
-(year.month.build). It cannot be installed next to the <i>centurion</i> package; one replaces the other. Your settings,
-Scenes and presets stay in place.</p>
-
-<h3>New interface</h3>
-<ul>
-<li>A centred navigation bar at the top and symmetric cards on every page.</li>
-<li>Overview and Health fit a 1844×852 window without scrolling.</li>
-</ul>
-
-<h2>From Centurion 0.9.1</h2>
-<p>Everything new from 20 to 23 December 2026.</p>
-
-<h3>Important: approve your presets</h3>
+<h3 class="important">Important: approve your presets and scenes</h3>
 <p><b>Why it matters.</b> Centurion writes to your processor, graphics card, firmware and kernel as the administrator. Your
 presets and scenes are ordinary files in your home folder, so any program you run could change them. That is why only values
 <b>you</b> approved, in the window unlocked with your PIN, are applied automatically. An approval covers exactly those
 values: if you edit a preset, or an update checks a setting differently, it has to be approved once more.</p>
 <p><b>What happens without it.</b> Changing the charger, logging in, waking up, starting a game or using a shortcut cannot ask you
 anything. Steps that are not approved are refused, so a scene is applied only in part, and startup keeps using its older copy.</p>
-<p><b>How to approve.</b> Press <b>Waiting for approval…</b> below (also in <b>Optimizations</b>). It lists every preset and scene
-that waits, and why. Unlock Centurion with your PIN (the lock button at the top), then:</p>
+<p><b>How to approve.</b> Press <b>Review and approve…</b> above (also in <b>Optimizations</b>, as <b>Waiting for approval</b>).
+The list says what waits, and why:</p>
 <ol>
-<li><b>Optimizations preset:</b> pick it in <b>Optimizations</b>, press <b>Apply preset</b> and answer <b>Yes</b>. This also covers
-the game preset (★).</li>
-<li><b>Scene:</b> apply it once from the <b>Scenes</b> tab. This approves its firmware limits, CPU curve, fan curve,
-keyboard settings, commands and preset together.</li>
-<li><b>Startup preset:</b> startup uses its own copy. Load the preset in <b>Optimizations</b> and press <b>Apply at boot</b>
-(administrator password).</li>
+<li><b>Optimizations presets:</b> press <b>Approve presets…</b> in the list. You see every value, and what changed since your last approval.
+Approve several at once; nothing is applied by this. If you see a change you did not make, do not approve it.</li>
+<li><b>Scenes:</b> apply each one once from the <b>Scenes</b> page while Centurion is unlocked. This approves its firmware limits, CPU curve,
+fan curve, keyboard settings, commands and preset together.</li>
+<li><b>Startup preset:</b> startup uses its own copy. In <b>Optimizations → Presets</b>, turn <b>Written at every boot</b> off and on again
+(Classic: <b>Apply at boot</b>). It asks for the administrator password.</li>
 <li><b>Advanced Ryzen settings</b> (Curve Shaper, PBO limits): test them on <b>CPU Curve</b> in each power mode you use and
 keep them with the approval box checked.</li>
 </ol>
-<p><b>After this update,</b> apply these scenes once by hand: scenes that set both CPU and GPU power limits, and scenes with
-stored keyboard settings (built-in lighting profile, brightness or 4-zone colours). The latter no longer need administrator rights in
-Lighting.</p>
 
-<h3>Scenes and notifications</h3>
+<h3 class="important">Important: also do this once</h3>
 <ul>
-<li>The scene list is a grid of pictures: sixteen drawn icons, any colour, and marks for charger, battery and lock.</li>
-<li>Notifications show the scene's picture and whether it was applied fully. Power mode changes, Fn+Q included, have one too;
-<b>Health → Notifications…</b> turns them off.</li>
-<li>A scene can use the Copilot key: <b>Copilot + F1</b> to <b>F12</b>.</li>
-<li>A scene with the NVIDIA GPU off still applies its CPU limits. A failing lighting step or closing command no longer undoes the scene.</li>
-<li>Scenes started by a game include what they inherit, and thermal control goes on after the game.</li>
+<li><b>Renew a four-digit PIN.</b> New PINs have 6 to 12 digits, or are a passphrase of 12 to 64 characters. An old one keeps working, but
+it is all that stands between a program on your computer and your hardware limits. Press <b>Change PIN…</b> above.</li>
+<li><b>Restart the computer</b> if you use the boot services or the network guard. Until then they run the old version.</li>
+<li><b>Boot services now depend on the boot guard.</b> If it cannot start, no boot preset is applied. When Home says that boot presets
+are paused, fix the cause first, usually an undervolt that is too deep, then press <b>Resume boot presets</b>.</li>
+<li><b>Your own copy of the polkit rules</b> in <code>/etc/polkit-1/rules.d/49-centurion.rules</code> overrides the new, stricter ones.
+Remove it, or compare it with the installed file. If you never made one, there is nothing to do.</li>
 </ul>
 
-<h3>Keyboard lighting</h3>
+<h3>Optimize: a new page</h3>
 <ul>
-<li>The drawing is your real keyboard: its layout is detected (Turkish included) and can be chosen by hand with <b>Key legends</b>.</li>
-<li>Effects continue on the rear and front light strips. Every sound effect was reworked, the beat is followed through missing
-kicks, and switching effects fades. New screen effect: <b>Rain glass</b>.</li>
-<li>Resource Reactive: choose each strip light on its own, and fill rows from the middle to both sides.</li>
-<li>Screen effects and global shortcuts work again on KDE Wayland. Live effects come back after sleep.</li>
+<li>Four views on one frame: <b>Settings</b>, <b>Autotune</b>, <b>Presets</b> and <b>History</b>. Every setting says in plain words what it does and what
+the calibration measured for it on this computer.</li>
+<li>Changes wait until you press Apply. Risky ones are tried for 20 seconds and go back by themselves unless you press <b>Keep</b>.</li>
+<li><b>Undo last change</b>, and a history of every change, whoever made it.</li>
+<li>Applying a preset now makes the system exactly that preset: what it does not name goes back to stock.</li>
+<li>33 more kernel, network and storage settings, and an NPU power mode.</li>
 </ul>
 
-<h3>Processor, graphics and memory</h3>
+<h3>Calibration and Autotune</h3>
 <ul>
-<li><b>GPU Curve:</b> the <b>Undervolt planner…</b> starts from a goal, lists the voltages that can hold that clock, remembers which ones
-passed or failed your GPU tests and names the next one to try. Many fixes to saving, loading and undoing curves; a revert that fails tries again.</li>
-<li><b>CPU Curve:</b> saving asks which offsets you mean, unsaved edits are kept, and the reason is shown when a table is off.</li>
-<li><b>CPU test:</b> six more stress workloads, a load larger than the cache, and your own test command in CO Search.</li>
-<li><b>Intel undervolt:</b> every register was checked again, reset restores all settings, the temperature alarm is stricter,
-and <b>Stock and current values…</b> compares them. Not yet run on an Intel processor.</li>
-<li><b>Memory:</b> more timings, refresh modes, voltages and drive strengths, read from the module in use.</li>
+<li>A new calibration window: leave it to the automatic choice, or pick the groups to measure. Bars show which ones need data most.</li>
+<li>The daily disk write limit is planned for and no longer ends the calibration. Fans run at full speed only if you ask for it.</li>
+<li>Results open with a chart that says better or worse, and how sure that is.</li>
+<li>Autotune shows each change with its reason; single changes can be left out.</li>
+<li>Fixed: <b>Calibrate now</b> did nothing while a preset was active, and some runs ended with "restore incomplete".</li>
 </ul>
 
-<h3>Optimizations, Autotune and calibration</h3>
+<h3>Processor and graphics</h3>
 <ul>
-<li>33 more kernel, network and storage settings, an NPU power mode, and recommended sysctl values in <b>Configuration files</b>.</li>
-<li>Autotune uses more of what calibration measured, predicts the gain from the final plan, and shows the risk, support and undo of
-each recommendation.</li>
-<li>A crash or a closed terminal no longer leaves calibration test values in effect.</li>
-<li>Game launches can record frame times with MangoHud and compare both sides of an A/B test.</li>
+<li><b>GPU Curve:</b> the <b>Undervolt planner…</b> starts from a goal, remembers which voltages passed or failed your GPU tests and names the
+next one to try. If the machine goes down during a test, the next start records it as a failure.</li>
+<li><b>CPU Curve:</b> live readings stay in place on every tab, saving asks which offsets you mean, and unsaved edits are kept.</li>
+<li><b>CPU test:</b> six more stress workloads, and your own test command in CO Search.</li>
+<li><b>Fan curve:</b> ready-made and saved curves, <b>Quieter</b> and <b>Cooler</b>, undo, and a key that switches to the Custom profile.</li>
+<li><b>Memory timings:</b> the editor names every value it will write and marks what differs.</li>
+<li><b>Intel undervolt:</b> every register was checked again. Not yet run on an Intel processor.</li>
 </ul>
 
-<h3>Health Center</h3>
+<h3>Scenes</h3>
 <ul>
-<li><b>Misc</b> (formerly Testing) can save its settings as presets and load one at every startup.</li>
-<li>New tests: automatic A/B battery comparison for PCIe settings, drive latency, NVMe load and temperatures, power limits for up to
-an hour, and sleep and wake cycles. A live PCIe or NVMe change returns by itself unless you keep it.</li>
-<li><b>Feature support</b> lists the programs and libraries Centurion uses and what is missing.</li>
-<li>Hardware errors name the memory controller or Data Fabric when the record does.</li>
+<li><b>App and game rules</b> can use every saved scene. When the app closes, the scene that was active before comes back, also one you
+applied by hand.</li>
+<li><b>Scene options</b> is a new window: layers, devices, actions and adaptive control on one grid.</li>
+<li>Scenes have pictures, and notifications say whether a scene was applied fully. A scene can use <b>Copilot + F1</b> to <b>F12</b>.</li>
+<li>Fixed: changing the scene during the CPU stress test, and the brightness after a scene that turns HDR off.</li>
 </ul>
 
-<h3>Interface and speed</h3>
+<h3>Health and diagnostics</h3>
 <ul>
-<li>Experimental look: new Home, Scenes, CPU and GPU Curve, Firmware and Health pages that use the whole window, long pages split into
-tabs, and command output as tables that can be copied.</li>
-<li>Your own accent colour on any theme, and three new themes: Praetorian, Carbon and Porcelain.</li>
-<li>Waiting in the tray takes about half the private memory. An open window with steady temperatures needs a tenth of the work.</li>
-<li>Fixed: crashes when Home's live sensors are hidden, on exit during the approval check, and when a health report and the window asked
-for a device name at the same moment.</li>
-<li>Many remaining texts are translated to Turkish.</li>
+<li><b>System Information</b> is a new page with everything about this computer, ready to copy for a support request.</li>
+<li><b>Boot history</b> tells what happened in each session. <b>Live measurements</b> say what they mean, and several can run at once.</li>
+<li><b>Misc</b> (formerly Testing) saves its settings as presets, with new tests for PCIe, NVMe, power limits and sleep.</li>
+<li>Errors you marked reviewed are no longer announced at every start.</li>
 </ul>
+
+<h3>Lighting</h3>
+<ul>
+<li>The drawing is your real keyboard, its layout detected, Turkish included. Effects continue on the rear and front light strips.</li>
+<li>Every sound effect was reworked. Screen effects and global shortcuts work again on KDE Wayland.</li>
+</ul>
+
+<h3>Look and speed</h3>
+<ul>
+<li>A centred bar at the top, symmetric cards, and tabs that no longer move the page. New icons for the app, scenes and power modes.</li>
+<li>The tray menu is a card that opens at the icon and stays open after a choice.</li>
+<li>20 futuristic themes replace the pastel ones; a saved pastel theme opens as its successor. All palettes have more contrast, without
+bands in the gradients.</li>
+<li>Refresh intervals can be set in <b>Preferences</b> on Home, from 0.5 to 10 seconds.</li>
+<li>Far less work and memory while hidden in the tray. Fixed: the open Scenes page kept a processor thread busy.</li>
+</ul>
+
+<h3>Security</h3>
+<ul>
+<li>The PIN unlock belongs to the window alone; programs that Centurion starts cannot use it.</li>
+<li>Changes to the network guard and to system settings ask for the administrator password every time.</li>
+<li>The fan guard returns the fans to Auto also while the window is locked, and when no temperature can be read.</li>
+</ul>
+
+<h3>Its own package</h3>
+<p>The experimental branch is packaged as <b>Centurion Experimental</b> and counts by date: year.month.build. It replaces the
+<i>centurion</i> package; settings, scenes and presets stay in place.</p>
 
 <p>Some of the hardware features above were tested only in simulation so far. The full list is in <code>CHANGELOG.md</code>.</p>
 </body>

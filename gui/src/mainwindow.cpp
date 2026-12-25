@@ -319,9 +319,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     // The dGPU can come back after start-up (iGPU-only → Default, "Bring NVIDIA back").
     connect(home_, &HomeTab::dgpuRestored, this, &MainWindow::ensureNvidiaTab);
     connect(home_, &HomeTab::setupWizardRequested, this, [this] { FirstRunWizard::showFor(this); });
-    connect(home_, &HomeTab::whatsNewRequested, this, [this] { whatsnew::show(this, false, [this] { showApprovalList(false); }); });
+    connect(home_, &HomeTab::whatsNewRequested, this, [this] { showWhatsNew(false); });
     connect(optimize_, &OptimizeTab::presetApprovalCheckRequested, this, &MainWindow::checkPresetApprovals);
-    connect(optimize_, &OptimizeTab::waitingApprovalsRequested, this, [this] { showApprovalList(false); });
+    connect(optimize_, &OptimizeTab::waitingApprovalsRequested, this, &MainWindow::showApprovalList);
     QTimer::singleShot(0, this, &MainWindow::checkPresetApprovals);
 
     scenes_ = new SceneEngine(this);
@@ -1069,7 +1069,6 @@ void MainWindow::showEvent(QShowEvent *e) {
     // First time the window opens (not the tray-only start): the setup wizard, once per user.
     if (!wizardChecked_) {
         wizardChecked_ = true;
-        approvalListPending_ = whatsnew::approvalReviewPending();
         updateNotesPending_ = whatsnew::pending();
         QTimer::singleShot(0, this, [this] { FirstRunWizard::maybeShow(this); showUpdateNotes(); });
     }
@@ -1081,7 +1080,6 @@ void MainWindow::checkPresetApprovals() {
         return;
     }
     approvalsChecking_ = true;
-    approvalsRead_ = false;
     optimize_->setPresetApprovalCheck(true, false);
     presetapprovals::check(this, [this](presetapprovals::CheckResult result) {
         approvalsChecking_ = false;
@@ -1090,28 +1088,36 @@ void MainWindow::checkPresetApprovals() {
             checkPresetApprovals();
             return;
         }
-        approvalsRead_ = result != presetapprovals::CheckResult::Failed;  // one unreadable copy is an entry of the list
         optimize_->setPresetApprovalCheck(false, result == presetapprovals::CheckResult::Complete);
-        showUpdateNotes();
     });
 }
 
 void MainWindow::showUpdateNotes() {
-    if (!isVisible()) return;
-    if (updateNotesPending_) {
-        whatsnew::show(this, true, [this] { showApprovalList(false); });
-        updateNotesPending_ = false;
-    }
-    if (approvalListPending_ && approvalsRead_) {
-        showApprovalList(true);
-        whatsnew::approvalReviewShown();
-        approvalListPending_ = false;
-    }
+    if (!isVisible() || !updateNotesPending_) return;
+    updateNotesPending_ = false;
+    showWhatsNew(true);
 }
 
-void MainWindow::showApprovalList(bool onlyIfWaiting) {
-    presetapprovals::showList(this, [this](auto done) { collectApprovals(std::move(done)); },
-                              [this](const QString &page) { showTab(page); }, onlyIfWaiting);
+void MainWindow::showWhatsNew(bool atStart) {
+    whatsnew::Actions actions;
+    actions.openApprovals = [this] { showApprovalList(); };
+    actions.changePin = [this] { unlock::Manager::instance().changePin(this); };
+    actions.openPage = [this](const QString &page) { showTab(page); };
+    whatsnew::show(this, actions, atStart);
+    collectApprovals([this](const presetapprovals::Report &report) { whatsnew::setApprovals(this, report); });
+}
+
+void MainWindow::showApprovalList() {
+    presetapprovals::Actions actions;
+    actions.collect = [this](auto done) {
+        collectApprovals([this, done](const presetapprovals::Report &report) {
+            whatsnew::setApprovals(this, report);
+            done(report);
+        });
+    };
+    actions.openPage = [this](const QString &page) { showTab(page); };
+    actions.approve = [this](QWidget *window, const QStringList &names, auto done) { optimize_->approveWaiting(window, names, std::move(done)); };
+    presetapprovals::showList(this, actions);
 }
 
 void MainWindow::collectApprovals(std::function<void(const presetapprovals::Report &)> done) {

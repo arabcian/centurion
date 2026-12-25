@@ -4,7 +4,7 @@ members = ["crates/centurion-helpers", "crates/centurion-spectrum", "crates/nvcu
 
 [workspace.package]
 # Centurion Experimental counts by date (year.month.build), apart from the 0.9.x of the main branch.
-version = "2026.12.0"  # single source: gui/CMakeLists.txt reads it too
+version = "2026.12.1"  # single source: gui/CMakeLists.txt reads it too
 edition = "2021"
 license = "GPL-3.0-or-later"
 

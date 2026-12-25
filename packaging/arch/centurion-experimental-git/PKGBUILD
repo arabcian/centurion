@@ -1,7 +1,7 @@
 # Maintainer: Cihan <arabcian@users.noreply.github.com>
 # Built from the experimental branch. File layout: packaging/install-files.sh (same list as install.sh).
 pkgname=centurion-experimental-git
-pkgver=2026.12.0.r0.g0000000
+pkgver=2026.12.1.r0.g0000000
 pkgrel=1
 pkgdesc='Centurion with the new interface: power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops'
 arch=('x86_64')
