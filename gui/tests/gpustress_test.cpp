@@ -87,9 +87,34 @@ int main(int argc, char **argv) {
     QTemporaryDir dir;
     qputenv("XDG_STATE_HOME", dir.path().toUtf8());
     CHECK(load().isEmpty() && stateFile().endsWith("/centurion/gpustress.json"));
-    for (int i = 0; i < KEEP + 3; ++i) CHECK(append(QJsonObject{{"t", i}}));
-    const QJsonArray all = load();
+    for (int i = 0; i < KEEP + 3; ++i) CHECK(store(QJsonObject{{"t", i}}));
+    QJsonArray all = load();
     CHECK(all.size() == KEEP && all.first().toObject().value("t").toInt() == 3 && all.last().toObject().value("t").toInt() == KEEP + 2);
+
+    // A run is stored while it runs and replaced by its result; one left behind is a crash only in another boot.
+    CHECK(store({{"id", 7}, {"boot", "a"}, {"verdict", "running"}}) && store({{"id", 7}, {"boot", "a"}, {"verdict", "pass"}}));
+    all = load();
+    CHECK(all.last().toObject().value("verdict").toString() == "pass" && all.at(KEEP - 2).toObject().value("t").toInt() == KEEP + 2);
+    CHECK(settle("a").isEmpty());
+    CHECK(store({{"id", 8}, {"boot", "a"}, {"verdict", "running"}}) && store({{"id", 9}, {"boot", "b"}, {"verdict", "running"}}));
+    const QJsonArray crashed = settle("b");
+    all = load();
+    CHECK(crashed.size() == 1 && crashed.first().toObject().value("id").toInt() == 8);
+    CHECK(all.at(KEEP - 2).toObject().value("verdict").toString() == "crashed" && all.last().toObject().value("verdict").toString() == "incomplete");
+    CHECK(settle("c").isEmpty());
+
+    // Readings under load: idle ones and too few of them give no average.
+    Load l;
+    for (int i = 0; i < MIN_SAMPLES - 1; ++i) l.add(99, 2000 + 2 * i, 80000, 70, i % 4 != 0);
+    l.add(10, 300, 12000, 45, false);
+    l.add(99, 0, 80000, 70, true);
+    CHECK(l.samples == MIN_SAMPLES - 1 && l.summary().isEmpty() && loadText(l.summary()).isEmpty());
+    l.add(99, 2000 + 2 * (MIN_SAMPLES - 1), 80000, 70, true);
+    CHECK(l.summary().value("mhz").toInt() == 2019 && l.summary().value("watts").toDouble() == 80 && l.summary().value("power_limited").toBool());
+    CHECK(loadText(l.summary()) == QStringLiteral("2019 MHz · 80 W · 70 °C"));
+    Load bare;  // a driver without power readings
+    for (int i = 0; i < MIN_SAMPLES; ++i) bare.add(99, 1500, std::nullopt, std::nullopt, false);
+    CHECK(loadText(bare.summary()) == QStringLiteral("1500 MHz") && !bare.summary().value("power_limited").toBool());
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;

@@ -7,11 +7,13 @@
 // change), `core` runs dependent arithmetic and compares every run with a reference run of the same work
 // (use it after a core curve change). It prints one JSON object per line: start, progress, error, end.
 // Results go to $XDG_STATE_HOME/centurion/gpustress.json, newest last, at most KEEP entries, each with the
-// GPU curve state in effect when the run started (CurvePage::currentState).
+// GPU curve state in effect when the run started (CurvePage::currentState). A run is stored as "running" when it
+// starts, so a machine that goes down under the test leaves a record ("crashed"): that is how most undervolts fail.
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QStringList>
+#include <optional>
 
 namespace gpustress {
 
@@ -62,9 +64,27 @@ bool isGpuFault(const QString &kind, int code);
 Verdict verdict(const Run &r, int exitCode, bool crashed, bool cancelled, int gpuFaults);
 QString verdictName(Verdict v);
 
+/// What NVML said while the test loaded the GPU: the clock, power and temperature the tested curve really gave.
+struct Load {
+    int samples = 0, limited = 0;
+    double mhz = 0, watts = 0, celsius = 0;  // sums
+    /// One reading. Without load (start-up, a pause between passes) or without a clock it is left out.
+    void add(unsigned busy, unsigned clock, std::optional<unsigned> milliwatts, std::optional<unsigned> temperature, bool powerLimited);
+    /// {"mhz", "watts", "celsius", "power_limited"}: averages, and whether the power limit held the clock most of the
+    /// time. Empty under MIN_SAMPLES.
+    QJsonObject summary() const;
+};
+constexpr int MIN_SAMPLES = 20;
+/// "2050 MHz · 78 W · 71 °C" of a stored summary; empty without one.
+QString loadText(const QJsonObject &summary);
+
 QString stateFile();
 QJsonArray load();
-/// Appends one result and keeps the newest KEEP. False when the file could not be written.
-bool append(const QJsonObject &result);
+/// Stores a record: replaces the newest one when it is the same run ("id") and still "running", else appends.
+/// Keeps the newest KEEP. False when the file could not be written.
+bool store(const QJsonObject &result);
+/// Runs left "running" by an earlier session: "crashed" when they started in another boot (the machine went down
+/// under the test), "incomplete" when in this one (Centurion itself ended). Saved; returns the crashed ones.
+QJsonArray settle(const QString &bootId);
 
 } // namespace gpustress
