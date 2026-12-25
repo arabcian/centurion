@@ -93,15 +93,62 @@ QJsonArray load() {
     return QJsonDocument::fromJson(f.readAll()).array();
 }
 
-bool append(const QJsonObject &result) {
-    QJsonArray all = load();
-    all.append(result);
-    while (all.size() > KEEP) all.removeFirst();
+static bool save(const QJsonArray &all) {
     QDir().mkpath(QFileInfo(stateFile()).absolutePath());
     QSaveFile f(stateFile());
     if (!f.open(QIODevice::WriteOnly)) return false;
     f.write(QJsonDocument(all).toJson(QJsonDocument::Compact));
     return f.commit();
+}
+
+bool store(const QJsonObject &result) {
+    QJsonArray all = load();
+    const QJsonObject last = all.isEmpty() ? QJsonObject() : all.last().toObject();
+    if (last.value(QStringLiteral("verdict")).toString() == QLatin1String("running")
+        && last.value(QStringLiteral("id")) == result.value(QStringLiteral("id")))
+        all.removeLast();
+    all.append(result);
+    while (all.size() > KEEP) all.removeFirst();
+    return save(all);
+}
+
+QJsonArray settle(const QString &bootId) {
+    QJsonArray all = load(), crashed;
+    bool changed = false;
+    for (qsizetype i = 0; i < all.size(); ++i) {
+        QJsonObject o = all.at(i).toObject();
+        if (o.value(QStringLiteral("verdict")).toString() != QLatin1String("running")) continue;
+        const bool other = o.value(QStringLiteral("boot")).toString() != bootId;
+        o[QStringLiteral("verdict")] = other ? QStringLiteral("crashed") : QStringLiteral("incomplete");
+        if (other) crashed.append(o);
+        all[i] = o;
+        changed = true;
+    }
+    if (changed) save(all);
+    return crashed;
+}
+
+void Load::add(unsigned busy, unsigned clock, std::optional<unsigned> milliwatts, std::optional<unsigned> temperature, bool powerLimited) {
+    if (busy < 50 || !clock) return;
+    ++samples;
+    limited += powerLimited;
+    mhz += clock;
+    watts += milliwatts.value_or(0) / 1000.0;
+    celsius += temperature.value_or(0);
+}
+
+QJsonObject Load::summary() const {
+    if (samples < MIN_SAMPLES) return {};
+    return {{QStringLiteral("mhz"), qRound(mhz / samples)}, {QStringLiteral("watts"), qRound(watts / samples * 10) / 10.0},
+            {QStringLiteral("celsius"), qRound(celsius / samples)}, {QStringLiteral("power_limited"), limited * 2 > samples}};
+}
+
+QString loadText(const QJsonObject &summary) {
+    QStringList out;
+    if (const int mhz = summary.value(QStringLiteral("mhz")).toInt(); mhz > 0) out << QStringLiteral("%1 MHz").arg(mhz);
+    if (const double watts = summary.value(QStringLiteral("watts")).toDouble(); watts > 0) out << QStringLiteral("%1 W").arg(watts, 0, 'f', 0);
+    if (const int celsius = summary.value(QStringLiteral("celsius")).toInt(); celsius > 0) out << QStringLiteral("%1 °C").arg(celsius);
+    return out.join(QStringLiteral(" · "));
 }
 
 } // namespace gpustress

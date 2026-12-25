@@ -1872,6 +1872,10 @@ void HealthTab::followNavigationTarget(const QString &target) {
     if (!navigateTo(target)) uinavigator::showUnavailable(this);
 }
 
+void HealthTab::openGpuCoreTest() {
+    if (navigateTo(QStringLiteral("page:curves"))) curves_->showGpuCoreTest();
+}
+
 bool HealthTab::navigateTo(const QString &target) {
     if (target.startsWith(QLatin1String("tool:"))) {
         const Tool *t = toolByKey(target.mid(5));

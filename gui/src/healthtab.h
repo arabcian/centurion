@@ -65,6 +65,8 @@ public:
     struct NavigationEntry { QString target, label; QStringList keywords; };
     QList<NavigationEntry> navigationEntries() const;
     bool openNavigationTarget(const QString &target) { return navigateTo(target); }
+    /// Curve Stability with the GPU core test chosen (the NVIDIA page sends the user here).
+    void openGpuCoreTest();
     /// A page added to System tools after construction (the Optimizations tab's tuning pages). `key` is
     /// its untranslated name in the tool catalog (toolcatalog.h): area, search words, badges.
     void addToolPage(QWidget *page, const QString &label, const QString &key);

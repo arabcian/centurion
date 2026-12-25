@@ -56,6 +56,7 @@ public:
     /// Creates the NVIDIA tab if the dGPU has appeared since start-up (after
     /// "Bring NVIDIA back" / leaving iGPU-only). Returns the tab, or nullptr.
     NvidiaTab *ensureNvidiaTab();
+    NvidiaTab *newNvidiaTab();
     /// Set by the tray's Quit: closeEvent then really closes instead of hiding.
     bool canQuit();
     /// Closing the window stops the live measurements: asks first and names them. False: keep the window open.

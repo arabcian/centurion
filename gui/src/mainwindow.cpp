@@ -197,7 +197,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         tabs_->addTab(intel_, tr("Intel Undervolt"));
     }
     if (NvidiaTab::present()) {
-        nvidia_ = new NvidiaTab;
+        nvidia_ = newNvidiaTab();
         tabs_->addTab(nvidia_, tr("NVIDIA Curve"));
     }
     // AMD GPU tuning: discrete Radeon or the CPU's integrated graphics (Hybrid mode).
@@ -460,9 +460,20 @@ MainWindow::~MainWindow() {
     disconnect(&operations::events(), nullptr, this, nullptr);
 }
 
+NvidiaTab *MainWindow::newNvidiaTab() {
+    auto *tab = new NvidiaTab;
+    connect(tab, &NvidiaTab::gpuTestRequested, this, [this] {
+        const int index = tabs_->indexOf(health_);
+        if (index < 0 || !tabs_->isTabEnabled(index)) { uinavigator::showUnavailable(this); return; }
+        tabs_->setCurrentIndex(index);
+        health_->openGpuCoreTest();
+    });
+    return tab;
+}
+
 NvidiaTab *MainWindow::ensureNvidiaTab() {
     if (nvidia_ || !NvidiaTab::present()) return nvidia_;
-    nvidia_ = new NvidiaTab;
+    nvidia_ = newNvidiaTab();
     // Same place it has when present at start-up: before AMD GPU / Optimizations.
     const int at = tabs_->indexOf(amdgpu_ ? static_cast<QWidget *>(amdgpu_) : static_cast<QWidget *>(optimize_));
     tabs_->insertTab(at, nvidia_, tr("NVIDIA Curve"));

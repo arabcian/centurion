@@ -152,6 +152,9 @@ set(CENTURION_GUI_SOURCES
     src/memtestbox.cpp   src/memtestbox.h
     src/gpustress.cpp    src/gpustress.h
     src/gpustressbox.cpp src/gpustressbox.h
+    src/curvehistory.cpp src/curvehistory.h
+    src/uvevidence.cpp   src/uvevidence.h     src/uvplan.h
+    src/undervoltdialog.cpp src/undervoltdialog.h
     src/cpustress.cpp    src/cpustress.h
     src/cpustressbox.cpp src/cpustressbox.h
     src/driftwatch.cpp   src/driftwatch.h src/smudrift.h
@@ -783,7 +786,9 @@ if(CENTURION_BUILD_TESTS)
         src/platformprofile.cpp src/platformprofile.h
         src/vfclockprobe.h src/unlock.cpp src/unlock.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h
         src/consolelog.cpp src/consolelog.h src/trialbar.cpp src/trialbar.h src/nvregdialog.cpp src/nvregdialog.h
-        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h)
+        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h
+        src/livetiles.cpp src/livetiles.h src/undervoltdialog.cpp src/undervoltdialog.h src/uvevidence.cpp src/uvevidence.h
+        src/uvplan.h src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h src/i18n.cpp src/i18n.h)
     target_link_libraries(centurion-gpucurve-test PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
     target_compile_definitions(centurion-gpucurve-test PRIVATE QT_NO_KEYWORDS
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
@@ -831,6 +836,11 @@ if(CENTURION_BUILD_TESTS)
         target_compile_definitions(centurion-${test}-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME ${test} COMMAND centurion-${test}-test)
     endforeach()
+    add_executable(centurion-uvplan-test tests/uvplan_test.cpp src/uvplan.h src/vfshape.h src/uvevidence.cpp src/uvevidence.h
+        src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h)
+    target_link_libraries(centurion-uvplan-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-uvplan-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME uvplan COMMAND centurion-uvplan-test)
     foreach(test IN ITEMS coarchive tunejournal autotunehistory)
         target_sources(centurion-${test}-test PRIVATE src/diagsources.cpp)
     endforeach()
