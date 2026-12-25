@@ -1,4 +1,5 @@
 #include "dials.h"
+#include "dither.h"
 #include "vfcurvewidget.h"
 #include "theme.h"
 #include "charts.h"
@@ -474,10 +475,7 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
         under.lineTo(pixel(pts_.last()).x(), r.bottom());
         under.lineTo(pixel(pts_.first()).x(), r.bottom());
         under.closeSubpath();
-        QLinearGradient wash(0, r.top(), 0, r.bottom());
-        wash.setColorAt(0, dials::alpha(line, dials::light() ? 0.34 : 0.46));
-        wash.setColorAt(1, dials::alpha(line, 0.02));
-        p.fillPath(under, wash);
+        dither::fill(p, under, r.top(), r.bottom(), dials::alpha(line, dials::light() ? 0.34 : 0.46), dials::alpha(line, 0.02), theme::ground());
         dials::glow(p, path, line, 2.4);
     } else {
         p.setPen(QPen(line, 2.2));

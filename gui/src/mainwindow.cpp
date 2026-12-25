@@ -855,7 +855,6 @@ void MainWindow::syncExperimentalNavigation() {
     const int i = tabs_->currentIndex();
     if (i < 0 || i >= tabs_->count()) return;
     const QString id = tabs_->tabBar()->tabData(i).toString();
-    expShell_->setPage(id);
     for (auto *button : std::as_const(expNavButtons_))
         button->setChecked(button->property("pageId").toString() == id);
     expBar_->refit();  // a narrow bar names the current page only

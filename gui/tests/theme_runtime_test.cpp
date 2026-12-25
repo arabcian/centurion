@@ -7,11 +7,16 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QFile>
+#include <QGroupBox>
+#include <QImage>
 #include <QSaveFile>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QByteArray>
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "Failed: %s\n", #x); return 1; } } while (false)
 class StyleProbe final : public QLabel {
@@ -24,6 +29,57 @@ protected:
         QLabel::changeEvent(event);
     }
 };
+
+// The panels as they are drawn, on both ends of the backdrop, in every palette: text keeps four fifths of the contrast
+// it has on the window colour, and the slow gradient has no steps once the grain of single pixels is averaged out.
+static bool panels(QApplication &app) {
+    const auto mean = [](const QImage &image, int y) {
+        std::array<double, 3> sum{};
+        for (int x = 100; x < 356; ++x) {
+            const QRgb c = image.pixel(x, y);
+            sum[0] += qRed(c); sum[1] += qGreen(c); sum[2] += qBlue(c);
+        }
+        for (double &v : sum) v /= 256;
+        return sum;
+    };
+    double worstKept = 9, worstStep = 0;
+    QString worstAt;
+    for (const auto &entry : theme::themes()) {
+        if (!theme::applyLivePalette(app, entry.first)) continue;
+        for (const char *tint : {"", "cpu", "gpu", "accent", "purple", "warn"}) for (const bool top : {true, false}) {
+            QWidget ground;
+            ground.setObjectName(QStringLiteral("ground"));
+            ground.setStyleSheet(QStringLiteral("QWidget#ground { background: %1; }").arg((top ? theme::backdropTop() : theme::backdropBottom()).name()));
+            auto *panel = new QGroupBox(&ground);
+            panel->setProperty("tint", QString::fromLatin1(tint));
+            ground.resize(460, 420);
+            panel->setGeometry(10, 10, 440, 400);
+            const QImage image = ground.grab().toImage().convertToFormat(QImage::Format_RGB32);
+            const auto bright = mean(image, 60);
+            const QColor surface(int(std::lround(bright[0])), int(std::lround(bright[1])), int(std::lround(bright[2])));
+            if (surface == (top ? theme::backdropTop() : theme::backdropBottom())) { std::fprintf(stderr, "%s: no panel\n", qPrintable(entry.first)); return false; }
+            for (const char *token : {theme::FG, theme::FG_DIM, theme::MUTED, theme::ACCENT, theme::OK, theme::WARN, theme::DANGER, theme::INFO, theme::PURPLE}) {
+                const QColor ink(QString::fromLatin1(token));
+                const double drawn = theme::contrastRatio(ink, surface), own = theme::contrastRatio(ink, QColor(QString::fromLatin1(theme::BG0)));
+                worstKept = std::min(worstKept, drawn / own);
+                if (drawn < 4.45 || drawn < own * 0.78) {
+                    std::fprintf(stderr, "%s, tint '%s': %s has %.2f, %.2f on the window\n", qPrintable(entry.first), tint, token, drawn, own);
+                    return false;
+                }
+            }
+            // Between y - 12 and y + 12 the light changes at an even rate: the middle is the mean of both ends.
+            const auto level = [&](int y, size_t c) { double sum = 0; for (int i = -2; i <= 2; ++i) sum += mean(image, y + i)[c]; return sum / 5; };
+            for (int y = 60; y < 360; y += 3) for (size_t c = 0; c < 3; ++c)
+                if (const double step = std::abs(level(y, c) - (level(y - 12, c) + level(y + 12, c)) / 2); step > worstStep) {
+                    worstStep = step;
+                    worstAt = QStringLiteral("%1, tint '%2', %3 of the backdrop, row %4, channel %5")
+                                  .arg(entry.first, QString::fromLatin1(tint), top ? QStringLiteral("top") : QStringLiteral("bottom")).arg(y).arg(c);
+                }
+        }
+    }
+    std::printf("panels: least contrast kept %.2f, largest step %.2f (%s)\n", worstKept, worstStep, qPrintable(worstAt));
+    return worstStep < 0.35;
+}
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
@@ -118,6 +174,8 @@ int main(int argc, char **argv) {
         for(const auto &c:theme::contrastChecks(theme::paletteColors(entry.first))) CHECK(c.exempt || c.ratio>=c.target);
     }
     theme::apply(app);
+    CHECK(panels(app));
+    CHECK(theme::applyLivePalette(app,QStringLiteral("graphite")));
     QLabel label;
     QLineEdit draft;
     draft.setText(QStringLiteral("unchanged")); draft.setSelection(1,3);
