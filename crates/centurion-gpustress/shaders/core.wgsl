@@ -12,9 +12,9 @@ struct Params {
 struct Found { count: atomic<u32>, first: array<u32, 48> }
 
 @group(0) @binding(0) var<storage, read_write> out: array<u32>;
-@group(0) @binding(1) var<uniform> p: Params;
-@group(0) @binding(2) var<storage, read_write> reference: array<u32>;
-@group(0) @binding(3) var<storage, read_write> found: Found;
+var<push_constant> p: Params;
+@group(0) @binding(1) var<storage, read_write> reference: array<u32>;
+@group(0) @binding(2) var<storage, read_write> found: Found;
 
 const S8 = vec4<u32>(8u);
 const S15 = vec4<u32>(15u);

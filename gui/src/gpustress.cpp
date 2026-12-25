@@ -18,7 +18,7 @@ QList<Device> parseDevices(const QByteArray &listJson) {
         const QString type = o.value(QStringLiteral("type")).toString();
         if (type == QLatin1String("cpu") || o.value(QStringLiteral("pci")).toString().isEmpty()) continue;
         out.append({o.value(QStringLiteral("pci")).toString(), o.value(QStringLiteral("name")).toString(), type,
-                    o.value(QStringLiteral("vram_mib")).toInteger()});
+                    o.value(QStringLiteral("vram_mib")).toInteger(), o.value(QStringLiteral("vendor_id")).toInt()});
     }
     return out;
 }
@@ -61,8 +61,13 @@ void feed(Run &r, const QString &line) {
     }
 }
 
-bool isGpuFault(const QString &kind, int code) {
-    return (kind == QLatin1String("xid") && code != 45 && code != 154) || kind == QLatin1String("amdgpu");
+bool isGpuFault(const QString &kind, int code, int vendorId) {
+    switch (vendorId) {
+    case NVIDIA: return kind == QLatin1String("xid") && code != 45 && code != 154;
+    case AMD: return kind == QLatin1String("amdgpu");
+    case INTEL: return kind == QLatin1String("igpu");
+    }
+    return false;
 }
 
 Verdict verdict(const Run &r, int exitCode, bool crashed, bool cancelled, int gpuFaults) {

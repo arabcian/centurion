@@ -5,7 +5,8 @@ curve (undervolt / overclock) or a VRAM clock offset is stable, by doing work wh
 known and counting every wrong bit. It sits next to the existing Memory test (`gui/src/memtest.*`,
 `gui/src/memtestbox.*`) and follows the same shape.
 
-Planned extensions (proposal, not implemented): [GPUSTRESS_VULKAN_PLAN_2026-12-25_TR.md](GPUSTRESS_VULKAN_PLAN_2026-12-25_TR.md).
+Extensions: [GPUSTRESS_VULKAN_PLAN_2026-12-25_TR.md](GPUSTRESS_VULKAN_PLAN_2026-12-25_TR.md). Its phase 1 (A1, A2, A3, K1) is
+implemented and described here; the later phases are a proposal.
 
 ## 0. Ground rules for the implementer
 
@@ -38,8 +39,11 @@ Planned extensions (proposal, not implemented): [GPUSTRESS_VULKAN_PLAN_2026-12-2
 ```
 centurion-gpustress list
 centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s>
-centurion-gpustress core --device <pci> --seconds <s>
+centurion-gpustress core --device <pci> --seconds <s> [--load classic|exact]
 ```
+
+- `--load` chooses the work of the core test: `classic` (§5, the default) or `exact` (§5a). The GUI and the
+  Intel undervolt search do not pass it. `vram` does not take it.
 
 - `<pci>` is the PCI address as in sysfs, e.g. `0000:01:00.0`. Devices are matched through
   `VK_EXT_pci_bus_info`; when a driver lacks it, by `vendorID`/`deviceID` against
@@ -48,24 +52,43 @@ centurion-gpustress core --device <pci> --seconds <s>
 - `list` prints one JSON array: `[{"pci","name","vendor_id","device_id","type":"discrete|integrated|other","vram_mib","driver"}]`.
   CPU implementations (llvmpipe / lavapipe) are listed with `"type":"cpu"` so tests can use them; the GUI hides them.
 - `--seconds` is the test time after start-up. The tool ends itself at the deadline (finishing the
-  current pass is not required; stop at the next submission boundary).
-- SIGTERM / SIGINT: stop at the next submission boundary, print the `end` line with `"status":"stopped"`.
+  current pass is not required; no new submission after it, and those in flight are waited for and counted).
+- SIGTERM / SIGINT: submit nothing more, finish what is in flight (well under a second), print the `end` line with `"status":"stopped"`.
 
 ## 3. Output (stdout, one JSON object per line, flushed per line)
 
 ```
 {"ev":"start","mode":"vram","pci":"…","name":"…","driver":"…","bytes":N,"chunks":K}
 {"ev":"progress","t":12.0,"passes":40,"bytes_checked":N,"errors":0}       ← at most once per second
-{"ev":"error","t":…,"pass":P,"pattern":"addr|walk1|walk0|solid|random|core","word":W,"expected":X,"actual":Y}
-{"ev":"end","status":"pass|fail|stopped|device_lost|init_failed","t":…,"passes":P,"errors":E,"msg":"…"}
+{"ev":"error","t":…,"pass":P,"pattern":"addr|walk1|walk0|solid|random|core|exact|exact_cpu","word":W,"expected":X,"actual":Y}
+{"ev":"end","status":"pass|fail|stopped|device_lost|init_failed","t":…,"passes":P,"errors":E,"msg":"…","gpu_busy_pct":99.1,"submit_ms_max":104.2}
 ```
+
+- Fields are only ever added. `start` of the core test also has `"load":"classic|exact"`.
+- `gpu_busy_pct` and `submit_ms_max` in `end` come from GPU timestamps (§3a); absent when the queue has none or
+  nothing was measured. They are a measurement, not part of the verdict.
 
 - `expected` / `actual` are 32-bit values as `"0x%08x"` strings. For `core` mode `expected` is the
   reference run's value (see §5), not a mathematically known value.
+  With `--load exact`, `exact` lines have the integer unit's value as `expected` and the f32 result as `actual`;
+  `exact_cpu` lines have the end state the CPU computed and the one the GPU reported.
 - At most 16 `error` lines per pass and 200 per run; `errors` in `progress` / `end` is the full count.
 - Diagnostics go to stderr, never stdout.
 - Exit code: 0 pass, 1 errors found, 2 device lost, 3 init failure or bad arguments, 4 stopped.
   `status` and the exit code always agree.
+
+## 3a. Submissions
+
+- **Queue.** Up to three submissions are in flight (`DEPTH`), so the GPU finds the next one waiting while the host reads
+  a result. Each has its own command buffer, fence, timestamps and region of the result buffers; parameters are push
+  constants. The host touches a region only after that submission's fence. They finish in the order they were sent.
+- **Ordering.** Each command buffer starts with a shader write → shader read/write barrier: it covers everything
+  submitted to the queue before, so a later submission sees complete data.
+- **Occupancy.** A timestamp at the start (written once all earlier work has ended) and one at the end of every submission.
+  `gpu_busy_pct` = time inside submissions / time from the first start to the last end; `submit_ms_max` = the longest
+  one. Start-up (first calibration and reference) is left out, the recalibration every 60 s is in. It shows gaps between
+  submissions, **not** how well the shader units are used inside one.
+- **Hung GPU.** A fence not signalled within 10 s is `device_lost`.
 
 ## 4. VRAM mode
 
@@ -79,7 +102,7 @@ On `VK_ERROR_OUT_OF_DEVICE_MEMORY` stop allocating and test what was obtained; u
 **Passes.** One pass = one pattern over all chunks: a *write* dispatch fills every 32-bit word, a
 barrier (`SHADER_WRITE` → `SHADER_READ`), then a *check* dispatch recomputes the expected value of
 each word, compares, `atomicAdd`s a mismatch counter and stores the first 16 mismatches
-(word index, expected, actual) into a small host-visible result buffer. The value of a word depends
+(word index as two 32-bit halves, expected, actual) into a small host-visible result buffer. The value of a word depends
 only on `(pattern, global word index, pass seed)` — stateless, so the check needs no copy of the data.
 Global word index = chunk index × words per chunk + word offset (so neighbouring chunks differ).
 
@@ -92,9 +115,11 @@ Patterns, cycled in this order; `seed` = pass number:
 5. `random` — `hash(index, seed)` with a 32-bit integer mixing function (e.g. a PCG-style or
    murmur-finaliser-style hash; pick one, write it in both WGSL and Rust).
 
-**Submission size.** Each `vkQueueSubmit` covers one chunk for one dispatch and is waited on with a
-fence before the next, so no single submission comes near a driver watchdog (desktop GPUs reset a
-queue after ~2–5 s). Each invocation handles a fixed small number of consecutive words
+**Submission size.** One dispatch covers one chunk; one `vkQueueSubmit` covers as many dispatches as take about
+75 ms (goal 50–100 ms), at the speed measured so far: one chunk until a speed is known, then down at once and up by halves,
+so no submission comes near a driver watchdog (desktop GPUs reset a queue after ~2–5 s). A barrier separates
+each write stage from the check after it and the other way round; all chunks are written before any is checked. A submission may
+span up to 16 passes (little memory, fast card), each with a result region of its own. Each invocation handles a fixed small number of consecutive words
 (e.g. 4 × `u32` per invocation, workgroup size 256); dispatch counts are within `maxComputeWorkGroupCount`.
 
 ## 5. Core mode
@@ -114,8 +139,28 @@ Goal: keep the shader cores at full clock with long dependent arithmetic and det
   retry up to 3 times to get two agreeing runs; if none agree, `end` with `fail`.
   Every later run is compared word by word with the reference (on the GPU, same counter / first-16
   scheme as §4). Seed changes every 60 s (new reference pair) so a fault tied to one data set is not missed.
-- **Calibration.** Start with `n = 1024`, time one dispatch, scale `n` so one dispatch takes ~100 ms,
-  cap at 500 ms. Recalibrate when the seed changes (clocks may have settled).
+- **Calibration.** Start with `n = 1024`, time one dispatch, scale `n` so one dispatch takes ~100 ms;
+  50–250 ms is accepted (Intel xe preempts after 640 ms, amdgpu resets a queue after 2 s). Recalibrate when the seed changes (clocks may have settled).
+
+- **Submission.** One submission is a run and its comparison with the reference.
+
+## 5a. Core mode, `--load exact`
+
+Goal: find wrong results without a reference run, so also a fault that repeats the same way every time.
+
+- **Step.** From a 32-bit state: `a = s & 0xfff`, `b = (s >> 12) & 0xfff`, `c = s >> 19`, then `r = u32(f32(a) * f32(b) + f32(c))`.
+  The largest value is `4095² + 8191 = 2^24`, so product and sum are whole numbers an f32 holds exactly. Vulkan requires
+  correctly rounded f32 add, multiply and conversions, so every conforming GPU gets the same `r`, fused or not.
+  Next state: `x = (s ^ r) * 0x9E3779B1; s = x ^ (x >> 15)`, so each step depends on the last.
+- **Two chains.** `s` steps with the f32 result, `t` with the same value from the integer unit, both from
+  `hash(word ^ hash(seed))`. They are compared at every step; the first step that differs is reported, and one word counts once.
+  Because each chain feeds itself, a wrong bit in the mixing shows as well.
+- **CPU samples.** Each pass, 16 invocations (64 words), one per 65 536 and at a place that moves with the seed, also write their end
+  states, and the host computes the same with integers only. This finds what hits both chains alike, and a compiler
+  that merged them. It covers 64 of 4 Mi words, so it is a check of the method more than of every core.
+- 1 Mi invocations × 4 words, calibrated as in §5. The seed is the pass number: new data every pass, no reference.
+- Not covered: rounding (every result is exact), f16 / f64, and anything the workload does not load. It is a check of
+  correctness, not a power virus: much of its arithmetic is integer.
 
 ## 6. Failure handling
 
@@ -138,7 +183,9 @@ Mirror `memtest.h`:
   - Pass: `end` status `pass` and exit 0.
   An error found is a failure however the run ended (same rule as the memory test).
 - `gpuFaults`: `CurvePage::onFault` forwards events to the box as it does for `MemTestBox`; during a
-  run count `xid` (except the follow-ups 45 and 154, as elsewhere) and `amdgpu` events.
+  run count only the errors of the tested GPU's own driver, by the `vendor_id` of `list`: `xid` (except the follow-ups 45
+  and 154, as elsewhere) for NVIDIA (0x10DE), `amdgpu` for AMD (0x1002), `igpu` (i915 / xe, also a discrete Intel card)
+  for Intel (0x8086), nothing for another vendor. Two GPUs of one vendor are not told apart.
 - Deadline: the tool ends itself; if it is still running `seconds + 120` s after start, kill it and
   record Incomplete (same idea as `STUCK_GRACE_S`).
 - Results: `$XDG_STATE_HOME/centurion/gpustress.json`, JSON array, newest 50, each with mode, pci,
@@ -157,9 +204,13 @@ Mirror `memtest.h`:
 - Fault injection behind a cargo feature `fault-inject` (off in release): after the write dispatch of
   pass 3, `vkCmdFillBuffer` flips one word; the integration test asserts exactly one `error` line with
   the right word index and `status == "fail"`, exit 1. Core mode: perturb one invocation's input for
-  one run; assert errors > 0.
+  one run; assert errors > 0. `--load exact`: pass 3 disturbs one word's f32 chain (the shader must find it), pass 5 both
+  chains of a sampled word (only the CPU's copy can); assert exactly those two `error` lines.
+- `exact`: every `a`, `b` pair with four `c`, fused and not, is exact on the CPU; the shader's samples equal the Rust copy.
+- Calibration (`rescale`), the occupancy arithmetic and the VRAM batching are pure functions with unit tests.
+- lavapipe is a CPU: it proves the results and the plumbing, and says nothing about a real GPU's occupancy, timing or faults.
 - GUI: `gpustress_test.cpp` like `memtest_test.cpp` — plan arguments, line parsing, every verdict
-  branch (including "error then cancelled" = Fail and "fault event, zero errors" = Fail).
+  branch (including "error then cancelled" = Fail and "fault event, zero errors" = Fail), and every vendor × kernel event kind.
 
 ## 9. Docs
 

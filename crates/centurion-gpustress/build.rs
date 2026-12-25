@@ -10,7 +10,7 @@ fn main() {
         if path.extension().map_or(true, |x| x != "wgsl") { continue; }
         let src = fs::read_to_string(&path).unwrap();
         let module = naga::front::wgsl::parse_str(&src).unwrap_or_else(|err| panic!("{}: {}", path.display(), err.emit_to_string(&src)));
-        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+        let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::PUSH_CONSTANT)
             .validate(&module).unwrap_or_else(|err| panic!("{}: {err:?}", path.display()));
         let words = naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), None).unwrap();
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();

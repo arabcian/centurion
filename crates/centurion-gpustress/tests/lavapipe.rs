@@ -38,6 +38,7 @@ fn vram_passes() {
     assert_eq!((end(&lines)["status"].as_str(), code), (Some("pass"), 0));
     assert!(end(&lines)["passes"].as_u64().unwrap() > 0);
     assert_eq!(end(&lines)["errors"], 0);
+    assert_measured(end(&lines));
 }
 
 #[cfg(feature = "fault-inject")]
@@ -87,6 +88,44 @@ fn core_perturbation_is_detected() {
     assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("fail"), 1, Some(1)));
 }
 
+/// `core --load exact`: every result is known, so there is no reference pair and the data changes every pass.
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn exact_passes() {
+    let Some(dev) = cpu_device() else { return };
+    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "3", "--load", "exact"]);
+    assert_eq!((lines[0]["ev"].as_str(), lines[0]["mode"].as_str(), lines[0]["load"].as_str()), (Some("start"), Some("core"), Some("exact")));
+    assert!(lines.iter().all(|l| l["ev"] != "error"), "{lines:?}");
+    assert_eq!((end(&lines)["status"].as_str(), code), (Some("pass"), 0));
+    assert!(end(&lines)["passes"].as_u64().unwrap() > 0);
+    assert_measured(end(&lines));
+}
+
+/// Pass 3 disturbs the f32 chain of one word: the shader's own comparison must find it. Pass 5 disturbs both
+/// chains of a sampled word alike, which the shader cannot see: the CPU's copy must.
+#[cfg(feature = "fault-inject")]
+#[test]
+fn exact_faults_are_found_by_the_shader_and_by_the_cpu() {
+    let Some(dev) = cpu_device() else { return };
+    let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "6", "--load", "exact"]);
+    let named = |prefix: &str| stderr.lines().find_map(|l| l.strip_prefix(prefix)).expect("fault-inject line on stderr").to_string();
+    let errors: Vec<_> = lines.iter().filter(|l| l["ev"] == "error").map(|e| {
+        assert_ne!(e["expected"], e["actual"]);
+        (e["pass"].as_u64().unwrap(), e["pattern"].as_str().unwrap(), e["word"].as_u64().unwrap().to_string())
+    }).collect();
+    assert_eq!(errors, [(3, "exact", named("fault-inject: word ")), (5, "exact_cpu", named("fault-inject: sampled word "))], "{lines:?}");
+    assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("fail"), 1, Some(2)));
+}
+
+/// `gpu_busy_pct` and `submit_ms_max` come from GPU timestamps, which lavapipe has. Their values say nothing
+/// about a real GPU here, so only their range is checked.
+#[cfg(not(feature = "fault-inject"))]
+fn assert_measured(end: &Value) {
+    let busy = end["gpu_busy_pct"].as_f64().expect("occupancy");
+    assert!(busy > 0.0 && busy <= 100.0, "{busy}");
+    assert!(end["submit_ms_max"].as_f64().expect("longest submission") > 0.0);
+}
+
 #[test]
 fn sigterm_stops_at_a_boundary() {
     let Some(dev) = cpu_device() else { return };
@@ -104,7 +143,8 @@ fn sigterm_stops_at_a_boundary() {
 
 #[test]
 fn bad_arguments_and_unknown_device_are_init_failed() {
-    for args in [&["vram", "--device", "x", "--percent", "5", "--seconds", "3"][..], &["core"], &["core", "--device", "9999:99:99.9", "--seconds", "3"],
+    for args in [&["vram", "--device", "x", "--percent", "5", "--seconds", "3"][..], &["core"], &["core", "--device", "x", "--seconds", "3", "--load", "power"],
+        &["vram", "--device", "x", "--percent", "10", "--seconds", "3", "--load", "exact"], &["core", "--device", "9999:99:99.9", "--seconds", "3"],
         &["vram", "--device", "9999:99:99.9", "--percent", "10", "--seconds", "3"]] {
         let (lines, code, _) = run(args);
         assert_eq!((end(&lines)["status"].as_str(), code), (Some("init_failed"), 3), "{args:?}");
