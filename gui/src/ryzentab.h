@@ -93,8 +93,8 @@ private:
     void fitCurvePage();
     void queueFit();
     bool eventFilter(QObject *o, QEvent *e) override;
-    int slotPitch_ = 38, fieldWide_ = 0;
-    bool fitQueued_ = false;
+    int slotsOpened_ = 0, fieldWide_ = 0;  // what the slot rows of one CCD have above curvefit::BASE
+    bool fitQueued_ = false, fitting_ = false;
     QWidget *logBox_ = nullptr;
     QWidget *curveControls_;
     QWidget *curvePage_ = nullptr;     // Experimental: the scrolled page over its action bar

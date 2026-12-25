@@ -8,6 +8,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Changed
 - **Home, Processor card (Experimental look):** the dial, the curve and the CCD temperatures are Ryzen red on an AMD processor; on Intel they
   stay blue. The red adapts to the theme. With it, the zone past the temperature limit is amber, and the disc lights up at the limit.
+- **Curve Optimizer (Experimental look):** the activity log is three lines shorter and the core rows get that height. With the log closed the
+  rows open a little further, so less of the page stays empty.
 
 ### Live keyboard effects
 - **Quicker answer to sound and screen.** The lighting helper asks for each frame just before the keyboard can take it, so the frame is drawn
@@ -19,6 +21,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - The last picture of a screen change is no longer lost when the window is busy (PipeWire capture).
 
 ### Fixed
+- **Resizing the window** no longer flickers: a page is arranged completely before its next frame is drawn, and the core rows on Curve Optimizer
+  grow pixel by pixel instead of in jumps.
+- **NVIDIA page:** closing it while a reading still runs can no longer crash.
 - **EDID / VRR:** a sound EDID whose DisplayID section is filled up with zeros is no longer reported as damaged; its modes and
   refresh range are shown again.
 - **EDID / VRR:** variable refresh, HDR and colour spaces are also read from DisplayID sections (Adaptive-Sync, and FreeSync and HDR blocks
