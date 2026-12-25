@@ -1049,7 +1049,7 @@ void OptimizeTab::buildUi() {
 
     auto *presetDiff = new QPushButton(tr("Compare Presets…"));
     connect(presetDiff, &QPushButton::clicked, this, [this] {
-        profilediff::show(this, presetNames(), [this](const QString &name) -> std::optional<QJsonObject> {
+        profilediff::show(this, presetNames(), [](const QString &name) -> std::optional<QJsonObject> {
             const auto preset = presetObject(name);
             if (preset.isEmpty()) return std::nullopt;
             return preset;

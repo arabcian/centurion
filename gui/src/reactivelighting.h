@@ -56,6 +56,9 @@ private:
     void startHelper();
     void readHelper();
     void readAudio();
+    void startMonitor(const QString &parec);
+    void syncMonitor();
+    void listen(double seconds);
     bool frameDue() const;
     double frameSeconds();
     /// The effect the page is about: the one starting, or else the running one.

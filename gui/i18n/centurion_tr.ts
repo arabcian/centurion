@@ -41351,6 +41351,126 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Gölge tiyatrosu</translation>
     </message>
     <message>
+        <source>Color river</source>
+        <translation>Renk nehri</translation>
+    </message>
+    <message>
+        <source>Motion comet</source>
+        <translation>Hareket kuyrukluyıldızı</translation>
+    </message>
+    <message>
+        <source>Paint splash</source>
+        <translation>Boya sıçraması</translation>
+    </message>
+    <message>
+        <source>Rising bubbles</source>
+        <translation>Yükselen baloncuklar</translation>
+    </message>
+    <message>
+        <source>Flip mosaic</source>
+        <translation>Dönen mozaik</translation>
+    </message>
+    <message>
+        <source>Radar sweep</source>
+        <translation>Radar taraması</translation>
+    </message>
+    <message>
+        <source>Mirror prism</source>
+        <translation>Aynalı prizma</translation>
+    </message>
+    <message>
+        <source>Heat camera</source>
+        <translation>Isı kamerası</translation>
+    </message>
+    <message>
+        <source>Water tank</source>
+        <translation>Su deposu</translation>
+    </message>
+    <message>
+        <source>Flash bolt</source>
+        <translation>Flaş yıldırımı</translation>
+    </message>
+    <message>
+        <source>Fireflies</source>
+        <translation>Ateş böcekleri</translation>
+    </message>
+    <message>
+        <source>Color vortex</source>
+        <translation>Renk girdabı</translation>
+    </message>
+    <message>
+        <source>Screen pulse</source>
+        <translation>Ekran nabzı</translation>
+    </message>
+    <message>
+        <source>Screen bars</source>
+        <translation>Ekran çubukları</translation>
+    </message>
+    <message>
+        <source>Screen shockwave</source>
+        <translation>Ekran şok dalgası</translation>
+    </message>
+    <message>
+        <source>The screen&apos;s main colors flow across the keys, each as wide as its share of the picture.</source>
+        <translation>Ekranın ana renkleri tuşların üzerinden akar; her biri görüntüdeki payı kadar geniştir.</translation>
+    </message>
+    <message>
+        <source>A comet chases whatever moves on the screen and drags a rainbow tail.</source>
+        <translation>Bir kuyrukluyıldız ekranda hareket eden şeyi kovalar ve gökkuşağı kuyruğu sürükler.</translation>
+    </message>
+    <message>
+        <source>Every change on the screen splashes paint of its color on the keys; the paint dries slowly.</source>
+        <translation>Ekrandaki her değişiklik tuşlara kendi renginde boya sıçratır; boya yavaşça kurur.</translation>
+    </message>
+    <message>
+        <source>Bubbles in the picture&apos;s colors rise from the front; movement brings more of them.</source>
+        <translation>Görüntünün renklerinde baloncuklar önden yükselir; hareket arttıkça çoğalır.</translation>
+    </message>
+    <message>
+        <source>A board of tiles that flip over when their part of the picture changes.</source>
+        <translation>Görüntüdeki yeri değişince dönen karolardan bir pano.</translation>
+    </message>
+    <message>
+        <source>A turning beam paints the picture on the keys, where it slowly fades.</source>
+        <translation>Dönen bir ışın görüntüyü tuşlara boyar; iz yavaşça söner.</translation>
+    </message>
+    <message>
+        <source>The picture folded in mirrors, turning faster when it moves.</source>
+        <translation>Aynalarla katlanmış görüntü döner; hareket olunca hızlanır.</translation>
+    </message>
+    <message>
+        <source>Brightness shown as heat, with a ring around the movement.</source>
+        <translation>Parlaklık ısı olarak gösterilir; hareketin çevresinde bir halka belirir.</translation>
+    </message>
+    <message>
+        <source>A bright picture fills the keyboard with water, a dark one drains it; movement makes waves.</source>
+        <translation>Parlak görüntü klavyeyi suyla doldurur, karanlık görüntü boşaltır; hareket dalga yapar.</translation>
+    </message>
+    <message>
+        <source>Lightning strikes where the picture flashes.</source>
+        <translation>Görüntünün parladığı yere yıldırım düşer.</translation>
+    </message>
+    <message>
+        <source>Fireflies gather at the colorful lights of the picture and blink.</source>
+        <translation>Ateş böcekleri görüntünün renkli ışıklarında toplanıp yanıp söner.</translation>
+    </message>
+    <message>
+        <source>The screen&apos;s main colors swirl in a whirlpool that movement spins up.</source>
+        <translation>Ekranın ana renkleri bir girdapta döner; hareket girdabı hızlandırır.</translation>
+    </message>
+    <message>
+        <source>The picture&apos;s colors beat with the sound: every beat bursts from the middle.</source>
+        <translation>Görüntünün renkleri sesle atar: her vuruş ortadan patlar.</translation>
+    </message>
+    <message>
+        <source>Sound bars painted in the picture&apos;s colors, bass in the middle.</source>
+        <translation>Görüntünün renklerine boyanmış ses çubukları; bas ortada.</translation>
+    </message>
+    <message>
+        <source>Every beat sends a ring out from the most colorful spot of the picture.</source>
+        <translation>Her vuruş görüntünün en renkli noktasından bir halka yollar.</translation>
+    </message>
+    <message>
         <source>Rain glass</source>
         <translation>Yağmur camı</translation>
     </message>

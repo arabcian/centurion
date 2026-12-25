@@ -65,6 +65,21 @@ inline constexpr Art EFFECTS[] = {
                             "<path d='M4 4c5 1.7 11 1.7 16 0v8c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10zM8 10.2h1.5M14.5 10.2H16M8.5 15c2 1.8 5 1.8 7 0'/>"},
     {"depth-of-field", 30, "<circle cx='12' cy='12' r='10'/><path d='m14.3 8 5.7 10M9.7 8h11.5M7.4 12l5.7-9.9M9.7 16 4 6M14.3 16H2.8M16.6 12l-5.7 9.9'/>"},
     {"rain-glass", 210, "<rect x='2.5' y='2.5' width='19' height='19' rx='3'/><path d='M8 6.5v4M13 9v5M17.5 6v3M8 15v2.5M17 14v4'/>"},
+    {"color-river", 185, "<path d='M2 7c4-4 7 4 11 0s6-2 9 0M2 12c4-4 7 4 11 0s6-2 9 0M2 17c4-4 7 4 11 0s6-2 9 0'/>"},
+    {"motion-comet", 50, "<circle cx='17' cy='7' r='3.6' fill='@'/><path d='M14 9 3 20M12.5 6.5 6 13M17.5 11.5 11 18'/>"},
+    {"paint-splash", 320, "<path d='M12 4c1 4 3 2 6 2s0 4 2 6-3 2-2 6-4 1-6 3-3-3-6-2 0-4-3-6 3-2 2-6 4 0 7-3z' fill='@' fill-opacity='.35'/><circle cx='21' cy='3.5' r='1.3'/>"},
+    {"rising-bubbles", 200, "<circle cx='8' cy='16' r='5'/><circle cx='17' cy='10' r='3.6'/><circle cx='10' cy='5' r='2.2'/>"},
+    {"flip-mosaic", 35, "<path d='M3 3h8v8H3zM13 13h8v8h-8zM3 13h8v8H3z' fill='@' fill-opacity='.3'/><path d='m13 5 8 2v2l-8 2z'/>"},
+    {"radar-sweep", 140, "<circle cx='12' cy='12' r='10'/><circle cx='12' cy='12' r='5' stroke-opacity='.5'/><path d='M12 12 19 5M12 12l1.5-10a10 10 0 0 1 5.5 3z' fill='@' fill-opacity='.4'/>"},
+    {"mirror-prism", 275, "<path d='M12 2 22 19H2z'/><path d='M12 2v11M2 19l10-6 10 6' stroke-opacity='.6'/>"},
+    {"heat-camera", 10, "<path d='M10 14.5V5a2.5 2.5 0 0 1 5 0v9.5a4.5 4.5 0 1 1-5 0z'/><circle cx='12.5' cy='18' r='2.2' fill='@'/><path d='M12.5 16V9M18 6h3M18 10h3'/>"},
+    {"water-tank", 210, "<path d='M4 3v18h16V3'/><path d='M4 11c3-2.5 5 2.5 8 0s5-2.500 8 0v10H4z' fill='@' fill-opacity='.35'/>"},
+    {"flash-bolt", 55, "<path d='M13 2 4 14h7l-1 8 10-12h-7z' fill='@' fill-opacity='.4'/>"},
+    {"fireflies", 75, "<g fill='@' stroke='none'><circle cx='6' cy='7' r='2.4'/><circle cx='17' cy='5' r='1.6'/><circle cx='18' cy='15' r='2.8'/><circle cx='8' cy='18' r='1.8'/></g><path d='M10 10c2 1 3 3 5 2' stroke-opacity='.5'/>"},
+    {"color-vortex", 290, "<path d='M12 12a2 2 0 0 1 2 2c0 2-3 3-5 1s-1-6 2-7 8 0 8 5-4 9-9 9S2 18 2 12 7 2 13 2'/>"},
+    {"screen-pulse", 345, "<rect x='2' y='3.5' width='20' height='14' rx='2'/><path d='M7.5 21h9M5 10.500h3l2-4 3 8 2-4h4'/>"},
+    {"screen-bars", 165, "<rect x='2' y='3.5' width='20' height='14' rx='2'/><path d='M7.5 21h9M7 14v-3M10.3 14V7M13.700 14V9M17 14v-4'/>"},
+    {"screen-shockwave", 25, "<rect x='2' y='3.5' width='20' height='14' rx='2'/><path d='M7.500 21h9'/><circle cx='12' cy='10.5' r='1.3' fill='@'/><path d='M8.8 7.500a4.500 4.500 0 0 0 0 6M15.2 7.500a4.500 4.500 0 0 1 0 6M6.5 6a8 8 0 0 0 0 9M17.5 6a8 8 0 0 1 0 9'/>"},
     {"resource-reactive", 95, "<path d='M4.5 19a10 10 0 1 1 15 0'/><path d='m12 13.5 4.5-5'/><circle cx='12' cy='13.5' r='1.7' fill='@'/>"},
 };
 
@@ -100,8 +115,10 @@ inline constexpr const char *CURVE = "<path d='M3 2.5V21h18.5'/><path d='M7 16.5
 
 template <std::size_t N>
 const Art *find(const Art (&list)[N], const QString &name) {
-    const auto it = std::find_if(std::begin(list), std::end(list), [&name](const Art &a) { return name == QLatin1String(a.name); });
-    return it == std::end(list) ? nullptr : it;
+    // A plain loop: std::find_if asks for unrolling, which a PGO build refuses here with a warning at every link.
+    for (const Art &art : list)
+        if (name == QLatin1String(art.name)) return &art;
+    return nullptr;
 }
 
 inline const Art &preset(const QString &name) {

@@ -92,7 +92,7 @@ set(CENTURION_GUI_SOURCES
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
-    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h
+    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/lightingframes.h src/soundeffects.cpp src/soundeffects.h src/soundear.h
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
     src/screenportal.cpp src/screenportal.h
@@ -760,12 +760,12 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-gpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-gpustress-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME gpustress COMMAND centurion-gpustress-test)
-    add_executable(centurion-lightingframes-test tests/lightingframes_test.cpp src/lightingframes.cpp src/soundeffects.cpp)
+    add_executable(centurion-lightingframes-test tests/lightingframes_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
     target_link_libraries(centurion-lightingframes-test PRIVATE Qt6::Gui)
     target_compile_definitions(centurion-lightingframes-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
-        src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
+        src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
         src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
         src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
         src/lighting.cpp src/lighting.h
@@ -808,7 +808,7 @@ if(CENTURION_BUILD_TESTS)
     endif()
     add_executable(centurion-resourcereactive-test tests/resourcereactive_test.cpp
         src/resourcereactive.cpp src/resourcereactive.h src/lightingsources.cpp src/lightingsources.h
-        src/lampcanvas.cpp src/lampcanvas.h src/lightingframes.cpp src/soundeffects.cpp src/lightingaccess.cpp src/lightingaccess.h
+        src/lampcanvas.cpp src/lampcanvas.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/lightingaccess.cpp src/lightingaccess.h
         src/kblayout.cpp src/kblayout.h src/lighting.cpp src/lighting.h src/consolelog.cpp src/consolelog.h
         src/theme.cpp src/theme.h)
     target_link_libraries(centurion-resourcereactive-test PRIVATE Qt6::Widgets)

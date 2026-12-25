@@ -678,9 +678,26 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     MotionHistory &state = motion ? *motion : transient;
     if (state.mode != mode) {
         const double seconds = state.seconds;
+        const SceneSound sound = state.sound;
         state = MotionHistory{};
         state.seconds = seconds;
+        state.sound = sound;
         state.mode = mode;
+    }
+    if (sceneEffect(mode)) {
+        const auto colors = sceneColors(layout, pixels, mode, state.scene, state.sound, state.seconds);
+        QByteArray scene(colors.size() * 6 + 1, Qt::Uninitialized);
+        char *at = scene.data();
+        for (QRgb color : colors) {
+            if (paletteTurns) {
+                float hue, saturation, value;
+                QColor(color).getHsvF(&hue, &saturation, &value);
+                color = hsv(std::max(0.0f, hue) + *paletteTurns, saturation, value);
+            }
+            at = writeRgb(at, color);
+        }
+        *at = '\n';
+        return scene;
     }
     if (mode == LiveMode::ScreenEdge) trackEdge(pixels, columns, state);
     else trackScreen(mode, pixels, columns, state);

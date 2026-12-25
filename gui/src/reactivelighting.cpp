@@ -67,7 +67,8 @@ bool usesScreen(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass
         || mode == lighting::LiveMode::PanCompass || mode == lighting::LiveMode::SceneCurtain
         || mode == lighting::LiveMode::InkContour || mode == lighting::LiveMode::ShadowTheatre
-        || mode == lighting::LiveMode::DepthOfField || mode == lighting::LiveMode::RainGlass;
+        || mode == lighting::LiveMode::DepthOfField || mode == lighting::LiveMode::RainGlass
+        || lighting::sceneEffect(mode);
 }
 
 // What an effect does, in one sentence (its tile's tooltip).
@@ -109,6 +110,21 @@ QString description(lighting::LiveMode mode) {
     case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");
     case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
     case Mode::RainGlass: return ReactiveLighting::tr("Drops in the picture's colors run down the keys; movement makes it rain harder.");
+    case Mode::ColourRiver: return ReactiveLighting::tr("The screen's main colors flow across the keys, each as wide as its share of the picture.");
+    case Mode::MotionComet: return ReactiveLighting::tr("A comet chases whatever moves on the screen and drags a rainbow tail.");
+    case Mode::PaintSplash: return ReactiveLighting::tr("Every change on the screen splashes paint of its color on the keys; the paint dries slowly.");
+    case Mode::RisingBubbles: return ReactiveLighting::tr("Bubbles in the picture's colors rise from the front; movement brings more of them.");
+    case Mode::FlipMosaic: return ReactiveLighting::tr("A board of tiles that flip over when their part of the picture changes.");
+    case Mode::RadarSweep: return ReactiveLighting::tr("A turning beam paints the picture on the keys, where it slowly fades.");
+    case Mode::MirrorPrism: return ReactiveLighting::tr("The picture folded in mirrors, turning faster when it moves.");
+    case Mode::HeatCamera: return ReactiveLighting::tr("Brightness shown as heat, with a ring around the movement.");
+    case Mode::WaterTank: return ReactiveLighting::tr("A bright picture fills the keyboard with water, a dark one drains it; movement makes waves.");
+    case Mode::FlashBolt: return ReactiveLighting::tr("Lightning strikes where the picture flashes.");
+    case Mode::Fireflies: return ReactiveLighting::tr("Fireflies gather at the colorful lights of the picture and blink.");
+    case Mode::ColourVortex: return ReactiveLighting::tr("The screen's main colors swirl in a whirlpool that movement spins up.");
+    case Mode::ScreenPulse: return ReactiveLighting::tr("The picture's colors beat with the sound: every beat bursts from the middle.");
+    case Mode::ScreenBars: return ReactiveLighting::tr("Sound bars painted in the picture's colors, bass in the middle.");
+    case Mode::ScreenShockwave: return ReactiveLighting::tr("Every beat sends a ring out from the most colorful spot of the picture.");
     case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
     case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");
     case Mode::ShadowTheatre: return ReactiveLighting::tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.");
@@ -137,6 +153,21 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::PanCompass, "panoramic-compass"}, {lighting::LiveMode::SceneCurtain, "scene-curtain"},
     {lighting::LiveMode::InkContour, "ink-contour"}, {lighting::LiveMode::ShadowTheatre, "shadow-theatre"},
     {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::RainGlass, "rain-glass"},
+    {lighting::LiveMode::ColourRiver, "color-river"},
+    {lighting::LiveMode::MotionComet, "motion-comet"},
+    {lighting::LiveMode::PaintSplash, "paint-splash"},
+    {lighting::LiveMode::RisingBubbles, "rising-bubbles"},
+    {lighting::LiveMode::FlipMosaic, "flip-mosaic"},
+    {lighting::LiveMode::RadarSweep, "radar-sweep"},
+    {lighting::LiveMode::MirrorPrism, "mirror-prism"},
+    {lighting::LiveMode::HeatCamera, "heat-camera"},
+    {lighting::LiveMode::WaterTank, "water-tank"},
+    {lighting::LiveMode::FlashBolt, "flash-bolt"},
+    {lighting::LiveMode::Fireflies, "fireflies"},
+    {lighting::LiveMode::ColourVortex, "color-vortex"},
+    {lighting::LiveMode::ScreenPulse, "screen-pulse"},
+    {lighting::LiveMode::ScreenBars, "screen-bars"},
+    {lighting::LiveMode::ScreenShockwave, "screen-shockwave"},
     {lighting::LiveMode::ResourceReactive, "resource-reactive"},
     {lighting::LiveMode::BeatWipe, "beat-wipe"}, {lighting::LiveMode::SoundWave, "sound-wave"},
     {lighting::LiveMode::DiscoFloor, "disco-floor"}, {lighting::LiveMode::Thunderstorm, "thunderstorm"},
@@ -419,6 +450,21 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::InkContour, tr("Ink contour")},
             {Mode::ShadowTheatre, tr("Shadow theatre")},
             {Mode::DepthOfField, tr("Depth of field")}, {Mode::RainGlass, tr("Rain glass")},
+            {Mode::ColourRiver, tr("Color river")},
+            {Mode::MotionComet, tr("Motion comet")},
+            {Mode::PaintSplash, tr("Paint splash")},
+            {Mode::RisingBubbles, tr("Rising bubbles")},
+            {Mode::FlipMosaic, tr("Flip mosaic")},
+            {Mode::RadarSweep, tr("Radar sweep")},
+            {Mode::MirrorPrism, tr("Mirror prism")},
+            {Mode::HeatCamera, tr("Heat camera")},
+            {Mode::WaterTank, tr("Water tank")},
+            {Mode::FlashBolt, tr("Flash bolt")},
+            {Mode::Fireflies, tr("Fireflies")},
+            {Mode::ColourVortex, tr("Color vortex")},
+            {Mode::ScreenPulse, tr("Screen pulse")},
+            {Mode::ScreenBars, tr("Screen bars")},
+            {Mode::ScreenShockwave, tr("Screen shockwave")},
             {Mode::ResourceReactive, tr("Resource Reactive")}};
 }
 
@@ -984,6 +1030,7 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
             levels.ear = levels_.ear;
             levels_ = levels;
             motion_ = {};
+            syncMonitor();
         }
         Q_EMIT changed();
         return;
@@ -1018,11 +1065,10 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
     tick_.start(25);
     Q_EMIT changed();
     if (usesAudio(mode)) {
-        audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
-                            QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
-                            QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
+        startMonitor(parec);
         return;
     }
+    syncMonitor();
     if (mode == Mode::ResourceReactive) {
         startHelper();
         return;
@@ -1148,7 +1194,7 @@ void ReactiveLighting::readHelper() {
 
 void ReactiveLighting::readAudio() {
     const auto bytes = audio_.readAllStandardOutput();
-    if (!usesAudio(mode_) || bytes.isEmpty()) return;
+    if ((!usesAudio(mode_) && !lighting::hearsSound(mode_)) || bytes.isEmpty()) return;
     pcm_.append(bytes);
     // Every sample since the last frame is kept (a quarter of a second at most): a drum hit between two frames counts.
     constexpr qsizetype most = lighting::AudioRate / 4 * lighting::AudioSampleBytes;
@@ -1156,6 +1202,7 @@ void ReactiveLighting::readAudio() {
     if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
     unheard_ = std::min(unheard_ + bytes.size(), pcm_.size());
     lastAudio_.start();
+    if (!usesAudio(mode_)) return;  // a screen effect takes the samples with its next frame
     if (pcm_.size() >= lighting::AudioBlockBytes) startHelper();
     renderAudio();
 }
@@ -1272,15 +1319,53 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    const bool animated = rotates(mode_) || flashes_.held || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass
+    const bool animated = lighting::sceneEffect(mode_) || rotates(mode_) || flashes_.held || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass
         || mode_ == Mode::SceneCurtain || (mode_ == Mode::ScreenEdge && motion_.edgeMoving) || mode_ == Mode::DepthOfField
         || mode_ == Mode::RainGlass;
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
+    listen(motion_.seconds);
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
     lighting::limitFlashes(frame, flashes_, motion_.seconds);
     if (rearOnly_) lighting::overlay(frame, lighting::rearOnlyOverlay(layout_, lettersColor_, wasdColor_));
     if (submitFrame(frame)) screenDirty_ = false;
+}
+
+// What the screen and sound effects hear: every sample since the last frame goes through the same ear as the sound
+// effects. Without a monitor they stay at zero and the effect follows the picture alone.
+void ReactiveLighting::listen(double seconds) {
+    motion_.sound = {};
+    if (!lighting::hearsSound(mode_)) return;
+    QByteArray block;
+    if (lastAudio_.isValid() && lastAudio_.elapsed() < 75) {
+        const auto cut = pcm_.size() % lighting::AudioSampleBytes;
+        const auto fresh = std::max<qsizetype>(0, unheard_ - cut);
+        block = pcm_.chopped(cut).right(fresh);
+        unheard_ = cut;
+    }
+    auto &ear = levels_.ear;
+    ear.hear(block, std::clamp(seconds, 0.0, 0.5));
+    motion_.sound = {ear.level[lighting::SoundEar::Bass], ear.level[lighting::SoundEar::Mid], ear.level[lighting::SoundEar::Treble],
+                     ear.pulse(ear.beat, 0.07, 0.12), ear.beat.count};
+}
+
+// The playback monitor runs for the sound effects and for the screen effects that hear sound.
+void ReactiveLighting::startMonitor(const QString &parec) {
+    audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
+                        QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
+                        QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
+}
+
+// A change between screen effects keeps the capture; only the monitor is started or stopped.
+void ReactiveLighting::syncMonitor() {
+    if (!usesScreen(mode_)) return;
+    if (!lighting::hearsSound(mode_)) {
+        if (audio_.state() != QProcess::NotRunning) audio_.kill();
+        pcm_.clear();
+        unheard_ = 0;
+    } else if (const QString parec = audioTool(); !parec.isEmpty() && audio_.state() == QProcess::NotRunning) {
+        startMonitor(parec);
+    }
 }
 
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is

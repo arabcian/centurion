@@ -519,8 +519,9 @@ Report fsGuard(const QJsonObject &scan, const QList<FsVolume> &volumes, const QL
     const auto mounts = scan.value(QStringLiteral("fs_mounts"));
     const auto mountRows = mounts.toArray();
     const bool scanOk = scan.value(QStringLiteral("ok")).toBool();
-    const bool mountsComplete = scanOk && scan.value(QStringLiteral("fs_mounts_complete")).toBool() && mounts.isArray()
-        && std::all_of(mountRows.cbegin(), mountRows.cend(), validMountRecord);
+    bool mountsComplete = scanOk && scan.value(QStringLiteral("fs_mounts_complete")).toBool() && mounts.isArray();
+    // Plain loops here and below: std::all_of asks for unrolling, which a PGO build refuses with a warning at every link.
+    for (const QJsonValue &mount : mountRows) mountsComplete = mountsComplete && validMountRecord(mount);
     if (!mountsComplete) r.add(Level::Unknown, tr("Disk mount inventory unavailable or incomplete"));
     else if (volumes.isEmpty()) r.add(Level::Info, tr("No disk file system is mounted"));
 
@@ -528,8 +529,8 @@ Report fsGuard(const QJsonObject &scan, const QList<FsVolume> &volumes, const QL
     const auto events = eventList.toArray();
     const auto eventText = [](const QJsonValue &event) { return event.toObject().value(QStringLiteral("text")).toString(); };
     const auto boot = scan.value(QStringLiteral("boot_id")).toString().left(8);
-    const bool logComplete = scanOk && scan.value(QStringLiteral("fs_log_complete")).toBool() && eventList.isArray() && !boot.isEmpty()
-        && std::all_of(events.cbegin(), events.cend(), [&](const QJsonValue &event) { return !eventText(event).isEmpty(); });
+    bool logComplete = scanOk && scan.value(QStringLiteral("fs_log_complete")).toBool() && eventList.isArray() && !boot.isEmpty();
+    for (const QJsonValue &event : events) logComplete = logComplete && !eventText(event).isEmpty();
     if (!logComplete) r.add(Level::Unknown, tr("This boot's file system log coverage is incomplete or unavailable"));
     // This boot's logged errors, by kernel device, to tell a volume that went read-only after errors.
     QHash<QString, int> nowByDev;

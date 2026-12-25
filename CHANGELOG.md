@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Screen effects
+- **15 new screen effects** that act on what happens on the screen: Color river, Motion comet, Paint splash, Rising bubbles,
+  Flip mosaic, Radar sweep, Mirror prism, Heat camera, Water tank, Flash bolt, Fireflies and Color vortex.
+- **Screen pulse, Screen bars and Screen shockwave** also move with the beat of the playing sound (without a playback monitor they
+  follow the picture alone).
+
+### Build
+- No more "loop not unrolled" warnings from `ld.lld` in a build with PGO and LTO.
+
 ### CO Search
 - **CO Search Presets**, a new tab of Curve Stability (AMD): put stress tests together into a preset of your own. Load, per core or all cores,
   minutes, idle ↔ load transitions, order and rounds are free, and the page shows how long the whole verification takes.
