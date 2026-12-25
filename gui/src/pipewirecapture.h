@@ -51,14 +51,14 @@ public:
         events_.process = [](void *data) { static_cast<PipeWireCapture *>(data)->process(); };
         pw_stream_add_listener(stream_, &listener_, &events_, this);
         alignas(8) uint8_t storage[1024];
-        spa_pod_builder builder = SPA_POD_BUILDER_INIT(storage, sizeof storage);
-        const spa_rectangle preferred{1920, 1080}, minimum{1, 1}, maximum{32768, 32768};
         // PipeWire's own C macros use compound literals and statement expressions.
 #ifdef __clang__
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc99-extensions"
 #pragma clang diagnostic ignored "-Wgnu-statement-expression-from-macro-expansion"
 #endif
+        spa_pod_builder builder = SPA_POD_BUILDER_INIT(storage, sizeof storage);
+        const spa_rectangle preferred{1920, 1080}, minimum{1, 1}, maximum{32768, 32768};
         const auto *format = static_cast<const spa_pod *>(spa_pod_builder_add_object(&builder,
             SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
             SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),

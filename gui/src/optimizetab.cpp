@@ -792,7 +792,7 @@ void OptimizeTab::buildUi() {
         predictionLayout->addWidget(predictionFilter); predictionLayout->addWidget(predictionSummary);
         predictionLayout->addWidget(predictionTable,2); predictionLayout->addWidget(predictionChart,1);
         const auto records = sig.value("predcheck").toArray();
-        auto refillPrediction = [this,records,predictionFilter,predictionSummary,predictionTable,predictionChart] {
+        auto refillPrediction = [records,predictionFilter,predictionSummary,predictionTable,predictionChart] {
             predictionTable->setRowCount(0); QVector<LineChart::Point> points;
             qsizetype valid=0, inside=0, invalid=0; bool gap=false; QStringList previousGroup;
             const auto begin=std::max(qsizetype(0),records.size()-200);
