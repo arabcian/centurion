@@ -182,6 +182,27 @@ int main(int argc, char **argv) {
         CHECK(has(ad::gpuMemory(QJsonObject{{"xid", QJsonArray{QJsonObject{{"code", 48}}}}}, {}, {}), Level::Attention, QStringLiteral("48")));
     }
 
+    // Note/review and retained event evidence share one atomic store update.
+    {
+        const QString key = QStringLiteral("123abcde/4001");
+        const QJsonObject event{{"time", "2026-11-20 10:00:00"}, {"kind", "xid"},
+                                {"level", "critical"}, {"title", "Xid"}, {"text", "original"}};
+        CHECK(ad::saveIncident(key, QStringLiteral("New"), QStringLiteral("note"), {}, event).isEmpty());
+        CHECK(ad::incidentNote(key).value("event").toObject() == event);
+        CHECK(ad::lostIncidentEvents({}, ad::incidentNotes()).last().text == QStringLiteral("original"));
+        const QString another = QStringLiteral("123abcde/4002");
+        CHECK(ad::setIncidentsReviewed({another}, true, {{another, event}}).isEmpty());
+        CHECK(ad::incidentNote(another).value("event").toObject() == event);
+        const QString oversized = QStringLiteral("123abcde/4003");
+        QJsonObject big = event;
+        big.insert("text", QString(1 << 20, QLatin1Char('x')));
+        CHECK(!ad::saveIncident(oversized, QStringLiteral("New"), {}, {}, big).isEmpty());
+        CHECK(ad::incidentNote(oversized).isEmpty());
+        CHECK(ad::incidentNote(key).value("event").toObject() == event);
+        CHECK(ad::deleteIncidentNote(key).isEmpty());
+        CHECK(ad::deleteIncidentNote(another).isEmpty());
+    }
+
     // H17: notes survive, keys are validated, only health.log lines are incidents.
     {
         CHECK(ad::saveIncident(QStringLiteral("123abcde/42"), QStringLiteral("Monitoring"), QStringLiteral("swapped the cable")).isEmpty());

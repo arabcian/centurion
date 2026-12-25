@@ -55,6 +55,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <optional>
 
 namespace {
 
@@ -517,7 +518,7 @@ void AdvancedHealthPage::setBusy(bool busy) {
 void AdvancedHealthPage::updateMode() {
     const QString code = feature_->currentData().toString();
     const bool incidents = code == QStringLiteral("H17");
-    if (!incidents) ++incidentGeneration_;  // discard notebook responses after switching checks
+    if (!incidents) { ++incidentGeneration_; ++incidentReportGeneration_; }  // discard notebook responses after switching checks
     incidentReport_ = false;
     const bool guided = code == QStringLiteral("H18");
     feature_->setVisible(!guided && !incidents && !code.isEmpty());
@@ -594,9 +595,16 @@ void AdvancedHealthPage::run() {
             diag::Report report;
             if (code == QStringLiteral("H18") || preset) {
                 QList<diag::Report> reports;
-                for (const QString &c : codes)
-                    reports << (c == QStringLiteral("S18") ? systemdiagnostics::kernelDeps(systemdiagnostics::kernelConfig(), diagsrc::savedKernel())
-                                                           : investigations::reportFor(c, data));
+                std::optional<healthcenter::Sources> common;
+                for (const QString &c : codes) {
+                    if (healthcenter::isFeature(c)) {
+                        if (!common) common = healthcenter::commonSourcesFromSystem(data);
+                        reports << healthcenter::report(c, healthcenter::sourcesForCheck(c, *common));
+                    } else {
+                        reports << (c == QStringLiteral("S18") ? systemdiagnostics::kernelDeps(systemdiagnostics::kernelConfig(), diagsrc::savedKernel())
+                                                               : investigations::reportFor(c, data));
+                    }
+                }
                 report = advanceddiagnostics::triage(label, reports);
             } else {
                 report = code == QStringLiteral("S18") ? systemdiagnostics::kernelDeps(systemdiagnostics::kernelConfig(), diagsrc::savedKernel())
@@ -698,6 +706,7 @@ void AdvancedHealthPage::activeGpuQuery() {
 }
 
 void AdvancedHealthPage::refreshIncidents() {
+    ++incidentReportGeneration_;
     // The saved health.log (up to 8 MiB) and the note store are read on a worker; only the newest
     // request fills the list.
     const quint64 mine = ++incidentGeneration_;
@@ -734,6 +743,14 @@ void AdvancedHealthPage::populateIncidents(const QList<advanceddiagnostics::Inci
         auto *it = new QTreeWidgetItem({i.line.time, i.line.kind.toUpper(), i.line.title, statusLabel(i.status),
                                         i.reviewed ? tr("Yes") : QString(), i.family.section(QLatin1Char(':'), 1)});
         it->setData(0, Qt::UserRole, i.line.key());
+        it->setData(3, Qt::UserRole + 1, i.status);
+        // Keep the displayed event's bounded evidence with its note in one atomic write.
+        if (i.line.kind != QStringLiteral("note")) {
+            QJsonObject event{{"time", i.line.time}, {"level", i.line.level}, {"kind", i.line.kind},
+                              {"title", i.line.title.left(200)}, {"text", i.line.text.left(300)}};
+            if (!i.line.fields.isEmpty()) event.insert(QStringLiteral("fields"), i.line.fields);
+            it->setData(0, Qt::UserRole + 1, event);
+        }
         it->setData(3, Qt::UserRole, i.reopenedFrom);
         it->setData(4, Qt::UserRole, i.previousNote);
         it->setData(5, Qt::UserRole, i.family);
@@ -778,23 +795,30 @@ void AdvancedHealthPage::updateDraftInfo() {
 
 void AdvancedHealthPage::filterIncidents() {
     const QString needle = incidentSearch_->text().trimmed();
-    int visible = 0;
+    int visible = 0, scoped = 0;
     QTreeWidgetItem *first = nullptr;
     for (int i = 0; i < incidents_->topLevelItemCount(); ++i) {
         auto *it = incidents_->topLevelItem(i);
         bool match = needle.isEmpty() || it->data(1, Qt::UserRole).toString().contains(needle, Qt::CaseInsensitive);
         for (int c = 0; c < it->columnCount() && !match; ++c) match = it->text(c).contains(needle, Qt::CaseInsensitive);
+        const bool inScope = incidentFilter_->currentData().toString() != QStringLiteral("open") ||
+            it->data(3, Qt::UserRole + 1).toString() != QStringLiteral("Resolved");
+        if (inScope) ++scoped;
+        match &= inScope;
         it->setHidden(!match);
         if (match) { ++visible; if (!first) first = it; }
     }
-    incidentCount_->setText(tr("Showing %1 / %2 incidents in this scope").arg(visible).arg(incidents_->topLevelItemCount()));
+    incidentCount_->setText(tr("Showing %1 / %2 incidents in this scope").arg(visible).arg(scoped));
     if (!incidents_->currentItem() || incidents_->currentItem()->isHidden()) incidents_->setCurrentItem(first);
 }
 
 void AdvancedHealthPage::selectIncident() {
+    ++incidentReportGeneration_;
     stashIncidentDraft();
     loadedIncident_.clear();
     QTreeWidgetItem *it = incidents_->currentItem();
+    const bool hasEvidence = it && !it->isHidden() && !it->data(0, Qt::UserRole + 1).toJsonObject().isEmpty();
+    incidentReportButton_->setEnabled(!busy_ && hasEvidence);
     const QSignalBlocker b1(note_), b2(incidentStatus_);
     if (!it || it->isHidden()) {
         incidentInfo_->setPlainText(tr("Select an event.")); note_->clear();
@@ -852,10 +876,15 @@ void AdvancedHealthPage::markReviewed(bool family) {
         for (QTreeWidgetItem *it : incidents_->selectedItems()) keys << it->data(0, Qt::UserRole).toString();
     }
     if (keys.isEmpty()) return;
-    const QString err = advanceddiagnostics::setIncidentsReviewed(keys, true);
+    QHash<QString, QJsonObject> events;
+    for (int i = 0; i < incidents_->topLevelItemCount(); ++i) {
+        const auto *row = incidents_->topLevelItem(i);
+        const auto key = row->data(0, Qt::UserRole).toString();
+        if (keys.contains(key)) events.insert(key, row->data(0, Qt::UserRole + 1).toJsonObject());
+    }
+    const QString err = advanceddiagnostics::setIncidentsReviewed(keys, true, events);
     message_->setText(err.isEmpty() ? tr("%n incident(s) marked reviewed.", nullptr, int(keys.size())) : tr("Not marked: %1").arg(err));
     if (err.isEmpty()) {
-        advanceddiagnostics::keepIncidentEvents(diagsrc::savedEvents());
         refreshIncidents();
     }
 }
@@ -866,11 +895,11 @@ void AdvancedHealthPage::saveNote() {
     const QString status = incidentStatus_->currentData().toString();
     // Feature 6: the configuration a fix was made under, so Fix verification can tell whether it still applies.
     const QJsonObject stamp = status == QStringLiteral("Monitoring") || status == QStringLiteral("Resolved") ? healthcenter::verificationStamp() : QJsonObject{};
-    const QString err = advanceddiagnostics::saveIncident(it->data(0, Qt::UserRole).toString(), status, note_->toPlainText(), stamp);
+    const QString err = advanceddiagnostics::saveIncident(it->data(0, Qt::UserRole).toString(), status, note_->toPlainText(), stamp, it->data(0, Qt::UserRole + 1).toJsonObject());
     message_->setText(err.isEmpty() ? tr("Note saved.") : tr("Not saved: %1").arg(err));
     if (err.isEmpty()) {
-        advanceddiagnostics::keepIncidentEvents(diagsrc::savedEvents());
         it->setText(3, incidentStatus_->currentText());
+        it->setData(3, Qt::UserRole + 1, status);
         updateStoreInfo();
         originalIncident_ = {note_->toPlainText(), incidentStatus_->currentData().toString()};
         drafts_.remove(loadedIncident_);
@@ -953,25 +982,42 @@ void AdvancedHealthPage::newPreset() {
 
 void AdvancedHealthPage::openIncidentReport() {
     QTreeWidgetItem *it = incidents_->currentItem();
-    if (!it || it->isHidden() || busy_) return;
+    if (!it || it->isHidden() || busy_ || it->data(0, Qt::UserRole + 1).toJsonObject().isEmpty()) return;
     const QString key = it->data(0, Qt::UserRole).toString();
+    const auto generation = ++incidentReportGeneration_;
     ++incidentGeneration_;
     setBusy(true);
     incidentReportButton_->setEnabled(false);
     message_->setText(tr("Collecting the incident's records…"));
     const QJsonObject monitor = monitorstatus::toJson();
     QPointer<AdvancedHealthPage> self(this);
-    QThreadPool::globalInstance()->start([self, key, monitor] {
+    QThreadPool::globalInstance()->start([self, key, monitor, generation] {
         const healthcenter::Sources src = healthcenter::sourcesFromSystem(QStringLiteral("HC46"), {{QStringLiteral("monitor"), monitor}});
         diag::Report report;
         bool found = false;
         for (const diagsrc::LogLine &l : src.events)
             if (l.key() == key) { report = healthcenter::incidentExport(l, src); found = true; }
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, report, found] {
+        if (!found) {
+            for (const auto &line : advanceddiagnostics::lostIncidentEvents(src.events, src.notes)) {
+                if (line.key() != key || line.kind == QStringLiteral("note")) continue;
+                report = healthcenter::incidentExport(line, src);
+                report.limits << tr("Only the retained incident summary is available; the original event is outside the saved log scan.");
+                found = true;
+                break;
+            }
+        }
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, report, found, key, generation] {
             if (!self) return;
             self->setBusy(false);
-            self->incidentReportButton_->setEnabled(true);
-            if (!found) { self->message_->setText(tr("The incident is no longer in the saved log.")); return; }
+            const auto *current = self->incidents_->currentItem();
+            self->incidentReportButton_->setEnabled(current && !current->isHidden() &&
+                !current->data(0, Qt::UserRole + 1).toJsonObject().isEmpty());
+            if (self->incidentReportGeneration_ != generation || self->feature_->currentData().toString() != QStringLiteral("H17") ||
+                !current || current->isHidden() || current->data(0, Qt::UserRole).toString() != key) {
+                self->message_->setText(tr("Incident selection changed; run the report again."));
+                return;
+            }
+            if (!found) { self->message_->setText(tr("The incident is outside the saved log scan and has no retained summary.")); return; }
             self->stashIncidentDraft();
             self->incidentReport_ = true;
             self->view_->setReport(report);
