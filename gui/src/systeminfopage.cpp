@@ -182,11 +182,10 @@ QFrame *SystemInfoPage::makeCard(const systeminfo::Section &section, Card *card)
     frame->setObjectName(QStringLiteral("healthCard"));
     frame->setProperty("tint", QString::fromLatin1(look.tint));
     frame->setProperty("section", section.key);
-    if (!theme::experimentalEnabled())
-        theme::setLiveSheet(frame, [] {
-            return QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:9px}"
-                                  "QFrame#healthCard QLabel{border:none;background:transparent}").arg(theme::BG2, theme::BORDER);
-        });
+    theme::setLiveSheet(frame, [] {
+        return QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:9px}"
+                              "QFrame#healthCard QLabel{border:none;background:transparent}").arg(theme::BG2, theme::BORDER);
+    });
     auto *column = new QVBoxLayout(frame);
     column->setContentsMargins(14, 10, 14, 10);
     column->setSpacing(0);
