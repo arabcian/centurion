@@ -183,10 +183,10 @@ struct FrameHistory {
     /// The frame was held back: another one is due even if the effect itself stands still.
     bool moving = false;
 };
-/// Another effect follows: it fades in over 0.3 s.
+/// Another effect follows: it fades in over 0.12 s.
 void beginFade(FrameHistory &history);
 /// Eases a frame before it is dimmed and sent: fades from the last effect, and spreads a flash of the whole keyboard
-/// (mean brightness up by at most a quarter per frame, at most three flashes in a second). Light that moves or flashes
+/// (mean brightness up by at most a half per frame, at most three flashes in a second). Light that moves or flashes
 /// in a small part passes unchanged.
 void easeFrame(QByteArray &frame, FrameHistory &history, double seconds);
 

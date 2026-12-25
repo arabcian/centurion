@@ -19,15 +19,16 @@ fn main() {
         if let Some(error) = machine::rgb_firmware_controlled(machine::info()) {
             std::process::exit(finish(json!({"ok":false,"error":error})));
         }
-        let layout = args.next().as_deref() == Some("--layout");
-        if args.next().as_deref() == Some("--wait-start") {
+        let options: Vec<String> = args.collect();
+        let has = |name: &str| options.iter().any(|o| o == name);
+        if has("--wait-start") {
             emit(&json!({"ready": true}));
             let mut start = [0; 6];
             if std::io::stdin().lock().read_exact(&mut start).is_err() || &start != b"start\n" {
                 std::process::exit(finish(json!({"ok": true, "started": false})));
             }
         }
-        std::process::exit(finish(lighting::stream(layout)));
+        std::process::exit(finish(lighting::stream(has("--layout"), has("--pace"))));
     }
     // The GUI sends a request only after pkexec has completed and the session is still valid.
     if command.as_deref() == Some("--request") {
