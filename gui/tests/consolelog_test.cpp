@@ -57,8 +57,22 @@ static void style(const char *name, const std::function<void(QProcess *, QByteAr
     CHECK(!lines.isEmpty() && lines.first().kind == Kind::Command);
 }
 
+// A signal line a helper repeats for the caller stays out of the console and does not use up its room; the caller gets it.
+static void routineLines() {
+    const quint64 before = lastSeq();
+    QProcess p;
+    consolelog::watch(&p, {}, "tick");
+    QByteArray got;
+    QObject::connect(&p, &QProcess::readyReadStandardOutput, &p, [&] { got += p.readAllStandardOutput(); });
+    p.start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), QStringLiteral("echo a; yes tick | head -n 40000; echo tick-b; echo c")});
+    runLoop(&p);
+    CHECK(got.size() == 40000 * 5 + 11);
+    CHECK((texts(consolelog::since(before), Kind::Stdout) == QStringList{QStringLiteral("a"), QStringLiteral("tick-b"), QStringLiteral("c")}));
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    routineLines();
 
     style("readAll per notification", [](QProcess *p, QByteArray *got) {
         QObject::connect(p, &QProcess::readyReadStandardOutput, p, [p, got] { *got += p->readAllStandardOutput(); });

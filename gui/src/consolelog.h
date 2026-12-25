@@ -38,7 +38,8 @@ inline constexpr int MAX_LINE_CHARS = 4000;
 
 /// Logs `p` from now on: call right after creating it, before the caller connects its own slots (they must not
 /// read output before the console has seen it). Also gives the program a session of its own (childsession.h). `input`: what the caller writes to its stdin (JSON, masked).
-void watch(QProcess *p, const QByteArray &input = {});
+/// `routine`: a line of its stdout that is only a signal to the caller and is repeated all the time; it is not logged.
+void watch(QProcess *p, const QByteArray &input = {}, const QByteArray &routine = {});
 /// A program started with QProcess::startDetached: only its command line can be shown.
 void detached(const QString &program, const QStringList &arguments);
 /// Adds the GUI's Qt messages; the handler that was installed before still prints them. Call once, in main().

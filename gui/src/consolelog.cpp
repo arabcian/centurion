@@ -79,7 +79,7 @@ struct Watch {
     int readyReadChannel = -1;  // the channel readyRead() reported; its channelReadyRead() follows for the same bytes
     bool headed = false;
     QElapsedTimer clock;
-    QByteArray input;
+    QByteArray input, routine;
     Stream out, err;
 };
 
@@ -104,7 +104,9 @@ QString commandLine(const QString &program, const QStringList &arguments) {
 // "tune-helper" for pkexec /usr/libexec/centurion/tune-helper, the program's file name otherwise.
 QString shortName(const QString &program, const QStringList &arguments) {
     QString name = QFileInfo(program).fileName();
-    if (name == QLatin1String("pkexec") && !arguments.isEmpty()) name = QFileInfo(arguments.first()).fileName();
+    // pkexec's own options come before the program.
+    const auto run = std::find_if(arguments.cbegin(), arguments.cend(), [](const QString &a) { return !a.startsWith(QLatin1String("--")); });
+    if (name == QLatin1String("pkexec") && run != arguments.cend()) name = QFileInfo(*run).fileName();
     return name.isEmpty() ? QStringLiteral("?") : name;
 }
 
@@ -163,7 +165,9 @@ void feed(const Watch &w, Stream &s, Kind kind, QByteArray bytes) {
     s.partial += bytes;
     qsizetype start = 0, nl;
     while ((nl = s.partial.indexOf('\n', start)) >= 0) {
-        emitLine(w, kind, s.partial.mid(start, nl - start));
+        const QByteArray line = s.partial.mid(start, nl - start);
+        if (kind == Kind::Stdout && !w.routine.isEmpty() && line == w.routine) s.shown -= line.size() + 1;
+        else emitLine(w, kind, line);
         start = nl + 1;
     }
     s.partial.remove(0, start);
@@ -226,12 +230,13 @@ void readNew(QProcess *p, QProcess::ProcessChannel ch, const std::shared_ptr<Wat
 
 }  // namespace
 
-void watch(QProcess *p, const QByteArray &input) {
+void watch(QProcess *p, const QByteArray &input, const QByteArray &routine) {
     if (!p) return;
     childsession::install(p);
     notifier();
     auto w = std::make_shared<Watch>();
     w->input = masked(QString::fromUtf8(input)).toUtf8();
+    w->routine = routine;
     // Connected before the caller's slots, so these run first for every signal.
     QObject::connect(p, &QProcess::started, p, [p, w] { head(p, *w); });
     // Each arrival of output emits readyRead() (for the current read channel) and then channelReadyRead().
