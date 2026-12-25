@@ -119,7 +119,7 @@ inline QImage enlarge(const QImage &small, const QSize &size) {
 inline QImage flatten(const QImage &deep, double ground) {
     QImage out(deep.size(), QImage::Format_ARGB32_Premultiplied);
     const bool light = ground > 127;
-    const float reach = float(127.5 / std::max(8.0, light ? 255 - ground : ground));
+    const float reach = float(127.5 / std::max(light ? 8.0 : 32.0, light ? 255 - ground : ground));  // more would show on lines under a chart's fill
     constexpr float SCALE = 255.0f / 65535.0f;
     for (int y = 0; y < deep.height(); ++y) {
         const auto *from = reinterpret_cast<const QRgba64 *>(deep.constScanLine(y));
