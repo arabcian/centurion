@@ -14,9 +14,11 @@
 #include "calibrationreportpage.h"
 #include "calibrationmath.h"
 #include "abverify.h"
+#include "i18n.h"
 #include "insights.h"
 #include "optimizetab.h"
 #include "mangohud.h"
+#include "calibrationdialog.h"
 #include "calibrationjobstatus.h"
 #include <QResizeEvent>
 #include <QTabBar>
@@ -664,13 +666,13 @@ void OptimizeTab::buildUi() {
     fillAutotuneContexts();
     auto *calBtn = new QPushButton(tr("Calibration…"));
     auto *calMenu = new QMenu(calBtn);
-    calNowAction_ = calMenu->addAction(tr("Calibrate now…"), this, &OptimizeTab::startCalibrationNow);
+    calNowAction_ = calMenu->addAction(tr("Calibrate now…"), this, [this] { openCalibration(false); });
     verifyNowAction_ = calMenu->addAction(tr("Verify saved preset…"), this, &OptimizeTab::verifyPresetNow);
     calMenu->addAction(tr("Verification results…"), this, &OptimizeTab::showVerificationHistory);
     calStopAction_ = calMenu->addAction(tr("Stop active calibration / verification…"), this, &OptimizeTab::stopCalibrationNow);
     calStopAction_->setEnabled(false);
     calMenu->addSeparator();
-    calMenu->addAction(tr("Calibrate at next boot…"), this, &OptimizeTab::scheduleBootCalibration);
+    calMenu->addAction(tr("Calibrate at next boot…"), this, [this] { openCalibration(true); });
     calBtn->setMenu(calMenu);
     calBtn->setToolTip(tr("Start independent calibration or verification, view results, stop safely, or schedule calibration for the next boot."));
     auto *fieldBtn = new QPushButton(QCoreApplication::translate("OptimizeTab", "Import game CSV…"));
@@ -4227,7 +4229,8 @@ void OptimizeTab::refreshCalibrationStatus() {
         if (job.stale) calLabel_->setText(tr("Calibration status is stale — check recovery; start/stop rechecks the active run."));
         else if (job.state == "stopping") calLabel_->setText(tr("Stopping calibration safely… waiting for restoration."));
         else if (job.session == 0) calLabel_->setText(tr("Calibration: preparing session 1 of %1").arg(job.sessions));
-        else calLabel_->setText(tr("Calibration: session %1/%2 · %3").arg(job.session).arg(job.sessions).arg(phase));
+        else calLabel_->setText(tr("Calibration: session %1/%2 · %3").arg(job.session).arg(job.sessions).arg(phase)
+                                + (job.minutesLeft > 0 ? QStringLiteral(" · ") + tr("about %1 min left").arg(job.minutesLeft) : QString()));
         return;
     }
     const QJsonObject st = readJsonFile(QStringLiteral("/run/centurion/calibrate-status.json"));
@@ -4251,6 +4254,9 @@ void OptimizeTab::refreshCalibrationStatus() {
         else if (job.state == "stopped") t = tr("Calibration stopped — recovery journals clear.");
         else if (job.state == "recovery_required") t = tr("Calibration needs recovery: sudo centurion-calibrate --restore");
         else t = tr("Calibration failed — see status details.");
+        if (job.writeLimited && job.state == "done") t += QLatin1Char(' ') + tr("The storage tests ended at the daily write limit, the others got their time.");
+        if (job.reapplied == 1) t += QLatin1Char(' ') + tr("“%1” is active again.").arg(job.reapply);
+        else if (job.reapplied == 0) t += QLatin1Char(' ') + tr("“%1” could not be applied again.").arg(job.reapply);
         calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
         if (!flag.isEmpty()) calLabel_->setToolTip(calLabel_->toolTip() + QStringLiteral("<br>") + tr("Another calibration is scheduled for the next boot."));
     } else if (!flag.isEmpty()) t = tr("calibration scheduled for the next boot (%1 × %2 min)").arg(flag.value("sessions").toInt()).arg(flag.value("budget").toDouble(), 0, 'f', 0);
@@ -4260,54 +4266,134 @@ void OptimizeTab::refreshCalibrationStatus() {
     calLabel_->setText(t);
 }
 
-void OptimizeTab::startCalibrationNow() {
-    if (calRequest_ || busy_ || autoRunning_) return;
+/// What Optimizations changed and a calibration needs back at its default; the latency timer is no part of it.
+static int changedForCalibration(const QJsonObject &state) {
+    int n = 0;
+    for (const auto &key : state.value(QStringLiteral("keys")).toArray()) n += key.toString() != QLatin1String("pci.latency_timer");
+    return n;
+}
+
+void OptimizeTab::openCalibration(bool atBoot) {
+    if (calRequest_) return;
     const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
-    if (job.active && !job.stale) { refreshCalibrationStatus(); return; }
-    if (job.state == "recovery_required")
-        QMessageBox::information(this, tr("Calibration recovery"), tr("The previous run reported incomplete restoration. Run sudo centurion-calibrate --restore first. Start will recheck recovery."));
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Calibrate Now"));
-    auto *form = new QFormLayout(&dlg);
-    auto *hint = muted(tr("Restore active Optimizations presets first. Calibration measures the selected power context, temporarily changes system settings and can take longer than its budget while restoring. Closing Centurion does not cancel it. Use Stop active calibration to stop safely."));
-    hint->setWordWrap(true);
-    form->addRow(hint);
-    auto *sessions = new QSpinBox(&dlg);
-    sessions->setRange(1, 4); sessions->setValue(1);
-    auto *minutes = new QSpinBox(&dlg);
-    minutes->setRange(5, 60); minutes->setValue(15); minutes->setSuffix(tr(" min"));
-    form->addRow(tr("Sessions"), sessions);
-    form->addRow(tr("Budget per session"), minutes);
-    auto *scene = new QComboBox(&dlg);
-    scene->addItem(tr("Current power context"), QString());
-    for (const QString &name : scenes::names()) scene->addItem(presetstorage::label(name), name);
-    scene->setToolTip(tr("Uses only the scene's power context, never its Optimizations preset."));
-    form->addRow(tr("Power context"), scene);
+    CalibrationDialog::Setup setup;
+    setup.atBoot = atBoot;
+    setup.scheduled = !readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json")).isEmpty();
+    setup.canStart = !job.active || job.stale;
     // Runs are planned for the four goals' default weights; a goal the user reweighted can turn on other settings.
-    const QString goal = autoGoal_->currentData().toString();
-    const QJsonObject ownWeights = autotuneWeights(goal);
-    QCheckBox *own = nullptr;
-    if (!ownWeights.isEmpty()) {
-        own = new QCheckBox(tr("Also plan for my own weights (%1)").arg(autoGoal_->currentText()), &dlg);
-        own->setToolTip(tr("Spends part of the runs on the settings your weights decide, besides the four standard goals."));
-        form->addRow(QString(), own);
-    }
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Start calibration"));
-    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    form->addRow(buttons);
+    setup.goal = autoGoal_->currentData().toString();
+    setup.goalName = autoGoal_->currentText();
+    setup.ownWeights = autotuneWeights(setup.goal);
+    setup.scenes << qMakePair(tr("Current power context"), QString());
+    for (const QString &name : scenes::names()) setup.scenes << qMakePair(presetstorage::label(name), name);
+    setup.changed = changedForCalibration(state_);
+    if (state_.value("active").toBool()) setup.preset = state_.value("preset").toString();
+    const QString LIMIT = QStringLiteral("optimization/calibration_write_limit");
+    setup.writeLimit = std::clamp(QSettings().value(LIMIT, calibrationplan::WRITE_LIMIT).toInt(), 1, 200);
+    setup.locale = QLocale(i18n::effective());
+    CalibrationDialog dlg(setup, this);
     if (dlg.exec() != QDialog::Accepted) return;
+    QSettings().setValue(LIMIT, dlg.writeLimit());
+    if (!dlg.atBoot()) { startCalibration(dlg.request()); return; }
+    privileged::run(helperForOp(QStringLiteral("calibrate_on_boot")), dlg.request(), this, [this](const privileged::Result &r) {
+        if (!r.ok()) { QMessageBox::warning(this, tr("Calibration"), tr("The calibration was not scheduled: %1").arg(r.message())); return; }
+        showStatus(r.json.value("message").toString(), theme::OK, 12000);
+        refreshCalibrationStatus();
+    });
+}
+
+/// A calibration measures from the defaults. What stands in its way is said here and put right with the user's
+/// consent, in one authorization: a changed setting, an interrupted run, a game.
+void OptimizeTab::startCalibration(QJsonObject req) {
+    const QString title = tr("Calibration");
+    if (calRequest_ || busy_ || autoRunning_ || optimizationHelperActive()) {
+        QMessageBox::information(this, title, tr("Another change to the settings is still being written. Start the calibration again when it has finished."));
+        return;
+    }
+    if (state_.value("refcount").toInt() > 0) {
+        QMessageBox::information(this, title, tr("A game is running. Close it first: it would disturb every measurement, and its settings are in use."));
+        return;
+    }
+    const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+    if (job.state == QLatin1String("recovery_required") || job.stale) {
+        if (QMessageBox::question(this, title, tr("The last calibration ended before every setting was back at its place. Put them back now and then start?"),
+                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes) != QMessageBox::Yes) return;
+        req["recover"] = true;
+    }
+    const int changed = changedForCalibration(state_);
+    const bool unknown = state_.value("unknown").toBool() || helperMissing_, active = state_.value("active").toBool();
+    if (changed > 0 || active || unknown) {
+        const QString preset = active ? state_.value("preset").toString() : QString();
+        const bool snapshot = !bootDefaults().isEmpty();
+        QMessageBox ask(QMessageBox::Question, title, tr("The settings need to return to their defaults first. Do you accept?"), QMessageBox::NoButton, this);
+        QString why = !preset.isEmpty() ? tr("The preset “%1” is active and changes %n setting(s).", nullptr, changed).arg(preset)
+                      : changed > 0     ? tr("%n setting(s) differ from the defaults.", nullptr, changed)
+                                        : tr("Some settings may differ from the defaults.");
+        why += QLatin1Char(' ') + tr("A calibration compares every setting with its default, so a changed one would falsify the result.") + QStringLiteral("\n\n");
+        why += snapshot ? tr("All of them go back to the values this computer started with, and then the calibration starts.")
+                        : tr("All of them go back to the values they had before Centurion changed them, and then the calibration starts.");
+        why += QLatin1Char(' ') + tr("Your saved presets stay as they are.");
+        ask.setInformativeText(why);
+        QCheckBox *again = nullptr;
+        if (!preset.isEmpty()) {
+            again = new QCheckBox(tr("Apply “%1” again when the calibration has finished").arg(preset));
+            again->setChecked(true);
+            ask.setCheckBox(again);
+        }
+        auto *go = ask.addButton(tr("Return to defaults and start"), QMessageBox::AcceptRole);
+        ask.addButton(QMessageBox::Cancel);
+        ask.setDefaultButton(go);
+        ask.exec();
+        if (ask.clickedButton() != go) return;
+        req["restore"] = snapshot ? QStringLiteral("defaults") : QStringLiteral("originals");
+        if (again && again->isChecked()) req["reapply"] = true;
+    }
     calRequest_ = true;
     refreshCalibrationStatus();
-    QJsonObject req{{"op", "calibrate_now"}, {"sessions", sessions->value()}, {"budget", minutes->value()}};
-    if (!scene->currentData().toString().isEmpty()) req["scene"] = scene->currentData().toString();
-    if (own && own->isChecked()) req["own"] = QJsonObject{{"goal", goal}, {"weights", ownWeights}};
-    privileged::run(helperForOp(QStringLiteral("calibrate_now")), req, this, [this](const privileged::Result &r) {
+    showStatus(req.contains("restore") ? tr("Returning to the defaults, then the calibration starts…") : tr("Starting the calibration…"), theme::MUTED, 0);
+    const bool again = req.value("reapply").toBool();
+    privileged::run(helperForOp(QStringLiteral("calibrate_now")), req, this, [this, title, again](const privileged::Result &r) {
         calRequest_ = false;
-        showStatus(r.ok() ? tr("Calibration launch registered — monitor its status.") : tr("Calibration: %1").arg(r.message()), r.ok() ? theme::OK : theme::DANGER, 12000);
-        refreshCalibrationStatus();
+        refresh();  // the settings may be back at their defaults, also when the start failed after that
+        if (!r.ok()) {
+            showStatus(tr("The calibration did not start."), theme::DANGER, 12000);
+            QMessageBox::warning(this, title, tr("The calibration did not start.") + QStringLiteral("\n\n") + r.message());
+            return;
+        }
+        const QJsonObject started = r.json.value("calibration").toObject();
+        QString text = tr("The calibration is starting. It goes on when Centurion is closed.");
+        if (again && !started.contains("reapply")) text += QLatin1Char(' ') + tr("The preset is not approved, so it will not be applied again by itself.");
+        showStatus(text, theme::OK, 12000);
+        watchCalibration(started.value("run_id").toString());
     }, privileged::FIRMWARE_TIMEOUT_MS);
+}
+
+/// The helper only registers the run: what stops it later, in its own process, is told in a window as well.
+void OptimizeTab::watchCalibration(const QString &id) {
+    calWatched_ = id;
+    if (!calWatch_) {
+        calWatch_ = new QTimer(this);
+        connect(calWatch_, &QTimer::timeout, this, [this] {
+            const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
+            refreshCalibrationStatus();
+            if (job.valid && job.id == calWatched_ && job.active) { calWatch_->setInterval(job.session > 0 ? 5000 : 1500); return; }
+            calWatch_->stop();
+            if (!job.valid || job.id != calWatched_) return;
+            refresh();
+            if (job.state != QLatin1String("failed") && job.state != QLatin1String("recovery_required")) return;
+            auto *box = new QMessageBox(QMessageBox::Warning, tr("Calibration"),
+                job.state == QLatin1String("failed") ? tr("The calibration ended early.") : tr("The calibration ended early, and some settings are not back at their place yet."),
+                QMessageBox::Close, this);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            QString why = job.detail.isEmpty() ? job.message : job.detail;
+            if (job.state == QLatin1String("recovery_required")) why += QStringLiteral("\n\n") + tr("“Put back and start again” is offered when you start the next calibration.");
+            box->setInformativeText(why);
+            box->setTextFormat(Qt::PlainText);
+            box->open();
+        });
+    }
+    calWatch_->start(1500);
+    refreshCalibrationStatus();
 }
 
 void OptimizeTab::stopCalibrationNow() {
@@ -4426,50 +4512,6 @@ void OptimizeTab::showVerificationHistory() {
             }
         return;
     }
-}
-
-void OptimizeTab::scheduleBootCalibration() {
-    QDialog dlg(this);
-    dlg.setObjectName(QStringLiteral("nextBootCalibration"));
-    dlg.setWindowTitle(tr("Calibrate at Next Boot"));
-    auto *form = new QFormLayout(&dlg);
-    form->addRow(muted(tr("At the next boot the boot preset and scenes are held (the machine stays at its boot state),\n"
-                                      "and the sessions run once it is on AC and nobody has touched it for 5 minutes.\n"
-                                      "A key press or mouse move stops the running session cleanly (its runs are kept); it resumes\n"
-                                      "after the next quiet stretch. Afterwards the boot preset and the scene for the power source return.\n"
-                                      "Turn off screen dimming/blanking for it. The centurion-calibrate-boot service is added for that boot only.")));
-    auto *sessions = new QSpinBox;
-    sessions->setRange(1, 12);
-    sessions->setValue(4);
-    auto *minutes = new QSpinBox;
-    minutes->setRange(5, 60);
-    minutes->setValue(15);
-    minutes->setSuffix(tr(" min"));
-    auto *scene = new QComboBox;
-    scene->addItem(QCoreApplication::translate("OptimizeTab", "boot state (no scene)"), QString());
-    for (const QString &n : scenes::names()) scene->addItem(presetstorage::label(n), n);
-    scene->setToolTip(QCoreApplication::translate("OptimizeTab", "Measure in a scene's power context (its power profile, firmware limits and fan mode; not its\n"
-                                     "Optimizations preset - those knobs are what is measured)."));
-    form->addRow(tr("Sessions"), sessions);
-    form->addRow(tr("Each"), minutes);
-    form->addRow(tr("Power context"), scene);
-    auto *bb = new QDialogButtonBox;
-    auto *ok = bb->addButton(tr("Schedule"), QDialogButtonBox::AcceptRole);
-    auto *cancelSched = bb->addButton(tr("Cancel the scheduled one"), QDialogButtonBox::DestructiveRole);
-    bb->addButton(QDialogButtonBox::Close);
-    bool cancel = false;
-    connect(ok, &QPushButton::clicked, &dlg, &QDialog::accept);
-    connect(cancelSched, &QPushButton::clicked, &dlg, [&] { cancel = true; dlg.accept(); });
-    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    form->addRow(bb);
-    if (dlg.exec() != QDialog::Accepted) return;
-    QJsonObject req{{"op", "calibrate_on_boot"}, {"sessions", sessions->value()}, {"budget", minutes->value()}, {"cancel", cancel}};
-    if (!scene->currentData().toString().isEmpty()) req["scene"] = scene->currentData().toString();
-    privileged::run(helperForOp(QStringLiteral("calibrate_on_boot")), req, this, [this](const privileged::Result &r) {
-        if (!r.ok()) { showStatus(tr("Boot calibration: %1").arg(r.message()), theme::DANGER, 10000); return; }
-        showStatus(r.json.value("message").toString(), theme::OK, 12000);
-        refreshCalibrationStatus();
-    });
 }
 
 void OptimizeTab::importFieldData() {

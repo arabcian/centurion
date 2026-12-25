@@ -189,6 +189,7 @@ pub(super) fn plan_data(
     dir: &str,
     disk: &Result<String, String>,
     status: &str,
+    models: bool,
 ) -> Value {
     let phases: Vec<_>=split(items,scale,budget).into_iter().map(|(ph,its,secs)|{
         let cost=est_secs(ph,union_benches(ph,&its),scale).max(1.0);
@@ -198,12 +199,21 @@ pub(super) fn plan_data(
                "max_runs":((secs/cost) as usize).clamp(12,dp.cap),"logged":c.rows.iter().filter(|r|r.phase==ph).count(),
                "benchmark_version":calib::bench_version(ph),"progress":progress_data(&p),"strategy":d.as_ref().map_or(dp.name,|d|d.name)})
     }).collect();
-    json!({"schema":1,"kind":"calibration_plan","signature_status":status,"oat":oat,"progressive":progressive,"depth":dp.name,
+    // The measured context most like the present one: without root the live one cannot be read in full.
+    let power=if centurion_helpers::power::on_ac()==Some(false) {"battery"} else {"ac"};
+    let cx=c.context_like(centurion_helpers::calctx::current_profile().as_deref(),power).map_or_else(String::new,|d|Calibration::context_id(&d));
+    if models { c.use_fit_store(); }
+    let (groups,judged)=need::groups(c,items,&cx,models,scale);
+    if models { c.save_fit_store(); }
+    json!({"schema":1,"kind":"calibration_plan","groups":groups,"groups_by":if judged {"model"} else {"coverage"},"power":power,"signature_status":status,"oat":oat,"progressive":progressive,"depth":dp.name,
            "budget_seconds":finite(budget),"estimated_oat_seconds":items.iter().map(|i|i.secs).sum::<f64>(),
            "items":items.iter().map(|i|json!({"phase":i.phase.name(),"key":i.key,"reference":i.reference,"values":i.values,
              "estimated_seconds":i.secs,"coverage":(c.coverage_for(&i.key,i.phase,calib::bench_version(i.phase))*10.0).round()/10.0})).collect::<Vec<_>>(),
            "phases":phases,"skipped":skipped.iter().map(|(key,reason)|json!({"key":key,"reason":reason})).collect::<Vec<_>>(),
-           "storage":{"directory":dir,"device":disk.as_ref().ok(),"error":disk.as_ref().err()}})
+           "storage":{"directory":dir,"device":disk.as_ref().ok(),"error":disk.as_ref().err(),
+             // For the daily write limit: what the storage suite wrote today and what one run writes.
+             "written_today":c.io_days.get(&today()).copied().unwrap_or(0)+calib::IoLedger::load(calib::IO_LEDGER).written(today()),
+             "run_bytes":io_run_bytes(IO_SIZE)}})
 }
 
 #[cfg(test)]
@@ -337,6 +347,7 @@ mod tests {
             "/var/tmp",
             &Err("off".into()),
             "current",
+            false,
         );
         assert_eq!(p["items"][0]["values"], json!(["10"]));
         assert_eq!(p["items"][0]["estimated_seconds"], 12.0);

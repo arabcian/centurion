@@ -2,13 +2,15 @@
 //! memory and storage knob does here, idle, under load and on the disk,
 //! accumulated across runs.
 //!
-//!   sudo centurion-calibrate [--budget MIN] [--depth lean|deep|max] [--all] [--phase idle|load|io|both]
+//!   sudo centurion-calibrate [--budget MIN] [--depth lean|deep|max] [--all] [--phase both|idle,load,io,dev]
 //!                           [--io-budget GiB]   daily write budget of the storage suite (default 20)
 //!                           [--strict]          end the session cleanly when its first reference runs leave the history
 //!                           [--goal G --own-weights JSON]  plan the runs for these autotune weights too, not only the four goals
+//!                      [--groups cpu,idle,sched,balance,bore,memory,thp,storage,devices]   only these groups of knobs
 //!                      [--only KEY|@thp|@mem|@cpu|@sched|@io,..] [--sessions N] [--thorough] [--dir PATH] [--seed N] [--no-confirm]
 //!   sudo centurion-calibrate --oat [...]        legacy: one knob at a time (ref, every candidate, ref)
-//!   centurion-calibrate --list [--json]         the plan: keys, values, depth, estimated time, coverage
+//!   centurion-calibrate --list [--json [--need]] the plan: keys, values, depth, estimated time, coverage; --need: which
+//!                                               groups lack data most, judged by the model (calibrate/need.rs)
 //!   centurion-calibrate --show [--json]         the signature (weighted estimates per value, interactions)
 //!   centurion-calibrate --verify-history --json  read-only ABBA history without model fitting
 //!   sudo centurion-calibrate --restore          put back what an interrupted run changed
@@ -26,8 +28,8 @@
 //!
 //! Measurement conditions (docs/AUTOTUNE.md): every row carries its power source (RAPL on AC,
 //! battery), the session's context (profile, firmware limits, fan, curve) and its start temperature;
-//! the session holds the power context (calibration hold), the fan at full speed on AC
-//! (--no-fan-lock), waits for the die between runs, reads the battery at its own cadence, and from
+//! the session holds the power context (calibration hold), the fan at full speed on AC when
+//! asked (--fan-max; by default the fans follow their own curve, as in use), waits for the die between runs, reads the battery at its own cadence, and from
 //! the "crowd" stage on varies heat as a design factor (--heat / --no-heat). On battery the DEV
 //! phase measures device power states (whole-machine idle power).
 //!
@@ -86,6 +88,8 @@ use std::time::{Duration, Instant};
 
 #[path = "calibrate/report.rs"]
 mod report;
+#[path = "calibrate/need.rs"]
+mod need;
 
 const JOURNAL: &str = "/run/centurion/calibrate.json";
 /// Exit status of a session that ended because its power source went away (EX_TEMPFAIL).
@@ -166,12 +170,19 @@ struct JournalEntry {
 impl JournalEntry {
     fn restore(&self) -> Result<(), String> {
         let t = tune::find(&self.key).ok_or("unknown restore key")?;
-        Journal::write(t, &self.path, &self.original, self.stamp.as_ref())
+        Journal::write(t, &self.path, &self.original, self.stamp.as_ref()).or_else(|e| if self.moot(t) { Ok(()) } else { Err(e) })
     }
 
     fn confirmed(&self) -> bool {
         tune::find(&self.key).is_some_and(|t|
-            Journal::confirmed(t, &self.path, &self.original, self.stamp.as_ref()))
+            Journal::confirmed(t, &self.path, &self.original, self.stamp.as_ref()) || self.moot(t))
+    }
+
+    /// Nothing is left to put back, on the very device the entry was made for.
+    fn moot(&self, t: &tune::Tunable) -> bool { Journal::identity(t, &self.path, self.stamp.as_ref()) && tune::restore_moot(t, &self.path) }
+    /// What makes an entry the only one of its kind: the file, and for keys that own a part of one also the key.
+    fn slot<'a>(key: &'a str, path: &'a std::path::Path) -> (&'a std::path::Path, &'a str) {
+        (path, if tune::find(key).is_some_and(tune::part_of_file) { key } else { "" })
     }
 }
 
@@ -207,7 +218,7 @@ impl Journal {
                 Some(v) if v.is_object() => Some(v.clone()),
                 _ => return Err("invalid journal target identity".into()),
             };
-            if !paths.insert(std::path::Path::new(path)) { return Err("duplicate journal path; preserved".into()); }
+            if !paths.insert(JournalEntry::slot(key, std::path::Path::new(path))) { return Err("duplicate journal path; preserved".into()); }
             entries.push(JournalEntry { key: key.to_owned(), path: path.into(), original: orig.to_owned(), stamp });
         }
         Ok(Journal { entries })
@@ -248,7 +259,7 @@ impl Journal {
         })?;
         let plan = tune::plan(t, &v)?;
         if plan.is_empty() { return Err(format!("{key}: no target")); }
-        let recorded: BTreeMap<_, _> = self.entries.iter().map(|e| (&e.path, e)).collect();
+        let recorded: BTreeMap<_, _> = self.entries.iter().map(|e| (JournalEntry::slot(&e.key, &e.path), e)).collect();
         let mut planned = std::collections::BTreeSet::new();
         let mut pending = Vec::new();
         let mut writes = Vec::with_capacity(plan.len());
@@ -257,7 +268,7 @@ impl Journal {
             let stamp = if tune::scoped_storage(t) { Some(tune::storage_stamp(t, &f).ok_or("storage target identity unavailable")?) } else { None };
             let orig = tune::baseline_value(t, &f).ok_or_else(|| format!("{key}: original unavailable for {}", f.display()))?;
             if !Self::identity(t, &f, stamp.as_ref()) { return Err("target changed while reading original".into()); }
-            if let Some(entry) = recorded.get(&f) {
+            if let Some(entry) = recorded.get(&JournalEntry::slot(key, &f)) {
                 if entry.key != key || entry.stamp != stamp { return Err("journal alias or target identity changed".into()); }
             } else {
                 pending.push(JournalEntry { key: key.to_owned(), path: f.clone(), original: orig, stamp: stamp.clone() });
@@ -458,7 +469,24 @@ struct Ctx { exe: PathBuf, dir: String, disk: Option<String>, io_size: usize, sc
 /// a phase of hundreds of runs would otherwise write hundreds of GB.
 const IO_BUDGET_GIB: f64 = 20.0;
 
+/// Fewer storage runs than this are not worth a phase: a reference at each end and three designs.
+const IO_MIN_RUNS: usize = 5;
+
 fn today() -> u64 { now() / 86_400 }
+
+/// File size of a storage run (`--thorough` doubles it).
+const IO_SIZE: usize = 256 << 20;
+
+/// What one storage run writes, before it is measured.
+fn io_run_bytes(io_size: usize) -> u64 { (io_size as f64 * 1.5) as u64 }
+
+/// How many runs of `per_run` bytes today's write limit still allows.
+fn io_runs_within(written: u64, limit: u64, per_run: u64) -> usize {
+    usize::try_from(limit.saturating_sub(written) / per_run.max(1)).unwrap_or(usize::MAX)
+}
+
+/// "7.6 of 8.0 GiB".
+fn io_used(written: u64, limit: u64) -> String { format!("{:.1} of {:.1} GiB", written as f64 / (1u64 << 30) as f64, limit as f64 / (1u64 << 30) as f64) }
 
 fn ms(c: &Ctx, base: u64) -> Duration { Duration::from_millis((base as f64 * c.scale) as u64) }
 
@@ -655,7 +683,7 @@ fn selects(x: &str, key: &str, group: &str) -> bool {
         "@sched" => group == "Scheduler",
         "@bore" => key == "kernel.sched_bore" || key.starts_with("kernel.sched_burst_"),
         "@dev" | "@devices" => calib::dev_key(key),
-        _ => x == key,
+        _ => x.strip_prefix("group:").map_or(x == key, |g| calib::group_of(key, group) == g),
     }
 }
 
@@ -729,6 +757,8 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             } else { vec![v] };
             for x in vs {
                 if t.is_some_and(|t| t.kind == tune::Kind::Choice) && !opts.is_empty() && !opts.contains(&x) { continue; }
+                // Outside the key's own range: refused later, in the middle of a run.
+                if let (Some(tune::Kind::Int { min, max }), Ok(n)) = (t.map(|t| &t.kind), x.parse::<i64>()) { if !(*min..=*max).contains(&n) { continue; } }
                 if x != reference && !values.contains(&x) { values.push(x); }
             }
         }
@@ -742,7 +772,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         }
         if values.is_empty() { skipped.push((key, "no alternative values".into())); continue; }
         for (ph, b) in calib::phases_for(&key, group) {
-            if phase != "both" && phase != ph.name() { continue; }
+            if phase != "both" && !phase.split(',').any(|p| p == ph.name()) { continue; }
             let secs = est_secs(ph, b, scale) * runs_for(values.len(), rounds) as f64;
             items.push(Item { key: key.clone(), phase: ph, benches: b, reference: reference.clone(), values: values.clone(), secs });
         }
@@ -1152,6 +1182,9 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     /// Bytes the storage suite wrote per day as older versions recorded them in the signature,
                     /// and the write ledger every storage run reserves in before it starts (None in tests: not saved).
                     io_legacy: BTreeMap<u64, u64>, io: calib::IoLedger, io_path: Option<&'static str>, io_runs: u64,
+                    /// Measured bytes of this session's storage runs and their number; and whether the daily
+                    /// write limit cut the storage phase short (its time then goes to the other phases).
+                    io_seen: (u64, u64), io_limited: bool,
                     /// Power source the session runs on (true = AC; None = unknown, not watched), and whether it
                     /// went away for good (the session ends; the boot calibration waits for it and resumes).
                     ac0: Option<bool>, power_lost: bool, power_waits: usize,
@@ -1194,9 +1227,19 @@ impl Runner<'_> {
                  runtel: if cfg!(test) { centurion_helpers::runtel::Monitor::disabled() } else { centurion_helpers::runtel::Monitor::new() }, run_history: Default::default(),
                  budget_meter: if cfg!(test) { centurion_helpers::runtel::BudgetMeter::disabled() } else { centurion_helpers::runtel::BudgetMeter::new() },
                  io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
-                 io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0,
+                 io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0, io_seen: (0, 0), io_limited: false,
                  ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0,
                  last_oom: bench::Oom::None, oom_uncertain: Vec::new(), restore_s: 0.0 }
+    }
+    /// Bytes the storage suite wrote today, every session counted.
+    fn io_written_today(&self) -> u64 {
+        let day = today();
+        self.io_legacy.get(&day).copied().unwrap_or(0) + self.io.written(day)
+    }
+    /// Storage runs today's write limit still allows, at what a run of this session really writes.
+    fn io_left(&self) -> usize {
+        let measured = self.io_seen.0.checked_div(self.io_seen.1).unwrap_or(0);
+        io_runs_within(self.io_written_today(), self.c.io_budget, io_run_bytes(self.c.io_size).max(measured))
     }
     /// The session's power source must still be there: a charger pulled on AC (or plugged in on
     /// battery) moves the firmware limits, the power reading's source and the context every row is
@@ -1315,13 +1358,12 @@ impl Runner<'_> {
         Err(format!("{} phase: {BARREN_MAX} runs in a row gave no measurement (each was thrown away, see above): the phase ends here - what it measured is kept", phase.name()))
     }
     fn run_once(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, String> {
-        // The daily write budget: an IO run that would exceed it ends the storage phase cleanly.
-        let io_est = (self.c.io_size as f64 * 1.5) as u64;
+        // The last guard of the daily write limit. The design plans within it (`Runner::io_left`) and never gets here.
+        let io_est = io_run_bytes(self.c.io_size);
         let day = today();
-        let io_today = self.io_legacy.get(&day).copied().unwrap_or(0) + self.io.written(day);
+        let io_today = self.io_written_today();
         if phase == Phase::Io && io_today + io_est > self.c.io_budget {
-            return Err(format!("storage suite stopped: {:.1} GiB written today, the daily budget is {:.1} GiB (--io-budget GiB raises it; it protects the drive's endurance)",
-                               io_today as f64 / (1u64 << 30) as f64, self.c.io_budget as f64 / (1u64 << 30) as f64));
+            return Err(format!("storage suite stopped: {} written today (--io-budget GiB raises the daily limit; it protects the drive's endurance)", io_used(io_today, self.c.io_budget)));
         }
         let written0 = if phase == Phase::Io { self.c.disk.as_deref().and_then(bench::disk_written_bytes) } else { None };
         if STOP.load(Ordering::SeqCst) { let _ = self.j.restore(); return Err("interrupted".into()); }
@@ -1445,7 +1487,9 @@ impl Runner<'_> {
         let stop = finish_probe(self, phase, r.as_ref().err().map(String::as_str), |rn| {
             if let Some(id) = &io_id {
                 let w1 = rn.c.disk.as_deref().and_then(bench::disk_written_bytes);
-                rn.io.settle(id, written_bytes(written0, w1, io_est));
+                let wrote = written_bytes(written0, w1, io_est);
+                rn.io.settle(id, wrote);
+                rn.io_seen = (rn.io_seen.0 + wrote, rn.io_seen.1 + 1);
                 if let Some(path) = rn.io_path {
                     if let Err(e) = rn.io.save(path) { eprintln!("\nwrite budget: {e} (the run's estimate stays charged)"); }
                 }
@@ -1651,7 +1695,14 @@ fn goal_models(space: &Arc<model::Space>, fits: &[Option<Arc<model::Fit>>; 4], p
 /// `at`: the margin and modesty a change has to pay for (`SEARCH_AT`; the simulations compare others).
 struct Choice<'a> { cost: &'a dyn Fn(&Cfg) -> f64, heat: bool, local_sensitivity: bool, at: (f64, f64),
                    /// The user's own weights: runs are also chosen for the decision they lead to.
-                   own: Option<Weights> }
+                   own: Option<Weights>,
+                   /// How a batch is chosen (`BATCH_BY`; the simulations compare others).
+                   by: Pick }
+/// One batch: what a run is worth, and whether what the batch already teaches is counted exactly
+/// (`model::plan_batch`) or by halving the score of runs that share a change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pick { worth: model::Worth, exact: bool }
+const BATCH_BY: Pick = Pick { worth: model::Worth::Calls, exact: false };
 /// The search weighs a change harder than the joint pass that decides (autotune's JOINT_MARGIN and
 /// JOINT_MODESTY, 0.02 and 0.05). Aligning the two was simulated at equal budgets (`search_thresholds`,
 /// A-2) and not adopted: three changes out of pure noise on one machine where this search made none, and
@@ -1780,8 +1831,14 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
         pool.extend(hot);
     }
     pool.sort(); pool.dedup();
+    if ch.by.exact && !screen {
+        let cost: Vec<f64> = pool.iter().map(|c| (ch.cost)(c)).collect();
+        let open: Vec<(&Problem, &[model::Target])> = probs.iter().zip(&targets).map(|(p, t)| (p, t.as_slice())).collect();
+        let picks = model::plan_batch(&open, &pool, &cost, want, ch.by.worth).into_iter().map(|i| pool[i].clone()).collect();
+        return Some(Analysis { risk, doubt_pairs, optima, picks, r2, cover, local: LocalScreen::default() });
+    }
     let mut score = vec![0.0; pool.len()];
-    for (p, t) in probs.iter().zip(&targets) { for (i, a) in p.acquisition(t, &pool).into_iter().enumerate() { score[i] += a; } }
+    for (p, t) in probs.iter().zip(&targets) { for (i, a) in p.acquisition(t, &pool, ch.by.worth).into_iter().enumerate() { score[i] += a; } }
     for (s, c) in score.iter_mut().zip(&pool) { *s /= (ch.cost)(c).max(0.1); }
     let (picks, local) = select_acquisitions(&pool, score, &protected, want, screen, |a, b| {
         let Some(m) = joints.first().and_then(|(_, j, _)| j.model(phase.idx())) else { return false };
@@ -1799,8 +1856,10 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
 /// Two fifths of a sequential batch go to the knobs and values measured least so far. Doubt alone
 /// never returns to an effect that no goal's decision hangs on, and too few runs leave a strong
 /// one below what the "seen" test can resolve. The best doubt-driven picks keep the rest.
-fn with_coverage(mut picks: Vec<Cfg>, batch: usize, factors: &[Factor], mix: &Mix, mut seen: Vec<Cfg>, rng: &mut Rng) -> Vec<Cfg> {
-    let cover = batch * 2 / 5;
+fn with_coverage(picks: Vec<Cfg>, batch: usize, factors: &[Factor], mix: &Mix, seen: Vec<Cfg>, rng: &mut Rng) -> Vec<Cfg> {
+    cover_with(picks, batch, batch * 2 / 5, factors, mix, seen, rng)
+}
+fn cover_with(mut picks: Vec<Cfg>, batch: usize, cover: usize, factors: &[Factor], mix: &Mix, mut seen: Vec<Cfg>, rng: &mut Rng) -> Vec<Cfg> {
     picks.truncate(batch - cover);
     seen.extend(picks.iter().cloned());
     picks.extend(model::design(factors, cover, rng, mix, &seen));
@@ -1905,7 +1964,7 @@ fn run_cost_hint(cal: &Calibration, phase: Phase, cx: &str, fallback: f64) -> f6
 /// `prior`: the earlier runs and what each counts (`Calibration::row_say`); a dose is covered from one
 /// full run's worth on.
 fn initial_design_count(total: usize, fraction: f64, factors: &[Factor], prior: &[(Cfg, f64)]) -> usize {
-    let base = ((total as f64 * fraction) as usize).clamp(8, total);
+    let base = ((total as f64 * fraction) as usize).clamp(8.min(total), total);
     if factors.is_empty() || prior.iter().map(|p| p.1).sum::<f64>() < (factors.len() * 3) as f64 { return base; }
     let mut doses: std::collections::HashMap<(&str, &str), f64> = std::collections::HashMap::new();
     for (cfg, say) in prior { for (k, v) in cfg { *doses.entry((k, v)).or_default() += say; } }
@@ -2205,6 +2264,8 @@ impl Design<'_> {
         // The phase's time is checked before every run, with that run's own cost: a design run
         // started near the end used to run on, and the closing reference after it, past the budget.
         if !refused && !self.may_start(cfg, full) { self.clock.late += 1; return Ok(()); }
+        // The daily write limit likewise: a design run only starts while its closing reference still fits.
+        if !refused && self.phase == Phase::Io && rn.io_left() < 1 + usize::from(!cfg.is_empty()) { rn.io_limited = true; return Ok(()); }
         // A value already refused this session is skipped at once: not an attempt that costs run time.
         if !refused { self.tries += 1; }
         let b = if full { self.bs } else { Benches { cpu_mem: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
@@ -2261,8 +2322,12 @@ impl Design<'_> {
     fn keep_runs(&mut self, kept: Vec<(Cfg, Done)>) {
         for (cfg, Done { s, w, t, temp, budget, .. }) in kept { let order = self.runs.len(); self.runs.push(Run { cfg, s, order, t, w, temp, budget, full: true }); }
     }
+    /// Runs that still fit in the phase's time and, for storage, in today's write limit.
+    fn left(&self, rn: &Runner) -> usize {
+        if self.phase == Phase::Io { self.left_in_time().min(rn.io_left()) } else { self.left_in_time() }
+    }
     /// Runs that still fit in the phase's time (measured cost per run, not the estimate).
-    fn left(&self) -> usize {
+    fn left_in_time(&self) -> usize {
         if !self.secs.is_finite() { return usize::MAX; }
         // Per attempt, not per kept run: time spent on OOM bisection, refused values and runs thrown away
         // used to be charged to the kept runs, which overstated the cost and ended phases early.
@@ -2350,8 +2415,17 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let cost = run_cost_hint(cal, phase, &rn.c.cx, est_secs(phase, bs, rn.c.scale).max(1.0));
     let heat_secs = rn.c.heat_secs;
     let run_cost = move |c: &Cfg| cost + if is_hot(c) { heat_secs } else { 0.0 };
-    let ch = Choice { cost: &run_cost, heat, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY"), at: SEARCH_AT, own: rn.c.own };
-    let n_total = ((budget / cost) as usize).clamp(12, dp.cap);
+    let ch = Choice { cost: &run_cost, heat, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY"), at: SEARCH_AT, own: rn.c.own, by: BATCH_BY };
+    // Within today's write limit the storage phase is planned as a shorter one, with its confirmation, not cut off.
+    let mut dp = *dp;
+    if phase == Phase::Io && rn.io_left() < dp.cap.min(((budget / cost) as usize).max(12)) {
+        dp.cap = rn.io_left();
+        rn.io_limited = true;
+        eprintln!("\n{name}: the daily write limit allows {} more run(s) ({} written today)", dp.cap, io_used(rn.io_written_today(), rn.c.io_budget));
+        if dp.cap < IO_MIN_RUNS { return Ok(()); }
+    }
+    let dp = &dp;
+    let n_total = ((budget / cost) as usize).clamp(12.min(dp.cap), dp.cap);
     let prior: Vec<Cfg> = cal.rows.iter().filter(|r| covers(r, phase, &rn.c.cx, rn.c.battery)).map(|r| r.cfg.clone()).collect();
     // A new kernel's first session starts from its own space-filling runs: the old kernel's do not stand in for them.
     let counted: Vec<(Cfg, f64)> = cal.rows.iter().filter(|r| covers(r, phase, &rn.c.cx, rn.c.battery) && cal.this_kernel(&r.kernel)).map(|r| (r.cfg.clone(), cal.row_say(r))).collect();
@@ -2412,7 +2486,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let mut reserve = confirm_runs + refinement_cost(dp.ladder);
     let (mut batches, mut exploring) = (0, false);
     let mut last_retune_rows = d.runs.len();
-    while d.runs.len() + dp.batch + 1 + reserve <= dp.cap && d.left() >= dp.batch + 1 + reserve {
+    while d.runs.len() + dp.batch + 1 + reserve <= dp.cap && d.left(rn) >= dp.batch + 1 + reserve {
         // No reuse across contexts: require current-protocol, same-source,
         // clean full evidence in this context and turn screening off on
         // observed reference/power instability. Normal acquisition remains.
@@ -2426,12 +2500,12 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                     && cal.sess_env.get(&r.sess) == Some(&cal.env) && !r.field && r.w.is_finite() && r.w >= 0.999
                     && r.y.iter().all(|y| y.is_finite())).take(16).count() == 16
             };
-        let batch_choice = Choice { cost: ch.cost, heat: ch.heat, local_sensitivity: local_enabled, at: ch.at, own: ch.own };
+        let batch_choice = Choice { cost: ch.cost, heat: ch.heat, local_sensitivity: local_enabled, at: ch.at, own: ch.own, by: ch.by };
         let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, dp.batch, &mut rng, &rn.c.cx, &rn.bad(cal), &batch_choice) else { break };
         if confirm {
             confirm_runs = confirmation_reserve(&an.optima, dp.reps);
             reserve = confirm_runs + refinement_cost(dp.ladder);
-            if d.runs.len() + dp.batch + 1 + reserve > dp.cap || d.left() < dp.batch + 1 + reserve { break; }
+            if d.runs.len() + dp.batch + 1 + reserve > dp.cap || d.left(rn) < dp.batch + 1 + reserve { break; }
         }
         eprintln!("\n{name}: {} runs, decision doubt {:.2}{}, model R² {:.2}, 90 % interval coverage {:.0} %", d.runs.len(), an.risk,
                   if dp.pairs > 0 { format!(" ({} doubtful interaction(s))", an.doubt_pairs) } else { String::new() }, an.r2, an.cover * 100.0);
@@ -2523,7 +2597,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     // Never validate a recommendation using a reduced suite.
     d.fast_scan = false;
     // 3. Dose refinement: midpoints of numeric ladders around the chosen doses.
-    let room = d.left().min(dp.cap.saturating_sub(d.runs.len())).saturating_sub(confirm_runs);
+    let room = d.left(rn).min(dp.cap.saturating_sub(d.runs.len())).saturating_sub(confirm_runs);
     let levels = (1..=dp.ladder).rev().find(|&n| refinement_cost(n) <= room).unwrap_or(0);
     if levels > 0 {
         if let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, 0, &mut rng, &rn.c.cx, &rn.bad(cal), &ch) {
@@ -2542,11 +2616,11 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     }
 
     // 4. Confirmation: measure what the models believe is best, per goal.
-    if confirm && (d.left() >= confirmation_cost(1, 1) || !d.secs.is_finite()) {
+    if confirm && (d.left(rn) >= confirmation_cost(1, 1) || !d.secs.is_finite()) {
         d.retune.run(cal, phase, 1);
         if let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, 0, &mut rng, &rn.c.cx, &rn.bad(cal), &ch) {
             let uniq = unique_optima(&an.optima);
-            let remaining = d.left().min(dp.cap.saturating_sub(d.runs.len()));
+            let remaining = d.left(rn).min(dp.cap.saturating_sub(d.runs.len()));
             let reps = confirmation_reps(uniq.len(), dp.reps, remaining);
             if !uniq.is_empty() && reps > 0 {
                 eprintln!("\n{name}: confirming {} predicted optimum(s), {reps} run(s) each", uniq.len());
@@ -2840,10 +2914,10 @@ fn quality_line(q: &Value) -> String {
     s
 }
 
-/// Phases with at least two testable knobs and their share of the time budget (each knob gets a similar number of runs).
+/// Phases with a testable knob and their share of the time budget (each knob gets a similar number of runs).
 fn split(items: &[Item], scale: f64, budget: f64) -> Vec<(Phase, Vec<&Item>, f64)> {
     let mut v: Vec<(Phase, Vec<&Item>, f64)> = Phase::ALL.into_iter()
-        .map(|ph| (ph, items.iter().filter(|i| i.phase == ph).collect::<Vec<_>>(), 0.0)).filter(|(_, its, _)| its.len() >= 2).collect();
+        .map(|ph| (ph, items.iter().filter(|i| i.phase == ph).collect::<Vec<_>>(), 0.0)).filter(|(_, its, _)| !its.is_empty()).collect();
     let w: Vec<f64> = v.iter().map(|(ph, its, _)| its.len() as f64 * est_secs(*ph, union_benches(*ph, its), scale)).collect();
     let sum: f64 = w.iter().sum();
     for (e, w) in v.iter_mut().zip(&w) { e.2 = if budget.is_finite() { budget * w / sum } else { f64::INFINITY }; }
@@ -2889,15 +2963,24 @@ fn covers(r: &Row, phase: Phase, cx: &str, battery: bool) -> bool {
         }
 }
 
-/// The phase split without the storage phase when it cannot be measured (`io_ok` false): its share
-/// of a finite budget goes to the other phases in proportion to theirs.
-fn without_io(mut v: Vec<(Phase, Vec<&Item>, f64)>, io_ok: bool) -> Vec<(Phase, Vec<&Item>, f64)> {
-    if io_ok { return v; }
-    let Some(i) = v.iter().position(|e| e.0 == Phase::Io) else { return v };
-    let freed = v.remove(i).2;
-    let sum: f64 = v.iter().map(|e| e.2).sum();
-    if freed.is_finite() && sum.is_finite() && sum > 0.0 { for e in v.iter_mut() { e.2 += freed * e.2 / sum; } }
+/// The phase split with at most `most` seconds of storage; 0 leaves that phase out (no temperature
+/// sensor, today's write limit used up). What it gives up of a finite budget goes to the other
+/// phases in proportion to theirs.
+fn limit_io(mut v: Vec<(Phase, Vec<&Item>, f64)>, most: f64) -> Vec<(Phase, Vec<&Item>, f64)> {
+    let Some(i) = v.iter().position(|e| e.0 == Phase::Io && (e.2 > most || most <= 0.0)) else { return v };
+    let freed = v[i].2 - most;
+    if most > 0.0 { if freed.is_finite() { v[i].2 = most; } } else { v.remove(i); }
+    let sum: f64 = v.iter().filter(|e| e.0 != Phase::Io).map(|e| e.2).sum();
+    if freed.is_finite() && sum.is_finite() && sum > 0.0 { for e in v.iter_mut().filter(|e| e.0 != Phase::Io) { e.2 += freed * e.2 / sum; } }
     v
+}
+
+/// The phase that takes over `left` seconds the storage phase could not use: the one with the largest
+/// share, when a whole small design (12 runs) of it fits.
+fn after_io(phases: &[(Phase, Vec<&Item>, f64)], left: f64, scale: f64) -> Option<usize> {
+    if !left.is_finite() { return None; }
+    phases.iter().enumerate().filter(|(_, (ph, its, _))| *ph != Phase::Io && left >= 12.0 * est_secs(*ph, union_benches(*ph, its), scale).max(1.0))
+        .max_by(|a, b| a.1.2.total_cmp(&b.1.2)).map(|(i, _)| i)
 }
 
 fn phase_factors(its: &[&Item]) -> Vec<Factor> { its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect() }
@@ -2924,16 +3007,42 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
         eprintln!("storage phase skipped: {} has no readable temperature sensor (NVMe hwmon, or the drivetemp module for a SATA drive) and no storage run starts without one; its time goes to the other phases",
                   ctx.disk.as_deref().unwrap_or("the drive"));
     }
-    let phases = without_io(split_adaptive(items, ctx, budget, cal), io_ok);
+    let mut rn = Runner::new(ctx, rate, ram);
+    rn.io_legacy = cal.io_days.clone();
+    let mut phases = split_adaptive(items, ctx, budget, cal);
+    if !io_ok { phases = limit_io(phases, 0.0); }
+    // The daily write limit is part of the plan: storage gets the time its remaining runs take, the other
+    // phases the rest. It used to be met in the middle of the phase, which ended the whole calibration as failed.
+    let mut write_limited = false;
+    if let Some((_, its, secs)) = phases.iter().find(|e| e.0 == Phase::Io) {
+        let cost = run_cost_hint(cal, Phase::Io, &ctx.cx, est_secs(Phase::Io, union_benches(Phase::Io, its), ctx.scale).max(1.0));
+        let runs = rn.io_left();
+        let most = if runs < IO_MIN_RUNS { 0.0 } else { runs as f64 * cost };
+        if *secs > most {
+            write_limited = true;
+            let used = io_used(rn.io_written_today(), ctx.io_budget);
+            if most > 0.0 { eprintln!("daily write limit: {used} written today, room for {runs} storage run(s); the other phases get the rest of the time"); }
+            else { eprintln!("daily write limit: {used} written today, too little left for a storage phase; its time goes to the other phases"); }
+            centurion_helpers::caljob::write_limited();
+            phases = limit_io(phases, most);
+        }
+    }
+    if phases.is_empty() && write_limited {
+        let why = format!("today's disk write limit is used up ({} written) and only storage settings were chosen: choose other groups too, raise the limit, or go on tomorrow", io_used(rn.io_written_today(), ctx.io_budget));
+        // A later session of the same calibration: the earlier ones measured what the limit allowed.
+        if centurion_helpers::caljob::managed_child() && centurion_helpers::caljob::session_number() <= 1 { return Err(why); }
+        eprintln!("{why}"); return Ok(true);
+    }
     if phases.is_empty() {
-        let why = "nothing to design: fewer than two testable knobs";
+        let why = "nothing to measure: none of the chosen settings can be tested on this machine now";
         if centurion_helpers::caljob::managed_child() { return Err(why.into()); }
         eprintln!("{why}"); return Ok(true);
     }
-    let mut rn = Runner::new(ctx, rate, ram);
-    rn.io_legacy = cal.io_days.clone();
     let mut phase_errors = Vec::new();
-    for (ph, its, secs) in &phases {
+    let mut queue: std::collections::VecDeque<(usize, f64)> = phases.iter().enumerate().map(|(i, p)| (i, p.2)).collect();
+    while let Some((i, secs)) = queue.pop_front() {
+        let (ph, its, _) = &phases[i];
+        let began = Instant::now();
         if STOP.load(Ordering::SeqCst) { break; }
         centurion_helpers::caljob::phase(ph.name());
         let pdp = if progressive {
@@ -2944,10 +3053,19 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
             if surprising { eprintln!("{}: {:.0} % of the recent confirmations were SURPRISES: this session chases doubt first", ph.name(), sr.unwrap_or(0.0) * 100.0); }
             Depth::progressive(p.stage(), its.len(), p.polish, surprising)
         } else { *dp };
-        if let Err(e) = design_phase(cal, &mut rn, *ph, its, *secs, &pdp, kernel, seed, explicit_seed, confirm, &refs) {
+        if let Err(e) = design_phase(cal, &mut rn, *ph, its, secs, &pdp, kernel, seed, explicit_seed, confirm, &refs) {
             eprintln!("\n{e}");
             phase_errors.push(format!("{}: {e}", ph.name()));
             if STOP.load(Ordering::SeqCst) || rn.power_lost || rn.shifted || !rn.j.entries.is_empty() { break; }
+        }
+        // The write limit ended storage before its time: runs that wrote more than expected.
+        if *ph == Phase::Io && rn.io_limited {
+            centurion_helpers::caljob::write_limited();
+            let left = secs - began.elapsed().as_secs_f64();
+            if let Some(next) = after_io(&phases, left, ctx.scale) {
+                eprintln!("\ndaily write limit reached ({} written today): the remaining {:.0} min go to the {} phase", io_used(rn.io_written_today(), ctx.io_budget), left / 60.0, phases[next].0.name());
+                queue.push_back((next, left));
+            }
         }
     }
     // Keeps the in-flight record when a value could not be put back (it is still in effect).
@@ -2966,7 +3084,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
         let Some(pf) = cal.phase_fit(ph) else { continue };
         let factors: Vec<Factor> = its.iter().map(|i| Factor { key: i.key.clone(), reference: i.reference.clone(), values: i.values.clone() }).collect();
         let Some(an) = analyse(goal_models(&pf.set.space, &pf.fits, ph), ph, &factors, &cal.unsafe_sets, 0, dp.pairs, dp.crowd, &mut Rng::new(seed), &cal.ctx_cfg(ph, &ctx.cx),
-                               &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: false, at: SEARCH_AT, own: None }) else { continue };
+                               &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: false, at: SEARCH_AT, own: None, by: BATCH_BY }) else { continue };
         println!("{}: {} run(s), model R² {:.2}, 90 % interval coverage {:.0} %, decision doubt {:.2}, interactions up to {}", ph.name(),
                  pf.set.nrows(), an.r2, an.cover * 100.0, an.risk, if pf.set.space.order >= 3 { "triples" } else { "pairs" });
         for (g, cfg, mu, sd) in &an.optima { println!("  {:<30} {} change(s), predicted {:+.3} ± {:.3}", g.label(), cfg.len(), mu, sd); }
@@ -3137,8 +3255,14 @@ fn main() {
     }
     let thorough = flag("--thorough");
     let (rounds, scale) = if thorough { (2, 1.6) } else { (1, 1.0) };
-    let only: Option<Vec<String>> = opt("--only").map(|s| s.split(',').map(str::to_owned).collect());
+    let mut only: Option<Vec<String>> = opt("--only").map(|s| s.split(',').map(str::to_owned).collect());
+    if flag("--groups") {
+        let groups = opt("--groups").unwrap_or_default();
+        if let Some(bad) = groups.split(',').find(|g| !calib::GROUPS.contains(g)) { die(&format!("--groups: unknown group \"{bad}\" (one or more of {})", calib::GROUPS.join(", "))); }
+        only.get_or_insert_with(Vec::new).extend(groups.split(',').map(|g| format!("group:{g}")));
+    }
     let phase = opt("--phase").unwrap_or_else(|| "both".into());
+    if phase != "both" && !phase.split(',').all(|p| Phase::ALL.iter().any(|ph| ph.name() == p)) { die("--phase: both, or one or more of idle, load, io, dev"); }
     // Every numeric option is read here, before anything is locked or held: a bad value ends the run
     // through die(), which skips the teardown.
     let verify_weights: Value = if flag("--verify-weights") {
@@ -3174,7 +3298,7 @@ fn main() {
     let progressive = depth_opt.is_none() && dp.name == "lean";
     if flag("--list") {
         if flag("--json") {
-            println!("{}",report::plan_data(&cal,&items,&skipped,scale,budget,&dp,progressive,flag("--oat"),&dir,&disk,signature_status));
+            println!("{}",report::plan_data(&cal,&items,&skipped,scale,budget,&dp,progressive,flag("--oat"),&dir,&disk,signature_status,flag("--need")));
             return;
         }
         for i in &items {
@@ -3231,7 +3355,7 @@ fn main() {
     if flag("--schedule-boot") || flag("--cancel-boot") {
         let user = std::env::var("SUDO_USER").ok().filter(|u| !u.is_empty() && u != "root");
         match centurion_helpers::calctx::schedule_boot(!flag("--cancel-boot"), sessions.unwrap_or(2),
-                            budget_min.unwrap_or(15.0), opt("--scene").as_deref(), user.as_deref()) {
+                            budget_min.unwrap_or(15.0), opt("--scene").as_deref(), user.as_deref(), &Value::Null) {
             Ok(m) => println!("{m}"),
             Err(e) => die(&e),
         }
@@ -3272,7 +3396,7 @@ fn main() {
     catch_stop_signals();
     restore_on_panic();
     // Session conditions: nothing else changes the power context while this runs (calibration hold),
-    // a scene's power context if asked, the fan held at full speed on AC, the battery reading's cadence.
+    // a scene's power context if asked, the fan held at full speed if asked, the battery reading's cadence.
     // Before the teardown exists: die() skips destructors, and a failure after this point must not
     // leave the hold, the fan lock or a scene's power context behind.
     if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
@@ -3308,7 +3432,7 @@ fn main() {
         }
     }
     let src = bench::power_source();
-    if src != "battery" && !flag("--no-fan-lock") {
+    if src != "battery" && flag("--fan-max") {
         match fan_lock() { Ok(fan) => td.fan = fan, Err(e) => { drop(td); die(&e); } }
     }
     let bat_period = if src == "battery" {
@@ -3330,7 +3454,7 @@ fn main() {
         exe,
         dir: dir.clone(),
         disk: disk.clone().ok(),
-        io_size: if thorough { 512 } else { 256 } << 20,
+        io_size: if thorough { 2 * IO_SIZE } else { IO_SIZE },
         scale,
         battery: src == "battery",
         bat_period, heat_secs: 15.0 * scale, cx, heat: heat_opt,
@@ -3567,7 +3691,7 @@ fn ensure_recovery_clear() {
     }
 }
 
-/// On AC the EC fan is held at full speed for the session: its curve has hysteresis and follows the
+/// With `--fan-max` the EC fan is held at full speed for the session (on AC): its curve has hysteresis and follows the
 /// die temperature, so two identical runs met different cooling depending on what ran before.
 /// Returns the original state when it was changed.
 fn fan_lock() -> Result<Option<bool>, String> {
@@ -3577,7 +3701,7 @@ fn fan_lock() -> Result<Option<bool>, String> {
     centurion_helpers::write_root_file(FAN_JOURNAL, json!({"orig": orig}).to_string().as_bytes())?;
     centurion_helpers::legion_wmi::fan_fullspeed_set(true).map_err(|e| format!("fan lock failed; journal retained: {e}"))?;
     if centurion_helpers::legion_wmi::fan_fullspeed_get().ok() != Some(true) { return Err("fan lock readback mismatch; journal retained".into()); }
-    eprintln!("fans held at full speed for the session (constant cooling; --no-fan-lock to leave them on auto)");
+    eprintln!("fans held at full speed for the session (--fan-max: constant cooling)");
     std::thread::sleep(Duration::from_secs(4));
     Ok(Some(orig))
 }
@@ -3680,6 +3804,7 @@ fn boot_run() -> i32 {
     let sessions = v["sessions"].as_u64().unwrap_or(2).clamp(1, 12);
     let budget = v["budget"].as_f64().unwrap_or(15.0).clamp(5.0, 60.0);
     let scene = v["scene"].as_str().map(str::to_owned);
+    let options = centurion_helpers::caljob::option_args(&v["options"]).unwrap_or_default();
     let hold = take_hold("boot calibration");
     let me = std::process::id().to_string();
     watch_input();
@@ -3702,7 +3827,7 @@ fn boot_run() -> i32 {
         log(&format!("session {} of {sessions} starts", done + 1));
         let out = std::fs::OpenOptions::new().create(true).append(true).open(BOOT_LOG);
         let mut cmd = std::process::Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/usr/bin/centurion-calibrate")));
-        cmd.args(["--sessions", "1", "--budget", &format!("{budget}")]).env("CENTURION_CALIBRATE_OWNER", &me);
+        cmd.args(["--sessions", "1", "--budget", &format!("{budget}")]).args(&options).env("CENTURION_CALIBRATE_OWNER", &me);
         if let Some(sc) = &scene { cmd.args(["--scene", sc, "--boot-scene"]); }
         if let Ok(f) = out { if let Ok(f2) = f.try_clone() { cmd.stdout(f).stderr(f2); } }
         let started = now();
@@ -4154,7 +4279,17 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     let boot = centurion_helpers::bootguard::boot_id();
     if boot.is_empty() { return Err("verification requires a known boot identity".into()); }
     let weights = Weights::for_goal(goal).with_overrides(overrides);
-    let rounds = rounds.clamp(2, 12);
+    let mut rounds = rounds.clamp(2, 12);
+    // Every round holds four storage runs: known before the first one whether today's write limit allows them.
+    if with_io {
+        let mut probe = Runner::new(ctx, rate, ram);
+        probe.io_legacy = cal.io_days.clone();
+        let fit = probe.io_left() / 4;
+        if fit < rounds.min(SEQ_MIN) {
+            return Err(format!("the daily write limit leaves room for {fit} round(s) with storage runs ({} written today): raise --io-budget, leave out --io, or verify tomorrow", io_used(probe.io_written_today(), ctx.io_budget)));
+        }
+        if fit < rounds { eprintln!("the daily write limit allows {fit} of {rounds} round(s)"); rounds = fit; }
+    }
     // The reference runs are the live state. Their rows may join the design log only when that state
     // is the calibration's reference for every knob the idle model holds: a knob whose live value
     // drifted from it (a new kernel default, a tool) would turn every row into a measurement against
@@ -4687,6 +4822,13 @@ mod tests {
         assert_eq!(Journal::decode(&json!([row.clone()]).to_string()).unwrap().entries.len(), 1);
         assert!(Journal::decode(&json!([row.clone(), row]).to_string()).is_err());
         assert!(Journal::decode(r#"[["cpu.boost","/sys/example","1",42]]"#).is_err());
+        // The scheduler's feature bits share a file: one original each, and still only one per bit.
+        let f = "/sys/kernel/debug/sched/features";
+        let two = json!([["sched.feat_hrtick", f, "HRTICK"], ["sched.feat_place_lag", f, "NO_PLACE_LAG"]]);
+        let j = Journal::decode(&two.to_string()).unwrap();
+        assert_eq!(j.entries.iter().map(|e| e.original.as_str()).collect::<Vec<_>>(), ["HRTICK", "NO_PLACE_LAG"]);
+        assert!(Journal::decode(&json!([["sched.feat_hrtick", f, "HRTICK"], ["sched.feat_hrtick", f, "NO_HRTICK"]]).to_string()).is_err());
+        assert!(Journal::decode(&json!([["cpu.epp", "/sys/x/epp", "1"], ["cpu.epp_ccd0", "/sys/x/epp", "2"]]).to_string()).is_err(), "two names of one value");
         assert!(Journal::decode(r#"[["cpu.boost","relative","1"]]"#).is_err());
         assert!(Journal::decode("{}").is_err());
     }
@@ -4909,17 +5051,17 @@ mod tests {
         let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
         let an = |ch: &Choice| analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, &fs, &[], 6, 4, 3, &mut Rng::new(1), &Vec::new(), ch).unwrap();
         let report = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, &fs, &[], 0, 4, 3, &mut Rng::new(1), &Vec::new(),
-                             &Choice { cost: &|_| panic!("report requested acquisition scoring"), heat: true, local_sensitivity: false, at: SEARCH_AT, own: None }).unwrap();
+                             &Choice { cost: &|_| panic!("report requested acquisition scoring"), heat: true, local_sensitivity: false, at: SEARCH_AT, own: None, by: BATCH_BY }).unwrap();
         let hot = |a: &Analysis| a.picks.iter().filter(|c| is_hot(c)).count();
-        let cheap = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 6.0 } else { 5.0 }, heat: true, local_sensitivity: false, at: SEARCH_AT, own: None });
+        let cheap = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 6.0 } else { 5.0 }, heat: true, local_sensitivity: false, at: SEARCH_AT, own: None, by: BATCH_BY });
         assert_eq!(report.optima, cheap.optima);
         assert_eq!(report.risk, cheap.risk);
         assert!(report.picks.is_empty());
         assert!(hot(&cheap) >= 1, "a cheap soak is worth it here: {:?}", cheap.picks);
-        let dear = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 1e4 } else { 5.0 }, heat: true, local_sensitivity: false, at: SEARCH_AT, own: None });
+        let dear = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 1e4 } else { 5.0 }, heat: true, local_sensitivity: false, at: SEARCH_AT, own: None, by: BATCH_BY });
         // Only once no cool run has anything left to teach (six picks, seven cool configurations of three knobs).
         assert!(hot(&dear) < hot(&cheap) && dear.picks.iter().skip_while(|c| !is_hot(c)).all(|c| is_hot(c)), "{:?}", dear.picks);
-        assert_eq!(hot(&an(&Choice { cost: &|_| 5.0, heat: false, local_sensitivity: false, at: SEARCH_AT, own: None })), 0);
+        assert_eq!(hot(&an(&Choice { cost: &|_| 5.0, heat: false, local_sensitivity: false, at: SEARCH_AT, own: None, by: BATCH_BY })), 0);
     }
     #[test]
     fn a_value_already_in_effect_is_not_left_unverified() {
@@ -5224,12 +5366,55 @@ mod tests {
         let item = |key: &str, phase| Item { key: key.into(), phase, benches: Benches::default(), reference: "0".into(), values: vec!["1".into()], secs: 1.0 };
         let (a, b, c) = (item("cpu.a", Phase::Idle), item("vm.b", Phase::Load), item("blk.c", Phase::Io));
         let v = || vec![(Phase::Idle, vec![&a], 300.0), (Phase::Load, vec![&b], 100.0), (Phase::Io, vec![&c], 200.0)];
-        assert_eq!(without_io(v(), true).len(), 3);
-        let w = without_io(v(), false);
+        assert_eq!(limit_io(v(), f64::INFINITY).len(), 3);
+        let w = limit_io(v(), 0.0);
         assert_eq!(w.iter().map(|e| (e.0, e.2)).collect::<Vec<_>>(), vec![(Phase::Idle, 450.0), (Phase::Load, 150.0)]);
         // --all: no budget to hand over.
-        let inf = without_io(vec![(Phase::Idle, vec![&a], f64::INFINITY), (Phase::Io, vec![&c], f64::INFINITY)], false);
+        let inf = limit_io(vec![(Phase::Idle, vec![&a], f64::INFINITY), (Phase::Io, vec![&c], f64::INFINITY)], 0.0);
         assert!(inf.len() == 1 && inf[0].2.is_infinite());
+    }
+    #[test]
+    fn the_daily_write_limit_shortens_storage_and_the_others_get_its_time() {
+        let gib = |g: f64| (g * (1u64 << 30) as f64) as u64;
+        let run = io_run_bytes(IO_SIZE);
+        assert_eq!([20.0, 8.0, 2.0, 1.0].map(|g| io_runs_within(0, gib(g), run)), [53, 21, 5, 2]);
+        assert_eq!((io_runs_within(gib(7.9), gib(8.0), run), io_runs_within(gib(9.0), gib(8.0), run), io_runs_within(0, 1, 0)), (0, 0, 1));
+        let item = |key: &str, phase| Item { key: key.into(), phase, benches: Benches { io: phase == Phase::Io, cpu: phase != Phase::Io, ..Default::default() },
+                                             reference: "0".into(), values: vec!["1".into()], secs: 1.0 };
+        let (a, b, c) = (item("cpu.a", Phase::Idle), item("vm.b", Phase::Load), item("blk.c", Phase::Io));
+        let v = limit_io(vec![(Phase::Idle, vec![&a], 1200.0), (Phase::Load, vec![&b], 2400.0), (Phase::Io, vec![&c], 1000.0)], 100.0);
+        assert_eq!(v.iter().map(|e| (e.0, e.2)).collect::<Vec<_>>(), vec![(Phase::Idle, 1500.0), (Phase::Load, 3000.0), (Phase::Io, 100.0)]);
+        // Storage alone: it is only shortened, nobody else can use the time.
+        let alone = limit_io(vec![(Phase::Io, vec![&c], 1000.0)], 100.0);
+        assert!(alone.len() == 1 && alone[0].2 == 100.0 && after_io(&alone, 5000.0, 1.0).is_none());
+        // What is left when the runs wrote more than expected goes to the largest other phase, if a small design fits.
+        assert_eq!((after_io(&v, 5000.0, 1.0), after_io(&v, 5.0, 1.0), after_io(&v, f64::INFINITY, 1.0)), (Some(1), None, None));
+
+        // The runner counts what earlier sessions wrote today and what its own runs really write.
+        let ctx = Ctx { exe: PathBuf::new(), dir: String::new(), disk: None, io_size: IO_SIZE, scale: 1.0, battery: false, bat_period: None,
+                        heat_secs: 0.0, cx: String::new(), heat: None, io_budget: gib(8.0), strict: false, own: None };
+        let mut rn = Runner::new(&ctx, 0, 0);
+        assert_eq!(rn.io_left(), 21);
+        rn.io.reserve("a", today(), gib(2.0));
+        assert_eq!(rn.io_left(), 16);
+        rn.io_seen = (gib(3.0), 2);
+        assert_eq!(rn.io_left(), 4);
+
+        // A design run only starts while its closing reference fits, the reference while one run fits; neither is an error.
+        let (mut cal, refs) = (Calibration::default(), BTreeMap::new());
+        let mut d = Design { phase: Phase::Io, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
+                             t0: Instant::now(), secs: f64::INFINITY, spent: 0.0,
+                             meta: Meta::new(&cal, calib::PowerSrc::Rapl, String::new()), strategy: "test", tries: 0, checked: false, soak0: 0.0, q0: QualityBase::of(&rn), seed: 0,
+                             clock: Clock::default(), retune: Retune::default(), dependency: DependencyChecks::default(), local: LocalScreen::default() };
+        assert_eq!(d.left(&rn), 4);
+        rn.io.reserve("b", today(), gib(4.0));
+        assert_eq!(rn.io_left(), 1);
+        d.exec(&mut cal, &mut rn, &vec![("blk.c".into(), "1".into())], false).unwrap();
+        assert!(rn.io_limited && rn.runs == 0 && d.tries == 0);
+        rn.io.reserve("c", today(), gib(2.0));
+        d.exec(&mut cal, &mut rn, &Vec::new(), false).unwrap();
+        assert!(rn.runs == 0 && d.runs.is_empty());
+        for total in 0..12 { assert!(initial_design_count(total, 0.55, &[], &[]) <= total); }
     }
     #[test]
     fn values_no_run_can_hold_do_not_keep_a_phase_in_the_base_stage() {
@@ -5942,7 +6127,7 @@ mod sim {
         let an_of = |runs: &[(Cfg, f64)], want: usize, rng: &mut Rng| -> Option<Analysis> {
             let ps = PhaseSet::build(fs.to_vec(), rows(runs))?;
             let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
-            analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY"), at: SEARCH_AT, own: None })
+            analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, fs, &[], want, 0, 6, rng, &Vec::new(), &Choice { cost: &|_| 1.0, heat: false, local_sensitivity: calibrate_flag("CENTURION_LOCAL_SENSITIVITY"), at: SEARCH_AT, own: None, by: BATCH_BY })
         };
         let mut last: Option<Cfg> = None;
         while runs.len() + 6 <= budget {

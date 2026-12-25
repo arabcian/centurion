@@ -202,9 +202,11 @@ used to start as warm as the previous run left the die. Now:
   the session's typical start in the same heat state, and enters the model as a linear
   nuisance term (prior 0.01 objective units per °C, shared by all sessions). A knob whose
   runs happened to start warmer no longer reads as costing power;
-- on AC the EC fan is held at full speed for the session (`--no-fan-lock` to leave it on
-  auto): the fan curve's hysteresis made identical runs meet different cooling. The fan
-  mode is part of the context and is put back afterwards (`--restore` after a crash).
+- the fans follow their own curve, as in daily use; the start temperature above corrects for
+  what the curve's hysteresis changes. With `--fan-max` (*Run the fans at maximum* in the
+  calibration menu) the EC fan is held at full speed on AC for the session: more even cooling,
+  but loud. The fan mode is part of the context and is put back afterwards (`--restore` after a
+  crash).
 
 **Battery cadence.** The EC refreshes the discharge reading far more slowly than it was
 polled: a 2 s window held one or two real readings, one of them often from the run before.
@@ -434,6 +436,24 @@ at the next boot when that boot did not end cleanly. Such a freeze set is pinned
 (`unsafe_pinned`): the cap of 50 unsafe sets never drops it. Over the cap the largest
 combinations go first (they forbid the least), oldest first among equals, and single values and
 freeze sets always stay; every drop is reported on stderr (the oldest set used to go silently).
+
+## The calibration menu
+
+*Calibration… → Calibrate now…* or *Calibrate at next boot…* (Optimizations) open the same window.
+
+- **What:** *Automatic* gives every group its share. *Choose groups* limits the calibration to the ticked ones
+  (`--groups`). Each group shows how much it lacks data: a long bar means that new runs would change the most.
+  The first figures come from the coverage alone; a moment later the fitted model takes over (`--need`): the
+  expected loss of deciding each knob with today's knowledge, `E[max(gain, 0)] - max(E[gain], 0)`, averaged over
+  the four goals. A knob without a run counts like a typical knob before its first one. *Pick the neediest* ticks
+  the groups without data and those near the top.
+- **How:** sessions and minutes, the power context of a scene, depth, warm runs, the situations (at rest, under
+  load, storage, on battery), the daily write limit, the final check, longer measurements, stopping when the
+  computer is not quiet, own Autotune weights. Full fan speed is off unless ticked.
+- **Starting point:** a calibration compares every knob with its default. When settings are changed, the window
+  asks to return to the defaults first and offers to apply the active preset again at the end. Both happen in the
+  one authorized request (`calibrate_now` with `restore`, `recover` and `reapply`; the preset is applied by name
+  from the approved store only). A run that ends early says why in a window.
 
 ## Calibrating at the next boot
 
@@ -1003,9 +1023,13 @@ widened, rows of another kernel, and the age of the newest run (a fresh session 
 originals first), holds the tune lock, journals every original before
 writing, restores after each knob and on Ctrl-C; `sudo centurion-calibrate --restore`
 after a crash. A phase that ends early (Ctrl-C, a key press during a boot calibration, the
-charger gone for good, the ballast braked repeatedly, the write budget) first commits the runs
+charger gone for good, the ballast braked repeatedly, a failed write to the ledger) first commits the runs
 it measured since its last commit; they used to be dropped - up to the whole space-filling
-stage, which commits only at its end. Power on AC is the CPU package only (RAPL); device power
+stage, which commits only at its end. The daily write limit (`--io-budget`, 20 GiB, counted per UTC day over every session)
+is no such end: the storage phase is planned for the runs that still fit (at what a run of this session really
+wrote), including its closing reference and confirmation, and its other time goes to the other phases; below five
+runs the phase is left out. When the runs write more than expected and the limit comes early, the time left goes to
+the phase with the largest share. `--verify --io` checks before its first run how many rounds the limit allows. Power on AC is the CPU package only (RAPL); device power
 states need a run on battery.
 
 ```sh
@@ -1035,8 +1059,9 @@ All options:
 | `--all` | no time limit: max depth up to its run cap (1000 per phase) |
 | `--depth lean\|deep\|max` | fixed shape regardless of budget; `lean` turns progression off |
 | `--sessions N` | N sessions back to back (1–48); progressive ones each take the next stage |
-| `--phase idle\|load\|io\|both` | only one phase (default `both` = all three) |
+| `--phase idle,load,io,dev\|both` | only these phases (default `both` = all) |
 | `--only K1,K2,…` | only these keys; group aliases `@thp` (thp group, defrag, shmem, mTHP sizes), `@mem` (Memory), `@cpu` (CPU), `@sched` (Scheduler), `@io` (Storage rows + dirty window) |
+| `--groups G1,G2,…` | only these groups of knobs: `cpu`, `idle` (sleep and wake-ups), `sched` (timing), `balance` (core placement), `bore`, `memory`, `thp`, `storage`, `devices`. Every tested knob is in exactly one |
 | `--thorough` | every measurement window ×1.6 and a 512 MiB I/O file (less noise, slower runs; `--oat`: two rounds per knob) |
 | `--dir PATH` | directory for the storage suite's temporary files, on the disk to measure (default: first of `/var/tmp`, `/var/cache`, `/home`, `/` on a local disk) |
 | `--seed N` | another random design (default fixed, so a session is reproducible) |
@@ -1044,10 +1069,11 @@ All options:
 | `--no-confirm` | skip the confirmation runs of the predicted optima |
 | `--oat` | legacy one-knob-at-a-time flow (no interactions, no IO phase) |
 | `--list` | the plan: knobs and values, excluded keys and why, depth or progressive stage per phase, runs and time, rows logged (no root needed) |
+| `--list --json [--need]` | the same as data, with the state of every group: coverage, minutes the first look still takes, knobs still open. `--need` also fits the model and ranks the groups by the expected loss of deciding with today's knowledge |
 | `--show` | the signature: effects per value and phase, model quality, pair/triple interactions (no root needed) |
 | `--restore` | put back every value an interrupted run left changed (journal in `/run/centurion/calibrate.json`), the scene power context, the fan mode; clears a dead calibration hold |
 | `--scene NAME` | measure in a scene's power context (profile, firmware limits, fan); put back afterwards |
-| `--no-fan-lock` | leave the fans on auto on AC (default: full speed for the session) |
+| `--fan-max` | hold the fans at full speed on AC for the session (default: they follow their own curve) |
 | `--heat` / `--no-heat` | force heat as a design factor on / off (default: deep/max and progressive stages from "crowd") |
 | `--verify NAME [--rounds N] [--io] [--phase load] [--goal G\|all] [--sequential]` | the whole preset NAME against the boot state, ABBA |
 | `--gpu-coupling [--secs S]` | CPU-GPU power coupling while a GPU-bound load runs |

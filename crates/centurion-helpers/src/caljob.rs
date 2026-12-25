@@ -14,9 +14,12 @@ const PRESET_MAX: u64 = 256 * 1024;
 const VERIFY_ROUNDS: u64 = 4;
 const COMMAND_LOCK: &str = "calibrate-now-command";
 const MAX: u64 = 8192;
+/// Longest unattended run a request may ask for: this many sessions of up to an hour.
+pub const MAX_SESSIONS: u64 = 12;
 pub const INTERRUPTED: i32 = 130;
 static STOP: AtomicBool = AtomicBool::new(false);
 static SESSION: AtomicU64 = AtomicU64::new(0);
+static WRITE_LIMITED: AtomicBool = AtomicBool::new(false);
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 fn valid_id(id: &str) -> bool { id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) }
@@ -38,9 +41,9 @@ fn root() -> Result<(), String> {
     crate::secure_dir("/run/centurion")
 }
 fn params(req: &Value) -> Result<(u64, u64), String> {
-    let sessions = req["sessions"].as_u64().filter(|x| (1..=4).contains(x));
+    let sessions = req["sessions"].as_u64().filter(|x| (1..=MAX_SESSIONS).contains(x));
     let budget = req["budget"].as_u64().filter(|x| (5..=60).contains(x));
-    match (sessions, budget) { (Some(s), Some(b)) => Ok((s, b)), _ => Err("sessions must be 1..4 and budget 5..60 whole minutes".into()) }
+    match (sessions, budget) { (Some(s), Some(b)) => Ok((s, b)), _ => Err(format!("sessions must be 1..{MAX_SESSIONS} and budget 5..60 whole minutes")) }
 }
 fn scene_name(req: &Value) -> Result<Option<&str>, String> {
     match req.get("scene") {
@@ -83,6 +86,58 @@ fn own_weights(req: &Value) -> Result<Option<(&str, &Value)>, String> {
     let goal = own["goal"].as_str().filter(|s| crate::autotune::Goal::ALL.iter().any(|g| g.key() == *s)).ok_or("invalid calibration goal")?;
     if !valid_weights(&own["weights"]) { return Err("invalid calibration weights".into()); }
     Ok(Some((goal, &own["weights"])))
+}
+/// What a request may choose besides time and context, as arguments of centurion-calibrate. Every name and
+/// value is checked against a fixed list: nothing of the request reaches the command line as it was written.
+/// `{"groups": [id], "phases": [name], "depth": .., "heat": .., "fan_max": b, "strict": b, "thorough": b,
+/// "confirm": b, "io_budget": GiB}`; everything is optional and absent means the automatic choice.
+pub fn option_args(options: &Value) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let o = match options { Value::Null => return Ok(out), Value::Object(o) => o, _ => return Err("invalid calibration options".into()) };
+    let list = |v: &Value, known: &[&'static str], what: &str| -> Result<String, String> {
+        let names: Option<Vec<&str>> = v.as_array().filter(|a| !a.is_empty()).map(|a| a.iter().map(|x| x.as_str().and_then(|s| known.iter().find(|k| **k == s).copied())).collect()).unwrap_or(None);
+        let mut names = names.ok_or_else(|| format!("invalid calibration {what}"))?;
+        names.sort_unstable();
+        names.dedup();
+        Ok(names.join(","))
+    };
+    for (k, v) in o {
+        let flag = || v.as_bool().ok_or_else(|| format!("invalid calibration option {k}"));
+        let word = |known: &[&'static str]| v.as_str().and_then(|s| known.iter().find(|x| **x == s).copied()).ok_or_else(|| format!("invalid calibration option {k}"));
+        match k.as_str() {
+            "groups" => out.extend(["--groups".into(), list(v, &crate::calib::GROUPS, "group")?]),
+            "phases" => out.extend(["--phase".into(), list(v, &["idle", "load", "io", "dev"], "phase")?]),
+            "depth" => { let d = word(&["auto", "lean", "deep", "max"])?; if d != "auto" { out.extend(["--depth".into(), d.into()]); } }
+            "heat" => match word(&["auto", "on", "off"])? { "on" => out.push("--heat".into()), "off" => out.push("--no-heat".into()), _ => {} },
+            "fan_max" => if flag()? { out.push("--fan-max".into()); },
+            "strict" => if flag()? { out.push("--strict".into()); },
+            "thorough" => if flag()? { out.push("--thorough".into()); },
+            "confirm" => if !flag()? { out.push("--no-confirm".into()); },
+            "io_budget" => { let g = v.as_u64().filter(|g| (1..=200).contains(g)).ok_or("invalid calibration storage budget")?; out.extend(["--io-budget".into(), g.to_string()]); }
+            _ => return Err(format!("unknown calibration option {k}")),
+        }
+    }
+    Ok(out)
+}
+/// Everything about a calibration request that can be judged without touching the machine: asked before the
+/// settings are taken back to their defaults for it.
+pub fn check(req: &Value) -> Result<(), String> {
+    params(req)?;
+    scene_name(req)?;
+    own_weights(req)?;
+    option_args(&req["options"])?;
+    Ok(())
+}
+/// Puts back what an interrupted calibration left changed (`centurion-calibrate --restore`), if anything.
+pub fn recover() -> Result<(), String> {
+    root()?;
+    if !recovery_pending() { return Ok(()); }
+    if crate::calibration_hold().is_some() { return Err("a calibration is already active".into()); }
+    if !crate::trusted_path(Path::new(EXE)) { return Err("centurion-calibrate executable is missing or unsafe".into()); }
+    let out = command().arg("--restore").output().map_err(|e| format!("calibration recovery: {e}"))?;
+    if out.status.success() && !recovery_pending() { return Ok(()); }
+    let text = String::from_utf8_lossy(&out.stderr);
+    Err(format!("calibration recovery incomplete: {}", text.trim().lines().last().unwrap_or("no detail")))
 }
 fn verify_options(req: &Value) -> Result<(&str, &str, &Value), String> {
     let name = preset_name(&req["preset"])?;
@@ -142,6 +197,9 @@ fn launch(req: &Value, verify: bool) -> Result<Value, String> {
     let scene = if verify { None } else { scene_name(req)? };
     let own = if verify { None } else { own_weights(req)? };
     let options = if verify { Some(verify_options(req)?) } else { None };
+    if !verify { option_args(&req["options"])?; }
+    // Named by the helper that restored the settings, never by the caller (tune-helper `op_calibrate_now`).
+    let reapply = if verify || req["reapply_preset"].is_null() { None } else { Some(preset_name(&req["reapply_preset"])?) };
     let _lock = crate::helper_lock(COMMAND_LOCK)?;
     if read(STATUS).is_some_and(|s| live(&s)) || crate::calibration_hold().is_some() {
         return Err("a calibration is already active".into());
@@ -172,7 +230,9 @@ fn launch(req: &Value, verify: bool) -> Result<Value, String> {
     let mut child = cmd.spawn().map_err(|e| format!("start calibration supervisor: {e}"))?;
     let pid = child.id() as i32;
     let receipt = crate::proc_start_time(pid).ok_or_else(|| "supervisor exited before registration".to_owned()).and_then(|start| {
-        let mut s = json!({"version":1, "run_id":id, "state":"starting", "pid":pid, "start":start, "sessions":sessions, "budget":budget, "scene":scene, "session":0, "phase":"preparing"});
+        let mut s = json!({"version":1, "run_id":id, "state":"starting", "pid":pid, "start":start, "sessions":sessions, "budget":budget, "scene":scene, "session":0, "phase":"preparing", "started":now()});
+        if !verify && req["options"].is_object() { s["options"] = req["options"].clone(); }
+        if let Some(name) = reapply { s["reapply"] = json!(name); }
         if let Some((goal, weights)) = own { s["own"] = json!({"goal":goal, "weights":weights}); }
         if let Some((name, goal, _)) = options {
             s["kind"] = json!("verify");
@@ -214,11 +274,22 @@ fn managed_result(code: Option<i32>, pending: bool) -> (&'static str, &'static s
     }
 }
 
+/// The approved preset that was active before the calibration, applied again once everything is restored.
+fn reapply(s: &mut Value) {
+    let Ok(name) = preset_name(&s["reapply"]).map(str::to_owned) else { return };
+    let done = crate::calctx::run_helper("tune-helper", &json!({"op":"apply_preset", "preset":name, "mode":"manual", "replace":true}));
+    s["reapplied"] = json!(done.as_ref().is_ok_and(|v| v["ok"] == true));
+    if s["reapplied"] == false {
+        s["reapply_error"] = json!(done.map_or_else(|e| e, |v| v["error"].as_str().unwrap_or("not confirmed").to_owned()).chars().take(300).collect::<String>());
+    }
+}
+
 fn finish(s: &mut Value, code: Option<i32>, detail: &str) -> i32 {
     if let Some(id) = s["run_id"].as_str() {
         if let Some(p) = read(PROGRESS).filter(|p| matches_id(p, id)) {
             s["session"] = p["session"].clone();
             s["phase"] = p["phase"].clone();
+            if p["write_limited"] == true { s["write_limited"] = json!(true); }
         }
     }
     let (state, message) = managed_result(code, recovery_pending());
@@ -227,6 +298,7 @@ fn finish(s: &mut Value, code: Option<i32>, detail: &str) -> i32 {
         "Verification measurement completed and recovery journals are clear; inspect history for the result. No preset was applied."
     } else { message });
     s["exit_code"] = json!(code);
+    if state != "recovery_required" { reapply(s); }
     if matches!(state, "failed" | "recovery_required") && !detail.is_empty() { s["detail"] = json!(detail); }
     if let Err(e) = write_status(s) { eprintln!("calibration receipt: {e}"); return 1; }
     if matches!(state, "done" | "stopped") { 0 } else { 1 }
@@ -265,11 +337,12 @@ pub fn supervise(id: &str) -> Result<i32, String> {
         };
         // Fixed number of rounds: per-objective 95% intervals without optional
         // stopping. A negative result is a completed measurement, not a pass.
-        cmd.args(["--verify", name, "--rounds", &VERIFY_ROUNDS.to_string(), "--no-fan-lock",
+        cmd.args(["--verify", name, "--rounds", &VERIFY_ROUNDS.to_string(),
             "--goal", snapshot["goal"].as_str().ok_or("missing verification goal")?,
             "--verify-weights", &snapshot["weights"].to_string()]);
     } else {
         cmd.args(["--sessions", &sessions.to_string(), "--budget", &budget.to_string()]);
+        cmd.args(option_args(&s["options"])?);
         if let Some((goal, weights)) = own_weights(&s)? { cmd.args(["--goal", goal, "--own-weights", &weights.to_string()]); }
     }
     if let Some(scene) = scene_name(&s)? {
@@ -330,6 +403,7 @@ pub fn supervise(id: &str) -> Result<i32, String> {
             if let Some(p) = read(PROGRESS).filter(|p| matches_id(p, id)) {
                 s["session"] = p["session"].clone();
                 s["phase"] = p["phase"].clone();
+            if p["write_limited"] == true { s["write_limited"] = json!(true); }
             }
             if write_status(&mut s).is_err() && !stopping {
                 // A calibration that cannot be observed must end gracefully.
@@ -345,10 +419,14 @@ pub fn supervise(id: &str) -> Result<i32, String> {
 
 pub fn managed_child() -> bool { run_id().is_some() }
 pub fn session(n: u64) { SESSION.store(n, Ordering::SeqCst); phase("preparing"); }
+/// The session being measured, from 1.
+pub fn session_number() -> u64 { SESSION.load(Ordering::SeqCst) }
+/// The daily disk write limit shortened the storage phase or left it out; told with the result.
+pub fn write_limited() { WRITE_LIMITED.store(true, Ordering::SeqCst); }
 pub fn phase(name: &str) {
     let Ok(id) = std::env::var("CENTURION_CALIBRATE_RUN_ID") else { return };
     if !valid_id(&id) || unsafe { libc::geteuid() } != 0 { return; }
-    let _ = crate::write_root_file(PROGRESS, json!({"run_id":id, "session":SESSION.load(Ordering::SeqCst), "phase":name}).to_string().as_bytes());
+    let _ = crate::write_root_file(PROGRESS, json!({"run_id":id, "session":SESSION.load(Ordering::SeqCst), "phase":name, "write_limited":WRITE_LIMITED.load(Ordering::SeqCst)}).to_string().as_bytes());
 }
 
 #[cfg(test)]
@@ -385,8 +463,8 @@ mod tests {
         assert_eq!(own_weights(&json!({"sessions":1})), Ok(None));
         assert!(own_weights(&json!({"own":{"goal":"gaming","weights":{"power":2.0}}})).unwrap().is_some_and(|(g, w)| g == "gaming" && w["power"] == 2.0));
         for bad in [json!({"own":{"goal":"x","weights":{}}}), json!({"own":{"goal":"gaming"}}), json!({"own":{"goal":"gaming","weights":{"power":9}}}), json!({"own":{"goal":"gaming","weights":{"--x":1}}})] { assert!(own_weights(&bad).is_err(), "{bad}"); }
-        assert_eq!(params(&json!({"sessions":4,"budget":60})), Ok((4,60)));
-        for bad in [json!({}),json!({"sessions":0,"budget":15}),json!({"sessions":5,"budget":15}),json!({"sessions":1,"budget":4}),json!({"sessions":1,"budget":61}),json!({"sessions":1,"budget":5.5}),json!({"sessions":"1","budget":15})] { assert!(params(&bad).is_err()); }
+        assert_eq!(params(&json!({"sessions":12,"budget":60})), Ok((12,60)));
+        for bad in [json!({}),json!({"sessions":0,"budget":15}),json!({"sessions":13,"budget":15}),json!({"sessions":1,"budget":4}),json!({"sessions":1,"budget":61}),json!({"sessions":1,"budget":5.5}),json!({"sessions":"1","budget":15})] { assert!(params(&bad).is_err()); }
         assert_eq!(scene_name(&json!({})), Ok(None));
         assert!(scene_name(&json!({"scene":"../unsafe"})).is_err());
         assert!(scene_name(&json!({"scene":true})).is_err());
@@ -397,6 +475,20 @@ mod tests {
         assert!(matches_id(&s,id)); assert!(!matches_id(&s,"0123456789abcdef0123456789abcdee"));
         assert!(!matches_id(&s,"../../stop")); assert!(!live(&s)); // no process identity
         assert!(!live(&json!({"state":"done","pid":std::process::id(),"start":crate::proc_start_time(std::process::id() as i32)})));
+    }
+    #[test]
+    fn options_become_known_arguments_only() {
+        let args = |v: Value| option_args(&v);
+        assert_eq!(args(Value::Null), Ok(vec![]));
+        assert_eq!(args(json!({"depth":"auto","heat":"auto","fan_max":false,"strict":false,"confirm":true})), Ok(vec![]));
+        // Full fans only when asked for.
+        assert_eq!(args(json!({"fan_max":true})), Ok(vec!["--fan-max".to_owned()]));
+        assert_eq!(args(json!({"groups":["thp","sched","thp"]})), Ok(vec!["--groups".to_owned(), "sched,thp".to_owned()]));
+        assert_eq!(args(json!({"phases":["load","idle"],"io_budget":5})).unwrap().len(), 4);
+        for bad in [json!([]), json!({"groups":[]}), json!({"groups":["--restore"]}), json!({"groups":"sched"}), json!({"phases":["both"]}), json!({"depth":"--drop"}),
+                    json!({"fan_max":1}), json!({"io_budget":0}), json!({"io_budget":"5"}), json!({"dir":"/tmp"})] { assert!(args(bad.clone()).is_err(), "{bad}"); }
+        assert!(check(&json!({"sessions":1,"budget":15,"options":{"groups":["cpu"]}})).is_ok());
+        assert!(check(&json!({"sessions":1,"budget":15,"options":{"groups":["?"]}})).is_err());
     }
     #[test]
     fn completion_never_claims_restore_from_signal_or_unresolved_journal() {

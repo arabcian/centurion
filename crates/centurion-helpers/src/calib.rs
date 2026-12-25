@@ -470,6 +470,26 @@ impl Measured {
     }
 }
 
+// ── groups ──────────────────────────────────────────────────────────────────
+
+/// What a calibration can be limited to (`--groups`): every tested knob belongs to exactly one.
+pub const GROUPS: [&str; 9] = ["cpu", "idle", "sched", "balance", "bore", "memory", "thp", "storage", "devices"];
+
+/// The group of a knob, by what it acts on; `table` is the knob's group in the tunable table.
+pub fn group_of(key: &str, table: &str) -> &'static str {
+    if io_key(key) { return "storage"; }
+    if dev_key(key) { return "devices"; }
+    if key.starts_with("kernel.sched_burst_") || matches!(key, "kernel.sched_bore" | "kernel.infinity_smt_divisor") { return "bore"; }
+    // What puts a CPU to sleep, and what wakes it without work.
+    if key.starts_with("cpu.wake_latency") || matches!(key, "cpu.idle_governor" | "cpu.cstate_max" | "kernel.nmi_watchdog" | "kernel.watchdog_thresh" | "kernel.timer_migration" | "vm.stat_interval") { return "idle"; }
+    // Where a task runs, as opposed to when.
+    if ["sched.llc_", "sched.mc_", "sched.pkg_", "sched.feat_wa_"].iter().any(|p| key.starts_with(p))
+        || matches!(key, "sched.migration_cost_ns" | "sched.nr_migrate" | "sched.cgroup_mode" | "sched.feat_sis_util" | "sched.feat_ni_random" | "sched.feat_ttwu_queue"
+                       | "sched.feat_util_est" | "kernel.numa_balancing" | "kernel.sched_energy_aware" | "wq.affinity_scope") { return "balance"; }
+    if key == "thp" || key.starts_with("thp.") || matches!(key, "vm.compaction_proactiveness" | "vm.compact_unevictable_allowed" | "vm.defrag_mode" | "vm.extfrag_threshold") { return "thp"; }
+    match table { "CPU" => "cpu", "Scheduler" => "sched", "Storage" => "storage", "Devices" | "Power" => "devices", _ => "memory" }
+}
+
 // ── test plan ───────────────────────────────────────────────────────────────
 
 /// Keys never tested, with the reason (kept in `--show`).
@@ -514,6 +534,10 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("sched.feat_hrtick_dl", "SCHED_DEADLINE entities only"), ("sched.feat_paranoid_avg", "bookkeeping check, not a policy"),
     ("sched.feat_attach_age_load", "load-tracking accuracy, not a lever"), ("sched.feat_nontask_capacity", "capacity accounting, not a lever"),
     ("sched.feat_lb_min", "filter for nearly idle tasks: below what a run resolves"), ("sched.feat_ni_rate", "undocumented companion of NI_RANDOM"),
+    ("blk.async_depth", "a limit of the disk scheduler: refused without one, reset when it changes"),
+    ("blk.io_timeout_ms", "error handling: a healthy drive never meets it"), ("blk.discard_max_bytes", "the storage suite never waits for a discard"),
+    // "write through" tells the kernel to stop flushing: on a drive with a volatile cache that risks data at a power cut.
+    ("blk.write_cache", "a statement about data safety, not a dose"),
     ("blk.kyber_read_lat_ns", "elevator tunable: manual only"), ("blk.kyber_write_lat_ns", "elevator tunable: manual only"),
     ("blk.dl_read_expire_ms", "elevator tunable: manual only"), ("blk.dl_write_expire_ms", "elevator tunable: manual only"),
     ("blk.dl_fifo_batch", "elevator tunable: manual only"), ("blk.dl_writes_starved", "elevator tunable: manual only"),
@@ -567,7 +591,9 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         // deny/force are the kernel's emergency/testing switches, not settings.
         "thp.shmem_enabled" => Some(["always", "within_size", "advise", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         "vm.stat_interval" => v(&[1, 10]),
-        "vm.page_lock_unfairness" => v(&[1, 5, 20]),
+        "vm.page_lock_unfairness" => v(&[1, 5, 10]),
+        // The kernel takes 5 to 50 us.
+        "sched.rseq_slice_ext_nsec" => v(&[5000, 20_000, 50_000]),
         "zswap.max_pool_percent" => v(&[10, 20, 30]),
         // 0/1/2 are the whole range: the generic halve/double rule would only offer 1.
         "kernel.sched_burst_inherit_type" => v(&[0, 1, 2]),
@@ -3686,6 +3712,14 @@ mod tests {
         assert_eq!(c.active_bv(Phase::Idle), BENCH_VERSION + 1);
     }
 
+    #[test]
+    fn every_tunable_has_one_of_the_groups() {
+        let mut seen = std::collections::BTreeSet::new();
+        for t in crate::tune::TUNABLES { let g = group_of(t.key, t.group); assert!(GROUPS.contains(&g), "{}: {g}", t.key); seen.insert(g); }
+        assert_eq!(seen.len(), GROUPS.len(), "a group no setting belongs to: {seen:?}");
+        for (key, table, g) in [("kernel.sched_bore", "Scheduler", "bore"), ("cpu.idle_governor", "CPU", "idle"), ("vm.swappiness", "Memory", "memory"),
+                                ("sched.migration_cost_ns", "Scheduler", "balance"), ("thp", "Memory", "thp"), ("cpu.boost", "CPU", "cpu")] { assert_eq!(group_of(key, table), g, "{key}"); }
+    }
     #[test]
     fn reference_scatter_pools_earlier_sessions_of_the_same_phase_and_source() {
         let mut c = Calibration::default();
