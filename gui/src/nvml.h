@@ -93,6 +93,14 @@ private:
     int (*pm_)(void *, PowerMizer *) = nullptr;
 };
 
+/// Many laptop drivers leave the software power cap bit (0x04) set while the GPU does nothing, so "power" would
+/// stand there for good. It counts only when the GPU has work (half busy or more) or draws what it is allowed to.
+inline unsigned long long heldReasons(unsigned long long m, std::optional<unsigned> load, std::optional<unsigned> powerMw, std::optional<unsigned> limitMw) {
+    const bool atLimit = powerMw && limitMw && *limitMw && *powerMw * 10ULL >= *limitMw * 9ULL;
+    const bool idle = (m & 0x01) || (load && *load < 50);  // 0x01: the driver itself says the GPU is idle
+    return idle && !atLimit ? m & ~0x04ULL : m;
+}
+
 /// NVML clock event reasons in a few words; empty when nothing holds the clocks back.
 inline QString throttleText(unsigned long long m) {
     static const std::pair<unsigned long long, const char *> R[] = {
