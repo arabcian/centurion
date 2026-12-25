@@ -19,6 +19,7 @@ pub const MAX_SESSIONS: u64 = 12;
 pub const INTERRUPTED: i32 = 130;
 static STOP: AtomicBool = AtomicBool::new(false);
 static SESSION: AtomicU64 = AtomicU64::new(0);
+static WRITE_LIMITED: AtomicBool = AtomicBool::new(false);
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() }
 fn valid_id(id: &str) -> bool { id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) }
@@ -288,6 +289,7 @@ fn finish(s: &mut Value, code: Option<i32>, detail: &str) -> i32 {
         if let Some(p) = read(PROGRESS).filter(|p| matches_id(p, id)) {
             s["session"] = p["session"].clone();
             s["phase"] = p["phase"].clone();
+            if p["write_limited"] == true { s["write_limited"] = json!(true); }
         }
     }
     let (state, message) = managed_result(code, recovery_pending());
@@ -401,6 +403,7 @@ pub fn supervise(id: &str) -> Result<i32, String> {
             if let Some(p) = read(PROGRESS).filter(|p| matches_id(p, id)) {
                 s["session"] = p["session"].clone();
                 s["phase"] = p["phase"].clone();
+            if p["write_limited"] == true { s["write_limited"] = json!(true); }
             }
             if write_status(&mut s).is_err() && !stopping {
                 // A calibration that cannot be observed must end gracefully.
@@ -416,10 +419,14 @@ pub fn supervise(id: &str) -> Result<i32, String> {
 
 pub fn managed_child() -> bool { run_id().is_some() }
 pub fn session(n: u64) { SESSION.store(n, Ordering::SeqCst); phase("preparing"); }
+/// The session being measured, from 1.
+pub fn session_number() -> u64 { SESSION.load(Ordering::SeqCst) }
+/// The daily disk write limit shortened the storage phase or left it out; told with the result.
+pub fn write_limited() { WRITE_LIMITED.store(true, Ordering::SeqCst); }
 pub fn phase(name: &str) {
     let Ok(id) = std::env::var("CENTURION_CALIBRATE_RUN_ID") else { return };
     if !valid_id(&id) || unsafe { libc::geteuid() } != 0 { return; }
-    let _ = crate::write_root_file(PROGRESS, json!({"run_id":id, "session":SESSION.load(Ordering::SeqCst), "phase":name}).to_string().as_bytes());
+    let _ = crate::write_root_file(PROGRESS, json!({"run_id":id, "session":SESSION.load(Ordering::SeqCst), "phase":name, "write_limited":WRITE_LIMITED.load(Ordering::SeqCst)}).to_string().as_bytes());
 }
 
 #[cfg(test)]

@@ -1023,9 +1023,13 @@ widened, rows of another kernel, and the age of the newest run (a fresh session 
 originals first), holds the tune lock, journals every original before
 writing, restores after each knob and on Ctrl-C; `sudo centurion-calibrate --restore`
 after a crash. A phase that ends early (Ctrl-C, a key press during a boot calibration, the
-charger gone for good, the ballast braked repeatedly, the write budget) first commits the runs
+charger gone for good, the ballast braked repeatedly, a failed write to the ledger) first commits the runs
 it measured since its last commit; they used to be dropped - up to the whole space-filling
-stage, which commits only at its end. Power on AC is the CPU package only (RAPL); device power
+stage, which commits only at its end. The daily write limit (`--io-budget`, 20 GiB, counted per UTC day over every session)
+is no such end: the storage phase is planned for the runs that still fit (at what a run of this session really
+wrote), including its closing reference and confirmation, and its other time goes to the other phases; below five
+runs the phase is left out. When the runs write more than expected and the limit comes early, the time left goes to
+the phase with the largest share. `--verify --io` checks before its first run how many rounds the limit allows. Power on AC is the CPU package only (RAPL); device power
 states need a run on battery.
 
 ```sh

@@ -26,6 +26,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **A new calibration window:** leave everything to the automatic choice, or tick the groups to measure (processor, sleep and wake-ups,
   scheduler timing, core placement, BORE, memory, huge pages, storage, devices). Bars show which groups need data most, and one key picks them.
   Depth, situations, warm runs, disk writing, the final check and more can be set. *Now* and *At next boot* share the window.
+- **The daily disk write limit is part of the plan.** A small limit (8 GiB, say) ended the whole calibration as failed once it was reached,
+  and the rest of its time was lost. Storage now gets only the runs that still fit, with their final check, and the other groups get the
+  remaining time; with nothing left for today, storage is left out. The window shows what was written today and remembers the limit.
 - **Fixed:** *Calibrate now* did nothing visible while a preset was active. It now asks to return to the defaults first, starts, and can
   apply the preset again at the end. When a calibration ends early, a window says why.
 - **Fans:** a calibration no longer sets the fans to full speed by itself. It is a choice in the window (`--fan-max`).

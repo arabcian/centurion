@@ -35,6 +35,7 @@ struct Group {
 struct Plan {
     bool valid = false, modelled = false, battery = false;
     QList<Group> groups;  ///< only groups with something to measure on this machine
+    double written = -1, perRun = 0;  ///< GiB the storage tests wrote today and one of their runs writes; -1: unknown
     const Group *find(const QString &id) const {
         const auto at = std::find_if(groups.cbegin(), groups.cend(), [&](const Group &g) { return g.id == id; });
         return at == groups.cend() ? nullptr : &*at;
@@ -58,6 +59,11 @@ inline Plan parse(const QByteArray &json) {
     plan.valid = true;
     plan.modelled = o.value(QLatin1String("groups_by")).toString() == QLatin1String("model");
     plan.battery = o.value(QLatin1String("power")).toString() == QLatin1String("battery");
+    const QJsonObject storage = o.value(QLatin1String("storage")).toObject();
+    if (const double run = storage.value(QLatin1String("run_bytes")).toDouble(), GIB = 1024.0 * 1024 * 1024; run > 0 && storage.value(QLatin1String("written_today")).isDouble()) {
+        plan.written = std::max(0.0, storage.value(QLatin1String("written_today")).toDouble()) / GIB;
+        plan.perRun = run / GIB;
+    }
     const auto share = [](const QJsonValue &v) { return std::clamp(v.toDouble(), 0.0, 1.0); };
     for (const auto &value : o.value(QLatin1String("groups")).toArray()) {
         const QJsonObject g = value.toObject();
@@ -96,13 +102,25 @@ inline double minutesLeft(const Plan &plan, const QStringList &chosen) {
     return sum;
 }
 
+constexpr int WRITE_LIMIT = 20;  ///< GiB per day the storage tests may write (centurion-calibrate's IO_BUDGET_GIB)
+
 struct Options {
     QStringList groups;  ///< empty: automatic, all of them
     QStringList phases;  ///< empty: all
     QString depth = QStringLiteral("auto"), heat = QStringLiteral("auto");
     bool fanMax = false, strict = false, thorough = false, confirm = true;
-    int ioBudget = 20;
+    int ioBudget = WRITE_LIMIT;
 };
+
+/// Today's write limit leaves no room for a storage phase (five runs, centurion-calibrate's IO_MIN_RUNS).
+inline bool writesUsedUp(const Plan &plan, const Options &o) {
+    return plan.written >= 0 && o.ioBudget - plan.written < 5 * plan.perRun * (o.thorough ? 2 : 1);
+}
+
+/// Nothing but storage is to be measured.
+inline bool onlyStorage(const Options &o) {
+    return o.groups == QStringList{QStringLiteral("storage")} || o.phases == QStringList{QStringLiteral("io")};
+}
 
 /// Only what differs from the automatic choice.
 inline QJsonObject toJson(const Options &o) {
@@ -115,7 +133,7 @@ inline QJsonObject toJson(const Options &o) {
     if (o.strict) out.insert(QStringLiteral("strict"), true);
     if (o.thorough) out.insert(QStringLiteral("thorough"), true);
     if (!o.confirm) out.insert(QStringLiteral("confirm"), false);
-    if (o.ioBudget != 20) out.insert(QStringLiteral("io_budget"), o.ioBudget);
+    if (o.ioBudget != WRITE_LIMIT) out.insert(QStringLiteral("io_budget"), o.ioBudget);
     return out;
 }
 

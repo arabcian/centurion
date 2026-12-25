@@ -8,6 +8,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
@@ -22,6 +23,7 @@
 #include <QSpinBox>
 #include <QStyle>
 #include <QTimer>
+#include <QTimeZone>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
@@ -408,12 +410,16 @@ QWidget *CalibrationDialog::optionsCard() {
                                           "“On battery” measures the devices at rest and only takes part while the battery is in use."));
     ioBudget_ = new QuietSpin;
     ioBudget_->setRange(1, 200);
-    ioBudget_->setValue(20);
+    ioBudget_->setValue(setup_.writeLimit);
     ioBudget_->setSuffix(tr(" GiB per day"));
     line(tr("Disk writing"), ioBudget_, tr("The storage tests write no more than this in a day, to spare the disk."));
+    written_ = text({}, "sensorDetail", true);
+    grid->addWidget(written_, grid->rowCount(), 0, 1, 2);
+    connect(ioBudget_, &QSpinBox::valueChanged, this, &CalibrationDialog::refresh);
     confirm_ = option(tr("Check the best result once more"), tr("At the end the predicted best settings are measured against the starting point. This finds predictions that are too good to be true."), true);
     remark(tr("Finds predictions that are too good to be true."));
     thorough_ = option(tr("Longer measurements"), tr("Every measurement takes 1.6 times as long: calmer numbers, but fewer runs in the same time."), false);
+    connect(thorough_, &QCheckBox::toggled, this, &CalibrationDialog::refresh);
     strict_ = option(tr("Stop when the computer is not quiet"), tr("Ends the session when its first readings do not match the earlier ones, for example because another program is busy."), false);
     if (!setup_.ownWeights.isEmpty()) {
         own_ = option(tr("Also plan for my own weights (%1)").arg(setup_.goalName), tr("Spends part of the runs on the settings your weights decide, besides the four standard goals."), false);
@@ -445,6 +451,7 @@ void CalibrationDialog::showEvent(QShowEvent *e) {
 }
 
 bool CalibrationDialog::atBoot() const { return when_->checkedId() == 1; }
+int CalibrationDialog::writeLimit() const { return ioBudget_->value(); }
 
 QStringList CalibrationDialog::chosen() const {
     QStringList out;
@@ -520,9 +527,17 @@ void CalibrationDialog::refresh() {
     const auto o = options();
     const int total = sessions_->value() * minutes_->value();
     const bool nothing = pick && chosen().isEmpty(), nowhere = std::none_of(phases_.cbegin(), phases_.cend(), [](const auto *b) { return b->isChecked(); });
+    // The limit counts per day: what was written today says nothing about the next boot.
+    const bool full = !atBoot() && calibrationplan::writesUsedUp(plan_, o), stuck = full && calibrationplan::onlyStorage(o);
+    written_->setText(atBoot() || plan_.written < 0 ? tr("At the limit the storage tests end and the others go on.")
+                      : full ? tr("Written today: %1 GiB. The storage tests are left out, the others get their time.").arg(setup_.locale.toString(plan_.written, 'f', 1))
+                             : tr("Written today: %1 GiB. At the limit the storage tests end and the others go on.").arg(setup_.locale.toString(plan_.written, 'f', 1)));
+    // The days are counted in UTC.
+    written_->setToolTip(tr("The count starts again at %1.").arg(setup_.locale.toString(QDateTime(QDateTime::currentDateTimeUtc().date().addDays(1), QTime(0, 0), QTimeZone::utc()).toLocalTime().time(), QLocale::ShortFormat)));
     QString words;
     if (nothing) words = tr("Choose at least one group.");
     else if (nowhere) words = tr("Choose at least one situation.");
+    else if (stuck) words = tr("Today's disk writing is used up. Choose other groups too or raise the limit.");
     else {
         words = (o.groups.isEmpty() ? tr("All groups") : tr("%n group(s)", nullptr, int(o.groups.size()))) + QStringLiteral(" · ") + tr("about %1").arg(length(total));
         const double left = plan_.valid ? calibrationplan::minutesLeft(plan_, o.groups) : 0;
@@ -541,7 +556,7 @@ void CalibrationDialog::refresh() {
     baselineMark_->setPixmap(glyphs::icon(QLatin1String(mark)).pixmap(14, 14));
     cancelBoot_->setVisible(atBoot() && setup_.scheduled);
     start_->setText(atBoot() ? tr("Schedule") : tr("Start calibration"));
-    start_->setEnabled(!nothing && !nowhere && (atBoot() || setup_.canStart));
+    start_->setEnabled(!nothing && !nowhere && !stuck && (atBoot() || setup_.canStart));
     if (own_) own_->setEnabled(!atBoot());
 }
 
