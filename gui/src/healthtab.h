@@ -222,10 +222,15 @@ private:
     // Feature 49: related alerts within five minutes are summed up; a higher severity is shown at once.
     healthcenter::AlertState alertState_;
     int pendingAlerts_ = 0;
-    bool pendingTimer_ = false;
+    int pendingSeverity_ = 0;
+    QTimer *pendingTimer_ = nullptr;
+    QList<QVariantMap> sessionEvents_; // bounded ordered stream, independent of grouped rows
+    qint64 scanLost_ = 0;
+    bool scanOverrun_ = false, continuingScan_ = false;
     int snapshotsThisScan_ = 0;
     class HealthSampler *sampler_ = nullptr;
     void flushPendingAlerts();
+    void showScanWarning(const QString &error = {});
     // Feature 2: flight samples around a critical event are copied into a lasting record.
     void captureSnapshot(const QJsonObject &event, const QString &bootId);
     QString lastRootXid_;  // latest earlier Xid, evidence only (never a proven cause)
