@@ -111,6 +111,16 @@ static void clickTests(const LampLayout &lamps) {
     }
 }
 
+// How soon a sound shows: a tone that began 5 ms ago already lights its bar, and a steady one keeps the level it had.
+static void responseTests(const LampLayout &lamps) {
+    const auto bar = [&](double seconds) {
+        AudioLevels levels;
+        audioFrame(lamps, history(9600, [&](int i) { return i >= 9600 - seconds * AudioRate ? 0.5 * sine(1000, i) : 0.0; }), nullptr, &levels);
+        return *std::max_element(levels.bands.begin(), levels.bands.end());
+    };
+    check(bar(0.005) > 0.55 * bar(0.1), "a sound shows within milliseconds");
+}
+
 // LT-11: kicks over a steady bass line are found at every tempo, and the beat length is measured from them.
 static void beatTests(const LampLayout &lamps) {
     for (int tempo : {90, 120, 150, 174}) {
@@ -328,13 +338,13 @@ static void easeTests() {
         frame = solid("0000ff");
         easeFrame(frame, history, 0.033);
         const double now = qRed(lampColor(frame, 0));
-        check(now < red && red - now < 32, "the next effect fades in evenly");
+        check(now < red && red - now < 80, "the next effect fades in evenly");
         red = now;
         ++frames;
     } while (history.moving && frames < 20);
-    check(frames == 10 && frame == solid("0000ff"), "the fade takes 0.3 s and ends on the new effect");
+    check(frames == 4 && frame == solid("0000ff"), "the fade takes 0.12 s and ends on the new effect");
 
-    // A cut from black to white: spread over four frames. A few lamps may jump.
+    // A cut from black to white: spread over two frames. A few lamps may jump.
     history = {};
     for (const auto &[color, count] : {std::pair{"000000", lamps}, std::pair{"ffffff", 20}}) {
         frame = solid(color, count);
@@ -344,11 +354,11 @@ static void easeTests() {
     history = {};
     frame = solid("000000");
     easeFrame(frame, history, 0.033);
-    for (int i = 1; i <= 4; ++i) {
+    for (int i = 1; i <= 2; ++i) {
         const double before = level(history);
         frame = solid("ffffff");
         easeFrame(frame, history, 0.033);
-        check(level(history) - before <= 0.2501, "one frame raises the mean brightness by a quarter at most");
+        check(level(history) - before <= 0.5001, "one frame raises the mean brightness by half at most");
     }
     for (int i = 0; i < 3 && history.moving; ++i) frame = solid("ffffff"), easeFrame(frame, history, 0.033);
     check(frame == solid("ffffff") && !history.moving, "the flash arrives");
@@ -813,7 +823,7 @@ int main() {
     const auto zones = audioFrame(lamps, pcm);
     check(QSet<QByteArray>{zones.left(6), zones.mid(6, 6), zones.mid(12, 6), zones.mid(18, 6)}.size() == 4
           && !zones.contains("000000"), "zone keyboards show four colours");
-    tone(pcm, 128, 28000);
+    tone(pcm, 128, 8000);  // a quarter of full scale: treble in music stays well below it
     AudioLevels eq;
     const auto loud = audioFrame(keyboard, pcm, nullptr, &eq);
     check(lit(key(loud, 13, 0)) && faint(key(loud, 12, 5)), "a loud band fills its bar to the top row");
@@ -898,6 +908,7 @@ int main() {
     check(garden.notes[9] > 0.2 && garden.notes[0] == 0, "garden recognizes sustained A");
     chordTests(lamps);
     clickTests(lamps);
+    responseTests(lamps);
     beatTests(lamps);
     beatGridTests(lamps);
     pendulumTests(board, lamps);
@@ -919,7 +930,7 @@ int main() {
     check(screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain) == "ff0000ff0000ff0000ff0000\n", "curtain opens on initial palette");
     image.fill(Qt::blue);
     check(screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain) == "ff0000ff0000ff0000ff0000\n", "cut holds old palette before wipe");
-    for (int i = 0; i < 5; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
+    for (int i = 0; i < 3; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
     check(tail.left(6) == "0000ff" && tail.mid(18, 6) == "ff0000", "the curtain crosses the keyboard in order");
     for (int i = 0; i < 14; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
     check(tail == "0000ff0000ff0000ff0000ff\n", "curtain finishes on new palette");
@@ -1000,7 +1011,7 @@ int main() {
 #endif
     const auto crossing = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
     for (int i = 0; i < 16; ++i) tail = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
-    check(qGreen(key(near, 1, 1)) > 190 && qGreen(key(crossing, 6, 1)) > 190 && qGreen(key(tail, 14, 1)) > 190
+    check(qGreen(key(near, 1, 1)) > 190 && qGreen(key(crossing, 9, 1)) > 190 && qGreen(key(tail, 14, 1)) > 190
           && qGreen(key(tail, 1, 1)) < 65, "focus pulls across the keys toward newly sharp texture");
     image.fill(Qt::gray);
     for (int y = 0; y < 36; ++y)
@@ -1093,7 +1104,7 @@ int main() {
     audioFrame(keyboard, pcm, nullptr, &slow);
     for (int i = 0; i < 20; ++i) audioFrame(keyboard, silence, nullptr, &fast);
     for (int i = 0; i < 8; ++i) audioFrame(keyboard, silence, nullptr, &slow);
-    check(fast.bands[0] > 0.05 && std::abs(fast.bands[0] - slow.bands[0]) < 1e-9
+    check(fast.bands[0] > 0.005 && std::abs(fast.bands[0] - slow.bands[0]) < 1e-9
           && std::abs(fast.peaks[0] - slow.peaks[0]) < 1e-9, "effects move at the same speed at any frame rate");
 
     // Quiet playback is raised towards full bars within seconds; loud playback is left as it is.

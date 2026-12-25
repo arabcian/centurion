@@ -56,18 +56,20 @@ private:
     void startHelper();
     void readHelper();
     void readAudio();
-    bool frameDue() const;
+    /// `input`: something new to show has just arrived; else the timer keeps the effect moving.
+    bool frameDue(bool input = false) const;
     double frameSeconds();
     /// The effect the page is about: the one starting, or else the running one.
     Mode shownMode() const { return pending_ != Mode::Off ? pending_ : probeFor_ != Mode::Off ? probeFor_ : mode_; }
     bool rotates(Mode mode) const;
     std::optional<double> paletteTurns() const;
-    void renderAudio();
+    void renderAudio(bool input = false);
     bool submitFrame(const QByteArray &frame);
     void captureScreen();
     void startPortal();
     void screenImage(const QImage &image);
     void renderScreen();
+    void renderResource(bool input = false);
     void finishShutdown();
     /// logind's signal: after a wake the running effect starts anew, the keyboard may have gone back to its own mode.
     Q_SLOT void prepareForSleep(bool sleeping);
@@ -107,6 +109,9 @@ private:
     bool rearOnly_ = false;
     QRgb lettersColor_ = qRgb(0xff, 0xff, 0xff), wasdColor_ = qRgb(0xff, 0x30, 0x30);
     bool screenDirty_ = false;
+    /// The helper asks for each frame when the controller is about to be ready for it (`paced_`), and has asked for one
+    /// that has not been sent yet (`due_`). A helper that does not ask gets frames at the controller's interval.
+    bool paced_ = false, due_ = false;
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;
     lighting::FrameHistory history_;

@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Live keyboard effects
+- **Quicker answer to sound and screen.** The lighting helper asks for each frame just before the keyboard can take it, so the frame is drawn
+  from the newest sound or picture instead of waiting in line. The time it takes to send a frame no longer adds to the pause between two, and only
+  the lights that change are sent (all of them every two seconds).
+- **Hits show sooner:** the sound analysis weighs the newest milliseconds more.
+- **Shorter transitions:** bars, wings and notes rise and fall faster, another effect fades in within 0.12 s instead of 0.3 s, and the screen effects
+  follow a change of colour in about half the time. The limit of three flashes of the whole keyboard in a second stays.
+- The last picture of a screen change is no longer lost when the window is busy (PipeWire capture).
+
 ## [2026.12.1] - 2026-12-25
 
 ### What's New and approvals
