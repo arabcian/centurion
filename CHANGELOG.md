@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### CO Search
+- **CO Search Presets**, a new tab of Curve Stability (AMD): put stress tests together into a preset of your own. Load, per core or all cores,
+  minutes, idle ↔ load transitions, order and rounds are free, and the page shows how long the whole verification takes.
+- **Verification** in CO Search picks the preset. It runs with the whole curve applied, at the end of a search and with Verify Profile…; the
+  built-in check stays the default. A running search keeps its own copy, so editing the preset does not change it.
+- **CO Verification**, a read-only scene for CO Search: the Performance power profile and the "CO validation" optimization preset. What was
+  set before comes back after the search.
+- The scene list also shows the scenes that cannot be used for a search, greyed out with the reason, instead of looking empty.
+- **Apply to next tests** lines up with the All-core start row.
+
 ### Changed
 - **Home, Processor card (Experimental look):** the dial, the curve and the CCD temperatures are Ryzen red on an AMD processor; on Intel they
   stay blue. The red adapts to the theme. With it, the zone past the temperature limit is amber, and the disc lights up at the limit.
