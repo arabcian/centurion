@@ -11,6 +11,8 @@
 #include "vfcoveragehistory.h"
 #include "vflive.h"
 #include "vfshape.h"
+#include "undervoltdialog.h"
+#include "uvevidence.h"
 #include "profilediff.h"
 #include "trialbar.h"
 #include "privileged.h"
@@ -47,6 +49,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMetaMethod>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QCoreApplication>
@@ -567,7 +570,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     if (!experimental) layers->addStretch();
     auto *planner = new QPushButton(tr("Undervolt planner…"));
     navigationtargets::mark(planner, QStringLiteral("nv.planner"), QStringLiteral("Undervolt planner"), QStringLiteral("voltage saving power voltaj düşürme planlayıcı"));
-    planner->setToolTip(tr("Pick a clock and see at which lower voltages this GPU's curve could hold it."));
+    planner->setToolTip(tr("Pick a goal or a clock: the planner lists the lower voltages that could hold it, what your tests showed, and the next step."));
     connect(planner, &QPushButton::clicked, this, &NvidiaTab::planUndervolt);
     if (!experimental) layers->addWidget(planner);
     auto *diff = new QPushButton(tr("Point comparison…"));
@@ -698,8 +701,12 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     connect(undoCurveBtn_, &QPushButton::clicked, this, [this] { restoreCurveDraft(false); });
     connect(redoCurveBtn_, &QPushButton::clicked, this, [this] { restoreCurveDraft(true); });
     if (experimental) {
+        auto *test = new QPushButton(tr("GPU test…"));
+        navigationtargets::mark(test, QStringLiteral("nv.test"), QStringLiteral("GPU stability test"), QStringLiteral("undervolt stability kararlılık testi"));
+        test->setToolTip(tr("Opens the GPU core test in Health → Curve Stability. Its result is kept with the curve in use and shows up in the planner."));
+        connect(test, &QPushButton::clicked, this, &NvidiaTab::gpuTestRequested);
         for (auto *key : {undoCurveBtn_, redoCurveBtn_, bRg}) key->setAccessibleName(key->text());
-        cv->addWidget((new pageparts::ActionBar(layersHost, pageparts::cardTitle(tr("V/F Curve"), "curve"), pageparts::strip({planner, diff})))->bare());
+        cv->addWidget((new pageparts::ActionBar(layersHost, pageparts::cardTitle(tr("V/F Curve"), "curve"), pageparts::strip({planner, test, diff})))->bare());
         cv->addWidget(vf_, 1);
         cv->addWidget((new pageparts::ActionBar(pageparts::strip({liveButton_, probeBtn_, liveLabel_, probeResult_}), zoomHost,
                                                 pageparts::strip({bAll, undoCurveBtn_, redoCurveBtn_, bRg})))->bare());
@@ -1398,6 +1405,7 @@ void NvidiaTab::takeGpuPoints(const QJsonArray &pts, bool keepOffsets) {
     resetGraphToLastRead();
     vf_->fitAxes();
     lastReadDraft_ = draftProfileData();
+    markTestedProfiles();  // they are judged on the base curve just read
 }
 
 // ── model ───────────────────────────────────────────────────────────────────
@@ -1722,6 +1730,7 @@ void NvidiaTab::applyOffsets() {
         if (!loadCurveFile("nvcurve_apply_result.json", t0, &pts, deviceBefore, &result)) return;
         takeGpuPoints(pts, true);
         log("✅ Curve re-read from the GPU after apply.");
+        if (flatFrom >= 0) log(tr("To check this undervolt, run the GPU core test (Health → Curve Stability). The planner remembers the result."));
         if (idsBefore != pointIds_ || voltsBefore != pointVoltages_ || gpuBefore != readGpuName_) {
             log(tr("Curve identity or voltage layout changed; requested offsets cannot be compared.")); return;
         }
@@ -1865,9 +1874,34 @@ void NvidiaTab::refreshProfiles() {
     profiles_->blockSignals(true);
     profiles_->clear();
     for (const QString &n : profileNames()) profiles_->addItem(presetstorage::label(n) + (n == def ? STAR : QString()), n);
+    markTestedProfiles();
     profiles_->setCurrentIndex(profiles_->findData(cur));
     profiles_->blockSignals(false);
     Q_EMIT profilesChanged();
+}
+
+/// Experimental: a word behind each saved profile the GPU core tests, or use, have said something about
+/// (the tick in front of every entry only says "saved").
+void NvidiaTab::markTestedProfiles() {
+    if (!theme::experimentalEnabled() || base_.isEmpty() || !profiles_->count()) return;
+    const auto known = evidence();
+    const QString def = defaultProfileName();
+    for (int i = 0; i < profiles_->count(); ++i) {
+        const QString name = profiles_->itemData(i).toString();
+        QString text = presetstorage::label(name) + (name == def ? STAR : QString()), tip;
+        const auto profile = known.isEmpty() ? std::nullopt : profilediff::read(profilesDir_ + '/' + name + ".json");
+        const auto curve = profile ? uvplan::curveOf(*profile, base_, pointIds_) : std::nullopt;
+        const auto verdict = curve ? uvplan::judge(*curve, known, coreStart()) : uvplan::Verdict();
+        if (verdict.state == uvplan::Verdict::State::Passed) {
+            text += QStringLiteral(" · ") + tr("test passed");
+            tip = tr("Passed the GPU core test, or asks for no more than a curve that did. A pass is evidence, not proof.");
+        } else if (verdict.state == uvplan::Verdict::State::Failed) {
+            text += QStringLiteral(" · ") + tr("test failed");
+            tip = tr("Failed the GPU core test or collected GPU errors in use, or asks for at least as much as a curve that did.");
+        }
+        profiles_->setItemText(i, text);
+        profiles_->setItemData(i, tip.isEmpty() ? QVariant() : QVariant(tip), Qt::ToolTipRole);
+    }
 }
 
 void NvidiaTab::onProfileSelected() {
@@ -1948,8 +1982,11 @@ void NvidiaTab::saveProfileAs() {
     if (!curveReadbackValid_) { log(tr("Read a valid curve before saving edits.")); return; }
     if (adoptUnseenCap() || !offsetsWithinLimit()) return;
     bool ok = false;
+    // A plan that is not a profile yet is named after what it does.
+    QString proposed = profiles_->currentData().toString();
+    if (proposed.isEmpty() && flattenPending()) proposed = uvplan::profileName(vf_->points(), base_, flatFrom_, flatMhz_);
     const QString name = QInputDialog::getText(this, "Profile Name", "Enter profile name:", QLineEdit::Normal,
-                                               profiles_->currentData().toString(), &ok).trimmed();
+                                               proposed, &ok).trimmed();
     if (!ok || name.isEmpty()) return;
     const QString file = profilesDir_ + '/' + name + ".json";
     const bool replace = QFile::exists(file);
@@ -2275,8 +2312,13 @@ void NvidiaTab::probeClock() {
     job->start(QCoreApplication::applicationFilePath(), {"--vf-clock-probe", gpuUuid_});
 }
 
-// Undervolt planner: the user picks the clock to hold; every row is a real point of this GPU's curve that could
-// hold it at a lower voltage. The result is a draft, like an edit by hand: Validate and Apply stay separate steps.
+// What tests and use have shown about curves of the GPU that was read.
+QVector<uvplan::Evidence> NvidiaTab::evidence() const {
+    if (base_.isEmpty() || readGpuDevice_.isEmpty()) return {};
+    return uvevidence::collect({base_, pointIds_, readGpuDevice_.value("pci").toString(), readGpuName_}, evidenceSources_);
+}
+
+// Undervolt planner: the result is a draft, like an edit by hand. Validate and Apply stay separate steps.
 void NvidiaTab::planUndervolt() {
     if (busy_ || !curveReadbackValid_ || base_.isEmpty() || !unlock::Manager::instance().unlocked()) {
         log(tr("Unlock editing and read the GPU curve first."));
@@ -2287,125 +2329,51 @@ void NvidiaTab::planUndervolt() {
     const auto ids = pointIds_;
     const auto gpu = readGpuDevice_;
     const auto draft = curveDraft();
-    const int n = int(base.size()), start = coreStart();
-    if (n != volts.size() || n != ids.size()) return;
-    // Open where the draft stands: its flat top, else the core cap, else the selected point's stock clock.
+    const int n = int(base.size());
+    if (n != volts.size() || n != ids.size() || coreStart() >= n) return;
+    UndervoltDialog::Input in;
+    in.base = base;
+    in.volts = volts;
+    for (int i = 0; i < n; ++i) in.readback.append(QPointF(base[i].x(), readFreq_.value(i, int(base[i].y()))));
+    in.start = coreStart();
+    in.maxOffset = maxOffset_;
+    // Open where the draft stands: its flat top, else the core cap, else the selected point's stock clock, else the
+    // clock the planner held last.
     const auto selected = vf_->selection();
-    const int point = selected.isEmpty() ? n * 2 / 3 : *std::max_element(selected.cbegin(), selected.cend());
-    const int peak = int(std::max_element(base.cbegin(), base.cend(), [](auto &a, auto &b) { return a.y() < b.y(); })->y());
-    const int initial = flatFrom_ >= 0 ? flatMhz_ : coreCapSpin_->value() >= 210 ? coreCapSpin_->value() : int(base[point].y());
+    const int kept = QSettings(nvStatePath(), QSettings::IniFormat).value(QStringLiteral("planner_clock_mhz"), 0).toInt();
+    in.clock = flatFrom_ >= 0 ? flatMhz_ : coreCapSpin_->value() >= 210 ? coreCapSpin_->value()
+        : !selected.isEmpty() ? int(base[*std::max_element(selected.cbegin(), selected.cend())].y())
+        : kept > 0 ? kept : uvplan::goalClock(base, in.start, uvplan::Goal::Balanced);
+    in.draftPoint = flatFrom_;
+    in.evidence = evidence();
+    const auto written = curvehistory::current(QStringLiteral("gpu"), evidenceSources_).value(QStringLiteral("values"));
+    if (written.isObject()) in.applied = uvplan::curveOf(written.toObject(), base, ids).value_or(QVector<QPointF>());
+    in.canTest = isSignalConnected(QMetaMethod::fromSignal(&NvidiaTab::gpuTestRequested));
 
-    QDialog dlg(this);
-    dlg.setObjectName(QStringLiteral("undervoltPlanner"));
-    dlg.setWindowTitle(tr("Undervolt planner"));
-    dlg.resize(1040, 560);
-    auto *layout = new QVBoxLayout(&dlg);
-    auto *head = new QHBoxLayout;
-    head->addWidget(new QLabel(tr("Clock to hold")));
-    auto *clock = new QSpinBox;
-    clock->setRange(int(base[start].y()), peak);
-    clock->setSuffix(QStringLiteral(" MHz"));
-    clock->setSingleStep(15);
-    clock->setKeyboardTracking(false);
-    clock->setValue(initial);
-    head->addWidget(clock);
-    auto *summary = new QLabel;
-    summary->setProperty("role", "rowValue");
-    head->addSpacing(theme::GAP_M);
-    head->addWidget(summary, 1);
-    layout->addLayout(head);
-    auto *body = new QHBoxLayout;
-    auto *table = new QTableWidget(0, 4);
-    table->setHorizontalHeaderLabels({tr("Voltage"), tr("Saving"), tr("Offset"), tr("Core power")});
-    table->horizontalHeaderItem(3)->setToolTip(tr("Estimate at the same clock: dynamic power follows the square of the voltage. "
-                                                  "Leakage, memory and the rest of the board are not included."));
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->verticalHeader()->hide();
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    body->addWidget(table, 2);
-    auto *plot = new VfCurveWidget;
-    plot->setEnabled(false);
-    plot->setReferenceCurves(base, {});
-    body->addWidget(plot, 3);
-    layout->addLayout(body, 1);
-    auto *note = new QLabel(tr("Dashed: stock · solid: plan. Start with a small saving, run the GPU test, then go down one row at a time. "
-                               "After a crash, go back up a row or two."));
-    note->setWordWrap(true);
-    note->setProperty("role", "muted");
-    layout->addWidget(note);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    auto *accept = buttons->button(QDialogButtonBox::Ok);
-    accept->setText(tr("Use as draft"));
-    layout->addWidget(buttons);
-    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-
-    QVector<vfshape::UndervoltStep> steps;
-    QVector<QPointF> result;
-    const auto preview = [&] {
-        const int row = table->currentRow();
-        accept->setEnabled(row >= 0 && row < steps.size());
-        if (!accept->isEnabled()) { result.clear(); return; }
-        const auto &step = steps[row];
-        result = vfshape::undervolted(base, start, step, clock->value());
-        plot->setPoints(result);
-        plot->fitAxes();
-        summary->setText(tr("%1 mV instead of %2 mV").arg(volts[step.point] / 1000.).arg((volts[step.point] + step.savedUv) / 1000.));
-    };
-    // Another clock keeps the chosen saving; the first plan is the draft's own point, else 50 mV.
-    qint64 wanted = 50000;
-    const auto fill = [&] {
-        const QSignalBlocker block(table);
-        steps = vfshape::undervoltSteps(base, volts, start, clock->value(), maxOffset_);
-        table->setRowCount(int(steps.size()));
-        int best = 0;
-        for (int i = 0; i < steps.size(); ++i) {
-            const auto &step = steps[i];
-            const QStringList cells{tr("%1 mV").arg(volts[step.point] / 1000.),
-                i ? QStringLiteral("−%1 mV").arg(step.savedUv / 1000.) : tr("Stock"),
-                QStringLiteral("%1%2 MHz").arg(step.offset > 0 ? QStringLiteral("+") : QString()).arg(step.offset),
-                i ? QStringLiteral("−%1 %").arg(100 * (1 - step.power), 0, 'f', 0) : QStringLiteral("—")};
-            for (int c = 0; c < cells.size(); ++c) {
-                auto *item = new QTableWidgetItem(cells[c]);
-                item->setTextAlignment(Qt::AlignCenter);
-                table->setItem(i, c, item);
-            }
-            if (std::abs(step.savedUv - wanted) < std::abs(steps[best].savedUv - wanted)) best = i;
-        }
-        if (!steps.isEmpty()) table->setCurrentCell(best, 0);
-        else summary->setText(tr("The stock curve does not reach this clock."));
-        preview();
-    };
-    if (flatFrom_ >= 0) {
-        const auto own = vfshape::undervoltSteps(base, volts, start, clock->value(), maxOffset_);
-        for (const auto &step : own) if (step.point == flatFrom_) wanted = step.savedUv;
-    }
-    connect(table, &QTableWidget::currentCellChanged, &dlg, [&](int row) {
-        if (row >= 0 && row < steps.size()) wanted = steps[row].savedUv;
-        preview();
-    });
-    connect(clock, &QSpinBox::valueChanged, &dlg, fill);
-    fill();
-    if (dlg.exec() != QDialog::Accepted || result.size() != n) return;
-    const auto step = steps[table->currentRow()];
+    UndervoltDialog dlg(in, this);
+    const bool accepted = dlg.exec() == QDialog::Accepted;
+    if (dlg.testWanted()) { Q_EMIT gpuTestRequested(); return; }
+    if (!accepted || dlg.curve().size() != n) return;
+    const auto step = dlg.step();
     if (busy_ || !unlock::Manager::instance().unlocked() || !curveReadbackValid_ ||
         base != base_ || ids != pointIds_ || gpu != readGpuDevice_ || volts != pointVoltages_ || draft != curveDraft()) {
         log(tr("Curve changed. Open the planner again."));
         return;
     }
+    QSettings(nvStatePath(), QSettings::IniFormat).setValue(QStringLiteral("planner_clock_mhz"), dlg.clock());
     rememberCurveEdit();
-    for (int i = 0; i < n; ++i) setOffsetClamped(i, int(result[i].y() - base[i].y()));
-    flatFrom_ = step.point;
-    flatMhz_ = clock->value();
+    for (int i = 0; i < n; ++i) setOffsetClamped(i, int(dlg.curve()[i].y() - base[i].y()));
+    // A flat top is sent as a flatten with its cap; a curve that boosts on is only its points, without a cap.
+    const bool stop = dlg.top() == uvplan::Top::Stop;
+    flatFrom_ = stop ? step.point : -1;
+    flatMhz_ = stop ? dlg.clock() : 0;
     restoringCurve_ = true;
     coreCapSpin_->setValue(flatMhz_);
     restoringCurve_ = false;
     curveModified_ = true;
     updateCoreOffsetUi();
     recompute();
-    log(tr("Plan copied to the draft: %1 MHz at %2 mV. Validate it, then apply.").arg(flatMhz_).arg(volts[step.point] / 1000.));
+    log(tr("Plan copied to the draft: %1 MHz at %2 mV. Validate it, then apply.").arg(dlg.clock()).arg(volts[step.point] / 1000.));
 }
 
 #include "nvidiatab.moc"

@@ -16,6 +16,8 @@ class QPushButton;
 class QSpinBox;
 class QTimer;
 class QTreeWidget;
+class QThread;
+class GpuLoadMeter;
 
 class GpuStressBox : public QWidget {
     Q_OBJECT
@@ -33,6 +35,8 @@ public:
     void setKernelLog(bool live);
     /// The stored results, newest first; without the test tool there is none.
     const QTreeWidget *results() const { return results_; }
+    /// Selects the test of a core curve (the undervolt planner sends the user here). Starts nothing.
+    void chooseCore();
 
 Q_SIGNALS:
     void alert(const QString &title, const QString &message);
@@ -61,6 +65,13 @@ private:
     QProcess *proc_ = nullptr, *listProc_ = nullptr;
     QTimer *ticker_ = nullptr;
     QElapsedTimer elapsed_;
+    // NVIDIA only: the readings of the tested GPU, taken in a thread of their own while the test runs.
+    QThread *meterThread_ = nullptr;
+    GpuLoadMeter *meter_ = nullptr;
+    gpustress::Load load_;
+    qint64 id_ = 0;
+    QJsonObject record(const QString &verdict, qint64 seconds) const;
+    void stopMeter();
     QByteArray partial_;
     gpustress::Run run_state_;
     QList<gpustress::Device> devices_;
@@ -68,5 +79,5 @@ private:
     QJsonObject curveRecord_;  // CurvePage::currentCurve at the start
     gpustress::Mode runMode_ = gpustress::Mode::Vram;
     int seconds_ = 0, faults_ = 0;
-    bool cancelled_ = false, blocked_ = false, settling_ = false, kernelLive_ = true;
+    bool cancelled_ = false, blocked_ = false, settling_ = false, kernelLive_ = true, crashNote_ = false;
 };
