@@ -24,6 +24,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **EDID / VRR:** a sound EDID whose DisplayID section is filled up with zeros is no longer reported as damaged; variable refresh, HDR
   and colour spaces are also read from DisplayID sections.
 - The scene overlay stands at the top on Plasma Wayland.
+- **Changing the scene during the CPU stress test** no longer reports "a game is running". The test holds its "CO validation" preset as a game
+  session; a scene picked by hand now takes its place and gets its own Optimizations preset at once. The test goes on and says so.
+- **Brightness readback failed after a scene that switches HDR off.** KWin writes its own stored brightness some frames after HDR has gone, over the
+  scene's value. A scene that changes the display now watches the backlight until its value stays. A brightness that is not confirmed also no longer
+  cancels the scene's GPU curve or triggers the power profile's recovery.
 - The program builds with clang again.
 
 ### Changed

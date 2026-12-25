@@ -12861,6 +12861,10 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <source>now on %1</source>
             <translation>şimdi %1</translation>
         </message>
+        <message>
+            <source>"CO validation" preset given back for the new scene</source>
+            <translation>"CO validation" preset'i yeni sahne için bırakıldı</translation>
+        </message>
         <message numerus="yes">
             <source>%n error(s)</source>
             <translation>

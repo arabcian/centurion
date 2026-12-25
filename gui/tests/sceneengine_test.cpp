@@ -2,6 +2,7 @@
 // (centurion-hometab-test --scenes NAME). Built with -fno-access-control: the scenarios read engine state directly.
 // The test binary is its own pkexec (CENTURION_PRIVILEGED_FIXTURE): started with a helper path it plays the helper.
 #include "../src/bundle.h"
+#include "../src/cpustressbox.h"
 #include "../src/diagsources.h"
 #include "../src/mainwindow.h"
 #include "../src/notify.h"
@@ -134,6 +135,11 @@ int sceneTestHelper(int, char **argv) {
         reply["effective"] = request.value("profile");
         reply["verified"] = true;
     }
+    // As tune-helper: a held session refuses a scene's preset until its owner releases it.
+    const QString session = dir + "/tune-session";
+    if (request.value("op").toString() == "release") QFile::remove(session);
+    if (request.value("op").toString() == "apply_scene_preset" && QFile::exists(session))
+        reply = {{"ok", false}, {"applied", false}, {"game_active", true}, {"error", "game mode is active"}};
     if (helper == "tune-helper" && request.value("op").toString() == "scene_command") {
         const QString approved = dir + "/approved/" + QString::fromLatin1(request.value("command").toString().toUtf8().toHex());
         if (request.value("approve").toBool()) put(approved, "1");
@@ -206,6 +212,30 @@ int sceneEngineTest(int argc, char **argv) {
     unlock::Manager::instance().session_ = 1;
     QStringList messages;
     QObject::connect(&e, &SceneEngine::finished, [&](const QString &, bool, const QStringList &log) { messages << log.join(' '); });
+    if (test == "stress") {
+        // The CPU stress test's own preset gives way to a scene picked by hand; a real game's does not.
+        scene("T", R"({"tuning":{"reset":true}})");
+        put(root + "/tune-session", "1");
+        CpuStressBox box(&window);
+        e.apply("T");
+        idle(e);
+        CHECK(step(e, "Optimizations") == "skipped");
+        CHECK(state().value("tuning_deferred").isObject());
+        box.presetHeld_ = box.presetApplied_ = true;
+        e.apply("T");
+        idle(e);
+        CHECK(!box.holdsPreset() && !box.presetApplied_);
+        CHECK(!QFile::exists(root + "/tune-session"));
+        CHECK(!step(e, "Optimizations").isEmpty() && step(e, "Optimizations") != "skipped" && step(e, "Optimizations") != "failed");
+        // A brightness that cannot be confirmed (no backlight here) is reported without holding back the GPU curve.
+        scene("L", R"({"gpu_curve":{"profile":"UV"},"display":{"brightness":80}})");
+        e.apply("L");
+        idle(e);
+        CHECK(step(e, "Brightness readback") == "failed" && !e.ok_ && !e.recoveryNeeded_);
+        CHECK(e.gpuDeferBlocker_.isEmpty());
+        CHECK(state().value("gpu_pending").toString() == e.transactionId_);
+        return 0;
+    }
     wait(200);
 
     if (test == "lock") {  // SC-02, SC-06

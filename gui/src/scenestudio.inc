@@ -22,6 +22,13 @@ static QList<QStringList> panelActions(const Scene &s) {
     return actions;
 }
 
+/// centurion-display arguments for the scene's screen brightness; --hold when the scene also changes the display.
+static QStringList brightnessRequest(const Scene &s) {
+    QStringList args{QStringLiteral("set-brightness"), QString::number(s.screenBrightness)};
+    if (!panelActions(s).isEmpty()) args << QStringLiteral("--hold");
+    return args;
+}
+
 // The one launch path for the Command step and the Studio hooks. Root approves the exact line first; the
 // approval round trip can outlast a takeover by another scene or a game, so ownership is checked again right
 // before the program starts. `gameBlocks`: a running game also stops the launch.
@@ -136,7 +143,7 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
             done(mismatch.isEmpty(), msg);
         }, 30000);
     });
-    if (s.screenBrightness > 0) addStep("Brightness readback", [this,want=s.screenBrightness](Done done) {
+    if (s.screenBrightness > 0) addSoftStep("Brightness readback", [this,want=s.screenBrightness](Done done) {
         userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
             int pct = r.value("percent").toInt(-100);
             if (r.value("ok").toBool() && std::abs(want-pct) <= 1) confirmSteps({"Screen brightness"});

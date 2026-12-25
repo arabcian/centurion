@@ -439,9 +439,70 @@ pub fn set_brightness(pct: u32) -> Result<String, String> {
     } else { errs.join("; ") })
 }
 
+/// Reads the backlight after a write until the wanted value has held for QUIET, and writes it again when something
+/// else changed it. A value that is still moving (a desktop's brightness animation) is left to arrive first.
+/// `Err(percent)`: it did not hold within LIMIT.
+fn hold_brightness(pct: u32, mut read: impl FnMut() -> Option<u32>, mut write: impl FnMut(), mut sleep: impl FnMut(Duration)) -> Result<u32, Option<u32>> {
+    const STEP: Duration = Duration::from_millis(100);
+    const QUIET: u32 = 15;
+    const LIMIT: u32 = 60;
+    const MAX_WRITES: u32 = 3;
+    let (mut quiet, mut writes, mut last) = (0, 0, None);
+    for _ in 0..LIMIT {
+        sleep(STEP);
+        let now = read();
+        if now.is_some_and(|n| n.abs_diff(pct) <= 1) {
+            quiet += 1;
+            if quiet >= QUIET { return Ok(writes); }
+        } else {
+            quiet = 0;
+            if now.is_some() && now == last && writes < MAX_WRITES { write(); writes += 1; }
+        }
+        last = now;
+    }
+    Err(last)
+}
+
+/// set_brightness for a scene that also changed the display (mode, HDR…). KWin writes its own stored brightness to the
+/// backlight when the panel leaves HDR, and full brightness when it enters HDR: both arrive some frames after
+/// kscreen-doctor has returned, so a value written right away is lost.
+pub fn set_brightness_after_display_change(pct: u32) -> Result<String, String> {
+    let message = set_brightness(pct)?;
+    match hold_brightness(pct, || brightness().ok().map(|b| b.1), || { let _ = set_brightness(pct); }, std::thread::sleep) {
+        Ok(0) => Ok(message),
+        Ok(_) => Ok(format!("{message}, set again after the desktop changed it")),
+        Err(now) => Err(format!("{pct} % did not hold: the desktop keeps changing the brightness (now {})",
+                                now.map_or("unreadable".to_owned(), |n| format!("{n} %")))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs hold_brightness against a backlight that `desktop` changes at a given 100 ms step.
+    fn held(start: u32, desktop: &[(u32, u32)]) -> (Result<u32, Option<u32>>, u32, u32) {
+        let (value, step) = (std::cell::Cell::new(start), std::cell::Cell::new(0));
+        let r = hold_brightness(80, || Some(value.get()), || value.set(80), |_| {
+            step.set(step.get() + 1);
+            if let Some((_, v)) = desktop.iter().find(|(s, _)| *s == step.get()) { value.set(*v); }
+        });
+        (r, value.get(), step.get())
+    }
+
+    #[test]
+    fn brightness_is_written_again_after_a_late_desktop_change() {
+        assert_eq!(held(80, &[]), (Ok(0), 80, 15));
+        assert_eq!(held(79, &[]).0, Ok(0)); // rounding of a coarse backlight
+        // KWin's own value arrives 0.8 s later, at once or through an animation: one more write is enough.
+        let (r, value, _) = held(80, &[(8, 43)]);
+        assert_eq!((r, value), (Ok(1), 80));
+        let (r, value, _) = held(80, &[(8, 70), (9, 55), (10, 43)]);
+        assert_eq!((r, value), (Ok(1), 80));
+        // Something that never stops is reported, not fought forever.
+        let fight: Vec<_> = (1..=60).map(|s| (s, 43)).collect();
+        assert_eq!(held(80, &fight).0, Err(Some(43)));
+    }
 
     #[test]
     fn compositor_exit_does_not_wait_for_inherited_output_pipes() {
