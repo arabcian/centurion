@@ -56,20 +56,18 @@ private:
     void startHelper();
     void readHelper();
     void readAudio();
-    /// `input`: something new to show has just arrived; else the timer keeps the effect moving.
-    bool frameDue(bool input = false) const;
+    bool frameDue() const;
     double frameSeconds();
     /// The effect the page is about: the one starting, or else the running one.
     Mode shownMode() const { return pending_ != Mode::Off ? pending_ : probeFor_ != Mode::Off ? probeFor_ : mode_; }
     bool rotates(Mode mode) const;
     std::optional<double> paletteTurns() const;
-    void renderAudio(bool input = false);
+    void renderAudio();
     bool submitFrame(const QByteArray &frame);
     void captureScreen();
     void startPortal();
     void screenImage(const QImage &image);
     void renderScreen();
-    void renderResource(bool input = false);
     void finishShutdown();
     /// logind's signal: after a wake the running effect starts anew, the keyboard may have gone back to its own mode.
     Q_SLOT void prepareForSleep(bool sleeping);
@@ -109,19 +107,15 @@ private:
     bool rearOnly_ = false;
     QRgb lettersColor_ = qRgb(0xff, 0xff, 0xff), wasdColor_ = qRgb(0xff, 0x30, 0x30);
     bool screenDirty_ = false;
-    /// The helper asks for each frame when the controller is about to be ready for it (`paced_`), and has asked for one
-    /// that has not been sent yet (`due_`). A helper that does not ask gets frames at the controller's interval.
-    bool paced_ = false, due_ = false;
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;
-    lighting::FrameHistory history_;
+    lighting::FlashHistory flashes_;
     std::unique_ptr<ScreenCapture> screen_;
     ScreenPortal *portal_ = nullptr;
     lighting::LampLayout layout_;
     /// The layout the preview draws: the running stream's, else the last one seen.
     lighting::LampLayout previewLayout_;
     QByteArray reply_, pcm_, previousFrame_;
-    qsizetype freshBytes_ = 0;  // playback received since the last frame
     QByteArray scaled_;  // the brightness-scaled frame, reused (submitFrame)
     QImage captured_;
     bool grabbing_ = false;    // X11: a picture of the screen is being taken in grabs_

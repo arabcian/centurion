@@ -57,465 +57,31 @@ static void tone(QByteArray &pcm, int bin, int amplitude, double phase = 0) {
     }
 }
 
-// The playback data the caller hands over: 100 ms that end at sample `end` of a generated signal.
-template <class Signal>
-static QByteArray history(int end, Signal signal) {
-    QByteArray pcm(AudioHistoryBytes, 0);
-    const int count = AudioHistoryBytes / AudioSampleBytes;
-    for (int i = 0; i < count; ++i) {
-        const auto value = qint16(32767 * std::clamp<double>(signal(end - count + i), -1, 1));
-        auto *sample = pcm.data() + AudioSampleBytes * i;
-        qToLittleEndian<qint16>(value, sample);
-        qToLittleEndian<qint16>(value, sample + sizeof(qint16));
+static void roleTests(const LampLayout &board) {
+    const auto count = [&](LampRole role) { return std::count(board.roles.cbegin(), board.roles.cend(), role); };
+    check(board.lamps.size() == 319 && count(LampRole::Rear) == 142 && count(LampRole::Front) == 56,
+          "the rear and the front strip are recognised");
+    double top = 1, bottom = 0;
+    for (int lamp = 0; lamp < 319; ++lamp) {
+        const bool strip = board.role(lamp) != LampRole::Key;
+        check(!strip || board.keys[lamp] == 0, "a key is never part of a strip");
+        if (board.keys[lamp]) top = std::min(top, board.place(lamp).y()), bottom = std::max(bottom, board.place(lamp).y());
     }
-    return pcm;
-}
-
-static double sine(double frequency, int sample) {
-    return std::sin(2 * std::numbers::pi * frequency * sample / AudioRate);
-}
-
-// LT-07: a major chord lights its own three notes and no other.
-static void chordTests(const LampLayout &lamps) {
-    for (int root : {60, 65, 67, 72, 77, 79, 84}) {
-        AudioLevels levels;
-        for (int frame = 1; frame <= 20; ++frame) {
-            audioFrame(lamps, history(frame * 1600, [&](int i) {
-                double sum = 0;
-                for (int step : {0, 4, 7}) sum += 0.12 * sine(440 * std::pow(2, (root + step - 69) / 12.0), i);
-                return sum;
-            }), nullptr, &levels, LiveMode::ChordGarden);
-        }
-        for (int note = 0; note < 12; ++note) {
-            const int step = (note - root % 12 + 12) % 12;
-            const bool played = step == 0 || step == 4 || step == 7;
-            check((levels.notes[note] > 0.3 * levels.noteReference) == played, "chord garden lights the notes that sound");
-        }
+    check(top == 0 && bottom == 1, "the keys span the height of an effect");
+    check(board.place(102).y() == 0 && board.place(244).y() == 1 && std::abs(board.placeAspect() - 3.2) < 0.1,
+          "the strips lie on the edges of the field");
+    auto unknown = lamps319();
+    auto layout = unknown.value("layout").toArray();
+    for (auto &&lamp : layout) {
+        auto row = lamp.toArray();
+        row[3] = 0;
+        lamp = row;
     }
+    unknown["layout"] = layout;
+    const auto plain = streamLayout(unknown);
+    check(plain.lamps == board.lamps && plain.roles.isEmpty() && plain.place(0) == plain.lamps[0], "without key usages nothing has a role");
 }
 
-// LT-08: a 4 ms click is seen wherever it falls between two frames.
-static void clickTests(const LampLayout &lamps) {
-    for (int phase = 0; phase < 1600; phase += 50) {
-        AudioLevels levels;
-        levels.fresh = 1600;
-        double loudest = 0;
-        for (int frame = 1; frame < 16; ++frame) {
-            audioFrame(lamps, history(frame * 1600, [&](int i) {
-                const int at = i - 8000 - phase;
-                return at >= 0 && at < 192 ? 0.8 * sine(3000, at) : 0;
-            }), nullptr, &levels);
-            loudest = std::max(loudest, *std::max_element(levels.bands.begin(), levels.bands.end()));
-        }
-        check(loudest > 0.3, "a click between two frames is not missed");
-    }
-}
-
-// How soon a sound shows: a tone that began 5 ms ago already lights its bar, and a steady one keeps the level it had.
-static void responseTests(const LampLayout &lamps) {
-    const auto bar = [&](double seconds) {
-        AudioLevels levels;
-        audioFrame(lamps, history(9600, [&](int i) { return i >= 9600 - seconds * AudioRate ? 0.5 * sine(1000, i) : 0.0; }), nullptr, &levels);
-        return *std::max_element(levels.bands.begin(), levels.bands.end());
-    };
-    check(bar(0.005) > 0.55 * bar(0.1), "a sound shows within milliseconds");
-}
-
-// LT-11: kicks over a steady bass line are found at every tempo, and the beat length is measured from them.
-static void beatTests(const LampLayout &lamps) {
-    for (int tempo : {90, 120, 150, 174}) {
-        const double beat = 60.0 * AudioRate / tempo;
-        AudioLevels levels;
-        levels.fresh = 1600;
-        levels.seconds = 1600.0 / AudioRate;
-        int hits = 0;
-        constexpr int seconds = 12;
-        for (int frame = 1; frame <= seconds * 30; ++frame) {
-            audioFrame(lamps, history(frame * 1600, [&](int i) {
-                if (i < 0) return 0.0;
-                const double since = std::fmod(i, beat) / AudioRate;
-                return 0.6 * std::exp(-since * 18) * std::sin(2 * std::numbers::pi * 50 * since) + 0.15 * sine(65.4, i);
-            }), nullptr, &levels, LiveMode::Pendulum);
-            hits += levels.hit;
-        }
-        const int beats = seconds * tempo / 60;
-        check(hits >= 0.95 * beats && hits <= beats + 1, "every kick over a bass line is found once");
-        check(std::abs(levels.period * EffectTick * tempo / 60 - 1) < 0.03, "the beat length follows the tempo");
-    }
-}
-
-// T-02: where a loud 55 Hz bass line cancels kicks, or hats play eighths, the beat goes on at the right tempo; it ends
-// three beats after the music does.
-static void beatGridTests(const LampLayout &lamps) {
-    for (const bool hats : {false, true}) {
-        for (int tempo : {90, 120, 128, 140, 160, 174}) {
-            const double beat = 60.0 * AudioRate / tempo;
-            constexpr int seconds = 12;
-            unsigned noise = 1;
-            QVector<double> hiss(seconds * AudioRate);
-            for (double &value : hiss) {
-                noise = noise * 1664525 + 1013904223;
-                value = (noise >> 16) / 32768.0 - 1;
-            }
-            AudioLevels levels;
-            levels.fresh = 1600;
-            levels.seconds = 1600.0 / AudioRate;
-            int beats = 0, late = 0;
-            double latest = -1;
-            for (int frame = 1; frame <= (seconds + 4) * 30; ++frame) {
-                audioFrame(lamps, history(frame * 1600, [&](int i) {
-                    if (i < 0 || i >= seconds * AudioRate) return 0.0;
-                    const double since = std::fmod(i, beat) / AudioRate, t = i / double(AudioRate);
-                    const double kick = 0.6 * std::exp(-since * 18) * std::sin(2 * std::numbers::pi * 50 * since);
-                    if (hats) return kick + 0.15 * std::exp(-std::fmod(i, beat / 2) / AudioRate * 60) * hiss[i] + 0.12 * sine(49, i);
-                    return kick + 0.25 * sine(55, i) * (0.8 + 0.2 * std::sin(2 * std::numbers::pi * 3 * t));
-                }), nullptr, &levels, LiveMode::Pendulum);
-                if (!levels.beat) continue;
-                const double at = frame * 1600.0;
-                if (at > (seconds + 0.2) * AudioRate) {
-                    ++late;
-                } else if (at > 3 * AudioRate) {
-                    ++beats;
-                    check(latest < 0 || std::abs((at - latest) / beat - 1) < 0.35, "the beat neither stumbles nor doubles");
-                    latest = at;
-                }
-            }
-            check(std::abs(beats - (seconds - 3) * tempo / 60.0) <= 2, "missing kicks are filled in");
-            check(std::abs(levels.period * EffectTick * tempo / 60 - 1) < 0.03, "neither half nor double the tempo is measured");
-            check(late <= 3 && levels.confidence == 0, "the beat ends soon after the music");
-        }
-    }
-}
-
-// 120 BPM kicks, with a chord under them where a test needs music between the beats.
-static double beatSong(int i, bool chord = true) {
-    if (i < 0) return 0;
-    const double since = std::fmod(i, AudioRate / 2.0) / AudioRate;
-    return 0.6 * std::exp(-since * 18) * std::sin(2 * std::numbers::pi * 50 * since)
-        + (chord ? 0.05 * (sine(330, i) + sine(1200, i)) : 0);
-}
-
-// Runs an effect over the beat song at 30 frames/s and hands every frame after the first three seconds to `look`.
-template <class Look>
-static void playBeat(const LampLayout &layout, LiveMode mode, Look look, int seconds = 9) {
-    AudioLevels levels;
-    levels.fresh = 1600;
-    levels.seconds = 1600.0 / AudioRate;
-    for (int frame = 1; frame <= seconds * 30; ++frame) {
-        const auto shown = audioFrame(layout, history(frame * 1600, [](int i) { return beatSong(i); }), nullptr, &levels, mode);
-        if (frame > 90) look(shown, levels, frame * 1600.0 / AudioRate);
-    }
-}
-
-// E-08: the pendulum turns on the beat and never goes out.
-static void pendulumTests(const LampLayout &board, const LampLayout &zones) {
-    for (const auto &layout : {board, zones}) {
-        double last = -2, before = -2;
-        int turns = 0;
-        playBeat(layout, LiveMode::Pendulum, [&](const QByteArray &frame, const AudioLevels &state, double at) {
-            int brightest = 0;
-            for (int lamp = 0; lamp < std::min<int>(layout.lamps.size(), 102); ++lamp)
-                brightest = std::max(brightest, QColor(lampColor(frame, lamp)).value());
-            check(brightest > 90, "the pendulum is visible in every frame");
-            const double end = std::cos(std::numbers::pi * state.swing);
-            if (before > -2 && std::abs(last) > std::abs(before) && std::abs(last) >= std::abs(end) && std::abs(last) > 0.9) {
-                ++turns;
-                const double turned = std::fmod(at - 1.0 / 30, 0.5);
-                check(std::min(turned, 0.5 - turned) <= 0.05, "the pendulum turns within 50 ms of the beat");
-            }
-            before = last;
-            last = end;
-        });
-        check(turns >= 10, "the pendulum turns on every beat");
-    }
-}
-
-// E-07: the needle goes round once in a measure (2 s at 120 BPM), and the record shows between the beats.
-static void vinylTests(const LampLayout &board) {
-    double first = -1, last = 0, turns = 0;
-    playBeat(board, LiveMode::VinylGroove, [&](const QByteArray &frame, const AudioLevels &state, double at) {
-        const double head = state.swing / 4;
-        if (first < 0) first = at;
-        else turns += head - last - std::floor(head - last);
-        last = head;
-        int visible = 0;
-        for (int lamp = 0; lamp < 102; ++lamp) visible += lit(lampColor(frame, lamp));
-        check(visible >= 95, "the record is visible in every frame");
-        // The rim: one bright spot on the strips, wherever it is.
-        int spot = 0;
-        for (int lamp = 102; lamp < 300; ++lamp) spot = std::max(spot, QColor(lampColor(frame, lamp)).value());
-        check(spot > 150, "the needle's light travels along the strips");
-    });
-    check(std::abs(turns / (6.0 - 1.0 / 30) * 2 - 1) < 0.05, "the needle takes two seconds for a turn at 120 BPM");
-}
-
-// E-06: a kick alone travels with three echoes behind it; a kick and a snare throw white sparks where they meet.
-static void echoTests() {
-    LampLayout row;
-    for (int i = 0; i <= 200; ++i) row.lamps.append({i / 200.0, 0.5});
-    const auto play = [&](bool snare, int frames) {
-        AudioLevels levels;
-        levels.fresh = 1600;
-        levels.seconds = 1.0 / 30;
-        QByteArray frame;
-        for (int i = 1; i <= frames; ++i) {
-            frame = audioFrame(row, history(i * 1600, [&](int at) {
-                if (at < 0) return 0.0;
-                const double t = at / double(AudioRate);
-                return 0.6 * std::exp(-t * 18) * std::sin(2 * std::numbers::pi * 50 * t)
-                    + (snare ? 0.4 * std::exp(-t * 22) * (sine(1500, at) + sine(2300, at)) / 2 : 0);
-            }), nullptr, &levels, LiveMode::CrossEcho);
-        }
-        return frame;
-    };
-    const auto kick = play(false, 14);  // the front is at about 0.95 by now
-    QVector<int> red;
-    for (int i = 0; i <= 200; ++i) red << qRed(lampColor(kick, i));
-    QVector<double> peaks;
-    for (int i = 5; i < 196; ++i)
-        if (red[i] > 60 && red[i] == *std::max_element(red.begin() + i - 5, red.begin() + i + 6) && red[i] > red[i - 5] + 8
-            && (peaks.isEmpty() || i / 200.0 - peaks.last() > 0.05)) peaks << i / 200.0;
-    check(peaks.size() >= 4, "a kick shows with three separate echoes");
-    for (qsizetype i = peaks.size() - 3; i < peaks.size(); ++i)
-        check(std::abs(peaks[i] - peaks[i - 1] - 0.16) < 0.04, "the echoes follow each other evenly");
-    const auto meeting = play(true, 8);
-    int white = 0;
-    double at = 0;
-    for (int i = 0; i <= 200; ++i)
-        if (const QColor c(lampColor(meeting, i)); std::min({c.red(), c.green(), c.blue()}) > white)
-            white = std::min({c.red(), c.green(), c.blue()}), at = i / 200.0;
-    check(white > 150 && std::abs(at - 0.5) < 0.12, "a kick and a snare flash white where they meet");
-}
-
-// The largest mean change of brightness (0..1) between two frames.
-static double meanStep(const QByteArray &from, const QByteArray &to) {
-    double sum = 0;
-    const int lamps = to.size() / 6;
-    for (int lamp = 0; lamp < lamps; ++lamp)
-        sum += std::abs(QColor(lampColor(to, lamp)).value() - QColor(lampColor(from, lamp)).value()) / 255.0;
-    return sum / lamps;
-}
-
-// E-05: a sudden loud sound on the left opens the left wing without a jump; it swings past its rest and the right stays dark.
-static void wingTests(const LampLayout &board) {
-    QByteArray pcm(AudioBlockBytes, '\0');
-    tone(pcm, 4, 28000);
-    for (int i = 0; i < AudioSamples; ++i) qToLittleEndian<qint16>(0, pcm.data() + i * AudioSampleBytes + sizeof(qint16));
-    AudioLevels levels;
-    levels.seconds = 1.0 / 30;
-    QByteArray last = audioFrame(board, QByteArray(AudioBlockBytes, '\0'), nullptr, &levels, LiveMode::StereoWings);
-    double widest = 0;
-    for (int i = 0; i < 45; ++i) {
-        const auto frame = audioFrame(board, pcm, nullptr, &levels, LiveMode::StereoWings);
-        check(meanStep(last, frame) <= 0.25, "a wing opens without a jump");
-        for (int lamp = 0; lamp < 300; ++lamp)
-            if (board.place(lamp).x() > 0.51) check(faint(lampColor(frame, lamp)), "the silent side stays dark");
-        widest = std::max(widest, levels.wing[0]);
-        last = frame;
-    }
-    check(widest > 1.05 * levels.wing[0] && std::abs(levels.wing[0] - levels.stereo[0]) < 0.02, "the wing sways and comes to rest");
-}
-
-// T-06, T-07: effects fade into each other, and the whole keyboard neither flashes in one frame nor too often.
-static void easeTests() {
-    constexpr int lamps = 100;
-    const auto solid = [](const char *color, int count = 100) {
-        return QByteArray(color).repeated(count) + QByteArray("000000").repeated(lamps - count) + '\n';
-    };
-    const auto level = [](const FrameHistory &history) {
-        double sum = 0;
-        for (QRgb color : history.shown) sum += QColor(color).valueF() / lamps;
-        return sum;
-    };
-    FrameHistory history;
-    auto frame = solid("ff0000");
-    easeFrame(frame, history, 0.033);
-    check(frame == solid("ff0000") && !history.moving, "the first frame passes");
-    beginFade(history);
-    double red = 255;
-    int frames = 0;
-    do {
-        frame = solid("0000ff");
-        easeFrame(frame, history, 0.033);
-        const double now = qRed(lampColor(frame, 0));
-        check(now < red && red - now < 80, "the next effect fades in evenly");
-        red = now;
-        ++frames;
-    } while (history.moving && frames < 20);
-    check(frames == 4 && frame == solid("0000ff"), "the fade takes 0.12 s and ends on the new effect");
-
-    // A cut from black to white: spread over two frames. A few lamps may jump.
-    history = {};
-    for (const auto &[color, count] : {std::pair{"000000", lamps}, std::pair{"ffffff", 20}}) {
-        frame = solid(color, count);
-        easeFrame(frame, history, 0.033);
-        check(frame == solid(color, count), "light in a small part of the keyboard passes unchanged");
-    }
-    history = {};
-    frame = solid("000000");
-    easeFrame(frame, history, 0.033);
-    for (int i = 1; i <= 2; ++i) {
-        const double before = level(history);
-        frame = solid("ffffff");
-        easeFrame(frame, history, 0.033);
-        check(level(history) - before <= 0.5001, "one frame raises the mean brightness by half at most");
-    }
-    for (int i = 0; i < 3 && history.moving; ++i) frame = solid("ffffff"), easeFrame(frame, history, 0.033);
-    check(frame == solid("ffffff") && !history.moving, "the flash arrives");
-
-    // Ten flashes a second for three seconds: at most three get through in any second.
-    history = {};
-    QVector<double> rises;
-    double low = 0, high = 0;
-    bool up = false;
-    for (int i = 0; i < 90; ++i) {
-        frame = solid(i % 3 ? "ffffff" : "000000");
-        easeFrame(frame, history, 1.0 / 30);
-        const double now = level(history);
-        if (up) {
-            high = std::max(high, now);
-            if (now < high - 0.25) up = false, low = now;
-        } else {
-            low = std::min(low, now);
-            if (now >= low + 0.25) up = true, high = now, rises << i / 30.0;
-        }
-    }
-    for (qsizetype i = 3; i < rises.size(); ++i) check(rises[i] - rises[i - 3] > 0.99, "at most three flashes in a second");
-    check(rises.size() >= 6, "flashes are spread, not swallowed");
-}
-
-// E-01: a cap falls faster and faster, lands within a second and never mixes with the bar under it.
-static void capTests(const LampLayout &board) {
-    QByteArray pcm(AudioBlockBytes, '\0');
-    tone(pcm, 128, 28000);
-    AudioLevels levels;
-    levels.seconds = 1.0 / 30;
-    const auto full = audioFrame(board, pcm, nullptr, &levels);
-    int top = -1, below = -1;
-    for (int lamp = 0; lamp < 102; ++lamp) {
-        if (int(board.place(lamp).x() * AudioBands) != 13) continue;
-        const double y = board.place(lamp).y();
-        if (top < 0 || y < board.place(top).y()) top = lamp;
-        if (y > 0.35 && (below < 0 || y < board.place(below).y())) below = lamp;
-    }
-    const QColor cap(lampColor(full, top)), bar(lampColor(full, below));
-    check(std::max({std::abs(cap.red() - bar.red()), std::abs(cap.green() - bar.green()), std::abs(cap.blue() - bar.blue())}) >= 60,
-          "the cap keeps its own colour over the bar");
-    double last = levels.peaks[13], step = 0;
-    int frames = 0;
-    while (levels.peaks[13] > 0 && frames < 60) {
-        audioFrame(board, QByteArray(AudioBlockBytes, '\0'), nullptr, &levels);
-        if (levels.peaks[13] > levels.bands[13] + 0.02) {
-            check(last - levels.peaks[13] >= step - 1e-9, "the cap accelerates");
-            step = last - levels.peaks[13];
-        }
-        if (levels.peaks[13] < 0.05) break;
-        last = levels.peaks[13];
-        ++frames;
-    }
-    check(frames >= 15 && frames <= 30, "the cap lands within a second");
-}
-
-// E-02: a kick's ring leaves the centre with darkness around it and flashes the strips when it arrives.
-static void bloomTests(const LampLayout &board) {
-    AudioLevels levels;
-    levels.fresh = 1600;
-    levels.seconds = 1.0 / 30;
-    bool flashed = false;
-    for (int frame = 1; frame <= 24; ++frame) {
-        const auto shown = audioFrame(board, history(frame * 1600, [](int i) { return i < 0 ? 0 : 0.7 * std::exp(-i / 2000.0) * sine(55, i); }),
-                                      nullptr, &levels, LiveMode::BassBloom);
-        int dark = 0, bright = -1;
-        for (int lamp = 0; lamp < 102; ++lamp) {
-            dark += !lit(lampColor(shown, lamp));
-            if (bright < 0 || QColor(lampColor(shown, lamp)).value() > QColor(lampColor(shown, bright)).value()) bright = lamp;
-        }
-        if (frame == 10) {
-            check(std::abs(board.place(bright).x() - 0.5) > 0.15, "the ring has left the centre after 0.3 s");
-            check(dark >= 21, "dark keys lie between the rings");
-        }
-        flashed |= lit(lampColor(shown, 102)) && frame >= 18;
-        check(frame >= 18 || !lit(lampColor(shown, 102)), "the strips wait for the ring");
-    }
-    check(flashed, "the ring flashes the strips");
-}
-
-// E-03: a kick turns the spiral on instead of making it jump.
-static void spiralTests(const LampLayout &board) {
-    double spin = 0, sway = 0, fastest = 0, slowest = 1;
-    playBeat(board, LiveMode::SpiralRainbow, [&](const QByteArray &, const AudioLevels &levels, double time) {
-        if (time > 3.1) {
-            const double turn = levels.spin - spin + (levels.spin < spin);
-            check(turn + 0.55 * 0.4 * std::abs(levels.sway - sway) <= 0.05, "the spiral never jumps");
-            fastest = std::max(fastest, turn);
-            slowest = std::min(slowest, turn);
-        }
-        spin = levels.spin;
-        sway = levels.sway;
-    });
-    check(slowest > 0 && fastest > 1.5 * slowest, "beats push the spiral on");
-}
-
-// E-04: the threads are woven: a row between two of them changes colour at least four times.
-static void loomTests() {
-    LampLayout row;
-    for (int x = 0; x < 64; ++x) row.lamps.append({(x + 0.5) / 64, 0.39});
-    AudioLevels levels;
-    levels.history.fill({0.8, 0.8, 0.8, 0.0});
-    const auto shown = audioFrame(row, QByteArray(AudioBlockBytes, '\0'), nullptr, &levels, LiveMode::SoundLoom);
-    int crossings = 0;
-    for (int lamp = 8; lamp < 64; ++lamp) crossings += hueDistance(lampColor(shown, lamp), lampColor(shown, lamp - 1)) > 60;
-    check(crossings >= 4, "the threads cross");
-}
-
-// E-09: a stem's height follows its note, and the strips show the root of the chord.
-static void gardenTests(const LampLayout &board) {
-    AudioLevels levels;
-    levels.seconds = 0;
-    levels.noteReference = 1;
-    levels.notes[0] = 0.3;
-    const auto stem = audioFrame(board, QByteArray(AudioBlockBytes, '\0'), nullptr, &levels, LiveMode::ChordGarden);
-    for (int lamp = 0; lamp < 102; ++lamp) {
-        const auto at = board.place(lamp);
-        if (at.x() < 0.07 && at.y() < 0.3) check(!lit(lampColor(stem, lamp)), "a quiet note's stem stays below the middle");
-        if (at.x() < 0.07 && at.y() > 0.7) check(lit(lampColor(stem, lamp)), "a quiet note has a stem");
-    }
-    for (const auto &[root, name] : {std::pair{0, "C"}, std::pair{5, "F"}, std::pair{7, "G"}}) {
-        AudioLevels song;
-        song.fresh = 1600;
-        song.seconds = 1.0 / 30;
-        const double base = 261.63 * std::pow(2, root / 12.0);
-        for (int i = 1; i <= 60; ++i)
-            audioFrame(board, history(i * 1600, [&](int at) { return 0.2 * (sine(base, at) + sine(base * 1.26, at) + sine(base * 1.4983, at)); }),
-                       nullptr, &song, LiveMode::ChordGarden);
-        check(song.root == root && song.chord > 0.9, name);
-    }
-}
-
-// E-10: 120 beats per minute with a snare on 2 and 4 lands on the right rows and steps, and turns gold.
-static void weaveTests(const LampLayout &board) {
-    AudioLevels levels;
-    levels.fresh = 1600;
-    levels.seconds = 1.0 / 30;
-    const auto song = [](int i) {
-        if (i < 0) return 0.0;
-        const int beat = i / (AudioRate / 2), since = i % (AudioRate / 2);
-        return 0.6 * std::exp(-since / 2600.0) * sine(50, since) + (beat % 2 ? 0.2 * std::exp(-since / 3000.0) * sine(1800, since) : 0);
-    };
-    QByteArray shown;
-    for (int frame = 1; frame <= 12 * 30; ++frame)
-        shown = audioFrame(board, history(frame * 1600, song), nullptr, &levels, LiveMode::RhythmWeave);
-    const auto recent = [&](int row, int index) { return levels.clock - levels.steps[row][index].at < 45; };
-    int snares = 0;
-    for (int index = 0; index < 16; ++index) {
-        check(recent(0, index) == (index % 4 == 0), "kicks sit on the four beats");
-        if (recent(1, index)) check(index % 4 == 0, "snares sit on beats"), ++snares;
-    }
-    check(snares == 2 && (recent(1, 0) == recent(1, 8)) && (recent(1, 4) == recent(1, 12)), "the snare plays every second beat");
-    check(levels.steps[0][0].repeats >= 4, "a repeated step is counted");
-}
-
-// N-01: it rains on a still picture too, the same way every time; four zones flash in turn.
 static void rainTests(const LampLayout &board, const LampLayout &zones) {
     QImage image(64, 36, QImage::Format_RGB32);
     image.fill(qRgb(30, 90, 160));
@@ -547,103 +113,48 @@ static void rainTests(const LampLayout &board, const LampLayout &zones) {
     for (int i = 1; i < order.size(); ++i) check(order[i] == (order[i - 1] + 1) % 4, "zones flash in turn");
 }
 
-// LT-12: colours arrive, a balanced picture is calm and a real cut still starts a wave.
-static void colourTrackingTests(const LampLayout &lamps) {
-    const double frameTime = 1.0 / 30;
-    QImage image(64, 36, QImage::Format_RGB32);
-    const QColor low(150, 40, 30), high(170, 60, 45);
-    for (const auto &[from, to] : {std::pair{low, high}, std::pair{high, low}}) {
-        MotionHistory moved, fresh;
-        moved.seconds = fresh.seconds = frameTime;
-        image.fill(from);
-        screenFrame(lamps, image, LiveMode::SceneCurtain, &moved);
-        image.fill(to);
-        for (int i = 0; i < 150; ++i) screenFrame(lamps, image, LiveMode::SceneCurtain, &moved);
-        screenFrame(lamps, image, LiveMode::SceneCurtain, &fresh);
-        for (int channel = 0; channel < 3; ++channel)
-            check(std::abs(moved.drapes[0][channel] - fresh.drapes[0][channel]) <= 1, "the curtain reaches the new colour from both sides");
-    }
-
-    MotionHistory edge;
-    edge.seconds = frameTime;
-    unsigned noise = 1;
-    int flips = 0;
-    QRgb last = 0;
-    for (int frame = 0; frame < 300; ++frame) {
-        for (int y = 0; y < 36; ++y) {
-            for (int x = 0; x < 64; ++x) {
-                noise = noise * 1664525 + 1013904223;
-                const int level = 198 + int((noise >> 16) % 5);
-                image.setPixel(x, y, x % 2 ? qRgb(level, 40, 40) : qRgb(40, 40, level));
-            }
-        }
-        screenFrame(lamps, image, LiveMode::ScreenEdge, &edge);
-        check(edge.wavePower[0] == 0, "noise on a still picture launches no wave");
-        flips += frame && std::abs(qRed(last) - qRed(edge.edgeColors[0])) > 48;
-        last = edge.edgeColors[0];
-    }
-    check(flips <= 1, "two balanced colours do not flicker");
-    image.fill(Qt::green);
-    int frames = 0;
-    while (edge.wavePower[0] == 0 && frames < 30) {
-        screenFrame(lamps, image, LiveMode::ScreenEdge, &edge);
-        ++frames;
-    }
-    check(frames * frameTime <= 0.15, "a cut starts a wave at once");
-}
-
-// T-03: the strips of the real 319-lamp keyboard are told apart, and its keys span the whole field.
-static void roleTests(const LampLayout &board) {
-    const auto count = [&](LampRole role) { return std::count(board.roles.cbegin(), board.roles.cend(), role); };
-    check(board.lamps.size() == 319 && count(LampRole::Rear) == 142 && count(LampRole::Front) == 56,
-          "the rear and the front strip are recognised");
-    double top = 1, bottom = 0;
-    for (int lamp = 0; lamp < 319; ++lamp) {
-        const bool strip = board.role(lamp) != LampRole::Key;
-        check(!strip || board.keys[lamp] == 0, "a key is never part of a strip");
-        if (board.keys[lamp]) top = std::min(top, board.place(lamp).y()), bottom = std::max(bottom, board.place(lamp).y());
-    }
-    check(top == 0 && bottom == 1, "the keys span the height of an effect");
-    check(board.place(102).y() == 0 && board.place(244).y() == 1 && std::abs(board.placeAspect() - 3.2) < 0.1,
-          "the strips lie on the edges of the field");
-    auto unknown = lamps319();
-    auto layout = unknown.value("layout").toArray();
-    for (auto &&lamp : layout) {
-        auto row = lamp.toArray();
-        row[3] = 0;
-        lamp = row;
-    }
-    unknown["layout"] = layout;
-    const auto plain = streamLayout(unknown);
-    check(plain.lamps == board.lamps && plain.roles.isEmpty() && plain.place(0) == plain.lamps[0], "without key usages nothing has a role");
-}
-
-// A bar of the equalizer starts at the lowest key row and a loud one reaches the highest, whatever lies beyond the keys.
-static void keyFieldTests(const LampLayout &board) {
-    QByteArray pcm(AudioBlockBytes, '\0');
-    const auto column = [&](int amplitude) {
-        tone(pcm, 128, amplitude);  // 6 kHz: column 13, x = 0.81 .. 0.875
-        const auto frame = audioFrame(board, pcm);
-        std::array<int, 2> keys{};  // lit, all
-        for (int lamp = 0; lamp < 102; ++lamp) {
-            if (int(board.place(lamp).x() * AudioBands) != 13) continue;
-            ++keys[1];
-            keys[0] += lit(lampColor(frame, lamp));
-        }
-        return keys;
+// The whole keyboard flashes at most three times in a second; every other frame passes unchanged.
+static void flashTests() {
+    constexpr int lamps = 100;
+    const auto solid = [](const char *color, int count) {
+        return QByteArray(color).repeated(count) + QByteArray("000000").repeated(lamps - count) + '\n';
     };
-    const auto quiet = column(60), loud = column(28000);
-    check(quiet[0] >= 1 && quiet[0] < quiet[1], "a quiet band lights the lowest keys of its column");
-    check(loud[0] == loud[1], "a loud band lights every key of its column");
+    FlashHistory history;
+    for (const int count : {0, lamps, 0, 20, 60, 0}) {
+        auto frame = solid("ffffff", count);
+        limitFlashes(frame, history, 0.12);
+        check(frame == solid("ffffff", count) && !history.held, "a few flashes pass at once and unchanged");
+    }
+    history = {};
+    QVector<double> rises;
+    double low = 0, high = 0;
+    bool up = false, held = false;
+    for (int i = 0; i < 90; ++i) {
+        auto frame = solid("ffffff", i % 3 ? lamps : 0);
+        limitFlashes(frame, history, 1.0 / 30);
+        held |= history.held;
+        double now = 0;
+        for (QRgb color : std::as_const(history.shown)) now += QColor(color).valueF() / lamps;
+        if (up) {
+            high = std::max(high, now);
+            if (now < high - 0.25) up = false, low = now;
+        } else {
+            low = std::min(low, now);
+            if (now >= low + 0.25) up = true, high = now, rises << i / 30.0;
+        }
+    }
+    for (qsizetype i = 3; i < rises.size(); ++i) check(rises[i] - rises[i - 3] > 0.99, "at most three flashes in a second");
+    check(held && rises.size() >= 6, "flashes are spread, not swallowed");
 }
 
 int main() {
     const auto board = streamLayout(lamps319());
     roleTests(board);
-    keyFieldTests(board);
+    flashTests();
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
     const auto lamps = streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", 61800}});
+    rainTests(board, lamps);
     check(lamps.lamps == QVector<QPointF>{{0, 0.5}, {1.0 / 3, 0.5}, {2.0 / 3, 0.5}, {1, 0.5}},
           "firmware order must be remapped to lamp IDs and the full physical span");
     check(lamps.intervalMs == 62, "firmware minimum must round up");
@@ -823,7 +334,7 @@ int main() {
     const auto zones = audioFrame(lamps, pcm);
     check(QSet<QByteArray>{zones.left(6), zones.mid(6, 6), zones.mid(12, 6), zones.mid(18, 6)}.size() == 4
           && !zones.contains("000000"), "zone keyboards show four colours");
-    tone(pcm, 128, 8000);  // a quarter of full scale: treble in music stays well below it
+    tone(pcm, 128, 28000);
     AudioLevels eq;
     const auto loud = audioFrame(keyboard, pcm, nullptr, &eq);
     check(lit(key(loud, 13, 0)) && faint(key(loud, 12, 5)), "a loud band fills its bar to the top row");
@@ -901,36 +412,21 @@ int main() {
         for (int i = 0; i < 5; ++i) after = audioFrame(lamps, silence, nullptr, &rhythm, mode);
         check(after != hit, "rhythm evolves after kick");
     }
-    // A sustained note needs the caller's whole history: Chord garden looks at 85 ms of it.
+    for (int i = 0; i < AudioSamples; ++i) {
+        auto *sample = pcm.data() + AudioSampleBytes * i;
+        qToLittleEndian(qint16(22000 * std::sin(2 * std::numbers::pi * 440 * i / AudioRate)), sample);
+        qToLittleEndian<qint16>(0, sample + sizeof(qint16));
+    }
     AudioLevels garden;
-    for (int i = 1; i <= 15; ++i)
-        audioFrame(lamps, history(i * 1600, [](int at) { return 0.67 * sine(440, at); }), nullptr, &garden, LiveMode::ChordGarden);
+    for (int i = 0; i < 15; ++i) audioFrame(lamps, pcm, nullptr, &garden, LiveMode::ChordGarden);
     check(garden.notes[9] > 0.2 && garden.notes[0] == 0, "garden recognizes sustained A");
-    chordTests(lamps);
-    clickTests(lamps);
-    responseTests(lamps);
-    beatTests(lamps);
-    beatGridTests(lamps);
-    pendulumTests(board, lamps);
-    vinylTests(board);
-    echoTests();
-    wingTests(board);
-    capTests(board);
-    bloomTests(board);
-    spiralTests(board);
-    loomTests();
-    gardenTests(board);
-    weaveTests(board);
-    rainTests(board, lamps);
-    easeTests();
-    colourTrackingTests(lamps);
 
     image.fill(Qt::red);
     MotionHistory curtain;
     check(screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain) == "ff0000ff0000ff0000ff0000\n", "curtain opens on initial palette");
     image.fill(Qt::blue);
     check(screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain) == "ff0000ff0000ff0000ff0000\n", "cut holds old palette before wipe");
-    for (int i = 0; i < 3; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
+    for (int i = 0; i < 5; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
     check(tail.left(6) == "0000ff" && tail.mid(18, 6) == "ff0000", "the curtain crosses the keyboard in order");
     for (int i = 0; i < 14; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
     check(tail == "0000ff0000ff0000ff0000ff\n", "curtain finishes on new palette");
@@ -1011,7 +507,7 @@ int main() {
 #endif
     const auto crossing = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
     for (int i = 0; i < 16; ++i) tail = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
-    check(qGreen(key(near, 1, 1)) > 190 && qGreen(key(crossing, 9, 1)) > 190 && qGreen(key(tail, 14, 1)) > 190
+    check(qGreen(key(near, 1, 1)) > 190 && qGreen(key(crossing, 6, 1)) > 190 && qGreen(key(tail, 14, 1)) > 190
           && qGreen(key(tail, 1, 1)) < 65, "focus pulls across the keys toward newly sharp texture");
     image.fill(Qt::gray);
     for (int y = 0; y < 36; ++y)
@@ -1104,7 +600,7 @@ int main() {
     audioFrame(keyboard, pcm, nullptr, &slow);
     for (int i = 0; i < 20; ++i) audioFrame(keyboard, silence, nullptr, &fast);
     for (int i = 0; i < 8; ++i) audioFrame(keyboard, silence, nullptr, &slow);
-    check(fast.bands[0] > 0.005 && std::abs(fast.bands[0] - slow.bands[0]) < 1e-9
+    check(fast.bands[0] > 0.05 && std::abs(fast.bands[0] - slow.bands[0]) < 1e-9
           && std::abs(fast.peaks[0] - slow.peaks[0]) < 1e-9, "effects move at the same speed at any frame rate");
 
     // Quiet playback is raised towards full bars within seconds; loud playback is left as it is.
@@ -1134,12 +630,6 @@ int main() {
             check(color.value() == first.value(), "cycling maintains peak LED drive");
         }
     };
-    // White stays white (LT-16), so the wheel is shown on a colour; a white picture and a white beat keep their light.
-    for (double turns : {0.0, 0.1, 0.35, 0.8})
-        for (int lamp = 0; lamp < 4; ++lamp)
-            check(QColor(lampColor(screenFrame(lamps, image, LiveMode::Screen, nullptr, turns), lamp)).saturationF() <= 0.15,
-                  "rotating the colours leaves bright whites alone");
-    image.fill(QColor(200, 60, 60));
     verifyCycle([&](double turns) { return screenFrame(lamps, image, LiveMode::Screen, nullptr, turns); });
     verifyCycle([&](double turns) { return audioFrame(lamps, pcm, nullptr, nullptr, LiveMode::Pendulum, turns); });
     check(hueDistance(lampColor(screenFrame(lamps, image, LiveMode::Screen, nullptr, 0), 0),

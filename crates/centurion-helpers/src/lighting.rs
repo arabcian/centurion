@@ -298,7 +298,7 @@ fn la_probe() -> Value {
 
 /// Autonomous mode back on. Takes the stream's lock first, so it never cuts into a live stream.
 fn la_restore() -> Value {
-    let a = match LampArray::open() {
+    let mut a = match LampArray::open() {
         Ok(a) => a,
         Err(sp::Error::NotFound) => return json!({"ok": true, "present": false}),
         Err(e) => return la_err(e),
@@ -306,6 +306,7 @@ fn la_restore() -> Value {
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "a lighting stream is running"});
     }
+    a.use_host_switch();
     match a.set_autonomous(true) {
         Ok(()) => json!({"ok": true, "present": true}),
         Err(e) => la_err(e),
@@ -326,7 +327,7 @@ fn la_fill(req: &Value) -> Value {
             None => return json!({"ok": false, "error": "'seconds' must be an integer 1-30"}),
         },
     };
-    let a = match LampArray::open() {
+    let mut a = match LampArray::open() {
         Ok(a) => a,
         Err(sp::Error::NotFound) => return json!({"ok": true, "present": false}),
         Err(e) => return la_err(e),
@@ -334,6 +335,7 @@ fn la_fill(req: &Value) -> Value {
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "a lighting stream is running"});
     }
+    a.use_host_switch();
     let lamps = match a.lamps() { Ok(l) => l, Err(e) => return la_err(e) };
     let mut restore = Restore(Some(&a));
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
@@ -380,10 +382,13 @@ fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>, lamps: usize) -> Op
 }
 
 static STREAM_FD: AtomicI32 = AtomicI32::new(-1);
+static STREAM_HOST_FD: AtomicI32 = AtomicI32::new(-1);
+/// The switch and host control are renewed this often: the controller may take them back.
+const KEEP_CONTROL: Duration = Duration::from_secs(2);
 
 extern "C" fn stream_signal(sig: libc::c_int) {
     let fd = STREAM_FD.load(Ordering::SeqCst);
-    if fd >= 0 { sp::lamparray::restore_autonomous_fd(fd); }
+    if fd >= 0 { sp::lamparray::restore_autonomous_fd(fd, STREAM_HOST_FD.load(Ordering::SeqCst)); }
     unsafe { libc::_exit(128 + sig) }
 }
 
@@ -399,19 +404,18 @@ impl Drop for Restore<'_> {
 /// `lighting-helper stream`: host-driven lighting on the LampArray interface. Writes one status
 /// line ({"ok", "streaming", "lamps", "min_update_us"}, with `--layout` also "layout": [[id, x_um, y_um,
 /// key_usage], ..]), then reads frames from stdin, one per line
-/// (see `parse_frame`), and shows the newest one at most once per the controller's minimum update
-/// interval (frames arriving faster are dropped, so the colours never lag behind). With `--pace` it asks for each
-/// frame with a line {"ok", "due"} just before it can send one, so the writer draws it from its newest input
-/// instead of handing over a frame that then waits. Nothing is written
+/// (see `parse_frame`), and shows the newest one at the pace the controller can follow
+/// (`lamparray::FRAME_PERIOD`, and its minimum update interval of silence after every frame). Frames
+/// arriving faster are dropped, so the colours never lag behind. Nothing is written
 /// to the controller's profile store. Ends at EOF or on a bad frame, with the final status line;
 /// autonomous mode (the stored effect) comes back on return, on SIGTERM / SIGINT / SIGHUP / SIGPIPE,
 /// and on abort (panics abort in release builds). Only SIGKILL leaves the lamps as last drawn.
-pub fn stream(include_layout: bool, pace: bool) -> Value {
+pub fn stream(include_layout: bool) -> Value {
     if let Some(error)=crate::machine::rgb_firmware_controlled(crate::machine::info()) {
         return json!({"ok":false,"error":error});
     }
     if unsafe { libc::geteuid() } != 0 { return administrator_required(); }
-    let a = match LampArray::open() { Ok(a) => a, Err(e) => return la_err(e) };
+    let mut a = match LampArray::open() { Ok(a) => a, Err(e) => return la_err(e) };
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "another lighting stream is already running"});
     }
@@ -423,16 +427,17 @@ pub fn stream(include_layout: bool, pace: bool) -> Value {
         Ok(positions) => positions,
         Err(e) => return la_err(e),
     };
+    status["host_switch"] = json!(a.use_host_switch());
     // pkexec supplies the caller's UID. Keep the already-open LampArray descriptor
     // and discard administrator credentials before processing any frame data.
     match drop_stream_privileges() {
         Ok(user_stream) => status["user_stream"] = json!(user_stream),
         Err(e) => return json!({"ok": false, "error": format!("could not drop lighting stream privileges: {e}")}),
     }
-    if pace { status["paced"] = json!(true); }
     if include_layout {
         status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y, u32::from(lamp.key)]).collect::<Vec<_>>());
     }
+    STREAM_HOST_FD.store(a.host_fd(), Ordering::SeqCst);
     STREAM_FD.store(a.raw_fd(), Ordering::SeqCst);
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGPIPE, libc::SIGABRT] {
         unsafe { libc::signal(sig, stream_signal as *const () as libc::sighandler_t); }
@@ -441,28 +446,18 @@ pub fn stream(include_layout: bool, pace: bool) -> Value {
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
     // HID Usage Tables §26.10.1 also requires this interval before the first
     // update after autonomous mode is disabled.
-    let ready = Instant::now();
+    let mut ready = Instant::now() + interval;
+    let mut renew = Instant::now() + KEEP_CONTROL;
     crate::emit(&status);
 
-    let shown = play(std::io::stdin(), &positions, Pacing::new(interval, ready), pace, |r| a.send(r), || crate::emit(&json!({"ok": true, "due": true})));
-    if shown["ok"] == false { return shown; }
-    if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown["frames"]})); }
-    restore.0 = None;
-    shown
-}
-
-/// Shows the frames read from `input` until it ends: `send` sends one report to the controller, `ask` asks for a frame.
-fn play(input: impl std::io::Read + Send + 'static, positions: &[sp::lamparray::Lamp], mut pacing: Pacing, pace: bool,
-        send: impl Fn(&[u8]) -> sp::Result<()>, ask: impl Fn()) -> Value {
-    let lamps = positions.len();
     // Keep one latest frame even when the writer is faster than the controller.
     let latest = Arc::new((Mutex::new((None, false)), Condvar::new()));
     let reader = Arc::clone(&latest);
     std::thread::spawn(move || {
         let (state, changed) = &*reader;
-        let mut input = std::io::BufReader::new(input);
+        let mut stdin = std::io::stdin().lock();
         let mut line = Vec::new();
-        while let Some(frame) = read_frame(&mut input, &mut line, lamps) {
+        while let Some(frame) = read_frame(&mut stdin, &mut line, lamps) {
             let bad = frame.is_err();
             state.lock().unwrap().0 = Some(frame);
             changed.notify_one();
@@ -474,107 +469,42 @@ fn play(input: impl std::io::Read + Send + 'static, positions: &[sp::lamparray::
         changed.notify_one();
     });
     let (state, changed) = &*latest;
-    let began = Instant::now();
-    let (mut shown, mut updates, mut sent) = (0u64, 0u64, 0u64);
-    let mut lamps_show = sp::lamparray::Shown::default();
-    // The colours the lamps are on their way to, and whether the writer was asked for the next ones.
-    let (mut colors, mut arrived, mut asked) = (Vec::new(), true, false);
+    let mut painter = sp::lamparray::Painter::new(positions);
+    let mut shown = 0u64;
     loop {
-        let mut slot = state.lock().unwrap();
-        if pace {
-            // Nothing is asked for earlier; the writer's end is still noticed at once.
-            let early = pacing.due().saturating_duration_since(Instant::now());
-            (slot, _) = changed.wait_timeout_while(slot, early, |(frame, eof)| !*eof && !matches!(frame, Some(Err(_)))).unwrap();
-            if slot.0.is_none() && !slot.1 && !asked {
-                asked = true;
-                drop(slot);
-                ask();
-                slot = state.lock().unwrap();
-            }
-        }
-        // Lamps still on their way do not wait for a frame that may never come.
-        let idle = |(frame, eof): &mut (Option<_>, bool)| frame.is_none() && !*eof;
-        slot = if arrived {
-            changed.wait_while(slot, idle).unwrap()
-        } else {
-            let patience = pacing.start().saturating_duration_since(Instant::now()).max(2 * DRAW_TIME);
-            changed.wait_timeout_while(slot, patience, idle).unwrap().0
+        // Until something is to be sent: a frame, the strip lamps left over from the last one, or the renewal.
+        let slot = state.lock().unwrap();
+        let slot = if painter.pending() { slot } else {
+            changed.wait_timeout_while(slot, renew.saturating_duration_since(Instant::now()),
+                                       |(frame, eof)| frame.is_none() && !*eof).unwrap().0
         };
-        if slot.0.is_none() && slot.1 { break; }
-        let remaining = pacing.start().saturating_duration_since(Instant::now());
-        if !remaining.is_zero() {
-            (slot, _) = changed.wait_timeout_while(slot, remaining, |(frame, eof)| !*eof && !matches!(frame, Some(Err(_)))).unwrap();
-        }
-        let frame = slot.0.take();
-        if frame.is_none() && slot.1 { break; }
+        // Then until the controller is ready. The reader keeps replacing the frame meanwhile.
+        let (mut slot, _) = changed.wait_timeout_while(slot, ready.saturating_duration_since(Instant::now()),
+            |(frame, eof)| !*eof && !frame.as_ref().is_some_and(Result::is_err)).unwrap();
+        let (frame, eof) = (slot.0.take(), slot.1);
         drop(slot);
         match frame {
-            Some(Ok(c)) => { colors = c; asked = false; shown += 1; }
             Some(Err(m)) => return json!({"ok": false, "error": m, "frames": shown}),
+            _ if eof => break,
+            Some(Ok(colors)) => {
+                if let Err(e) = painter.set(&colors) { return merge(la_err(e), json!({"frames": shown})); }
+                shown += 1;
+            }
             None => {}
         }
-        let started = Instant::now();
-        let update = lamps_show.next(positions, &colors, pacing.budget()).and_then(|reports| {
-            let Some((last, first)) = reports.split_last() else { return Ok((0, Duration::ZERO)); };
-            first.iter().try_for_each(|r| send(r))?;
-            let sending = started.elapsed();
-            // The last report shows the frame: that is what may happen once per interval.
-            std::thread::sleep(pacing.ready().saturating_duration_since(Instant::now()));
-            let completing = Instant::now();
-            send(last)?;
-            Ok((reports.len(), sending + completing.elapsed()))
-        });
-        match update {
-            Ok((reports, sending)) => {
-                arrived = reports == 0;
-                pacing.shown(Instant::now(), reports, sending);
-                sent += reports as u64;
-                updates += u64::from(reports > 0);
-            }
-            Err(e) => return merge(la_err(e), json!({"frames": shown})),
+        let began = Instant::now();
+        if began >= renew {
+            if let Err(e) = a.set_autonomous(false) { return merge(la_err(e), json!({"frames": shown})); }
+            renew = began + KEEP_CONTROL;
         }
+        let reports = painter.reports();
+        if reports.is_empty() { continue; }
+        if let Err(e) = a.send(&reports) { return merge(la_err(e), json!({"frames": shown})); }
+        ready = (began + sp::lamparray::FRAME_PERIOD).max(Instant::now() + interval);
     }
-    // For the console: how fast this controller really is.
-    json!({"ok": true, "frames": shown, "updates": updates, "updates_per_second": (updates as f64 / began.elapsed().as_secs_f64()).round(),
-           "reports": sent, "report_ms": (pacing.report.as_secs_f64() * 1e4).round() / 10.0})
-}
-
-/// Sending one update may take this long (the controller's interval, where that is longer): about 13 reports of 3 ms, which
-/// is every key at once.
-const UPDATE_TIME: Duration = Duration::from_millis(40);
-/// How long before it can send a frame the helper asks for it: the writer draws it and hands it over in this time.
-const DRAW_TIME: Duration = Duration::from_millis(4);
-
-/// When the next frame is asked for, sent and shown. The controller's minimum interval lies between two "update
-/// complete" flags (HID Usage Tables §26.11), so the reports before the flag go out while it still runs.
-struct Pacing {
-    interval: Duration,
-    last: Instant,
-    /// How long a frame takes to send: the slowest of the recent ones, sinking slowly.
-    sending: Duration,
-    /// How long one report takes, on average.
-    report: Duration,
-}
-impl Pacing {
-    fn new(interval: Duration, now: Instant) -> Self { Pacing { interval, last: now, sending: Duration::ZERO, report: Duration::ZERO } }
-    /// The earliest moment the next frame may be shown.
-    fn ready(&self) -> Instant { self.last + self.interval }
-    /// When sending has to start for the frame to be complete then.
-    fn start(&self) -> Instant { self.last + self.interval.saturating_sub(self.sending) }
-    fn due(&self) -> Instant { self.last + self.interval.saturating_sub(self.sending + DRAW_TIME) }
-    /// How many reports fit into an update.
-    fn budget(&self) -> usize {
-        if self.report.is_zero() { return usize::MAX; }
-        (UPDATE_TIME.max(self.interval).as_nanos() / self.report.as_nanos()).clamp(4, 1024) as usize
-    }
-    fn shown(&mut self, now: Instant, reports: usize, sending: Duration) {
-        self.last = now;
-        if reports > 0 {
-            let one = sending / reports as u32;
-            self.report = if self.report.is_zero() { one } else { (self.report * 7 + one) / 8 };
-        }
-        self.sending = sending.max(self.sending * 9 / 10);
-    }
+    if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown})); }
+    restore.0 = None;
+    json!({"ok": true, "frames": shown})
 }
 
 fn drop_stream_privileges() -> std::io::Result<bool> {
@@ -667,59 +597,6 @@ mod tests {
         assert!(effect_from_json(&json!({"type": 11, "speed": 4, "keys": [1]})).is_err());
         assert!(effect_from_json(&json!({"type": 11, "colors": ["zz0000"], "keys": [1]})).is_err());
         assert_eq!(effect_from_json(&json!({"type": 2, "keys": [1]})).unwrap().color_mode, 0);
-    }
-
-    #[test]
-    fn frames_are_paced_by_what_the_controller_shows() {
-        let ms = Duration::from_millis;
-        let t = Instant::now();
-        let mut p = Pacing::new(ms(32), t);
-        assert_eq!((p.due(), p.start(), p.ready()), (t + ms(28), t + ms(32), t + ms(32)));
-        // Sending takes 10 ms: it starts that much earlier, and the frame is asked for before that.
-        p.shown(t + ms(32), 10, ms(10));
-        assert_eq!((p.due(), p.start(), p.ready()), (t + ms(50), t + ms(54), t + ms(64)));
-        // One quick frame does not make the next one late.
-        p.shown(t + ms(64), 1, ms(1));
-        assert_eq!(p.start(), t + ms(87));
-        // Sending that takes longer than the interval starts at once.
-        p.shown(t + ms(100), 50, ms(50));
-        assert_eq!((p.due(), p.start(), p.ready()), (t + ms(100), t + ms(100), t + ms(132)));
-        // 1 ms per report: 40 fit. The 16AFR10H takes 3 ms.
-        assert_eq!((Pacing::new(ms(32), t).budget(), p.budget()), (usize::MAX, 40));
-        let mut slow = Pacing::new(ms(32), t);
-        slow.shown(t, 40, ms(120));
-        assert_eq!(slow.budget(), 13);
-    }
-
-    /// The 16AFR10H as its log shows it: 319 lamps, 3 ms per report, 32.2 ms between two frames.
-    #[test]
-    fn a_slow_controller_still_gets_a_smooth_stream() {
-        use std::io::Write;
-        let lamps: Vec<_> = (0..319u16).map(|id| sp::lamparray::Lamp { id, x: 0, y: 0, z: 0, purposes: 1, key: u8::from(id < 102),
-                                                                      levels: [255, 255, 255, 1], programmable: true }).collect();
-        let (input, output) = std::io::pipe().unwrap();
-        let writer = Mutex::new((Some(output), 0u32));
-        // Every frame changes every lamp, as a turning palette does; the writer ends after 40 frames.
-        let ask = || {
-            let mut w = writer.lock().unwrap();
-            w.1 += 1;
-            let n = w.1;
-            if n > 40 { w.0 = None; return; }
-            let line: String = (0..319).map(|k| format!("{:06x}", (k * 700 + n * 0x030201) & 0xffffff)).collect();
-            w.0.as_mut().unwrap().write_all((line + "\n").as_bytes()).unwrap();
-        };
-        let complete = Mutex::new(Vec::new());
-        let send = |r: &[u8]| {
-            std::thread::sleep(Duration::from_millis(3));
-            if r[if r[0] == 5 { 1 } else { 2 }] & 1 != 0 { complete.lock().unwrap().push(Instant::now()); }
-            Ok(())
-        };
-        let end = play(input, &lamps, Pacing::new(Duration::from_micros(32_200), Instant::now()), true, send, ask);
-        assert_eq!((&end["ok"], &end["frames"]), (&json!(true), &json!(40)), "{end}");
-        let times = complete.into_inner().unwrap();
-        assert!(times.windows(2).all(|t| t[1] - t[0] >= Duration::from_micros(32_000)), "never faster than the controller allows");
-        let average = (times[times.len() - 1] - times[1]) / (times.len() - 2) as u32;
-        assert!(average < Duration::from_millis(70), "a frame every {average:?}, a whole one would take 120 ms");
     }
 
     #[test]

@@ -19,7 +19,6 @@
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
-#include <QFileInfo>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QKeyEvent>
@@ -559,7 +558,7 @@ if len(sys.argv) == 3:
     time.sleep(0.1)
     print('{"ok":true}', flush=True)
     sys.exit(0)
-assert sys.argv[3:] in [["--request"], ["stream", "--layout", "--pace", "--wait-start"], ["stream", "--layout", "--pace"]]
+assert sys.argv[3:] in [["--request"], ["stream", "--layout", "--wait-start"], ["stream", "--layout"]]
 if sys.argv[3] == "stream":
     with (directory / "stream-launches").open("a") as launches:
         launches.write("1")
@@ -569,7 +568,7 @@ os.environ["CENTURION_TEST_AUTHORIZED"] = "1"
 os.execv(sys.argv[2], sys.argv[2:])
 )");
     script("lighting-helper", R"(#!/usr/bin/python3
-import json, os, pathlib, select, sys, time
+import json, os, pathlib, sys, time
 directory = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"])
 profile = directory / "profile"
 if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
@@ -612,8 +611,8 @@ if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
     print(json.dumps(state), flush=True)
     sys.exit(0)
 # A launch restore has no lighting session: pkexec authorizes the stream and it starts without a start signal.
-restore = sys.argv[1:] == ["stream", "--layout", "--pace"]
-assert restore or sys.argv[1:] == ["stream", "--layout", "--pace", "--wait-start"]
+restore = sys.argv[1:] == ["stream", "--layout"]
+assert restore or sys.argv[1:] == ["stream", "--layout", "--wait-start"]
 assert os.environ.get("CENTURION_TEST_AUTHORIZED")
 if restore:
     (directory / "restore-stream").touch()
@@ -637,24 +636,8 @@ if os.environ.get("CENTURION_TEST_DELAY_STATUS"):
 status = {"ok": True, "streaming": True, "lamps": 1, "layout": [[0, 10, 20]], "min_update_us": 32000}
 if not os.environ.get("CENTURION_TEST_OLD_LIGHTING_HELPER"):
     status["user_stream"] = True
-    status["paced"] = True
 print(json.dumps(status), flush=True)
-paced = "paced" in status
-while True:
-    if paced:
-        # Until it is asked for a frame the window sends none.
-        early = select.select([sys.stdin], [], [], 0.02)[0]
-        line = sys.stdin.readline() if early else ""
-        if line:
-            (directory / "early-frame").touch()
-        elif early:
-            break
-        print('{"ok":true,"due":true}', flush=True)
-        with (directory / "asked").open("a") as asked:
-            asked.write("1")
-    line = sys.stdin.readline()
-    if not line:
-        break
+for line in sys.stdin:
     # One lamp in "rrggbb". Silent playback still lights it with the dim backdrop.
     assert len(line) == 7 and line.endswith("\n") and int(line, 16) > 0
     (directory / "frame").write_text(line)
@@ -955,8 +938,6 @@ print('{"ok":true,"frames":1}', flush=True)
     live.actions().first()->trigger();
     check(waitFor([&] { return QFile::exists(eofPath); }),
           "Off closes the stream and restores the stored hardware lighting while locked");
-    check(!QFile::exists(testDirectory + "/early-frame") && QFileInfo(testDirectory + "/asked").size() > 1,
-          "frames are drawn when the helper asks for them, never before");
     grant();
     check(waitFor([&] { return select->enabled(); }), "Off waits for a graceful helper exit");
     check(select->current() == "Off", "capture mode resets after stop");
