@@ -2,7 +2,8 @@
 
 Kapsam: `centurion-gpustress` aracının, grafik sahnesi olmadan, yalnızca Vulkan compute ile ve üreticiden
 bağımsız biçimde güçlendirilmesi. Mevcut davranışın tanımı [GPUSTRESS.md](GPUSTRESS.md)'dedir; bu belge
-onun üstüne kurulacak **öneridir, henüz hiçbir maddesi uygulanmadı**.
+onun üstüne kurulacak önerilerdir. **Faz 1 (A1, A2, A3, K1) uygulandı** (2026-12-25), gerçek GPU'da doluluk ölçümü
+bekliyor; diğer fazlar uygulanmadı. Bölüm 1, Faz 1'den önceki durumu anlatır.
 
 ## Özet
 
@@ -165,7 +166,8 @@ Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnin
   var, ama Rust 1.87 istiyor (crate bugün 1.77). Yalnızca X1 için gerekli.
 - **Derleyici iyileştirmesi:** Sürücü K1'deki iki hesabı birleştirirse float/tamsayı karşılaştırması anlamsız
   kalabilir. Bu nedenle CPU'da hesaplanan örnekler zorunludur.
-- **Karar gerekli:** Clean-room kuralı korunacak mı, uygulamayı hangi oturum yapacak?
+- **Karar verildi (2026-12-25):** Faz 1'i, o araçların kaynağını açmayan yeni bir oturum yazdı. Proje sahibi aynı gün sonraki
+  işler için kaynak okumaya izin verdi; kod alınırsa ya da Rust'a taşınırsa o aracın lisansı ve atıf şartı yine geçerlidir.
 
 ## 9. Kaynaklar
 

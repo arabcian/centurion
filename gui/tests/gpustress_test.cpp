@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
         {"pci":"0000:01:00.0","name":"NVIDIA GeForce RTX 4060","vendor_id":4318,"device_id":10246,"type":"discrete","vram_mib":8188,"driver":"NVIDIA"}])j";
     const QList<Device> devs = parseDevices(list);
     CHECK(devs.size() == 2 && devs[0].pci == "0000:06:00.0" && devs[1].pci == "0000:01:00.0" && devs[1].vramMib == 8188);
+    CHECK(devs[0].vendorId == AMD && devs[1].vendorId == NVIDIA);
     CHECK(preselect(devs) == 1);
     CHECK(parseDevices("[]").isEmpty() && parseDevices("not json").isEmpty() && preselect({}) == 0);
     CHECK(preselect(QList<Device>{{"a", "A", "integrated", 0}, {"b", "B", "other", 0}}) == 0);  // no discrete GPU: the first
@@ -61,9 +62,17 @@ int main(int argc, char **argv) {
     CHECK(lost.deviceLost && lost.ended && lost.msg == "the device was lost");
 
     // Kernel events that count against a running test.
-    CHECK(isGpuFault("xid", 79) && isGpuFault("xid", 13) && isGpuFault("amdgpu", 0));
-    CHECK(!isGpuFault("xid", 45) && !isGpuFault("xid", 154));  // follow-ups of another Xid
-    CHECK(!isGpuFault("mce", 0) && !isGpuFault("igpu", 0) && !isGpuFault("gsp", 0) && !isGpuFault("lockup", 0));
+    // Only the tested GPU's own driver: every vendor against every kind of event.
+    struct { const char *kind; int code, vendor; } own[] = {
+        {"xid", 79, NVIDIA}, {"xid", 13, NVIDIA}, {"amdgpu", 0, AMD}, {"igpu", 0, INTEL},
+        {"xid", 45, 0}, {"xid", 154, 0},  // follow-ups of another Xid
+        {"mce", 0, 0}, {"gsp", 0, 0}, {"lockup", 0, 0}, {"", 0, 0}};
+    for (const auto &e : own)
+        for (const int vendor : {NVIDIA, AMD, INTEL, 0x10005 /* llvmpipe */, 0})
+            if (isGpuFault(e.kind, e.code, vendor) != (e.vendor != 0 && e.vendor == vendor)) {
+                std::fprintf(stderr, "FAIL isGpuFault(%s, %d, 0x%x)\n", e.kind, e.code, unsigned(vendor));
+                ++failures;
+            }
 
     // Verdict: every branch.
     CHECK(verdict(ok, 0, false, false, 0) == Verdict::Pass);

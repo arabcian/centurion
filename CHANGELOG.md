@@ -11,6 +11,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Curve Optimizer (Experimental look):** the activity log is three lines shorter and the core rows get that height. With the log closed the
   rows open a little further, so less of the page stays empty.
 
+### GPU test
+- **No pauses between pieces of work:** the next ones already wait on the GPU, and the VRAM test sends many blocks at once. The tool reports
+  how busy the GPU was (`gpu_busy_pct`) and its longest piece of work.
+- **Kernel errors count for the tested GPU only:** Intel GPU hangs now fail a test of an Intel GPU, and an error of a laptop's other GPU
+  no longer fails the test.
+- **Core test, `--load exact`** (command line only): every result is known in advance, so an error that repeats the same way is found too.
+- One piece of core work takes at most 250 ms instead of 500 ms when it is set up, further from the drivers' time limits.
+
 ### Live keyboard effects
 - **Quicker answer to sound and screen.** The lighting helper asks for each frame just before the keyboard can take it, so the frame is drawn
   from the newest sound or picture instead of waiting in line. The time it takes to send a frame no longer adds to the pause between two, and only

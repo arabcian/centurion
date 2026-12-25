@@ -254,7 +254,7 @@ void GpuStressBox::setKernelLog(bool live) {
 }
 
 void GpuStressBox::onFault(const QJsonObject &e) {
-    if (proc_ && gpustress::isGpuFault(e.value(QStringLiteral("kind")).toString(), e.value(QStringLiteral("code")).toInt())) ++faults_;
+    if (proc_ && gpustress::isGpuFault(e.value(QStringLiteral("kind")).toString(), e.value(QStringLiteral("code")).toInt(), vendorId_)) ++faults_;
 }
 
 void GpuStressBox::chooseCore() {
@@ -285,6 +285,9 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
     runMode_ = m;
     seconds_ = seconds;
     pci_ = device_->currentData().toString();
+    vendorId_ = 0;
+    for (const gpustress::Device &d : std::as_const(devices_))
+        if (d.pci == pci_) vendorId_ = d.vendorId;
     deviceName_ = device_->currentText();
     curve_ = CurvePage::currentState(QStringLiteral("gpu"));  // what the result is about: the curve in effect at the start
     curveRecord_ = CurvePage::currentCurve(QStringLiteral("gpu"));

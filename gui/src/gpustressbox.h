@@ -29,7 +29,7 @@ public:
     /// Vulkan devices would then wake it or hang on it, so the tool is not run and the test is not offered.
     /// `asleep`: usable, but listing would wake it; the page is about more than the GPU, so it waits for a click.
     void refresh(bool blocked, bool asleep = false);
-    /// A new kernel event of this session (CurvePage::onFault): NVIDIA Xids and AMD GPU resets count against a running test.
+    /// A new kernel event of this session (CurvePage::onFault): errors of the tested GPU's driver count against a running test.
     void onFault(const QJsonObject &e);
     /// Whether the kernel log is read live (CurvePage::setKernelLog). When not, events come minutes late and are not counted.
     void setKernelLog(bool live);
@@ -78,6 +78,7 @@ private:
     QString pci_, deviceName_, curve_;
     QJsonObject curveRecord_;  // CurvePage::currentCurve at the start
     gpustress::Mode runMode_ = gpustress::Mode::Vram;
+    int vendorId_ = 0;  // of the GPU under test
     int seconds_ = 0, faults_ = 0;
     bool cancelled_ = false, blocked_ = false, settling_ = false, kernelLive_ = true, crashNote_ = false;
 };
