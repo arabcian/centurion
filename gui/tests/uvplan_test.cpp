@@ -140,6 +140,13 @@ static int judging() {
     // Of equal results the newest is named.
     v = states({evidence(10, Evidence::Kind::Pass, 5), evidence(10, Evidence::Kind::Pass, 3)});
     CHECK(v[10].evidence == 0);
+    // A pass of an older core test counts, but any pass of today's one outranks it, and so does a failure.
+    auto old = evidence(12, Evidence::Kind::Pass, 9);
+    old.weak = true;
+    v = states({evidence(10, Evidence::Kind::Pass, 1), old});
+    CHECK(v[10].evidence == 0 && v[12].state == State::Passed && v[12].evidence == 1);
+    v = states({old, evidence(10, Evidence::Kind::Pass, 1), evidence(11, Evidence::Kind::Fail, 1)});
+    CHECK(v[10].evidence == 1 && v[12].state == State::Failed);
 
     // Another clock at the same voltage: lower asks for less, higher asks for more.
     const auto at2400 = evidence(10, Evidence::Kind::Pass, 1);
@@ -184,6 +191,13 @@ static int files() {
     const auto pass = uvevidence::fromTest(record(10, "pass", boot), gpu, boot);
     CHECK(pass && pass->kind == Kind::Pass && pass->mhz == 2280 && pass->watts == 82.5 && pass->powerLimited && !pass->stock);
     CHECK(pass->errors == 1000000000);
+    // Without the number of the test, or with a lower one, the pass is of a weaker test. A failure stays a failure.
+    auto graded = record(10, "pass", boot);
+    CHECK(pass->weak);
+    graded["suite"] = 1;
+    CHECK(uvevidence::fromTest(graded, gpu, boot)->weak);
+    graded["suite"] = 2;
+    CHECK(!uvevidence::fromTest(graded, gpu, boot)->weak && !uvevidence::fromTest(record(10, "fail", boot), gpu, boot)->weak);
     // Still "running": in this boot it says nothing yet, from another boot the machine went down under it.
     CHECK(!uvevidence::fromTest(record(10, "running", boot), gpu, boot));
     CHECK(uvevidence::fromTest(record(10, "running", "other"), gpu, boot)->kind == Kind::Crash);

@@ -13296,8 +13296,8 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <translation>Bir GPU eğrisini veya bellek ofsetini Vulkan hesaplama işiyle denetler. centurion-cooltest&apos;in yanına kurulan centurion-gpustress gerekir.</translation>
         </message>
         <message>
-            <source>Loads the GPU with Vulkan compute work whose correct result is known and counts every wrong result, and watches for GPU errors in the kernel log meanwhile. Run the VRAM test after changing a memory clock offset and the Core test after changing a core curve (undervolt / overclock). The screen may stutter while it runs. A pass is evidence, not proof. Each result is kept with the GPU curve in effect.</source>
-            <translation>GPU&apos;yu doğru sonucu bilinen Vulkan hesaplama işiyle yükler, her yanlış sonucu sayar ve bu sırada çekirdek günlüğündeki GPU hatalarını izler. Bellek saat ofsetini değiştirdikten sonra VRAM testini, çekirdek eğrisini değiştirdikten sonra (undervolt / overclock) Çekirdek testini çalıştırın. Çalışırken ekran takılabilir. Geçmek bir kanıttır, ispat değildir. Her sonuç, etkin GPU eğrisiyle birlikte saklanır.</translation>
+            <source>Loads the GPU with Vulkan compute work whose correct result is known and counts every wrong result, and watches for GPU errors in the kernel log meanwhile. Run the VRAM test after changing a memory clock offset and the Core test after changing a core curve (undervolt / overclock). The screen may stutter while it runs, and an unstable curve can freeze the machine: save your work first. A pass is evidence, not proof. Each result is kept with the GPU curve in effect.</source>
+            <translation>GPU&apos;yu doğru sonucu bilinen Vulkan hesaplama işiyle yükler, her yanlış sonucu sayar ve bu sırada çekirdek günlüğündeki GPU hatalarını izler. Bellek saat ofsetini değiştirdikten sonra VRAM testini, çekirdek eğrisini değiştirdikten sonra (undervolt / overclock) Çekirdek testini çalıştırın. Çalışırken ekran takılabilir, kararsız bir eğri makineyi dondurabilir: önce işinizi kaydedin. Geçmek bir kanıttır, ispat değildir. Her sonuç, etkin GPU eğrisiyle birlikte saklanır.</translation>
         </message>
         <message>
             <source>The kernel log is not readable without a password here, so GPU errors are not counted during the test; only the test&apos;s own results are.</source>
@@ -13318,8 +13318,8 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <translation>GPU hataları: testten %1 yanlış sonuç, çekirdek günlüğünde %2 GPU hatası. Etkin eğri veya ofset kararlı değil.</translation>
         </message>
         <message>
-        <source>VRAM: after a memory clock change. Core: after a curve change. The screen may stutter.</source>
-        <translation>VRAM: bellek saati değişince. Çekirdek: eğri değişince. Ekran takılabilir.</translation>
+        <source>VRAM: after a memory clock change. Core: after a curve change. Save your work first: an unstable curve can freeze the machine.</source>
+        <translation>VRAM: bellek saati değişince. Çekirdek: eğri değişince. Önce işinizi kaydedin: kararsız bir eğri makineyi dondurabilir.</translation>
     </message>
     <message>
         <source>The GPU is asleep. Listing the GPUs wakes it.</source>
@@ -14991,6 +14991,10 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>testte kaldı</translation>
         </message>
         <message>
+            <source>That was an older core test without sudden load changes. Run it again: the test now has them too.</source>
+            <translation>Bu, ani yük değişimi içermeyen eski bir çekirdek testiydi. Yeniden çalıştırın: test artık bunları da içeriyor.</translation>
+        </message>
+        <message>
             <source>Passed the GPU core test, or asks for no more than a curve that did. A pass is evidence, not proof.</source>
             <translation>GPU çekirdek testini geçti veya geçen bir eğriden fazlasını istemiyor. Testi geçmek bir göstergedir, kanıt değildir.</translation>
         </message>
@@ -15190,6 +15194,14 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>Choose it</source>
             <translation>Bunu seç</translation>
+        </message>
+        <message>
+            <source>That was an older core test without sudden load changes. Run it again: the test now has them too.</source>
+            <translation>Bu, ani yük değişimi içermeyen eski bir çekirdek testiydi. Yeniden çalıştırın: test artık bunları da içeriyor.</translation>
+        </message>
+        <message>
+            <source>The curve in use now passed only an older core test.</source>
+            <translation>Şu an kullanılan eğri yalnızca eski bir çekirdek testini geçti.</translation>
         </message>
         <message>
             <source>The curve in use now has not been tested yet.</source>

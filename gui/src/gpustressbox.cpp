@@ -92,12 +92,13 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
         tr("Loads the GPU with Vulkan compute work whose correct result is known and counts every wrong result, "
            "and watches for GPU errors in the kernel log meanwhile. Run the VRAM test after changing a memory "
            "clock offset and the Core test after changing a core curve (undervolt / overclock). The screen may "
-           "stutter while it runs. A pass is evidence, not proof. Each result is kept with the GPU curve in effect.")
+           "stutter while it runs, and an unstable curve can freeze the machine: save your work first. A pass is evidence, "
+           "not proof. Each result is kept with the GPU curve in effect.")
             .toHtmlEscaped()));
     intro->setWordWrap(true);
     root->addWidget(intro);
     if (card) testcard::head(root, QStringLiteral("dgpu"), intro,
-                             tr("VRAM: after a memory clock change. Core: after a curve change. The screen may stutter."));
+                             tr("VRAM: after a memory clock change. Core: after a curve change. Save your work first: an unstable curve can freeze the machine."));
     klogNote_ = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED,
         tr("The kernel log is not readable without a password here, so GPU errors are not counted during the test; "
            "only the test's own results are.").toHtmlEscaped()));
@@ -379,6 +380,8 @@ QJsonObject GpuStressBox::record(const QString &verdict, qint64 seconds) const {
     if (curveRecord_.contains(QStringLiteral("values"))) result[QStringLiteral("curve_values")] = curveRecord_.value(QStringLiteral("values"));
     if (!kernelLive_) result[QStringLiteral("kernel_log")] = false;  // a pass without kernel events is weaker evidence
     if (!run_state_.load.isEmpty()) result[QStringLiteral("test_load")] = run_state_.load;  // "load" is what NVML measured
+    if (run_state_.suite > 0) result[QStringLiteral("suite")] = run_state_.suite;
+    if (!run_state_.loads.isEmpty()) result[QStringLiteral("test_loads")] = run_state_.loads;
     if (!run_state_.timing.isEmpty()) result[QStringLiteral("submissions")] = run_state_.timing;
     if (!run_state_.reason.isEmpty()) result[QStringLiteral("reason")] = run_state_.reason;
     if (const auto measured = load_.summary(); !measured.isEmpty()) result[QStringLiteral("load")] = measured;

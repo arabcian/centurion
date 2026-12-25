@@ -21,6 +21,8 @@ enum class Mode { Vram, Core };
 enum class Verdict { Pass, Fail, Incomplete };
 
 constexpr int KEEP = 50;
+/// The core test with voltage droop and load steps in it. A pass of one with a lower number (or none) is weaker evidence.
+constexpr int SUITE = 2;
 constexpr int MIN_PERCENT = 10, MAX_PERCENT = 95;
 constexpr int DEFAULT_PERCENT = 80, DEFAULT_MINUTES = 10;
 
@@ -53,7 +55,9 @@ struct Run {
     QString status;          // end: pass / fail / stopped / device_lost / init_failed
     QString msg;             // end
     QString reason;          // end: why it was lost or could not run ("timeout": work not finished in time, the driver reported no loss)
-    QString load;            // start: what the core test runs (classic / exact)
+    QString load;            // start: what the core test runs (mix, or one load by name)
+    int suite = 0;           // start: how much the core test finds (SUITE); 0 = a tool from before it said so
+    QJsonObject loads;       // end: passes, errors and GPU seconds of each load of the core test
     QJsonObject timing;      // end: gpu_busy_pct, submit_ms_max, timing, timing_invalid (docs/GPUSTRESS.md §3a), as far as given
     bool ended = false, deviceLost = false;
 };

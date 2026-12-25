@@ -66,7 +66,7 @@ fn vram_fault_is_found_once() {
 #[test]
 fn core_passes() {
     let Some(dev) = cpu_device() else { return };
-    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "3"]);
+    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "3", "--load", "classic"]);
     assert_eq!(lines[0]["ev"], "start");
     assert!(lines.iter().all(|l| l["ev"] != "error"));
     assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("pass"), 0, Some(0)));
@@ -78,7 +78,7 @@ fn core_passes() {
 fn core_perturbation_is_detected() {
     let Some(dev) = cpu_device() else { return };
     // The third run has one invocation's input disturbed; the runs are ~100 ms each.
-    let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "5"]);
+    let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "5", "--load", "classic"]);
     let errors: Vec<&Value> = lines.iter().filter(|l| l["ev"] == "error").collect();
     assert!(!errors.is_empty(), "{lines:?}");
     // The disturbed invocation has independent lanes: only its first word differs from the reference.
@@ -90,33 +90,80 @@ fn core_perturbation_is_detected() {
     assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("fail"), 1, Some(1)));
 }
 
-/// `core --load exact`: every result is known, so there is no reference pair and the data changes every pass.
+/// The loads with known results need no reference pair, and their data changes every pass.
+#[cfg(not(feature = "fault-inject"))]
+fn known_load_passes(load: &str) -> Option<Value> {
+    let dev = cpu_device()?;
+    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "3", "--load", load]);
+    assert_eq!((lines[0]["ev"].as_str(), lines[0]["mode"].as_str(), lines[0]["load"].as_str()), (Some("start"), Some("core"), Some(load)));
+    assert_eq!(lines[0]["suite"], 1, "one load is not the whole suite");
+    assert!(lines.iter().all(|l| l["ev"] != "error"), "{lines:?}");
+    let end = end(&lines).clone();
+    assert_eq!((end["status"].as_str(), code), (Some("pass"), 0));
+    assert!(end["passes"].as_u64().unwrap() > 0);
+    assert_eq!(end["loads"][load]["passes"], end["passes"]);
+    Some(end)
+}
+
 #[cfg(not(feature = "fault-inject"))]
 #[test]
-fn exact_passes() {
+fn exact_passes() { if let Some(end) = known_load_passes("exact") { assert_measured(&end); } }
+
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn droop_passes() { if let Some(end) = known_load_passes("droop") { assert_measured(&end); } }
+
+/// It leaves the GPU idle on purpose, so its occupancy would only look like a fault of the test.
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn step_passes() { if let Some(end) = known_load_passes("step") { assert!(end.get("gpu_busy_pct").is_none()); } }
+
+/// Without `--load`: every load gets its turn, even in a test of a few seconds, and the parts add up.
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn the_mix_runs_every_load() {
     let Some(dev) = cpu_device() else { return };
-    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "3", "--load", "exact"]);
-    assert_eq!((lines[0]["ev"].as_str(), lines[0]["mode"].as_str(), lines[0]["load"].as_str()), (Some("start"), Some("core"), Some("exact")));
-    assert!(lines.iter().all(|l| l["ev"] != "error"), "{lines:?}");
-    assert_eq!((end(&lines)["status"].as_str(), code), (Some("pass"), 0));
-    assert!(end(&lines)["passes"].as_u64().unwrap() > 0);
-    assert_measured(end(&lines));
+    let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "10"]);
+    assert_eq!((lines[0]["load"].as_str(), lines[0]["suite"].as_u64()), (Some("mix"), Some(2)), "{stderr}");
+    let end = end(&lines);
+    assert_eq!((end["status"].as_str(), code, end["errors"].as_u64()), (Some("pass"), 0, Some(0)), "{lines:?}");
+    let passes = ["classic", "exact", "droop", "step"].map(|l| end["loads"][l]["passes"].as_u64().unwrap());
+    assert!(passes.iter().all(|p| *p > 0), "{end}");
+    assert_eq!(passes.iter().sum::<u64>(), end["passes"].as_u64().unwrap());
 }
 
 /// Pass 3 disturbs the f32 chain of one word: the shader's own comparison must find it. Pass 5 disturbs both
 /// chains of a sampled word alike, which the shader cannot see: the CPU's copy must.
 #[cfg(feature = "fault-inject")]
-#[test]
-fn exact_faults_are_found_by_the_shader_and_by_the_cpu() {
+fn faults_are_found_by_the_shader_and_by_the_cpu(load: &str, name: &str) {
     let Some(dev) = cpu_device() else { return };
-    let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "6", "--load", "exact"]);
+    let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "8", "--load", load]);
     let named = |prefix: &str| stderr.lines().find_map(|l| l.strip_prefix(prefix)).expect("fault-inject line on stderr").to_string();
     let errors: Vec<_> = lines.iter().filter(|l| l["ev"] == "error").map(|e| {
         assert_ne!(e["expected"], e["actual"]);
-        (e["pass"].as_u64().unwrap(), e["pattern"].as_str().unwrap(), e["word"].as_u64().unwrap().to_string())
+        (e["pass"].as_u64().unwrap(), e["pattern"].as_str().unwrap().to_string(), e["word"].as_u64().unwrap().to_string())
     }).collect();
-    assert_eq!(errors, [(3, "exact", named("fault-inject: word ")), (5, "exact_cpu", named("fault-inject: sampled word "))], "{lines:?}");
+    assert_eq!(errors, [(3, name.to_string(), named("fault-inject: word ")), (5, format!("{name}_cpu"), named("fault-inject: sampled word "))], "{lines:?}");
     assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("fail"), 1, Some(2)));
+}
+
+#[cfg(feature = "fault-inject")]
+#[test]
+fn exact_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("exact", "exact"); }
+
+#[cfg(feature = "fault-inject")]
+#[test]
+fn droop_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("droop", "droop"); }
+
+#[cfg(feature = "fault-inject")]
+#[test]
+fn step_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("step", "step"); }
+
+/// The mix starts with droop, so the disturbed passes are its; they count as errors of that load.
+#[cfg(feature = "fault-inject")]
+#[test]
+fn mix_faults_are_found() {
+    faults_are_found_by_the_shader_and_by_the_cpu("mix", "droop");
 }
 
 /// `gpu_busy_pct` and `submit_ms_max` come from GPU timestamps, which lavapipe has. Their values say nothing
