@@ -115,6 +115,7 @@ private:
     void refreshPresets();
     void refreshSaved();
     void showProfile(const QString &profile);
+    void refreshCustom();
     void draft(const QVector<int> &levels, const QString &note);
     void draftChanged();
     void setBusy(bool b);
@@ -131,7 +132,6 @@ private:
     QPushButton *undo_ = nullptr, *redo_ = nullptr, *revert_ = nullptr, *lower_ = nullptr, *raise_ = nullptr, *saved_ = nullptr;
     QPushButton *toCustom_ = nullptr;
     QMenu *savedMenu_ = nullptr;
-    QWidget *profileRow_ = nullptr;
     QHBoxLayout *cells_ = nullptr;  ///< the measured response, one equal cell per sensor; Experimental only
     QMap<QString, QPair<QLabel *, QLabel *>> cell_;
     void setCells(const QStringList &keys);

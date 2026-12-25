@@ -35763,6 +35763,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <translation>Özel profile geç</translation>
     </message>
     <message>
+        <source>Custom is on</source>
+        <translation>Özel profil açık</translation>
+    </message>
+    <message>
+        <source>The Custom profile is on. The EC follows the stored curve.</source>
+        <translation>Özel profil açık. EC kayıtlı eğriyi izliyor.</translation>
+    </message>
+    <message>
         <source>Changes the power profile. The EC follows this curve only there.</source>
         <translation>Güç profilini değiştirir. EC bu eğriyi yalnızca o profilde izler.</translation>
     </message>
