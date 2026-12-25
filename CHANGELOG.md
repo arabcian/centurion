@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed
+- **EDID / VRR:** a sound EDID whose DisplayID section is filled up with zeros is no longer reported as damaged; its modes and
+  refresh range are shown again.
+
 ## [2026.12.1] - 2026-12-25
 
 ### What's New and approvals
