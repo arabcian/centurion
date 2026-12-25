@@ -1450,7 +1450,12 @@ void MainWindow::showTab(const QString &label) {
             break;
         }
     }
-    showNormal();
+    reveal();
+}
+
+void MainWindow::reveal() {
+    setWindowState(windowState() & ~Qt::WindowMinimized);
+    show();
     raise();
     activateWindow();
 }

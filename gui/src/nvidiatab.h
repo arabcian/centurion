@@ -48,8 +48,10 @@ public:
     bool busy() const { return busy_; }
     bool trialActive() const;
     /// Tray quick-apply: apply a saved profile by name (no JSON rewrite).
-    void applyNamedProfile(const QString &name);
-    void resetCurve();
+    /// `done` gets the outcome for a caller that does not see this page (the tray).
+    using Told = std::function<void(bool ok, const QString &error)>;
+    void applyNamedProfile(const QString &name, Told done = {});
+    void resetCurve(Told done = {});
 
 Q_SIGNALS:
     void profilesChanged();
@@ -214,5 +216,5 @@ private:
     void revertTrial(quint64 id);
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
     void clearReleasedLocks(const QJsonObject &reply);
-    void resetCurveImpl(bool fromTrial);
+    void resetCurveImpl(bool fromTrial, const Told &done = {});
 };

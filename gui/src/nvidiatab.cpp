@@ -909,7 +909,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         connect(spin, &QSpinBox::valueChanged, vf_, [this] { vf_->setInvalidPoints({}); });
     resetBtn_ = new QPushButton(tr("Reset Curve"));
     resetBtn_->setObjectName("btnDanger");
-    connect(resetBtn_, &QPushButton::clicked, this, &NvidiaTab::resetCurve);
+    connect(resetBtn_, &QPushButton::clicked, this, [this] { resetCurve(); });
     auto *bResetAll = new QPushButton(tr("Reset All"));
     bResetAll->setObjectName("btnDanger");
     bResetAll->setToolTip(tr("Everything back to stock: curve offsets, NVML offsets in every P-state (other tools\n"
@@ -1796,15 +1796,16 @@ void NvidiaTab::clearReleasedLocks(const QJsonObject &reply) {
 
 bool NvidiaTab::trialActive() const { return trial_ && trial_->running(); }
 
-void NvidiaTab::resetCurve() { resetCurveImpl(false); }
-void NvidiaTab::resetCurveImpl(bool fromTrial) {
+void NvidiaTab::resetCurve(Told done) { resetCurveImpl(false, done); }
+void NvidiaTab::resetCurveImpl(bool fromTrial, const Told &done) {
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) return;
     if (busy_) { log("⏳ Another operation is still running — please wait."); return; }  // tray can call this while busy
     // The trial keeps its revert responsibility until this reset is confirmed (a cancelled password
     // prompt or a failed reset must not leave the trial's curve unprotected).
     resetBtn_->setText(tr("Resetting…"));
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    runHelper({{"op", "reset_gpu_curve"}, {"request_id", t0}, {"origin", fromTrial ? QStringLiteral("trial") : QStringLiteral("manual")}}, "Reset successful.", "Reset failed", [this, t0, fromTrial](bool ok, const QJsonObject &reply) {
+    runHelper({{"op", "reset_gpu_curve"}, {"request_id", t0}, {"origin", fromTrial ? QStringLiteral("trial") : QStringLiteral("manual")}}, "Reset successful.", "Reset failed", [this, t0, fromTrial, done](bool ok, const QJsonObject &reply) {
+        if (done) done(ok, reply.value("error").toString());
         resetBtn_->setText(tr("Reset Curve"));
         // A trial reset also releases the VRAM lock. Clear the lock boxes only when the helper verified the
         // release (or the GPU has no lock API), so the next Apply does not send the trial's lock again.
@@ -2056,13 +2057,14 @@ void NvidiaTab::deleteProfile() {
               [this](bool, const QJsonObject &) { refreshProfiles(); });
 }
 
-void NvidiaTab::applyNamedProfile(const QString &name) {
+void NvidiaTab::applyNamedProfile(const QString &name, Told done) {
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
     runHelper({{"op", "apply_named_profile"}, {"request_id", t0}, {"name", name}}, QString(), "Could not apply '" + name + "'",
-              [this, t0, name](bool ok, const QJsonObject &) {
-        if (!ok) return;
+              [this, t0, name, done](bool ok, const QJsonObject &reply) {
+        if (!ok) { if (done) done(false, reply.value("error").toString()); return; }
         curveReadbackValid_ = false;
         startTrial();
+        if (done) done(true, {});
         selectProfile(name);        // tray quick-apply: the box still showed the previous pick
         QJsonArray pts;
         if (loadCurveFile("nvcurve_apply_result.json", t0, &pts)) {
