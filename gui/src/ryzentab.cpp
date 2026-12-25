@@ -67,6 +67,7 @@
 #include <QSplitter>
 #include <QSpinBox>
 #include <QVariant>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSet>
 #include <QStandardPaths>
@@ -1197,7 +1198,7 @@ void RyzenTab::ensureCores() {
         if (!studio) coreCards_->setColumnStretch(ccd, 1);
     }
     coreShape_ = -1;
-    slotPitch_ = curvefit::BASE;
+    slotsOpened_ = 0;
     placeCores();
 
     // Queued: the layout counts the new cards only once they are shown, which Qt does from its event loop.
@@ -1824,7 +1825,7 @@ bool RyzenTab::eventFilter(QObject *o, QEvent *e) {
             if (bar->value() == bar->maximum()) QMetaObject::invokeMethod(bar, [bar] { bar->setValue(bar->maximum()); }, Qt::QueuedConnection);
         }
     } else if (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest) {
-        queueFit();
+        fitCurvePage();  // now: a frame drawn with the old rows in the new height flickers
     }
     return QWidget::eventFilter(o, e);
 }
@@ -1836,14 +1837,15 @@ void RyzenTab::queueFit() {
 }
 
 void RyzenTab::fitCurvePage() {
-    if (!logBox_ || !centreBox_ || slots_.isEmpty()) return;
+    if (fitting_ || !logBox_ || !centreBox_ || slots_.isEmpty()) return;
+    const QScopedValueRollback<bool> fitting(fitting_, true);
     QLayout *page = curveControls_->layout();
     page->activate();
-    const int shape = coreShape_ % 10, gap = coreCards_->spacing(), opened = SLOTS_PER_CCD * (slotPitch_ - curvefit::BASE);
+    const int shape = coreShape_ % 10, gap = coreCards_->spacing();
     int shown = 0, tallest = 0, sum = 0;
     for (QWidget *card : std::as_const(ccdColumns_)) {
         if (card->isHidden()) continue;
-        const int least = card->minimumSizeHint().height() - opened;
+        const int least = card->minimumSizeHint().height() - slotsOpened_;
         ++shown;
         tallest = std::max(tallest, least);
         sum += least + gap;
@@ -1855,13 +1857,14 @@ void RyzenTab::fitCurvePage() {
     const int cards = shape == 0 ? tallest : shape == 1 ? centre + gap + tallest : centre + sum;
     const int rows = shape == 2 ? shown * SLOTS_PER_CCD : SLOTS_PER_CCD;
     const int need = page->totalMinimumSize().height() - coreCards_->totalMinimumSize().height() + cards;
-    const int pitch = curvefit::pitch({curveControls_->parentWidget()->height(), need, rows, !logBox_->isHidden()});
-    if (pitch == slotPitch_) return;
-    slotPitch_ = pitch;
-    const double grow = curvefit::growth(pitch);
+    const int trim = 3 * log_->fontMetrics().lineSpacing();
+    const int opened = curvefit::opened({curveControls_->parentWidget()->height(), need, rows, !logBox_->isHidden(), trim}) * SLOTS_PER_CCD / rows;
+    if (opened == slotsOpened_) return;
+    slotsOpened_ = opened;
+    const double grow = curvefit::growth(opened, SLOTS_PER_CCD);
     const bool grown = grow >= 0.5;
     for (QWidget *card : std::as_const(ccdColumns_))
-        for (int s = 0; s < SLOTS_PER_CCD; ++s) static_cast<QGridLayout *>(card->layout())->setRowMinimumHeight(3 + s, pitch - 4);
+        for (int s = 0; s < SLOTS_PER_CCD; ++s) static_cast<QGridLayout *>(card->layout())->setRowMinimumHeight(3 + s, curvefit::BASE - 4 + curvefit::part(opened, SLOTS_PER_CCD, s));
     const int circle = 30 + int(12 * grow) / 2 * 2;
     for (const Slot &s : std::as_const(slots_)) {
         for (QWidget *w : std::initializer_list<QWidget *>{s.entry, s.volt}) {
