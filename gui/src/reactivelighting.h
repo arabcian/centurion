@@ -116,6 +116,7 @@ private:
     /// The layout the preview draws: the running stream's, else the last one seen.
     lighting::LampLayout previewLayout_;
     QByteArray reply_, pcm_, previousFrame_;
+    qsizetype unheard_ = 0;  // bytes at the end of pcm_ that no frame has heard yet
     QByteArray scaled_;  // the brightness-scaled frame, reused (submitFrame)
     QImage captured_;
     bool grabbing_ = false;    // X11: a picture of the screen is being taken in grabs_
