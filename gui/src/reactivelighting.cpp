@@ -50,7 +50,15 @@ bool usesAudio(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::CrossEcho || mode == lighting::LiveMode::VinylGroove
         || mode == lighting::LiveMode::Pendulum || mode == lighting::LiveMode::ChordGarden
         || mode == lighting::LiveMode::RhythmWeave || mode == lighting::LiveMode::BeatWipe
-        || mode == lighting::LiveMode::SoundWave;
+        || mode == lighting::LiveMode::SoundWave || mode == lighting::LiveMode::DiscoFloor
+        || mode == lighting::LiveMode::Thunderstorm || mode == lighting::LiveMode::Volcano
+        || mode == lighting::LiveMode::NorthernLights || mode == lighting::LiveMode::LavaLamp
+        || mode == lighting::LiveMode::Kaleidoscope || mode == lighting::LiveMode::LaserShow
+        || mode == lighting::LiveMode::Fireworks || mode == lighting::LiveMode::Heartbeat
+        || mode == lighting::LiveMode::DrumKit || mode == lighting::LiveMode::Ocean
+        || mode == lighting::LiveMode::Zigzag || mode == lighting::LiveMode::Snake
+        || mode == lighting::LiveMode::LightTunnel || mode == lighting::LiveMode::DnaHelix
+        || mode == lighting::LiveMode::Glitch;
 }
 
 bool usesScreen(lighting::LiveMode mode) {
@@ -65,18 +73,34 @@ bool usesScreen(lighting::LiveMode mode) {
 QString description(lighting::LiveMode mode) {
     using Mode = lighting::LiveMode;
     switch (mode) {
-    case Mode::Audio: return ReactiveLighting::tr("Bass bars rise in the middle, treble at both ends. The beat floods the keys with light.");
-    case Mode::BassBloom: return ReactiveLighting::tr("Every beat bursts from the middle over the whole keyboard; treble adds pale sparks.");
-    case Mode::SpiralRainbow: return ReactiveLighting::tr("Two rainbow arms leap forward on every beat.");
-    case Mode::SoundLoom: return ReactiveLighting::tr("Bass runs from the middle to both sides, with treble as pale threads above and below.");
-    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two wings. The beat makes them flap.");
-    case Mode::CrossEcho: return ReactiveLighting::tr("Beats run from the middle to the edges and echo; claps run back.");
-    case Mode::VinylGroove: return ReactiveLighting::tr("Two beams circle the keyboard, a quarter turn on every beat.");
-    case Mode::Pendulum: return ReactiveLighting::tr("A heavy light crosses the middle on every beat; a pale one swings against it.");
-    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own stem. The beat lifts the ground under them.");
-    case Mode::RhythmWeave: return ReactiveLighting::tr("Two sets of tiles change places on every beat; claps light the other set.");
-    case Mode::BeatWipe: return ReactiveLighting::tr("Every beat sweeps a new color over the keyboard, each time from another side.");
-    case Mode::SoundWave: return ReactiveLighting::tr("The bass is a thick wave that swells with every beat; treble mirrors it in pale light.");
+    case Mode::Audio: return ReactiveLighting::tr("Neon bars on black, the bass in the middle and treble at both ends. Each bar pushes a cap up, which falls slowly.");
+    case Mode::BassBloom: return ReactiveLighting::tr("Every beat throws a ring in another color from the middle to the edges. The core in the middle glows with the bass.");
+    case Mode::SpiralRainbow: return ReactiveLighting::tr("A full rainbow turns around the middle and leaps a quarter turn on every beat.");
+    case Mode::SoundLoom: return ReactiveLighting::tr("A waterfall of sound: the newest moment appears at the rear and falls toward you, from dark for quiet to white hot for loud.");
+    case Mode::StereoWings: return ReactiveLighting::tr("A butterfly in two colors. Each channel moves its own wing, and every beat flaps them open.");
+    case Mode::CrossEcho: return ReactiveLighting::tr("Beats cross the keyboard in turns from the left and from the right, with echoes behind them. Claps fall across from the rear.");
+    case Mode::VinylGroove: return ReactiveLighting::tr("A record under one lamp: its shine circles the keyboard and jumps on every beat, and claps scratch it back.");
+    case Mode::Pendulum: return ReactiveLighting::tr("A glowing ball swings from side to side and strikes a wall on every beat.");
+    case Mode::ChordGarden: return ReactiveLighting::tr("Every note grows a stem with a flower in its own color. The beat makes them bloom.");
+    case Mode::RhythmWeave: return ReactiveLighting::tr("A cloth of colored threads: one beat runs along the rows, the next one across them.");
+    case Mode::BeatWipe: return ReactiveLighting::tr("Every beat sweeps a new color over the whole keyboard, each time from another side.");
+    case Mode::SoundWave: return ReactiveLighting::tr("One line of neon on black. The bass swings it up to the full height of the keyboard.");
+    case Mode::DiscoFloor: return ReactiveLighting::tr("A dance floor of colored tiles. Every beat deals them anew, claps flash some of them.");
+    case Mode::Thunderstorm: return ReactiveLighting::tr("Rain runs down the keys, and every beat is a bolt of lightning that lights up the clouds.");
+    case Mode::Volcano: return ReactiveLighting::tr("Flames lick up from the front, as high as the bass. Every beat is an eruption that throws glowing stones.");
+    case Mode::NorthernLights: return ReactiveLighting::tr("Slow curtains of green, blue and violet that flare up with the bass.");
+    case Mode::LavaLamp: return ReactiveLighting::tr("Warm blobs rise, sink and melt together in a violet liquid. Every beat swells them.");
+    case Mode::Kaleidoscope: return ReactiveLighting::tr("Colored glass, mirrored on all sides. Every beat turns it into another pattern.");
+    case Mode::LaserShow: return ReactiveLighting::tr("Five beams from the rear snap into another formation on every beat.");
+    case Mode::Fireworks: return ReactiveLighting::tr("Every beat bursts somewhere in the night sky, claps are small ones. The sparks sink and go out.");
+    case Mode::Heartbeat: return ReactiveLighting::tr("A heart that beats twice on every beat, with the line of a heart monitor on both sides.");
+    case Mode::DrumKit: return ReactiveLighting::tr("Every drum has its place: bass drum in the middle, snares beside it, cymbals in the corners, voices behind them.");
+    case Mode::Ocean: return ReactiveLighting::tr("The music is the tide. Every beat drops into the water, and its waves run to both shores.");
+    case Mode::Zigzag: return ReactiveLighting::tr("Broad colored arrows march sideways with the music and turn round on every beat.");
+    case Mode::Snake: return ReactiveLighting::tr("Two rainbow snakes crawl along the rows. The bass makes them longer, and every beat makes them lunge.");
+    case Mode::LightTunnel: return ReactiveLighting::tr("A flight through frames of light. The bass is the speed.");
+    case Mode::DnaHelix: return ReactiveLighting::tr("Two strands wind around each other along the keyboard. The rungs between them light up on the beat.");
+    case Mode::Glitch: return ReactiveLighting::tr("A television test card that every beat tears apart.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
     case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
     case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
@@ -113,7 +137,15 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::InkContour, "ink-contour"}, {lighting::LiveMode::ShadowTheatre, "shadow-theatre"},
     {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::RainGlass, "rain-glass"},
     {lighting::LiveMode::ResourceReactive, "resource-reactive"},
-    {lighting::LiveMode::BeatWipe, "beat-wipe"}, {lighting::LiveMode::SoundWave, "sound-wave"}};
+    {lighting::LiveMode::BeatWipe, "beat-wipe"}, {lighting::LiveMode::SoundWave, "sound-wave"},
+    {lighting::LiveMode::DiscoFloor, "disco-floor"}, {lighting::LiveMode::Thunderstorm, "thunderstorm"},
+    {lighting::LiveMode::Volcano, "volcano"}, {lighting::LiveMode::NorthernLights, "northern-lights"},
+    {lighting::LiveMode::LavaLamp, "lava-lamp"}, {lighting::LiveMode::Kaleidoscope, "kaleidoscope"},
+    {lighting::LiveMode::LaserShow, "laser-show"}, {lighting::LiveMode::Fireworks, "fireworks"},
+    {lighting::LiveMode::Heartbeat, "heartbeat"}, {lighting::LiveMode::DrumKit, "drum-kit"},
+    {lighting::LiveMode::Ocean, "ocean"}, {lighting::LiveMode::Zigzag, "zigzag"},
+    {lighting::LiveMode::Snake, "snake"}, {lighting::LiveMode::LightTunnel, "light-tunnel"},
+    {lighting::LiveMode::DnaHelix, "dna-helix"}, {lighting::LiveMode::Glitch, "glitch"}};
 
 QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
@@ -373,6 +405,14 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::ChordGarden, tr("Chord garden")},
             {Mode::RhythmWeave, tr("Rhythm weave")},
             {Mode::BeatWipe, tr("Beat wipe")}, {Mode::SoundWave, tr("Sound wave")},
+            {Mode::DiscoFloor, tr("Disco floor")}, {Mode::Thunderstorm, tr("Thunderstorm")},
+            {Mode::Volcano, tr("Volcano")}, {Mode::NorthernLights, tr("Northern lights")},
+            {Mode::LavaLamp, tr("Lava lamp")}, {Mode::Kaleidoscope, tr("Kaleidoscope")},
+            {Mode::LaserShow, tr("Laser show")}, {Mode::Fireworks, tr("Fireworks")},
+            {Mode::Heartbeat, tr("Heartbeat")}, {Mode::DrumKit, tr("Drum kit")},
+            {Mode::Ocean, tr("Ocean")}, {Mode::Zigzag, tr("Zigzag")},
+            {Mode::Snake, tr("Snake")}, {Mode::LightTunnel, tr("Light tunnel")},
+            {Mode::DnaHelix, tr("DNA helix")}, {Mode::Glitch, tr("Glitch")},
             {Mode::PanCompass, tr("Panoramic compass")},
             {Mode::SceneCurtain, tr("Scene curtain")},
             {Mode::InkContour, tr("Ink contour")},
@@ -452,7 +492,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     headRow->addWidget(statusLine(head), 1);
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
-    rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors. Sound and screen effects each keep their own choice."));
+    rotate->setToolTip(tr("Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice."));
     auto *off = new QPushButton(tr("Live effects off"), head);
     off->setObjectName(QStringLiteral("liveOff"));
     off->setToolTip(tr("Stop the live effect: the keyboard shows its stored effect again."));
@@ -479,8 +519,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     auto *galleries = new QHBoxLayout;
     galleries->setSpacing(theme::GAP_S);
     QList<QPair<QToolButton *, Mode>> tiles;
-    QGroupBox *soundBox = nullptr, *screenBox = nullptr;
-    for (const bool sound : {true, false}) {
+    QGroupBox *soundBox = nullptr, *screenBox = nullptr;    for (const bool sound : {true, false}) {
         auto *box = new QGroupBox(sound ? tr("Sound effects") : tr("Screen effects"), page);
         box->setObjectName(sound ? QStringLiteral("soundEffects") : QStringLiteral("screenEffects"));
         (sound ? soundBox : screenBox) = box;
