@@ -505,6 +505,45 @@ int main(int argc, char **argv) {
         if (cores == 50) CHECK(t->tests.size() == 5 && t->seconds() == 50 * 24 + 730);  // over 44 cores: longer than 30 minutes
     }
     {
+        // A test preset takes the place of the built-in verification, with its own length.
+        const cotest::Preset preset{"Long", 2, {{"co", true, 10, false}, {"power", false, 3, false}, {"hop", true, 5, false}, {"sse", true, 4, true},
+                                                {"co", false, 120, false}}};
+        CHECK(preset.valid() && cotest::fromJson(cotest::toJson(preset)) == preset);
+        Search s(Mode::PerCore, Level::Fast, -30, cpu(4));
+        CHECK(s.setVerification(preset) && s.startVerification(QList<int>(8, -10)));
+        const auto t = s.next();
+        CHECK(t && t->what.contains("'Long'") && !s.setVerification(std::nullopt));
+        // 8 cores: 3 short cycles each (576 s of 600); 120 all-core cycles need two runs.
+        CHECK(t && t->tests.size() == 12 && t->tests[0].seconds == 576 && t->tests[0].args.contains("0,4,1,5,2,6,3,7"));
+        CHECK(t && t->tests[1].args == (QStringList{"allcore", "--load", "power", "--seconds", "180"}));
+        CHECK(t && t->tests[2].args == (QStringList{"percore", "--load", "hop", "--seconds", "300", "--cpus", "0,4,1,5,2,6,3,7"}));
+        CHECK(t && t->tests[3].args == (QStringList{"percore", "--load", "sse", "--seconds", "30", "--transitions", "--cpus", "0,4,1,5,2,6,3,7"}) && t->tests[3].seconds == 240);
+        CHECK(t && t->tests[4].seconds + t->tests[5].seconds == 7200 && t->tests[4].args.contains("100") && t->tests[5].args.contains("20"));
+        CHECK(t && t->seconds() == 2 * (576 + 180 + 300 + 240 + 7200) && t->seconds() == cotest::seconds(preset, 8));
+        CHECK(Search::estimateMinutes(Mode::PerCore, Level::Fast, 8, -10, {}, QList<int>(8, -10), preset) >= t->seconds() / 60);
+        // A resumed search runs the same tests, whatever became of the saved preset; a damaged copy is refused.
+        const auto again = Search::load(s.save());
+        CHECK(again && again->inFlight() && again->inFlight()->seconds() == t->seconds() && again->inFlight()->what == t->what);
+        QJsonObject damaged = s.save();
+        damaged["verification"] = QJsonObject{{"name", "Long"}};
+        CHECK(!Search::load(damaged));
+        s.report(Outcome{false, {0}});  // the rules of the verification stay: the named core backs off, the set runs again
+        const auto retry = s.next();
+        CHECK(retry && retry->perCore[0] == -9 && retry->perCore[1] == -10 && retry->tests.size() == 12);
+        // All-core: the confirmation. Only core switching with one undervolted core: the built-in tests, never none.
+        Search all(Mode::AllCore, Level::Fast, -30, cpu(2));
+        CHECK(all.setVerification(preset) && all.startVerification(QList<int>(4, -5)));
+        CHECK(all.next()->tests.size() == 12);
+        Search one(Mode::PerCore, Level::Fast, -30, cpu(2));
+        CHECK(one.setVerification(cotest::Preset{"Hop", 1, {{"hop", true, 5, false}}}) && one.startVerification({-5, 0, 0, 0}));
+        CHECK(one.next()->what.startsWith("30-minute"));
+        for (const cotest::Preset &bad : {cotest::Preset{"", 1, cotest::starter()}, cotest::Preset{"x", 0, cotest::starter()}, cotest::Preset{"x", 1, {}},
+                                          cotest::Preset{"x", 1, {{"hop", false, 5, false}}}, cotest::Preset{"x", 1, {{"rm", true, 5, false}}},
+                                          cotest::Preset{"x", 1, {{"co", true, 241, false}}}})
+            CHECK(!bad.valid() && !cotest::fromJson(cotest::toJson(bad)));
+        CHECK(cotest::seconds({"x", 1, cotest::starter()}, 8) == 576 + 180 + 120 + 300 + 480 + 120);
+    }
+    {
         // Only undervolted cores are loaded alone; excluded / stock cores are not.
         Search s(Mode::PerCore, Level::Fast, -30, cpu(2));
         startAll(s, -10);
