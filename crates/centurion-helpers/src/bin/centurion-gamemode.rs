@@ -1492,7 +1492,9 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     if superseded() { return false; }
     // 8. screen brightness — after the command (it may switch display mode / GPU and reset the backlight).
     if let Some(pct) = s["display"]["brightness"].as_u64().filter(|p| (1..=100).contains(p)) {
-        line("brightness", display::set_brightness(pct as u32));
+        let display_changed = s["display"]["refresh"].as_f64().is_some_and(|h| h > 0.0)
+            || ["mode", "scale", "hdr", "colorProfile"].iter().any(|k| !studio[*k].is_null());
+        line("brightness", if display_changed { display::set_brightness_after_display_change(pct as u32) } else { display::set_brightness(pct as u32) });
     }
 
     let (missing, later) = window_only(studio);
