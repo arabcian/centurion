@@ -5,6 +5,8 @@ curve (undervolt / overclock) or a VRAM clock offset is stable, by doing work wh
 known and counting every wrong bit. It sits next to the existing Memory test (`gui/src/memtest.*`,
 `gui/src/memtestbox.*`) and follows the same shape.
 
+Planned extensions (proposal, not implemented): [GPUSTRESS_VULKAN_PLAN_2026-12-25_TR.md](GPUSTRESS_VULKAN_PLAN_2026-12-25_TR.md).
+
 ## 0. Ground rules for the implementer
 
 - **Clean-room.** Write this from this document only. Do not read, copy or translate the source of any
