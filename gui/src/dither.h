@@ -53,6 +53,19 @@ inline const float *thresholds(int y, int channel = 0) {
     return table.data() + size_t((y + channel * 37) & (SIDE - 1)) * 2 * SIDE + size_t(channel * 53 % SIDE);
 }
 
+/// SIDE pixels between two rows, rounded. The highest sample is 255 and every threshold is below 1: no channel can
+/// leave its byte.
+inline void blend(QRgb *__restrict out, const std::array<const float *, 3> &a, const std::array<const float *, 3> &b,
+                  const std::array<const float *, 3> &noise, float t) {
+    int level[3][SIDE];
+    for (size_t c = 0; c < 3; ++c) {
+        const float *__restrict from = a[c], *__restrict to = b[c], *__restrict n = noise[c];
+        int *__restrict sum = level[c];
+        for (int x = 0; x < SIDE; ++x) sum[x] = int(from[x] + (to[x] - from[x]) * t + n[x]);
+    }
+    for (int x = 0; x < SIDE; ++x) out[x] = 0xff000000u | QRgb(level[0][x]) << 16 | QRgb(level[1][x]) << 8 | QRgb(level[2][x]);
+}
+
 /// `small` (Format_RGBX64) enlarged to `size`, smoothly, as an 8-bit picture without steps.
 inline QImage enlarge(const QImage &small, const QSize &size) {
     QImage full(size, QImage::Format_RGB32);
@@ -67,7 +80,7 @@ inline QImage enlarge(const QImage &small, const QSize &size) {
     for (int x = 0; x < w; ++x) columns[size_t(x)] = locate(x, w, sw);
     using Row = std::array<std::vector<float>, 3>;
     Row upper, lower;
-    for (Row *row : {&upper, &lower}) for (auto &channel : *row) channel.resize(size_t(w));
+    for (Row *row : {&upper, &lower}) for (auto &channel : *row) channel.resize(size_t(w + SIDE));
     const auto read = [&](Row &row, int y) {
         const auto *line = reinterpret_cast<const QRgba64 *>(small.constScanLine(std::min(y, sh - 1)));
         constexpr float SCALE = 255.0f / 65535.0f;
@@ -79,6 +92,8 @@ inline QImage enlarge(const QImage &small, const QSize &size) {
             row[2][size_t(x)] = SCALE * (float(a.blue()) + (float(b.blue()) - float(a.blue())) * t);
         }
     };
+    // Whole blocks of SIDE pixels, also past the right edge: a fixed count is what the compiler turns into vector code.
+    std::vector<QRgb> block(static_cast<size_t>(w + SIDE));
     int held = -1;
     for (int y = 0; y < h; ++y) {
         const auto [first, t] = locate(y, h, sh);
@@ -88,18 +103,11 @@ inline QImage enlarge(const QImage &small, const QSize &size) {
             read(lower, first + 1);
             held = first;
         }
-        auto *line = reinterpret_cast<QRgb *>(full.scanLine(y));
         const float *nr = thresholds<Pattern::Ground>(y, 0), *ng = thresholds<Pattern::Ground>(y, 1), *nb = thresholds<Pattern::Ground>(y, 2);
-        for (int from = 0; from < w; from += SIDE) {
-            const int count = std::min(SIDE, w - from);
-            const float *r0 = upper[0].data() + from, *g0 = upper[1].data() + from, *b0 = upper[2].data() + from;
-            const float *r1 = lower[0].data() + from, *g1 = lower[1].data() + from, *b1 = lower[2].data() + from;
-            QRgb *out = line + from;
-            // The highest sample is 255 and every threshold is below 1: no channel can leave its byte.
-            for (int x = 0; x < count; ++x)
-                out[x] = 0xff000000u | QRgb(int(r0[x] + (r1[x] - r0[x]) * t + nr[x])) << 16
-                         | QRgb(int(g0[x] + (g1[x] - g0[x]) * t + ng[x])) << 8 | QRgb(int(b0[x] + (b1[x] - b0[x]) * t + nb[x]));
-        }
+        for (int from = 0; from < w; from += SIDE)
+            blend(block.data() + from, {upper[0].data() + from, upper[1].data() + from, upper[2].data() + from},
+                  {lower[0].data() + from, lower[1].data() + from, lower[2].data() + from}, {nr, ng, nb}, t);
+        std::copy_n(block.data(), w, reinterpret_cast<QRgb *>(full.scanLine(y)));
     }
     return full;
 }
