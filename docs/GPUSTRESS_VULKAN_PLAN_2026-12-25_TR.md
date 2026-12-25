@@ -1,0 +1,181 @@
+# GPU stres testi: Vulkan genişletme planı (2026-12-25)
+
+Kapsam: `centurion-gpustress` aracının, grafik sahnesi olmadan, yalnızca Vulkan compute ile ve üreticiden
+bağımsız biçimde güçlendirilmesi. Mevcut davranışın tanımı [GPUSTRESS.md](GPUSTRESS.md)'dedir; bu belge
+onun üstüne kurulacak **öneridir, henüz hiçbir maddesi uygulanmadı**.
+
+## Özet
+
+1. **En büyük eksik gerilim düşümü (di/dt) testi.** Bugünkü `core` testi neredeyse sabit güç çeken, bellek
+   beklemeyen bir döngü. Gerçek GPU ölçümlerine göre en yüksek gerilimi isteyen programlar bunlar değil,
+   çekirdeklerin *birlikte* bellek bekleyip birlikte uyandığı programlar (B1). Yani `core` testinden geçen bir
+   undervolt oyunda düşebilir.
+2. **Referanssız, sonucu önceden bilinen float testi mümkün.** Vulkan'ın kesinlik kuralları buna izin veriyor
+   (B4); prototip CPU sürücüsünde denendi (bölüm 3).
+3. **VRAM testi hızlı kartlarda büyük olasılıkla boşa bekliyor** ve ölçtüğü hızı bildirmiyor. Oysa hız kaybı,
+   donanımın gizlediği bellek hatalarının dışarıdan görülebilen belirtisi olabilir.
+4. **Intel GPU kilitlenmesi sayılmıyor**, AMD ve Intel'de saat/güç/sıcaklık kaydedilmiyor.
+
+Önerilen ilk iş paketi: **A1, A2, A3, K1, K3** (bölüm 6, Faz 1 ve 2).
+
+## Clean-room notu (uygulamadan önce okuyun)
+
+GPUSTRESS.md §0, uygulayanın başka GPU test araçlarının kaynağını okumamasını ister. Bu planı yazan oturum,
+bu kuralı görmeden önce memtest_vulkan, gpu-burn, gpu-auto-optimizer ve ROCm Validation Suite'in bazı kaynak
+dosyalarını okudu. Bu nedenle:
+
+- Planın dayanağı olarak yalnızca makaleler, Vulkan standardı, çekirdek belgeleri ve bu deponun kodu
+  gösterildi. O araçlardan kod, sabit ya da parametre alınmadı.
+- Shader'ları **o kaynakları okumamış yeni bir oturum** yalnızca GPUSTRESS.md ve bu belgeyle yazmalı.
+  Kuralı gevşetmek proje sahibinin kararıdır.
+
+## 1. Mevcut durum
+
+| Konu | Bugün | Değerlendirme |
+|---|---|---|
+| Cihaz seçimi | PCI adresiyle, asla "ilk cihaz" değil (`device.rs`) | Sağlam, korunmalı |
+| VRAM desenleri | 5 desen, beklenen değer adresten hesaplanıyor (`vram.wgsl`) | Sağlam; kopya tutmuyor |
+| Çökme kaydı | `running` kaydı, sonraki açılışta `crashed` olur (`gpustress.cpp`) | Sağlam |
+| Hata enjeksiyonu | `fault-inject` özelliği ve lavapipe testi | Sağlam; her yeni teste uygulanmalı |
+| `core` işlem karışımı | Kaynakta şerit başına 9 işlemin 1'i FMA, kalanı tamsayı, toplama, çarpma ve dönüşüm (`core.wgsl`) | Güç yükü için zayıf aday |
+| `core` güç profili | Belleğe yalnızca sonda yazıyor, içeride bekleme yok | Gerilim düşümünü zorlamıyor (B1) |
+| `core` referansı | GPU'nun kendi ilk iki çalıştırması | İkisinde de aynı çıkan hata görülmez |
+| Gönderim | Her dispatch'ten sonra fence beklenir (`ctx.rs` `submit`) | İşler arasında boşluk; VRAM'de önemli (aşağıda) |
+| VRAM hızı | `bytes_checked` var, GB/s yok | Gizli hata belirtisi kaçıyor |
+| Ölçümler | Yalnızca NVML; yalnızca çekirdek saati (`gpustressbox.cpp` `clock(0)`) | AMD/Intel yok; VRAM testinde bellek saati bilinmiyor |
+| Çekirdek olayları | `xid` ve `amdgpu` sayılıyor (`gpustress.cpp` `isGpuFault`) | Intel kilitlenmesi `igpu` türüyle geliyor (`eventinfo.cpp`), sayılmıyor |
+
+**VRAM boşluğu, hesap (ölçüm değil):** 256 MiB'lik bir parça 500 GB/s hızda yaklaşık 0,54 ms sürer. Gönderip
+fence bekleme turu 0,1 ms ise zamanın yaklaşık %16'sı boş geçer. Gerçek değer A1 ile ölçülmelidir.
+
+**Taban çizgisi:** `experimental` 8180a0e5 üzerinde `cargo test --release -p centurion-gpustress`, lavapipe
+ile 7/7 geçti; `--features fault-inject` ile de 7/7 geçti. Gerçek GPU'da ölçüm yapılmadı.
+
+## 2. Araştırma bulguları
+
+| No | Bulgu | Kaynak | Bizim için sonucu |
+|---|---|---|---|
+| B1 | En düşük kararlı gerilimi (Vmin) belirleyen asıl etken di/dt düşümü. Büyük düşüm için iki koşul: duraklama ve duraklamanın çekirdekler arasında eşzamanlı olması. Bellek ağırlıklı programlar bunu sağlar; hesap ağırlıklılar ya sabit güç çeker ya da eşzamansız duraklar | Leng, MICRO 2015 (Fermi/Kepler ölçümü) | **K3** ayrı ve öncelikli bir test |
+| B2 | Aynı çalışmada işler arası geçiş ve işin başlangıcı ana neden *değil*; etki işin içinden geliyor | Leng, MICRO 2015 | Yükü dışarıdan aç/kapa yapmak (**K4**) K3'ün yerini tutmaz |
+| B3 | Güç ağında iki rezonans bölgesi: HPCA 2015 modelinde ~100 ve ~1 MHz, HPCA 2026 modelinde 35 ve 1,5 MHz. Rezonanstaki yük, olağan işlere göre 2 kata kadar büyük düşüm yaratıyor | Leng, HPCA 2015; Jiang, HPCA 2026 | K3'ün periyodu taranmalı; tek sabit değer karttan karta tutmaz |
+| B4 | `OpFAdd`, `OpFSub`, `OpFMul` ve dönüşümler doğru yuvarlanır; sonuç tam temsil edilebiliyorsa aynen döner. `Fma` birleşik olmak zorunda değil, `x*y+z` kesinliğini devralır | Vulkan belirtimi, SPIR-V ortam eki | **K1**: tüm ara değerler 2^24'ü aşmazsa sonuç her uyumlu GPU'da aynıdır |
+| B5 | ABFT sağlama toplamı, gerçek arızalı GPU'larda sessiz hataları güvenilir biçimde yakalayamadı; belirlenimci yeniden hesaplama kullanıldı | Ma ve ark., arXiv 2502.12340 | Sonuçlar kelime kelime karşılaştırılmaya devam etmeli |
+| B6 | Sıcaklık 40 °C'den 70 °C'ye çıkınca Vmin yaklaşık 0,02 V yükseldi | Leng, MICRO 2015 | Isınmadan verilen "geçti" zayıf kanıt; sıcaklık kaydedilmeli |
+| B7 | Tam yükte kart en yüksek saatinde değildir; hata %40-60 yükte çıkabilir | OCCT geliştiricisi (üretici iddiası) | **K4** ara yükleri de kapsamalı |
+| B8 | Yazmaç işine önbellek ve bellek erişimi eklemek toplam gücü artırıyor; fazlası bekleme yaratıp düşürüyor | FIRESTARTER 2 (CPU ölçümü) | **K2** karışımı ayarlanabilir olmalı; GPU'da ölçülmeli |
+| B9 | GDDR6'da veri yolu ters çevirme (DBI) ve CRC var | Micron TN-ED-03 | Tümü 0 / tümü 1 deseni hatta beklenen geçişi yaratmayabilir. CRC hatasında yeniden deneme yapıldığı ikincil kaynaklarda geçiyor, birincil kaynakla doğrulanamadı |
+| B10 | Sürücü sınırları: amdgpu kuyruk zaman aşımı 2000 ms; Intel xe iş zaman aşımı 5000 ms, öncelik devri 640 ms | Linux çekirdek belgeleri ve Kconfig | Gönderim hedefi 100 ms kalmalı, üst sınır 500 ms'den 250 ms'ye inmeli |
+
+## 3. K1 prototipinin sonucu
+
+Her adımda 32 bitlik durumdan `a < 2^12`, `b < 2^12`, `c < 2^13` alınır, `f32` ile `a*b+c` hesaplanır.
+En büyük değer `4095² + 8191 = 2^24` olduğundan çarpım da toplam da tamdır; FMA'nın birleşik olup olmaması
+sonucu değiştirmez. Aynı değer shader içinde tamsayı birimiyle de hesaplanıp karşılaştırılır.
+
+| Deney | Sonuç |
+|---|---|
+| CPU: tüm `a, b` çiftleri, 4 farklı `c`, birleşik ve ayrı işlem | 0 hata |
+| lavapipe: 65 536 iş öğesi × 4096 adım (268 milyon) | Float/tamsayı uyuşmazlığı 0; yalnızca tamsayı kullanan CPU hesabından farklı kelime 0 |
+
+Bu, yöntemin doğru olduğunu gösterir; **gerçek bir GPU'da hata yakalama gücünü göstermez**. Prototip depoya
+eklenmedi.
+
+## 4. Öneri tablosu
+
+Emek: K = küçük, O = orta, B = büyük. Öncelik: P0 en yüksek.
+
+### 4a. Test çekirdekleri
+
+| No | Test | Neyi zorlar | Nasıl | Hatayı nasıl bulur | Kabul ölçütü | Emek | Öncelik |
+|---|---|---|---|---|---|---|---|
+| **K1** | Bilinen sonuç (`exact`) | f32 çarpma/toplama, tamsayı, dönüşüm yolları | Bölüm 3'teki adım, bağımlı zincir | Shader içinde float/tamsayı karşılaştırması; ayrıca CPU'da hesaplanan örnek öğeler. **Referans gerekmez** | lavapipe'da 0 hata; enjekte edilen tek bit bulunur; NVIDIA, AMD, Intel'de stokta 0 hata | K | **P0** |
+| **K2** | Güç (`power`) | Sürekli güç, ısı, güç sınırındaki eğri noktası | Yazmaçlarda çok sayıda bağımsız f32 FMA zinciri; ayarlanabilir önbellek/VRAM okuma payı. Kısa taramayla en yüksek güç (ölçüm yoksa iş hızı) seçilir | GPU'da referansla kelime kelime (mevcut yöntem) | Aynı kartta ortalama güç, bugünkü `core`'dan yüksek; değilse eklenmez | O | P1 |
+| **K3** | Gerilim düşümü (`droop`) | Ani akım değişimi, undervolt sınırı | İş içinde dönüşüm: yoğun hesap → son düzey önbellekten büyük tabloda bağımlı okumalar → `workgroupBarrier` → yeniden hesap. Hesap uzunluğu 16-8192 adım, okuma 1-8 arasında logaritmik taranır | Tablo tam periyotlu bir doğrusal eşlik üreteci olduğundan okuma zincirinin sonu CPU'da hesaplanabilir; hesap kısmı K1 adımı | Aynı eğride `core` geçerken K3'ün hata verdiği en az bir gerçek kart. Bulunamazsa süre payı düşürülür | O | **P0** |
+| **K4** | Yük geçişi (`step`) | Saat/gerilim geçişleri, ara yük | Değişen iş büyüklüğü (%10-100) ve 1-200 ms rastgele boşluk; sabit tohum, yani tekrarlanabilir | Her parça K1 ile doğrulanır | Kaydedilen saat aralığı K2'ninkinden geniş | K | P1 |
+| **K5** | Önbellek (`cache`) | Workgroup belleği, L1/L2 | Paylaşılan bellekte ve önbelleğe sığan tamponda adres desenli yaz/karıştır/oku | Değer adresten hesaplanır | lavapipe ve enjeksiyon testi | K | P2 |
+| **K6** | Dallanma (`branch`) | Denetim akışı | Veriye bağlı dal ve döngü sayısı. B1 kaynağında dallanmalı programlar undervolt'ta sonuç hatasından çok çöküşe yatkın | CPU'da hesaplanabilen tamsayı sonuç; çöküş `running` kaydıyla | Enjeksiyon testi | K | P2 |
+| **V1** | VRAM: tek geçişte denetle ve ters yaz | Bellek veri yolu, oku-yaz dönüşü | Kelimeyi oku, denetle, tersini yaz; sonraki geçişte ters yönden | Değer adresten hesaplanır | Geçiş başına süre bugünkünden kısa; enjeksiyon testi | O | P1 |
+| **V2** | VRAM: dağınık erişim | Adres hatları, satır değişimi | Tüm alanı tam kapsayan eşlik üreteci sırasıyla | Aynı | Her kelimeye tam bir kez dokunduğu testle kanıtlanır | K | P2 |
+| **V3** | VRAM: bekletme | Hücre tutma, yenileme | Doldur, K2 ile ısıtırken 30-60 s bekle, denetle | Aynı | Enjeksiyon testi | K | P2 |
+| **V4** | Birleşik (`combo`) | Isınmış bellek, ortak güç bütçesi | VRAM dolu ve denetlenirken araya K2/K3 parçaları | İki yöntem birlikte | Bellek sıcaklığı ya da toplam güç yalnız VRAM testinden yüksek | O | P1 |
+| **X1** | f16, int8, matris birimleri, f64 | Üreticiye özgü birimler | Yalnızca cihaz özelliği bildirirse; yoksa atlanır ve "sınanmadı" yazılır | Tam temsil edilebilen tamsayılarla K1 yöntemi | Desteklemeyen cihazda davranış değişmez | B | P3 |
+
+### 4b. Altyapı
+
+| No | İş | Gerekçe | Yapılacak | Kabul ölçütü | Emek | Öncelik |
+|---|---|---|---|---|---|---|
+| **A1** | Boşluksuz gönderim | İşler arasında GPU boş kalıyor | Sırada 2-3 gönderim, her birine ayrı sonuç tamponu; VRAM'de birçok parça tek gönderimde (hedef 50-100 ms). K4 bilerek boşluk bırakır | Zaman damgasıyla ölçülen doluluk %98 üstü | O | **P0** |
+| **A2** | Olay sayımını cihaza bağlama | Intel kilitlenmesi sayılmıyor; `amdgpu` olayı ise hangi GPU test edilirse edilsin sayılıyor | `list` çıktısındaki `vendor_id` GUI'ye alınır; `igpu` yalnızca Intel, `amdgpu` yalnızca AMD, `xid` yalnızca NVIDIA testinde sayılır. `gpustress_test.cpp:66` bugün `igpu`'nun sayılmadığını bekliyor, bilerek değiştirilmeli | Üretici × olay türü tablosunun tamamı test edilir | K | **P0** |
+| **A3** | Süre üst sınırı | xe öncelik devri 640 ms (B10) | Tek dispatch için kabul üst sınırı 500 → 250 ms | Kalibrasyon birim testi | K | **P0** |
+| **A4** | AMD ve Intel ölçümü | B6; bugün yalnızca NVML | amdgpu: `power1_average` / `power1_input`, `freq1_input` (çekirdek), `freq2_input` (bellek), `gpu_busy_percent`. xe: `energy1_input` farkından güç, `act_freq`. i915: `rps_act_freq_mhz`. Olmayan alan boş kalır, uyuyan GPU okunmaz (`hwmonSafe`) | Sahte sysfs ağacıyla test | O | P1 |
+| **A5** | Bellek saati | VRAM testinin hangi saatte yapıldığı bilinmiyor | NVML `clock(2)` ve A4; ayrı `mem_mhz` alanı (`mhz` çekirdek saati olarak kalır, planlayıcı onu okuyor) | Eski kayıtlar okunmaya devam eder | K | P1 |
+| **A6** | VRAM hızı | B9: bellek saati artarken hız düşüyorsa gizli hata olabilir | `progress` / `end` satırına `gbps`; GUI aynı kartın önceki sonuçlarıyla karşılaştırır. **Uyarıdır, "kaldı" kararı vermez** | A1'den sonra art arda ölçümler %2 içinde | K | P1 |
+| **A7** | Hata özeti | 200 satır sınırından sonra ayrıntı kayboluyor | Beklenen ^ okunan için 32 bitlik sayaç, tek bit oranı, adres aralığı | Bilinen enjeksiyonla doğrulanır | K | P2 |
+| **A8** | Stok referansı | Kararsız kartta alınan referans hatalı olabilir | K2 için sabit tekrar sayısı ve tohum; stok eğride alınan özet, cihaz + sürücü + shader kimliğiyle saklanır | Kimlik değişince referans geçersiz sayılır | O | P2 |
+| **A9** | Test sürümü | Eski, zayıf "geçti" yeni testle eşdeğer sayılmamalı | Kayda `suite` alanı ve test başına süre/hata; `uvevidence.cpp` eski kaydı daha zayıf kanıt sayar | Planlayıcı testleri | K | P1 |
+
+## 5. Uyumluluk
+
+`centurion-gpustress core --device <pci> --seconds <s>` iki yerden çağrılıyor: GUI ve root ile çalışan
+`intel_uv_search.rs` (saniye değeri 5-600). Ayrıca `uvevidence.cpp` yalnızca `mode == "core"` kaydını kanıt
+sayıyor. Bu yüzden:
+
+- `core` ve `vram` komutları, çıkış kodları ve mevcut JSON alanları **aynen kalır**; yalnızca alan eklenir.
+- Tek testi seçmek için `--load exact|power|droop|step|cache|branch|mix` eklenir. Varsayılan `mix`'tir;
+  bugünkü çekirdek, K2 onun yerini alana kadar `--load classic` olarak kalır.
+- `mix` dilimlere ayrılır: dilim süresi `min(15 s, süre / 4)`. Böylece 5 saniyelik arama adımı da her türü görür.
+
+| `core` profili | exact | power | droop | step |
+|---|---|---|---|---|
+| Hızlı (≤ 60 s) | %20 | %20 | %40 | %20 |
+| Standart (10 dk) | %10 | %30 | %40 | %20 |
+| Uzun (30-60 dk) | %10 | %35 | %35 | %20 |
+
+Paylar başlangıç varsayımıdır; hangi testin gerçek kartlarda önce hata verdiği ölçülünce değiştirilmelidir.
+
+## 6. Fazlar
+
+| Faz | İçerik | Bitti sayılması için |
+|---|---|---|
+| 1. Temel | A1, A2, A3, K1 | Tüm testler ve enjeksiyon testleri geçer; en az bir gerçek GPU'da doluluk ölçülür |
+| 2. Undervolt | K3, K4, `mix`, A9 | Bilinen kararsız bir eğride eski ve yeni `core`'un hata bulma süresi karşılaştırılır |
+| 3. Güç ve bellek | K2, V1, V4, A4, A5, A6 | NVIDIA, AMD ve Intel'den en az birer ölçüm |
+| 4. Kapsam | K5, K6, V2, V3, A7, A8, X1 | Her madde kendi ölçütüyle |
+
+Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnini ve `centurion_tr.ts`
+çevirisini aynı değişiklikte günceller.
+
+## 7. Şimdilik yapılmayacaklar
+
+| Fikir | Neden |
+|---|---|
+| Grafik sahnesi | Bu aşamanın kapsamı dışında. Bedeli: rasterizer, ROP, doku ve RT birimleri sınanmaz; "geçti" metni bunu söylemeli |
+| Yalnızca sağlama toplamıyla denetim | B5 |
+| Rezonansı tutturduğunu iddia etmek | Kart başına gerilim ölçümü olmadan bilinemez; yalnızca tarama yapılır |
+| Saat, eğri veya güç sınırı değiştirmek | Araç yalnızca yük bindirir (GPUSTRESS.md §0) |
+| CUDA | Önce Vulkan; ileride isteğe bağlı ek |
+
+## 8. Riskler ve açık sorular
+
+- **Eski kanıt:** B1, B2 ve B6 Fermi/Kepler dönemine ait. Güncel kartlarda düşüm önleyici devreler sonucu
+  değiştirebilir; K3'ün kabul ölçütü bu yüzden gerçek karttır.
+- **Çöküş artabilir:** K3 ve K4 kararsız eğride makineyi kilitleyebilir. `running` kaydı bunu yakalar; GUI
+  metni işi kaydetmeyi önermeli.
+- **naga sürümü:** Kullanılan 22.1 `f16` desteklemiyor. 31.0.1'de `SHADER_FLOAT16` ve `COOPERATIVE_MATRIX`
+  var, ama Rust 1.87 istiyor (crate bugün 1.77). Yalnızca X1 için gerekli.
+- **Derleyici iyileştirmesi:** Sürücü K1'deki iki hesabı birleştirirse float/tamsayı karşılaştırması anlamsız
+  kalabilir. Bu nedenle CPU'da hesaplanan örnekler zorunludur.
+- **Karar gerekli:** Clean-room kuralı korunacak mı, uygulamayı hangi oturum yapacak?
+
+## 9. Kaynaklar
+
+- Leng ve ark., *Safe Limits on Voltage Reduction Efficiency in GPUs*, MICRO 2015: <https://www.cs.sjtu.edu.cn/~leng-jw/resources/Files/leng15micro-gpuvminexp.pdf>
+- Leng ve ark., *GPU Voltage Noise*, HPCA 2015: <https://cs.sjtu.edu.cn/~leng-jw/resources/Files/lenghpca15-gpuvnoise.pdf>
+- Jiang ve ark., *Exploration of LLM Workload Reliability based on di/dt Effects and Voltage Droops*, HPCA 2026: <https://utw10244.utweb.utexas.edu/pubs/jiang_hpca26.pdf>
+- Ma ve ark., *Understanding Silent Data Corruption in LLM Training*: <https://arxiv.org/abs/2502.12340>
+- *FIRESTARTER 2*: <https://arxiv.org/abs/2108.01470> (yalnızca arama özetinden)
+- Vulkan belirtimi, SPIR-V ortam eki: <https://github.com/KhronosGroup/Vulkan-Docs/blob/main/appendices/spirvenv.adoc>
+- amdgpu modül parametreleri: <https://docs.kernel.org/gpu/amdgpu/module-parameters.html>; ölçüm dosyaları: <https://docs.kernel.org/gpu/amdgpu/thermal.html>
+- Intel xe varsayılanları: <https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/xe/Kconfig.profile>
+- Micron TN-ED-03 (GDDR6): <https://mouser.com/pdfDocs/tned03_gddr6-4.pdf>
+- OCCT, uyarlanabilir GPU testi: <https://www.ocbase.com/news/occt-gpu-stress-testing-modern-adaptive-approach>
