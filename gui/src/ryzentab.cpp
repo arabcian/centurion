@@ -792,6 +792,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         auto *foot = new QHBoxLayout;
         foot->setContentsMargins(theme::GAP_S, 0, theme::GAP_S, theme::GAP_S);
         static_cast<QBoxLayout *>(curvePage_->layout())->addLayout(foot);
+        trial_->fitBar();
         foot->addWidget(new pageparts::ActionBar(pageparts::strip({bReset, msrOn_, recordButton_}, theme::GAP_M),
                                                                  new pageparts::Keys(bClear, bCores, previewCores), trial_));
     } else {
