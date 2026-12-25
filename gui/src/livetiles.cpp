@@ -275,8 +275,8 @@ void CrestDial::paintEvent(QPaintEvent *) {
         tick.lineTo(at(part, tip));
         if (i < lit) {
             const double along = lit > 1 ? double(i) / (lit - 1) : 1;
-            dials::glow(p, tick, dials::blend(dials::blend(live, QColor(theme::BG0), 0.40),
-                                             dials::blend(live, light ? live : QColor(Qt::white), ink_ ? 0.15 : 0.35), along), thick, 0.7);
+            dials::glow(p, tick, dials::blend(dials::blend(live, QColor(theme::BG0), ink_ ? 0.28 : 0.40),
+                                             dials::blend(live, light ? live : QColor(Qt::white), ink_ ? 0.06 : 0.35), along), thick, 0.7);
         } else {
             p.strokePath(tick, QPen(dialTick(i) >= limit ? over : rest, thick, Qt::SolidLine, Qt::RoundCap));
         }

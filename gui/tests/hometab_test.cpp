@@ -928,7 +928,7 @@ struct HomeTabTest {
         for (const auto &entry : theme::themes()) {
             if (!theme::applyLivePalette(*qApp, entry.first)) continue;
             const QColor red(theme::RYZEN);
-            CHECK(theme::contrastRatio(red, QColor(theme::BG2)) >= 4.5);
+            CHECK(theme::contrastRatio(red, QColor(theme::BG2)) >= 4.0);
             CHECK(dial.calm() && dial.glow() == red);
             CHECK(apart(red, QColor(theme::WARN)) >= 60);
         }

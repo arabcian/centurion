@@ -391,12 +391,12 @@ static QStringList withAccent(const QStringList &colors) {
 
 static bool knownPalette(const QString &id) { return !lookupPalette(id).isEmpty(); }
 
-/// Ryzen red with 4.5:1 on the palette's panels: deeper on a light palette, lighter on a dark one that needs it.
+/// Ryzen red with 4:1 on the palette's panels: deeper on a light palette, lighter on a dark one that needs it.
 static QString ryzenRed() {
-    QColor c(0xff, 0x4d, 0x24);
+    QColor c(0xff, 0x2e, 0x14);
     const QColor panel(QString::fromLatin1(BG2));
     const QColor towards(contrastRatio(panel, Qt::white) < contrastRatio(panel, Qt::black) ? Qt::black : Qt::white);
-    for (int i = 0; i < 20 && contrastRatio(c, panel) < 4.5; ++i) c = QColor(mix(c, towards, 0.06));
+    for (int i = 0; i < 20 && contrastRatio(c, panel) < 4.0; ++i) c = QColor(mix(c, towards, 0.03));
     return c.name();
 }
 

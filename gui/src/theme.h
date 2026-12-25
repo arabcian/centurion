@@ -29,7 +29,7 @@ inline const char *BG0 = "#151c26", *BG1 = "#1f2834", *BG2 = "#252f3c", *BG3 = "
     *INFO = "#84b4d8", *PURPLE = "#bba3e0";
 /// Ryzen red, for the readings of an AMD processor. Not a palette colour: worked out from the active palette so
 /// that it stays readable there, with a stable address like the tokens above. Orange enough to stand apart from DANGER.
-inline const char *RYZEN = "#ff4d24";
+inline const char *RYZEN = "#ff2e14";
 inline constexpr int FONT_PT = 9, RADIUS = 14;
 /// Experimental layout scale, on a 4 px grid: margins and gaps in the Experimental
 /// shell and pages use these names, not literals. Classic keeps its own values.
