@@ -400,11 +400,13 @@ impl Drop for Restore<'_> {
 /// line ({"ok", "streaming", "lamps", "min_update_us"}, with `--layout` also "layout": [[id, x_um, y_um,
 /// key_usage], ..]), then reads frames from stdin, one per line
 /// (see `parse_frame`), and shows the newest one at most once per the controller's minimum update
-/// interval (frames arriving faster are dropped, so the colours never lag behind). Nothing is written
+/// interval (frames arriving faster are dropped, so the colours never lag behind). With `--pace` it asks for each
+/// frame with a line {"ok", "due"} just before it can send one, so the writer draws it from its newest input
+/// instead of handing over a frame that then waits. Nothing is written
 /// to the controller's profile store. Ends at EOF or on a bad frame, with the final status line;
 /// autonomous mode (the stored effect) comes back on return, on SIGTERM / SIGINT / SIGHUP / SIGPIPE,
 /// and on abort (panics abort in release builds). Only SIGKILL leaves the lamps as last drawn.
-pub fn stream(include_layout: bool) -> Value {
+pub fn stream(include_layout: bool, pace: bool) -> Value {
     if let Some(error)=crate::machine::rgb_firmware_controlled(crate::machine::info()) {
         return json!({"ok":false,"error":error});
     }
@@ -427,6 +429,7 @@ pub fn stream(include_layout: bool) -> Value {
         Ok(user_stream) => status["user_stream"] = json!(user_stream),
         Err(e) => return json!({"ok": false, "error": format!("could not drop lighting stream privileges: {e}")}),
     }
+    if pace { status["paced"] = json!(true); }
     if include_layout {
         status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y, u32::from(lamp.key)]).collect::<Vec<_>>());
     }
@@ -438,7 +441,7 @@ pub fn stream(include_layout: bool) -> Value {
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
     // HID Usage Tables §26.10.1 also requires this interval before the first
     // update after autonomous mode is disabled.
-    let mut last_update = Instant::now();
+    let mut pacing = Pacing::new(interval, Instant::now());
     crate::emit(&status);
 
     // Keep one latest frame even when the writer is faster than the controller.
@@ -461,23 +464,78 @@ pub fn stream(include_layout: bool) -> Value {
     });
     let (state, changed) = &*latest;
     let mut shown = 0u64;
+    let mut on_lamps: Option<(Vec<Rgb>, Instant)> = None;
     loop {
-        let mut slot = changed.wait_while(state.lock().unwrap(), |(frame, eof)| frame.is_none() && !*eof).unwrap();
+        let mut slot = state.lock().unwrap();
+        if pace {
+            // Nothing is asked for earlier; the writer's end is still noticed at once.
+            let early = pacing.due().saturating_duration_since(Instant::now());
+            (slot, _) = changed.wait_timeout_while(slot, early, |(frame, eof)| !*eof && !matches!(frame, Some(Err(_)))).unwrap();
+            if slot.0.is_none() && !slot.1 {
+                drop(slot);
+                crate::emit(&json!({"ok": true, "due": true}));
+                slot = state.lock().unwrap();
+            }
+        }
+        slot = changed.wait_while(slot, |(frame, eof)| frame.is_none() && !*eof).unwrap();
         if slot.0.is_none() { break; }
-        let remaining = interval.saturating_sub(last_update.elapsed());
+        let remaining = pacing.start().saturating_duration_since(Instant::now());
         if !remaining.is_zero() {
             (slot, _) = changed.wait_timeout_while(slot, remaining, |(frame, _)| frame.as_ref().is_some_and(Result::is_ok)).unwrap();
         }
         let Some(frame) = slot.0.take() else { break; };
         drop(slot);
         let colors = match frame { Ok(c) => c, Err(m) => return json!({"ok": false, "error": m, "frames": shown}) };
-        if let Err(e) = a.show(&positions, &colors) { return merge(la_err(e), json!({"frames": shown})); }
-        last_update = Instant::now();
+        // Every lamp again now and then, should the controller ever have missed one.
+        let known = on_lamps.as_ref().filter(|(_, whole)| whole.elapsed() < WHOLE_FRAME_EVERY);
+        let started = Instant::now();
+        let sent = a.frame(&positions, &colors, known.map(|(c, _)| c.as_slice())).and_then(|reports| {
+            let Some((last, first)) = reports.split_last() else { return Ok(Duration::ZERO); };
+            first.iter().try_for_each(|r| a.send(r))?;
+            let sending = started.elapsed();
+            // The last report shows the frame: that is what may happen once per interval.
+            std::thread::sleep(pacing.ready().saturating_duration_since(Instant::now()));
+            let completing = Instant::now();
+            a.send(last)?;
+            Ok(sending + completing.elapsed())
+        });
+        match sent {
+            Ok(sending) => pacing.shown(Instant::now(), sending),
+            Err(e) => return merge(la_err(e), json!({"frames": shown})),
+        }
+        let whole = known.map_or(started, |(_, whole)| *whole);
+        on_lamps = Some((colors, whole));
         shown += 1;
     }
     if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown})); }
     restore.0 = None;
     json!({"ok": true, "frames": shown})
+}
+
+/// All lamps are sent, not only the changed ones, this often.
+const WHOLE_FRAME_EVERY: Duration = Duration::from_secs(2);
+/// How long before it can send a frame the helper asks for it: the writer draws it and hands it over in this time.
+const DRAW_TIME: Duration = Duration::from_millis(4);
+
+/// When the next frame is asked for, sent and shown. The controller's minimum interval lies between two "update
+/// complete" flags (HID Usage Tables §26.11), so the reports before the flag go out while it still runs.
+struct Pacing {
+    interval: Duration,
+    last: Instant,
+    /// How long a frame takes to send: the slowest of the recent ones, sinking slowly.
+    sending: Duration,
+}
+impl Pacing {
+    fn new(interval: Duration, now: Instant) -> Self { Pacing { interval, last: now, sending: Duration::ZERO } }
+    /// The earliest moment the next frame may be shown.
+    fn ready(&self) -> Instant { self.last + self.interval }
+    /// When sending has to start for the frame to be complete then.
+    fn start(&self) -> Instant { self.last + self.interval.saturating_sub(self.sending) }
+    fn due(&self) -> Instant { self.last + self.interval.saturating_sub(self.sending + DRAW_TIME) }
+    fn shown(&mut self, now: Instant, sending: Duration) {
+        self.last = now;
+        self.sending = sending.max(self.sending * 9 / 10);
+    }
 }
 
 fn drop_stream_privileges() -> std::io::Result<bool> {
@@ -570,6 +628,23 @@ mod tests {
         assert!(effect_from_json(&json!({"type": 11, "speed": 4, "keys": [1]})).is_err());
         assert!(effect_from_json(&json!({"type": 11, "colors": ["zz0000"], "keys": [1]})).is_err());
         assert_eq!(effect_from_json(&json!({"type": 2, "keys": [1]})).unwrap().color_mode, 0);
+    }
+
+    #[test]
+    fn frames_are_paced_by_what_the_controller_shows() {
+        let ms = Duration::from_millis;
+        let t = Instant::now();
+        let mut p = Pacing::new(ms(32), t);
+        assert_eq!((p.due(), p.start(), p.ready()), (t + ms(28), t + ms(32), t + ms(32)));
+        // Sending takes 10 ms: it starts that much earlier, and the frame is asked for before that.
+        p.shown(t + ms(32), ms(10));
+        assert_eq!((p.due(), p.start(), p.ready()), (t + ms(50), t + ms(54), t + ms(64)));
+        // One quick frame does not make the next one late.
+        p.shown(t + ms(64), ms(1));
+        assert_eq!(p.start(), t + ms(87));
+        // Sending that takes longer than the interval starts at once.
+        p.shown(t + ms(100), ms(50));
+        assert_eq!((p.due(), p.start(), p.ready()), (t + ms(100), t + ms(100), t + ms(132)));
     }
 
     #[test]
