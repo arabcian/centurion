@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration
+- **A new calibration window:** leave everything to the automatic choice, or tick the groups to measure. Bars show which groups need data
+  most, and one key picks them. Depth, situations, warm runs, disk writing, the final check and more can be set.
+- **Fixed:** *Calibrate now* did nothing visible while a preset was active. It now asks to return to the defaults first, starts, and can
+  apply the preset again at the end. When a calibration ends early, a window says why.
+- **Fans:** a calibration no longer sets the fans to full speed by itself. It is a choice in the window (`--fan-max`).
+- Up to 12 sessions in one go, with the time left on the status line.
+- `centurion-calibrate`: new `--groups` and `--list --json --need`; `--phase` takes several names.
+- **The daily disk write limit is part of the plan:** storage gets only the runs that still fit and the other groups get the remaining time.
+- **Fixed:** a calibration ended with "restore incomplete" after it had tried another disk scheduler together with `blk.async_depth`.
+- **Fixed:** most `sched.feat_*` settings were left out of the calibration.
+- No longer measured: `blk.async_depth`, `blk.io_timeout_ms`, `blk.discard_max_bytes` and `blk.write_cache`.
+
 ### Fixed
 - Resizing the window no longer flickers.
 - **NVIDIA page:** closing it while a reading still runs can no longer crash.
