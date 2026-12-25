@@ -133,7 +133,7 @@ static void earTests(const LampLayout &layout) {
 }
 
 // The bass moves the light of the whole keyboard and its strips with the beat; treble is pale, bright and opposite.
-static void soundTests(const LampLayout &board) {
+static void soundTests(const LampLayout &board, const LampLayout &zones) {
     QVector<double> kicks, hats;
     for (int i = 0; i < 12; ++i) kicks << 0.5 + 0.6 * i, hats << 0.65 + 0.6 * i;
     const auto song = drums(7.6, kicks, hats), cymbals = drums(3, {}, hats);
@@ -172,6 +172,16 @@ static void soundTests(const LampLayout &board) {
         check(keysOn > keysOff + 0.15 && moved > 60, "a beat lights a large part of the keys");
         check(stripsOn > stripsOff + 0.1, "the strips move with the beat");
         check(runs <= 14, "the strips are drawn in a few blocks of one colour, so they arrive with the keys");
+        double zonesOn = 0, zonesOff = 0;
+        lights = darks = 0;
+        play(zones, song, mode, 0.03, [&](double t, const QByteArray &frame, const AudioLevels &levels) {
+            const double age = levels.ear.age(levels.ear.beat);
+            if (t < 3.5 || t > 7) return;
+            if (age < 0.09) zonesOn += light(frame, 0, 4), ++lights;
+            else if (levels.ear.gap() - age < 0.12) zonesOff += light(frame, 0, 4), ++darks;
+        });
+        // The equalizer keeps one zone for each part of the spectrum: there the beat is the first zone's.
+        check(mode == LiveMode::Audio || zonesOn / lights > zonesOff / darks + 0.1, "four zones move with the beat too");
         int pale = 0;
         play(board, cymbals, mode, 0.03, [&](double, const QByteArray &frame, const AudioLevels &levels) {
             if (levels.ear.age(levels.ear.hat) > 0.05) return;
@@ -288,11 +298,11 @@ int main() {
     roleTests(board);
     flashTests();
     earTests(board);
-    soundTests(board);
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
     const auto lamps = streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", 61800}});
     rainTests(board, lamps);
+    soundTests(board, lamps);
     check(lamps.lamps == QVector<QPointF>{{0, 0.5}, {1.0 / 3, 0.5}, {2.0 / 3, 0.5}, {1, 0.5}},
           "firmware order must be remapped to lamp IDs and the full physical span");
     check(lamps.intervalMs == 62, "firmware minimum must round up");
