@@ -105,7 +105,10 @@ bool TrayPopup::event(QEvent *e) {
     }
     // A modal window (a question, an error) blocks this one. On Wayland this surface lies over the whole screen and over that
     // window: left open, it would take every click and pass none on.
-    if (e->type() == QEvent::WindowDeactivate || e->type() == QEvent::WindowBlocked) hide();
+    if (e->type() == QEvent::WindowDeactivate || e->type() == QEvent::WindowBlocked) {
+        drawn_ = true;  // closed for something else, perhaps before the first picture: not a card that never came up
+        hide();
+    }
     if (e->type() == QEvent::Hide) {
         lost_.stop();
         hiddenAt_.start();
