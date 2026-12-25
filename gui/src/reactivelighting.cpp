@@ -49,7 +49,8 @@ bool usesAudio(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::SoundLoom || mode == lighting::LiveMode::StereoWings
         || mode == lighting::LiveMode::CrossEcho || mode == lighting::LiveMode::VinylGroove
         || mode == lighting::LiveMode::Pendulum || mode == lighting::LiveMode::ChordGarden
-        || mode == lighting::LiveMode::RhythmWeave;
+        || mode == lighting::LiveMode::RhythmWeave || mode == lighting::LiveMode::BeatWipe
+        || mode == lighting::LiveMode::SoundWave;
 }
 
 bool usesScreen(lighting::LiveMode mode) {
@@ -64,16 +65,18 @@ bool usesScreen(lighting::LiveMode mode) {
 QString description(lighting::LiveMode mode) {
     using Mode = lighting::LiveMode;
     switch (mode) {
-    case Mode::Audio: return ReactiveLighting::tr("Sixteen bars rise with the music.");
-    case Mode::BassBloom: return ReactiveLighting::tr("Bass opens light from the center; treble adds sparks.");
-    case Mode::SpiralRainbow: return ReactiveLighting::tr("A rainbow spiral turns with the sound.");
-    case Mode::SoundLoom: return ReactiveLighting::tr("Bass, mids and treble travel as three threads.");
-    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two wings.");
-    case Mode::CrossEcho: return ReactiveLighting::tr("Kick and snare waves meet in the middle.");
-    case Mode::VinylGroove: return ReactiveLighting::tr("A needle circles the keyboard on each beat.");
-    case Mode::Pendulum: return ReactiveLighting::tr("Light swings to the beat.");
-    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own column.");
-    case Mode::RhythmWeave: return ReactiveLighting::tr("One measure of beats repeats across the keys.");
+    case Mode::Audio: return ReactiveLighting::tr("Bass bars rise in the middle, treble at both ends. The beat floods the keys with light.");
+    case Mode::BassBloom: return ReactiveLighting::tr("Every beat bursts from the middle over the whole keyboard; treble adds pale sparks.");
+    case Mode::SpiralRainbow: return ReactiveLighting::tr("Two rainbow arms leap forward on every beat.");
+    case Mode::SoundLoom: return ReactiveLighting::tr("Bass runs from the middle to both sides, with treble as pale threads above and below.");
+    case Mode::StereoWings: return ReactiveLighting::tr("The left and right channels open two wings. The beat makes them flap.");
+    case Mode::CrossEcho: return ReactiveLighting::tr("Beats run from the middle to the edges and echo; claps run back.");
+    case Mode::VinylGroove: return ReactiveLighting::tr("Two beams circle the keyboard, a quarter turn on every beat.");
+    case Mode::Pendulum: return ReactiveLighting::tr("A heavy light crosses the middle on every beat; a pale one swings against it.");
+    case Mode::ChordGarden: return ReactiveLighting::tr("Each note grows its own stem. The beat lifts the ground under them.");
+    case Mode::RhythmWeave: return ReactiveLighting::tr("Two sets of tiles change places on every beat; claps light the other set.");
+    case Mode::BeatWipe: return ReactiveLighting::tr("Every beat sweeps a new color over the keyboard, each time from another side.");
+    case Mode::SoundWave: return ReactiveLighting::tr("The bass is a thick wave that swells with every beat; treble mirrors it in pale light.");
     case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
     case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
     case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
@@ -109,7 +112,8 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::PanCompass, "panoramic-compass"}, {lighting::LiveMode::SceneCurtain, "scene-curtain"},
     {lighting::LiveMode::InkContour, "ink-contour"}, {lighting::LiveMode::ShadowTheatre, "shadow-theatre"},
     {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::RainGlass, "rain-glass"},
-    {lighting::LiveMode::ResourceReactive, "resource-reactive"}};
+    {lighting::LiveMode::ResourceReactive, "resource-reactive"},
+    {lighting::LiveMode::BeatWipe, "beat-wipe"}, {lighting::LiveMode::SoundWave, "sound-wave"}};
 
 QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
@@ -368,6 +372,7 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::Pendulum, tr("Pendulum")},
             {Mode::ChordGarden, tr("Chord garden")},
             {Mode::RhythmWeave, tr("Rhythm weave")},
+            {Mode::BeatWipe, tr("Beat wipe")}, {Mode::SoundWave, tr("Sound wave")},
             {Mode::PanCompass, tr("Panoramic compass")},
             {Mode::SceneCurtain, tr("Scene curtain")},
             {Mode::InkContour, tr("Ink contour")},
@@ -470,6 +475,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     });
 
     // ── the gallery: sound effects beside screen effects, five to a row (Resource Reactive has its own section) ──
+    const QString captureText = tr("The last active effect resumes at launch. Screen effects use screen sharing. Your desktop may mute notifications while the screen is shared.");
     auto *galleries = new QHBoxLayout;
     galleries->setSpacing(theme::GAP_S);
     QList<QPair<QToolButton *, Mode>> tiles;
@@ -515,7 +521,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     }
     root->addLayout(galleries);
     if (waylandSession()) {
-        auto *captureNote = new QLabel(tr("The last active effect resumes at launch. Screen effects use screen sharing. Your desktop may mute notifications while the screen is shared."), page);
+        auto *captureNote = new QLabel(captureText, page);
         captureNote->setWordWrap(true);
         captureNote->setProperty("role", QStringLiteral("muted"));
         root->addWidget(captureNote);
@@ -835,7 +841,10 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
         if (!stopping() && mode != mode_ && sameInput && modeAvailable(mode)) {
             screenDirty_ = true;
             mode_ = mode;
-            levels_ = {};
+            // The new sound effect starts afresh but keeps the beat it has learned.
+            lighting::AudioLevels levels;
+            levels.ear = levels_.ear;
+            levels_ = levels;
             motion_ = {};
         }
         Q_EMIT changed();
@@ -1003,8 +1012,11 @@ void ReactiveLighting::readAudio() {
     const auto bytes = audio_.readAllStandardOutput();
     if (!usesAudio(mode_) || bytes.isEmpty()) return;
     pcm_.append(bytes);
-    const auto overflow = pcm_.size() - lighting::AudioBlockBytes;
+    // Every sample since the last frame is kept (a quarter of a second at most): a drum hit between two frames counts.
+    constexpr qsizetype most = lighting::AudioRate / 4 * lighting::AudioSampleBytes;
+    const auto overflow = pcm_.size() - most;
     if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
+    unheard_ = std::min(unheard_ + bytes.size(), pcm_.size());
     lastAudio_.start();
     if (pcm_.size() >= lighting::AudioBlockBytes) startHelper();
     renderAudio();
@@ -1032,10 +1044,14 @@ std::optional<double> ReactiveLighting::paletteTurns() const {
 
 void ReactiveLighting::renderAudio() {
     if (!usesAudio(mode_) || !frameDue()) return;
-    // The newest 1024 samples (21 ms) while playback is flowing.
-    const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 75
-        ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
-              .right(lighting::AudioBlockBytes) : QByteArray();
+    // While playback is flowing: everything new since the last frame, and at least the newest 1024 samples (21 ms).
+    QByteArray block;
+    if (lastAudio_.isValid() && lastAudio_.elapsed() < 75 && pcm_.size() >= lighting::AudioBlockBytes) {
+        const auto cut = pcm_.size() % lighting::AudioSampleBytes, fresh = std::max<qsizetype>(0, unheard_ - cut);
+        block = pcm_.chopped(cut).right(std::max<qsizetype>(lighting::AudioBlockBytes, fresh));
+        levels_.fresh = int(fresh / lighting::AudioSampleBytes);
+        unheard_ = cut;
+    }
     levels_.seconds = frameSeconds();
     bool hasSignal;
     auto frame = lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns());
@@ -1167,6 +1183,7 @@ void ReactiveLighting::stop(const QString &status) {
     tick_.stop();
     layout_ = {};
     pcm_.clear();
+    unheard_ = 0;
     captured_ = {};
     previousFrame_.clear();
     Q_EMIT frameShown();

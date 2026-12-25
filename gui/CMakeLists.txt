@@ -83,7 +83,7 @@ set(CENTURION_GUI_SOURCES
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
-    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/lightingframes.h
+    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/lightingframes.h src/soundear.h
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
     src/screenportal.cpp src/screenportal.h
