@@ -2579,7 +2579,7 @@ static void optimizeLazyTest() {
     const auto rows = [] {
         QStringList keys;
         for (QWidget *w : QApplication::allWidgets())
-            if (auto *row = qobject_cast<knobs::Row *>(w)) keys << row->face().title;
+            if (auto *row = qobject_cast<knobs::Row *>(w); row && row->kind() == knobs::Columns::Tuning) keys << row->face().title;
         keys.sort();
         return keys;
     };
@@ -2629,6 +2629,52 @@ static void optimizeLazyTest() {
         number->setValue(60);
         QCoreApplication::processEvents();
         CHECK(!counted());
+        // One frame: the three panels and the names of the columns stand at one place in every view and on every page of it.
+        search->clear();
+        const auto settle = [] { for (int i = 0; i < 5; ++i) QCoreApplication::processEvents(QEventLoop::AllEvents, 20); };
+        const auto frame = [&tab] {
+            QStringList at;
+            for (auto *panel : tab.findChildren<QFrame *>(QStringLiteral("tunePanel")))
+                if (panel->isVisible()) at << QStringLiteral("%1,%2 %3x%4").arg(panel->mapTo(&tab, QPoint()).x()).arg(panel->mapTo(&tab, QPoint()).y()).arg(panel->width()).arg(panel->height());
+            auto *field = tab.findChild<QLineEdit *>(QStringLiteral("optimizeSettingSearch"));
+            return at << QString::number(field->mapTo(&tab, QPoint()).y()) << QString::number(field->width());
+        };
+        QTabBar *views = nullptr;
+        for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) views = bar;
+        CHECK(views);
+        settle();
+        const QStringList first = frame();
+        CHECK(first.size() == 5);  // three panels, then the row over them
+        int namesAt = -1;
+        const auto same = [&](const QString &where) {
+            settle();
+            if (frame() != first) std::fprintf(stderr, "%s: %s, not %s\n", qPrintable(where), qPrintable(frame().join(QStringLiteral(" | "))), qPrintable(first.join(QStringLiteral(" | "))));
+            CHECK(frame() == first);
+            for (auto *w : tab.findChildren<QWidget *>())
+                if (dynamic_cast<knobs::Heads *>(w) && w->isVisible()) {
+                    const int y = w->mapTo(&tab, QPoint()).y();
+                    if (namesAt < 0) namesAt = y;
+                    CHECK(y == namesAt);
+                }
+        };
+        const auto open = [&](const char *name) {
+            for (auto *key : tab.findChildren<QPushButton *>(QStringLiteral("groupKey")))
+                if (key->isVisible() && key->text() == QLatin1String(name)) { key->click(); same(QString::fromLatin1(name)); return; }
+            CHECK(!"no such key");
+        };
+        same(QStringLiteral("Settings"));
+        open("Game Launch");
+        // Its drop-downs are as wide as their column, whatever choices they hold.
+        QSet<int> widths;
+        for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible() && row->kind() == knobs::Columns::Launch) for (auto *box : row->findChildren<QComboBox *>()) widths << box->width();
+        CHECK(widths.size() == 1);
+        open("Boot Options");
+        open("CPU");
+        for (int i = 1; i < views->count(); ++i) {
+            views->setCurrentIndex(i);
+            same(views->tabText(i));
+            if (i == 1) { open("Game measurements"); open("Calibration"); open("Gaming"); }
+        }
         QList<QWidget *> owned;  // all of them first: a new page reads the boot line of the others
         for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
         qDeleteAll(owned);

@@ -52032,7 +52032,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Result</source><translation>Sonuç</translation></message>
         <message><source>Game</source><translation>Oyun</translation></message>
         <message><source>Frame time shorter by</source><translation>Kare süresi kısalması</translation></message>
-        <message><source>Slowest 1% shorter by</source><translation>En yavaş %1 kısalması</translation></message>
+        <message><source>Slowest 1% shorter by</source><translation>En yavaş karelerde kısalma</translation></message>
         <message><source>Steadier by</source><translation>Düzgünlük artışı</translation></message>
     </context>
     <context>

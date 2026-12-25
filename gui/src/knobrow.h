@@ -70,6 +70,7 @@ public:
     Row(QWidget *editor, QWidget *parent, Columns::Kind kind = Columns::Tuning);
     void setFace(const Face &face);
     const Face &face() const { return face_; }
+    Columns::Kind kind() const { return kind_; }
     void setChosen(bool on);
 Q_SIGNALS:
     void picked(bool pressed);  ///< pressed, or its editor got the focus
