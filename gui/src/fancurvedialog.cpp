@@ -539,14 +539,18 @@ void FanCurveDialog::buildStudio() {
     tiles_->hide();
     v->addWidget(tiles_);
 
-    // Why a curve that is applied may still do nothing, with the way out beside it.
-    profileNote_ = new Note(620);
+    // Why a curve that is applied may still do nothing. The line stays in every profile, so the chart keeps its size.
+    profileNote_ = new Line;
+    v->addWidget(profileNote_);
+    // The way out stands beside the starting points and stays there too: in Custom it is lit instead of gone.
     toCustom_ = new QPushButton(tr("Switch to Custom"));
+    toCustom_->setCheckable(true);
+    toCustom_->setCursor(Qt::PointingHandCursor);
     toCustom_->setToolTip(tr("Changes the power profile. The EC follows this curve only there."));
-    glyphs::button(toCustom_, "switch");
-    connect(toCustom_, &QPushButton::clicked, this, &FanCurveDialog::customRequested);
-    profileRow_ = strip({profileNote_, toCustom_}, theme::GAP_M);
-    v->addWidget(profileRow_, 0, Qt::AlignHCenter);
+    connect(toCustom_, &QPushButton::clicked, this, [this] {
+        refreshCustom();  // lit only once the profile has really changed
+        if (profile_ != QLatin1String("custom")) Q_EMIT customRequested();
+    });
 
     // Starting points in the middle, small steps of the whole curve at the left, one's own curves at the right.
     QList<FanPreset> choices{{tr("Stock"), -1, 0, 0, -1, STOCK}};
@@ -583,7 +587,7 @@ void FanCurveDialog::buildStudio() {
     saved_->setMenu(savedMenu_);
     connect(savedMenu_, &QMenu::aboutToShow, this, &FanCurveDialog::refreshSaved);
     glyphs::button(assist_, "sliders");
-    v->addWidget((new ActionBar(strip({lower_, raise_}), presetRail, strip({saved_, assist_})))->bare(HEAD_ROW));
+    v->addWidget((new ActionBar(strip({lower_, raise_}), strip({presetRail, rail({toCustom_})}), strip({saved_, assist_})))->bare(HEAD_ROW));
 
     auto *card = new QGroupBox(tr("Level at Each Temperature Step"));
     glyphs::title(card, "curve");
@@ -658,7 +662,18 @@ void FanCurveDialog::buildStudio() {
 
 void FanCurveDialog::showEvent(QShowEvent *e) {
     QDialog::showEvent(e);
-    if (tiles_) { refreshLive(); liveTimer_->start(); }
+    if (!tiles_) return;
+    // As wide as the longer of its two texts, so the row does not move when the profile changes.
+    int wide = 0;
+    for (const QString &text : {tr("Custom is on"), tr("Switch to Custom")}) {
+        toCustom_->setText(text);
+        toCustom_->ensurePolished();
+        wide = std::max(wide, toCustom_->sizeHint().width());
+    }
+    toCustom_->setFixedWidth(wide);
+    refreshCustom();
+    refreshLive();
+    liveTimer_->start();
 }
 
 bool FanCurveDialog::eventFilter(QObject *watched, QEvent *event) {
@@ -681,16 +696,28 @@ void FanCurveDialog::reject() {
 }
 
 void FanCurveDialog::showProfile(const QString &profile) {
-    if (profile == profile_) return;
+    const bool same = profile == profile_;
     profile_ = profile;
+    if (tiles_) refreshCustom();  // whether Custom is offered may change without the profile, as on battery
+    if (same) return;
     const bool custom = profile == QLatin1String("custom");
     if (tiles_) {
-        profileNote_->setText(tr("The %1 profile is on. The curve is stored, but takes effect only in Custom.").arg(HomeTab::profileLabel(profile)));
-        profileNote_->setStyleSheet(QStringLiteral("color:%1").arg(QLatin1String(theme::WARN)));
-    } else profileNote_->setText(tr("<span style='color:%1'>Current profile is <b>%2</b> — the curve is stored "
-                                    "but only takes effect in Custom.</span>").arg(theme::WARN, profile.toHtmlEscaped()));
-    (profileRow_ ? profileRow_ : profileNote_)->setVisible(!custom);
-    if (toCustom_) toCustom_->setVisible(pp::offeredProfiles(pp::primaryHandler()).contains(QStringLiteral("custom")));
+        profileNote_->setText(custom ? tr("The Custom profile is on. The EC follows the stored curve.")
+                                     : tr("The %1 profile is on. The curve is stored, but takes effect only in Custom.").arg(HomeTab::profileLabel(profile)));
+        profileNote_->setStyleSheet(QStringLiteral("color:%1").arg(QLatin1String(custom ? theme::OK : theme::WARN)));
+        return;
+    }
+    profileNote_->setText(tr("<span style='color:%1'>Current profile is <b>%2</b> — the curve is stored "
+                             "but only takes effect in Custom.</span>").arg(theme::WARN, profile.toHtmlEscaped()));
+    profileNote_->setVisible(!custom);
+}
+
+void FanCurveDialog::refreshCustom() {
+    const bool custom = profile_ == QLatin1String("custom");
+    toCustom_->setText(custom ? tr("Custom is on") : tr("Switch to Custom"));
+    toCustom_->setChecked(custom);
+    toCustom_->setEnabled(custom || ((unlock::Manager::instance().unlocked() || !busy_)
+                                     && pp::offeredProfiles(pp::primaryHandler()).contains(QStringLiteral("custom"))));
 }
 
 void FanCurveDialog::draft(const QVector<int> &levels, const QString &note) {
@@ -807,7 +834,7 @@ void FanCurveDialog::setBusy(bool b) {
     undo_->setEnabled(canEdit && curve_->canUndo());
     redo_->setEnabled(canEdit && curve_->canRedo());
     revert_->setEnabled(canEdit && dirty());
-    toCustom_->setEnabled(unlocked || !b);
+    refreshCustom();
     refreshPresets();
 }
 
