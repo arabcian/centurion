@@ -150,10 +150,10 @@ UndervoltDialog::UndervoltDialog(const Input &in, QWidget *parent) : QDialog(par
     right->addWidget(plot_, 1);
     auto *facts = new QHBoxLayout;
     voltage_ = fact(facts, tr("Voltage at this clock"), tr("What the stock curve needs for this clock, and what the plan gives it."));
-    power_ = fact(facts, tr("Core power against full stock speed"),
+    power_ = fact(facts, tr("Power against full stock speed"),
                   tr("Estimate from clock and voltage, for the highest stock clock against this plan. Memory and leakage are not included."));
     limited_ = fact(facts, tr("Clock at the power limit"),
-                    tr("When the power limit holds the GPU back, a lower voltage raises the clock. Estimated from the newest GPU core test "
+                    tr("Stock, then this plan. When the power limit holds the GPU back, a lower voltage raises the clock. Estimated from the newest GPU core test "
                        "that ran at the power limit; without one it is not known."));
     right->addLayout(facts);
     body->addLayout(right, 1);
@@ -308,7 +308,7 @@ void UndervoltDialog::preview() {
     plot_->setPoints(curve_);
     plot_->fitAxes();
     plot_->setLivePoints({QPointF(uv / 1000, clock())});
-    voltage_->setText(tr("%1 mV instead of %2 mV").arg(uv / 1000).arg(stock / 1000));
+    voltage_->setText(step.savedUv ? QStringLiteral("%1 → %2 mV").arg(stock / 1000).arg(uv / 1000) : tr("%1 mV").arg(uv / 1000));
     const int peak = goals_[0]->property("mhz").toInt();
     power_->setText(share(uvplan::corePower(clock(), uv, peak, uvplan::voltageFor(in_.base, peak) * 1000)));
     // The newest measurement at the power limit; a stock one is preferred, because the gain is told against stock.
@@ -318,5 +318,5 @@ void UndervoltDialog::preview() {
     const double refMv = ref ? uvplan::voltageFor(ref->curve, ref->mhz) : 0;
     const int reached = refMv > 0 ? uvplan::clockAtPower(curve_, ref->mhz, refMv) : 0;
     const int before = refMv > 0 ? uvplan::clockAtPower(in_.base, ref->mhz, refMv) : 0;
-    limited_->setText(!reached || !before ? tr("not measured") : tr("about %1 MHz, stock %2 MHz").arg(reached).arg(before));
+    limited_->setText(!reached || !before ? tr("not measured") : QStringLiteral("≈ %1 → %2 MHz").arg(before).arg(reached));
 }
