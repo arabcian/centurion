@@ -1146,7 +1146,7 @@ static QString saveStore(QJsonObject all, const QJsonObject &items) {
     return diagsrc::saveJson(notesPath(), all);
 }
 
-QString saveIncident(const QString &key, const QString &status, const QString &note, const QJsonObject &verify) {
+QString saveIncident(const QString &key, const QString &status, const QString &note, const QJsonObject &verify, const QJsonObject &event) {
     if (!validKey(key)) return tr("Invalid event identity");
     if (!incidentStatuses().contains(status) || note.size() > 2000) return tr("Invalid status or note too long");
     QJsonObject all;
@@ -1160,6 +1160,7 @@ QString saveIncident(const QString &key, const QString &status, const QString &n
     if (!watching) item.remove(QStringLiteral("verify"));
     else if (!verify.isEmpty() && (!item.contains(QStringLiteral("verify")) || item.value(QStringLiteral("status")).toString() != status))
         item.insert(QStringLiteral("verify"), verify);
+    if (!event.isEmpty() && !item.contains(QStringLiteral("event"))) item.insert(QStringLiteral("event"), event);
     item.insert(QStringLiteral("status"), status);
     item.insert(QStringLiteral("note"), note);
     item.insert(QStringLiteral("edited"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
@@ -1220,7 +1221,7 @@ QString archiveResolvedIncidents(int *moved) {
     return {};
 }
 
-QString setIncidentsReviewed(const QStringList &keys, bool reviewed) {
+QString setIncidentsReviewed(const QStringList &keys, bool reviewed, const QHash<QString, QJsonObject> &events) {
     QJsonObject all;
     QString error;
     if (!loadStore(&all, &error)) return error;
@@ -1236,6 +1237,8 @@ QString setIncidentsReviewed(const QStringList &keys, bool reviewed) {
             item.insert(QStringLiteral("status"), QStringLiteral("New"));
             item.insert(QStringLiteral("note"), QString());
         }
+        if (!events.value(key).isEmpty() && !item.contains(QStringLiteral("event")))
+            item.insert(QStringLiteral("event"), events.value(key));
         item.insert(QStringLiteral("reviewed"), reviewed);
         item.insert(QStringLiteral("edited"), now);
         items.insert(key, item);

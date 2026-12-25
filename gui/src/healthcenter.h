@@ -71,6 +71,8 @@ QJsonObject loadStore(const QString &name, QString *state);
 QString saveStore(const QString &name, const QJsonObject &o);
 
 /// Reads what `code` needs (all of it for an empty code) from the real files.
+Sources commonSourcesFromSystem(const QHash<QString, QJsonObject> &fetched);
+Sources sourcesForCheck(const QString &code, const Sources &common);
 Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject> &fetched);
 
 /// Builds report `code` (HC01 … HC55) from the sources.

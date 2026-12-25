@@ -971,13 +971,12 @@ static QJsonObject combinedFileHistory(const QJsonObject &local) {
     return QJsonObject{{"schema", 1}, {"samples", chronology}};
 }
 
-Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject> &fetched) {
+Sources commonSourcesFromSystem(const QHash<QString, QJsonObject> &fetched) {
     Sources s;
     s.now = QDateTime::currentSecsSinceEpoch();
     s.currentBoot = diagsrc::bootId();
     s.events = diagsrc::savedEvents();
     s.kernel = diagsrc::savedKernel();
-    s.bootsRequested = opsFor(code).contains(QStringLiteral("boots"));
     if (fetched.contains(QStringLiteral("boots"))) {
         s.boots = fetched.value(QStringLiteral("boots")).value(QStringLiteral("boots")).toArray();
         s.bootsFetched = true;
@@ -993,6 +992,16 @@ Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject>
         s.stores.insert(QLatin1String(name), loadStore(QLatin1String(name), &state));
         s.storeState.insert(QLatin1String(name), state);
     }
+    // The GUI's own collection state (monitorstatus), handed over by the caller.
+    if (fetched.contains(QStringLiteral("monitor"))) s.stores.insert(QStringLiteral("monitor"), fetched.value(QStringLiteral("monitor")));
+    s.current = configSnapshot();
+    s.notes = advanceddiagnostics::incidentNotes();
+    return s;
+}
+
+Sources sourcesForCheck(const QString &code, const Sources &common) {
+    Sources s = common;
+    s.bootsRequested = opsFor(code).contains(QStringLiteral("boots"));
     if (code.isEmpty() || code == QStringLiteral("HC01"))
         s.stores.insert(QStringLiteral("system-profiles"), diagsrc::loadJson(QStringLiteral("/var/lib/centurion/health-profiles.json"), 1 << 20));
     static const QSet<QString> pressureReports{"HC05", "HC20", "HC22", "HC25", "HC33", "HC34", "HC52"};
@@ -1002,12 +1011,12 @@ Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject>
         s.stores.insert(QStringLiteral("fs-usage"), combinedFileHistory(s.stores.value(QStringLiteral("fs-usage")).toObject()));
     if (code.isEmpty() || code == QStringLiteral("HC34"))
         s.stores.insert(QStringLiteral("audio-errors"), loadStore(QStringLiteral("audio-errors")));
-    // The GUI's own collection state (monitorstatus), handed over by the caller.
-    if (fetched.contains(QStringLiteral("monitor"))) s.stores.insert(QStringLiteral("monitor"), fetched.value(QStringLiteral("monitor")));
-    s.current = configSnapshot();
-    s.notes = advanceddiagnostics::incidentNotes();
     readCommands(code, s);
     return s;
+}
+
+Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject> &fetched) {
+    return sourcesForCheck(code, commonSourcesFromSystem(fetched));
 }
 
 Sources overviewSources(const QJsonObject &monitor) {
