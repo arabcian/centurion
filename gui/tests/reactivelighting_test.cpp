@@ -777,7 +777,7 @@ print('{"ok":true,"frames":1}', flush=True)
     QPushButton *startResource = nullptr;
     for (auto *button : resourcePage->findChildren<QPushButton *>())
         if (button->property("rrRun").toString() == "start") startResource = button;
-    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 20 && startResource,
+    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 22 && startResource,
           "every sound and screen effect has a tile and Resource Reactive its own start button");
     // The start button hides while Resource Reactive runs (or is about to); the page is never shown here.
     const auto resourceOn = [&] { return startResource->isHidden(); };
@@ -891,7 +891,7 @@ print('{"ok":true,"frames":1}', flush=True)
         return false;
     }), "silent playback is distinguished from startup or a helper error");
     for (const char *name : {"Sound loom", "Stereo wings", "Cross echo", "Vinyl groove", "Pendulum",
-                             "Chord garden", "Rhythm weave", "Audio reactive"}) {
+                             "Chord garden", "Rhythm weave", "Beat wipe", "Sound wave", "Audio reactive"}) {
         select->choose(QString::fromLatin1(name));
         check(select->current() == QLatin1String(name) && !QFile::exists(testDirectory + "/eof"),
               "switch audio effects without closing the existing stream");

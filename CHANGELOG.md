@@ -32,7 +32,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - One piece of core work takes at most 250 ms instead of 500 ms when it is set up, further from the drivers' time limits.
 
 ### Live keyboard effects
-- **Back to the effects before the rework of 22 December.** Sound and screen effects look and move as they did before it. They had
+- **Sound effects react to the beat.** All ten were redrawn around one idea: the bass moves the light of the whole keyboard and its strips from
+  the middle outwards, treble flashes pale, bright keys in the opposite colour, the mids fill what is between them.
+- **On the beat, not after it:** every new sample is heard, not only the last 21 ms before a frame, with an automatic gain for each of bass, mids
+  and treble. Once the drum repeats, its next beats are drawn 0.17 s early, which is about the time the keyboard needs to show them.
+- **Two new sound effects**, inspired by KeyGlow: **Beat wipe** sweeps a new colour over the keyboard on every beat, **Sound wave** draws bass and
+  treble as two mirrored waves.
+- **Light strips in step with the keys:** sound effects draw the strips in a few blocks of one colour, so they reach the keyboard in the same frame.
+- **Back to the effects before the rework of 22 December.** Screen effects look and move as they did before it. They had
   become slow and jerky on the 16AFR10H since. Gone with them: the fade from one effect to the next and the longer sound window of Chord garden.
 - **Smoother:** frames now go to the keyboard at the pace it was measured to follow. In that test the 16AFR10H showed about 10 frames a second with
   keys and light strips moving and about 12 with the keys alone, instead of 6.6. Keys come first, busy light strips follow in turns.

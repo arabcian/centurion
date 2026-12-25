@@ -38,6 +38,8 @@ inline constexpr Art EFFECTS[] = {
     {"chord-garden", 115, "<path d='M5 21v-7M12 21V9M19 21v-9M2 21.5h20'/><g fill='@' fill-opacity='.5'><circle cx='5' cy='11.5' r='2.8'/><circle cx='12' cy='5.5' r='2.8'/>"
                           "<circle cx='19' cy='9' r='2.8'/></g>"},
     {"rhythm-weave", 240, "<path d='M2 7c6 0 14 10 20 10' /><path d='M2 17c6 0 14-10 20-10' stroke-opacity='.6'/><path d='M2 12h3M19 12h3'/>"},
+    {"beat-wipe", 300, "<path d='M13 3h8v18h-8z' fill='@' fill-opacity='.3' stroke='none'/><path d='M13 2v20'/><path d='M2.5 12H9M6 8.5 9.5 12 6 15.5'/>"},
+    {"sound-wave", 175, "<path d='M1.5 12c2.5-11 5-11 7.5 0s5 11 7.5 0 4-9 6-3' stroke-width='2.4'/><path d='M1.5 12c2.5 6 5 6 7.5 0s5-6 7.5 0 4 5 6 2' stroke-opacity='.5'/>"},
     {"panoramic-compass", 205, "<circle cx='12' cy='12' r='10'/><path d='m12 5 3 7H9z' fill='@'/><path d='m12 19 3-7H9z'/>"},
     {"scene-curtain", 350, "<path d='M2 3h20'/><path d='M3.5 3v18c4.5-2.5 7-9 7-18zM20.5 3v18c-4.5-2.5-7-9-7-18z' fill='@' fill-opacity='.35'/>"},
     {"ink-contour", 225, "<path d='M12 2c4 5.5 7.5 9 7.5 13a7.5 7.5 0 0 1-15 0c0-4 3.5-7.5 7.5-13z'/><path d='M12 9.5c2 2.6 3.4 4 3.4 6a3.4 3.4 0 0 1-6.8 0c0-2 1.4-3.4 3.4-6z'/>"},

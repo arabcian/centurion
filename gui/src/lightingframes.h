@@ -9,6 +9,7 @@
 #include <QVector>
 #include <array>
 #include <optional>
+#include "soundear.h"
 
 namespace lighting {
 
@@ -34,7 +35,8 @@ inline constexpr double EffectTick = 0.05;
 
 enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass,
                       CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
-                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, RainGlass, ResourceReactive };
+                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, RainGlass, ResourceReactive,
+                      BeatWipe, SoundWave };
 
 /// Where a lamp sits. A lamp without a key that is in neither strip (a logo) counts as a key.
 enum class LampRole : quint8 { Key, Rear, Front };
@@ -57,31 +59,27 @@ struct LampLayout {
     double placeAspect() const { return field.isEmpty() ? aspect : fieldAspect; }
 };
 
-/// Band brightness carried between audio frames: a band rises at once and fades out slowly,
-/// an equalizer peak cap falls behind it, and the palette turns faster while the music is loud.
+/// What the sound effects carry from one frame to the next.
 struct AudioLevels {
     /// Time since the previous frame; the caller sets it before each frame.
     double seconds = EffectTick;
-    std::array<double, AudioBands> bands{};
-    std::array<double, AudioBands> peaks{};
-    /// Sound loom rows: bass, mids, treble and the hue they were woven with. A row is one tick.
-    std::array<std::array<double, 4>, 16> history{};
+    /// How many samples at the end of the block were not heard with an earlier frame; -1 = all of them.
+    int fresh = -1;
+    SoundEar ear;
+    /// The ear's bands: up at once, fading slowly.
+    std::array<double, SoundEar::Bands> loud{};
+    /// The equalizer: a band rises at once and fades out slowly, a peak cap falls behind it.
+    std::array<double, AudioBands> bands{}, peaks{};
+    /// Sound loom: bass, mids and treble, one row per tick.
+    std::array<std::array<double, 3>, 16> history{};
     double loomTicks = 0;
     std::array<double, 2> stereo{};
-    double hue = 0;
-    /// Effect time in ticks.
-    double clock = 0;
+    /// Hue of the bass, and how far waves and spirals have travelled, in turns.
+    double hue = 0, turn = 0;
     /// Automatic gain: the recent loudest level (and loudest note). Quiet playback is raised
     /// towards full brightness; the reference follows a louder level at once and sinks slowly.
     double reference = 1.0, noteReference = 0;
-    std::array<double, 4> baseline{}, onsets{};
-    std::array<double, 4> lastOnset{};
-    std::array<bool, 4> onsetSeen{};
     std::array<double, 12> notes{};
-    std::array<double, 16> measure{}, previousMeasure{};
-    double period = 10, vinyl = 0;
-    unsigned measureSlot = 0;
-    bool hit = false;
 };
 
 struct MotionHistory {
