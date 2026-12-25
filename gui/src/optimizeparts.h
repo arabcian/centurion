@@ -109,7 +109,7 @@ public:
         setAccessibleName(said.join(QStringLiteral(", ")));
         update();
     }
-    QSize sizeHint() const override { return {4 * 146 + 3 * 8, 48}; }
+    QSize sizeHint() const override { return {4 * 176 + 3 * 8, 48}; }
     QSize minimumSizeHint() const override { return {4 * 92 + 3 * 8, 48}; }
 protected:
     bool event(QEvent *e) override {
@@ -127,11 +127,14 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        QFont small = font();
-        if (small.pointSizeF() > 0) small.setPointSizeF(small.pointSizeF() * 0.89);
+        const QFont small = knobs::smallFont(this);
         QFont strong = small;
         strong.setWeight(QFont::DemiBold);
-        const double w = (width() - 3 * 8) / 4.0;
+        const double w = (width() - 3 * 8) / 4.0, inset = w < 160 ? 9 : 11;
+        // Boxes too narrow for both say the name; the bar and its colour say the rest.
+        bool both = true;
+        for (int i = 0; i < 4 && state_.word.isEmpty(); ++i)
+            both = both && QFontMetricsF(small).horizontalAdvance(effectwords::objective(i)) + QFontMetricsF(strong).horizontalAdvance(wording(i)) + 5 <= w - 1 - 2 * inset;
         for (int i = 0; i < 4; ++i) {
             const QRectF box(i * (w + 8) + 0.5, 0.5, w - 1, height() - 1);
             p.setPen(QPen(dials::alpha(dials::token(theme::FG), 0.06), 1));
@@ -140,17 +143,17 @@ protected:
             p.setBrush(Qt::NoBrush);
             const auto &now = state_.now[std::size_t(i)];
             const auto then = state_.then ? (*state_.then)[std::size_t(i)] : std::nullopt;
-            const QRectF line = box.adjusted(11, 5, -11, -(box.height() - 24));
+            const QRectF line = box.adjusted(inset, 5, -inset, -(box.height() - 24));
             const auto &shown = then ? then : now;
             const effectwords::Verdict v = shown ? effectwords::judge(*shown, effectwords::STATE) : effectwords::Verdict{};
-            const QString word = wording(i);
+            const QString word = both ? wording(i) : QString();
             p.setFont(strong);
-            const double wordWidth = std::min(line.width() * 0.62, QFontMetricsF(strong).horizontalAdvance(word));
+            const double wordWidth = std::min(state_.word.isEmpty() ? line.width() : line.width() * 0.62, QFontMetricsF(strong).horizontalAdvance(word));
             p.setPen(dials::token(!state_.word.isEmpty() || !shown || !v.arrows ? theme::FG_DIM : v.arrows > 0 ? theme::OK : theme::WARN));
             p.drawText(line, Qt::AlignRight | Qt::AlignVCenter, QFontMetricsF(strong).elidedText(word, Qt::ElideRight, wordWidth + 1));
             p.setFont(small);
             p.setPen(dials::token(theme::FG));
-            p.drawText(line, Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(small).elidedText(effectwords::objective(i), Qt::ElideRight, line.width() - wordWidth - 6));
+            p.drawText(line, Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(small).elidedText(effectwords::objective(i), Qt::ElideRight, line.width() - (word.isEmpty() ? 0 : wordWidth + 4)));
             paintBalance(p, QRectF(line.x(), box.bottom() - 15, line.width(), 5), now, then, effectwords::STATE);
         }
     }
@@ -248,14 +251,55 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        QFont f = font();
-        if (f.pointSizeF() > 0) f.setPointSizeF(f.pointSizeF() * 0.86);
-        p.setFont(f);
+        p.setFont(knobs::smallFont(this));
         p.setPen(dials::token(theme::MUTED));
         const double cells = ValueKey::columns(width()), w = cells / 4;
         for (int i = 0; i < 4; ++i)
             p.drawText(QRectF(width() - cells + i * w, 0, w, height()), Qt::AlignCenter, p.fontMetrics().elidedText(effectwords::objective(i), Qt::ElideRight, int(w) - 2));
     }
+};
+
+/// A name and what stands for it. Both on one line when they fit, else the value under the name: never a narrow column
+/// of single words. `under`: always on two lines, for a list whose entries should all look the same.
+class Fact final : public QFrame {
+public:
+    Fact(const QString &name, const QString &value, bool under = false, QWidget *parent = nullptr) : QFrame(parent), name_(new QLabel(name, this)), value_(new QLabel(value, this)), under_(under) {
+        setObjectName(QStringLiteral("healthFact"));
+        name_->setProperty("role", "sensorDetail");
+        value_->setProperty("role", "factValue");
+        for (QLabel *l : {name_, value_}) { l->setTextFormat(Qt::PlainText); l->setWordWrap(true); l->setTextInteractionFlags(Qt::TextSelectableByMouse); }
+        QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        policy.setHeightForWidth(true);
+        setSizePolicy(policy);
+    }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override {
+        return 2 * EDGE + (stacked(width) ? name_->heightForWidth(width) + 1 + value_->heightForWidth(width) : std::max(wide(name_).height(), wide(value_).height()));
+    }
+    QSize sizeHint() const override { return {200, heightForWidth(200)}; }
+    QSize minimumSizeHint() const override { return {80, 2 * EDGE + wide(name_).height()}; }
+protected:
+    void resizeEvent(QResizeEvent *e) override { QFrame::resizeEvent(e); place(); }
+    void changeEvent(QEvent *e) override { QFrame::changeEvent(e); if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) updateGeometry(); }
+private:
+    static constexpr int EDGE = 5;
+    static QSize wide(const QLabel *l) { l->ensurePolished(); const QFontMetrics m(l->font()); return {m.horizontalAdvance(l->text()) + 2, m.height()}; }
+    bool stacked(int width) const { return under_ || wide(name_).width() + 12 + wide(value_).width() > width; }
+    void place() {
+        const bool two = stacked(width());
+        value_->setAlignment((two ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter);
+        if (two) {
+            const int h = name_->heightForWidth(width());
+            name_->setGeometry(0, EDGE, width(), h);
+            value_->setGeometry(0, EDGE + h + 1, width(), value_->heightForWidth(width()));
+        } else {
+            const int name = wide(name_).width();
+            name_->setGeometry(0, 0, name, height());
+            value_->setGeometry(name, 0, width() - name, height());
+        }
+    }
+    QLabel *name_, *value_;
+    bool under_;
 };
 
 /// The bar under the page: two quiet keys, the one action, one sentence. During a trial its edge turns amber and a
@@ -327,6 +371,7 @@ private:
         row->setSpacing(theme::GAP_S);
         sentence->setTextFormat(Qt::RichText);
         sentence->setWordWrap(true);
+        sentence->setProperty("role", "sensorDetail");
         sentence->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         sentence->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
         row->addWidget(sentence, 1);
@@ -354,6 +399,7 @@ public:
         }
         auto *rail = pageparts::rail({});
         for (QPushButton *key : keys) { key->setObjectName(QStringLiteral("segmentKey")); key->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); rail->layout()->addWidget(key); }
+        rail->layout()->setContentsMargins(2, 2, 2, 2);  // as high as the tabs beside it
         keys_ = keys;
         row->addWidget(rail);
         choose(0);

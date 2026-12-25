@@ -15,6 +15,8 @@
 #include <functional>
 #include <optional>
 
+class BootAdvisor;
+class CalibrationReportPage;
 class QLabel;
 class QLineEdit;
 class QProcess;
@@ -60,6 +62,9 @@ public:
     bool applyNamed(const QString &name, bool confirmRisk);    ///< writes a preset asked for elsewhere, such as in the tray
     void openPreset(const QString &name);
     void launchChanged();                     ///< the launch page's values were edited
+    /// One row of the launch page: a control made by the tab. `state`: a label the tab keeps, shown beside the list.
+    struct LaunchRow { QString section, title; QWidget *editor; QString help, brief; QLabel *state; };
+    QWidget *launchList(const QList<LaunchRow> &rows);
     void setFieldSwitches(QWidget *compare, QWidget *record);  ///< the A/B switches, built with the launch page
     /// The page of one System tools home inside `holder`: its rows, its own bar.
     void fillHome(const QString &home, QWidget *holder);
@@ -81,6 +86,7 @@ private:
     QWidget *panel(QWidget *content, int margin = 8);
     void setView(View view);
     void arrange();
+    void fitSub();                      ///< the line under the name of what is active, as long as there is room
     void showSide(QWidget *from);
     void update_();                      ///< everything that depends on rows, plans or the state
     void updateSoon();
@@ -149,6 +155,10 @@ private:
     void about();
     void openPage(int index);
     int pageCount() const;
+    void buildPages();                   ///< game launch, boot options and the calibration report, and the panel beside them
+    bool launchOpen() const;             ///< the game launch page is the open one
+    BootAdvisor *bootPage();             ///< built when it is first looked at
+    void showPage();                     ///< what the panel says about the open page
 
     // Autotune
     QWidget *buildAutotune();
@@ -162,6 +172,8 @@ private:
     QJsonObject reportValues() const;    ///< of the chosen balance
     QString reason(const QString &key) const;
     void fillMeasurements();
+    void aboutMeasurements();
+    void showCalibration();              ///< what the panel says beside the calibration report
     const QJsonObject &signature() const;
 
     // Presets
@@ -194,10 +206,12 @@ private:
 
     dials::Ring *ring_ = nullptr;
     QLabel *head_ = nullptr, *sub_ = nullptr;
+    QString subText_;                   ///< all of the line, before it is made to fit
     optimizeparts::Balance *balance_ = nullptr;
     QPushButton *undo_ = nullptr, *stock_ = nullptr, *details_ = nullptr;
     QLineEdit *search_ = nullptr;
     QTabBar *tabs_ = nullptr;
+    QStackedWidget *slot_ = nullptr;     ///< at the right of the tabs, one part per view
     optimizeparts::Segments *levels_ = nullptr;
     QWidget *leftPanel_ = nullptr, *middlePanel_ = nullptr, *rightPanel_ = nullptr;
     QStackedWidget *left_ = nullptr, *middle_ = nullptr, *right_ = nullptr;
@@ -245,14 +259,27 @@ private:
 
     // Autotune
     tunerail::Side *goals_ = nullptr;
-    QLabel *reportTitle_ = nullptr, *reportLine_ = nullptr;
+    dials::GlyphTile *reportTile_ = nullptr;
+    QLabel *reportTitle_ = nullptr, *reportCount_ = nullptr, *reportLine_ = nullptr;
     QPushButton *again_ = nullptr;
     knobs::Heads *reportHeads_ = nullptr;
     knobs::List *reportList_ = nullptr;
     QVBoxLayout *reportAbout_ = nullptr;
     QLabel *reportNote_ = nullptr;
-    QWidget *options_ = nullptr, *measurements_ = nullptr, *pagesHost_ = nullptr, *calibrationRow_ = nullptr;
-    QVBoxLayout *games_ = nullptr, *fieldSlot_ = nullptr;
+    QWidget *options_ = nullptr, *measurements_ = nullptr, *pagesHost_ = nullptr;
+    QWidget *reportSide_ = nullptr, *gamesSide_ = nullptr, *pageSide_ = nullptr;  // beside the calibration, the games, the other pages
+    QLabel *calibrationRuns_ = nullptr, *calibrationAsk_ = nullptr, *calibrationTells_ = nullptr, *gamesCount_ = nullptr;
+    QVBoxLayout *calibrationFoot_ = nullptr;
+    QPointer<CalibrationReportPage> calibrationReport_;
+    knobs::List *gamesList_ = nullptr;
+    QVBoxLayout *fieldSlot_ = nullptr;
+    // Game launch and boot options
+    struct Launch { QPointer<knobs::Row> row; QString title, help; QPointer<QLabel> state; };
+    QList<Launch> launch_;
+    int launchChosen_ = -1;
+    QVBoxLayout *pageAbout_ = nullptr;
+    QString pageSignature_;
+    QPointer<BootAdvisor> bootSeen_;
     Loan loan_;
     mutable QJsonObject signature_;
     mutable qint64 signatureStamp_ = -1;
@@ -269,7 +296,7 @@ private:
 
     // Presets
     tunerail::Side *presetKeys_ = nullptr;
-    QLabel *presetTitle_ = nullptr, *presetLine_ = nullptr;
+    QString presetLine_;
     optimizeparts::Segments *against_ = nullptr;
     knobs::Heads *presetHeads_ = nullptr;
     knobs::List *presetList_ = nullptr;
@@ -278,6 +305,8 @@ private:
 
     // History
     tunerail::Side *authors_ = nullptr;
+    QPushButton *technical_ = nullptr;
+    knobs::Heads *historyHeads_ = nullptr;
     knobs::List *historyList_ = nullptr;
     QVBoxLayout *recordAbout_ = nullptr;
     QList<tunehistory::Record> history_;

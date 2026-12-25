@@ -1,6 +1,7 @@
 #pragma once
 // Experimental Optimize: the list at the left of every view, one key per group, goal, preset or author of a change.
 #include "dials.h"
+#include "knobrow.h"
 
 #include <QPainter>
 #include <QPushButton>
@@ -42,7 +43,8 @@ public:
         update();
     }
     const Entry &entry() const { return entry_; }
-    QSize sizeHint() const override { return {200, std::max(entry_.detail.isEmpty() ? 44 : 46, fontMetrics().height() * (entry_.detail.isEmpty() ? 1 : 2) + 12)}; }
+    /// One height, with a second line or without: the keys of all views stand at the same places.
+    QSize sizeHint() const override { return {200, std::max(46, fontMetrics().height() * 2 + 12)}; }
     QSize minimumSizeHint() const override { return {44, sizeHint().height()}; }
 protected:
     void paintEvent(QPaintEvent *) override {
@@ -59,8 +61,7 @@ protected:
         QRectF line = QRectF(rect()).adjusted(9 + size + 10, 0, -13, 0);
         QFont strong = font();
         strong.setWeight(QFont::DemiBold);
-        QFont small = font();
-        if (small.pointSizeF() > 0) small.setPointSizeF(small.pointSizeF() * 0.86);
+        const QFont small = knobs::smallFont(this);
         p.setFont(strong);
         if (!entry_.count.isEmpty()) {
             p.setPen(dials::token(isChecked() ? theme::FG : theme::FG_DIM));
@@ -114,6 +115,7 @@ public:
         column_->addStretch(1);
         setWidget(host_);
     }
+    bool isEmpty() const { return column_->count() <= 1; }
     void clear() {
         keys_.clear();
         for (QWidget *w : host_->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) { column_->removeWidget(w); w->hide(); w->deleteLater(); }

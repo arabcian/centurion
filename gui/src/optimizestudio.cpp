@@ -1,6 +1,7 @@
 // Frame, plans, forecast and writing. What the four views show is in optimizeviews.cpp.
 #include "optimizestudio.h"
 
+#include "bootadvisor.h"
 #include "consolelog.h"
 #include "diagsources.h"
 #include "draftidentity.h"
@@ -17,11 +18,13 @@
 #include "unlock.h"
 
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QKeyEvent>
@@ -34,6 +37,7 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTextDocumentFragment>
 #include <QVBoxLayout>
 
 using namespace optimizeparts;
@@ -44,6 +48,7 @@ namespace optimizestudio {
 
 static constexpr int TRIAL_MS = 20000, FORECAST_WAIT_MS = 400, FORECAST_LIMIT_MS = 120000, SAID_MS = 10000;
 static constexpr int ROOMY = 1500, SIDE_PANEL = 1240, NAMES = 1000;  // widths from which the side panels are wide, both there, named
+static constexpr int ROW = 34;  // the height of all three parts of the row with the tabs
 static const QString SIGNATURE = QStringLiteral("/var/lib/centurion/signature.json");
 
 /// Holds the panel beside the list while a narrow window has no room for it.
@@ -77,13 +82,7 @@ Page::Page(OptimizeTab *tab, QTabWidget *pages, const Loan &loan) : QWidget(tab)
     middle_->addWidget(buildAutotune());
     middle_->addWidget(buildPresets());
     middle_->addWidget(buildHistory());
-    pagesHost_ = new QWidget;
-    auto *host = new QVBoxLayout(pagesHost_);
-    host->setContentsMargins(8, 4, 4, 4);
-    host->addWidget(calibrationRow_);
-    host->addWidget(pages_, 1);
-    pages_->tabBar()->hide();
-    pages_->setDocumentMode(true);
+    buildPages();
     middle_->addWidget(pagesHost_);
     middle_->addWidget(measurements_);
     leftPanel_ = panel(left_);
@@ -197,7 +196,10 @@ QWidget *Page::buildTabRow() {
     search_->setClearButtonEnabled(true);
     connect(search_, &QLineEdit::textChanged, this, [this] {
         switch (view_) {
-        case View::Autotune: break;
+        case View::Autotune:
+            if (evidence_ && !search_->text().isEmpty()) { evidence_ = 0; setView(View::Autotune); }
+            else fillReport();
+            break;
         case View::Presets: presetKeysSignature_.clear(); fillPresets(); break;
         case View::History: fillHistory(true); break;
         case View::Settings: if (page_ >= 0) page_ = -1; setView(View::Settings); listRows(false); break;
@@ -214,6 +216,12 @@ QWidget *Page::buildTabRow() {
     for (const QString &name : {tr("Settings"), tr("Autotune"), tr("Presets"), tr("History")}) tabs_->addTab(name);
     connect(tabs_, &QTabBar::currentChanged, this, [this](int i) { setView(View(i)); });
     levels_ = new Segments({tr("Essential"), tr("Changed"), tr("All")}, [this](int i) { setLevel(Level(i)); });
+    // At the right of the tabs stands what the view offers as a whole, always at one place and in one size.
+    slot_ = new QStackedWidget;
+    slot_->setObjectName(QStringLiteral("tuneSlots"));
+    slot_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    slot_->setFixedHeight(ROW);
+    slot_->addWidget(levels_);
     levels_->setToolTip(tr("Essential: the settings most people need, and those that matter on this computer.\nChanged: waiting and away from stock, in every group.\nAll: everything this computer offers."));
     details_ = new QPushButton(tr("Details"));
     glyphs::button(details_, "lens");
@@ -224,28 +232,40 @@ QWidget *Page::buildTabRow() {
     row->setContentsMargins(0, 0, 0, 0);
     row->addWidget(search_);
     row->addStretch(1);
-    return new Trio(left, tabs_, pageparts::strip({levels_, details_}), std::max(38, tabs_->sizeHint().height()));
+    search_->setFixedHeight(ROW);
+    details_->setFixedHeight(ROW);
+    return new Trio(left, tabs_, pageparts::strip({slot_, details_}), std::max(38, tabs_->sizeHint().height()));
 }
 
 void Page::resizeEvent(QResizeEvent *e) { QWidget::resizeEvent(e); arrange(); }
 void Page::showEvent(QShowEvent *e) { QWidget::showEvent(e); arrange(); update_(); forecastSoon(); }
 
+/// Two equal panels beside the middle one in every view, so that whatever stands in the middle of it stands on the
+/// axis of the page: under the four boxes and the tabs, over the primary key.
 void Page::arrange() {
     const int side = width() >= ROOMY ? 264 : 212;
-    const bool wide = view_ == View::Settings ? page_ >= 0 : view_ == View::Autotune && evidence_ > 0;
-    const bool room = width() >= SIDE_PANEL;
-    leftPanel_->setFixedWidth(width() >= NAMES ? side : 64);
-    leftPanel_->layout()->setContentsMargins(width() >= NAMES ? 8 : 6, 8, width() >= NAMES ? 8 : 6, 8);
+    const bool room = width() >= SIDE_PANEL, names = width() >= NAMES;
+    leftPanel_->setFixedWidth(names ? side : 64);
+    leftPanel_->layout()->setContentsMargins(names ? 8 : 6, 8, names ? 8 : 6, 8);
     rightPanel_->setFixedWidth(side);
-    rightPanel_->setVisible(room && !wide);
-    details_->setVisible(!room && !wide);
-    search_->setFixedWidth(width() >= NAMES ? side : 170);
-    levels_->setFixedWidth(width() >= SIDE_PANEL ? side : 236);
+    rightPanel_->setVisible(room);
+    details_->setVisible(!room);
+    search_->setFixedWidth(names ? side : 170);
+    const int free = (width() - tabs_->sizeHint().width()) / 2 - theme::GAP_M - details_->sizeHint().width() - theme::GAP_S;
+    slot_->setFixedWidth(room ? side : std::clamp(free, 120, 236));
     if (room && popup_) popup_->close();
+    fitSub();
+}
+
+/// A line without links ends in “…” where the four boxes begin; one with links stays whole, so that they can be pressed.
+void Page::fitSub() {
+    const bool links = subText_.contains(QLatin1Char('<'));
+    const QString text = links ? subText_ : QFontMetrics(sub_->font()).elidedText(QTextDocumentFragment::fromHtml(subText_).toPlainText(), Qt::ElideRight, std::max(60, sub_->width())).toHtmlEscaped();
+    if (sub_->text() != text) sub_->setText(text);
 }
 
 void Page::showSide(QWidget *from) {
-    if (popup_ || rightPanel_->isVisible() || (view_ == View::Settings && page_ >= 0)) return;
+    if (popup_ || rightPanel_->isVisible()) return;
     auto *box = new SidePopup(this, [this] { rightLayout_->addWidget(right_); right_->show(); });
     popup_ = box;
     auto *l = new QVBoxLayout(box);
@@ -264,17 +284,18 @@ void Page::setView(View view) {
     view_ = view;
     { const QSignalBlocker b(tabs_); tabs_->setCurrentIndex(int(view)); }
     left_->setCurrentIndex(int(view));
-    right_->setCurrentIndex(int(view));
-    const bool page = view == View::Settings && page_ >= 0;
-    calibrationRow_->setVisible(view == View::Autotune && evidence_ == 1);
+    slot_->setCurrentIndex(int(view));
+    const bool page = view == View::Settings && page_ >= 0, report = view == View::Autotune && evidence_ == 1, games = view == View::Autotune && evidence_ == 2;
+    levels_->setEnabled(!page);  // they choose among the settings; the other pages have none to choose from
     if (page) pages_->setCurrentIndex(page_);
-    if (view == View::Autotune && evidence_ == 1)
+    if (report)
         for (int i = 0; i < pages_->count(); ++i) if (pages_->widget(i)->property("calibrationReportTab").toBool()) pages_->setCurrentIndex(i);
-    middle_->setCurrentWidget(page || (view == View::Autotune && evidence_ == 1) ? pagesHost_
-        : view == View::Autotune && evidence_ == 2 ? measurements_ : middle_->widget(int(view)));
-    levels_->setVisible(view == View::Settings && !page);
-    search_->setVisible(view != View::Autotune);
-    const QString hint = view == View::Presets ? tr("Find a preset") : view == View::History ? tr("Find a setting in the history") : tr("Find a setting or a problem");
+    pagesHost_->layout()->setContentsMargins(report ? theme::GAP_M : 0, report ? theme::GAP_S : 0, report ? theme::GAP_M : 0, report ? theme::GAP_M : 0);
+    middle_->setCurrentWidget(page || report ? pagesHost_ : games ? measurements_ : middle_->widget(int(view)));
+    right_->setCurrentWidget(page ? pageSide_ : report ? reportSide_ : games ? gamesSide_ : right_->widget(int(view)));
+    if (page) showPage();
+    if (report) showCalibration();
+    const QString hint = view == View::Presets ? tr("Find a preset") : view == View::History ? tr("Find a setting in the history") : view == View::Autotune ? tr("Find a setting in the proposal") : tr("Find a setting or a problem");
     if (search_->placeholderText() != hint) {
         const QSignalBlocker b(search_);
         search_->clear();
@@ -295,7 +316,8 @@ void Page::update_() {
     loadHistory();
     fillGroups();
     if (view_ == View::Settings && page_ < 0) { listRows(true); about(); }
-    if (view_ == View::Autotune) { fillGoals(); fillReport(); }
+    if (view_ == View::Settings && page_ >= 0) showPage();
+    if (view_ == View::Autotune) { fillGoals(); fillReport(); if (evidence_ == 1) showCalibration(); if (evidence_ == 2) aboutMeasurements(); }
     if (view_ == View::Presets) { fillPresets(); fillPreset(); }
     if (view_ == View::History) fillHistory();
     updateBand();
@@ -358,7 +380,8 @@ void Page::updateBand() {
             sub = tr("%n conflict(s)", nullptr, int(n)).toHtmlEscaped() + QStringLiteral(" · ") + linked(QStringLiteral("conflicts"), tr("Show")) + QStringLiteral(" · ") + sub;
     }
     head_->setText(head);
-    if (sub_->text() != sub) sub_->setText(sub);
+    subText_ = sub;
+    fitSub();
     sub_->setToolTip(!drift_.isEmpty() ? tab_->reportedDrift_.join(QLatin1Char('\n')) + (culprits_.isEmpty() ? QString() : QStringLiteral("\n") + tr("Running or enabled: %1").arg(culprits_)) : QString());
     ring_->setInk(unknown ? theme::DANGER : active ? theme::INFO : theme::OK);
     int offered = 0;
@@ -471,6 +494,7 @@ void Page::rowsReplaced() {
         for (const Row &r : std::as_const(tab_->rows_)) if (r.available && r.home.isEmpty()) { group_ = r.group; break; }
     }
     if (page_ >= pages_->count()) page_ = -1;
+    pageSignature_.clear();
     groups_->clear();
     setView(view_);
     buildShownHomes();
@@ -633,7 +657,14 @@ void Page::whenUnlocked(std::function<void()> then) {
 
 void Page::act() {
     if (!trial_.isEmpty()) { decideTrial(true); return; }
-    if (view_ == View::Settings && page_ >= 0) { whenUnlocked([this] { saveLaunch(); }); return; }
+    if (view_ == View::Settings && page_ >= 0) {
+        if (launchOpen()) whenUnlocked([this] { saveLaunch(); });
+        else if (BootAdvisor *boot = bootPage(); boot && !boot->addition().isEmpty()) {
+            QGuiApplication::clipboard()->setText(boot->addition());
+            say(tr("Copied. Add it to the command line of your boot loader and restart.").toHtmlEscaped(), theme::OK, SAID_MS);
+        }
+        return;
+    }
     if (view_ == View::Autotune && report_.d.isEmpty()) { tab_->runAutotune(); updateBars(); return; }
     const Shown now = resolve(viewPlan());
     const bool trial = tuneplan::needsTrial(now.plan, now.changes);
@@ -864,11 +895,12 @@ void Page::updateBars() {
         }
         switch (view_) {
         case View::Settings: {  // game launch or boot options
-            const bool launch = tab_->nice_ && page_ == pageCount() - 3;
+            const bool launch = launchOpen();
             const QString name = tab_->gamePreset();
             const bool differs = launch && !name.isEmpty() && tab_->collectRun() != tab_->presetObject(name).value("run").toObject();
+            const bool line = !launch && bootPage() && !bootPage()->addition().isEmpty();
             bar->setSides({}, {}, false);
-            bar->setPrimary(launch ? tr("Save to the preset") : tr("No waiting changes"), differs);
+            bar->setPrimary(launch ? tr("Save to the preset") : line ? tr("Copy the line") : tr("Nothing to add"), differs || line);
             speak(!launch ? tr("These options are read once, when the system starts. Copy the line into your boot loader.").toHtmlEscaped()
                   : name.isEmpty() ? tr("No preset is chosen for games").toHtmlEscaped() + QStringLiteral(" · ") + linked(QStringLiteral("presets"), tr("Choose one"))
                   : tr("The launch boost is saved in “%1”").arg(name).toHtmlEscaped());

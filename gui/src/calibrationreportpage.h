@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QPointer>
 #include <QWidget>
+#include <utility>
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -26,6 +27,12 @@ public:
     QSize sizeHint() const override;
     ~CalibrationReportPage() override;
     void showVerifyHistory(const QString &runId={});
+    /// The question the open tab answers, and how to read it.
+    std::pair<QString,QString> part() const;
+    /// The state of the model and the key that works it out again, for a panel beside the page. They leave this page.
+    QList<QWidget*> lendFoot();
+Q_SIGNALS:
+    void partChanged();
 private:
     void request(bool plan,bool history=false);
     void displayVerifyHistory(const QJsonObject &history);
@@ -44,7 +51,7 @@ private:
     QLabel *status_=nullptr,*pageLabel_=nullptr;
     QPushButton *refresh_=nullptr,*planButton_=nullptr,*previous_=nullptr,*next_=nullptr,*verifyRefresh_=nullptr;
     QTabWidget *tabs_=nullptr;
-    QWidget *verifyPage_=nullptr;
+    QWidget *verifyPage_=nullptr,*foot_=nullptr;
     QTableWidget *verifyObjectives_=nullptr;
     QJsonArray verifyRecords_;
     bool pendingHistory_=false, pendingModel_=false;  // asked for while another request runs

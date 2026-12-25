@@ -108,8 +108,8 @@ CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program):QW
     auto *bar=new QHBoxLayout;root->addLayout(bar);
     refresh_=new QPushButton(tr("Refresh model"));bar->addWidget(refresh_);
     planButton_=new QPushButton(tr("Inspect current plan"));bar->addWidget(planButton_);
-    status_=theme::experimentalEnabled()?new pageparts::Line:new QLabel;
-    status_->setText(tr("Preparing read-only report…"));status_->setObjectName("calibrationReportStatus");status_->setWordWrap(!theme::experimentalEnabled());bar->addWidget(status_,1);
+    status_=new QLabel;
+    status_->setText(tr("Preparing read-only report…"));status_->setObjectName("calibrationReportStatus");status_->setWordWrap(true);bar->addWidget(status_,1);
     auto *tabs=new QTabWidget;tabs_=tabs;root->addWidget(tabs,1);
     QVBoxLayout *layout=nullptr;
     page(tabs,tr("Model quality"),layout);
@@ -319,8 +319,25 @@ void CalibrationReportPage::arrangeStudio() {
     for(QWidget *w=coverage_->parentWidget();w;w=w->parentWidget())if(auto *old=qobject_cast<QScrollArea*>(w)){old->takeWidget();break;}
     coverage_->setParent(this);
     delete before;
-    root->addWidget((new ActionBar(nullptr,refresh_,nullptr))->bare());
+    status_->setProperty("role","muted");
+    status_->setAlignment(Qt::AlignCenter);
+    foot_=(new ActionBar(nullptr,refresh_,nullptr))->bare();
+    root->addWidget(foot_);
     root->addWidget(status_);
+    connect(tabs_,&QTabWidget::currentChanged,this,[this]{Q_EMIT partChanged();});
+}
+std::pair<QString,QString> CalibrationReportPage::part() const {
+    const QWidget *page=tabs_->currentWidget();
+    const QString about=page?page->property("aboutText").toString():QString();
+    return {about.section(QLatin1Char('\n'),0,0),about.section(QLatin1Char('\n'),1).replace(QLatin1Char('\n'),QStringLiteral("\n\n"))};
+}
+QList<QWidget*> CalibrationReportPage::lendFoot() {
+    if(!foot_)return {};
+    layout()->removeWidget(status_);
+    refresh_->setParent(nullptr);
+    refresh_->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+    delete std::exchange(foot_,nullptr);
+    return {status_,refresh_};
 }
 CalibrationReportPage::~CalibrationReportPage(){
     if(process_&&process_->state()!=QProcess::NotRunning)process_->kill();

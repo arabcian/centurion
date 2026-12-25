@@ -16,6 +16,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Undo last change** and a **history** of every change, whoever made it (you, Autotune, a scene, game mode, boot, the guard).
 - Autotune shows each proposed change with its reason, and whether it rests on a measurement or on a rule; single changes can be left out.
 - Applying a preset makes the system exactly that preset: what it does not name goes back to stock.
+- **One layout for the whole page:** search, tabs and the key at the right stand in one row; the list, the four effect columns and the panel at
+  the right start and end at the same place in every view, also in *Game Launch*, *Boot Options*, *Calibration* and *Game measurements*. Long
+  sentences in large letters are gone: the panel has one title size and one text size.
+- *Game Launch* and *Boot Options* are lists like the settings, without tabs of their own. *Autotune* has a search.
 - The tuning pages of System tools have the same rows and their own bar. The Classic look is unchanged.
 
 ### Calibration

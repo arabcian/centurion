@@ -17930,6 +17930,37 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Startup</source>
             <translation>Açılış</translation>
         </message>
+        <message><source>Measures what the settings do on this computer. Autotune weighs its proposals with the result.</source><translation>Ayarların bu bilgisayarda ne yaptığını ölçer. Otomatik ayar önerilerini bu sonuçla tartar.</translation></message>
+        <message><source>The values written at boot wait here now. Press Apply to write them.</source><translation>Açılışta yazılan değerler şimdi burada bekliyor. Yazmak için Uygula'ya bas.</translation></message>
+        <message><source>This page already has the values written at boot.</source><translation>Bu sayfada açılışta yazılan değerler zaten var.</translation></message>
+        <message><source>The kernel ranks programs inside groups of one session. This gives the group of the game the same priority, so that it also counts against the other sessions.</source><translation>Çekirdek programları oturum grupları içinde sıralar. Bu, oyunun grubuna da aynı önceliği verir; böylece öncelik diğer oturumlara karşı da sayılır.</translation></message>
+        <message><source>The group of the game gets the same priority, so that it counts against other sessions too</source><translation>Oyunun grubu da aynı önceliği alır, böylece diğer oturumlara karşı da geçerli olur</translation></message>
+        <message><source>The game's waits and frame limiters wake when they asked to, not up to 50 µs later</source><translation>Oyunun beklemeleri ve kare sınırlayıcıları istedikleri anda uyanır, 50 µs sonra değil</translation></message>
+        <message><source>Shorter gives steadier frames, too short costs throughput (kernel 6.12 or newer)</source><translation>Kısası kareleri düzgünleştirir, çok kısası iş hacmini düşürür (çekirdek 6.12 ve üstü)</translation></message>
+        <message><source>How much processor time the game gets when other programs want it too (default 100)</source><translation>Başka programlar da isterken oyunun alacağı işlemci payı (varsayılan 100)</translation></message>
+        <message><source>Pages the game never touched are packed tighter, so more memory is free afterwards</source><translation>Oyunun hiç dokunmadığı sayfalar daha sıkı paketlenir, sonrasında daha çok bellek boş kalır</translation></message>
+        <message><source>The cores never clock lower than this load asks for; costs power</source><translation>Çekirdekler bu yükün istediği saatin altına inmez; güç harcar</translation></message>
+        <message><source>A ceiling for the clock of the game; can cost much performance</source><translation>Oyunun saatine tavan koyar; çok performans kaybettirebilir</translation></message>
+        <message><source>The pages the game uses are pushed out last when memory gets tight</source><translation>Bellek daralınca oyunun kullandığı sayfalar en son boşaltılır</translation></message>
+        <message><source>Background programs cannot push the game out of this share of the cache</source><translation>Arka plan programları oyunu önbelleğin bu payından çıkaramaz</translation></message>
+        <message><source>Taken when the first game starts, given back when the last one ends</source><translation>İlk oyun başlayınca alınır, son oyun kapanınca geri verilir</translation></message>
+        <message><source>Applies the CPU curve of the scene, or the "%1" profile without a scene</source><translation>Sahnenin CPU eğrisini, sahne yoksa "%1" profilini uygular</translation></message>
+        <message><source>Applies the GPU curve of the scene, or the "%1" profile without a scene</source><translation>Sahnenin GPU eğrisini, sahne yoksa "%1" profilini uygular</translation></message>
+        <message><source>Detect games from Heroic and Bottles</source><translation>Heroic ve Bottles oyunlarını algıla</translation></message>
+        <message><source>Starts and ends game mode for them without launch options</source><translation>Oyun modunu onlar için başlatma seçeneği olmadan açıp kapatır</translation></message>
+        <message><source>NTSYNC for Wine and Proton</source><translation>Wine ve Proton için NTSYNC</translation></message>
+        <message><source>The kernel's own Windows synchronisation: less overhead in games with many threads</source><translation>Çekirdeğin kendi Windows eşzamanlaması: çok iş parçacıklı oyunlarda daha az yük</translation></message>
+        <message><source>Lutris: Configure → System options → Pre-launch script</source><translation>Lutris: Configure → System options → Pre-launch script</translation></message>
+        <message><source>Lutris: Configure → System options → Post-exit script</source><translation>Lutris: Configure → System options → Post-exit script</translation></message>
+        <message><source>Lutris: Configure → System options → Command prefix</source><translation>Lutris: Configure → System options → Command prefix</translation></message>
+        <message><source>In Steam: the properties of the game → General → Launch options. The ★ game preset is applied when the game starts and taken back when it ends.</source><translation>Steam'de: oyunun özellikleri → Genel → Başlatma seçenekleri. ★ oyun ön ayarı oyun başlayınca uygulanır, kapanınca geri alınır.</translation></message>
+        <message><source>Steam: Properties → General → Launch options</source><translation>Steam: Özellikler → Genel → Başlatma seçenekleri</translation></message>
+        <message><source>Also at boot</source><translation>Açılışta da</translation></message>
+        <message><source>Write the changed settings of this page at every start of the system too? The rest of what is written at boot stays as it is.</source><translation>Bu sayfanın değişen ayarları sistemin her açılışında da yazılsın mı? Açılışta yazılan diğer değerler olduğu gibi kalır.</translation></message>
+        <message><source>Risky settings are among them: %1. A bad value would be written before you can sign in.</source><translation>Aralarında riskli ayarlar var: %1. Kötü bir değer sen oturum açamadan yazılır.</translation></message>
+        <message><source>Write at boot</source><translation>Açılışta yaz</translation></message>
+        <message><source>The power profile changed meanwhile, so the proposal no longer fits. Work it out again.</source><translation>Bu sırada güç profili değişti, öneri artık uymuyor. Yeniden hesapla.</translation></message>
+        <message><source>Everything Centurion changed is back at its stock value.</source><translation>Centurion'un değiştirdiği her şey stok değerine döndü.</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -22079,7 +22110,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
         <message>
             <source>madvise</source>
-            <translation>uygulama isteğine göre (madvise)</translation>
+            <translation>isteğe göre (madvise)</translation>
         </message>
         <message>
             <source>advise</source>
@@ -22111,11 +22142,11 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
         <message>
             <source>lowest_nonlinear</source>
-            <translation>en düşük doğrusal olmayan frekans</translation>
+            <translation>düşük, doğrusal olmayan</translation>
         </message>
         <message>
             <source>cpuinfo_min</source>
-            <translation>donanımın en düşük frekansı</translation>
+            <translation>donanımın en düşüğü</translation>
         </message>
         <message>
             <source>schedutil</source>
@@ -37738,6 +37769,7 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <source>Power Saving</source>
         <translation>Güç Tasarrufu</translation>
     </message>
+        <message><source>Stability and recovery</source><translation>Kararlılık ve kurtarma</translation></message>
 </context>
   <context>
     <name>BootServiceInspector</name>
@@ -51992,6 +52024,16 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Why</source><translation>Neden</translation></message>
         <message><source>What it does</source><translation>Ne yapar</translation></message>
         <message><source>Based on</source><translation>Dayanağı</translation></message>
+        <message><source>Option</source><translation>Seçenek</translation></message>
+        <message><source>State</source><translation>Durum</translation></message>
+        <message><source>Add</source><translation>Ekle</translation></message>
+        <message><source>Time</source><translation>Saat</translation></message>
+        <message><source>What happened</source><translation>Ne oldu</translation></message>
+        <message><source>Result</source><translation>Sonuç</translation></message>
+        <message><source>Game</source><translation>Oyun</translation></message>
+        <message><source>Frame time shorter by</source><translation>Kare süresi kısalması</translation></message>
+        <message><source>Slowest 1% shorter by</source><translation>En yavaş karelerde kısalma</translation></message>
+        <message><source>Steadier by</source><translation>Düzgünlük artışı</translation></message>
     </context>
     <context>
         <name>knobs::Row</name>
@@ -52379,6 +52421,46 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>Allowed</source><translation>İzin verilen</translation></message>
         <message><source>Value in the presets</source><translation>Ön ayarlardaki değeri</translation></message>
         <message><source>No preset sets this.</source><translation>Hiçbir ön ayar bunu belirlemiyor.</translation></message>
+        <message><source>Find a setting in the proposal</source><translation>Öneride ayar ara</translation></message>
+        <message><source>Copied. Add it to the command line of your boot loader and restart.</source><translation>Kopyalandı. Önyükleyicinin komut satırına ekle ve yeniden başlat.</translation></message>
+        <message><source>Copy the line</source><translation>Satırı kopyala</translation></message>
+        <message><source>Nothing to add</source><translation>Eklenecek bir şey yok</translation></message>
+        <message><source>What do you want to set?</source><translation>Neyi ayarlamak istiyorsun?</translation></message>
+        <message><source>When a game or the system starts</source><translation>Oyun veya sistem başlarken</translation></message>
+        <message><source>Search</source><translation>Arama</translation></message>
+        <message numerus="yes"><source>%n setting(s) found</source><translation><numerusform>%n ayar bulundu</numerusform></translation></message>
+        <message><source>Every group is searched, by name and by problem: try “stutter”, “battery” or “sound”.</source><translation>Bütün gruplarda ada ve soruna göre aranır: “takılma”, “pil” ya da “ses” yazmayı dene.</translation></message>
+        <message numerus="yes"><source>%n away from stock</source><translation><numerusform>%n tanesi stoktan farklı</numerusform></translation></message>
+        <message><source>all at stock</source><translation>hepsi stokta</translation></message>
+        <message numerus="yes"><source>%n waiting</source><translation><numerusform>%n bekliyor</numerusform></translation></message>
+        <message><source>Changed settings</source><translation>Değişen ayarlar</translation></message>
+        <message><source>What waits for Apply and what differs from stock, from every group.</source><translation>Bütün gruplardan, uygulanmayı bekleyenler ve stoktan farklı olanlar.</translation></message>
+        <message><source>Compare game starts</source><translation>Oyun başlangıçlarını karşılaştır</translation></message>
+        <message><source>Record frame times</source><translation>Kare sürelerini kaydet</translation></message>
+        <message><source>Which priority, cores and memory a game gets, and what the computer does when one starts.</source><translation>Bir oyunun hangi önceliği, çekirdekleri ve belleği alacağı ve oyun başlayınca bilgisayarın ne yapacağı.</translation></message>
+        <message><source>Preset for games</source><translation>Oyunların ön ayarı</translation></message>
+        <message><source>The cores of this processor</source><translation>Bu işlemcinin çekirdekleri</translation></message>
+        <message><source>Press a setting to see what it does.</source><translation>Ne yaptığını görmek için bir ayara bas.</translation></message>
+        <message><source>Options the kernel reads only while the system starts. Switch on what you want: the line under the list grows with it.</source><translation>Çekirdeğin yalnızca sistem açılırken okuduğu seçenekler. İstediğini aç: listenin altındaki satır onunla uzar.</translation></message>
+        <message><source>Use with caution: test it alone and keep a boot entry that works.</source><translation>Dikkatle kullan: tek başına dene ve çalışan bir açılış kaydını sakla.</translation></message>
+        <message><source>Test one change at a time and keep a boot entry that works. Options with a warning sign need the most care.</source><translation>Her seferinde tek değişiklik dene ve çalışan bir açılış kaydını sakla. En çok dikkat isteyenler uyarı işaretli olanlardır.</translation></message>
+        <message><source>Where the line goes</source><translation>Satır nereye yazılır</translation></message>
+        <message><source>GRUB: GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.
+systemd-boot or UKI: /etc/kernel/cmdline, then install the kernel again.
+Built in: CONFIG_CMDLINE.</source><translation>GRUB: /etc/default/grub içinde GRUB_CMDLINE_LINUX_DEFAULT, ardından grub-mkconfig -o /boot/grub/grub.cfg.
+systemd-boot veya UKI: /etc/kernel/cmdline, ardından çekirdeği yeniden kur.
+Gömülü: CONFIG_CMDLINE.</translation></message>
+        <message><source>Running now</source><translation>Şu an çalışan</translation></message>
+        <message><source>Copy this line</source><translation>Bu satırı kopyala</translation></message>
+        <message><source>Boot service…</source><translation>Açılış hizmeti…</translation></message>
+        <message><source>How it is measured</source><translation>Nasıl ölçülür</translation></message>
+        <message><source>Read recordings…</source><translation>Kayıtları oku…</translation></message>
+        <message><source>Working out a proposal…</source><translation>Öneri hesaplanıyor…</translation></message>
+        <message><source>No proposal yet</source><translation>Henüz öneri yok</translation></message>
+        <message numerus="yes"><source>%n change(s) proposed</source><translation><numerusform>%n değişiklik önerildi</numerusform></translation></message>
+        <message><source>No proposed change has this name.</source><translation>Bu adla önerilen bir değişiklik yok.</translation></message>
+        <message><source>%1 starts without, %2 with the preset</source><translation>Ön ayarsız %1, ön ayarla %2 başlatma</translation></message>
+        <message><source>Shorter frame times are better: a number above zero means that the preset helps.</source><translation>Kare süresinin kısalması iyidir: sıfırın üstündeki sayı ön ayarın işe yaradığını gösterir.</translation></message>
     </context>
     <context>
         <name>TuneReasons</name>

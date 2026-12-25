@@ -1103,6 +1103,7 @@ QLabel[role="sensorValue"] { color: @FG; font-size: 10pt; font-weight: 600; }
 QLabel[role="sensorDetail"] { color: @FG_DIM; font-size: 8pt; }
 QLabel[role="sensorDetail"][grown="true"] { font-size: 9pt; }
 QLabel[role="cardTitle"] { color: @FG; font-size: 11pt; font-weight: 600;@DISPLAYFONT }
+QLabel[role="factValue"] { color: @FG; font-size: 8pt; font-weight: 600; }
 QLabel[role="groupTitle"] { color: @FG; font-weight: 600; }
 QLabel[role="heading"] { color: @FG; font-weight: 700; }
 QGroupBox#homeTiles { background: transparent; border: 0; padding: 0; }
@@ -1245,6 +1246,8 @@ QPushButton#segmentKey:pressed { background: @SEG_ON; color: @FG; }
 QPushButton#segmentKey:checked { background: @SEG_ON; color: @FG; border-color: @SEG_RIM; border-top-color: @GLASS_LIT; font-weight: 600; }
 QPushButton#segmentKey:focus { border-color: @ACCENT; }
 QPushButton#segmentKey:disabled { color: @MUTED; }
+QStackedWidget#tuneSlots QPushButton#segmentKey { padding: 0 9px; }
+QPushButton#segmentKey:checked:disabled { background: transparent; border-color: @RIM; }
 QToolButton#paintSwatch { background: @PIT; border: 1px solid @RIM; border-radius: 15px; padding: 0; }
 QToolButton#paintSwatch:hover, QToolButton#paintSwatch:focus { border-color: @ACCENT; }
 QToolButton#effectTile, QPushButton[tile="true"] { background: @WELL_FACE; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 13px; padding: 4px 6px; font-weight: 500; }
@@ -1278,6 +1281,8 @@ QFrame[homeCard="true"][tint="accent"] { background: @TINT_ACCENT; }
 /* Page lists inside a tab (Health): the current page wears the same light as a top bar key. */
 QTreeWidget#healthNav { background: transparent; border: 0; padding: 0; }
 QLineEdit[pill="true"] { border-radius: 14px; padding: 4px 11px; }
+QLineEdit#optimizeSettingSearch { border-radius: 16px; margin: 0; padding: 4px 14px; }
+QPushButton#tuneSlot { border-radius: 17px; padding: 0 14px; min-height: 0; }
 QTreeWidget#healthNav::item { border-radius: 10px; margin: 1px 0; }
 QTreeWidget#healthNav::item:hover:!selected { background: @HILITE; color: @FG; }
 QTreeWidget#healthNav::item:selected { color: @FG; background: @NAV_ON; }
