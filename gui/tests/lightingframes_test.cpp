@@ -259,6 +259,50 @@ static void rainTests(const LampLayout &board, const LampLayout &zones) {
     for (int i = 1; i < order.size(); ++i) check(order[i] == (order[i - 1] + 1) % 4, "zones flash in turn");
 }
 
+// Every scene of screeneffects.cpp draws on per-key and four-zone keyboards, stays apart from the others, and the
+// three that hear the sound answer a beat.
+static void sceneTests(const LampLayout &board, const LampLayout &zones) {
+    QImage picture(64, 36, QImage::Format_RGB32);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) picture.setPixel(x, y, QColor::fromHsv(x * 5, 230, y < 18 ? 255 : 120).rgb());
+    const QImage turned = picture.mirrored(true, true);
+    QVector<QByteArray> seen;
+    for (int m = int(LiveMode::ColourRiver); m <= int(LiveMode::ScreenShockwave); ++m) {
+        const auto mode = LiveMode(m);
+        check(sceneEffect(mode), "scene modes form one block");
+        for (const auto *layout : {&board, &zones}) {
+            MotionHistory history;
+            history.seconds = 1.0 / 12;
+            int lit = 0;
+            QByteArray frame;
+            for (int i = 0; i < 48; ++i) {
+                history.sound = {0.8, 0.5, 0.4, i % 6 ? 0.2 : 1.0, unsigned(i / 6)};
+                frame = screenFrame(*layout, i / 6 % 2 ? turned : picture, mode, &history);
+                check(frame.size() == layout->lamps.size() * 6 + 1, "a colour for every lamp");
+                for (QRgb color : frameColors(frame)) lit = std::max(lit, QColor(color).value());
+            }
+            check(lit > 100, "the scene lights the keyboard");
+            if (layout == &board) {
+                check(!seen.contains(frame), "no two scenes look the same");
+                seen << frame;
+            }
+        }
+    }
+    check(seen.size() == 15, "fifteen scenes");
+    for (auto mode : {LiveMode::ScreenPulse, LiveMode::ScreenBars, LiveMode::ScreenShockwave}) {
+        check(hearsSound(mode), "these hear the sound");
+        MotionHistory quiet, loud;
+        QByteArray still, beat;
+        for (int i = 0; i < 6; ++i) {
+            loud.sound = {1, 0.8, 0.8, 1, unsigned(i)};
+            still = screenFrame(board, picture, mode, &quiet);
+            beat = screenFrame(board, picture, mode, &loud);
+        }
+        check(still != beat, "a beat changes the frame");
+    }
+    check(!hearsSound(LiveMode::ColourRiver) && !sceneEffect(LiveMode::RainGlass), "the other effects stay as they were");
+}
+
 // The whole keyboard flashes at most three times in a second; every other frame passes unchanged.
 static void flashTests() {
     constexpr int lamps = 100;
@@ -302,6 +346,7 @@ int main() {
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
     const auto lamps = streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", 61800}});
     rainTests(board, lamps);
+    sceneTests(board, lamps);
     soundTests(board, lamps);
     check(lamps.lamps == QVector<QPointF>{{0, 0.5}, {1.0 / 3, 0.5}, {2.0 / 3, 0.5}, {1, 0.5}},
           "firmware order must be remapped to lamp IDs and the full physical span");

@@ -9,6 +9,7 @@
 #include <QVector>
 #include <array>
 #include <optional>
+#include "screeneffects.h"
 #include "soundear.h"
 
 namespace lighting {
@@ -35,7 +36,11 @@ inline constexpr double EffectTick = 0.05;
 
 enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass,
                       CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
-                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, RainGlass, ResourceReactive,
+                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, RainGlass,
+                      // screeneffects.cpp: the block from ColourRiver to ScreenShockwave stays together.
+                      ColourRiver, MotionComet, PaintSplash, RisingBubbles, FlipMosaic, RadarSweep, MirrorPrism,
+                      HeatCamera, WaterTank, FlashBolt, Fireflies, ColourVortex, ScreenPulse, ScreenBars, ScreenShockwave,
+                      ResourceReactive,
                       BeatWipe, SoundWave };
 
 /// Where a lamp sits. A lamp without a key that is in neither strip (a logo) counts as a key.
@@ -107,6 +112,9 @@ struct MotionHistory {
     QPointF direction;
     /// The pan's band phase, its strength (0..1) and the picture's speed in thumbnail pixels per second.
     double drift = 0, strength = 0, speed = 0;
+    /// The screen scenes' own history, and what they hear.
+    SceneState scene;
+    SceneSound sound;
     /// The mode the history belongs to: another mode starts from a clean history (a previous image left by
     /// a mode switch read as a burst of motion, and the heat cells of an eight-column grid as four zones).
     std::optional<LiveMode> mode;
