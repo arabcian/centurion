@@ -24,7 +24,7 @@ inline constexpr int AudioBands = 16;
 /// The largest keyboard streamLayout() accepts.
 inline constexpr int MaxLamps = 1024;
 
-/// The backdrop level for audio effects and screen colour sync. A key the effect leaves dark glows at this
+/// The backdrop level for screen colour sync. A key the effect leaves dark glows at this
 /// level in a contrasting colour instead of going black (about a fifth of full drive once the LED
 /// curve has lifted it), so the keyboard stays readable and lit keys stand out against it.
 inline constexpr double AmbientLevel = 0.075;
@@ -36,7 +36,8 @@ inline constexpr double EffectTick = 0.05;
 enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass,
                       CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
                       PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, RainGlass, ResourceReactive,
-                      BeatWipe, SoundWave };
+                      BeatWipe, SoundWave, DiscoFloor, Thunderstorm, Volcano, NorthernLights, LavaLamp, Kaleidoscope,
+                      LaserShow, Fireworks, Heartbeat, DrumKit, Ocean, Zigzag, Snake, LightTunnel, DnaHelix, Glitch };
 
 /// Where a lamp sits. A lamp without a key that is in neither strip (a logo) counts as a key.
 enum class LampRole : quint8 { Key, Rear, Front };
@@ -70,12 +71,22 @@ struct AudioLevels {
     std::array<double, SoundEar::Bands> loud{};
     /// The equalizer: a band rises at once and fades out slowly, a peak cap falls behind it.
     std::array<double, AudioBands> bands{}, peaks{};
-    /// Sound loom: bass, mids and treble, one row per tick.
-    std::array<std::array<double, 3>, 16> history{};
-    double loomTicks = 0;
     std::array<double, 2> stereo{};
-    /// Hue of the bass, and how far waves and spirals have travelled, in turns.
-    double hue = 0, turn = 0;
+    /// The last hits of the drums, newest first. Music without a drum gets soft beats of its own, `gap` seconds apart.
+    std::array<SoundEar::Hit, 6> beats{}, claps{}, hats{};
+    unsigned beatsHeard = 0;
+    double gap = 0.5;
+    /// Sound loom: the spectrum of the last moments, newest first, and how far the next row has come (0..1).
+    std::array<std::array<double, AudioBands>, 8> rows{};
+    double rowTicks = 0;
+    /// Ways the pictures have gone, each at its own pace: slow turning, travelling with the bass, crawling along the
+    /// rows, the falling rain, and a shuttle that turns round on every beat.
+    double turn = 0, travel = 0, crawl = 0, rain = 0, shuttle = 0, heading = 1;
+    /// "Rotate colors": the effect's colour set, the one before it and the crossfade between them.
+    unsigned colorSet = 0, colorSetBefore = 0;
+    double colorBlend = 1, colorAge = 0;
+    /// 1 when there has been no sound for a while, 0 while there is some.
+    double idle = 1;
     /// Automatic gain: the recent loudest level (and loudest note). Quiet playback is raised
     /// towards full brightness; the reference follows a louder level at once and sinks slowly.
     double reference = 1.0, noteReference = 0;
