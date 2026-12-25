@@ -1280,6 +1280,18 @@ int sceneEngineTest(int argc, char **argv) {
             CHECK(own.card_->geometry().left() == screen.left() + 100 - TrayPopup::ICON_HALF && own.card_->geometry().bottom() < screen.bottom() - 10);
             own.card_->popup({screen.right() - 20, screen.bottom() - 10});
             CHECK(screen.contains(own.card_->geometry()) && own.card_->geometry().right() > screen.right() - 20);
+            // A question on top blocks the card, which would lie over it and take every click: it closes.
+            {
+                QMessageBox question;
+                QTimer::singleShot(100, &question, &QDialog::accept);
+                bool closed = false;
+                QTimer::singleShot(50, &question, [&] { closed = !own.card_->isVisible(); });
+                question.exec();
+                CHECK(closed);
+                wait(450);
+                own.card_->popup({screen.right() - 20, screen.bottom() - 10});
+                CHECK(own.card_->isVisible());
+            }
             // A window needs the place: its entry closes the card.
             QAction *show = nullptr;
             for (auto *a : own.menu_->actions()) if (a->text() == "Show window" || a->text() == "Hide window") show = a;

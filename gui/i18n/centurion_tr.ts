@@ -10120,6 +10120,17 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>Turn lights off</source><translation>Işıkları söndür</translation></message>
+        <message><source>Turn lights on</source><translation>Işıkları aç</translation></message>
+        <message><source>Lights on / off</source><translation>Işıkları aç / söndür</translation></message>
+        <message><source>Keyboard not read — try again</source><translation>Klavye okunamadı — yeniden dene</translation></message>
+        <message><source>Unlock in the window to set speeds</source><translation>Hız ayarı için pencerede kilidi açın</translation></message>
+        <message><source>not applied</source><translation>uygulanmadı</translation></message>
+        <message><source>Profile &apos;%1&apos; is on trial: it goes back to stock unless you press Keep.</source><translation>&apos;%1&apos; profili denemede: Koru&apos;ya basmazsanız stok değerlere döner.</translation></message>
+        <message><source>Resetting the curve…</source><translation>Eğri sıfırlanıyor…</translation></message>
+        <message><source>The curve is back to stock.</source><translation>Eğri stok değerlere döndü.</translation></message>
+        <message><source>The curve was not reset: %1</source><translation>Eğri sıfırlanamadı: %1</translation></message>
+        <message><source>see the GPU Curve page</source><translation>GPU Eğrisi sayfasına bakın</translation></message>
         <message><source>No active scene</source><translation>Etkin sahne yok</translation></message>
         <message><source>Max</source><translation>Azami</translation></message>
         <message><source>Applying…</source><translation>Uygulanıyor…</translation></message>
@@ -10462,11 +10473,6 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
             <translation>Klavye Aydınlatması</translation>
         </message>
         <message>
-            <location filename="work/gui/src/tray.cpp" line="348"/>
-            <source>(keyboard not read — see the Lighting tab)</source>
-            <translation>(klavye okunamadı — Aydınlatma sekmesine bakın)</translation>
-        </message>
-        <message>
             <location filename="work/gui/src/tray.cpp" line="351"/>
             <source>Profile %1</source>
             <translation>Profil %1</translation>
@@ -10480,11 +10486,6 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
             <location filename="work/gui/src/tray.cpp" line="355"/>
             <source>The Lighting tab has changes not applied yet — apply or revert them first.</source>
             <translation>Aydınlatma sekmesinde henüz uygulanmamış değişiklikler var — önce uygulayın ya da geri alın.</translation>
-        </message>
-        <message>
-            <location filename="work/gui/src/tray.cpp" line="360"/>
-            <source>Lights off</source>
-            <translation>Işıklar kapalı</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="364"/>

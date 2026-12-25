@@ -103,7 +103,9 @@ bool TrayPopup::event(QEvent *e) {
         if (e->type() == QEvent::Enter) place(static_cast<QEnterEvent *>(e)->position().toPoint());
         else if (e->type() == QEvent::MouseMove) place(static_cast<QMouseEvent *>(e)->position().toPoint());
     }
-    if (e->type() == QEvent::WindowDeactivate) hide();
+    // A modal window (a question, an error) blocks this one. On Wayland this surface lies over the whole screen and over that
+    // window: left open, it would take every click and pass none on.
+    if (e->type() == QEvent::WindowDeactivate || e->type() == QEvent::WindowBlocked) hide();
     if (e->type() == QEvent::Hide) {
         lost_.stop();
         hiddenAt_.start();

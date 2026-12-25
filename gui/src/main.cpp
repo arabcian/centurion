@@ -448,7 +448,7 @@ int main(int argc, char **argv) {
             const auto receive = [c, &instanceWindow, &raisePending] {
                 if (!c->canReadLine()) return;
                 if (c->readLine() == "raise\n") {
-                    if (instanceWindow) { instanceWindow->showNormal(); instanceWindow->raise(); instanceWindow->activateWindow(); }
+                    if (instanceWindow) { instanceWindow->reveal(); }
                     else raisePending = true;
                 }
                 c->disconnectFromServer();

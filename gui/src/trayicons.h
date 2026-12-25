@@ -75,6 +75,7 @@ inline constexpr const char *CURVE = "<path d='M3 2.5V21h18.5'/><path d='M7 16.5
     *SOURCE = "<path d='M8 2v5M16 2v5M12 17v5'/><path d='M5.5 7h13v4a6.5 6 0 0 1-13 0z' fill='@' fill-opacity='.3'/>",
     *PAUSE = "<circle cx='12' cy='12' r='9.5'/><path d='M9.5 8.5v7M14.5 8.5v7'/>",
     *DISC = "<circle cx='12' cy='12' r='8.5' fill='@' stroke='none'/>",
+    *LIGHTS_ON = "<path d='M9 18h6M10.5 21.5h3M8.5 15a6.5 6.5 0 1 1 7 0z' fill='@' fill-opacity='.35'/><path d='M12 .8v1M3 4l.8.8M21 4l-.8.8'/>",
     *LIGHTS_OFF = "<path d='M9 18h6M10.5 21.5h3M8.5 15a6.5 6.5 0 1 1 7 0'/><path d='m3 3 18 18'/>";
 
 template <std::size_t N>

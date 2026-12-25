@@ -100,6 +100,8 @@ public:
     bool operationActive() const;
     int activeProfile() const { return active_; }
     int brightness() const { return brightness_; }
+    /// The level the last choice leads to: being written or queued, else what the keyboard has.
+    int brightnessTarget() const { return queuedBrightness_ >= 0 ? queuedBrightness_ : brightnessInFlight_ ? writingBrightness_ : brightness_; }
     bool logo() const { return logo_; }
     /// Immediate device changes (tray). No-ops while not ready.
     void activateProfile(int p);
@@ -118,6 +120,8 @@ public:
 
 Q_SIGNALS:
     void stateChanged();
+    /// The keyboard refused a change (brightness, logo, profile).
+    void failed(const QString &error);
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -175,7 +179,9 @@ private:
     QList<QList<lighting::Effect>> editHistory_;
     int editHistoryPos_ = -1;
     int pendingSets_ = 0;
+    int readRetries_ = 0;  // made since the last answer that could be used
     bool brightnessInFlight_ = false;
+    int writingBrightness_ = 0;  // the level in flight
     int queuedBrightness_ = -1;  // newest choice made while one was being written
     bool logoInFlight_ = false;
     std::optional<bool> queuedLogo_;
