@@ -81,10 +81,13 @@ void LimitSampler::readGpu(LimitSample &sample) {
         address_ = address;
         if (!nvml_) return;
     }
-    if (const auto mw = nvml_->enforcedLimitMw()) sample.limits.insert(DriverLimit + address + QStringLiteral(" (W)"), *mw / 1000.0);
-    if (const auto mw = nvml_->powerMw()) sample.measured.insert(MeasuredGpuPower, *mw / 1000.0);
-    if (const auto usage = nvml_->usage()) sample.measured.insert(MeasuredGpuLoad, usage->gpu);
-    if (const auto reasons = nvml_->eventReasons()) sample.gpuHeld = throttleText(*reasons);
+    const auto limit = nvml_->enforcedLimitMw(), power = nvml_->powerMw();
+    const auto usage = nvml_->usage();
+    if (limit) sample.limits.insert(DriverLimit + address + QStringLiteral(" (W)"), *limit / 1000.0);
+    if (power) sample.measured.insert(MeasuredGpuPower, *power / 1000.0);
+    if (usage) sample.measured.insert(MeasuredGpuLoad, usage->gpu);
+    if (const auto reasons = nvml_->eventReasons())
+        sample.gpuHeld = throttleText(heldReasons(*reasons, usage ? std::optional(usage->gpu) : std::nullopt, power, limit));
     if (const auto celsius = nvml_->temp()) sample.measured.insert(MeasuredGpuTemp, *celsius);
 }
 

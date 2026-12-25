@@ -17,6 +17,9 @@ public:
     explicit TrialBar(const QString &key, Mode mode = Mode::Stock, QWidget *parent = nullptr);
     bool wanted() const;
     bool running() const;
+    /// For a place in an action bar, which must keep its height and its one row: while a trial or its result is
+    /// shown the words are short, the tick and `beside` make room, and a result goes away after a few seconds.
+    void fitBar(QWidget *beside = nullptr);
     /// Starts the countdown if trial apply is ticked; `revert` runs on time-out or "Revert now".
     void offer(std::function<void()> revert);
     /// Starts the countdown whether or not the tick is set (a revert that failed is tried again).
@@ -34,6 +37,13 @@ private:
     void finish(bool keep);
     void updateCountdown();
     void endCountdown();
+    void say(const QString &text, const QString &shorter = {}, const QString &widest = {});
+    void countdown(const QString &full, const QString &shorter, qint64 seconds);
+    void makeRoom();
+    void fadeResult();
+    bool inBar_ = false;
+    QWidget *beside_ = nullptr;
+    int said_ = 0;  // counts texts, so an old result's timer leaves a newer one alone
     QString key_;
     QCheckBox *on_;
     QLabel *text_;

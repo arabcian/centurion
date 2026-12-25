@@ -12,6 +12,8 @@
 #include <utility>
 
 static constexpr int TRIAL_SECONDS = 30;
+static constexpr int BAR_TEXT = 220;       // widest the words get inside an action bar; longer ones wrap
+static constexpr int BAR_RESULT_MS = 8000; // the curve log keeps the result
 
 static std::function<qint64()> &clockOverride() {
     static std::function<qint64()> f;
@@ -62,6 +64,44 @@ TrialBar::TrialBar(const QString &key, Mode mode, QWidget *parent) : QFrame(pare
     connect(timer_, &QTimer::timeout, this, &TrialBar::updateCountdown);
 }
 
+void TrialBar::fitBar(QWidget *beside) {
+    inBar_ = true;
+    beside_ = beside;
+    layout()->setContentsMargins(6, 0, 6, 0);  // the Keep key is as tall as the bar's row
+    text_->setWordWrap(true);
+    say({});
+}
+
+void TrialBar::say(const QString &text, const QString &shorter, const QString &widest) {
+    ++said_;
+    if (!inBar_) { text_->setText(text); return; }
+    const QString words = shorter.isEmpty() ? text : shorter;
+    text_->setText(words);
+    text_->setToolTip(shorter.isEmpty() ? QString() : text);
+    text_->setVisible(!words.isEmpty());
+    text_->ensurePolished();
+    // Sized by the longest countdown, so the words do not shift while the seconds run.
+    text_->setFixedWidth(std::min(BAR_TEXT, text_->fontMetrics().horizontalAdvance(widest.isEmpty() ? words : widest) + 8));
+    makeRoom();
+}
+
+void TrialBar::countdown(const QString &full, const QString &shorter, qint64 seconds) {
+    say(full.arg(seconds), shorter.arg(seconds), shorter.arg(TRIAL_SECONDS));
+}
+
+void TrialBar::makeRoom() {
+    if (!inBar_) return;
+    const bool busy = running() || !text_->text().isEmpty();
+    on_->setVisible(!busy);
+    if (beside_) beside_->setVisible(!busy);
+}
+
+void TrialBar::fadeResult() {
+    if (!inBar_) return;
+    const int said = said_;
+    QTimer::singleShot(BAR_RESULT_MS, this, [this, said] { if (said == said_ && !running()) say({}); });
+}
+
 bool TrialBar::wanted() const { return on_->isChecked(); }
 bool TrialBar::running() const { return timer_->isActive(); }
 
@@ -76,10 +116,10 @@ void TrialBar::arm(std::function<void()> revert) {
     deadlineMs_ = now < 0 ? -1 : now + TRIAL_SECONDS * 1000;
     left_ = TRIAL_SECONDS;
     theme::setLiveSheet(text_, [] { return QStringLiteral("color:%1;font-weight:700;").arg(theme::WARN); });
-    text_->setText(tr("Testing — back to stock in %1 s unless you keep it.").arg(left_));
     keep_->show();
     revert_->show();
     timer_->start();
+    countdown(tr("Testing — back to stock in %1 s unless you keep it."), tr("Back to stock in %1 s"), left_);
     operations::notifyChanged();
 }
 
@@ -96,7 +136,8 @@ void TrialBar::offerManaged(qint64 deadlineMs, std::function<void(Decision)> dec
 
 void TrialBar::showManagedResult(const QString &text, bool ok) {
     theme::setLiveSheet(text_, [ok] { return QStringLiteral("color:%1;").arg(ok ? theme::OK : theme::WARN); });
-    text_->setText(text);
+    say(text);
+    fadeResult();
 }
 
 void TrialBar::updateCountdown() {
@@ -106,23 +147,23 @@ void TrialBar::updateCountdown() {
         const qint64 now = deadlineMs_ < 0 ? -1 : nowMs();
         const qint64 remaining = now < 0 ? qint64(--left_) * 1000 : deadlineMs_ - now;
         if (remaining <= 0) { finish(false); return; }
-        text_->setText(tr("Testing — back to stock in %1 s unless you keep it.").arg((remaining + 999) / 1000));
+        countdown(tr("Testing — back to stock in %1 s unless you keep it."), tr("Back to stock in %1 s"), (remaining + 999) / 1000);
         return;
     }
     const qint64 now = nowMs();
     if (now < 0) {
-        text_->setText(tr("Trial active. The helper will restore the previous curve at expiry."));
+        say(tr("Trial active. The helper will restore the previous curve at expiry."));
         return;
     }
     const qint64 remaining = deadlineMs_ - now;
     if (remaining <= 0) {
         auto decide = std::exchange(decide_, {});
         endCountdown();
-        text_->setText(tr("Trial expired. Checking restoration…"));
+        say(tr("Trial expired. Checking restoration…"));
         decide(Decision::Expired);
         return;
     }
-    text_->setText(tr("Testing — previous curve restored in %1 s unless you keep it.").arg((remaining + 999) / 1000));
+    countdown(tr("Testing — previous curve restored in %1 s unless you keep it."), tr("Previous curve in %1 s"), (remaining + 999) / 1000);
 }
 
 void TrialBar::endCountdown() {
@@ -137,7 +178,7 @@ void TrialBar::cancel() {
     decide_ = {};
     revertFn_ = {};
     endCountdown();
-    text_->clear();
+    say({});
 }
 
 void TrialBar::finish(bool keep) {
@@ -146,19 +187,22 @@ void TrialBar::finish(bool keep) {
     auto fn = std::exchange(revertFn_, {});
     endCountdown();
     if (decide) {
-        text_->setText(keep ? tr("Keep requested; see the curve panel for the result.")
-                            : tr("Revert requested; see the curve panel for the result."));
+        say(keep ? tr("Keep requested; see the curve panel for the result.")
+                 : tr("Revert requested; see the curve panel for the result."));
+        fadeResult();
         decide(keep ? Decision::Keep : Decision::Revert);
         return;
     }
     if (keep) {
         theme::setLiveSheet(text_, [] { return QStringLiteral("color:%1;").arg(theme::OK); });
-        text_->setText(tr("Kept.")); return;
+        say(tr("Kept."));
+        fadeResult(); return;
     }
     // The reset callback may complete asynchronously or fail. Requesting it is
     // not evidence of successful restoration; the owning curve panel reports results.
     theme::setLiveSheet(text_, [] { return QStringLiteral("color:%1;").arg(theme::WARN); });
-    text_->setText(fn ? tr("Revert requested; see the curve panel for the result.")
-                      : tr("Revert unavailable: no reset callback."));
+    say(fn ? tr("Revert requested; see the curve panel for the result.")
+           : tr("Revert unavailable: no reset callback."));
+    fadeResult();
     if (fn) fn();
 }

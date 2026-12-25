@@ -1,4 +1,5 @@
 // TrialBar decisions with a fake CLOCK_BOOTTIME (findings 01 and 04).
+#include "../src/nvml.h"
 #include "../src/trialbar.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -22,6 +23,14 @@ int main(int argc, char **argv) {
     qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
     QApplication app(argc, argv);
     TrialBar::setClockForTest([] { return fakeNow; });
+
+    // The power cap bit an idle GPU carries is not a limit; a busy GPU or one at its limit is held by it.
+    CHECK(throttleText(heldReasons(0x04, 3u, 12'000u, 80'000u)).isEmpty());
+    CHECK(throttleText(heldReasons(0x05, 90u, 20'000u, 80'000u)).isEmpty());
+    CHECK(throttleText(heldReasons(0x04, 99u, 60'000u, 80'000u)) == QStringLiteral("power"));
+    CHECK(throttleText(heldReasons(0x04, 20u, 79'000u, 80'000u)) == QStringLiteral("power"));
+    CHECK(throttleText(heldReasons(0x04, std::nullopt, std::nullopt, std::nullopt)) == QStringLiteral("power"));
+    CHECK(throttleText(heldReasons(0x24, 0u, 10'000u, 80'000u)) == QStringLiteral("thermal"));
 
     // 01 stock mode: unticking during a trial reverts exactly once; it is not a Keep.
     {
@@ -85,6 +94,18 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 40; ++i) tick(bar);
         CHECK(reverts == 0);
         CHECK(bar.running());
+    }
+    // In an action bar the tick and its neighbour make room while a trial or its result is shown.
+    {
+        TrialBar bar(QStringLiteral("test/bar"));
+        QWidget beside(&bar);
+        bar.fitBar(&beside);
+        auto *box = bar.findChild<QCheckBox *>();
+        box->setChecked(true);
+        bar.offer([] {});
+        CHECK(box->isHidden() && beside.isHidden());
+        bar.cancel();
+        CHECK(!box->isHidden() && !beside.isHidden());
     }
     // A revert that failed is armed again, even when "Trial apply" was unticked meanwhile.
     {

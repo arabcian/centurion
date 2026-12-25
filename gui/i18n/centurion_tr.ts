@@ -39013,6 +39013,8 @@ Yine de kaydedilsin mi?</translation>
         <name>TrialBar</name>
         <message><source>Testing — back to stock in %1 s unless you keep it.</source><translation>Test ediliyor — korumazsanız %1 sn içinde stok değerlere dönüş istenecek.</translation></message>
         <message><source>Kept.</source><translation>Korundu.</translation></message>
+        <message><source>Back to stock in %1 s</source><translation>Stoğa dönüş: %1 sn</translation></message>
+        <message><source>Previous curve in %1 s</source><translation>Eski eğri: %1 sn</translation></message>
         <message><source>Revert requested; see the curve panel for the result.</source><translation>Geri dönüş istendi; sonuç için eğri paneline bakın.</translation></message>
         <message><source>Revert unavailable: no reset callback.</source><translation>Geri dönüş kullanılamıyor: sıfırlama işlevi yok.</translation></message>
         <message>
