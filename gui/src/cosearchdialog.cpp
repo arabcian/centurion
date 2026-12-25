@@ -4,6 +4,7 @@
 #include "cosearchdialog.h"
 #include "cofirstfailure.h"
 #include "coarchive.h"
+#include "cpustressbox.h"
 #include "corecovery.h"
 #include "profilediff.h"
 #include "cohistory.h"
@@ -14,6 +15,7 @@
 #include "coinsights.h"
 #include "notify.h"
 #include "curvepage.h"
+#include "hometab.h"
 #include "mainwindow.h"
 #include "privileged.h"
 #include "platformprofile.h"
@@ -51,6 +53,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QProgressBar>
 #include <QSplitter>
 #include <QSettings>
@@ -399,11 +402,11 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     level_->addItem(tr("Fast"), name(Level::Fast));
     level_->addItem(tr("Medium"), name(Level::Medium));
     level_->addItem(tr("Long"), name(Level::Long));
-    level_->setToolTip(tr("Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then a "
-                          "30-minute verification of the whole set at every level.\n"
+    level_->setToolTip(tr("Per-core: 24-second probes (12 s steady + all 10 boost/idle patterns), then the "
+                          "verification of the whole set at every level: 30 minutes, or the test preset chosen under Verification.\n"
                           "Fast: 1 probe cycle. Medium: 2 probe cycles. Long: 3 probe cycles.\n"
                           "All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core "
-                          "and 1 / 2 / 5 all-core cycles."));
+                          "and 1 / 2 / 5 all-core cycles, or the test preset."));
     limit_ = new QSpinBox;
     limit_->setRange(ryzen::coFloor(), -5);
     limit_->setValue(-30);
@@ -448,6 +451,8 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
             "that crashed the machine is never tried on that core again, in any later search either. Untick a core to "
             "leave it at stock. The final per-core set is then verified for 30 minutes with the whole curve applied, "
             "single-core loads alternating with all-core loads up to the power limit, and one thread hopping from core to core. "
+            "Your own set of tests, as long as you like, can take the place of those 30 minutes: put it together under "
+            "Health → Curve Stability → CO Search Presets and choose it under Verification. "
             "The curve is reset to stock when the search ends; the result is saved as a Ryzen Curve profile, not applied. "
             "Passing is NOT proof of long-term stability. A hard freeze may still require rebooting: the search can resume after it."));
         layout->addWidget(text, 1);
@@ -496,14 +501,18 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     ownMinutes_->setRange(1, 240);
     ownMinutes_->setValue(10);
     ownMinutes_->setSuffix(tr(" min"));
+    testPreset_ = new QComboBox;
+    testPreset_->setAccessibleName(tr("Verification tests"));
+    form->addRow(tr("Verification tests:"), testPreset_);
     ownRow->addWidget(ownCommand_, 1);
     ownRow->addWidget(ownMinutes_);
     form->addRow(tr("Own test:"), ownRow);
     auto *row2 = new QHBoxLayout;
     scene_ = new QComboBox;
     scene_->setToolTip(tr("Scene applied for the search: set it to the power level you will use every day, since the\n"
-                          "offsets a CPU holds depend on the clocks and temperatures that level gives. Scenes that apply\n"
-                          "a CPU curve profile are not offered. The previous scene is applied again afterwards."));
+                          "offsets a CPU holds depend on the clocks and temperatures that level gives. The read-only scene\n"
+                          "CO Verification is always there: Performance and the \"CO validation\" preset. Greyed-out scenes\n"
+                          "cannot be used for a search; their tooltip says why. The previous scene is applied again afterwards."));
     row2->addWidget(scene_, 1);
     form->addRow(tr("CO search scene:"), row2);
     v->addLayout(form);
@@ -525,7 +534,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     loadResult_ = new QPushButton(tr("Use result as Start"));
     loadResult_->setToolTip(tr("Copy the Result column into the Start column (per-core), to continue from it in the next search."));
     verifyBtn_ = new QPushButton(tr("Verify a profile…"));
-    verifyBtn_->setToolTip(tr("Run only the 30-minute verification (per-core profile) or the confirmation (all-core) on a saved "
+    verifyBtn_->setToolTip(tr("Run only the verification (the test preset chosen under Verification, or the built-in tests) on a saved "
                               "Ryzen Curve profile, without searching: after a BIOS update, or when the weather got warmer. "
                               "A failing core backs off as in a search; the result is saved as a new profile."));
     guardsBtn_ = new QPushButton(tr("Crash guards…"));
@@ -602,7 +611,8 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     connect(continuous_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
     connect(ownCommand_, &QLineEdit::textChanged, this, &CoSearchDialog::updateEstimate);
     connect(ownMinutes_, &QSpinBox::valueChanged, this, &CoSearchDialog::updateEstimate);
-    for (QComboBox *c : {mode_, level_}) connect(c, &QComboBox::currentIndexChanged, this, &CoSearchDialog::updateEstimate);
+    connect(&cotest::events(), &cotest::Events::changed, this, &CoSearchDialog::reloadTestPresets);
+    for (QComboBox *c : {mode_, level_, testPreset_}) connect(c, &QComboBox::currentIndexChanged, this, &CoSearchDialog::updateEstimate);
     for (QSpinBox *spin : {limit_, allStart_, step_})
         connect(spin, &QSpinBox::valueChanged, this, &CoSearchDialog::updateEstimate);
     connect(preset_, &QComboBox::activated, this, [this] {
@@ -714,6 +724,7 @@ void CoSearchDialog::updateEstimate() {
     step_->setEnabled((perCore || (!running_ && refine_->isChecked())) && !finalizing_);
     preset_->setEnabled(perCore && !running_ && !finalizing_);
     allStart_->setEnabled(!perCore && !running_ && !finalizing_);
+    testPreset_->setEnabled(!running_ && !finalizing_);  // a search keeps the tests it started with
     ownCommand_->setEnabled(!running_ && !finalizing_);  // checked once, at the start
     ownMinutes_->setEnabled(!running_ && !finalizing_);
     // Checked during a search without the stock measurement, it would end the search at its verification.
@@ -783,7 +794,8 @@ void CoSearchDialog::updateEstimate() {
         ++cores;
         starts << starts_.value(coreKey(c.ccd, c.slot), DEFAULT_START);
     }
-    const int m = Search::estimateMinutes(mode, level, std::max(cores, 1), limit_->value(), tuning(), starts) + ownTestMinutes();
+    const int m = Search::estimateMinutes(mode, level, std::max(cores, 1), limit_->value(), tuning(), starts,
+                                            cotest::find(testPreset_->currentData().toString())) + ownTestMinutes();
     estimate_->setText(tr("Roughly %1 h %2 min for %3 cores (depends on where the offsets fail).").arg(m / 60).arg(m % 60, 2, 10, QLatin1Char('0')).arg(cores));
 }
 
@@ -821,6 +833,49 @@ void CoSearchDialog::reloadPresets() {
         preset_->addItem(n, n);
     }
     preset_->setCurrentIndex(std::max(0, preset_->findData(keep)));
+}
+
+void CoSearchDialog::reloadTestPresets() {
+    const QString keep = testPreset_->currentData().toString();
+    {
+        const QSignalBlocker block(testPreset_);
+        testPreset_->clear();
+        testPreset_->addItem(tr("Built-in (30 min)"), QString());
+        testPreset_->setItemData(0, tr("Single cores with boost / idle changes, all cores at the power limit, and one thread jumping between the cores."), Qt::ToolTipRole);
+        const int cores = std::max<int>(1, int(coresOf(ryzen::detect()).size()));
+        for (const cotest::Preset &p : cotest::load()) {
+            testPreset_->addItem(QStringLiteral("%1 · %2").arg(p.name, cotest::duration(cotest::seconds(p, cores))), p.name);
+            QStringList steps;
+            for (const cotest::Step &s : p.steps)
+                steps << tr("%1, %2: %3 min").arg(CpuStressBox::loadName(s.load), s.perCore ? tr("per core") : tr("all cores")).arg(s.minutes);
+            if (p.rounds > 1) steps << tr("%n round(s)", nullptr, p.rounds);
+            testPreset_->setItemData(testPreset_->count() - 1, steps.join('\n'), Qt::ToolTipRole);
+        }
+        testPreset_->setCurrentIndex(std::max(0, testPreset_->findData(keep)));
+        testPreset_->setToolTip(tr("The tests that prove the whole curve, at the end of a search and for Verify a profile. "
+                                   "Put your own set together under Health → Curve Stability → CO Search Presets."));
+    }
+    if (!keep.isEmpty() && testPreset_->currentIndex() == 0 && !operationActive())
+        note(tr("The test preset '%1' no longer exists: the built-in verification is chosen.").arg(keep), theme::WARN);
+    updateEstimate();
+}
+
+bool CoSearchDialog::chosenTests(std::optional<cotest::Preset> *tests) {
+    tests->reset();
+    const QString name = testPreset_->currentData().toString();
+    if (name.isEmpty()) return true;
+    *tests = cotest::find(name);
+    if (!*tests) {
+        QMessageBox::warning(this, tr("Verification tests"), tr("The test preset '%1' could not be read. Choose another one.").arg(name));
+        return false;
+    }
+    QStringList missing;
+    for (const cotest::Step &s : (*tests)->steps)
+        if (!testLoads_.contains(s.load) && !missing.contains(CpuStressBox::loadName(s.load))) missing << CpuStressBox::loadName(s.load);
+    if (missing.isEmpty()) return true;
+    QMessageBox::warning(this, tr("Verification tests"),
+        tr("This CPU cannot run these tests of the preset '%1': %2. Remove them from the preset, or choose another one.").arg(name, missing.join(QStringLiteral(", "))));
+    return false;
 }
 
 void CoSearchDialog::applyPreset(const QString &name) {
@@ -870,12 +925,29 @@ void CoSearchDialog::applyPreset(const QString &name) {
 
 void CoSearchDialog::loadSettings() {
     reloadPresets();
+    reloadTestPresets();
     scene_->addItem(tr("(keep the current settings)"), QString());
+    if (scenes::builtin(scenes::coVerificationName())) {
+        const auto own = scenes::load(scenes::coVerificationName()).value_or(scenes::Scene{});
+        QStringList sets;
+        if (!own.platformProfile.isEmpty()) sets << tr("Power profile: %1").arg(HomeTab::profileLabel(own.platformProfile));
+        if (own.tuning.kind == scenes::Choice::Profile) sets << tr("Optimizations preset: %1 (boost and every idle state on, machine checks read every 10 s)").arg(own.tuning.name);
+        scene_->addItem(tr("%1 (read-only)").arg(own.name), own.name);
+        scene_->setItemData(1, tr("Made for testing offsets; it cannot be changed. The power profile and the optimizations from before the search come back afterwards.")
+                                   + QStringLiteral("\n") + sets.join('\n'), Qt::ToolTipRole);
+    }
     for (const QString &n : scenes::names()) {
         // Resolved (layers and parents included), and only what a tracked apply runs whole: the same test as applyTracked.
         const auto draft = scenes::load(n);
         const auto s = draft ? scenes::resolve(*draft) : std::nullopt;
-        if (s && s->cpu.kind != scenes::Choice::Profile && scenes::trackable(*s)) scene_->addItem(n, n);  // a CO profile would replace the trials
+        if (s && s->cpu.kind != scenes::Choice::Profile && scenes::trackable(*s)) { scene_->addItem(n, n); continue; }  // a CO profile would replace the trials
+        // Listed all the same: a list without the user's own scenes looks broken.
+        scene_->addItem(n);
+        const int row = scene_->count() - 1;
+        scene_->setItemData(row, !s ? tr("This scene cannot be loaded.")
+                                    : s->cpu.kind == scenes::Choice::Profile ? tr("Not usable here: it applies a CPU curve, which would replace the values under test.")
+                                                                             : tr("Not usable here: it has Scene options (display mode, effects, commands or automatic actions) that a search cannot run."), Qt::ToolTipRole);
+        if (auto *model = qobject_cast<QStandardItemModel *>(scene_->model())) model->item(row)->setEnabled(false);
     }
     QFile f(settingsPath());
     if (!f.open(QIODevice::ReadOnly) || f.size() > 65536) return;
@@ -894,6 +966,10 @@ void CoSearchDialog::loadSettings() {
     }
     preset_->setCurrentIndex(std::max(0, preset_->findData(o.value("preset").toString())));
     scene_->setCurrentIndex(std::max(0, scene_->findData(o.value("scene").toString())));
+    const QString tests = o.value("test_preset").toString();
+    testPreset_->setCurrentIndex(std::max(0, testPreset_->findData(tests)));
+    if (!tests.isEmpty() && testPreset_->currentIndex() == 0)
+        note(tr("The test preset '%1' no longer exists: the built-in verification is chosen.").arg(tests), theme::WARN);
 }
 
 void CoSearchDialog::saveSettings() const {
@@ -909,7 +985,7 @@ void CoSearchDialog::saveSettings() const {
                                       {"all_core_start", allStart_->value()}, {"step", step_->value()}, {"refine", refine_->isChecked()},
                                       {"own_command", ownCommand_->text()}, {"own_minutes", ownMinutes_->value()},
                                       {"excluded", excluded}, {"starts", starts}, {"preset", preset_->currentData().toString()},
-                                      {"scene", scene_->currentData().toString()}}).toJson());
+                                      {"scene", scene_->currentData().toString()}, {"test_preset", testPreset_->currentData().toString()}}).toJson());
     f.commit();
 }
 
@@ -925,6 +1001,7 @@ bool CoSearchDialog::writeJournal() {
         {"trial", trial_ ? trialSignature_ : QJsonObject{}},
         {"dispatch", trial_ ? trialEvidence_ : QJsonObject{}},
         {"scene", scene_->currentData().toString()}, {"prior_scene", priorScene_},
+        {"before", before_.known ? QJsonObject{{"platform_profile", before_.platformProfile}, {"tuning", before_.tuning.name}} : QJsonObject{}},
         {"reboots", hardReboots_}, {"attempts", attempts_}, {"evidence", evidence_}, {"active_cpu", activeCpu_},
         {"peaks", peaks}, {"verify_profile", verifiedProfile_}, {"clean_exit", cleanExit_}}).toJson(QJsonDocument::Compact);
     return corecovery::commit(journalPath(), journalSnapshot_, data);
@@ -988,6 +1065,8 @@ void CoSearchDialog::probeTools(std::function<void(bool)> then) {
         if (!loads.value("power").toBool()) {
             QMessageBox::warning(this,tr("CPU not supported"),tr("This CPU has no AVX2 / FMA, which the verification's power load needs.")); then(false); return;
         }
+        testLoads_.clear();
+        for (auto it = loads.begin(); it != loads.end(); ++it) if (it->toBool()) testLoads_ << it.key();
         if (privileged::resourceActive(QStringLiteral("ryzen-co-helper"))) {
             QMessageBox::warning(this,tr("Search locked"),tr("A CPU curve helper is still running. Wait for it to exit before starting or resuming.")); then(false); return;
         }
@@ -1266,7 +1345,7 @@ void CoSearchDialog::refreshTable() {
             const bool isolated = trial_ && search_->perCoreSearching();
             if (st.excluded) { status = tr("excluded (stock)"); tone = theme::MUTED; excluded = true; }
             else if (isolated && trial_->perCore.value(i) != 0) { status = tr("testing %1").arg(trial_->perCore[i]); tone = theme::ACCENT; testing = true; }
-            else if (trial_ && !isolated && !trial_->perCore.isEmpty()) { status = tr("30-minute verification"); tone = theme::PURPLE; }
+            else if (trial_ && !isolated && !trial_->perCore.isEmpty()) { status = search_->verification() ? tr("verification: %1").arg(search_->verification()->name) : tr("30-minute verification"); tone = theme::PURPLE; }
             else if (st.done && st.failed) { status = tr("done: %1 passed, %2 failed").arg(st.pass).arg(*st.failed); tone = theme::OK; done = true; }
             else if (st.done) { status = tr("done: %1").arg(st.pass); tone = theme::OK; done = true; }
             else if (st.failed && st.pass == 0) { status = tr("start failed, climbing; never %1 or below").arg(*st.failed); tone = theme::WARN; }
@@ -1412,6 +1491,8 @@ void CoSearchDialog::start() {
 void CoSearchDialog::startPrepared() {
     if (quitting_) return;
     const auto mode = Mode(mode_->currentData().toInt());
+    std::optional<cotest::Preset> tests;
+    if (!chosenTests(&tests)) return;
     const auto layout = preflight(mode);
     if (!layout) return;
     const QList<Core> cores = coresOf(*layout);
@@ -1425,7 +1506,7 @@ void CoSearchDialog::startPrepared() {
     QList<int> firsts;
     for (const Core &c : cores) if (!skipped.contains(c)) firsts << starts_.value(coreKey(c.ccd, c.slot), DEFAULT_START);
     const int minutes = Search::estimateMinutes(mode, levelFrom(level_->currentData().toString()).value_or(Level::Fast),
-                                                int(firsts.size()), limit_->value(), tuning(), firsts) + ownTestMinutes();
+                                                int(firsts.size()), limit_->value(), tuning(), firsts, tests) + ownTestMinutes();
     if (QMessageBox::warning(this, tr("Risk of a system crash"),
             tr("Undervolting may freeze or reboot the system. No applications can be protected against a hard lockup. "
                "The assistant resets the CPU curve when it can, but it cannot restore unsaved offsets. "
@@ -1435,6 +1516,7 @@ void CoSearchDialog::startPrepared() {
     saveSettings();
     if (!ryzen::confirmExtreme(this, limit_->value())) return;
     search_.emplace(mode, levelFrom(level_->currentData().toString()).value_or(Level::Fast), limit_->value(), cores, tuning());
+    search_->setVerification(tests);
     if (!applyCrashGuards(*search_)) {
         search_.reset();
         QMessageBox::critical(this, tr("CO crash guard corrupted"),
@@ -1490,6 +1572,8 @@ void CoSearchDialog::verifyProfile() {
 }
 void CoSearchDialog::verifyPrepared() {
     if (quitting_) return;
+    std::optional<cotest::Preset> tests;
+    if (!chosenTests(&tests)) return;
     QStringList profiles;
     for (const QString &f : QDir(ryzen::profilesDir()).entryList({"*.json"}, QDir::Files, QDir::Name)) profiles << f.chopped(5);
     if (profiles.isEmpty()) { QMessageBox::information(this, tr("Verify a profile"), tr("No saved Ryzen Curve profiles.")); return; }
@@ -1566,6 +1650,7 @@ void CoSearchDialog::verifyPrepared() {
     if (deepest == 0) { QMessageBox::information(this, tr("Verify a profile"), tr("Every core of '%1' is at stock: nothing to verify.").arg(pick)); return; }
     if (!ryzen::confirmExtreme(this, std::min(limit_->value(), deepest))) return;
     search_.emplace(mode, level, std::min(limit_->value(), deepest), cores, tuning());
+    search_->setVerification(tests);
     const auto t = search_->startVerification(v) ? search_->inFlight() : std::nullopt;
     if (!t) { search_.reset(); QMessageBox::warning(this, tr("Verify a profile"), tr("The profile's values cannot be verified.")); return; }
     if (QMessageBox::warning(this, tr("Risk of a system crash"),
@@ -2145,6 +2230,17 @@ void CoSearchDialog::offerResume() {
         bootId_ = currentBoot;
         journalSnapshot_ = snapshot;
         priorScene_ = j.value("prior_scene").toString();
+        // A preset deleted since is still what this search runs: show it, not the one chosen for the next search.
+        const QString tests = search_->verification() ? search_->verification()->name : QString();
+        if (testPreset_->findData(tests) < 0) testPreset_->addItem(tests, tests);
+        testPreset_->setCurrentIndex(testPreset_->findData(tests));
+        scenes::Before before;
+        if (const auto o = j.value("before").toObject(); !o.isEmpty()) {
+            before.known = true;
+            before.platformProfile = o.value("platform_profile").toString();
+            const QString preset = o.value("tuning").toString();
+            before.tuning = {preset.isEmpty() ? scenes::Choice::Reset : scenes::Choice::Profile, preset};
+        }
         // Commit the RECOVERED state before any further SMU write; another abrupt reboot may now
         // safely resume from a state where the failed candidate is already excluded. A trial to run again
         // needs no new state: the journal on disk already holds it, pending.
@@ -2163,7 +2259,7 @@ void CoSearchDialog::offerResume() {
         const std::optional<Trial> again = cleanExit ? interrupted : std::nullopt;
         beginRecovery();
         privileged::runUntilExit(privileged::helperPath("ryzen-co-helper"), QJsonObject{{"op", "reset"}}, this,
-            [this, again](const privileged::Result &r) {
+            [this, again, before, sameBoot = j.value("boot").toString() == currentBoot](const privileged::Result &r) {
                 endRecovery();
                 if (!r.ok()) { note(tr("Reset failed: %1. Not resuming.").arg(r.message()), theme::DANGER); search_.reset(); return; }
                 if (recoveryCancelled_) {
@@ -2174,6 +2270,11 @@ void CoSearchDialog::offerResume() {
                 replay_ = again;
                 launch();
                 priorScene_ = keep;
+                if (before.known) {
+                    // After a reboot the optimizations are those of this boot; the firmware may have kept the search's power profile.
+                    if (sameBoot || !before_.known) before_ = before;
+                    else before_.platformProfile = before.platformProfile;
+                }
             }, 120000, [this] { note(tr("CPU helper timed out; waiting for its actual exit before continuing."), theme::WARN); });
         });
     };
@@ -2278,7 +2379,7 @@ void CoSearchDialog::launch() {
     cleanExit_ = false;
     suspendInterrupted_ = false;
     suspendBaselineNs_ = sysinfo::suspendOffsetNs();
-    for (QWidget *w : std::initializer_list<QWidget *>{go_, mode_, level_, limit_, scene_, verifyBtn_, guardsBtn_}) w->setEnabled(false);
+    for (QWidget *w : std::initializer_list<QWidget *>{go_, mode_, level_, limit_, scene_, testPreset_, verifyBtn_, guardsBtn_}) w->setEnabled(false);
     stop_->setEnabled(true);
     confirmPassed_ = false;
     curveRun_.clear();
@@ -2290,6 +2391,7 @@ void CoSearchDialog::launch() {
     refreshTable();
     updateResultButtons();
     priorScene_ = scenes::activeScene();
+    if (scenes::builtin(priorScene_)) priorScene_.clear();  // left behind by a search that could not put things back
     // Checked before anything changes: how far the scene active now can be put back after the search.
     if (!priorScene_.isEmpty() && scene_->currentData().toString() != priorScene_) {
         const auto draft = scenes::load(priorScene_);
@@ -2300,6 +2402,19 @@ void CoSearchDialog::launch() {
             note(tr("The current scene '%1' uses Scene Studio features: after the search only its hardware settings are applied "
                     "again. Apply it once more to resume its Studio actions and automation.").arg(priorScene_), theme::WARN);
     }
+    before_ = {};
+    if (const QString chosen = scene_->currentData().toString(); scenes::builtin(chosen)) {
+        before_ = scenes::captureBefore();
+        const auto draft = scenes::load(priorScene_);
+        const auto prior = draft ? scenes::resolve(*draft) : std::nullopt;
+        if (before_.unnamedTuning && (!prior || prior->tuning.kind == scenes::Choice::Unchanged))
+            note(tr("Optimizations are in effect that belong to no approved preset: after the search they go back to their original values."), theme::WARN);
+        if (before_.platformProfile == QLatin1String("custom") && (!prior || prior->firmware.isEmpty()))
+            note(tr("The Custom power profile comes back after the search. Check its limits then: the firmware may not keep values that no scene holds."), theme::WARN);
+    }
+    if (search_->verification())
+        note(tr("Verification tests: %1 (%2)").arg(search_->verification()->name,
+             cotest::duration(cotest::seconds(*search_->verification(), int(search_->cores().size())))), theme::INFO);
     guard_->start();
     const auto generation = trialGeneration_;
     cleanTime_.invalidate();
@@ -3041,6 +3156,7 @@ void CoSearchDialog::stopFinished(bool resetOk, const QString &reason) {
         {"topology", topology}, {"cpu_fingerprint",fingerprint}, {"cpu_model",cpu}, {"reset_ok", resetOk}, {"complete", finished_ && resetOk},
         {"verification_passed", finished_ && confirmPassed_},
         {"bios", biosVersion()}, {"verify_profile", verifiedProfile_}, {"notes", reason},
+        {"verification_tests", search_ && search_->verification() ? cotest::toJson(*search_->verification()) : QJsonObject{}},
         {"initial_stock_chunks",initialStock_}, {"attempts", attempts_}, {"reboots", hardReboots_}};
     if (trial_ && !trialEvidence_.isEmpty()) {
         auto unresolved = trialEvidence_; unresolved["what"] = trial_->what;
@@ -3073,7 +3189,7 @@ void CoSearchDialog::stopFinished(bool resetOk, const QString &reason) {
     operations::notifyChanged();
     if (quitting_) { releaseCpuLease(); return; }
     if (!resetOk) releaseCpuLease();
-    for (QWidget *w : std::initializer_list<QWidget *>{go_, mode_, level_, limit_, scene_, verifyBtn_, guardsBtn_}) w->setEnabled(!finalizing_);
+    for (QWidget *w : std::initializer_list<QWidget *>{go_, mode_, level_, limit_, scene_, testPreset_, verifyBtn_, guardsBtn_}) w->setEnabled(!finalizing_);
     stop_->setEnabled(false);
     refreshTable();
     updateResultButtons();
@@ -3125,7 +3241,7 @@ void CoSearchDialog::stopFinished(bool resetOk, const QString &reason) {
         finalizing_ = false;
         operations::notifyChanged();
         go_->setEnabled(!operationActive());
-        for (QWidget *w : std::initializer_list<QWidget *>{mode_, level_, limit_, scene_, verifyBtn_, guardsBtn_}) w->setEnabled(!operationActive());
+        for (QWidget *w : std::initializer_list<QWidget *>{mode_, level_, limit_, scene_, testPreset_, verifyBtn_, guardsBtn_}) w->setEnabled(!operationActive());
         updateEstimate();
         estimate_->setText(tr("Search load remaining: 0 s. Throughput comparison and scene restoration are separate."));
         updateResultButtons();
@@ -3135,19 +3251,20 @@ void CoSearchDialog::stopFinished(bool resetOk, const QString &reason) {
         if (quitting_ || safeModeRequested_) { finishRestoration(); return; }
         auto *win = parentWidget() ? qobject_cast<MainWindow *>(parentWidget()->window()) : nullptr;
         if (scenes::activeScene() == priorScene_) { finishRestoration(); return; }
-        if (priorScene_.isEmpty()) { note(tr("No scene was active before the search: the CO search scene stays applied.")); finishRestoration(); return; }
+        if (priorScene_.isEmpty() && !before_.known) { note(tr("No scene was active before the search: the CO search scene stays applied.")); finishRestoration(); return; }
         if (!win || !win->scenes()) {
             note(tr("Previous scene restoration could not be started."), theme::WARN);
             finishRestoration(); return;
         }
-        note(tr("Applying the previous scene '%1' again.").arg(priorScene_));
+        note(priorScene_.isEmpty() ? tr("Putting the power profile and the optimizations from before the search back.")
+                                   : tr("Applying the previous scene '%1' again.").arg(priorScene_));
         const QPointer<CoSearchDialog> alive(this);
         if (!win->scenes()->applyTracked(priorScene_, cpuLease_, [alive, finishRestoration](const QString &outcome, bool) {
             if (!alive) return;
             alive->note(tr("Previous scene restoration: %1. See Scene Execution Log.").arg(scenes::outcomeLabel(outcome)),
                         outcome == QStringLiteral("returned_unverified") ? theme::INFO : theme::WARN);
             finishRestoration();
-        })) {
+        }, true, before_)) {
             note(tr("Previous scene restoration could not be started."), theme::WARN);
             finishRestoration();
         }

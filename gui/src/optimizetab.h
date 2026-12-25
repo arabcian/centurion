@@ -51,7 +51,7 @@ public:
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
     /// Saved or built-in preset by name (file I/O only, no UI); {} if unknown.
-    QJsonObject presetObject(const QString &name) const;
+    static QJsonObject presetObject(const QString &name);
     /// A scene was deleted: drop it as the game scene (tune.json), so centurion-gamemode is not sent to a missing scene.
     void forgetGameScene(const QString &name);
     enum class NamedApply { Started, Unavailable, Declined };

@@ -97,6 +97,20 @@ bool trackable(const Scene &resolved);
 QStringList cardOrder();
 bool validName(const QString &name);
 QStringList names();
+/// The read-only scene CO Search offers for testing offsets: the highest power level this computer offers below Custom's
+/// own limits (Performance) and the "CO validation" preset (AMD). Not a file and not in names(): it cannot be edited,
+/// deleted or chosen anywhere else. load() knows it.
+QString coVerificationName();
+/// `name` is a scene of the application, not one of the user's files.
+bool builtin(const QString &name);
+/// What the built-in scene is about to change, to put it back when the scene active before does not set it itself.
+struct Before {
+    QString platformProfile;  // empty = unknown
+    Choice tuning;            // a preset by name, Reset = originals
+    bool unnamedTuning = false;  // tuning without an approved preset was in effect: only the originals can come back
+    bool known = false;
+};
+Before captureBefore();
 std::optional<Scene> load(const QString &name);
 QJsonObject sceneObject(const Scene &s);
 QString shortcutRevision(const QString &name);
@@ -167,8 +181,11 @@ public:
     // Starts only when idle; no name-based matching or replaceable pending request.
     // Callback reports the main transaction outcome (deferred GPU work is separate).
     // A scene that is not scenes::trackable is refused, except when `restoring`: then its trackedSubset runs.
+    // `before` (restoring): applied too where the scene leaves it open. With it, `name` may be empty: no scene was
+    // active, and none is afterwards.
     bool applyTracked(const QString &name, std::uint64_t cpuLease,
-                      std::function<void(const QString &outcome, bool ok)> done, bool restoring = true);
+                      std::function<void(const QString &outcome, bool ok)> done, bool restoring = true,
+                      const scenes::Before &before = {});
     /// Dry run: one line per component of what applying `s` would do here, read-only (nothing is written).
     /// "✗ " = would fail or be skipped, "⚠ " = conflict or cannot be undone.
     QStringList preview(const scenes::Scene &s) const;

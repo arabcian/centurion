@@ -126,6 +126,23 @@ bool Search::startVerification(const QList<int> &values) {
     return true;
 }
 
+bool Search::setVerification(const std::optional<cotest::Preset> &tests) {
+    if (trials_ > 0 || (tests && !tests->valid())) return false;
+    verification_ = tests;
+    return true;
+}
+
+QList<Test> Search::presetTests() const {
+    QList<Test> out;
+    if (!verification_) return out;
+    // Per-core: only the undervolted cores are loaded alone, as in the built-in verification.
+    const QList<int> v = values();
+    QList<int> cpus;
+    for (int i = 0; i < cores_.size(); ++i) if (v[i] < 0) cpus << cores_[i].cpus.first();
+    for (const cotest::Run &run : cotest::runs(*verification_, cpus)) out << Test{run.args, run.seconds};
+    return out;
+}
+
 bool Search::setTuning(Tuning tuning) {
     if (!tuning.valid()) return false;
     tuning_ = tuning;
@@ -189,6 +206,11 @@ Trial Search::confirmTrial() const {
     Trial t;
     t.allCore = all_.pass;
     t.what = QStringLiteral("confirmation of all-core %1").arg(all_.pass);
+    if (const auto own = presetTests(); !own.isEmpty()) {
+        t.what += QStringLiteral(" with test preset '%1'").arg(verification_->name);
+        t.tests = own;
+        return t;
+    }
     t.tests << Test{cpustress(true, firsts, s.confirmPerCore, trials_), s.confirmPerCore * int(firsts.size()) * FULL_SECONDS}
             << Test{cpustress(false, {}, s.confirmAllCore, trials_ + 1), s.confirmAllCore * FULL_SECONDS};
     return t;
@@ -239,6 +261,12 @@ Trial Search::verifyTrial() const {
     };
     Trial t;
     t.perCore = v;
+    // A preset of nothing but core switching has no test for a single undervolted core: the built-in ones run then.
+    if (const auto own = presetTests(); !own.isEmpty()) {
+        t.what = QStringLiteral("verification of the per-core set with test preset '%1'").arg(verification_->name);
+        t.tests = own;
+        return t;
+    }
     t.what = QStringLiteral("30-minute verification of the per-core set");
     const int pass = n * QUICK_SECONDS;  // one single-core co cycle on every undervolted core
     const int hop = cpus.size() >= 2 ? HOP : 0;
@@ -461,13 +489,17 @@ QString Search::stageText() const {
         const int left = int(std::count_if(per_.begin(), per_.end(), [](const Walk &w) { return !w.done; }));
         return QStringLiteral("Per-core search (%1/%2 cores pending; step %3)").arg(left).arg(per_.size()).arg(tuning_.step);
     }
-    case Stage::Confirm: return mode_ == Mode::PerCore ? QStringLiteral("30-minute verification") : QStringLiteral("Confirmation");
+    case Stage::Confirm:
+        if (verification_) return QStringLiteral("Verification with test preset '%1'").arg(verification_->name);
+        return mode_ == Mode::PerCore ? QStringLiteral("30-minute verification") : QStringLiteral("Confirmation");
     case Stage::Done: return QStringLiteral("Finished");
     }
     return {};
 }
 
-int Search::estimateMinutes(Mode mode, Level level, int cores, int limit, Tuning tuning, const QList<int> &starts) {
+int Search::estimateMinutes(Mode mode, Level level, int cores, int limit, Tuning tuning, const QList<int> &starts,
+                            const std::optional<cotest::Preset> &tests) {
+    const int own = tests ? cotest::seconds(*tests, cores) : 0;
     const LevelSpec s = spec(level);
     if (mode == Mode::PerCore) {
         if (!tuning.valid()) tuning = {};
@@ -478,14 +510,14 @@ int Search::estimateMinutes(Mode mode, Level level, int cores, int limit, Tuning
             probes += 1 + (first - limit + tuning.step - 1) / tuning.step + (tuning.refine ? tuning.step - 1 : 0);
         }
         const int seconds = probes * s.trialCycles * QUICK_SECONDS
-                          + std::max(VERIFY_SECONDS, cores * QUICK_SECONDS + 430 + (cores >= 2 ? 300 : 0));
+                          + (own > 0 ? own : std::max(VERIFY_SECONDS, cores * QUICK_SECONDS + 430 + (cores >= 2 ? 300 : 0)));
         return (seconds + 59) / 60;
     }
     const int allTrials = tuning.refine && tuning.valid()
         ? (-limit + tuning.step - 1)/tuning.step + tuning.step
         : std::max(1, -limit * 2 / 3 / 5) + 3;
     return allTrials * (std::min(s.topCores, cores) + s.trialCycles)
-           + cores * s.confirmPerCore + s.confirmAllCore;
+           + (own > 0 ? (own + 59) / 60 : cores * s.confirmPerCore + s.confirmAllCore);
 }
 
 static QJsonObject tuningJson(Tuning tuning) {
@@ -525,10 +557,12 @@ QJsonObject Search::save() const {
     }
     for (const Walk &w : per_) per << walkJson(w.pass, w.floor, w.coarse, w.done, w.seeded, w.excluded, w.start, w.up);
     static const char *stages[] = {"all", "per", "confirm", "done"};
-    return {{"version", 5}, {"mode", mode_ == Mode::AllCore ? "all" : "per"}, {"level", name(level_)}, {"limit", limit_},
+    QJsonObject out{{"version", 5}, {"mode", mode_ == Mode::AllCore ? "all" : "per"}, {"level", name(level_)}, {"limit", limit_},
             {"tuning", tuningJson(tuning_)},
             {"cores", cores}, {"stage", stages[int(stage_)]}, {"all", walkJson(all_.pass, all_.floor, all_.coarse, all_.done, all_.seeded, false, 0, false)},
             {"per", per}, {"turn", turn_}, {"tested", tested_}, {"trials", trials_}, {"cand", cand_}, {"blamed", blamed_}};
+    if (verification_) out["verification"] = cotest::toJson(*verification_);
+    return out;
 }
 
 std::optional<Search> Search::load(const QJsonObject &o) {
@@ -551,6 +585,10 @@ std::optional<Search> Search::load(const QJsonObject &o) {
     if (!validTopology(cores, limit)) return std::nullopt;
     Search s(mode == "all" ? Mode::AllCore : Mode::PerCore, *level, limit, {}, *tuning);
     s.cores_ = cores;  // already in test order
+    if (o.contains("verification")) {
+        s.verification_ = cotest::fromJson(o.value("verification").toObject());
+        if (!s.verification_) return std::nullopt;  // never another test than the one that was interrupted
+    }
     auto walk = [](const QJsonObject &w) { return Walk{w.value("pass").toInt(), w.value("floor").toInt(), w.value("coarse").toBool(),
                                                       w.value("done").toBool(), w.value("seeded").toBool(), w.value("excluded").toBool(),
                                                       w.value("start").toInt(1), w.value("up").toBool()}; };

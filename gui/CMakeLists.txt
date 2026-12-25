@@ -63,7 +63,8 @@ set(CENTURION_GUI_SOURCES
     src/livetiles.cpp src/livetiles.h
     src/quickpanel.cpp src/quickpanel.h
     src/cosearchdialog.cpp src/cosearchdialog.h
-    src/costrategy.cpp src/costrategy.h
+    src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h
+    src/cotestpresetpage.cpp src/cotestpresetpage.h
     src/coevidence.cpp src/coevidence.h
     src/coinsights.cpp src/coinsights.h
     src/inteltab.cpp     src/inteltab.h
@@ -372,7 +373,7 @@ add_executable(centurion-health-collector src/healthcollector.cpp src/healthcent
     src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp src/diagreport.cpp src/diagsources.cpp
     src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp src/systemdiagnostics.cpp
     src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp src/coevidence.cpp
-    src/costrategy.cpp src/consolelog.cpp)
+    src/costrategy.cpp src/cotestpreset.cpp src/cotestpreset.h src/consolelog.cpp)
 target_link_libraries(centurion-health-collector PRIVATE Qt6::Core)
 target_compile_definitions(centurion-health-collector PRIVATE QT_NO_KEYWORDS)
 target_compile_options(centurion-health-collector PRIVATE -Wall -Wextra -Wpedantic)
@@ -430,7 +431,7 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-hometab-test PRIVATE
         $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
     set_source_files_properties(tests/sceneengine_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock hooks game amd policy rule fullrule inherit tab import rules log limits light ryzen options translate values source tray grid approvals stress)
+    foreach(scenario lock coverify hooks game amd policy rule fullrule inherit tab import rules log limits light ryzen options translate values source tray grid approvals stress)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
@@ -644,7 +645,7 @@ if(CENTURION_BUILD_TESTS)
     # Health diagnostics (Evidence Lab, Investigations, System tools): pure report functions over fixtures.
     set(DIAG_TEST_SOURCES src/diagreport.cpp src/diagsources.cpp src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp
         src/systemdiagnostics.cpp src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp
-        src/coevidence.cpp src/costrategy.cpp src/consolelog.cpp)
+        src/coevidence.cpp src/costrategy.cpp src/cotestpreset.cpp src/cotestpreset.h src/consolelog.cpp)
     target_sources(centurion-simulation-visual-test PRIVATE ${DIAG_TEST_SOURCES})
     add_executable(centurion-advanceddiagnostics-test tests/advanceddiagnostics_test.cpp ${DIAG_TEST_SOURCES})
     target_link_libraries(centurion-advanceddiagnostics-test PRIVATE Qt6::Core)
@@ -854,7 +855,7 @@ if(CENTURION_BUILD_TESTS)
         add_test(NAME corecovery-${record} COMMAND centurion-corecovery-test ${record})
         set_tests_properties(corecovery-${record} PROPERTIES TIMEOUT 5)
     endforeach()
-    add_executable(centurion-costrategy-test tests/costrategy_test.cpp src/costrategy.cpp src/costrategy.h)
+    add_executable(centurion-costrategy-test tests/costrategy_test.cpp src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h)
     target_link_libraries(centurion-costrategy-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-costrategy-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME costrategy COMMAND centurion-costrategy-test)
@@ -862,7 +863,7 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-coinsights-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-coinsights-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME coinsights COMMAND centurion-coinsights-test)
-    add_executable(centurion-coevidence-test tests/coevidence_test.cpp src/coevidence.cpp src/coevidence.h src/costrategy.cpp src/costrategy.h)
+    add_executable(centurion-coevidence-test tests/coevidence_test.cpp src/coevidence.cpp src/coevidence.h src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h)
     target_link_libraries(centurion-coevidence-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-coevidence-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME coevidence COMMAND centurion-coevidence-test)

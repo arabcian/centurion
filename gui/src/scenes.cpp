@@ -212,8 +212,39 @@ QStringList names() {
     return out;
 }
 
+QString coVerificationName() { return QStringLiteral("CO Verification"); }
+
+// A file of that name from an older version stays the user's own scene.
+bool builtin(const QString &name) { return name == coVerificationName() && !QFile::exists(sceneFile(name)); }
+
+static Scene coVerification() {
+    Scene s;
+    s.name = coVerificationName();
+    // Offsets fail at the highest boost first, with every idle state on: the preset sees to the second.
+    if (const auto handler = pp::primaryHandler(); handler && handler->choices.contains(QStringLiteral("performance")))
+        s.platformProfile = QStringLiteral("performance");
+    if (sysinfo::isAmd()) s.tuning = {Choice::Profile, QStringLiteral("CO validation")};
+    return s;
+}
+
+Before captureBefore() {
+    Before out;
+    out.known = true;
+    out.platformProfile = pp::currentProfile(pp::primaryHandler()).value_or(QString());
+    out.tuning = {Choice::Reset, {}};
+    // Root-owned, world-readable; missing or without originals = nothing tuned. The helper keeps it under 8 MiB.
+    QFile f(QStringLiteral("/run/centurion/tune/state.json"));
+    const QJsonObject state = f.open(QIODevice::ReadOnly) && f.size() <= (8LL << 20) ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject();
+    if (state.value("baseline").toArray().isEmpty()) return out;
+    const QString preset = state.value("preset").toString();
+    if (!preset.isEmpty() && OptimizeTab::storeFresh(preset, OptimizeTab::presetObject(preset))) out.tuning = {Choice::Profile, preset};
+    else out.unnamedTuning = true;
+    return out;
+}
+
 static Scene decodeScene(const QString &name, const QJsonObject &o);
 std::optional<Scene> load(const QString &name) {
+    if (builtin(name)) return coVerification();
     if (!validName(name) || !QFile::exists(sceneFile(name))) return std::nullopt;
     const QJsonObject o = readObject(sceneFile(name));
     if (o.isEmpty()) return std::nullopt;
@@ -379,6 +410,7 @@ void dropStaleLock(const QString &name) {
 
 bool save(const Scene &s, QString *err) {
     if (!validName(s.name)) { if (err) *err = QCoreApplication::translate("SceneEngine", "invalid scene name"); return false; }
+    if (builtin(s.name)) { if (err) *err = QCoreApplication::translate("SceneEngine", "'%1' is a read-only scene of Centurion. Choose another name.").arg(s.name); return false; }
     dropStaleLock(s.name);
     if (locked(s.name)) { if (err) *err = QCoreApplication::translate("SceneEngine", "Unlock this scene before saving."); return false; }
     if (!resolve(s, err)) return false;
@@ -1813,11 +1845,15 @@ void SceneEngine::applyScene(const QString &name, const QString &trigger, const 
 }
 
 bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
-                               std::function<void(const QString &, bool)> done, bool restoring) {
+                               std::function<void(const QString &, bool)> done, bool restoring, const scenes::Before &before) {
     if (!done || !cpuLease || operationActive() || !pending_.isEmpty() || gameSessions() > 0 || gameStarting() || gameSceneActive()) return false;
-    const auto draft = load(name);
-    const auto s = draft ? resolve(*draft) : std::nullopt;
+    const auto draft = name.isEmpty() && restoring && before.known ? std::optional<Scene>(Scene{}) : load(name);
+    auto s = draft ? resolve(*draft) : std::nullopt;
     if (!s) return false;
+    if (restoring && before.known) {
+        if (s->platformProfile.isEmpty()) s->platformProfile = before.platformProfile;
+        if (s->tuning.kind == Choice::Unchanged) s->tuning = before.tuning;
+    }
     // The search scene must run whole. The scene active before it is restored as far as a tracked apply can:
     // a search scene is trackable, so it changed nothing the subset leaves out.
     const bool whole = trackable(*s);
@@ -2433,7 +2469,9 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (!autoApply_) sourcePending_ = false;  // a manual pick is not overwritten by an older automatic request
     trigger_ = std::exchange(nextTrigger_, QString());
     if (trigger_.isEmpty()) trigger_ = QStringLiteral("manual");
-    approveSteps_ = !autoApply_ && (trigger_ == QLatin1String("manual") || trigger_ == QLatin1String("tray"));
+    // The built-in scene brings only a preset that ships with Centurion, and runs because the user just chose it in CO Search.
+    approveSteps_ = !autoApply_ && (trigger_ == QLatin1String("manual") || trigger_ == QLatin1String("tray")
+                                    || (trackedDone_ && trigger_ == QLatin1String("co-search") && scenes::builtin(s.name)));
     summary_ = {};
     expectedProfile_ = s.platformProfile;
     scenePowerExpect_ = autoApply_ ? applyExpect_ : QString();
@@ -2457,7 +2495,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         incomplete_ = true;
         log_ << tr("Could not record scene ownership");
     }
-    Q_EMIT started(s.name);
+    if (!s.name.isEmpty()) Q_EMIT started(s.name);  // empty: only what a search changed is put back, no scene
     Q_EMIT transactionState(transactionId_, current_, {}, QStringLiteral("started"), {});
 
     using PlanStep = sceneplan::Step;

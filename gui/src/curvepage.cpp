@@ -5,6 +5,7 @@
 #include "charts.h"
 #include "outputtables.h"
 #include "memtestbox.h"
+#include "cotestpresetpage.h"
 #include "cpustressbox.h"
 #include "gpustressbox.h"
 #include "lazywidget.h"
@@ -187,6 +188,10 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
         gpuPage = new LazyWidget(gpuBox);
         tests->addTab(gpuPage, experimentalui::navigationIcon(nvidiaOnBus() ? "NVIDIA Curve" : "GPU"), GpuStressBox::tr("GPU Test"));
         tests->addTab(new LazyWidget(memoryBox), experimentalui::navigationIcon("Memory"), MemTestBox::tr("Memory Test"));
+    }
+    if (sysinfo::isAmd()) {  // CO Search is for Ryzen
+        tests->addTab(new LazyWidget([] { return new CoTestPresetPage; }), tr("CO Search Presets"));
+        tests->setTabIcon(tests->count() - 1, glyphs::icon(QStringLiteral("checklist")));
     }
     gpuPage->installEventFilter(this);
     tests_ = tests;

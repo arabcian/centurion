@@ -8,6 +8,7 @@
 #include "coevidence.h"
 #include "costrategy.h"
 #include "ryzentab.h"
+#include "scenes.h"
 
 #include <QDialog>
 #include <QCheckBox>
@@ -100,6 +101,9 @@ private:
     void showAttemptHistory();
     void showSessionArchive();
     void reloadPresets();
+    void reloadTestPresets();
+    /// The chosen test preset, checked against what this CPU can run; false = it cannot be used (the user was told).
+    bool chosenTests(std::optional<cotest::Preset> *tests);
     void watchTick();
     void gatherEvidence(const QJsonObject &journal, const cosearch::Search &search, const cosearch::Trial &trial,
                         std::function<void(const coevidence::Verdict &)> then);
@@ -109,7 +113,7 @@ private:
     void applyPreset(const QString &name);
     bool saveProfile(const QString &name, int margin = 0) const;
 
-    QComboBox *mode_, *level_, *scene_, *preset_;
+    QComboBox *mode_, *level_, *scene_, *preset_, *testPreset_;
     QSpinBox *limit_, *allStart_, *step_;
     QPushButton *applyTuning_;
     QLabel *estimate_, *status_;
@@ -163,6 +167,8 @@ private:
     quint64 kmsgSeq_ = 0;
     QHash<QString, QString> mceBefore_;
     QString startScene_, priorScene_, bootId_;
+    scenes::Before before_;  // what the built-in scene changed (in the journal: "before")
+    QStringList testLoads_;  // loads the CPU stress tool can run here (probeTools)
     QJsonArray attempts_;
     QJsonObject trialEvidence_; // observation metadata only, never used to select a candidate
     QSet<int> excluded_;               // per-core: cores the user left out (coreKey(ccd, slot))

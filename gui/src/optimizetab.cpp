@@ -3021,7 +3021,7 @@ QStringList OptimizeTab::presetNames() const {
     return out;
 }
 
-QJsonObject OptimizeTab::presetObject(const QString &name) const {
+QJsonObject OptimizeTab::presetObject(const QString &name) {
     if (!validPresetName(name)) return {};
     const QString file = presetsDir() + '/' + name + ".json";
     if (QFile::exists(file)) return readJsonFile(file);
