@@ -590,7 +590,7 @@ void TestingPage::enterWorkload(int index) {
     auto *open = buttons->addButton(tr("Open file…"), QDialogButtonBox::ActionRole);
     layout->addWidget(buttons);
     const auto tooLong = tr("Too long. At most 1 MiB and %1 lines are read.").arg(healthtesting::MaxWorkloadLines);
-    connect(open, &QPushButton::clicked, dialog, [this, dialog, numbers, problem, tooLong] {
+    connect(open, &QPushButton::clicked, dialog, [dialog, numbers, problem, tooLong] {
         const auto path = QFileDialog::getOpenFileName(dialog, tr("Open Latencies"));
         if (path.isEmpty()) return;
         QFile file(path);

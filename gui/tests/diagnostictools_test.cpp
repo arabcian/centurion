@@ -220,6 +220,25 @@ int main(int argc, char **argv) {
     checksum(displayId, 1);
     put(didConnector + "edid", displayId);
     CHECK(didRows().isEmpty());
+    // DisplayID 2.0: Adaptive-Sync split at 60 Hz, and CTA blocks (FreeSync, HDR, colorimetry) inside the section.
+    const auto section = [&](const char *blocks) {
+        const QByteArray body = QByteArray::fromHex(blocks);
+        setDisplayId(QByteArray::fromHex("7020") + char(body.size()) + QByteArray(2, '\0') + body);
+        return diagnostictools::decodeEdid(displayId);
+    };
+    const auto split = section("2b000c27003cef00002700303b0000");
+    CHECK(split.structuralValid && split.vrrMin == 48 && split.vrrMax == 240 && split.vrrSource == QStringLiteral("DisplayID Adaptive-Sync"));
+    const auto gap = section("2b000c270064ef00002700303b0000");
+    CHECK(gap.structuralValid && gap.vrrMax == 0);
+    const auto both = section("2b000c27003cef00002700303b0000" "810008671a0000010030f0" "81000be3058000e60605018f6a01");
+    CHECK(both.structuralValid && both.vrrMin == 48 && both.vrrMax == 240);
+    CHECK(both.vrrSource == QStringLiteral("FreeSync (AMD VSDB), DisplayID Adaptive-Sync"));
+    CHECK(both.hdr == QStringList{QStringLiteral("HDR10 (PQ)")} && std::abs(both.maxNits - 1107.1) < 0.1);
+    CHECK(both.colorimetry == QStringList{QStringLiteral("BT.2020 RGB")});
+    const auto vendor = section("2b000627003cef0000" "810008671a0000010030f0");
+    CHECK(vendor.vrrMin == 48 && vendor.vrrMax == 240 && vendor.vrrSource == QStringLiteral("FreeSync (AMD VSDB)"));
+    const auto fast = section("2b000627003cf30100");  // the maximum has ten bits
+    CHECK(fast.vrrMin == 60 && fast.vrrMax == 500);
     const auto redacted=diag::redactPrivateText(QStringLiteral("192.168.1.42 aa:bb:cc:dd:ee:ff 0000:01:00.0 Xid 154\nSerial: secret-123\n/home/private/file"));
     CHECK(!redacted.contains(QStringLiteral("192.168.1.42")) && !redacted.contains(QStringLiteral("aa:bb:cc:dd:ee:ff")) && !redacted.contains(QStringLiteral("secret-123")) && !redacted.contains(QStringLiteral("/home/private")));
     CHECK(redacted.contains(QStringLiteral("0000:01:00.0")) && redacted.contains(QStringLiteral("Xid 154")));

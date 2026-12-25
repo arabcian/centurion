@@ -483,7 +483,7 @@ bool OverviewPage::eventFilter(QObject *watched, QEvent *event) {
     if (scroll_ && ((watched == scroll_->viewport() &&
                      (event->type() == QEvent::Resize || event->type() == QEvent::Show)) ||
                     (watched == scroll_->widget() && event->type() == QEvent::LayoutRequest)))
-        scheduleCardLayout();
+        event->type() == QEvent::Resize && isVisible() ? layoutCards() : scheduleCardLayout();
     return QWidget::eventFilter(watched, event);
 }
 

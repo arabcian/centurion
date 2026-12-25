@@ -288,7 +288,7 @@ void NvRegDialog::apply() {
     QJsonObject changes;
     QStringList lines;
     bool advanced = false, gspOff = false;
-    const auto shown = [this](const QString &v) { return v.isEmpty() ? tr("not set") : v; };
+    const auto shown = [](const QString &v) { return v.isEmpty() ? tr("not set") : v; };
     for (const Row &row : std::as_const(rows_)) {
         if (!row.changed()) continue;
         const QString v = row.value();

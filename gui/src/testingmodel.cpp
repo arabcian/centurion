@@ -1352,7 +1352,7 @@ void nvmeSettings(const QList<NvmeRun> &runs, diag::Report &out) {
     const auto hctm = [](const Side &s) -> std::optional<QPair<double, double>> {
         const auto t1 = number(s.thermal.value("tmt1_k")), t2 = number(s.thermal.value("tmt2_k"));
         if (!t1 || !t2) return {};
-        return QPair{*t1, *t2};
+        return QPair<double, double>{*t1, *t2};
     };
     const auto shownHctm = [](const std::optional<QPair<double, double>> &value) {
         if (!value) return Text::tr("Unknown");
@@ -1649,7 +1649,10 @@ void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
             known = now;
             return true;
         };
-        if (changed(next.profile, profile, Text::tr("Profile")) | changed(next.supply, supply, Text::tr("Power source")) | newScene) contexts_.append(next);
+        // Both calls must run: each one updates its field and records the change.
+        const bool profileChanged = changed(next.profile, profile, Text::tr("Profile"));
+        const bool supplyChanged = changed(next.supply, supply, Text::tr("Power source"));
+        if (profileChanged || supplyChanged || newScene) contexts_.append(next);
     }
     auto &context = contexts_.last();
     if (sample.measured.contains(MeasuredGpuPower)) context.gpuWatts << sample.measured.value(MeasuredGpuPower);

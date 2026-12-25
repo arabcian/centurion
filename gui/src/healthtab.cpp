@@ -1581,7 +1581,7 @@ void HealthTab::rebuildToolCatalog() {
     v->setContentsMargins(0, 3, 6, 7);
     v->setSpacing(13);
 
-    auto heading = [this](const QString &text, const QString &hint) -> QWidget * {
+    auto heading = [](const QString &text, const QString &hint) -> QWidget * {
         auto *w = new QWidget;
         auto *layout = new QHBoxLayout(w);
         layout->setContentsMargins(0, 5, 0, 1);

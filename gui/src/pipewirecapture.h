@@ -51,6 +51,12 @@ public:
         events_.process = [](void *data) { static_cast<PipeWireCapture *>(data)->process(); };
         pw_stream_add_listener(stream_, &listener_, &events_, this);
         alignas(8) uint8_t storage[1024];
+        // PipeWire's own C macros use compound literals and statement expressions.
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wc99-extensions"
+#pragma clang diagnostic ignored "-Wgnu-statement-expression-from-macro-expansion"
+#endif
         spa_pod_builder builder = SPA_POD_BUILDER_INIT(storage, sizeof storage);
         const spa_rectangle preferred{1920, 1080}, minimum{1, 1}, maximum{32768, 32768};
         const auto *format = static_cast<const spa_pod *>(spa_pod_builder_add_object(&builder,
@@ -60,6 +66,9 @@ public:
             SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&preferred, &minimum, &maximum),
             SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx,
                 SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA)));
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
         const auto flags = pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS);
         if (!format || pw_stream_connect(stream_, PW_DIRECTION_INPUT, node, flags, &format, 1) < 0) return false;
         started_ = pw_thread_loop_start(loop_) == 0;

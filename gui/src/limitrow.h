@@ -40,7 +40,7 @@ protected:
     void paintEvent(QPaintEvent *) override {
         const auto is = [this](const char *name) { return picture_ == QLatin1String(name); };
         const QColor ink = isEnabled() ? domainColor(gpu_) : QColor(QLatin1String(theme::MUTED));
-        const QColor fg(QLatin1String(theme::FG));
+        const QColor fg{QLatin1String(theme::FG)};
         const QColor bright = isEnabled() ? QColor((ink.red() + 2 * fg.red()) / 3, (ink.green() + 2 * fg.green()) / 3,
                                                    (ink.blue() + 2 * fg.blue()) / 3) : ink;
         const auto wash = [&ink](int alpha) { QColor c = ink; c.setAlpha(alpha); return c; };
@@ -265,7 +265,7 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
-        QColor mark(QLatin1String(theme::FG_DIM));
+        QColor mark{QLatin1String(theme::FG_DIM)};
         mark.setAlpha(isEnabled() ? 210 : 110);
         p.setBrush(mark);
         p.drawRoundedRect(QRectF(xOf(*at) - 1, height() / 2.0 - 7, 2, 14), 1, 1);

@@ -5,6 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fixed
+- Resizing the window no longer flickers.
+- **NVIDIA page:** closing it while a reading still runs can no longer crash.
+- **EDID / VRR:** a sound EDID whose DisplayID section is filled up with zeros is no longer reported as damaged; variable refresh, HDR
+  and colour spaces are also read from DisplayID sections.
+- The scene overlay stands at the top on Plasma Wayland.
+- The program builds with clang again.
+
+### Changed
+- **Gentoo:** with `USE=lto` or `USE=pgo` the ebuild builds with clang and lld instead of GCC. Without both flags it uses your own
+  compiler as before.
+
 ### Less work in the background
 - Hidden in the tray, the app wakes up far less often: lighting readings, the health sampler, the Curve Optimizer alert and the USB-C power
   history now run on demand or on events.

@@ -328,17 +328,10 @@ Edid decodeEdid(const QByteArray &d) {
         if (!e.vrrMax) { e.vrrMin = minimum; e.vrrMax = maximum; e.vrrSource = source; }
     };
     // CTA-861 data blocks: vendor-specific blocks carry the variable refresh ranges.
-    for (int blk = 1; blk < std::min({e.readable, e.declared, 32}); ++blk) {
-        const int base = blk * 128;
-        if (u8(d, base) != 0x02) continue;
-        const int dtd = u8(d, base + 2), caps = u8(d, base + 3);
-        e.audio = e.audio || (caps & 0x40);
-        e.ycc444 = e.ycc444 || (caps & 0x20);
-        e.ycc422 = e.ycc422 || (caps & 0x10);
-        if (dtd < 4 || dtd > 127) continue;
-        for (int i = base + 4; i < base + dtd;) {
+    const auto ctaBlocks = [&](int begin, int end) {
+        for (int i = begin; i < end;) {
             const int hdr = u8(d, i), tag = hdr >> 5, len = hdr & 0x1f;
-            if (i + 1 + len > base + dtd) break;  // truncated block must not borrow bytes from DTD/checksum
+            if (i + 1 + len > end) break;  // truncated block must not borrow bytes from DTD/checksum
             if (tag == 7 && len >= 3 && u8(d, i + 1) == 0x06) {         // HDR static metadata: EOTFs, peak and black level
                 const int eotf = u8(d, i + 2);
                 if (eotf & 0x02) e.hdr << QStringLiteral("HDR gamma");
@@ -363,7 +356,46 @@ Edid decodeEdid(const QByteArray &d) {
             }
             i += len + 1;
         }
+    };
+    for (int blk = 1; blk < std::min({e.readable, e.declared, 32}); ++blk) {
+        const int base = blk * 128;
+        if (u8(d, base) != 0x02) continue;
+        const int dtd = u8(d, base + 2), caps = u8(d, base + 3);
+        e.audio = e.audio || (caps & 0x40);
+        e.ycc444 = e.ycc444 || (caps & 0x20);
+        e.ycc422 = e.ycc422 || (caps & 0x10);
+        if (dtd < 4 || dtd > 127) continue;
+        ctaBlocks(base + 4, base + dtd);
     }
+    // DisplayID sections (laptop panels, newer monitors) carry the same CTA blocks, and Adaptive-Sync ranges of their own.
+    QList<std::pair<int, int>> adaptive;
+    for (const auto &field : inspected.fields) {
+        if (field.kind != edidfields::Kind::DisplayIdData || field.length < 3) continue;
+        const int at = int(field.offset), end = at + int(field.length), version = u8(d, at / 128 * 128 + 1) >> 4;
+        if (field.tag == 0x81) ctaBlocks(at + 3, end);
+        if (field.tag != 0x2b || version != 2) continue;
+        const int size = 6 + ((u8(d, at + 1) >> 4) & 7);
+        for (int i = at + 3; i + size <= end; i += size) {
+            const int minimum = u8(d, i + 2), maximum = 1 + (u8(d, i + 3) | (u8(d, i + 4) & 3) << 8);
+            if (minimum > 0 && maximum >= minimum) adaptive << std::pair{minimum, maximum};
+        }
+    }
+    std::sort(adaptive.begin(), adaptive.end());
+    // A panel can split its range (48–60 and 60–240 Hz). Ranges with a gap between them are not one range.
+    std::pair<int, int> whole{0, 0};
+    for (const auto &[minimum, maximum] : std::as_const(adaptive)) {
+        if (!whole.second) whole = {minimum, maximum};
+        else if (minimum <= whole.second + 1) whole.second = std::max(whole.second, maximum);
+        else { whole = {0, 0}; break; }
+    }
+    // A vendor block that names another range keeps its own.
+    if (whole.second && !conflictingVrr) {
+        const QString source = QStringLiteral("DisplayID Adaptive-Sync");
+        if (!e.vrrMax) vrr(whole.first, whole.second, source);
+        else if (e.vrrMin == whole.first && e.vrrMax == whole.second) e.vrrSource += QStringLiteral(", ") + source;
+    }
+    e.hdr.removeDuplicates();
+    e.colorimetry.removeDuplicates();
     // Do not advertise an explicit VRR capability from damaged or contradictory data.
     if (!e.structuralValid) {
         // A damaged capture is evidence of a read problem, not valid capability data.

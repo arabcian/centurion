@@ -236,7 +236,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         fnSpace->setSingleShot(true);
         fnSpace->setInterval(300);
         connect(fnSpace, &QTimer::timeout, lighting_, &LightingTab::refreshIfClean);
-        connect(acpi, &AcpiEvents::event, fnSpace, [fnSpace](const QString &, const QString &, uint type, uint) {
+        connect(acpi, &AcpiEvents::received, fnSpace, [fnSpace](const QString &, const QString &, uint type, uint) {
             if (type == 0xd0 || type == 0xe8) fnSpace->start();
         });
     } else if (zone4) {
@@ -1200,6 +1200,10 @@ void MainWindow::resizeEvent(QResizeEvent *e) {
     placeHeaderControls();
     if (expRail_ && !expUserToggled_ && expCollapsed_ != (width() < 1010)) setExperimentalCollapsed(width() < 1010);
     if (expBadge_) expBadge_->setVisible(width() >= 1010);  // a narrow top bar needs the width for the words
+    // Parts that arrange themselves by their size ask their parents for a new layout. Answered now and not after the
+    // next frame, no half-arranged frame is drawn while the window is dragged. One call answers what is asked so far;
+    // each answer can make the next parent ask, so this repeats for as many levels as a page has.
+    if (isVisible()) for (int level = 0; level < 16; ++level) QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
 }
 
 void MainWindow::showEvent(QShowEvent *e) {
