@@ -27,6 +27,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Curve Optimizer (Experimental look):** the activity log is three lines shorter and the core rows get that height. With the log closed the
   rows open a little further, so less of the page stays empty.
 
+### Tray menu
+- **Turn lights off / Turn lights on:** one entry at the top of Keyboard Lighting that says what it does now. It replaces the ticked "Lights off"
+  under Built-in effects, which was also the only way to turn them on. It asks for administrator rights by itself where they are missing.
+- **The lighting menu no longer stays grey after one failed answer from the keyboard.** Centurion reads the keyboard again by itself, the entry
+  "Keyboard not read" tries again, and a refused change is shown as a notification.
+- A choice shows at once, not only after the keyboard has confirmed it, also in Quick Settings.
+- The menu closes when a question opens. On Wayland it could have covered the question and taken every click.
+- **Fans:** "Auto" works while the window is closed; it was announced but not done, also in the emergency safe mode. Fixed speeds need the unlock PIN
+  and are grey while it is locked, instead of announcing a change that was refused.
+- **GPU Curve:** the menu tells how applying or resetting ended, and when a trial needs Keep. "Resetting" is no longer announced for the CPU while
+  another change is running.
+- The window stays maximized when it is opened from the tray, and a minimized one is offered as "Show window".
+
 ### GPU test
 - **No pauses between pieces of work:** the next ones already wait on the GPU, and the VRAM test sends many blocks at once. The tool reports
   how busy the GPU was (`gpu_busy_pct`) and its longest piece of work.

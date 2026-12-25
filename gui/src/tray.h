@@ -32,7 +32,18 @@ private:
     void openCard();
     bool menuOpen() const;
     void addLightingMenu();
+    /// The menu opens and closes: the keyboard's administrator rights taken from it end a minute after.
+    void followMenu(QMenu *menu);
+    enum class Lights { Keep, Off, On, Other };  // Other: the level is not known before the keyboard is read
+    /// Turns the keyboard's lights on or off, first with administrator rights where they are missing.
+    void switchLights(Lights to);
+    /// Asks the keyboard again after an answer that could not be used.
+    void readKeyboard();
+    /// Does what switchLights() is waiting to do, once the keyboard can be written.
+    void runLightSwitch();
     bool claimCooldown();
+    /// Applies a saved NVIDIA profile and tells how it ended.
+    void applyGpuProfile(const QString &title, const QString &name);
     /// `image`: shown instead of the application's icon. `topic`: messages on the same one replace each other (default: the title).
     void notify(const QString &title, const QString &msg, const QList<NotifyAction> &actions = {}, const QImage &image = {},
                 const QString &topic = {});
@@ -62,6 +73,7 @@ private:
     bool cooldown_ = false;
     QTimer adminRelease_;       // drops the keyboard's administrator rights 1 minute after the menu closes
     bool adminFromTray_ = false;
+    Lights lightsWanted_ = Lights::Keep;
     QTimer powerNotice_;
     QString powerShown_;  // the mode the user knows of
     quint64 deferredCount_ = 0;

@@ -68,6 +68,8 @@ public:
     void setHideOnClose(bool v) { hideOnClose_ = v; }
     /// Shows (and raises) the window on the tab with this label.
     void showTab(const QString &label);
+    /// Brings the window to the front. A maximized one stays maximized.
+    void reveal();
     bool viewingScenes() const;
     /// Rewrites the MangoHud overlay file (active scene · power profile), or removes it when the overlay is off.
     void updateOverlay();

@@ -334,7 +334,8 @@ void QuickPanel::popup(const QPoint &anchor) {
 
 bool QuickPanel::event(QEvent *e) {
     // Closes like a menu: when it loses focus.
-    if (e->type() == QEvent::WindowDeactivate) hide();
+    // Closes for a question as well: a modal window blocks this one, which stays on top of it.
+    if (e->type() == QEvent::WindowDeactivate || e->type() == QEvent::WindowBlocked) hide();
     if (e->type() == QEvent::Hide) {
         liveTimer_.stop();
         liveSession_.reset();
@@ -408,8 +409,9 @@ void QuickPanel::refresh() {
         const bool granted = !access || access->granted();
         if (!brightness_->isSliderDown()) {
             const QSignalBlocker block(brightness_);
-            brightness_->setValue(lt->ready() ? lt->brightness() : 0);
-            brightnessValue_->setText(!lt->ready() ? QStringLiteral("—") : lt->brightness() ? QString::number(lt->brightness()) : tr("Off"));
+            const int level = lt->brightnessTarget();  // not back to the old level while the choice is being written
+            brightness_->setValue(lt->ready() ? level : 0);
+            brightnessValue_->setText(!lt->ready() ? QStringLiteral("—") : level ? QString::number(level) : tr("Off"));
         }
         brightness_->setEnabled(granted && lt->ready() && !lt->busy());
         if (unlock_) {

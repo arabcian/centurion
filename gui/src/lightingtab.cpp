@@ -57,6 +57,7 @@ using namespace lighting;
 static constexpr double KEY_ASPECT = 0.86;  // key height / column width of the controller matrix
 static constexpr double LOGO_ROWS = 1.4;    // extra space under the grid for the logo
 static constexpr int BRIGHT_DEBOUNCE_MS = 300, MAX_COLORS = 8, MAX_EFFECTS = 64;
+static constexpr int READ_RETRIES = 2, READ_RETRY_MS = 1500;
 static constexpr int PREVIEW_MS = 60;
 
 static QString keyMapCachePath() {
@@ -1268,6 +1269,7 @@ void LightingTab::reload(bool detectLayout) {
         const bool replied = r.reached && r.json.value("ok").toBool();
         if (replied && applyState(r.json, requireKeyMap)) {
             showBanner({});
+            readRetries_ = 0;
         } else {
             ready_ = false;
             if (replied) showBanner(tr("The controller did not return a valid keyboard layout."));
@@ -1279,7 +1281,12 @@ void LightingTab::reload(bool detectLayout) {
         }
         setBusy(false);
         Q_EMIT stateChanged();
-        if (!ready_ && access_.granted() && access_.session() != session && !dirty()) reload();
+        if (ready_ || !access_.granted() || dirty()) return;
+        if (access_.session() != session) { readRetries_ = 0; reload(); return; }
+        // One answer that could not be used must not leave every lighting control grey until the next unlock.
+        if (readRetries_ >= READ_RETRIES) return;
+        ++readRetries_;
+        QTimer::singleShot(READ_RETRY_MS, this, [this] { if (!ready_ && access_.granted() && !dirty()) reload(); });
     }, &access_);
 }
 
@@ -1359,8 +1366,11 @@ bool LightingTab::sendSet(const QJsonObject &fields, const QString &what, std::f
         if (!logoPending()) logoCheck_->setChecked(logo_);
         filling_ = false;
         if (!r.ok()) {
-            showStatus(tr("%1 failed: %2").arg(what, r.message()), theme::DANGER);
+            const QString error = tr("%1 failed: %2").arg(what, r.message());
+            showStatus(error, theme::DANGER);
             if (!dirty()) reload();
+            Q_EMIT stateChanged();  // back to what the keyboard has
+            Q_EMIT failed(error);
             return;
         }
         showStatus(what + ".", theme::OK);
@@ -1379,7 +1389,10 @@ void LightingTab::activateProfile(int p) {
         setBusy(false);
         if (!r.ok()) {
             profile_->setCurrentIndex(profile_->findData(editProfile_));
-            showStatus(tr("Switching profile failed: %1").arg(r.message()), theme::DANGER);
+            const QString error = tr("Switching profile failed: %1").arg(r.message());
+            showStatus(error, theme::DANGER);
+            Q_EMIT stateChanged();
+            Q_EMIT failed(error);
             return;
         }
         active_ = editProfile_ = p;
@@ -1395,14 +1408,17 @@ void LightingTab::setBrightness(int b) {
     if (brightnessInFlight_) {
         if (ready_ && access_.granted()) queuedBrightness_ = b;
         operations::notifyChanged();
+        Q_EMIT stateChanged();
         return;
     }
     brightnessInFlight_ = true;
+    writingBrightness_ = b;
     const bool sent = sendSet({{"brightness", b}}, b ? tr("Brightness %1").arg(b) : tr("Lights off"), [this] {
         brightnessInFlight_ = false;
         if (queuedBrightness_ >= 0) setBrightness(std::exchange(queuedBrightness_, -1));
     });
     if (!sent) brightnessInFlight_ = false;
+    else Q_EMIT stateChanged();
 }
 
 // Like the brightness: one write at a time, then the newest choice made meanwhile.
