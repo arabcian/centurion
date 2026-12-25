@@ -61,6 +61,11 @@ inline Inspection inspect(std::span<const std::uint8_t> data) {
                 structure = (sectionSum & 255) == 0;
                 for (std::size_t pos = headerSize; pos < end;) {
                     const auto remaining = end - pos;
+                    // Panels fill a section of fixed size with zeros after its last data block.
+                    if (std::all_of(data.begin()+base+pos, data.begin()+base+end, [](auto byte) { return byte == 0; })) {
+                        field(base+pos, remaining, Kind::Padding);
+                        break;
+                    }
                     const auto length = remaining >= 3 ? 3 + std::size_t(data[base+pos+2]) : 0;
                     if (length == 0 || length > remaining) {
                         structure = false;
