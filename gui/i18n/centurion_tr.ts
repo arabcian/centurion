@@ -15354,8 +15354,8 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>Stok eğrinin bu saat hızı için istediği voltaj ve planın verdiği voltaj.</translation>
         </message>
         <message>
-            <source>Core power against full stock speed</source>
-            <translation>Tam stok hızına göre çekirdek gücü</translation>
+            <source>Power against full stock speed</source>
+            <translation>Tam stok hıza göre güç</translation>
         </message>
         <message>
             <source>Estimate from clock and voltage, for the highest stock clock against this plan. Memory and leakage are not included.</source>
@@ -15366,8 +15366,8 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>Güç sınırındaki saat hızı</translation>
         </message>
         <message>
-            <source>When the power limit holds the GPU back, a lower voltage raises the clock. Estimated from the newest GPU core test that ran at the power limit; without one it is not known.</source>
-            <translation>GPU&apos;yu güç sınırı tuttuğunda daha düşük voltaj saat hızını yükseltir. Güç sınırında çalışmış en yeni GPU çekirdek testinden tahmin edilir; böyle bir test yoksa bilinmez.</translation>
+            <source>Stock, then this plan. When the power limit holds the GPU back, a lower voltage raises the clock. Estimated from the newest GPU core test that ran at the power limit; without one it is not known.</source>
+            <translation>Önce stok, sonra bu plan. GPU&apos;yu güç sınırı tuttuğunda daha düşük voltaj saat hızını yükseltir. Güç sınırında çalışmış en yeni GPU çekirdek testinden tahmin edilir; böyle bir test yoksa bilinmez.</translation>
         </message>
         <message>
             <source>Dashed: stock · dotted: last read · solid: plan. A plan is only a draft: apply it, run the GPU core test, then open the planner again. It remembers what passed and what failed.</source>
@@ -15479,7 +15479,7 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         </message>
         <message>
             <source>%1 passed.</source>
-            <translation>%1 geçti.</translation>
+            <translation>%1 testi geçti.</translation>
         </message>
         <message>
             <source>Next: %1.</source>
@@ -15487,7 +15487,7 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         </message>
         <message>
             <source>%1 passed, %2 failed.</source>
-            <translation>%1 geçti, %2 kaldı.</translation>
+            <translation>%1 testi geçti, %2 testte kaldı.</translation>
         </message>
         <message>
             <source>Next: %1, between them.</source>
@@ -15495,7 +15495,7 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         </message>
         <message>
             <source>%1 failed.</source>
-            <translation>%1 kaldı.</translation>
+            <translation>%1 testte kaldı.</translation>
         </message>
         <message>
             <source>Go back to %1.</source>
@@ -15503,7 +15503,7 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         </message>
         <message>
             <source>Limit found: %1 passed, %2 failed.</source>
-            <translation>Sınır bulundu: %1 geçti, %2 kaldı.</translation>
+            <translation>Sınır bulundu: %1 testi geçti, %2 testte kaldı.</translation>
         </message>
         <message>
             <source>%1 leaves some room for every day.</source>
@@ -15511,19 +15511,11 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         </message>
         <message>
             <source>%1, the lowest voltage here, passed.</source>
-            <translation>Buradaki en düşük voltaj olan %1 geçti.</translation>
-        </message>
-        <message>
-            <source>%1 mV instead of %2 mV</source>
-            <translation>%2 mV yerine %1 mV</translation>
+            <translation>Buradaki en düşük voltaj olan %1 testi geçti.</translation>
         </message>
         <message>
             <source>not measured</source>
             <translation>ölçülmedi</translation>
-        </message>
-        <message>
-            <source>about %1 MHz, stock %2 MHz</source>
-            <translation>yaklaşık %1 MHz, stokta %2 MHz</translation>
         </message>
     </context>
     <context>

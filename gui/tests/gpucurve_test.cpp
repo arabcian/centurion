@@ -639,12 +639,12 @@ static int planning(QWidget &window, NvidiaTabTestAccess &a) {
         opensAt50 = table->rowCount() > 10 && table->currentRow() == 10;
         table->setCurrentCell(9, 0);
         table->setCurrentCell(10, 0);
-        for (auto *l : d->findChildren<QLabel *>()) if (l->text().contains("instead of")) summary = l->text();
+        for (auto *l : d->findChildren<QLabel *>()) if (l->text().contains(QStringLiteral(" → ")) && l->text().endsWith("mV")) summary = l->text();
         d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
     });
     a.plan();
     CHECK(opensAt50);
-    CHECK(summary == QStringLiteral("%1 mV instead of %2 mV").arg(base[target].x()).arg(base[stock].x()));
+    CHECK(summary == QStringLiteral("%1 → %2 mV").arg(base[stock].x()).arg(base[target].x()));
     const auto planned = a.curve()->points();
     for (int i = target; i < 127; ++i) CHECK(planned[i].y() == clock);
     CHECK(a.flatFrom() == target && a.flatMhz() == clock && a.cap()->value() == clock && a.comp()->value() == 90);
