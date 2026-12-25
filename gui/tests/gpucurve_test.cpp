@@ -339,6 +339,16 @@ static int voltage(NvidiaTab &tab, NvidiaTabTestAccess &a) {
     a.stopTimer();
     CHECK(a.poll());
 
+    // Reopening brings the live view back by itself; a click that turns it off holds.
+    CHECK(a.live()->isChecked());
+    a.live()->click();
+    CHECK(a.poll());
+    CHECK(!a.live()->isChecked() && a.liveText().isEmpty());
+    a.live()->click();
+    CHECK(a.live()->isChecked());
+    CHECK(waitFor([&] { return !a.voltageJob(); }, 4000));
+    a.live()->setChecked(false);
+
     // No nvidia-smi installed: estimates only, nothing started.
     a.tools({dir + QStringLiteral("/missing-nvidia-smi")});
     const int none = calls("smi-calls");
