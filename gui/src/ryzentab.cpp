@@ -65,7 +65,6 @@
 #include <QSplitter>
 #include <QSpinBox>
 #include <QVariant>
-#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSet>
 #include <QStandardPaths>
