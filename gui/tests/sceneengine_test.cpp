@@ -894,8 +894,8 @@ int sceneEngineTest(int argc, char **argv) {
         const auto changed = find(collect(), Waiting::Scene, "B");
         CHECK(changed.contains("Firmware limits") && !changed.contains("CPU curve") && !changed.contains("Command"));
         // The window: opens once, lists the rows and names the page of the chosen one.
-        window.showApprovalList(false);
-        window.showApprovalList(false);
+        window.showApprovalList();
+        window.showApprovalList();
         const auto dialogs = window.findChildren<QDialog *>("presetApprovalList");
         CHECK(dialogs.size() == 1);
         auto *table = dialogs.first()->findChild<QTreeWidget *>();
