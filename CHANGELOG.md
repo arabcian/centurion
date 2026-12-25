@@ -32,9 +32,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - One piece of core work takes at most 250 ms instead of 500 ms when it is set up, further from the drivers' time limits.
 
 ### Live keyboard effects
-- **Back to the effects before the rework of 22 December.** Sound and screen effects look and move as they did before it, and frames go to the
-  keyboard the way they did then. They had become slow and jerky on the 16AFR10H since. Gone with them: the fade from one effect to the
-  next and the longer sound window of Chord garden.
+- **Back to the effects before the rework of 22 December.** Sound and screen effects look and move as they did before it. They had
+  become slow and jerky on the 16AFR10H since. Gone with them: the fade from one effect to the next and the longer sound window of Chord garden.
+- **Smoother:** frames now go to the keyboard at the pace it was measured to follow. In that test the 16AFR10H showed about 10 frames a second with
+  keys and light strips moving and about 12 with the keys alone, instead of 6.6. Keys come first, busy light strips follow in turns.
+  On keyboards with the 048D:C197 controller Centurion also tells it that the computer drives the lights, and gives them back at the end.
 - **Kept:** Rain glass, separate **Rotate colors** choices for sound and screen effects, and at most three flashes of the whole keyboard in a second.
 
 ### Fixed
