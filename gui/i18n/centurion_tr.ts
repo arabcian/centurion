@@ -40864,44 +40864,44 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Bilinmeyen canlı efekt: %1</translation>
         </message>
     <message>
-        <source>Sixteen bars rise with the music under falling caps; kicks run along the front strip.</source>
-        <translation>On altı çubuk müzikle yükselir, tepeleri düşer; davul vuruşları ön şeritte koşar.</translation>
+        <source>Sixteen bars rise with the music.</source>
+        <translation>On altı çubuk müzikle yükselir.</translation>
     </message>
     <message>
-        <source>Every kick sends a ring of light from the center to the edges; treble adds sparks.</source>
-        <translation>Her davul vuruşu ortadan kenarlara bir ışık halkası yollar; tizler kıvılcım ekler.</translation>
+        <source>Bass opens light from the center; treble adds sparks.</source>
+        <translation>Bas, ışığı ortadan açar; tizler kıvılcım ekler.</translation>
     </message>
     <message>
         <source>A rainbow spiral turns with the sound.</source>
         <translation>Gökkuşağı spirali sesle döner.</translation>
     </message>
     <message>
-        <source>Bass, mids and treble travel as three threads woven over and under each other.</source>
-        <translation>Baslar, orta sesler ve tizler birbirinin üstünden altından geçen üç iplik olarak akar.</translation>
+        <source>Bass, mids and treble travel as three threads.</source>
+        <translation>Bas, orta ve tiz üç iplik gibi ilerler.</translation>
     </message>
     <message>
-        <source>The left and right channels open two feathered wings that sway with the sound.</source>
-        <translation>Sol ve sağ kanal, sesle salınan iki tüylü kanat açar.</translation>
+        <source>The left and right channels open two wings.</source>
+        <translation>Sol ve sağ kanal iki kanat açar.</translation>
     </message>
     <message>
-        <source>Kick and snare waves cross the keys with echoes and spark where they meet.</source>
-        <translation>Davul ve trampet dalgaları yankılarıyla tuşlardan geçer, karşılaştıkları yerde kıvılcım çıkar.</translation>
+        <source>Kick and snare waves meet in the middle.</source>
+        <translation>Davul ve trampet dalgaları ortada buluşur.</translation>
     </message>
     <message>
-        <source>A record turns with the beat; its needle circles the keyboard once a measure.</source>
-        <translation>Plak ritimle döner; iğne her ölçüde klavyenin çevresini bir kez dolaşır.</translation>
+        <source>A needle circles the keyboard on each beat.</source>
+        <translation>İğne her vuruşta klavyenin çevresinde ilerler.</translation>
     </message>
     <message>
-        <source>A pendulum of light turns on every beat.</source>
-        <translation>Işıktan bir sarkaç her vuruşta yön değiştirir.</translation>
+        <source>Light swings to the beat.</source>
+        <translation>Işık ritimle sallanır.</translation>
     </message>
     <message>
-        <source>Each note grows a stem with a blossom; the strips show the root of the chord.</source>
-        <translation>Her nota çiçekli bir sap büyütür; şeritler akorun kök notasını gösterir.</translation>
+        <source>Each note grows its own column.</source>
+        <translation>Her nota kendi sütununu büyütür.</translation>
     </message>
     <message>
-        <source>A step sequencer: bass, snare and treble light their rows; repeated steps turn gold.</source>
-        <translation>Adım sıralayıcı: bas, trampet ve tiz kendi sıralarını yakar; tekrar eden adımlar altın rengine döner.</translation>
+        <source>One measure of beats repeats across the keys.</source>
+        <translation>Bir ölçülük ritim tuşlarda tekrar eder.</translation>
     </message>
     <message>
         <source>The keys take the colors of the picture.</source>
