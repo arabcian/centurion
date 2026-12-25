@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Less work in the background
+- Hidden in the tray, the app wakes up far less often: lighting readings, the health sampler, the Curve Optimizer alert and the USB-C power
+  history now run on demand or on events.
+- A minimized window on Wayland stops reading its page; on the NVIDIA page the graphics card can sleep again.
+- While a game started through `centurion-gamemode` runs, it no longer polls ten times a second, and the boot guard wakes up less often.
+- The dGPU page reads the state of the graphics card every second instead of every two.
+- **Fixed:** with a fixed fan speed set and the window hidden, the fan guard watched only the CPU temperature. It watches the GPU again.
+
 ### Security
 - The PIN unlock belongs to the window alone: programs that Centurion starts can no longer make use of it.
 - A new unlock PIN has 6 to 12 digits, or is a 12 to 64 character ASCII passphrase. An existing four-digit PIN still unlocks.
