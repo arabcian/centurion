@@ -71,6 +71,10 @@ public:
     void setReading(const QString &text);  // the number in the disc
     void setValue(std::optional<double> celsius);
     void setLimit(std::optional<double> celsius);
+    // A colour of its own that is close to DANGER: the zone past the limit is then drawn in WARN, and at the limit the
+    // disc lights up as well, so that neither the zone nor the alarm can be taken for the plain reading.
+    void setRedInk(const char *const &ink) { ink_ = &ink; update(); }
+    bool calm() const { return zone() == 0; }  // well below the limit
     // The colour the dial glows in and where, for the card behind it. Invalid without a reading.
     QColor glow() const;
     QPointF centre() const;
@@ -87,6 +91,7 @@ private:
     int litTicks() const;
     int zone() const;
     Sparkline::Series series_;
+    const char *const *ink_ = nullptr;
     QLabel *value_, *note_;
     std::optional<double> now_, limit_, peak_;
 };
@@ -99,6 +104,8 @@ public:
     CrestDial *dial() const { return dial_; }
     Sparkline *trace() const { return trace_; }
     void setSubtitle(const QString &text);
+    // Ryzen red for the dial, the trace and the wings, in place of the blue. Before the first addRow().
+    void setRyzen();
     // Shown while `value` is not hidden; `detail` ("a · b · c") is one fact a line under a wing, one line otherwise.
     void addRow(QLabel *name, QLabel *value, QLabel *detail);
     void setDetail(QLabel *detail, const QString &text);

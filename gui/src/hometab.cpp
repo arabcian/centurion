@@ -1352,6 +1352,7 @@ void HomeTab::buildProcessorCards() {
     cpuCard_ = new livetiles::SensorCard(tr("Processor"), "chip", Series::Cpu, new QLabel(QStringLiteral("—")));
     cpuCard_->setObjectName(QStringLiteral("homeCpuCard"));
     cpuCard_->trace()->setLimits(90, 97);
+    if (sysinfo::isAmd()) cpuCard_->setRyzen();  // Intel and others keep the blue
     cpuCard_->setSubtitle(sysinfo::cpuModel().value_or(QString()));
     if (dgpuRuntimeStatus_.isEmpty()) return;  // no NVIDIA dGPU: its card would stay empty
     gpuCard_ = new livetiles::SensorCard(tr("Graphics"), "gpu", Series::Gpu, new QLabel(QStringLiteral("—")));

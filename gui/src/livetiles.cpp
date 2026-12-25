@@ -236,7 +236,7 @@ QPointF CrestDial::centre() const { return {width() / 2.0, (height() - size() * 
 QColor CrestDial::ink() const {
     const int state = zone();
     return QColor(QString::fromLatin1(state == 2 ? theme::DANGER : state == 1 ? theme::WARN
-                                      : series_ == Sparkline::Series::Cpu ? theme::INFO : theme::OK));
+                                      : ink_ ? *ink_ : series_ == Sparkline::Series::Cpu ? theme::INFO : theme::OK));
 }
 QColor CrestDial::glow() const { return now_ ? ink() : QColor(); }
 
@@ -258,7 +258,7 @@ void CrestDial::paintEvent(QPaintEvent *) {
     const QColor live = ink();
     const bool light = dials::light();
     const QColor rest = dials::alpha(QColor(light ? theme::MUTED : theme::FG), light ? 0.35 : 0.20);
-    const QColor over = dials::alpha(QColor(theme::DANGER), 0.50);
+    const QColor over = dials::alpha(QColor(ink_ ? theme::WARN : theme::DANGER), 0.50);
     const auto share = [](double celsius) { return std::clamp((celsius - DIAL_LO) / (DIAL_HI - DIAL_LO), 0.0, 1.0); };
     const auto at = [&](double part, double r) {
         const double a = (DIAL_FROM + DIAL_SPAN * part) * M_PI / 180;
@@ -276,7 +276,7 @@ void CrestDial::paintEvent(QPaintEvent *) {
         if (i < lit) {
             const double along = lit > 1 ? double(i) / (lit - 1) : 1;
             dials::glow(p, tick, dials::blend(dials::blend(live, QColor(theme::BG0), 0.40),
-                                             dials::blend(live, light ? live : QColor(Qt::white), 0.35), along), thick, 0.7);
+                                             dials::blend(live, light ? live : QColor(Qt::white), ink_ ? 0.15 : 0.35), along), thick, 0.7);
         } else {
             p.strokePath(tick, QPen(dialTick(i) >= limit ? over : rest, thick, Qt::SolidLine, Qt::RoundCap));
         }
@@ -294,6 +294,12 @@ void CrestDial::paintEvent(QPaintEvent *) {
         p.setPen(Qt::NoPen);
         p.setBrush(sheen);
         p.drawEllipse(c, disc, disc);
+    }
+    if (ink_ && zone() == 2) {
+        QPainterPath rim;
+        rim.addEllipse(c, disc, disc);
+        p.fillPath(rim, dials::alpha(live, 0.28));
+        dials::glow(p, rim, live, 2.5);
     }
     p.setBrush(Qt::NoBrush);
     p.strokePath(dials::arc(c, rail, DIAL_FROM, DIAL_SPAN), QPen(dials::alpha(rest, 0.22), 3, Qt::SolidLine, Qt::RoundCap));
@@ -336,7 +342,7 @@ void SensorCard::paintEvent(QPaintEvent *event) {
     QFrame::paintEvent(event);
     QColor hue = dial_->glow();
     if (!hue.isValid() || dials::light()) return;
-    if (hue == dials::token(theme::OK) || hue == dials::token(theme::INFO)) hue = theme::pageLight();  // no green cast over the card
+    if (dial_->calm()) hue = theme::pageLight();  // no green or red cast over the card
     const QPointF c = QPointF(dial_->pos()) + dial_->centre();
     const double r = dial_->size() * 0.78;
     QPainter p(this);
@@ -361,6 +367,12 @@ void FactLine::paintEvent(QPaintEvent *event) {
 
 void SensorCard::setSubtitle(const QString &text) { subtitle_->setText(text); }
 
+void SensorCard::setRyzen() {
+    setProperty("brand", "ryzen");
+    dial_->setRedInk(theme::RYZEN);
+    trace_->setInk(theme::RYZEN);
+}
+
 void SensorCard::addRow(QLabel *name, QLabel *value, QLabel *detail) {
     // The groups before may have come in another order than the names: "CCD1" can report first.
     for (QLabel *l : {name, value, detail}) if (l) {
@@ -371,6 +383,7 @@ void SensorCard::addRow(QLabel *name, QLabel *value, QLabel *detail) {
     name->setProperty("role", "sensorName");
     if (detail) detail->setProperty("role", "sensorDetail");
     value->setProperty("domain", property("tint"));
+    value->setProperty("brand", property("brand"));
     groups_.append({name, value, detail});
     std::stable_sort(groups_.begin(), groups_.end(), [](const Group &a, const Group &b) {
         const bool x = a.name->text().startsWith(QLatin1String("CCD")), y = b.name->text().startsWith(QLatin1String("CCD"));

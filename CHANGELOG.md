@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Changed
+- **Home, Processor card (Experimental look):** the dial, the curve and the CCD temperatures are Ryzen red on an AMD processor; on Intel they
+  stay blue. The red adapts to the theme. With it, the zone past the temperature limit is amber, and the disc lights up at the limit.
+
 ### Fixed
 - **EDID / VRR:** a sound EDID whose DisplayID section is filled up with zeros is no longer reported as damaged; its modes and
   refresh range are shown again.

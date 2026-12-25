@@ -199,6 +199,7 @@ bool g_sheetCurrent = false;
 // Stable addresses for every semantic token, including repeated custom colors.
 // Token contents may change only on the GUI thread.
 std::array<std::array<char, 8>, 19> activeStorage{};
+std::array<char, 8> ryzenStorage{};
 quint64 g_revision = 0;
 qint64 g_lastLiveRefreshNanos = 0;
 quint64 g_tokenRevision = 0;  // counts setTokens(): the derived surfaces are worked out once per palette
@@ -390,6 +391,15 @@ static QStringList withAccent(const QStringList &colors) {
 
 static bool knownPalette(const QString &id) { return !lookupPalette(id).isEmpty(); }
 
+/// Ryzen red with 4.5:1 on the palette's panels: deeper on a light palette, lighter on a dark one that needs it.
+static QString ryzenRed() {
+    QColor c(0xff, 0x4d, 0x24);
+    const QColor panel(QString::fromLatin1(BG2));
+    const QColor towards(contrastRatio(panel, Qt::white) < contrastRatio(panel, Qt::black) ? Qt::black : Qt::white);
+    for (int i = 0; i < 20 && contrastRatio(c, panel) < 4.5; ++i) c = QColor(mix(c, towards, 0.06));
+    return c.name();
+}
+
 static bool setTokens(const QString &id, const QStringList &colors) {
     // Validate the entire palette before modifying any stable token storage.
     if (!validCustomPalette(colors)) return false;
@@ -404,6 +414,9 @@ static bool setTokens(const QString &id, const QStringList &colors) {
         activeStorage[i][7] = '\0';
         *tok[i] = activeStorage[i].data();
     }
+    const QString ryzen = ryzenRed();
+    for (int j = 0; j < 7; ++j) ryzenStorage[j] = ryzen.at(j).toLatin1();
+    RYZEN = ryzenStorage.data();
     ++g_tokenRevision;
     g_current = id;
     g_activeColors = colors;  // without the accent: compared with the palette's source
@@ -1152,6 +1165,7 @@ QLabel[role="dialValue"] { color: @FG; font-size: 30pt; font-weight: 600;@DISPLA
 QLabel[role="wingValue"] { color: @FG; font-size: 16pt; font-weight: 600;@DISPLAYFONT }
 QLabel[role="wingValue"][domain="cpu"] { color: @INFO; }
 QLabel[role="wingValue"][domain="gpu"] { color: @OK; }
+QLabel[role="wingValue"][brand="ryzen"] { color: @RYZEN; }
 QLabel[role="hero"] { color: @FG; font-size: 17pt; font-weight: 600;@DISPLAYFONT }
 QLabel[role="rowValue"] { color: @FG; font-weight: 700; }
 QLabel[role="sensorName"] { color: @FG_DIM; font-size: 9pt; }
@@ -1465,7 +1479,7 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         {"@EDGE", mix(BORDER, FG, 0.13)},
         {"@BRANDW", QString::number(brandInset())}, {"@BRANDPT", QString::number(FONT_PT + 2)},
         {"@FG_DIM", FG_DIM}, {"@BORDER", BORDER}, {"@ACCENT", ACCENT}, {"@DANGER", DANGER},
-        {"@MUTED", MUTED}, {"@PURPLE", PURPLE}, {"@INFO", INFO}, {"@WARN", WARN}, {"@WELL", WELL}, {"@OK", OK},
+        {"@MUTED", MUTED}, {"@PURPLE", PURPLE}, {"@RYZEN", RYZEN}, {"@INFO", INFO}, {"@WARN", WARN}, {"@WELL", WELL}, {"@OK", OK},
         {"@BG0", BG0}, {"@BG1", BG1}, {"@BG2", BG2}, {"@BG3", BG3}, {"@BG4", BG4}, {"@FG", FG},
         {"@FONT", QString::number(FONT_PT)}, {"@RAD", QString::number(RADIUS)}};
     for (const auto &[k, v] : toks) s.replace(QString::fromLatin1(k), v);

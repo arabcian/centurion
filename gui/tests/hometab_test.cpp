@@ -915,6 +915,28 @@ struct HomeTabTest {
         const QImage hot = dial.grab().toImage();
         dial.setValue(69.99);                           // the same ticks, one step cooler
         CHECK(dial.grab().toImage() != hot);
+
+        // Ryzen red: the plain reading, the zone past the limit and the alarm are three different colours in every
+        // palette, the red is readable there, and a palette change reaches the dial.
+        const auto apart = [](const QColor &a, const QColor &b) {
+            return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) + std::abs(a.blue() - b.blue());
+        };
+        const QString before = theme::currentTheme();
+        dial.setRedInk(theme::RYZEN);
+        dial.setLimit(89.);
+        dial.setValue(60.);
+        for (const auto &entry : theme::themes()) {
+            if (!theme::applyLivePalette(*qApp, entry.first)) continue;
+            const QColor red(theme::RYZEN);
+            CHECK(theme::contrastRatio(red, QColor(theme::BG2)) >= 4.5);
+            CHECK(dial.calm() && dial.glow() == red);
+            CHECK(apart(red, QColor(theme::WARN)) >= 60);
+        }
+        CHECK(theme::applyLivePalette(*qApp, before));
+        dial.setValue(84.);
+        CHECK(!dial.calm() && dial.glow() == QColor(theme::WARN));
+        dial.setValue(89.);
+        CHECK(!dial.calm() && dial.glow() == QColor(theme::DANGER));
     }
     static void dashboard() {
         QTemporaryDir prefs;
