@@ -152,8 +152,9 @@ a863aa1 veya sonrası. Çekirdek günlüğünde GPU hatası yok.
 | `core --load exact` | 1249 | 0 | 99,98 | 108,0 |
 | `vram --percent 30` (4,19 GB) | 6499 | 0 | 99,98 | 91,4 |
 
-VRAM turlarından hesaplanan ortalama yazma + okuma hızı yaklaşık 544 GB/s (beş desenin turu 12 geçiş). AMD ve Intel'de, VRAM'in büyük
-kısmında ve kararsız bir eğride ölçüm yapılmadı; `exact` yükünün gerçek bir hatayı yakaladığı henüz görülmedi.
+VRAM turlarından hesaplanan ortalama yazma + okuma hızı yaklaşık 544 GB/s (beş desenin turu 12 geçiş). Aynı kartta VRAM %80 (stok)
+ve undervolt eğrisinde `classic` ile `exact` (10'ar dakika) da hatasız geçti; bunlar kullanıcının bildirimidir, çıktıları
+burada yok. AMD ve Intel'de ve kararsız olduğu bilinen bir eğride ölçüm yapılmadı; `exact` yükünün gerçek bir hatayı yakaladığı henüz görülmedi.
 
 Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnini ve `centurion_tr.ts`
 çevirisini aynı değişiklikte günceller.
