@@ -220,7 +220,7 @@ struct NvidiaStatusSample {
     bool available = false, tempsAvailable = false, blackwell = false, pmQueried = false, tempsQueried = false;
     QString uuid;
     unsigned clock = 0;
-    std::optional<unsigned> temp, power, memClock, state;
+    std::optional<unsigned> temp, power, limit, memClock, state;
     std::optional<Nvml::Usage> usage;
     std::optional<unsigned long long> reasons;
     std::optional<Nvml::PowerMizer> pm;
@@ -245,6 +245,7 @@ public:
             s.state = nvml_->state();
             s.temp = nvml_->temp();
             s.power = nvml_->powerMw();
+            s.limit = nvml_->enforcedLimitMw();
             s.clock = nvml_->clock(0).value_or(0);
             s.memClock = nvml_->clock(2);
             s.reasons = nvml_->eventReasons();
@@ -916,8 +917,10 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         powerMizer_->setMinimumWidth(120);
         auto *foot = new QHBoxLayout;
         foot->setContentsMargins(theme::GAP_S, 0, theme::GAP_S, theme::GAP_S);
+        QWidget *mizer = pageparts::strip({lbl("PowerMizer", theme::MUTED), powerMizer_});
+        trial_->fitBar(mizer);
         foot->addWidget(new pageparts::ActionBar(pageparts::strip({resetBtn_, bResetAll}), new pageparts::Keys(readBtn_, bApply, bValidate),
-                                                 pageparts::strip({lbl("PowerMizer", theme::MUTED), powerMizer_, trial_})));
+                                                 pageparts::strip({mizer, trial_})));
         frame->addLayout(foot);
     } else {
         for (auto *button : {readBtn_, bValidate, bApply, resetBtn_, bResetAll}) ch2->addWidget(button);
@@ -1125,7 +1128,7 @@ void NvidiaTab::applyStats(quint64 generation, const NvidiaStatusSample &s) {
     updateClock();
     if (liveWanted_ && !liveButton_->isChecked() && liveReady()) liveButton_->setChecked(true);
     setMetric(memClock_, "Mem Clock", s.memClock ? QStringLiteral("%1 MHz").arg(*s.memClock) : QStringLiteral("— MHz"));
-    const QString t = s.reasons ? throttleText(*s.reasons) : QString();
+    const QString t = s.reasons ? throttleText(heldReasons(*s.reasons, s.usage ? std::optional(s.usage->gpu) : std::nullopt, s.power, s.limit)) : QString();
     const QString before = throttle_->text();
     setMetric(throttle_, "Limit", !s.reasons ? tr("N/A") : !t.isEmpty() ? t : theme::experimentalEnabled() ? tr("none") : QStringLiteral("—"));
     if (throttle_->text() != before) {
@@ -1903,6 +1906,7 @@ void NvidiaTab::markTestedProfiles() {
         if (verdict.state == uvplan::Verdict::State::Passed) {
             text += QStringLiteral(" · ") + tr("test passed");
             tip = tr("Passed the GPU core test, or asks for no more than a curve that did. A pass is evidence, not proof.");
+            if (known[verdict.evidence].weak) tip += QLatin1Char('\n') + tr("That was an older core test without sudden load changes. Run it again: the test now has them too.");
         } else if (verdict.state == uvplan::Verdict::State::Failed) {
             text += QStringLiteral(" · ") + tr("test failed");
             tip = tr("Failed the GPU core test or collected GPU errors in use, or asks for at least as much as a curve that did.");

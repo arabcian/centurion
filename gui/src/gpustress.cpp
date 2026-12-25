@@ -48,6 +48,7 @@ void feed(Run &r, const QString &line) {
         r.bytes = o.value(QStringLiteral("bytes")).toInteger();
         r.name = o.value(QStringLiteral("name")).toString();
         r.load = o.value(QStringLiteral("load")).toString();
+        r.suite = o.value(QStringLiteral("suite")).toInt();
     } else if (ev == QLatin1String("progress") || ev == QLatin1String("end")) {
         // progress / end carry the full count; the error lines are capped (16 a pass, 200 a run).
         r.errors = std::max<qint64>(r.errors, o.value(QStringLiteral("errors")).toInteger());
@@ -57,6 +58,7 @@ void feed(Run &r, const QString &line) {
             r.status = o.value(QStringLiteral("status")).toString();
             r.msg = o.value(QStringLiteral("msg")).toString();
             r.reason = o.value(QStringLiteral("reason")).toString();
+            r.loads = o.value(QStringLiteral("loads")).toObject();
             for (const char *key : {"gpu_busy_pct", "submit_ms_max", "timing", "timing_invalid"})
                 if (o.contains(QLatin1String(key))) r.timing[QLatin1String(key)] = o.value(QLatin1String(key));
             if (r.status == QLatin1String("device_lost")) r.deviceLost = true;

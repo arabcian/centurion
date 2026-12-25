@@ -44,6 +44,8 @@ public:
     }
     /// The time from the last beat to the next one: from the pattern, else from the last two beats.
     double gap() const { return gap_; }
+    /// Seconds without any sound.
+    double quiet() const { return quiet_; }
 
     /// Takes the newest samples (interleaved stereo, 16 bit). `seconds` have passed since the last call.
     void hear(QByteArrayView pcm, double seconds) {

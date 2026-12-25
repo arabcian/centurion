@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Screen effects
+- **15 new screen effects** that act on what happens on the screen: Color river, Motion comet, Paint splash, Rising bubbles,
+  Flip mosaic, Radar sweep, Mirror prism, Heat camera, Water tank, Flash bolt, Fireflies and Color vortex.
+- **Screen pulse, Screen bars and Screen shockwave** also move with the beat of the playing sound (without a playback monitor they
+  follow the picture alone).
+
+### Build
+- No more "loop not unrolled" warnings from `ld.lld` in a build with PGO and LTO.
+
 ### CO Search
 - **CO Search Presets**, a new tab of Curve Stability (AMD): put stress tests together into a preset of your own. Load, per core or all cores,
   minutes, idle ↔ load transitions, order and rounds are free, and the page shows how long the whole verification takes.
@@ -47,16 +56,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   no longer fails the test, also when both are of the same make.
 - **Slow or shared graphics memory:** the VRAM test starts small and grows with the measured speed, and leaves alone what is already in use.
 - Work that does not finish in time is reported as such, not as proof that the curve is unstable. The result still counts as failed.
-- **Core test, `--load exact`** (command line only): every result is known in advance, so an error that repeats the same way is found too.
+- **The core test tries more:** it now takes turns between steady work, work with results known in advance (an error that repeats the same way
+  is found too), **sudden load changes** (bursts broken off by memory waits) and **pieces of work with pauses**. An unstable curve can
+  freeze the machine: save your work first. `--load classic|exact|droop|step` runs one of them alone.
+- **Older core tests count as weaker:** the undervolt planner says when a curve passed only the test from before this and asks for a new one.
 - One piece of core work takes at most 250 ms instead of 500 ms when it is set up, further from the drivers' time limits.
 
 ### Live keyboard effects
-- **Sound effects react to the beat.** All ten were redrawn around one idea: the bass moves the light of the whole keyboard and its strips from
-  the middle outwards, treble flashes pale, bright keys in the opposite colour, the mids fill what is between them.
+- **28 sound effects, no two alike.** Each one is a small world with its own shapes, movement and colours, and the beat drives each in its own way.
+  New: Disco floor, Thunderstorm, Volcano, Northern lights, Lava lamp, Kaleidoscope, Laser show, Fireworks, Heartbeat, Drum kit, Ocean, Zigzag,
+  Snake, Light tunnel, DNA helix, Glitch, Beat wipe and Sound wave. The ten older ones were redrawn. Several ideas come from KeyGlow.
+- **Purer colours:** what a sound effect leaves dark stays dark, and no layer of sparks or backdrop lies over all of them any more.
+- **Rotate colors** takes a sound effect through three sets of colours made for it, a new one every 14 seconds on a beat, instead of turning its colours round the wheel.
 - **On the beat, not after it:** every new sample is heard, not only the last 21 ms before a frame, with an automatic gain for each of bass, mids
   and treble. Once the drum repeats, its next beats are drawn 0.17 s early, which is about the time the keyboard needs to show them.
-- **Two new sound effects**, inspired by KeyGlow: **Beat wipe** sweeps a new colour over the keyboard on every beat, **Sound wave** draws bass and
-  treble as two mirrored waves.
 - **Light strips in step with the keys:** sound effects draw the strips in a few blocks of one colour, so they reach the keyboard in the same frame.
 - **Back to the effects before the rework of 22 December.** Screen effects look and move as they did before it. They had
   become slow and jerky on the 16AFR10H since. Gone with them: the fade from one effect to the next and the longer sound window of Chord garden.

@@ -1,4 +1,5 @@
 #include "lightingframes.h"
+#include "soundeffects.h"
 
 #include <QJsonArray>
 #include <QtEndian>
@@ -131,11 +132,6 @@ static QRgb overAmbient(QRgb color, QRgb back) {
     return over(color, back, 0.3);
 }
 
-// The backdrop of an audio effect: the complement of the colour the effect paints at that key.
-static QRgb contrast(double hue) {
-    return hsv(hue + 0.5, 0.92, AmbientLevel);
-}
-
 // A repeatable pseudo-random value in [0, 1) for each lamp, renewed every other frame.
 static double sparkle(int lamp, unsigned frame) {
     quint32 x = quint32(lamp) * 0x9e3779b1u ^ (frame / 2) * 0x85ebca6bu;
@@ -200,220 +196,6 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
     return spectrum;
 }
 
-// ── Sound effects ──
-// They share one language. The bass is a deep, saturated colour: it starts in the middle and moves the whole keyboard
-// with the beat, the strips included. Treble is pale and bright in the opposite colour, a few keys at a time, newly
-// strewn by every hi-hat. The mids fill the space between them in the colours next to the bass.
-
-namespace {
-/// One frame of sound as the effects draw it.
-struct Sound {
-    double kick;             // light of the last beat, 0..1
-    double power, beatAge;   // its strength and age (seconds)
-    double gap;              // seconds from it to the next one
-    unsigned beats;
-    double clap, clapAge;    // the last snare or clap
-    double hat;              // light of the last hi-hat
-    unsigned hats;
-    double bass, mid, treble;  // loudness, 0..1
-    double hue;              // of the bass, in turns
-};
-/// Where a lamp sits for a sound effect: -1..1 from left to right and from the rear to the front.
-struct Spot {
-    double x, y;
-    /// Distance from the middle, sideways and all around (1 = the left or right edge).
-    double side, radius;
-};
-}
-
-static double bump(double distance, double width) { return std::exp(-std::pow(distance / width, 2)); }
-static double unit(double value) { return std::clamp(value, 0.0, 1.0); }
-// The way covered after `age` seconds by something that sets off fast and arrives slowly.
-static double dash(double age, double time) { return 1 - std::exp(-std::max(0.0, age) / time); }
-static double wrap(double turns) { return turns - std::floor(turns); }
-// The colour of treble: pale and bright, opposite the bass.
-static QRgb pale(double hue, double value) { return hsv(hue + 0.5, 0.40, value); }
-
-static void hear(AudioLevels &state, const QByteArray &pcm) {
-    const int samples = int(pcm.size() / AudioSampleBytes);
-    const int fresh = state.fresh < 0 ? samples : std::min(state.fresh, samples);
-    const unsigned beats = state.ear.beat.count;
-    const double seconds = std::clamp(state.seconds, 0.0, 0.5), ticks = seconds / EffectTick;
-    state.ear.hear(QByteArrayView(pcm).last(fresh * AudioSampleBytes), seconds);
-    for (size_t band = 0; band < state.loud.size(); ++band)
-        state.loud[band] = std::max(state.ear.level[band], state.loud[band] * decay(0.72, ticks));
-    // Every beat brings a slightly different colour, and the mids keep the movement going between the beats.
-    state.hue = wrap(state.hue + 0.02 * (state.ear.beat.count - beats));
-    state.turn += (0.004 + 0.03 * state.loud[SoundEar::Mid] + 0.03 * state.loud[SoundEar::Bass]) * ticks;
-}
-
-static Sound soundNow(const AudioLevels &state, double hue) {
-    const SoundEar &ear = state.ear;
-    const double gap = ear.gap();
-    return {ear.pulse(ear.beat, 0.07, std::clamp(0.22 * gap, 0.06, 0.14)), ear.beat.power, ear.age(ear.beat), gap, ear.beat.count,
-            ear.pulse(ear.snare, 0.07, 0.10), ear.age(ear.snare), ear.pulse(ear.hat, 0.06, 0.07), ear.hat.count,
-            state.loud[SoundEar::Bass], state.loud[SoundEar::Mid], state.loud[SoundEar::Treble], hue};
-}
-
-// Bass bloom: a disc of light bursts from the middle on every beat; its rim is pale, its heart swells with the bass.
-static QRgb bloom(const Spot &p, const Sound &s) {
-    const double front = 0.35 + (0.45 + 0.65 * s.power) * dash(s.beatAge, 0.09);
-    const double disc = s.kick * unit((front - p.radius) / 0.2 + 0.5);
-    const double heart = s.bass * unit(1.4 - p.radius / (0.12 + 0.35 * s.bass));
-    const double rim = s.kick * bump(p.radius - front, 0.13);
-    return hsv(s.hue + 0.17 * p.radius, 1 - 0.55 * rim, std::max({disc, rim, 0.6 * heart * heart}));
-}
-
-// Spiral rainbow: two arms that leap an eighth of a turn on the beat and widen with it.
-static QRgb spiral(const Spot &p, const Sound &s, double aspect, double turn) {
-    const double y = p.y / aspect;
-    const double phase = std::atan2(y, p.x) / (2 * std::numbers::pi) + 0.7 * std::hypot(p.x, y) - 0.3 * turn
-        - 0.125 * (s.beats + dash(s.beatAge, 0.08));
-    const double ridge = 0.5 + 0.5 * std::cos(4 * std::numbers::pi * phase);
-    const double power = std::max({s.kick, 0.4 * s.bass, 0.35 * s.mid});
-    return hsv(s.hue + phase, 1 - 0.65 * s.hat * std::pow(ridge, 4), power * (0.05 + 0.95 * std::pow(ridge, 1.6 - 1.3 * s.kick)));
-}
-
-// Sound loom: the music runs from the middle to both sides. The bass is the thick thread in the middle rows, treble
-// the pale one along the rows outside.
-static QRgb loom(const Spot &p, const Sound &s, const AudioLevels &state) {
-    const auto &history = state.history;
-    const double age = p.side * 10, height = std::abs(p.y);
-    const size_t i = size_t(age);
-    const auto thread = [&](size_t band) { return std::lerp(history[i][band], history[i + 1][band], age - i); };
-    const double bass = thread(0), mid = thread(1), treble = thread(2), hue = s.hue + 0.18 * p.side;
-    const double pump = 0.35 + 0.65 * s.kick;
-    const QRgb deep = hsv(hue, 1, std::max(pump * bass * unit((0.2 + 0.95 * bass - height) / 0.3), 0.7 * s.kick * (1 - 0.3 * p.side)));
-    const QRgb middle = hsv(hue + 0.3, 0.95, 0.28 * mid * bump(height - 0.55, 0.35));
-    return over(pale(hue, 0.9 * treble * unit((height - 0.6) / 0.3)), over(deep, middle));
-}
-
-// Stereo wings: each channel opens its own wing, the beat flaps both; the feathers end in pale tips.
-static QRgb wings(const Spot &p, const Sound &s, const AudioLevels &state) {
-    const bool right = p.x > 0;
-    const double loudest = std::max({state.stereo[0], state.stereo[1], 1e-6});
-    const double power = p.x == 0 ? loudest : state.stereo[right];
-    const double flap = s.kick * power / loudest;
-    const double span = 0.12 + 1.05 * std::max(0.65 * power, flap) - 0.22 * std::abs(p.y);
-    const double feather = unit((span - p.side) / 0.22) * std::max(flap, 0.45 * power);
-    const double tip = bump(p.side - span, 0.12) * std::max(flap, power * (0.25 + 0.75 * s.hat)) * unit(p.side / 0.3);
-    return over(pale(s.hue, tip), hsv(s.hue + (right ? 0.30 : -0.30) * p.side, 1, feather));
-}
-
-// Cross echo: beats run from the middle to the edges with two echoes behind them, claps run back in the opposite
-// colour. They flash where they meet.
-static QRgb echo(const Spot &p, const Sound &s) {
-    double out = 0.65 * s.kick;
-    for (int i = 0; i < 3; ++i) {
-        const double age = s.beatAge - 0.13 * i;
-        if (age >= 0) out = std::max(out, s.power * std::pow(0.55, i) * std::exp(-age / 0.5) * bump(p.side - 0.1 - age / 0.32, 0.26));
-    }
-    const double back = std::max(0.0, std::exp(-s.clapAge / 0.3)) * bump(p.side - 1 + s.clapAge / 0.3, 0.24) * s.clap;
-    return over(pale(s.hue, 1.3 * std::min(out, back)), add(hsv(s.hue + 0.16 * p.side, 1, out), hsv(s.hue + 0.45, 0.8, back)));
-}
-
-// Vinyl groove: two beams sweep round the record, a quarter turn on every beat; the label in the middle is the bass.
-static QRgb vinyl(const Spot &p, const Sound &s) {
-    const double angle = std::atan2(0.7 * p.y, p.x) / (2 * std::numbers::pi);
-    const double head = 0.25 * (s.beats + dash(s.beatAge, 0.08)) + 0.12 * std::min(1.0, s.beatAge / s.gap);
-    const double behind = wrap(2 * (head - angle));  // 0 at the head of a beam, 1 at the head of the other one
-    const double beam = std::exp(-2.2 * behind) * std::max(s.kick, 0.25 * s.bass + 0.15 * s.mid);
-    const double label = std::max(s.kick, 0.5 * s.bass * s.bass) * unit(2 - p.radius / 0.17);
-    const double head_ = bump(std::min(behind, 1 - behind), 0.12) * unit((p.radius - 0.2) / 0.2);
-    return over(hsv(s.hue, 1, label), over(pale(s.hue, 0.8 * head_ * s.hat), hsv(s.hue + 0.42 * behind, 1, std::max(beam, 0.5 * s.kick))));
-}
-
-// Pendulum: a heavy light swings from side to side and crosses the middle on the beat; a pale one swings against it.
-static QRgb pendulum(const Spot &p, const Sound &s) {
-    const auto at = [&](double age) {
-        const double swing = s.beats + age / s.gap;
-        return 0.85 * std::exp(-0.4 * std::max(0.0, age / s.gap - 1)) * std::sin(std::numbers::pi * swing);
-    };
-    const double here = at(s.beatAge), before = at(std::max(0.0, s.beatAge - 0.09));
-    const double drive = std::max({s.kick, 0.4 * s.bass, 0.3 * s.mid}), width = 0.26 + 0.45 * s.kick;
-    const double bob = drive * std::max({bump(p.x - here, width), 0.4 * bump(p.x - before, width), 0.35 * s.kick});
-    return over(hsv(s.hue + 0.15 * p.side, 1, bob), pale(s.hue, std::max(s.hat, 0.5 * s.treble) * bump(p.x + here, 0.2)));
-}
-
-// Chord garden: every note grows its own stem with a pale blossom; the beat is the ground that heaves under them.
-static QRgb garden(const Spot &p, const Sound &s, const AudioLevels &state, bool zoned) {
-    const double x = (p.x + 1) / 2, rise = (1 - p.y) / 2;
-    int note = std::min(11, int(12 * x));
-    if (zoned) {
-        const auto first = state.notes.begin() + 3 * std::min(3, int(4 * x));
-        note = int(std::max_element(first, first + 3) - state.notes.begin());
-    }
-    const double power = std::min(1.0, state.notes[note] / std::max(state.noteReference, 0.08));
-    const double height = power * (0.75 + 0.35 * s.kick);
-    const double stem = unit((height - rise) / 0.2 + 0.3) * std::min(1.0, 3 * power);
-    const double blossom = power > 0.15 ? bump(rise - height, 0.14) * (0.45 + 0.55 * std::max(s.kick, s.hat)) : 0;
-    const double ground = s.kick * unit((0.35 + 0.75 * s.kick * (1 - 0.35 * p.side) - rise) / 0.3 + 0.3);
-    return over(pale(s.hue, blossom), over(hsv(s.hue, 1, ground), hsv(s.hue + 0.14 + 0.5 * note / 12.0, 0.95, 0.6 * stem)));
-}
-
-// Rhythm weave: two sets of tiles change places on every beat, each time in new shades; claps light the resting set.
-static QRgb weave(const Spot &p, const Sound &s, bool zoned) {
-    const int column = std::min(int((p.x + 1) / 2 * (zoned ? 4 : 8)), zoned ? 3 : 7), row = p.y < -0.34 ? 0 : p.y > 0.34 ? 2 : 1;
-    const int tile = row * 8 + column;
-    const bool on = ((column + row + int(s.beats)) & 1) == 0;
-    const double shade = 0.22 * (sparkle(tile, 2 * (s.beats - !on)) - 0.5);
-    if (on) return hsv(s.hue + shade, 1, std::max(s.kick, 0.3 * s.bass));
-    const double rest = 0.3 * std::exp(-s.beatAge / 0.15);
-    return over(hsv(s.hue + 0.5 + shade, 0.7, 0.8 * s.clap), hsv(s.hue + shade - 0.02, 1, std::max(rest, 0.25 * s.mid)));
-}
-
-// Beat wipe: every beat sweeps a new colour over the keyboard behind a pale edge, each time from another side.
-static QRgb wipe(const Spot &p, const Sound &s) {
-    const double x = (p.x + 1) / 2;
-    const std::array way{p.side, x, 1 - p.side, 1 - x};
-    const double front = 0.3 + 1.1 * std::min(1.0, s.beatAge / 0.2), ahead = way[s.beats % way.size()] - front;
-    const double hue = s.hue + 0.19 * s.beats + 0.1 * p.side;
-    if (ahead > 0.06) return hsv(hue - 0.19, 1, 0.22 * std::min(1.0, s.power + s.bass));
-    const double edge = s.beatAge < 0.25 ? bump(ahead, 0.1) * s.kick : 0;
-    return over(pale(hue, edge), hsv(hue, 1, std::max(s.kick, 0.16 * s.power * std::exp(-s.beatAge) + 0.25 * s.bass * s.bass)));
-}
-
-// Sound wave: the bass is a thick wave through the middle that swells with every beat, treble a thin pale one that
-// mirrors it.
-static QRgb wave(const Spot &p, const Sound &s, double turn) {
-    const double drive = std::max(s.kick, 0.45 * s.bass);
-    const double height = (0.15 + 0.65 * drive) * std::sin(2 * std::numbers::pi * (0.62 * p.x - 0.8 * turn - 0.5 * s.beats));
-    const QRgb deep = hsv(s.hue + 0.18 * p.side, 1, std::max(drive, 0.3 * s.mid) * bump(p.y - height, 0.3 + 0.65 * s.kick * s.kick));
-    return over(deep, pale(s.hue, std::max(s.hat, 0.4 * s.treble) * bump(p.y + height, 0.24)));
-}
-
-// Audio reactive on a keyboard with single keys: the bass bars stand in the middle, treble at both ends, each under a
-// pale cap. The beat lifts the bars and floods the ground.
-static QRgb bars(const Spot &p, const Sound &s, const AudioLevels &state) {
-    const double position = p.side * (AudioBands - 1), rise = (1 - p.y) / 2;
-    const size_t band = std::min(size_t(position), size_t(AudioBands - 2));
-    const auto at = [&](const auto &values) { return std::lerp(values[band], values[band + 1], position - band); };
-    const double lift = 0.45 * s.kick * (1 - p.side), height = std::min(1.0, at(state.bands) * 0.85 + lift);
-    const double peak = std::min(1.0, at(state.peaks) * 0.85 + lift);
-    const double fill = unit((height * 1.2 - rise) / 0.2) * (0.35 + 0.35 * height + 0.3 * s.kick);
-    const double cap = peak > 0.08 ? unit(1.2 - std::abs(rise - peak) / 0.12) * (0.2 + 0.6 * s.hat) : 0;
-    const double flood = 0.9 * s.kick * unit(1.3 - 0.45 * p.side - 0.5 * rise);
-    const double hue = s.hue + 0.5 * p.side;
-    return over(pale(s.hue, cap), over(hsv(hue, 1 - 0.6 * p.side * p.side, fill), hsv(s.hue + 0.12 * p.side, 1, flood)));
-}
-
-static QRgb soundColor(LiveMode mode, const Spot &p, const Sound &s, const AudioLevels &state, double aspect, bool zoned) {
-    switch (mode) {
-    case LiveMode::BassBloom: return bloom(p, s);
-    case LiveMode::SpiralRainbow: return spiral(p, s, aspect, state.turn);
-    case LiveMode::SoundLoom: return loom(p, s, state);
-    case LiveMode::StereoWings: return wings(p, s, state);
-    case LiveMode::CrossEcho: return echo(p, s);
-    case LiveMode::VinylGroove: return vinyl(p, s);
-    case LiveMode::Pendulum: return pendulum(p, s);
-    case LiveMode::ChordGarden: return garden(p, s, state, zoned);
-    case LiveMode::RhythmWeave: return weave(p, s, zoned);
-    case LiveMode::BeatWipe: return wipe(p, s);
-    case LiveMode::SoundWave: return wave(p, s, state.turn);
-    default: return bars(p, s, state);
-    }
-}
-
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels, LiveMode mode, std::optional<double> paletteTurns) {
     // About half an octave per band, each at least one FFT bin wide.
     constexpr std::array edges{35, 80, 125, 175, 250, 350, 500, 700, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11300, 16000};
@@ -424,7 +206,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     AudioLevels transient;
     AudioLevels &state = levels ? *levels : transient;
     const bool whole = pcm.size() >= AudioBlockBytes && pcm.size() % AudioSampleBytes == 0;
-    hear(state, whole ? pcm : QByteArray());
+    hearSound(state, whole ? pcm : QByteArray(), paletteTurns.has_value());
     if (whole) {
         const QByteArray block = pcm.last(AudioBlockBytes);
         // Combine the channel powers after the FFT so out-of-phase stereo
@@ -496,57 +278,23 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
         const double strongest = *std::max_element(state.notes.begin(), state.notes.end());
         state.noteReference = std::max(strongest, state.noteReference * std::pow(0.5, ticks * EffectTick / 2.0));
     }
-    // The bass takes this hue; rotation turns the whole palette, so pale and opposite colours stay what they are.
-    const double turns = state.hue + paletteTurns.value_or(0);
-    const Sound sound = soundNow(state, turns);
     if (mode == LiveMode::SoundLoom) {
-        const std::array<double, 3> row{std::max(sound.kick, 0.6 * sound.bass * sound.bass), sound.mid, sound.hat * sound.hat};
-        auto &history = state.history;
-        state.loomTicks += ticks;
-        if (state.loomTicks >= 1) {
-            // One row per tick: the threads run at the same speed at any frame rate.
-            const auto steps = std::min(size_t(state.loomTicks), history.size());
-            state.loomTicks -= std::floor(state.loomTicks);
-            std::move_backward(history.begin(), history.end() - steps, history.end());
-            std::fill_n(history.begin(), steps, row);
+        // One row for every two ticks: the picture falls at the same speed at any frame rate.
+        state.rowTicks += ticks / 2;
+        std::array<double, AudioBands> row{};
+        // A beat is a broad glowing bar.
+        const double kick = state.ear.pulse(state.beats[0], 0.07, 0.06);
+        for (int band = 0; band < AudioBands; ++band) row[band] = std::max(lit(bands[band]), 0.9 * kick * std::exp(-band / 4.0));
+        if (state.rowTicks >= 1) {
+            const auto steps = std::min(size_t(state.rowTicks), state.rows.size());
+            state.rowTicks -= std::floor(state.rowTicks);
+            std::move_backward(state.rows.begin(), state.rows.end() - steps, state.rows.end());
+            std::fill_n(state.rows.begin(), steps, row);
         } else {
-            // Between ticks the newest row keeps the loudest moment.
-            for (size_t band = 0; band < row.size(); ++band) history.front()[band] = std::max(history.front()[band], row[band]);
+            for (int band = 0; band < AudioBands; ++band) state.rows[0][band] = std::max(state.rows[0][band], row[band]);
         }
     }
-    const double aspect = layout.placeAspect();
-    // The dim backdrop changes in small steps: lamps that keep their colour need not be sent to the keyboard.
-    const auto backdrop = [&](double hue) { return contrast(std::round(48 * hue) / 48); };
-    QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
-    char *to = out.data();
-    for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
-        QPointF point = layout.place(lamp);
-        // A strip is drawn in four blocks along the middle line and the logo in one: a whole block goes to the
-        // keyboard in one report, so the strips move with the keys instead of three frames behind them.
-        const bool strip = !layout.roles.isEmpty() && !layout.keys[lamp];
-        if (strip) point = {layout.role(lamp) == LampRole::Key ? 0.5 : (std::min(3, int(4 * point.x())) + 0.5) / 4, 0.5};
-        const double x = 2 * point.x() - 1, y = 2 * point.y() - 1;
-        const Spot spot{x, y, std::abs(x), std::min(1.0, std::hypot(x, y / aspect))};
-        if (mode == LiveMode::Audio && (zoned || strip)) {
-            // A zone shows its whole level and flashes towards white on loud hits; the strips are the beat.
-            const int column = std::min(int(point.x() * columns), columns - 1);
-            const double height = zoned ? brightness[column] : std::max(sound.kick, 0.4 * sound.bass);
-            const double hue = zoned ? state.hue + 0.8 * column / (columns - 1) + paletteTurns.value_or(0) : turns + 0.16 * spot.side;
-            to = writeRgb(to, overAmbient(hsv(hue, zoned ? 1.0 - 0.4 * height * height : 1.0, height), backdrop(hue)));
-            continue;
-        }
-        QRgb color = soundColor(mode, spot, sound, state, aspect, zoned);
-        if (mode != LiveMode::Audio)
-            color = over(color, hsv(turns + 0.28 + 0.2 * spot.side, 0.95, 0.16 * sound.mid * (1 - 0.6 * sound.kick)));
-        // Treble: every hi-hat lights another handful of keys, the more the louder it is.
-        if (!strip && (zoned ? spot.side > 0.5 : sparkle(lamp, 2 * sound.hats) < 0.06 + 0.18 * sound.treble))
-            color = over(pale(turns, sound.hat * std::min(1.0, 0.3 + sound.treble)), color);
-        to = writeRgb(to, overAmbient(color, backdrop(turns + 0.5 * spot.side)));
-    }
-    *to = '\n';
-    const double loudness = std::accumulate(brightness.begin(), brightness.begin() + columns, 0.0) / columns;
-    state.hue = wrap(state.hue + (0.003 + 0.006 * loudness) * ticks);
-    return out;
+    return drawSound(layout, mode, state);
 }
 
 static QRgb mix(QRgb a, QRgb b, double weight) {

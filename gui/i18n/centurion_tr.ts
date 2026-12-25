@@ -13573,8 +13573,8 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <translation>Bir GPU eğrisini veya bellek ofsetini Vulkan hesaplama işiyle denetler. centurion-cooltest&apos;in yanına kurulan centurion-gpustress gerekir.</translation>
         </message>
         <message>
-            <source>Loads the GPU with Vulkan compute work whose correct result is known and counts every wrong result, and watches for GPU errors in the kernel log meanwhile. Run the VRAM test after changing a memory clock offset and the Core test after changing a core curve (undervolt / overclock). The screen may stutter while it runs. A pass is evidence, not proof. Each result is kept with the GPU curve in effect.</source>
-            <translation>GPU&apos;yu doğru sonucu bilinen Vulkan hesaplama işiyle yükler, her yanlış sonucu sayar ve bu sırada çekirdek günlüğündeki GPU hatalarını izler. Bellek saat ofsetini değiştirdikten sonra VRAM testini, çekirdek eğrisini değiştirdikten sonra (undervolt / overclock) Çekirdek testini çalıştırın. Çalışırken ekran takılabilir. Geçmek bir kanıttır, ispat değildir. Her sonuç, etkin GPU eğrisiyle birlikte saklanır.</translation>
+            <source>Loads the GPU with Vulkan compute work whose correct result is known and counts every wrong result, and watches for GPU errors in the kernel log meanwhile. Run the VRAM test after changing a memory clock offset and the Core test after changing a core curve (undervolt / overclock). The screen may stutter while it runs, and an unstable curve can freeze the machine: save your work first. A pass is evidence, not proof. Each result is kept with the GPU curve in effect.</source>
+            <translation>GPU&apos;yu doğru sonucu bilinen Vulkan hesaplama işiyle yükler, her yanlış sonucu sayar ve bu sırada çekirdek günlüğündeki GPU hatalarını izler. Bellek saat ofsetini değiştirdikten sonra VRAM testini, çekirdek eğrisini değiştirdikten sonra (undervolt / overclock) Çekirdek testini çalıştırın. Çalışırken ekran takılabilir, kararsız bir eğri makineyi dondurabilir: önce işinizi kaydedin. Geçmek bir kanıttır, ispat değildir. Her sonuç, etkin GPU eğrisiyle birlikte saklanır.</translation>
         </message>
         <message>
             <source>The kernel log is not readable without a password here, so GPU errors are not counted during the test; only the test&apos;s own results are.</source>
@@ -13595,8 +13595,8 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <translation>GPU hataları: testten %1 yanlış sonuç, çekirdek günlüğünde %2 GPU hatası. Etkin eğri veya ofset kararlı değil.</translation>
         </message>
         <message>
-        <source>VRAM: after a memory clock change. Core: after a curve change. The screen may stutter.</source>
-        <translation>VRAM: bellek saati değişince. Çekirdek: eğri değişince. Ekran takılabilir.</translation>
+        <source>VRAM: after a memory clock change. Core: after a curve change. Save your work first: an unstable curve can freeze the machine.</source>
+        <translation>VRAM: bellek saati değişince. Çekirdek: eğri değişince. Önce işinizi kaydedin: kararsız bir eğri makineyi dondurabilir.</translation>
     </message>
     <message>
         <source>The GPU is asleep. Listing the GPUs wakes it.</source>
@@ -15268,6 +15268,10 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>testte kaldı</translation>
         </message>
         <message>
+            <source>That was an older core test without sudden load changes. Run it again: the test now has them too.</source>
+            <translation>Bu, ani yük değişimi içermeyen eski bir çekirdek testiydi. Yeniden çalıştırın: test artık bunları da içeriyor.</translation>
+        </message>
+        <message>
             <source>Passed the GPU core test, or asks for no more than a curve that did. A pass is evidence, not proof.</source>
             <translation>GPU çekirdek testini geçti veya geçen bir eğriden fazlasını istemiyor. Testi geçmek bir göstergedir, kanıt değildir.</translation>
         </message>
@@ -15467,6 +15471,14 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>Choose it</source>
             <translation>Bunu seç</translation>
+        </message>
+        <message>
+            <source>That was an older core test without sudden load changes. Run it again: the test now has them too.</source>
+            <translation>Bu, ani yük değişimi içermeyen eski bir çekirdek testiydi. Yeniden çalıştırın: test artık bunları da içeriyor.</translation>
+        </message>
+        <message>
+            <source>The curve in use now passed only an older core test.</source>
+            <translation>Şu an kullanılan eğri yalnızca eski bir çekirdek testini geçti.</translation>
         </message>
         <message>
             <source>The curve in use now has not been tested yet.</source>
@@ -39679,6 +39691,8 @@ Yine de kaydedilsin mi?</translation>
         <name>TrialBar</name>
         <message><source>Testing — back to stock in %1 s unless you keep it.</source><translation>Test ediliyor — korumazsanız %1 sn içinde stok değerlere dönüş istenecek.</translation></message>
         <message><source>Kept.</source><translation>Korundu.</translation></message>
+        <message><source>Back to stock in %1 s</source><translation>Stoğa dönüş: %1 sn</translation></message>
+        <message><source>Previous curve in %1 s</source><translation>Eski eğri: %1 sn</translation></message>
         <message><source>Revert requested; see the curve panel for the result.</source><translation>Geri dönüş istendi; sonuç için eğri paneline bakın.</translation></message>
         <message><source>Revert unavailable: no reset callback.</source><translation>Geri dönüş kullanılamıyor: sıfırlama işlevi yok.</translation></message>
         <message>
@@ -41193,8 +41207,8 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Renkleri döndür</translation>
     </message>
     <message>
-        <source>Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors. Sound and screen effects each keep their own choice.</source>
-        <translation>Renk çemberini 16 saniyede bir dolaşır. Efektin özgün renklerini kullanmak için bu seçeneği kapatın. Ses ve ekran efektleri kendi seçimini ayrı saklar.</translation>
+        <source>Sound effects change to another set of colors every 14 seconds, on a beat. Screen effects go through the full color wheel every 16 seconds. Turn off to keep the original colors. Sound and screen effects each keep their own choice.</source>
+        <translation>Ses efektleri 14 saniyede bir, vuruşla birlikte başka bir renk takımına geçer. Ekran efektleri 16 saniyede bütün renk çemberini dolaşır. Özgün renklerde kalmak için kapatın. Ses ve ekran efektleri kendi seçimini ayrı saklar.</translation>
     </message>
     <message>
         <source>Breathe</source>
@@ -41257,6 +41271,70 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
         <translation>Ses dalgası</translation>
     </message>
     <message>
+        <source>Disco floor</source>
+        <translation>Disko pisti</translation>
+    </message>
+    <message>
+        <source>Thunderstorm</source>
+        <translation>Fırtına</translation>
+    </message>
+    <message>
+        <source>Volcano</source>
+        <translation>Yanardağ</translation>
+    </message>
+    <message>
+        <source>Northern lights</source>
+        <translation>Kuzey ışıkları</translation>
+    </message>
+    <message>
+        <source>Lava lamp</source>
+        <translation>Lav lambası</translation>
+    </message>
+    <message>
+        <source>Kaleidoscope</source>
+        <translation>Kaleydoskop</translation>
+    </message>
+    <message>
+        <source>Laser show</source>
+        <translation>Lazer gösterisi</translation>
+    </message>
+    <message>
+        <source>Fireworks</source>
+        <translation>Havai fişek</translation>
+    </message>
+    <message>
+        <source>Heartbeat</source>
+        <translation>Kalp atışı</translation>
+    </message>
+    <message>
+        <source>Drum kit</source>
+        <translation>Davul seti</translation>
+    </message>
+    <message>
+        <source>Ocean</source>
+        <translation>Okyanus</translation>
+    </message>
+    <message>
+        <source>Zigzag</source>
+        <translation>Zikzak</translation>
+    </message>
+    <message>
+        <source>Snake</source>
+        <translation>Yılan</translation>
+    </message>
+    <message>
+        <source>Light tunnel</source>
+        <translation>Işık tüneli</translation>
+    </message>
+    <message>
+        <source>DNA helix</source>
+        <translation>DNA sarmalı</translation>
+    </message>
+    <message>
+        <source>Glitch</source>
+        <translation>Bozuk yayın</translation>
+    </message>
+    <message>
         <source>Panoramic compass</source>
         <translation>Panoramik pusula</translation>
     </message>
@@ -41271,6 +41349,126 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
     <message>
         <source>Shadow theatre</source>
         <translation>Gölge tiyatrosu</translation>
+    </message>
+    <message>
+        <source>Color river</source>
+        <translation>Renk nehri</translation>
+    </message>
+    <message>
+        <source>Motion comet</source>
+        <translation>Hareket kuyrukluyıldızı</translation>
+    </message>
+    <message>
+        <source>Paint splash</source>
+        <translation>Boya sıçraması</translation>
+    </message>
+    <message>
+        <source>Rising bubbles</source>
+        <translation>Yükselen baloncuklar</translation>
+    </message>
+    <message>
+        <source>Flip mosaic</source>
+        <translation>Dönen mozaik</translation>
+    </message>
+    <message>
+        <source>Radar sweep</source>
+        <translation>Radar taraması</translation>
+    </message>
+    <message>
+        <source>Mirror prism</source>
+        <translation>Aynalı prizma</translation>
+    </message>
+    <message>
+        <source>Heat camera</source>
+        <translation>Isı kamerası</translation>
+    </message>
+    <message>
+        <source>Water tank</source>
+        <translation>Su deposu</translation>
+    </message>
+    <message>
+        <source>Flash bolt</source>
+        <translation>Flaş yıldırımı</translation>
+    </message>
+    <message>
+        <source>Fireflies</source>
+        <translation>Ateş böcekleri</translation>
+    </message>
+    <message>
+        <source>Color vortex</source>
+        <translation>Renk girdabı</translation>
+    </message>
+    <message>
+        <source>Screen pulse</source>
+        <translation>Ekran nabzı</translation>
+    </message>
+    <message>
+        <source>Screen bars</source>
+        <translation>Ekran çubukları</translation>
+    </message>
+    <message>
+        <source>Screen shockwave</source>
+        <translation>Ekran şok dalgası</translation>
+    </message>
+    <message>
+        <source>The screen&apos;s main colors flow across the keys, each as wide as its share of the picture.</source>
+        <translation>Ekranın ana renkleri tuşların üzerinden akar; her biri görüntüdeki payı kadar geniştir.</translation>
+    </message>
+    <message>
+        <source>A comet chases whatever moves on the screen and drags a rainbow tail.</source>
+        <translation>Bir kuyrukluyıldız ekranda hareket eden şeyi kovalar ve gökkuşağı kuyruğu sürükler.</translation>
+    </message>
+    <message>
+        <source>Every change on the screen splashes paint of its color on the keys; the paint dries slowly.</source>
+        <translation>Ekrandaki her değişiklik tuşlara kendi renginde boya sıçratır; boya yavaşça kurur.</translation>
+    </message>
+    <message>
+        <source>Bubbles in the picture&apos;s colors rise from the front; movement brings more of them.</source>
+        <translation>Görüntünün renklerinde baloncuklar önden yükselir; hareket arttıkça çoğalır.</translation>
+    </message>
+    <message>
+        <source>A board of tiles that flip over when their part of the picture changes.</source>
+        <translation>Görüntüdeki yeri değişince dönen karolardan bir pano.</translation>
+    </message>
+    <message>
+        <source>A turning beam paints the picture on the keys, where it slowly fades.</source>
+        <translation>Dönen bir ışın görüntüyü tuşlara boyar; iz yavaşça söner.</translation>
+    </message>
+    <message>
+        <source>The picture folded in mirrors, turning faster when it moves.</source>
+        <translation>Aynalarla katlanmış görüntü döner; hareket olunca hızlanır.</translation>
+    </message>
+    <message>
+        <source>Brightness shown as heat, with a ring around the movement.</source>
+        <translation>Parlaklık ısı olarak gösterilir; hareketin çevresinde bir halka belirir.</translation>
+    </message>
+    <message>
+        <source>A bright picture fills the keyboard with water, a dark one drains it; movement makes waves.</source>
+        <translation>Parlak görüntü klavyeyi suyla doldurur, karanlık görüntü boşaltır; hareket dalga yapar.</translation>
+    </message>
+    <message>
+        <source>Lightning strikes where the picture flashes.</source>
+        <translation>Görüntünün parladığı yere yıldırım düşer.</translation>
+    </message>
+    <message>
+        <source>Fireflies gather at the colorful lights of the picture and blink.</source>
+        <translation>Ateş böcekleri görüntünün renkli ışıklarında toplanıp yanıp söner.</translation>
+    </message>
+    <message>
+        <source>The screen&apos;s main colors swirl in a whirlpool that movement spins up.</source>
+        <translation>Ekranın ana renkleri bir girdapta döner; hareket girdabı hızlandırır.</translation>
+    </message>
+    <message>
+        <source>The picture&apos;s colors beat with the sound: every beat bursts from the middle.</source>
+        <translation>Görüntünün renkleri sesle atar: her vuruş ortadan patlar.</translation>
+    </message>
+    <message>
+        <source>Sound bars painted in the picture&apos;s colors, bass in the middle.</source>
+        <translation>Görüntünün renklerine boyanmış ses çubukları; bas ortada.</translation>
+    </message>
+    <message>
+        <source>Every beat sends a ring out from the most colorful spot of the picture.</source>
+        <translation>Her vuruş görüntünün en renkli noktasından bir halka yollar.</translation>
     </message>
     <message>
         <source>Rain glass</source>
@@ -41557,52 +41755,116 @@ Set a PIN or passphrase now? The administrator password is asked once to store i
             <translation>Bilinmeyen canlı efekt: %1</translation>
         </message>
     <message>
-        <source>Bass bars rise in the middle, treble at both ends. The beat floods the keys with light.</source>
-        <translation>Bas çubukları ortada, tizler iki uçta yükselir. Her vuruşta ışık tuşlara yayılır.</translation>
+        <source>Neon bars on black, the bass in the middle and treble at both ends. Each bar pushes a cap up, which falls slowly.</source>
+        <translation>Siyah üstünde neon çubuklar; bas ortada, tizler iki uçta. Her çubuk, sonradan yavaşça düşen bir başlığı yukarı iter.</translation>
     </message>
     <message>
-        <source>Every beat bursts from the middle over the whole keyboard; treble adds pale sparks.</source>
-        <translation>Her vuruş ortadan bütün klavyeye yayılır; tizler açık renkli kıvılcımlar ekler.</translation>
+        <source>Every beat throws a ring in another color from the middle to the edges. The core in the middle glows with the bass.</source>
+        <translation>Her vuruş, ortadan kenarlara başka renkte bir halka fırlatır. Ortadaki çekirdek basla parlar.</translation>
     </message>
     <message>
-        <source>Two rainbow arms leap forward on every beat.</source>
-        <translation>İki gökkuşağı kolu her vuruşta ileri atılır.</translation>
+        <source>A full rainbow turns around the middle and leaps a quarter turn on every beat.</source>
+        <translation>Tam bir gökkuşağı ortanın çevresinde döner ve her vuruşta çeyrek tur sıçrar.</translation>
     </message>
     <message>
-        <source>Bass runs from the middle to both sides, with treble as pale threads above and below.</source>
-        <translation>Bas ortadan iki yana akar; tizler üstte ve altta açık renkli iplikler olur.</translation>
+        <source>A waterfall of sound: the newest moment appears at the rear and falls toward you, from dark for quiet to white hot for loud.</source>
+        <translation>Ses şelalesi: en yeni an arkada belirir ve size doğru akar; koyu renk sessizliği, akkor beyaz gürlüğü gösterir.</translation>
     </message>
     <message>
-        <source>The left and right channels open two wings. The beat makes them flap.</source>
-        <translation>Sol ve sağ kanal iki kanat açar. Vuruşlar kanatları çırpar.</translation>
+        <source>A butterfly in two colors. Each channel moves its own wing, and every beat flaps them open.</source>
+        <translation>İki renkli bir kelebek. Her kanal kendi kanadını oynatır, her vuruş kanatları açar.</translation>
     </message>
     <message>
-        <source>Beats run from the middle to the edges and echo; claps run back.</source>
-        <translation>Vuruşlar ortadan kenarlara koşar ve yankılanır; alkışlar geri döner.</translation>
+        <source>Beats cross the keyboard in turns from the left and from the right, with echoes behind them. Claps fall across from the rear.</source>
+        <translation>Vuruşlar klavyeyi sırayla soldan ve sağdan geçer, arkalarında yankıları kalır. El çırpmaları arkadan öne düşer.</translation>
     </message>
     <message>
-        <source>Two beams circle the keyboard, a quarter turn on every beat.</source>
-        <translation>İki ışık demeti klavyede döner, her vuruşta çeyrek tur.</translation>
+        <source>A record under one lamp: its shine circles the keyboard and jumps on every beat, and claps scratch it back.</source>
+        <translation>Tek lambanın altında bir plak: parıltısı klavyede döner, her vuruşta sıçrar, el çırpmaları onu geri çeker.</translation>
     </message>
     <message>
-        <source>A heavy light crosses the middle on every beat; a pale one swings against it.</source>
-        <translation>Ağır bir ışık her vuruşta ortadan geçer; açık renkli bir ışık ters yönde sallanır.</translation>
+        <source>A glowing ball swings from side to side and strikes a wall on every beat.</source>
+        <translation>Işıldayan bir top bir yandan öbürüne sallanır ve her vuruşta bir duvara çarpar.</translation>
     </message>
     <message>
-        <source>Each note grows its own stem. The beat lifts the ground under them.</source>
-        <translation>Her nota kendi sapını büyütür. Vuruşlar altlarındaki zemini kaldırır.</translation>
+        <source>Every note grows a stem with a flower in its own color. The beat makes them bloom.</source>
+        <translation>Her nota, kendi renginde çiçek açan bir sap büyütür. Vuruş çiçekleri açtırır.</translation>
     </message>
     <message>
-        <source>Two sets of tiles change places on every beat; claps light the other set.</source>
-        <translation>İki takım karo her vuruşta yer değiştirir; alkışlar öbür takımı yakar.</translation>
+        <source>A cloth of colored threads: one beat runs along the rows, the next one across them.</source>
+        <translation>Renkli ipliklerden bir kumaş: bir vuruş sıralar boyunca, sonraki onlara dik koşar.</translation>
     </message>
     <message>
-        <source>Every beat sweeps a new color over the keyboard, each time from another side.</source>
-        <translation>Her vuruş klavyeye yeni bir renk süpürür, her seferinde başka bir yandan.</translation>
+        <source>Every beat sweeps a new color over the whole keyboard, each time from another side.</source>
+        <translation>Her vuruş bütün klavyeye yeni bir renk süpürür, her seferinde başka bir yandan.</translation>
     </message>
     <message>
-        <source>The bass is a thick wave that swells with every beat; treble mirrors it in pale light.</source>
-        <translation>Bas, her vuruşta kabaran kalın bir dalgadır; tizler onu açık renkli ışıkla yansıtır.</translation>
+        <source>One line of neon on black. The bass swings it up to the full height of the keyboard.</source>
+        <translation>Siyah üstünde tek bir neon çizgi. Bas onu klavyenin tam yüksekliğine kadar savurur.</translation>
+    </message>
+    <message>
+        <source>A dance floor of colored tiles. Every beat deals them anew, claps flash some of them.</source>
+        <translation>Renkli karolardan bir dans pisti. Her vuruş karoları yeniden dağıtır, el çırpmaları bazılarını parlatır.</translation>
+    </message>
+    <message>
+        <source>Rain runs down the keys, and every beat is a bolt of lightning that lights up the clouds.</source>
+        <translation>Tuşlardan yağmur iner; her vuruş, bulutları aydınlatan bir yıldırımdır.</translation>
+    </message>
+    <message>
+        <source>Flames lick up from the front, as high as the bass. Every beat is an eruption that throws glowing stones.</source>
+        <translation>Alevler önden, bas ne kadar güçlüyse o kadar yükselir. Her vuruş kor taşlar fırlatan bir patlamadır.</translation>
+    </message>
+    <message>
+        <source>Slow curtains of green, blue and violet that flare up with the bass.</source>
+        <translation>Yeşil, mavi ve mor perdeler ağır ağır dalgalanır, basla alevlenir.</translation>
+    </message>
+    <message>
+        <source>Warm blobs rise, sink and melt together in a violet liquid. Every beat swells them.</source>
+        <translation>Sıcak damlalar mor bir sıvının içinde yükselir, alçalır ve birbirine karışır. Her vuruş onları şişirir.</translation>
+    </message>
+    <message>
+        <source>Colored glass, mirrored on all sides. Every beat turns it into another pattern.</source>
+        <translation>Her yana yansıyan renkli camlar. Her vuruş onları başka bir desene çevirir.</translation>
+    </message>
+    <message>
+        <source>Five beams from the rear snap into another formation on every beat.</source>
+        <translation>Arkadan çıkan beş ışın, her vuruşta başka bir dizilişe geçer.</translation>
+    </message>
+    <message>
+        <source>Every beat bursts somewhere in the night sky, claps are small ones. The sparks sink and go out.</source>
+        <translation>Her vuruş gece göğünün bir yerinde patlar, el çırpmaları küçük olanlardır. Kıvılcımlar süzülüp söner.</translation>
+    </message>
+    <message>
+        <source>A heart that beats twice on every beat, with the line of a heart monitor on both sides.</source>
+        <translation>Her vuruşta iki kez atan bir kalp ve iki yanında kalp monitörünün çizgisi.</translation>
+    </message>
+    <message>
+        <source>Every drum has its place: bass drum in the middle, snares beside it, cymbals in the corners, voices behind them.</source>
+        <translation>Her davulun yeri ayrı: ortada bas davul, yanında trampetler, köşelerde ziller, arkalarında vokaller.</translation>
+    </message>
+    <message>
+        <source>The music is the tide. Every beat drops into the water, and its waves run to both shores.</source>
+        <translation>Müzik gelgittir. Her vuruş suya düşer, dalgaları iki kıyıya koşar.</translation>
+    </message>
+    <message>
+        <source>Broad colored arrows march sideways with the music and turn round on every beat.</source>
+        <translation>Geniş renkli oklar müzikle yana doğru yürür ve her vuruşta geri döner.</translation>
+    </message>
+    <message>
+        <source>Two rainbow snakes crawl along the rows. The bass makes them longer, and every beat makes them lunge.</source>
+        <translation>İki gökkuşağı yılanı sıralar boyunca sürünür. Bas onları uzatır, her vuruş ileri atılmalarını sağlar.</translation>
+    </message>
+    <message>
+        <source>A flight through frames of light. The bass is the speed.</source>
+        <translation>Işık çerçevelerinin içinden bir uçuş. Hızı bas belirler.</translation>
+    </message>
+    <message>
+        <source>Two strands wind around each other along the keyboard. The rungs between them light up on the beat.</source>
+        <translation>İki sarmal klavye boyunca birbirine dolanır. Aralarındaki basamaklar vuruşla yanar.</translation>
+    </message>
+    <message>
+        <source>A television test card that every beat tears apart.</source>
+        <translation>Her vuruşun parçaladığı bir televizyon test ekranı.</translation>
     </message>
     <message>
         <source>The keys take the colors of the picture.</source>

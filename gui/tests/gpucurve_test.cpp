@@ -782,8 +782,25 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
         else d->reject();
     });
     a.plan();
-    QObject::disconnect(link);
     CHECK(opened == 1 && cells.first() == "in use now" && a.curve()->points() == before);
+    // It passed: that settles it, unless the pass is of an older core test.
+    for (const bool today : {false, true}) {
+        auto passed = record("pass", draftOf(12, 0), 4000);
+        if (today) passed["suite"] = 2;
+        write("centurion/gpustress.json", QJsonDocument(QJsonArray{passed}).toJson());
+        bool again = today;
+        QString tip;
+        onDialog([&](QDialog *d) {
+            d->findChild<QSpinBox *>()->setValue(clock);
+            again = button(d, "Open GPU test") != nullptr;
+            tip = d->findChild<QTableWidget *>()->item(12, 4)->toolTip();
+            d->reject();
+        });
+        a.plan();
+        CHECK(again == !today && tip.contains("older core test") == !today);
+    }
+    QObject::disconnect(link);
+    write("centurion/gpustress.json", QJsonDocument(QJsonArray{record("pass", good, 1000), record("fail", bad, 2000)}).toJson());
     a.history(dir + QStringLiteral("/no-journal"));
 
     // Saved profiles carry the result in the Experimental look.

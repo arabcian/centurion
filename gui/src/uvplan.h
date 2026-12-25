@@ -100,6 +100,7 @@ struct Evidence {
     enum class Kind { Pass, Fail, Crash, Use };
     QVector<QPointF> curve;
     Kind kind = Kind::Pass;
+    bool weak = false;      ///< Pass: of a core test that finds less than today's
     bool stock = false;     ///< no offsets were in effect
     qint64 t = 0;
     int seconds = 0;        ///< of the test
@@ -114,7 +115,8 @@ struct Verdict {
     State state = State::Unknown;
     int evidence = -1;  ///< which one decided
 };
-/// What the evidence says about a curve. One failure outweighs any pass; of equal ones the newest is named.
+/// What the evidence says about a curve. One failure outweighs any pass, and a pass of today's core test a weak one; of
+/// equal ones the newest is named.
 inline Verdict judge(const QVector<QPointF> &curve, const QVector<Evidence> &all, int start) {
     Verdict out;
     for (int i = 0; i < all.size(); ++i) {
@@ -123,7 +125,9 @@ inline Verdict judge(const QVector<QPointF> &curve, const QVector<Evidence> &all
         const bool bad = e.kind != Evidence::Kind::Pass;
         if (bad ? !covers(curve, e.curve, start) : !covers(e.curve, curve, start)) continue;
         const auto state = bad ? Verdict::State::Failed : Verdict::State::Passed;
-        const bool stronger = state > out.state, newer = state == out.state && e.t >= all[out.evidence].t;
+        const auto rank = [](Verdict::State s, const Evidence &by) { return int(s) * 2 - (s == Verdict::State::Passed && by.weak); };
+        const int now = rank(state, e), before = out.evidence < 0 ? 0 : rank(out.state, all[out.evidence]);
+        const bool stronger = now > before, newer = now == before && e.t >= all[out.evidence].t;
         if (stronger || newer) out = {state, i};
     }
     return out;
