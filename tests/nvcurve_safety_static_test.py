@@ -91,7 +91,7 @@ class Invariants(unittest.TestCase):
         self.assertIn('vfcurve::restore_offsets_verified(g, previous)',a)
         for phrase in ['old_power','old_mem','changed_locks','its core cap cannot be restored','previous VRAM clock-lock range cannot be restored','Final verification:']:
             self.assertIn(phrase,a)
-        self.assertLess(a.index('if changed_locks.memory_offset {'),a.index('vfcurve::restore_offsets_verified(g, previous)'))
+        self.assertLess(a.index('if changed_locks.memory_offset ||'),a.index('vfcurve::restore_offsets_verified(g, previous)'))
 
     def test_scene_switch_touches_only_what_the_profile_sets(self):
         a=src('crates/nvcurve/src/profiles/apply.rs')
@@ -100,11 +100,21 @@ class Invariants(unittest.TestCase):
         self.assertNotIn('reset_mem_locked_clocks',body)
         self.assertNotIn('.or(power.default_power_limit_w)',body)
         # Unchanged CT points are not re-sent; the core cap must be active before the new curve.
-        self.assertIn('let changes = changed_points(&deltas, &previous_offsets);',body)
+        self.assertIn('let mut changes = changed_points(&deltas, &previous_offsets);',body)
         self.assertLess(body.index('limits::set_gpu_locked_clocks(0, max, idx)'),body.index('vfcurve::write_prepared_offsets(g, &changes'))
-        # A rollback that changed the core cap goes to stock, never to the old curve uncapped.
+        # A rollback that changed the core cap goes to stock first, never to the old curve uncapped.
         rev=a[a.index('fn revert_profile('):a.index('pub fn apply_profile(')]
         self.assertLess(rev.index('crate::ops::reset_vf_offsets_verified(t.nvapi, None)'),rev.index('limits::reset_gpu_locked_clocks(idx)'))
+        # The previous curve returns only after its recorded cap is active again.
+        self.assertLess(rev.index('limits::set_gpu_locked_clocks(min, max, idx)'),rev.index('vfcurve::restore_offsets_verified(g, previous)'))
+
+    def test_core_curve_survives_the_memory_offset(self):
+        a=src('crates/nvcurve/src/profiles/apply.rs')
+        body=a[a.index('pub fn apply_profile_checked('):a.index('pub fn apply_with_retry(')]
+        # The driver can drop the core offsets with the NVML memory offset: written again before the old cap goes.
+        self.assertLess(body.index('limits::set_clock_offsets(None, Some(requested_mem), idx)'),body.index('rewrite_dropped_core(&core'))
+        self.assertLess(body.index('rewrite_dropped_core(&core'),body.index('if cap.is_none() {'))
+        self.assertIn('vfcurve::verify_readback(&core, &offs)',body)
 
     def test_register_probe_on_by_default_and_locked(self):
         for f in ['crates/nvcurve/src/hal/sensors.rs','crates/nvcurve/src/bin/nvcurve-sensors.rs',
