@@ -34,5 +34,7 @@ int main() {
     c["sessions"]=2;c["state"]="done";c["reapply"]="Gaming";CHECK(parse(c,1000).reapplied==-1);
     c["reapplied"]=true;CHECK(parse(c,1000).reapplied==1 && parse(c,1000).reapply=="Gaming");
     c["reapplied"]=false;CHECK(parse(c,1000).reapplied==0);
+    CHECK(!parse(c,1000).writeLimited);
+    c["write_limited"]=true;CHECK(parse(c,1000).writeLimited);
     return 0;
 }

@@ -210,7 +210,10 @@ pub(super) fn plan_data(
            "items":items.iter().map(|i|json!({"phase":i.phase.name(),"key":i.key,"reference":i.reference,"values":i.values,
              "estimated_seconds":i.secs,"coverage":(c.coverage_for(&i.key,i.phase,calib::bench_version(i.phase))*10.0).round()/10.0})).collect::<Vec<_>>(),
            "phases":phases,"skipped":skipped.iter().map(|(key,reason)|json!({"key":key,"reason":reason})).collect::<Vec<_>>(),
-           "storage":{"directory":dir,"device":disk.as_ref().ok(),"error":disk.as_ref().err()}})
+           "storage":{"directory":dir,"device":disk.as_ref().ok(),"error":disk.as_ref().err(),
+             // For the daily write limit: what the storage suite wrote today and what one run writes.
+             "written_today":c.io_days.get(&today()).copied().unwrap_or(0)+calib::IoLedger::load(calib::IO_LEDGER).written(today()),
+             "run_bytes":io_run_bytes(IO_SIZE)}})
 }
 
 #[cfg(test)]

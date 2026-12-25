@@ -59,6 +59,11 @@ Açık: prizdeyken kalibrasyon boyunca tam hız. Sıcaklık ölçümden ölçüm
         <message><source> GiB per day</source><translation> GiB/gün</translation></message>
         <message><source>Disk writing</source><translation>Diske yazma</translation></message>
         <message><source>The storage tests write no more than this in a day, to spare the disk.</source><translation>Depolama testleri diski yormamak için bir günde bundan fazla yazmaz.</translation></message>
+        <message><source>At the limit the storage tests end and the others go on.</source><translation>Limit dolunca depolama testleri biter, diğerleri sürer.</translation></message>
+        <message><source>Written today: %1 GiB. At the limit the storage tests end and the others go on.</source><translation>Bugün yazılan: %1 GiB. Limit dolunca depolama testleri biter, diğerleri sürer.</translation></message>
+        <message><source>Written today: %1 GiB. The storage tests are left out, the others get their time.</source><translation>Bugün yazılan: %1 GiB. Depolama testleri atlanır, süreleri diğerlerine geçer.</translation></message>
+        <message><source>The count starts again at %1.</source><translation>Sayaç saat %1 olunca sıfırlanır.</translation></message>
+        <message><source>Today's disk writing is used up. Choose other groups too or raise the limit.</source><translation>Bugünkü yazma hakkı doldu. Başka gruplar da seçin veya limiti yükseltin.</translation></message>
         <message><source>Check the best result once more</source><translation>En iyi sonucu bir kez daha doğrula</translation></message>
         <message><source>At the end the predicted best settings are measured against the starting point. This finds predictions that are too good to be true.</source><translation>Sonda, en iyi olması beklenen ayarlar başlangıç durumuyla karşılaştırılarak ölçülür. Böylece fazla iyimser tahminler ortaya çıkar.</translation></message>
         <message><source>Longer measurements</source><translation>Daha uzun ölçümler</translation></message>
@@ -17689,6 +17694,10 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message>
             <source>Calibration failed — see status details.</source>
             <translation>Kalibrasyon başarısız — durum ayrıntılarına bakın.</translation>
+        </message>
+        <message>
+            <source>The storage tests ended at the daily write limit, the others got their time.</source>
+            <translation>Depolama testleri günlük yazma limitinde bitti, süreleri diğerlerine geçti.</translation>
         </message>
         <message>
             <source>Calibration completed — recovery journals clear.</source>

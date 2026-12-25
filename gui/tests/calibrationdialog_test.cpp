@@ -6,17 +6,19 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFrame>
+#include <QLabel>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSpinBox>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #c); return 1; } } while (false)
 
 namespace {
-const char PLAN[] = R"({"schema":1,"kind":"calibration_plan","groups_by":"%1","power":"ac","groups":[
+const char PLAN[] = R"({"schema":1,"kind":"calibration_plan","groups_by":"%1","power":"ac","storage":{"written_today":7516192768,"run_bytes":402653184},"groups":[
  {"id":"cpu","knobs":4,"open":0,"coverage":1.0,"need":0.04,"minutes_to_cover":0,"keys":[{"key":"cpu.boost","label":"Boost","coverage":1,"open":false}]},
  {"id":"sched","knobs":9,"open":7,"coverage":0.5,"need":1.0,"minutes_to_cover":40,"keys":[]},
  {"id":"memory","knobs":12,"open":3,"coverage":0.8,"need":0.3,"minutes_to_cover":10,"keys":[]},
@@ -54,6 +56,14 @@ int main(int argc, char **argv) {
     const QJsonObject j = toJson(o);
     CHECK(j.size() == 5 && j["groups"].toArray().size() == 1 && j["fan_max"] == true && j["confirm"] == false && j["io_budget"] == 5);
 
+    // Seven GiB written today, a run writes 0.375: eight leave no room for five runs, twenty do; unknown is no limit.
+    Options w;
+    w.ioBudget = 8; CHECK(plan.written == 7 && writesUsedUp(plan, w) && !onlyStorage(w) && !writesUsedUp(Plan{}, w));
+    w.ioBudget = 9; CHECK(!writesUsedUp(plan, w));
+    w.thorough = true; CHECK(writesUsedUp(plan, w));
+    w.groups = QStringList{"storage"}; CHECK(onlyStorage(w));
+    w.groups.clear(); w.phases = QStringList{"io"}; CHECK(onlyStorage(w));
+
     QApplication app(argc, argv);
     QTemporaryDir dir;
     QFile tool(dir.filePath("calibrate"));
@@ -84,7 +94,21 @@ int main(int argc, char **argv) {
     CHECK(start->isEnabled() && !d.request().contains("options"));  // every group: the automatic choice
     named<QCheckBox>(d, "Run the fans at maximum")->setChecked(true);
     CHECK(d.request()["options"].toObject() == QJsonObject({{"fan_max", true}}));
-    for (const char *phase : {"At rest", "Under load", "Storage work", "On battery"}) named<QCheckBox>(d, phase)->setChecked(false);
+    const auto says = [&d](const char *words) { const auto all = d.findChildren<QLabel *>(); return std::ranges::any_of(all, [&](const QLabel *l) { return l->text().contains(QLatin1String(words)); }); };
+    CHECK(d.writeLimit() == 20 && says("Written today: 7.0 GiB. At the limit"));
+    QSpinBox *limit = nullptr;
+    for (auto *b : d.findChildren<QSpinBox *>()) if (b->suffix().contains("GiB")) limit = b;
+    CHECK(limit);
+    limit->setValue(8);
+    CHECK(start->isEnabled() && says("The storage tests are left out"));  // the other tests are worth a start
+    for (const char *phase : {"At rest", "Under load", "On battery"}) named<QCheckBox>(d, phase)->setChecked(false);
+    CHECK(!start->isEnabled() && says("Today's disk writing is used up"));  // storage alone is not
+    named<QRadioButton>(d, "At next boot")->setChecked(true);
+    CHECK(named<QPushButton>(d, "Schedule")->isEnabled() && !says("Written today"));
+    named<QRadioButton>(d, "Now")->setChecked(true);
+    limit->setValue(20);
+    CHECK(start->isEnabled());
+    named<QCheckBox>(d, "Storage work")->setChecked(false);
     CHECK(!start->isEnabled());
     named<QCheckBox>(d, "Under load")->setChecked(true);
     CHECK(start->isEnabled() && d.request()["options"].toObject()["phases"].toArray() == QJsonArray({"load"}));

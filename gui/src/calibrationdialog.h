@@ -4,6 +4,7 @@
 #include "calibrationplan.h"
 
 #include <QDialog>
+#include <QLocale>
 #include <QStringList>
 
 class QButtonGroup;
@@ -26,6 +27,8 @@ public:
         QList<QPair<QString, QString>> scenes;  ///< (shown name, name)
         int changed = 0;              ///< settings that differ from the boot defaults
         QString preset;               ///< the active preset, if any
+        int writeLimit = calibrationplan::WRITE_LIMIT;  ///< GiB per day, as chosen last time
+        QLocale locale;               ///< for numbers and times
         QString program = QStringLiteral("/usr/bin/centurion-calibrate");
     };
     explicit CalibrationDialog(const Setup &setup, QWidget *parent = nullptr);
@@ -33,6 +36,7 @@ public:
     /// The helper request; the caller adds what the starting point needs (restore, recover, reapply).
     QJsonObject request() const;
     bool atBoot() const;
+    int writeLimit() const;
     /// The scheduled calibration is to be cancelled instead.
     bool cancelScheduled() const { return cancelScheduled_; }
     void showPlan(const calibrationplan::Plan &plan);
@@ -55,7 +59,7 @@ private:
     QList<CalibrationGroupRow *> rows_;
     QButtonGroup *mode_ = nullptr, *when_ = nullptr;
     QPushButton *neediest_ = nullptr, *all_ = nullptr, *fit_ = nullptr, *start_ = nullptr, *cancelBoot_ = nullptr;
-    QLabel *about_ = nullptr, *state_ = nullptr, *baselineMark_ = nullptr, *baseline_ = nullptr, *summary_ = nullptr;
+    QLabel *about_ = nullptr, *state_ = nullptr, *baselineMark_ = nullptr, *baseline_ = nullptr, *summary_ = nullptr, *written_ = nullptr;
     QSpinBox *sessions_ = nullptr, *minutes_ = nullptr, *ioBudget_ = nullptr;
     QComboBox *scene_ = nullptr, *depth_ = nullptr, *heat_ = nullptr;
     QCheckBox *fan_ = nullptr, *confirm_ = nullptr, *own_ = nullptr, *thorough_ = nullptr, *strict_ = nullptr;
