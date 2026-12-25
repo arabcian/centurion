@@ -4626,6 +4626,10 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>Pastel temalar</translation>
         </message>
         <message>
+            <source>Futuristic themes</source>
+            <translation>Fütüristik temalar</translation>
+        </message>
+        <message>
             <source>Compact controls</source>
             <translation>Kompakt kontroller</translation>
         </message>

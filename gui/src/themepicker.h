@@ -150,13 +150,14 @@ inline QWidget *accentRow(QWidget *parent, std::function<void()> failed) {
     };
     auto *own = add([] { return QColor(theme::paletteColors(theme::currentTheme()).at(11)); }, tr("Theme's own accent"), QString());
     QObject::connect(own, &QAbstractButton::clicked, row, [choose] { choose({}); });
-    const std::pair<const char *, const char *> presets[] = {
-        {"#6cc7f2", QT_TRANSLATE_NOOP("theme", "Ice")},    {"#5fcfc0", QT_TRANSLATE_NOOP("theme", "Teal")},
-        {"#8fcf7c", QT_TRANSLATE_NOOP("theme", "Green")},  {"#e0b968", QT_TRANSLATE_NOOP("theme", "Gold")},
-        {"#f29b62", QT_TRANSLATE_NOOP("theme", "Orange")}, {"#f28585", QT_TRANSLATE_NOOP("theme", "Red")},
-        {"#ec8ac2", QT_TRANSLATE_NOOP("theme", "Pink")},   {"#b99cf5", QT_TRANSLATE_NOOP("theme", "Violet")}};
-    for (const auto &[value, name] : presets) {
-        const QString hex = QString::fromLatin1(value);
+    struct Preset { const char *classic, *studio, *name; };  // Experimental has clearer colours, as its palettes do
+    static constexpr Preset presets[] = {
+        {"#6cc7f2", "#2ec4ff", QT_TRANSLATE_NOOP("theme", "Ice")},    {"#5fcfc0", "#1ff0d0", QT_TRANSLATE_NOOP("theme", "Teal")},
+        {"#8fcf7c", "#52f26a", QT_TRANSLATE_NOOP("theme", "Green")},  {"#e0b968", "#ffc83d", QT_TRANSLATE_NOOP("theme", "Gold")},
+        {"#f29b62", "#ff8a1f", QT_TRANSLATE_NOOP("theme", "Orange")}, {"#f28585", "#ff5a5a", QT_TRANSLATE_NOOP("theme", "Red")},
+        {"#ec8ac2", "#ff5cb8", QT_TRANSLATE_NOOP("theme", "Pink")},   {"#b99cf5", "#a77bff", QT_TRANSLATE_NOOP("theme", "Violet")}};
+    for (const auto &[classic, studio, name] : presets) {
+        const QString hex = QString::fromLatin1(theme::experimentalEnabled() ? studio : classic);
         auto *b = add([hex] { return QColor(hex); }, tr(name), hex);
         QObject::connect(b, &QAbstractButton::clicked, row, [choose, hex] { choose(hex); });
     }

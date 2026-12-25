@@ -75,6 +75,9 @@ QColor backdropTop();
 QColor backdropBottom();
 /// Brightness (0…255) of the backdrop's middle, for dither.h.
 int ground();
+/// What lights the pages and panels: the accent. Yellow and lime light turns a cool surface olive, so there it is the
+/// surface's own colour, and the accent stays with the marks.
+QColor pageLight();
 /// A palette hue deep enough to colour a dark panel without lifting its brightness past what the text allows.
 QColor pigment(const QColor &hue);
 /// The strongest opacity up to `wanted` at which `hue` may light the backdrop or a panel: text stays readable on it.

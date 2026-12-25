@@ -2,6 +2,9 @@
 """Source-level Centurion palette regression checks (does not replace a Qt build)."""
 import re
 import colorsys
+import itertools
+import subprocess
+import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
@@ -127,6 +130,46 @@ for fixed in ('#7cc6bd', '#e070b0'):
             assert ratio(shown, colors[2]) >= 3.0, (ident, fixed, shown)
         else:
             assert shown == fixed, (ident, fixed, shown)
+
+# The Experimental interface has its own palettes under the same ids: a saved choice works in both interfaces.
+generator = root / 'tools/generate_studio_palettes.py'
+subprocess.run([sys.executable, str(generator), '--check'], check=True)
+studio = re.findall(r'\{"([a-z0-9-]+)", "([^"]+)", \{([^{}]+)\}\}', (root / 'gui/src/studiopalettes.h').read_text())
+assert len(studio) == len(rows) and studio[0][0] == 'graphite'
+assert {row[0] for row in studio} == set(ids), 'Both interfaces must know the same theme ids'
+assert len({row[1] for row in studio}) == len(studio), 'Theme names must be unique'
+studio = {ident: (name, re.findall(r'"(#[0-9a-f]{6})"', values)) for ident, name, values in studio}
+for ident, (name, colors) in studio.items():
+    assert len(colors) == 19, (ident, len(colors))
+    assert 'pastel' not in name.lower(), name
+    light = luminance(colors[0]) > 0.5
+    assert light == (name.endswith('Light')), (ident, 'the name must say that a theme is light')
+    levels = [luminance(bg) for bg in colors[:5]]
+    assert levels == sorted(levels, reverse=light) and len(set(levels)) == 5, (ident, 'surface ladder')
+    assert ratio(colors[8], colors[0]) >= 12 and ratio(colors[8], colors[4]) >= 9, (ident, 'text')
+    for bg in colors[:6]:
+        for index in (8, 9, 10, 11, 13, 14, 15, 17, 18):
+            assert ratio(colors[index], bg) >= 4.5, (ident, index, bg)
+    assert ratio(colors[12], colors[2]) >= 3.0, (ident, 'chart mark')
+
+
+def oklab(color):
+    r, g, b = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+               for v in (int(color[i:i + 2], 16) / 255.0 for i in (1, 3, 5)))
+    l = (.4122214708 * r + .5363325363 * g + .0514459929 * b) ** (1 / 3)
+    m = (.2119034982 * r + .6806995451 * g + .1073969566 * b) ** (1 / 3)
+    s = (.0883024619 * r + .2817188376 * g + .6299787005 * b) ** (1 / 3)
+    return (.2104542553 * l + .793617785 * m - .0040720468 * s, 1.9779984951 * l - 2.428592205 * m + .4505937099 * s,
+            .0259040371 * l + .7827717662 * m - .808675766 * s)
+
+
+def distance(one, two):
+    return sum((a - b) ** 2 for a, b in zip(oklab(one), oklab(two))) ** 0.5
+
+
+# No two themes may look the same: accent and panel colour together have to differ.
+for (one, (_, a)), (two, (_, b)) in itertools.combinations(studio.items(), 2):
+    assert distance(a[11], b[11]) + 2 * distance(a[2], b[2]) >= 0.05, (one, two, 'too alike')
 
 assert 'QIcon themePreviewIcon(const QString &id);' in header
 assert 'theme::themePreviewIcon(id)' in ui

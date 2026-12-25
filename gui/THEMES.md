@@ -4,7 +4,43 @@ The Home screen **Theme** selector controls the look of the entire Qt applicatio
 
 In a KDE Plasma session, choose **Follow KDE Plasma** to use the desktop’s active color scheme and accent in Centurion. Centurion reads KDE’s settings, adapts the colors for its controls and charts, and updates them in place after a desktop theme change. If the KDE color settings are unavailable, Centurion uses Graphite until it can read them again. Choosing a built-in or custom Centurion palette turns off following.
 
-Centurion keeps all 36 previous themes (the original 21 plus 15 community presets) and their saved IDs. The 36 palettes use muted backgrounds and softer highlights. Graphite pairs slate with mist blue. Both interfaces share rounded cards, raised buttons and recessed inputs. The 20 pastel palettes and OLED Black keep their original colours.
+Both interfaces have the same 66 theme IDs, each with its own colours:
+
+- **Experimental** has deep surfaces, near-white text and luminous accents (`gui/src/studiopalettes.h`). The 20 IDs that begin with
+  `pastel-` are futuristic themes there, listed in the next section.
+- **Classic** keeps its earlier palettes, the pastel ones included. The descriptions after the next section are about these.
+
+## Futuristic themes (Experimental)
+
+| Theme | Surface | Accent | Same ID in Classic |
+| --- | --- | --- | --- |
+| Cyan Grid | Dark cyan | Electric cyan | Sea Glass |
+| Ion Blue | Deep blue | Bright blue | Sky Cotton |
+| Ultraviolet | Violet | Ultraviolet | Lilac Mist |
+| Hologram | Indigo | Neon pink-violet | Orchid Milk |
+| Hot Magenta | Dark magenta | Magenta | Rosewater |
+| Red Shift | Dark red | Red | Coral Sand |
+| Infrared | Deep crimson | Hot coral | Dusty Coral |
+| Solar Flare | Dark wine | Amber | Peach Sorbet |
+| Copper Core | Cool black | Copper | Cinnamon Cocoa |
+| Night City | Violet black | Neon yellow | Marigold Ink |
+| Gold Circuit | Royal navy | Gold | Buttercream |
+| Acid Lime | Dark lime | Acid lime | Pistachio Milk |
+| Matrix | Dark green | Terminal green | Sage Linen |
+| Neon Mint | Dark mint | Neon mint | Mint Cream |
+| Aurora | Deep petrol | Aurora green | Eucalyptus Night |
+| Nebula | Plum | Electric blue | Dusty Orchid |
+| Arcade | Purple | Neon rose | Mulberry Velvet |
+| Titanium | Neutral black | Platinum | Sandstone |
+| Polar Lab · Light | Cool white | Petrol | Opal Lagoon |
+| White Reactor · Light | Warm white | Reactor orange | Olive Smoke |
+
+To add or change one, edit the table in `tools/generate_studio_palettes.py` (surface hue, chroma, accent) and run the script. It works out
+all 19 colours and keeps text and accents readable on every surface.
+
+## Classic palettes
+
+Classic keeps all 36 previous themes (the original 21 plus 15 community presets) and their saved IDs. The 36 palettes use muted backgrounds and softer highlights. Graphite pairs slate with mist blue. Both interfaces share rounded cards, raised buttons and recessed inputs. The 20 pastel palettes and OLED Black keep their original colours.
 
 Six additional cool palettes are available in the gallery.
 
@@ -58,7 +94,7 @@ The 15 community presets are listed below.
 ## 20 additional pastel colourways
 
 The newest set deliberately favours **non-blue hues** and uses pastel-tinted *surfaces*,
-not just a differently coloured accent. All 20 options work in Classic and Experimental UIs.
+not just a differently coloured accent. They are the Classic colours of these 20 IDs.
 
 | New theme | Style / dominant hue |
 | --- | --- |
@@ -92,7 +128,7 @@ surface ordering, correct light/dark classification, and hue diversity.
 
 The theme selector displays an inline three-colour swatch (background, text and accent) for each preset. The gallery shows each one as a small Centurion window; double-click applies it. A colour change does not change system power profiles, tuning data, or hardware settings.
 
-**For developers:** palettes are defined centrally in `gui/src/theme.cpp`; each preset contains exactly 19 tokens used by the Qt application stylesheet. Light themes use contrast-aware active-selection text and hover surfaces. Run `python gui/tests/theme_palettes_static_test.py` to validate the palette table without building Qt. This is a *static* test, not a GUI rendering or compilation check.
+**For developers:** the Classic palettes are defined in `gui/src/theme.cpp`, those of Experimental in the generated `gui/src/studiopalettes.h`; each preset contains exactly 19 tokens used by the Qt application stylesheet. Light themes use contrast-aware active-selection text and hover surfaces. Run `python gui/tests/theme_palettes_static_test.py` to validate the palette table without building Qt. This is a *static* test, not a GUI rendering or compilation check.
 
 ### Profiling a slow theme change
 
