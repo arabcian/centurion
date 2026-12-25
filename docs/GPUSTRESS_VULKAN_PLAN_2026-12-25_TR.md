@@ -2,8 +2,8 @@
 
 Kapsam: `centurion-gpustress` aracının, grafik sahnesi olmadan, yalnızca Vulkan compute ile ve üreticiden
 bağımsız biçimde güçlendirilmesi. Mevcut davranışın tanımı [GPUSTRESS.md](GPUSTRESS.md)'dedir; bu belge
-onun üstüne kurulacak önerilerdir. **Faz 1 (A1, A2, A3, K1) uygulandı** (2026-12-25), gerçek GPU'da doluluk ölçümü
-bekliyor; diğer fazlar uygulanmadı. Bölüm 1, Faz 1'den önceki durumu anlatır.
+onun üstüne kurulacak önerilerdir. **Faz 1 (A1, A2, A3, K1) uygulandı** (2026-12-25) ve bir gerçek
+GPU'da ölçüldü (bölüm 6); diğer fazlar uygulanmadı. Bölüm 1, Faz 1'den önceki durumu anlatır.
 
 ## Özet
 
@@ -142,6 +142,19 @@ Paylar başlangıç varsayımıdır; hangi testin gerçek kartlarda önce hata v
 | 2. Undervolt | K3, K4, `mix`, A9 | Bilinen kararsız bir eğride eski ve yeni `core`'un hata bulma süresi karşılaştırılır |
 | 3. Güç ve bellek | K2, V1, V4, A4, A5, A6 | NVIDIA, AMD ve Intel'den en az birer ölçüm |
 | 4. Kapsam | K5, K6, V2, V3, A7, A8, X1 | Her madde kendi ölçütüyle |
+
+**Faz 1 ölçümü (2026-12-25):** NVIDIA GeForce RTX 5080 Laptop GPU, sürücü 621.73.07, stok eğri, test başına 120 s, sürüm
+a863aa1 veya sonrası. Çekirdek günlüğünde GPU hatası yok.
+
+| Test | Tur | Hata | `gpu_busy_pct` | `submit_ms_max` |
+|---|---|---|---|---|
+| `core --load classic` | 2008 | 0 | 99,98 | 70,3 |
+| `core --load exact` | 1249 | 0 | 99,98 | 108,0 |
+| `vram --percent 30` (4,19 GB) | 6499 | 0 | 99,98 | 91,4 |
+
+VRAM turlarından hesaplanan ortalama yazma + okuma hızı yaklaşık 544 GB/s (beş desenin turu 12 geçiş). Aynı kartta VRAM %80 (stok)
+ve undervolt eğrisinde `classic` ile `exact` (10'ar dakika) da hatasız geçti; bunlar kullanıcının bildirimidir, çıktıları
+burada yok. AMD ve Intel'de ve kararsız olduğu bilinen bir eğride ölçüm yapılmadı; `exact` yükünün gerçek bir hatayı yakaladığı henüz görülmedi.
 
 Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnini ve `centurion_tr.ts`
 çevirisini aynı değişiklikte günceller.
