@@ -11,6 +11,8 @@ fn cpu_device() -> Option<String> {
     let out = Command::new(BIN).arg("list").output().unwrap();
     let list: Vec<Value> = serde_json::from_slice(&out.stdout).expect("`list` prints a JSON array");
     let pci = list.iter().find(|d| d["type"] == "cpu").map(|d| d["pci"].as_str().unwrap().to_string());
+    // CI installs lavapipe and sets this: there, a skipped test would be a silent pass.
+    assert!(pci.is_some() || std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_none(), "no CPU Vulkan device");
     if pci.is_none() { eprintln!("skipped: no CPU Vulkan device (install Mesa lavapipe)"); }
     pci
 }
@@ -124,6 +126,8 @@ fn assert_measured(end: &Value) {
     let busy = end["gpu_busy_pct"].as_f64().expect("occupancy");
     assert!(busy > 0.0 && busy <= 100.0, "{busy}");
     assert!(end["submit_ms_max"].as_f64().expect("longest submission") > 0.0);
+    assert_eq!(end["timing"], "gpu");
+    assert!(end["timing_invalid"].is_u64());
 }
 
 #[test]

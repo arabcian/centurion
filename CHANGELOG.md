@@ -25,7 +25,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **No pauses between pieces of work:** the next ones already wait on the GPU, and the VRAM test sends many blocks at once. The tool reports
   how busy the GPU was (`gpu_busy_pct`) and its longest piece of work.
 - **Kernel errors count for the tested GPU only:** Intel GPU hangs now fail a test of an Intel GPU, and an error of a laptop's other GPU
-  no longer fails the test.
+  no longer fails the test, also when both are of the same make.
+- **Slow or shared graphics memory:** the VRAM test starts small and grows with the measured speed, and leaves alone what is already in use.
+- Work that does not finish in time is reported as such, not as proof that the curve is unstable. The result still counts as failed.
 - **Core test, `--load exact`** (command line only): every result is known in advance, so an error that repeats the same way is found too.
 - One piece of core work takes at most 250 ms instead of 500 ms when it is set up, further from the drivers' time limits.
 

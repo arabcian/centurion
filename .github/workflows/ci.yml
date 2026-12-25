@@ -10,8 +10,20 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # Mesa lavapipe: a Vulkan device on the CPU, so the GPU stress tool's shaders really run.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 spirv-tools
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: GPU stress tool on lavapipe, normal and with injected faults
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+          CENTURION_REQUIRE_LAVAPIPE: 1
+        run: |
+          cargo test --release --locked -p centurion-gpustress
+          cargo test --release --locked -p centurion-gpustress --features fault-inject
+          find target/release/build -path '*centurion-gpustress*' -name '*.spv' -print0 > /tmp/spv
+          test "$(tr -cd '\0' < /tmp/spv | wc -c)" -ge 3
+          for v in vulkan1.1 vulkan1.2; do xargs -0 -n1 spirv-val --target-env $v < /tmp/spv; done
       - run: python3 tests/nvcurve_safety_static_test.py
       - run: python3 tests/test_llt_model_sync_static.py
 

@@ -52,6 +52,9 @@ struct Run {
     QString name;            // start: the device
     QString status;          // end: pass / fail / stopped / device_lost / init_failed
     QString msg;             // end
+    QString reason;          // end: why it was lost or could not run ("timeout": work not finished in time, the driver reported no loss)
+    QString load;            // start: what the core test runs (classic / exact)
+    QJsonObject timing;      // end: gpu_busy_pct, submit_ms_max, timing, timing_invalid (docs/GPUSTRESS.md §3a), as far as given
     bool ended = false, deviceLost = false;
 };
 void feed(Run &r, const QString &line);
@@ -61,6 +64,9 @@ constexpr int NVIDIA = 0x10DE, AMD = 0x1002, INTEL = 0x8086;
 /// 154 are follow-ups of another Xid, as everywhere else), an amdgpu hang / reset, or an i915 / xe one ("igpu", also
 /// for a discrete Intel card). A laptop has two GPUs: the other vendor's errors say nothing about the tested curve.
 bool isGpuFault(const QString &kind, int code, int vendorId);
+/// isGpuFault for an event of the Monitor, and it is not about another GPU: two cards of one vendor share a driver, but
+/// its messages name the PCI address. One without an address counts.
+bool faultOf(const QJsonObject &event, int vendorId, const QString &pci);
 
 /// `cancelled`: the user stopped it. `crashed`: the process did not exit normally (or was killed after the
 /// deadline). `gpuFaults`: isGpuFault events the Monitor saw during the run.

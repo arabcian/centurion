@@ -74,6 +74,24 @@ int main(int argc, char **argv) {
                 ++failures;
             }
 
+    // Two GPUs of one vendor: the event's address decides, whichever way it is written; without one it counts.
+    const auto event = [](const char *kind, const char *pci, const char *text) {
+        return QJsonObject{{"kind", kind}, {"code", 79}, {"pci", pci}, {"text", text}};
+    };
+    CHECK(faultOf(event("xid", "0000:01:00", ""), NVIDIA, "0000:01:00.0") && !faultOf(event("xid", "0000:02:00", ""), NVIDIA, "0000:01:00.0"));
+    CHECK(faultOf(event("xid", "00000000:01:00", ""), NVIDIA, "0000:01:00.0") && !faultOf(event("xid", "0000:01:00", ""), AMD, "0000:01:00.0"));
+    const char *ring = "amdgpu 0000:65:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=2, emitted seq=4";
+    CHECK(faultOf(event("amdgpu", "", ring), AMD, "0000:65:00.0") && !faultOf(event("amdgpu", "", ring), AMD, "0000:03:00.0"));
+    CHECK(faultOf(event("amdgpu", "", "[drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring gfx timeout"), AMD, "0000:03:00.0"));
+    CHECK(faultOf(event("igpu", "", "xe 0000:00:02.0: [drm] GT0: Timedout job"), INTEL, "0000:00:02.0"));
+    CHECK(faultOf(event("igpu", "", "i915 0000:00:02.0: [drm] GPU HANG"), INTEL, "vk:0"));  // no address for the tested GPU
+
+    // What the tool adds to the lines: old output without it reads as before.
+    Run timed = fed({R"j({"ev":"start","mode":"core","load":"exact","name":"RTX","bytes":1})j",
+                     R"j({"ev":"end","status":"device_lost","reason":"timeout","vk_result":2,"passes":1,"errors":0,"gpu_busy_pct":99.1,"submit_ms_max":104.2,"timing":"gpu","timing_invalid":0})j"});
+    CHECK(timed.load == "exact" && timed.reason == "timeout" && timed.deviceLost && timed.timing.size() == 4 && timed.timing.value("gpu_busy_pct").toDouble() == 99.1);
+    CHECK(ok.load.isEmpty() && ok.reason.isEmpty() && ok.timing.isEmpty());
+
     // Verdict: every branch.
     CHECK(verdict(ok, 0, false, false, 0) == Verdict::Pass);
     CHECK(verdict(ok, 1, false, false, 0) == Verdict::Incomplete);        // end said pass but the exit code disagrees

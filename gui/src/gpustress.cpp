@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <algorithm>
 
@@ -46,6 +47,7 @@ void feed(Run &r, const QString &line) {
     if (ev == QLatin1String("start")) {
         r.bytes = o.value(QStringLiteral("bytes")).toInteger();
         r.name = o.value(QStringLiteral("name")).toString();
+        r.load = o.value(QStringLiteral("load")).toString();
     } else if (ev == QLatin1String("progress") || ev == QLatin1String("end")) {
         // progress / end carry the full count; the error lines are capped (16 a pass, 200 a run).
         r.errors = std::max<qint64>(r.errors, o.value(QStringLiteral("errors")).toInteger());
@@ -54,6 +56,9 @@ void feed(Run &r, const QString &line) {
             r.ended = true;
             r.status = o.value(QStringLiteral("status")).toString();
             r.msg = o.value(QStringLiteral("msg")).toString();
+            r.reason = o.value(QStringLiteral("reason")).toString();
+            for (const char *key : {"gpu_busy_pct", "submit_ms_max", "timing", "timing_invalid"})
+                if (o.contains(QLatin1String(key))) r.timing[QLatin1String(key)] = o.value(QLatin1String(key));
             if (r.status == QLatin1String("device_lost")) r.deviceLost = true;
         }
     } else if (ev == QLatin1String("error")) {
@@ -68,6 +73,20 @@ bool isGpuFault(const QString &kind, int code, int vendorId) {
     case INTEL: return kind == QLatin1String("igpu");
     }
     return false;
+}
+
+/// "dddd:bb:dd" of the first PCI address in `text`, lower case; empty without one. An Xid gives no function.
+static QString pciOf(const QString &text) {
+    static const QRegularExpression re(QStringLiteral(R"(\b(?:[0-9a-fA-F]{4})?([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2})\b)"));
+    return re.match(text).captured(1).toLower();
+}
+
+bool faultOf(const QJsonObject &event, int vendorId, const QString &pci) {
+    if (!isGpuFault(event.value(QStringLiteral("kind")).toString(), event.value(QStringLiteral("code")).toInt(), vendorId)) return false;
+    QString from = pciOf(event.value(QStringLiteral("pci")).toString());
+    if (from.isEmpty()) from = pciOf(event.value(QStringLiteral("text")).toString());
+    const QString tested = pciOf(pci);
+    return from.isEmpty() || tested.isEmpty() || from == tested;
 }
 
 Verdict verdict(const Run &r, int exitCode, bool crashed, bool cancelled, int gpuFaults) {

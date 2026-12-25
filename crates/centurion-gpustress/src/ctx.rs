@@ -8,7 +8,7 @@ use std::ffi::CStr;
 use std::time::Instant;
 
 /// Submissions in flight: the next ones already wait on the GPU while the host reads a result, so it never
-/// idles between two. Three of at most ~250 ms each also stay together under amdgpu's 2 s queue timeout.
+/// idles between two.
 pub const DEPTH: usize = 3;
 /// Size of one region of a buffer bound with a dynamic offset (a multiple of 256, the largest alignment a
 /// driver may ask for). Every submission in flight writes its results to a region of its own.
@@ -40,21 +40,30 @@ pub struct Meter {
     last_end: Option<u64>,
     busy: u64,     // ticks inside submissions
     idle: u64,     // ticks between one's end and the next one's start
-    longest: u64,  // ticks of the longest submission
-    last_done: Option<Instant>,  // host clock, for a queue without timestamps
+    longest: f64,  // seconds of the longest submission
+    invalid: u64,  // submissions whose time could not be read
+}
+
+/// What `end` reports about the submissions.
+pub struct Measured {
+    pub busy: Option<f64>,  // 0..1; None without timestamps
+    pub longest: f64,       // seconds
+    pub gpu_clock: bool,    // timestamps, else the host's clock
+    pub invalid: u64,
 }
 
 impl Meter {
-    /// Returns the ticks this submission took. Timestamps wrap at `mask`; a start before the previous end
-    /// (which the recording rules out, but a driver may round) is no gap rather than a huge one.
-    fn add(&mut self, start: u64, end: u64, mask: u64) -> u64 {
+    /// Returns the ticks this submission took; None when they cannot be true (none at all, or an end before the
+    /// start). Timestamps wrap at `mask`; a start before the previous end (which the recording rules out, but
+    /// a driver may round) is no gap rather than a huge one.
+    fn add(&mut self, start: u64, end: u64, mask: u64) -> Option<u64> {
         let since = |from: u64, to: u64| { let d = to.wrapping_sub(from) & mask; if d > mask / 2 { 0 } else { d } };
         let took = since(start, end);
+        if took == 0 { return None; }
         if let Some(last) = self.last_end { self.idle += since(last, start); }
         self.last_end = Some(end);
         self.busy += took;
-        self.longest = self.longest.max(took);
-        took
+        Some(took)
     }
     /// Share of the time from the first submission's start to the last one's end that the GPU spent inside them.
     fn occupancy(&self) -> Option<f64> {
@@ -131,12 +140,13 @@ impl Ctx {
         }
     }
 
-    /// The device-local heap (the biggest, when the driver exposes several) and what this process may use of it.
-    pub fn heap_budget(&self) -> (u32, u64) {
+    /// The device-local heap (the biggest, when the driver exposes several), what this process may still
+    /// allocate from it, and whether the driver said so (else it is a guess, see `free`).
+    pub fn heap_budget(&self) -> (u32, u64, bool) {
         let heaps = &self.mem.memory_heaps[..self.mem.memory_heap_count as usize];
         let (heap, size) = heaps.iter().enumerate().filter(|(_, h)| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
             .max_by_key(|(_, h)| h.size).map_or((0, heaps[0].size), |(i, h)| (i, h.size));
-        let mut budget = size;
+        let mut told = None;
         if device::has_ext(&self.instance, self.phys, ext::memory_budget::NAME) {
             let mut b = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
             {
@@ -144,9 +154,9 @@ impl Ctx {
                 // SAFETY: the extension is supported by this device.
                 unsafe { self.instance.get_physical_device_memory_properties2(self.phys, &mut p2) };
             }
-            if b.heap_budget[heap] > 0 { budget = b.heap_budget[heap]; }
+            if b.heap_budget[heap] > 0 { told = Some((b.heap_budget[heap], b.heap_usage[heap])); }
         }
-        (heap as u32, budget)
+        (heap as u32, free(size, told), told.is_some())
     }
 
     pub fn buffer(&self, size: u64, usage: vk::BufferUsageFlags, mem: Mem) -> Result<Buf, vk::Result> {
@@ -258,22 +268,34 @@ impl Ctx {
         }
     }
 
+    /// How many submissions may be in flight. Without timestamps only one: the host cannot tell when a
+    /// submission began that waited behind another, and a guess would size the next one wrong.
+    pub fn depth(&self) -> usize { if self.queries.is_some() { DEPTH } else { 1 } }
+
     /// Waits for the submission of `slot` (the oldest in flight) and returns how many seconds it ran on the
-    /// GPU; without timestamps, how long after `sent` or the previous submission's end it was done.
-    pub fn wait(&self, slot: usize, sent: Instant) -> Result<f64, vk::Result> {
+    /// GPU, None when that could not be measured. Without timestamps it is the time since `sent`.
+    pub fn wait(&self, slot: usize, sent: Instant) -> Result<Option<f64>, vk::Result> {
         // SAFETY: see `new`; the queries were written by the submission whose fence has signalled.
         let stamps = unsafe {
             self.dev.wait_for_fences(&[self.slots[slot].fence], true, FENCE_TIMEOUT_NS)?;
             let mut t = [0u64; 2];
-            self.queries.filter(|&q| self.dev.get_query_pool_results(q, 2 * slot as u32, &mut t, vk::QueryResultFlags::TYPE_64).is_ok()).map(|_| t)
+            match self.queries.map(|q| self.dev.get_query_pool_results(q, 2 * slot as u32, &mut t, vk::QueryResultFlags::TYPE_64)) {
+                None => None,
+                Some(Ok(())) => Some(Some(t)),
+                Some(Err(vk::Result::NOT_READY)) => Some(None),
+                Some(Err(e)) => return Err(e),  // a lost device shows here too
+            }
         };
         let mut m = self.meter.borrow_mut();
-        let now = Instant::now();
-        let since = m.last_done.replace(now).map_or(sent, |d| d.max(sent));
-        Ok(match stamps {
-            Some([a, b]) => m.add(a & self.tick_mask, b & self.tick_mask, self.tick_mask) as f64 * self.tick_ns * 1e-9,
-            None => (now - since).as_secs_f64(),
-        })
+        let took = match stamps {
+            Some(t) => t.and_then(|[a, b]| m.add(a & self.tick_mask, b & self.tick_mask, self.tick_mask)).map(|d| d as f64 * self.tick_ns * 1e-9),
+            None => Some(sent.elapsed().as_secs_f64()),
+        };
+        match took {
+            Some(t) => m.longest = m.longest.max(t),
+            None => { m.invalid += 1; m.last_end = None; }  // the gap before the next one is unknown as well
+        }
+        Ok(took)
     }
 
     /// One submission on its own, with nothing else in flight. Returns how long it took on the host's clock.
@@ -287,17 +309,22 @@ impl Ctx {
     /// Starts the occupancy measurement over: the start-up's single submissions are not the test.
     pub fn reset_meter(&self) { *self.meter.borrow_mut() = Meter::default(); }
 
-    /// (occupancy 0..1, longest submission in seconds) since `reset_meter`; None without timestamps.
-    pub fn measured(&self) -> Option<(f64, f64)> {
+    /// The submissions since `reset_meter`; None when there was none.
+    pub fn measured(&self) -> Option<Measured> {
         let m = self.meter.borrow();
-        Some((m.occupancy()?, m.longest as f64 * self.tick_ns * 1e-9))
+        (m.longest > 0.0 || m.invalid > 0).then(|| Measured { busy: m.occupancy(), longest: m.longest, gpu_clock: self.queries.is_some(), invalid: m.invalid })
     }
 }
+
+#[cfg(test)]
+thread_local! { pub static BARRIERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
 
 /// Everything the shaders wrote before is finished and visible to the shaders after.
 pub fn shader_barrier(d: &Device, cmd: vk::CommandBuffer) {
     let rw = vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE;
     let b = [vk::MemoryBarrier::default().src_access_mask(rw).dst_access_mask(rw)];
+    #[cfg(test)]
+    BARRIERS.with(|n| n.set(n.get() + 1));
     // SAFETY: called while `cmd` is being recorded.
     unsafe {
         d.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::COMPUTE_SHADER,
@@ -308,24 +335,62 @@ pub fn shader_barrier(d: &Device, cmd: vk::CommandBuffer) {
 /// Push constants as bytes.
 pub fn bytes<const N: usize>(words: [u32; N]) -> Vec<u8> { words.iter().flat_map(|w| w.to_ne_bytes()).collect() }
 
+/// What can still be allocated from a heap of `size` bytes. `told` is (budget, usage) of VK_EXT_memory_budget: the
+/// budget is for the whole process and includes what it already uses. Without it, part of the heap is
+/// certainly in use by others (all of an iGPU's is shared with the system), so only three quarters count.
+fn free(size: u64, told: Option<(u64, u64)>) -> u64 {
+    told.map_or(size / 4 * 3, |(budget, usage)| budget.saturating_sub(usage))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_memory_is_the_budget_less_what_is_used() {
+        assert_eq!(free(8000, Some((7000, 500))), 6500);
+        assert_eq!(free(8000, Some((400, 500))), 0);
+        assert_eq!(free(8000, None), 6000);
+    }
+
+    /// The atomics of the built modules are plain relaxed ones (see build.rs).
+    #[test]
+    fn shader_atomics_have_no_storage_class_semantics() {
+        for (name, spv) in [("core", &include_bytes!(concat!(env!("OUT_DIR"), "/core.spv"))[..]),
+                            ("vram", &include_bytes!(concat!(env!("OUT_DIR"), "/vram.spv"))[..]),
+                            ("exact", &include_bytes!(concat!(env!("OUT_DIR"), "/exact.spv"))[..])] {
+            let w: Vec<u32> = spv.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+            let (mut constants, mut atomics, mut i) = (std::collections::HashMap::new(), 0, 5);
+            while i < w.len() {
+                match w[i] & 0xffff {
+                    43 => { constants.insert(w[i + 2], w[i + 3]); }  // OpConstant
+                    234 => { atomics += 1; assert_eq!(constants.get(&w[i + 5]), Some(&0), "{name}"); }  // OpAtomicIAdd
+                    227..=242 => panic!("{name}: another atomic: check its semantics too"),
+                    _ => {}
+                }
+                i += (w[i] >> 16) as usize;
+            }
+            assert_eq!(atomics, 1, "{name}");
+        }
+    }
 
     #[test]
     fn occupancy_counts_the_gaps_between_submissions() {
         let mask = (1u64 << 36) - 1;
         let mut m = Meter::default();
         assert_eq!(m.occupancy(), None);
-        assert_eq!(m.add(100, 1000, mask), 900);
+        assert_eq!(m.add(100, 1000, mask), Some(900));
         assert_eq!(m.occupancy(), Some(1.0));  // nothing before the first counts as idle
         m.add(1100, 2000, mask);
-        assert_eq!((m.busy, m.idle, m.longest), (1800, 100, 900));
-        assert_eq!(m.add(1999, 3000, mask), 1001);  // starts a tick before the last end: no gap
-        assert_eq!((m.idle, m.longest), (100, 1001));
+        assert_eq!((m.busy, m.idle), (1800, 100));
+        assert_eq!(m.add(1999, 3000, mask), Some(1001));  // starts a tick before the last end: no gap
+        assert_eq!(m.idle, 100);
+        // No time at all or an end before the start is no measurement, and changes nothing.
+        assert_eq!((m.add(4000, 4000, mask), m.add(4000, 3900, mask)), (None, None));
+        assert_eq!((m.busy, m.idle), (2801, 100));
         // the counter wraps between start and end
         let mut w = Meter::default();
-        assert_eq!(w.add(mask - 9, 10, mask), 20);
+        assert_eq!(w.add(mask - 9, 10, mask), Some(20));
         w.add(30, 40, mask);
         assert_eq!((w.busy, w.idle), (30, 20));
     }

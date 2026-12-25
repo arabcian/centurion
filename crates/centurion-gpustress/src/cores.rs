@@ -5,7 +5,7 @@
 use crate::ctx::{self, Buf, Ctx, Mem, DEPTH, REGION};
 use crate::device;
 use crate::exact::Exact;
-use crate::{emit, end, init_failed, vk_end, State, STOP};
+use crate::{emit, end, end_with, init_failed, vk_end, State, STOP};
 use ash::vk;
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -32,10 +32,11 @@ pub type Wrong = (&'static str, u32, Vec<[u64; 3]>);
 /// One kind of work for the core test. `pass` counts from 0; a pass runs in slot `pass % DEPTH`.
 pub trait Load {
     fn ctx(&self) -> &Ctx;
-    /// One run of `n` iterations with nothing else in flight; how long it took.
-    fn timed(&self, n: u32, seed: u32) -> Result<f64, vk::Result>;
+    /// One run of `n` iterations with nothing else in flight: how long it took, and what was wrong when it is
+    /// a run that can be checked.
+    fn timed(&mut self, n: u32, seed: u32) -> Result<(f64, Vec<Wrong>), vk::Result>;
     /// Whatever the runs of this seed are compared with. False when the GPU cannot even agree with itself.
-    fn prepare(&self, _n: u32, _seed: u32, _t0: Instant, _st: &mut State) -> Result<bool, vk::Result> { Ok(true) }
+    fn prepare(&mut self, _n: u32, _seed: u32, _t0: Instant, _st: &mut State) -> Result<bool, vk::Result> { Ok(true) }
     /// Submits one checked run without waiting for it.
     fn send(&mut self, pass: u64, n: u32, seed: u32) -> Result<(), vk::Result>;
     /// The findings of a run that has finished.
@@ -93,13 +94,14 @@ impl Classic {
 impl Load for Classic {
     fn ctx(&self) -> &Ctx { &self.ctx }
 
-    fn timed(&self, n: u32, seed: u32) -> Result<f64, vk::Result> {
-        self.ctx.submit(|d, cmd| self.dispatch(d, cmd, self.burn, self.sets[1], 0, [n, seed, NO_PERTURB, 0]))
+    fn timed(&mut self, n: u32, seed: u32) -> Result<(f64, Vec<Wrong>), vk::Result> {
+        let t = self.ctx.submit(|d, cmd| self.dispatch(d, cmd, self.burn, self.sets[1], 0, [n, seed, NO_PERTURB, 0]))?;
+        Ok((t, vec![]))  // the first of the reference pair: nothing to compare it with yet
     }
 
     /// Two runs of the same work must agree: the first is then the reference. Words that differ are errors; up
     /// to 3 retries. False when no two runs agreed.
-    fn prepare(&self, n: u32, seed: u32, t0: Instant, st: &mut State) -> Result<bool, vk::Result> {
+    fn prepare(&mut self, n: u32, seed: u32, t0: Instant, st: &mut State) -> Result<bool, vk::Result> {
         for _ in 0..4 {
             self.timed(n, seed)?;
             self.found.set(0, 0);
@@ -133,24 +135,32 @@ fn perturbed(pass: u64) -> u32 {
     }
 }
 
+/// Longest dispatch the calibration accepts, in seconds.
+pub const MAX_S: f64 = 0.25;
+
 /// What a dispatch of `n` iterations that took `t` seconds says about the next one: None when `n` is right.
 /// The aim is 100 ms and anything between 50 and 250 ms is accepted: long enough to load the cores, and far
-/// from the driver limits (Intel xe preempts after 640 ms, amdgpu resets a queue after 2 s). A timing at a
+/// from the driver limits (Intel xe preempts after 640 ms; amdgpu resets a queue after 2 s on current kernels). A timing at a
 /// small n is mostly launch overhead, so n grows at most 64x a round; it is capped so a bad timing cannot
 /// start a dispatch long enough to trip a driver watchdog.
 fn rescale(n: u32, t: f64) -> Option<u32> {
-    if (0.05..=0.25).contains(&t) { return None; }
+    if (0.05..=MAX_S).contains(&t) { return None; }
     Some((n as f64 * 0.1 / t.max(1e-6)).clamp(1.0, n as f64 * 64.0).min((1 << 20) as f64) as u32)
 }
 
-fn calibrate(load: &dyn Load, mut n: u32, seed: u32) -> Result<u32, vk::Result> {
-    for _ in 0..6 {
-        match rescale(n, load.timed(n, seed)?) { Some(next) => n = next, None => break }
+/// An `n` whose dispatch time is accepted, or failing that the last one timed under the limit. Only an `n`
+/// that was timed is returned; None when none stayed under it. Ends early when the user stops the test.
+fn calibrate(mut n: u32, mut timed: impl FnMut(u32) -> Result<f64, vk::Result>) -> Result<Option<u32>, vk::Result> {
+    let mut fits = None;
+    for _ in 0..8 {
+        let t = timed(n)?;
+        if t <= MAX_S { fits = Some(n); }
+        match rescale(n, t) { Some(next) if next != n && halt(None).is_none() => n = next, _ => break }
     }
-    Ok(n)
+    Ok(fits)
 }
 
-enum Halt { Deadline, Stopped, Unstable }
+enum Halt { Deadline, Stopped, Unstable, TooSlow }
 
 fn halt(deadline: Option<Instant>) -> Option<Halt> {
     if STOP.load(std::sync::atomic::Ordering::SeqCst) { Some(Halt::Stopped) }
@@ -177,7 +187,16 @@ fn test(load: &mut dyn Load, t0: Instant, seconds: u64, st: &mut State) -> Resul
     let mut sent = [t0; DEPTH];
     for seed in 1u32.. {
         if let Some(h) = halt(deadline) { return Ok(h); }
-        n = calibrate(load, n, seed)?;  // clocks may have settled since the last seed
+        // Clocks may have settled since the last seed.
+        let fits = calibrate(n, |n| {
+            let (t, wrong) = load.timed(n, seed)?;
+            let mut lines = 0;
+            for (pattern, count, first) in wrong { st.wrong(t0, &mut lines, st.passes + 1, pattern, count, &first); }
+            Ok(t)
+        })?;
+        if let Some(h) = halt(deadline) { return Ok(h); }
+        let Some(fits) = fits else { return Ok(Halt::TooSlow) };
+        n = fits;
         if !load.prepare(n, seed, t0, st)? { return Ok(Halt::Unstable); }
         let deadline_now = *deadline.get_or_insert_with(|| {
             load.ctx().reset_meter();
@@ -187,7 +206,10 @@ fn test(load: &mut dyn Load, t0: Instant, seconds: u64, st: &mut State) -> Resul
         // Every pass finishes in the order it was sent, so st.passes is also the oldest one in flight.
         let mut next = st.passes;
         while halt(deadline).is_none() && Instant::now() < rotate_at.min(deadline_now) {
-            if next - st.passes == DEPTH as u64 { reap(load, &sent, t0, st)?; }
+            if next - st.passes == load.ctx().depth() as u64 {
+                reap(load, &sent, t0, st)?;
+                continue;  // the wait was long: look at the clock and the stop flag again before sending more
+            }
             sent[(next % DEPTH as u64) as usize] = Instant::now();
             load.send(next, n, seed)?;
             next += 1;
@@ -206,7 +228,7 @@ pub fn run(pci: &str, seconds: u64, kind: Kind) -> i32 {
     let no_pipeline = |e: vk::Result| -> ! { init_failed(&format!("could not set up the compute pipeline: {e}")) };
     let mut load: Box<dyn Load> = match kind {
         Kind::Classic => {
-            let (heap, _) = ctx.heap_budget();
+            let (heap, ..) = ctx.heap_budget();
             let alloc = || ctx.buffer(BYTES, vk::BufferUsageFlags::STORAGE_BUFFER, Mem::Device(heap));
             let (Ok(cur), Ok(reference)) = (alloc(), alloc()) else { init_failed("could not allocate the output buffers") };
             Box::new(Classic::new(ctx, &cur, &reference).unwrap_or_else(|e| no_pipeline(e)))
@@ -223,8 +245,9 @@ pub fn run(pci: &str, seconds: u64, kind: Kind) -> i32 {
     st.gpu = load.ctx().measured();
     match outcome {
         Ok(Halt::Stopped) => end("stopped", t, &st, "stopped"),
+        Ok(Halt::Deadline | Halt::TooSlow) if st.errors > 0 => end("fail", t, &st, &format!("{} wrong word(s)", st.errors)),
+        Ok(Halt::TooSlow) => end_with("init_failed", t, &st, "the GPU is too slow for this test: its smallest piece of work takes over 250 ms", &[("reason", json!("too_slow"))]),
         Ok(Halt::Unstable) => end("fail", t, &st, "no two runs of the same work agreed"),
-        Ok(Halt::Deadline) if st.errors > 0 => end("fail", t, &st, &format!("{} wrong word(s)", st.errors)),
         Ok(Halt::Deadline) => end("pass", t, &st, "no errors"),
         Err(e) => vk_end(e, t, &st),
     }
@@ -251,8 +274,17 @@ mod tests {
         for per_iteration in [1e-8, 1e-6, 2e-5, 1e-3] {
             let time = |n: u32| 2e-4 + n as f64 * per_iteration;
             let mut n = 1024;
-            for _ in 0..6 { if let Some(next) = rescale(n, time(n)) { n = next } else { break } }
-            assert!(time(n) <= 0.25, "{per_iteration}: {n} takes {}", time(n));
+            n = calibrate(n, |n| Ok(time(n))).unwrap().unwrap();
+            assert!(time(n) <= 0.25 && (time(n) >= 0.05 || n == 1 << 20), "{per_iteration}: {n} takes {}", time(n));
         }
+        // What comes back was timed: a GPU that always says 49 ms, one that gets slower on every try, one too slow.
+        let mut timed = vec![];
+        let n = calibrate(1024, |n| { timed.push(n); Ok(0.049) }).unwrap().unwrap();
+        assert_eq!(timed.last(), Some(&n));
+        let mut t = 0.02;
+        assert_eq!(calibrate(1024, |_| { t *= 4.0; Ok(t) }), Ok(Some(1024)));  // 80 ms: accepted at once
+        assert_eq!(calibrate(1024, |_| Ok(0.3)), Ok(None));
+        assert_eq!(calibrate(1, |_| Ok(5.0)), Ok(None));
+        assert_eq!(calibrate(1024, |_| Err(vk::Result::ERROR_DEVICE_LOST)), Err(vk::Result::ERROR_DEVICE_LOST));
     }
 }
