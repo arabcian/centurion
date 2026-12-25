@@ -13592,6 +13592,22 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <source>Find GPUs</source>
         <translation>GPU'ları Bul</translation>
     </message>
+        <message>
+            <source>The machine went down during the GPU test (GPU curve: %1). Use a higher voltage before trusting it.</source>
+            <translation>Makine GPU testi sırasında çöktü (GPU eğrisi: %1). Bu eğriye güvenmeden önce daha yüksek bir voltaj kullanın.</translation>
+        </message>
+        <message>
+            <source>GPU test: the machine went down</source>
+            <translation>GPU testi: makine çöktü</translation>
+        </message>
+        <message>
+            <source>Average under load: %1</source>
+            <translation>Yük altında ortalama: %1</translation>
+        </message>
+        <message>
+            <source>machine went down</source>
+            <translation>makine çöktü</translation>
+        </message>
 </context>
     <context>
         <name>IntelTab</name>
@@ -15204,16 +15220,105 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>Undervolt planlayıcı…</translation>
         </message>
         <message>
+            <source>Offset</source>
+            <translation>Ofset</translation>
+        </message>
+        <message>
+            <source>Curve changed. Open the planner again.</source>
+            <translation>Eğri değişti. Planlayıcıyı yeniden açın.</translation>
+        </message>
+        <message>
+            <source>Plan copied to the draft: %1 MHz at %2 mV. Validate it, then apply.</source>
+            <translation>Plan taslağa aktarıldı: %2 mV’ta %1 MHz. Önce doğrulayın, sonra uygulayın.</translation>
+        </message>
+        <message><source>Selected point</source><translation>Seçili nokta</translation></message>
+        <message><source>memory %1</source><translation>bellek %1</translation></message>
+        <message>
+            <source>Pick a goal or a clock: the planner lists the lower voltages that could hold it, what your tests showed, and the next step.</source>
+            <translation>Bir hedef veya saat hızı seçin: planlayıcı o hızı tutabilecek daha düşük voltajları, testlerinizin sonucunu ve sıradaki adımı listeler.</translation>
+        </message>
+        <message>
+            <source>GPU test…</source>
+            <translation>GPU testi…</translation>
+        </message>
+        <message>
+            <source>Opens the GPU core test in Health → Curve Stability. Its result is kept with the curve in use and shows up in the planner.</source>
+            <translation>Sağlık → Eğri Kararlılığı sayfasındaki GPU çekirdek testini açar. Sonuç, kullanılan eğriyle birlikte saklanır ve planlayıcıda görünür.</translation>
+        </message>
+        <message>
+            <source>test passed</source>
+            <translation>testi geçti</translation>
+        </message>
+        <message>
+            <source>test failed</source>
+            <translation>testte kaldı</translation>
+        </message>
+        <message>
+            <source>Passed the GPU core test, or asks for no more than a curve that did. A pass is evidence, not proof.</source>
+            <translation>GPU çekirdek testini geçti veya geçen bir eğriden fazlasını istemiyor. Testi geçmek bir göstergedir, kanıt değildir.</translation>
+        </message>
+        <message>
+            <source>Failed the GPU core test or collected GPU errors in use, or asks for at least as much as a curve that did.</source>
+            <translation>GPU çekirdek testinde kaldı, kullanımda GPU hatası topladı veya böyle bir eğri kadar ya da daha fazlasını istiyor.</translation>
+        </message>
+        <message>
+            <source>To check this undervolt, run the GPU core test (Health → Curve Stability). The planner remembers the result.</source>
+            <translation>Bu undervolt&apos;u denetlemek için GPU çekirdek testini çalıştırın (Sağlık → Eğri Kararlılığı). Planlayıcı sonucu hatırlar.</translation>
+        </message>
+    </context>
+    <context>
+        <name>UndervoltDialog</name>
+        <message>
             <source>Undervolt planner</source>
             <translation>Undervolt planlayıcı</translation>
         </message>
         <message>
-            <source>Pick a clock and see at which lower voltages this GPU's curve could hold it.</source>
-            <translation>Bir saat hızı seçin; bu GPU’nun eğrisinin o hızı hangi daha düşük voltajlarda tutabileceğini görün.</translation>
+            <source>Full speed</source>
+            <translation>Tam hız</translation>
+        </message>
+        <message>
+            <source>Balanced</source>
+            <translation>Dengeli</translation>
+        </message>
+        <message>
+            <source>Cool and quiet</source>
+            <translation>Serin ve sessiz</translation>
+        </message>
+        <message>
+            <source>Holds the highest clock of the stock curve, %1 MHz, at a lower voltage.</source>
+            <translation>Stok eğrinin en yüksek saat hızını (%1 MHz) daha düşük voltajla tutar.</translation>
+        </message>
+        <message>
+            <source>7 % below the highest stock clock, %1 MHz: a little slower, clearly less power and heat.</source>
+            <translation>En yüksek stok saatinin yüzde 7 altı, %1 MHz: biraz daha yavaş, belirgin biçimde daha az güç ve ısı.</translation>
+        </message>
+        <message>
+            <source>18 % below the highest stock clock, %1 MHz: for long battery life and quiet fans.</source>
+            <translation>En yüksek stok saatinin yüzde 18 altı, %1 MHz: uzun pil ömrü ve sessiz fanlar için.</translation>
+        </message>
+        <message>
+            <source>Stop there</source>
+            <translation>Orada dur</translation>
+        </message>
+        <message>
+            <source>Boost on at stock voltage</source>
+            <translation>Stok voltajla hızlanmaya devam et</translation>
+        </message>
+        <message>
+            <source>The GPU never runs faster than this clock. The most power is saved this way.</source>
+            <translation>GPU bu saat hızını hiç aşmaz. En çok güç bu şekilde kazanılır.</translation>
+        </message>
+        <message>
+            <source>Light loads may still go up to the stock clocks, with the stock voltage for them.</source>
+            <translation>Hafif yükler, stok voltajlarıyla stok saat hızlarına çıkmaya devam edebilir.</translation>
         </message>
         <message>
             <source>Clock to hold</source>
             <translation>Korunacak saat hızı</translation>
+        </message>
+        <message>
+            <source>Above it</source>
+            <translation>Bunun üstünde</translation>
         </message>
         <message>
             <source>Voltage</source>
@@ -15232,20 +15337,50 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>Çekirdek gücü</translation>
         </message>
         <message>
-            <source>Estimate at the same clock: dynamic power follows the square of the voltage. Leakage, memory and the rest of the board are not included.</source>
-            <translation>Aynı saat hızı için tahmindir: dinamik güç voltajın karesiyle değişir. Kaçak akım, bellek ve kartın geri kalanı dahil değildir.</translation>
+            <source>Tested</source>
+            <translation>Test durumu</translation>
         </message>
         <message>
-            <source>Dashed: stock · solid: plan. Start with a small saving, run the GPU test, then go down one row at a time. After a crash, go back up a row or two.</source>
-            <translation>Kesikli: stok · düz: plan. Küçük bir kazançla başlayın, GPU testini çalıştırın, sonra birer satır inin. Çökme olursa bir iki satır yukarı dönün.</translation>
+            <source>Estimate at the same clock: dynamic power follows the square of the voltage. Leakage, memory and the rest of the board are not included.</source>
+            <translation>Aynı saat hızında tahmin: dinamik güç voltajın karesiyle değişir. Kaçak akım, bellek ve kartın geri kalanı dahil değildir.</translation>
+        </message>
+        <message>
+            <source>From the core tests of Health → Curve Stability and from GPU errors while a curve was in use.
+✓ this curve, or one that asks for more, passed · ✗ this curve, or one that asks for less, failed.</source>
+            <translation>Sağlık → Eğri Kararlılığı sayfasındaki çekirdek testlerinden ve bir eğri kullanılırken çıkan GPU hatalarından alınır.
+✓ bu eğri veya daha fazlasını isteyen biri geçti · ✗ bu eğri veya daha azını isteyen biri kaldı.</translation>
+        </message>
+        <message>
+            <source>Voltage at this clock</source>
+            <translation>Bu hızdaki voltaj</translation>
+        </message>
+        <message>
+            <source>What the stock curve needs for this clock, and what the plan gives it.</source>
+            <translation>Stok eğrinin bu saat hızı için istediği voltaj ve planın verdiği voltaj.</translation>
+        </message>
+        <message>
+            <source>Power against full stock speed</source>
+            <translation>Tam stok hıza göre güç</translation>
+        </message>
+        <message>
+            <source>Estimate from clock and voltage, for the highest stock clock against this plan. Memory and leakage are not included.</source>
+            <translation>En yüksek stok saatine karşı bu plan için saat hızı ve voltajdan yapılan tahmin. Bellek ve kaçak akım dahil değildir.</translation>
+        </message>
+        <message>
+            <source>Clock at the power limit</source>
+            <translation>Güç sınırındaki saat hızı</translation>
+        </message>
+        <message>
+            <source>Stock, then this plan. When the power limit holds the GPU back, a lower voltage raises the clock. Estimated from the newest GPU core test that ran at the power limit; without one it is not known.</source>
+            <translation>Önce stok, sonra bu plan. GPU&apos;yu güç sınırı tuttuğunda daha düşük voltaj saat hızını yükseltir. Güç sınırında çalışmış en yeni GPU çekirdek testinden tahmin edilir; böyle bir test yoksa bilinmez.</translation>
+        </message>
+        <message>
+            <source>Dashed: stock · dotted: last read · solid: plan. A plan is only a draft: apply it, run the GPU core test, then open the planner again. It remembers what passed and what failed.</source>
+            <translation>Kesikli: stok · noktalı: son okunan · düz: plan. Plan yalnızca bir taslaktır: uygulayın, GPU çekirdek testini çalıştırın, sonra planlayıcıyı yeniden açın. Neyin geçip neyin kaldığını hatırlar.</translation>
         </message>
         <message>
             <source>Use as draft</source>
-            <translation>Taslağa aktar</translation>
-        </message>
-        <message>
-            <source>%1 mV instead of %2 mV</source>
-            <translation>%2 mV yerine %1 mV</translation>
+            <translation>Taslak olarak kullan</translation>
         </message>
         <message>
             <source>%1 mV</source>
@@ -15256,19 +15391,137 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>Stok</translation>
         </message>
         <message>
+            <source>in use now</source>
+            <translation>şu an kullanılıyor</translation>
+        </message>
+        <message>
+            <source>Passed a %1 minute core test, %2.</source>
+            <translation>%1 dakikalık çekirdek testini geçti, %2.</translation>
+        </message>
+        <message>
+            <source>That curve asked for at least as much as this one.</source>
+            <translation>O eğri en az bunun kadarını istiyordu.</translation>
+        </message>
+        <message>
+            <source>The machine went down during a core test, %1.</source>
+            <translation>Makine çekirdek testi sırasında çöktü, %1.</translation>
+        </message>
+        <message>
+            <source>%1 GPU errors in %2 hours of use, the last %3.</source>
+            <translation>%2 saatlik kullanımda %1 GPU hatası, sonuncusu %3.</translation>
+        </message>
+        <message>
+            <source>Failed a core test with %1 errors, %2.</source>
+            <translation>Çekirdek testinde %1 hatayla kaldı, %2.</translation>
+        </message>
+        <message>
+            <source>That curve asked for no more than this one, so this one is expected to fail too.</source>
+            <translation>O eğri bundan fazlasını istemiyordu; bu yüzden bunun da kalması beklenir.</translation>
+        </message>
+        <message>
+            <source>Average under load: %1 MHz, %2 W, %3 °C.</source>
+            <translation>Yük altında ortalama: %1 MHz, %2 W, %3 °C.</translation>
+        </message>
+        <message>
+            <source>The test ran below %1 MHz, so the voltage for that clock itself was hardly tried. Play something light as well.</source>
+            <translation>Test %1 MHz&apos;in altında çalıştı; o hızın kendi voltajı neredeyse hiç denenmedi. Hafif bir oyunla da deneyin.</translation>
+        </message>
+        <message>
+            <source>✗ expected</source>
+            <translation>✗ beklenir</translation>
+        </message>
+        <message>
+            <source>✓ %1 min</source>
+            <translation>✓ %1 dk</translation>
+        </message>
+        <message>
+            <source>✗ went down</source>
+            <translation>✗ çöktü</translation>
+        </message>
+        <message>
+            <source>✗ errors in use</source>
+            <translation>✗ kullanımda hata</translation>
+        </message>
+        <message>
+            <source>✗ failed</source>
+            <translation>✗ kaldı</translation>
+        </message>
+        <message>
+            <source>Open GPU test</source>
+            <translation>GPU testini aç</translation>
+        </message>
+        <message>
+            <source>Choose it</source>
+            <translation>Bunu seç</translation>
+        </message>
+        <message>
+            <source>The curve in use now has not been tested yet.</source>
+            <translation>Şu an kullanılan eğri henüz test edilmedi.</translation>
+        </message>
+        <message>
+            <source>Run the core test on it before you go lower.</source>
+            <translation>Daha aşağı inmeden önce çekirdek testini çalıştırın.</translation>
+        </message>
+        <message>
             <source>The stock curve does not reach this clock.</source>
             <translation>Stok eğri bu saat hızına ulaşmıyor.</translation>
         </message>
         <message>
-            <source>Curve changed. Open the planner again.</source>
-            <translation>Eğri değişti. Planlayıcıyı yeniden açın.</translation>
+            <source>There is nothing to save at this clock.</source>
+            <translation>Bu saat hızında kazanılacak bir şey yok.</translation>
         </message>
         <message>
-            <source>Plan copied to the draft: %1 MHz at %2 mV. Validate it, then apply.</source>
-            <translation>Plan taslağa aktarıldı: %2 mV’ta %1 MHz. Önce doğrulayın, sonra uygulayın.</translation>
+            <source>Choose a higher one.</source>
+            <translation>Daha yüksek bir hız seçin.</translation>
         </message>
-        <message><source>Selected point</source><translation>Seçili nokta</translation></message>
-        <message><source>memory %1</source><translation>bellek %1</translation></message>
+        <message>
+            <source>Nothing tested at this clock yet.</source>
+            <translation>Bu saat hızında henüz test yok.</translation>
+        </message>
+        <message>
+            <source>%1 is a careful start.</source>
+            <translation>%1 temkinli bir başlangıçtır.</translation>
+        </message>
+        <message>
+            <source>%1 passed.</source>
+            <translation>%1 testi geçti.</translation>
+        </message>
+        <message>
+            <source>Next: %1.</source>
+            <translation>Sıradaki: %1.</translation>
+        </message>
+        <message>
+            <source>%1 passed, %2 failed.</source>
+            <translation>%1 testi geçti, %2 testte kaldı.</translation>
+        </message>
+        <message>
+            <source>Next: %1, between them.</source>
+            <translation>Sıradaki: ikisinin arasında %1.</translation>
+        </message>
+        <message>
+            <source>%1 failed.</source>
+            <translation>%1 testte kaldı.</translation>
+        </message>
+        <message>
+            <source>Go back to %1.</source>
+            <translation>%1 değerine geri dönün.</translation>
+        </message>
+        <message>
+            <source>Limit found: %1 passed, %2 failed.</source>
+            <translation>Sınır bulundu: %1 testi geçti, %2 testte kaldı.</translation>
+        </message>
+        <message>
+            <source>%1 leaves some room for every day.</source>
+            <translation>Günlük kullanım için %1 biraz pay bırakır.</translation>
+        </message>
+        <message>
+            <source>%1, the lowest voltage here, passed.</source>
+            <translation>Buradaki en düşük voltaj olan %1 testi geçti.</translation>
+        </message>
+        <message>
+            <source>not measured</source>
+            <translation>ölçülmedi</translation>
+        </message>
     </context>
     <context>
         <name>OptimizeTab</name>

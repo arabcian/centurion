@@ -40,6 +40,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   power cut). Values that the kernel never accepts are no longer tried.
 - `centurion-calibrate`: new `--groups` and `--list --json --need`; `--phase` takes several names.
 
+### GPU Curve and Undervolt planner
+- **The Undervolt planner starts from a goal:** *Full speed*, *Balanced* or *Cool and quiet*, or a clock of your own. Above that clock the
+  curve either stops, or boosts on with its stock voltages.
+- **It remembers what your tests showed.** A new column says which voltages passed or failed the GPU core test, took the machine down, or
+  collected GPU errors in use. Curves are compared point by point, so a pass also counts for every curve that asks for less.
+- **It names the next step:** the next voltage to try, the one between a pass and a failure, or the limit it found and a voltage with some
+  room above it. *Choose it* picks that row.
+- Estimates against full stock speed, and the clock to expect when the power limit holds the GPU back (from your own test).
+- **GPU test…** on the page opens the core test, and tested profiles say *test passed* or *test failed* in the list. *Save As…* proposes a name for a planned
+  curve, such as "2400 MHz 895 mV".
+- **GPU test:** each result keeps the average clock, power and temperature under load (NVIDIA). When the machine goes down during a test,
+  the next start of Centurion says so and stores it as a failure.
+- Classic keeps its page; only the planner window is new there.
+
 ### Diagnostics, Live measurements
 - Several measurements can run at the same time, and they keep running while another page is open or the window is minimized. The list
   says which ones run.
