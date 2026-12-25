@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Themes (Experimental look)
+- **No more bands** in the backdrop, the panels, the light behind the temperature dials and the fills under the curves: the slow gradients are
+  worked out in 16 bits and dithered for each colour channel.
+- **More contrast in every palette.** Panels are darker and show their colour by hue, not by brightness: text keeps at least four fifths of
+  the contrast the palette gives it. Before, every dark palette was lit up to the same 4.5:1 limit.
+- **The palette's own colour everywhere.** Pages and panels are lit in the accent. Green, amber and cyan stay with marks and values; as
+  page light they gave every palette a greenish or yellowish cast.
+
 ### Optimize (Experimental look)
 - **A new Optimize page** with four views on one frame that never moves: *Settings*, *Autotune*, *Presets* and *History*. Every setting
   has a plain name, a sentence about what it does, its stock value, the live editor, and what the calibration measured for it on this

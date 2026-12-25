@@ -70,6 +70,7 @@ int main(int argc, char **argv) {
         int n = 0;
         for (int y = 0; y < image.height(); ++y) for (int x = 0; x < image.width(); ++x) {
             const auto c = image.pixelColor(x, y);
+            if (c.alpha() < 128) continue; // the light under the line: the dithered colour of an almost clear pixel says nothing
             n += std::abs(c.red() - color.red()) + std::abs(c.green() - color.green()) + std::abs(c.blue() - color.blue()) < 90;
         }
         return n;

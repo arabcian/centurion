@@ -67,14 +67,17 @@ struct Typography { QString family, numericFamily; int points = FONT_PT; };
 /// Titles of pages, cards and groups (Experimental): the text colour, in the display face.
 const char *heading();
 /// Depth of the Experimental interface: `light` laid over the backdrop makes a panel (`top` to `bottom` opacity)
-/// or a key on it. Each value is lowered until every text token of the palette keeps 4.5:1 on the result.
+/// or a key on it. Each value is lowered until every text token of the palette keeps four fifths
+/// of the contrast it has on the window colour, and 4.5:1, on the result.
 struct Glass { QColor light; double top = 0, bottom = 0, key = 0; };
 Glass glass();
 QColor backdropTop();
 QColor backdropBottom();
-/// The strongest opacity up to `wanted` at which `hue` may light the backdrop or a panel: text stays readable on it.
-/// A palette hue deep enough to colour a dark panel without lifting its brightness.
+/// Brightness (0…255) of the backdrop's middle, for dither.h.
+int ground();
+/// A palette hue deep enough to colour a dark panel without lifting its brightness past what the text allows.
 QColor pigment(const QColor &hue);
+/// The strongest opacity up to `wanted` at which `hue` may light the backdrop or a panel: text stays readable on it.
 double readableTint(const QColor &hue, double wanted);
 /// The bundled display and brand faces; empty when they are not available or the user chose a family.
 QString displayFamily();

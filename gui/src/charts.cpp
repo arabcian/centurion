@@ -1,4 +1,5 @@
 #include "charts.h"
+#include "dither.h"
 #include "chartaxis.h"
 #include <QAbstractTableModel>
 #include <QVariant>
@@ -487,6 +488,7 @@ void LineChart::paintEvent(QPaintEvent *) {
         QColor lit = ink, none = lit;
         lit.setAlphaF(0.26F);
         none.setAlphaF(0.02F);
+        const bool smooth = studio && floor >= r.bottom();
         QLinearGradient fill(0, r.top(), 0, r.bottom());
         if (floor < r.bottom()) {
             const double middle = (floor - r.top()) / r.height();
@@ -496,6 +498,13 @@ void LineChart::paintEvent(QPaintEvent *) {
             if (part.size() < 2) continue;
             QPolygonF area = part;
             area << QPointF(part.last().x(), floor) << QPointF(part.first().x(), floor);
+            if (smooth) {
+                QPainterPath under;
+                under.addPolygon(area);
+                under.closeSubpath();
+                dither::fill(p, under, r.top(), r.bottom(), lit, none, theme::ground());
+                continue;
+            }
             p.setPen(Qt::NoPen);
             p.setBrush(fill);
             p.drawPolygon(area);

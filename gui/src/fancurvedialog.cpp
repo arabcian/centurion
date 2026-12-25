@@ -1,4 +1,5 @@
 #include "fancurvedialog.h"
+#include "dither.h"
 #include "onscreen.h"
 #include "refreshrate.h"
 #include "fanassist.h"
@@ -355,10 +356,7 @@ void FanCurveWidget::paintStudio(QPainter &p) {
     area.lineTo(r.right(), r.bottom());
     area.lineTo(r.left(), r.bottom());
     area.closeSubpath();
-    QLinearGradient fill(r.topLeft(), r.bottomLeft());
-    fill.setColorAt(0, alpha(accent, light ? 0.34 : 0.30));
-    fill.setColorAt(1, alpha(accent, 0.03));
-    p.fillPath(area, fill);
+    dither::fill(p, area, r.top(), r.bottom(), alpha(accent, light ? 0.34 : 0.30), alpha(accent, 0.03), theme::ground());
 
     if (hardware_.size() == 10 && hardware_ != levels_) {
         QPainterPath stored(QPointF(r.left(), pos(0, hardware_[0]).y()));

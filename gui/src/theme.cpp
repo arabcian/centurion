@@ -1,5 +1,6 @@
 #include "theme.h"
 #include "palettecontrast.h"
+#include "dither.h"
 #include "dials.h"
 #include "glyphs.h"
 #include <QElapsedTimer>
@@ -12,6 +13,8 @@
 #include <algorithm>
 #include <QIcon>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPaintEvent>
 #include <QPixmap>
 #include <cmath>
 #include <utility>
@@ -528,29 +531,43 @@ struct Rgb {
     Rgb under(const Rgb &top, double a) const { return {r + (top.r - r) * a, g + (top.g - g) * a, b + (top.b - b) * a}; }
     double luminance() const { return .2126 * linear(r) + .7152 * linear(g) + .0722 * linear(b); }
 };
+/// Light on the backdrop and the panels may take at most a fifth of the contrast each text colour has on the
+/// palette's own window colour, and never leaves it below 4.5:1. With the 4.5 alone every dark palette was lit up
+/// to that limit, and all of them looked equally washed out.
+constexpr double CONTRAST_KEPT = 0.80;
 bool readableOn(const Rgb &surface) {
     static quint64 seen = ~0ull;
-    static QList<double> text;
+    static QList<std::pair<double, double>> text;  // luminance, least contrast
     if (seen != g_tokenRevision) {
         seen = g_tokenRevision;
         text.clear();
-        for (const char *t : {FG, FG_DIM, MUTED, ACCENT, OK, WARN, DANGER, INFO, PURPLE}) text << Rgb(token(t)).luminance();
+        const double window = Rgb(token(BG0)).luminance();
+        for (const char *t : {FG, FG_DIM, MUTED, ACCENT, OK, WARN, DANGER, INFO, PURPLE}) {
+            const double y = Rgb(token(t)).luminance();
+            text.append({y, std::max(4.5, CONTRAST_KEPT * (qMax(y, window) + .05) / (qMin(y, window) + .05))});
+        }
     }
     const double y = surface.luminance();
-    return std::all_of(text.cbegin(), text.cend(), [y](double t) { return (qMax(t, y) + .05) / (qMin(t, y) + .05) >= 4.5; });
+    return std::all_of(text.cbegin(), text.cend(), [y](const auto &t) { return (qMax(t.first, y) + .05) / (qMin(t.first, y) + .05) >= t.second; });
 }
 }
 QString displayFamily() { return g_displayFamily; }
 QString brandFamily() { return g_brandFamily; }
-QColor backdropTop() { return QColor(lightTheme() ? mix(token(BG0), token(WELL), 0.35) : mix(token(BG0), token(BG1), 0.55)); }
-QColor backdropBottom() { return QColor(mix(token(BG0), token(lightTheme() ? BG2 : WELL), lightTheme() ? 0.35 : 0.60)); }
+QColor backdropTop() { return QColor(lightTheme() ? mix(token(BG0), token(WELL), 0.35) : mix(token(BG0), token(WELL), 0.35)); }
+QColor backdropBottom() { return QColor(mix(token(BG0), token(lightTheme() ? BG2 : WELL), lightTheme() ? 0.35 : 0.95)); }
+int ground() { return (backdropTop().green() + backdropBottom().green()) / 2; }
 Glass glass() {
     static quint64 seen = ~0ull;
     static Glass now;
     if (seen == g_tokenRevision) return now;
     seen = g_tokenRevision;
     const bool light = lightTheme();
-    now.light = light ? QColor(Qt::white) : QColor(mix(token(FG), token(ACCENT), 0.12));
+    // The light has the cast of the palette's own panel colour, brought up to full brightness. The nearly neutral text
+    // colour in its place pulled coloured surfaces towards a greenish grey.
+    const QColor panel = token(BG3);
+    const float up = 0.92f / std::max({panel.redF(), panel.greenF(), panel.blueF(), 0.01f});
+    now.light = light ? QColor(Qt::white)
+                      : QColor(mix(QColor::fromRgbF(panel.redF() * up, panel.greenF() * up, panel.blueF() * up), token(FG), 0.25));
     now.top = light ? 0.74 : 0.115;
     now.bottom = light ? 0.46 : 0.045;
     now.key = 0.20;
@@ -574,7 +591,7 @@ double readableTint(const QColor &hue, double wanted) {
     double a = wanted;
     for (; a > 0; a -= 0.01) {
         const Rgb lit = top.under(colour, a), low = bottom.under(colour, a);
-        if (readableOn(lit) && readableOn(low) && readableOn(lit.under(sheen, g.top)) && readableOn(low.under(sheen, g.top))) break;
+        if (readableOn(lit) && readableOn(low) && readableOn(lit.under(sheen, g.top * 0.6)) && readableOn(low.under(sheen, g.top * 0.6))) break;
     }
     return *known.insert(key, std::max(0.0, a));
 }
@@ -582,7 +599,16 @@ QColor pigment(const QColor &hue) {
     if (lightTheme()) return hue;
     float h, s, l;
     hue.getHslF(&h, &s, &l);
-    return QColor::fromHslF(std::max(0.f, h), std::min(0.44f, s * 0.95f), std::min(l, 0.42f));
+    // As bright as the text allows under the glass, and more saturated the darker it has to be: a panel then shows
+    // its colour by hue and not by brightness, which the text on it would pay for.
+    const Glass g = glass();
+    const Rgb sheen(g.light);
+    QColor deep;
+    for (float light = std::min(l, 0.42f); light > 0.04f; light -= 0.005f) {
+        deep = QColor::fromHslF(std::max(0.f, h), std::min(0.54f, s), light);
+        if (readableOn(Rgb(deep).under(sheen, g.top * 0.6))) break;
+    }
+    return deep;
 }
 const char *heading() { return FG; }
 
@@ -717,6 +743,20 @@ int brandInset() {
 // plates (hairline edge, lighter top edge); controls sit one step above the
 // card, text you type into sits in a well below it. Radii follow the hierarchy:
 // panel 14, rail key / control 9, tick 4.
+/// A rule with a face (see stylesheet()) also passes on its corner radius, as the red of the selection colour.
+static QString withFaceCorners(QString sheet) {
+    static const QRegularExpression rule(QStringLiteral("\\{[^{}]*alternate-background-color: qlinear[^{}]*\\}")),
+        corner(QStringLiteral("border-radius:\\s*(\\d+)px"));
+    QList<std::pair<qsizetype, QString>> marks;
+    for (auto it = rule.globalMatch(sheet); it.hasNext();) {
+        const auto m = it.next();
+        if (const auto radius = corner.match(m.captured()); radius.hasMatch())
+            marks.append({m.capturedEnd() - 1, QStringLiteral(" selection-background-color: rgb(%1, 0, 0); ").arg(radius.captured(1))});
+    }
+    for (auto mark = marks.crbegin(); mark != marks.crend(); ++mark) sheet.insert(mark->first, mark->second);
+    return sheet;
+}
+
 static QString stylesheet() {
     const bool studio = experimentalEnabled();
     QString s = QStringLiteral(R"QSS(
@@ -955,7 +995,7 @@ QToolButton#expDisclosure:hover { color: @FG; background: @HILITE; }
 
 /* Top bar: brand at the left, the pages in the exact centre, state and tools at the right. */
 QWidget#expShell { background: transparent; }
-QFrame#expTopbar { background: @TOPBAR; border: 0; border-bottom: 1px solid @GLASS_LINE; }
+QFrame#expTopbar { background: @TOPBAR; border: 0; border-radius: 0px; border-bottom: 1px solid @GLASS_LINE; }
 QLabel#expBrandLabel { color: @FG; font-size: 13pt; letter-spacing: 1.6px; background: transparent;@BRANDFONT }
 QLabel#expBrandVersion { color: @FG_DIM; font-size: 8pt; background: transparent; }
 QFrame#expNav { background: @PIT; border: 1px solid @PIT_EDGE; border-bottom-color: @GLASS_LINE; border-radius: 24px; }
@@ -1027,7 +1067,7 @@ QGroupBox::title { subcontrol-origin: border; subcontrol-position: top center;
 QGroupBox[checkable="true"]::title { color: @FG; }
 QGroupBox#box_red::title, QGroupBox#box_yellow::title, QGroupBox#box_green::title, QGroupBox#box_blue::title,
 QGroupBox#box_purple::title, QGroupBox#box_grey::title { color: transparent; border: 0; }
-QGroupBox QGroupBox { background: transparent; border: 0; border-top: 1px solid @GLASS_LINE;
+QGroupBox QGroupBox { background: @NO_FACE; border: 0; border-top: 1px solid @GLASS_LINE;
     border-radius: 0; padding: @SUB_HEADpx 0 0 0; }
 QGroupBox QGroupBox::title { subcontrol-position: top left; left: 0; top: 6px; color: @FG; padding: 0; }
 QGroupBox QGroupBox[titleGlyph="true"]::title { padding-left: 24px; }
@@ -1083,7 +1123,7 @@ QFrame#actionBar[trial="true"] { border-color: @WARN; }
 QComboBox[staged="true"], Int64SpinBox[staged="true"] { border-color: @ACCENT; }
 QScrollBar[idle="true"]::handle:vertical { background: transparent; }
 QPushButton#scanCell { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 16px; min-height: 0; padding: 0; }
-QPushButton#scanCell:hover { background: @HILITE2; }
+QPushButton#scanCell:hover { background: @HILITE2; alternate-background-color: transparent; }
 QPushButton#scanCell:focus { border-color: @ACCENT; }
 QPushButton#scanCell:checked { background: @TINT_PURPLE; border-color: @PURPLE; }
 QFrame#healthFact { border: 0; border-top: 1px solid @HILITE; background: transparent; }
@@ -1106,8 +1146,8 @@ QLabel[role="cardTitle"] { color: @FG; font-size: 11pt; font-weight: 600;@DISPLA
 QLabel[role="factValue"] { color: @FG; font-size: 8pt; font-weight: 600; }
 QLabel[role="groupTitle"] { color: @FG; font-weight: 600; }
 QLabel[role="heading"] { color: @FG; font-weight: 700; }
-QGroupBox#homeTiles { background: transparent; border: 0; padding: 0; }
-QGroupBox QFrame#trialBar, QFrame#actionBar QFrame#trialBar { background: transparent; border: 0; }
+QGroupBox#homeTiles { background: @NO_FACE; border: 0; padding: 0; }
+QGroupBox QFrame#trialBar, QFrame#actionBar QFrame#trialBar { background: @NO_FACE; border: 0; }
 QFrame#ccdCard { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP;
     border-radius: @PANEL_Rpx; }
 QFrame#ccdCard[tint="cpu"] { background: @TINT_CPU; }
@@ -1197,8 +1237,8 @@ QLabel#emptyPage { background: @GLASS; border: 1px solid @RIM; border-top-color:
 QLabel#countBadge { background: @ACCENT; color: @ON_ACCENT; font-weight: 700; min-width: 22px; min-height: 22px; border-radius: 11px; }
 
 QFrame#limitRow { background: @GLASS; border: 1px solid @RIM; border-top-color: @GLASS_LIT; border-bottom-color: @GLASS_DROP; border-radius: 18px; }
-QFrame#limitRow[dirty="true"] { border-color: @ACCENT_SOFT; background: @ACCENT_TINT2; }
-QFrame#limitRow[info="true"] { background: transparent; border: 1px dashed @RIM; }
+QFrame#limitRow[dirty="true"] { border-color: @ACCENT_SOFT; background: @ACCENT_TINT2; alternate-background-color: transparent; }
+QFrame#limitRow[info="true"] { background: @NO_FACE; border: 1px dashed @RIM; }
 QLabel[role="limitName"], QLabel[role="limitHead"] { font-weight: 600; font-size: 9pt; }
 QLabel[role="limitHead"] { font-size: 11pt;@DISPLAYFONT }
 QLabel[role="limitDelta"] { font-size: 8pt; }
@@ -1239,7 +1279,7 @@ QTreeView::item:selected { border-radius: 4px; }
 QListView::item:selected { border-left: 0; border-radius: 6px; }
 
 /* Home: dials, tiles and the device cards. */
-QGroupBox#homePlain { background: transparent; border: 0; padding: 0; }
+QGroupBox#homePlain { background: @NO_FACE; border: 0; padding: 0; }
 QPushButton#segmentKey { background: transparent; color: @FG_DIM; border: 1px solid transparent; border-radius: 13px; padding: 0 14px; min-height: 26px; font-weight: 500; }
 QPushButton#segmentKey:hover { color: @FG; background: @HILITE; }
 QPushButton#segmentKey:pressed { background: @SEG_ON; color: @FG; }
@@ -1331,7 +1371,14 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
     const Glass g = glass();
     const auto wash = [](const QColor &c, double a) { return rgba(c.name().toLatin1().constData(), a); };
     const auto lit = [&](double top, double bottom) { return gradient(wash(g.light, top), wash(g.light, bottom)); };
-    // A panel in the hue of what it shows, fading into plain glass.
+    // A panel's face is not painted by Qt, which rounds the gradient into visible steps: the rule names it as the
+    // alternate background, a colour no panel uses otherwise, and PanelFaces lays it down under the widget.
+    const auto face = [&](const QString &top, const QString &bottom) {
+        return QStringLiteral("transparent; alternate-background-color: ") + gradient(top, bottom);
+    };
+    const auto glassFace = [&](double top, double bottom) { return face(wash(g.light, top), wash(g.light, bottom)); };
+    // A panel in the hue of what it shows, fading into plain glass. Green, amber and cyan stay with the marks and values:
+    // as the colour of a whole panel they gave every palette the same greenish or yellowish cast.
     const auto tint = [&](const char *hue, double part = 1) {
         const QColor ink = pigment(QColor(QString::fromLatin1(hue)));
         const double a = part * readableTint(ink, isLight ? 0.24 : 0.58);
@@ -1339,7 +1386,7 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
             const double all = 1 - (1 - under) * (1 - over);
             return wash(all > 0 ? QColor(mix(ink, g.light, over / all)) : g.light, all);
         };
-        return gradient(stack(a, g.top * 0.6), stack(a * 0.30, g.bottom));
+        return face(stack(a, g.top * 0.6), stack(a * 0.30, g.bottom));
     };
     const int segment = CONTROL_H - 4;
     const QString display = displayFamily().isEmpty() ? QString() : QStringLiteral(" font-family: \"%1\";").arg(displayFamily());
@@ -1351,10 +1398,10 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         {"@TITLE_TOP", QString::number(titleTop)},
         // Glass, wells and keys: light laid over whatever is behind, as strong as the palette's text allows.
         {"@GLASS_LIT", wash(g.light, isLight ? 1.0 : 0.30)}, {"@GLASS_LINE", isLight ? rgba(BORDER, 0.55) : wash(g.light, 0.13)},
-        {"@GLASS_DROP", isLight ? rgba(BORDER, 0.95) : QStringLiteral("rgba(0, 0, 0, 0.38)")}, {"@GLASS", lit(g.top, g.bottom)},
-        {"@TINT_BAND_BAD", tint(DANGER, 0.55)}, {"@TINT_BAND", tint(INFO, 0.55)}, {"@TINT_CPU", tint(INFO)}, {"@TINT_GPU", tint(OK)}, {"@TINT_ACCENT", tint(ACCENT)}, {"@TINT_PURPLE", tint(PURPLE)}, {"@TINT_WARN", tint(WARN)}, {"@TINT_DANGER", tint(DANGER)},
+        {"@GLASS_DROP", isLight ? rgba(BORDER, 0.95) : QStringLiteral("rgba(0, 0, 0, 0.38)")}, {"@GLASS", glassFace(g.top, g.bottom)}, {"@NO_FACE", QStringLiteral("transparent; alternate-background-color: transparent")},
+        {"@TINT_BAND_BAD", tint(DANGER, 0.55)}, {"@TINT_BAND", tint(INFO, 0.55)}, {"@TINT_CPU", tint(ACCENT)}, {"@TINT_GPU", tint(ACCENT)}, {"@TINT_ACCENT", tint(ACCENT)}, {"@TINT_PURPLE", tint(PURPLE)}, {"@TINT_WARN", tint(ACCENT)}, {"@TINT_DANGER", tint(DANGER)},
         {"@PILL_OK", rgba(OK, 0.16)}, {"@PILL_WARN", rgba(WARN, 0.16)}, {"@PILL_DANGER", rgba(DANGER, 0.16)},
-        {"@TOPBAR", lit(g.top * 0.55, g.bottom * 0.35)},
+        {"@TOPBAR", glassFace(g.top * 0.55, g.bottom * 0.35)},
         {"@PIT_EDGE", isLight ? rgba(BORDER, 0.9) : QStringLiteral("rgba(0, 0, 0, 0.42)")},
         {"@PIT", isLight ? rgba(WELL, 0.72) : QStringLiteral("rgba(0, 0, 0, 0.32)")},
         {"@RIM", isLight ? rgba(BORDER, 0.75) : wash(g.light, 0.15)},
@@ -1406,6 +1453,7 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         {"@BG0", BG0}, {"@BG1", BG1}, {"@BG2", BG2}, {"@BG3", BG3}, {"@BG4", BG4}, {"@FG", FG},
         {"@FONT", QString::number(FONT_PT)}, {"@RAD", QString::number(RADIUS)}};
     for (const auto &[k, v] : toks) s.replace(QString::fromLatin1(k), v);
+    if (studio) s = withFaceCorners(s);
     // The marks are pictures drawn for dark palettes. Light surfaces take the darker chevrons (and the light ones
     // for "off"); a deep accent takes the light check mark.
     if (isLight) {
@@ -1479,6 +1527,28 @@ private:
         return f;
     }
     void place() { setGeometry(0, GAP_M, parentWidget()->width(), QFontMetrics(titleFont()).height()); }
+};
+
+/// Paints the faces of the panels (see stylesheet()) before the panel paints itself.
+class PanelFaces final : public QObject {
+public:
+    using QObject::QObject;
+    bool eventFilter(QObject *obj, QEvent *e) override {
+        if (e->type() != QEvent::Paint || !obj->isWidgetType()) return false;
+        auto *w = static_cast<QWidget *>(obj);
+        const QBrush &face = w->palette().brush(QPalette::Active, QPalette::AlternateBase);
+        if (face.style() != Qt::LinearGradientPattern) return false;
+        const QGradientStops stops = face.gradient()->stops();
+        const QColor corner = w->palette().color(QPalette::Active, QPalette::Highlight);
+        const double round = corner.green() || corner.blue() ? 0 : std::min({corner.red(), w->width() / 2, w->height() / 2});
+        QPainterPath shape;
+        shape.addRoundedRect(QRectF(w->rect()), round, round);
+        QPainter p(w);
+        p.setClipRegion(static_cast<QPaintEvent *>(e)->region());
+        p.setRenderHint(QPainter::Antialiasing, round > 0);
+        dither::fill(p, shape, 0, w->height(), stops.first().second, stops.last().second, ground());
+        return false;
+    }
 };
 
 /// Fusion with one fix: a layout nested in a grid whose horizontal and vertical
@@ -1582,6 +1652,8 @@ void applyBase(QApplication &app) {
     }
     if (!g_typography.family.isEmpty()) g_displayFamily.clear();
     app.setPalette(palette());
+    static QPointer<PanelFaces> faces;
+    if (g_experimental && !faces) app.installEventFilter(faces = new PanelFaces(&app));
     watchPlasma(app);  // in the tray the sheet can come much later
 }
 
@@ -1765,8 +1837,8 @@ QString panelSheet(const QString &selector) {
     const Glass g = glass();
     const bool light = lightTheme();
     const auto wash = [&](double a) { return rgba(g.light.name().toLatin1().constData(), a); };
-    return QStringLiteral("%1 { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %2, stop:1 %3); border: 1px solid %4;"
-                          " border-top-color: %5; border-radius: 16px; }")
+    return QStringLiteral("%1 { background: transparent; alternate-background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %2, stop:1 %3);"
+                          " selection-background-color: rgb(16, 0, 0); border: 1px solid %4; border-top-color: %5; border-radius: 16px; }")
         .arg(selector, wash(g.top), wash(g.bottom), light ? rgba(BORDER, 0.75) : wash(0.15), wash(light ? 1.0 : 0.30));
 }
 

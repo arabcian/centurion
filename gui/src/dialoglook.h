@@ -42,14 +42,6 @@ protected:
             ground->show();
         }
         if (type == QEvent::Polish) { keys(dialog); forms(dialog); }
-        else if (!event->spontaneous()) {
-            // The light of the page it was opened from.
-            for (QWidget *w = dialog->parentWidget(); w; w = w->parentWidget())
-                if (auto *page = w->window()->findChild<shell::Backdrop *>(); page && w->window() != dialog) {
-                    ground->setPage(page->page());
-                    break;
-                }
-        }
         return false;
     }
 

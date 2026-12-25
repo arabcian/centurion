@@ -1,4 +1,5 @@
 #include "livetiles.h"
+#include "dither.h"
 #include "dials.h"
 #include "glyphs.h"
 
@@ -142,13 +143,16 @@ void Sparkline::paintEvent(QPaintEvent *) {
         area.lineTo(end.x(), height());
         area.lineTo(path.elementAt(0).x, height());
         area.closeSubpath();
-        QLinearGradient wash(0, r.top(), 0, height());
-        QColor tint = ink;
+        QColor tint = ink, none = ink;
         tint.setAlpha(theme::experimentalEnabled() ? 105 : 52);
-        wash.setColorAt(0, tint);
-        tint.setAlpha(0);
-        wash.setColorAt(1, tint);
-        p.fillPath(area, wash);
+        none.setAlpha(0);
+        if (theme::experimentalEnabled()) dither::fill(p, area, r.top(), height(), tint, none, theme::ground());
+        else {
+            QLinearGradient wash(0, r.top(), 0, height());
+            wash.setColorAt(0, tint);
+            wash.setColorAt(1, none);
+            p.fillPath(area, wash);
+        }
         if (theme::experimentalEnabled()) dials::glow(p, path, ink, 1.7, 0.8);
         else p.strokePath(path, QPen(ink, 1.6, Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
     }
@@ -330,21 +334,21 @@ SensorCard::SensorCard(const QString &title, const char *glyph, Sparkline::Serie
 // The light of the crest falls on the panel behind it.
 void SensorCard::paintEvent(QPaintEvent *event) {
     QFrame::paintEvent(event);
-    const QColor hue = dial_->glow();
+    QColor hue = dial_->glow();
     if (!hue.isValid() || dials::light()) return;
+    if (hue == dials::token(theme::OK) || hue == dials::token(theme::INFO)) hue = dials::token(theme::ACCENT);  // no green cast over the card
     const QPointF c = QPointF(dial_->pos()) + dial_->centre();
     const double r = dial_->size() * 0.78;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     QPainterPath face;
     face.addRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 19, 19);
-    p.setClipPath(face);
     const double most = theme::readableTint(theme::pigment(hue), 0.5);
     QRadialGradient halo(c, r);
     halo.setColorAt(0.30, dials::alpha(theme::pigment(hue), most));
     halo.setColorAt(0.62, dials::alpha(theme::pigment(hue), most * 0.45));
     halo.setColorAt(1, dials::alpha(theme::pigment(hue), 0));
-    p.fillRect(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), halo);
+    dither::fill(p, face, QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), halo, theme::ground());
 }
 
 void FactLine::paintEvent(QPaintEvent *event) {
