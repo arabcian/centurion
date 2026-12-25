@@ -1279,8 +1279,11 @@ void MainWindow::showUpdateNotes() {
 }
 
 void MainWindow::showApprovalList(bool onlyIfWaiting) {
-    presetapprovals::showList(this, [this](auto done) { collectApprovals(std::move(done)); },
-                              [this](const QString &page) { showTab(page); }, onlyIfWaiting);
+    presetapprovals::Actions actions;
+    actions.collect = [this](auto done) { collectApprovals(std::move(done)); };
+    actions.openPage = [this](const QString &page) { showTab(page); };
+    actions.approve = [this](QWidget *window, const QStringList &names, auto done) { optimize_->approveWaiting(window, names, std::move(done)); };
+    presetapprovals::showList(this, actions, onlyIfWaiting);
 }
 
 void MainWindow::collectApprovals(std::function<void(const presetapprovals::Report &)> done) {

@@ -17620,6 +17620,103 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Startup</source>
             <translation>Açılış</translation>
         </message>
+        <message><source>Measures what the settings do on this computer. Autotune weighs its proposals with the result.</source><translation>Ayarların bu bilgisayarda ne yaptığını ölçer. Otomatik ayar önerilerini bu sonuçla tartar.</translation></message>
+        <message><source>The values written at boot wait here now. Press Apply to write them.</source><translation>Açılışta yazılan değerler şimdi burada bekliyor. Yazmak için Uygula'ya bas.</translation></message>
+        <message><source>This page already has the values written at boot.</source><translation>Bu sayfada açılışta yazılan değerler zaten var.</translation></message>
+        <message><source>The kernel ranks programs inside groups of one session. This gives the group of the game the same priority, so that it also counts against the other sessions.</source><translation>Çekirdek programları oturum grupları içinde sıralar. Bu, oyunun grubuna da aynı önceliği verir; böylece öncelik diğer oturumlara karşı da sayılır.</translation></message>
+        <message><source>The group of the game gets the same priority, so that it counts against other sessions too</source><translation>Oyunun grubu da aynı önceliği alır, böylece diğer oturumlara karşı da geçerli olur</translation></message>
+        <message><source>The game's waits and frame limiters wake when they asked to, not up to 50 µs later</source><translation>Oyunun beklemeleri ve kare sınırlayıcıları istedikleri anda uyanır, 50 µs sonra değil</translation></message>
+        <message><source>Shorter gives steadier frames, too short costs throughput (kernel 6.12 or newer)</source><translation>Kısası kareleri düzgünleştirir, çok kısası iş hacmini düşürür (çekirdek 6.12 ve üstü)</translation></message>
+        <message><source>How much processor time the game gets when other programs want it too (default 100)</source><translation>Başka programlar da isterken oyunun alacağı işlemci payı (varsayılan 100)</translation></message>
+        <message><source>Pages the game never touched are packed tighter, so more memory is free afterwards</source><translation>Oyunun hiç dokunmadığı sayfalar daha sıkı paketlenir, sonrasında daha çok bellek boş kalır</translation></message>
+        <message><source>The cores never clock lower than this load asks for; costs power</source><translation>Çekirdekler bu yükün istediği saatin altına inmez; güç harcar</translation></message>
+        <message><source>A ceiling for the clock of the game; can cost much performance</source><translation>Oyunun saatine tavan koyar; çok performans kaybettirebilir</translation></message>
+        <message><source>The pages the game uses are pushed out last when memory gets tight</source><translation>Bellek daralınca oyunun kullandığı sayfalar en son boşaltılır</translation></message>
+        <message><source>Background programs cannot push the game out of this share of the cache</source><translation>Arka plan programları oyunu önbelleğin bu payından çıkaramaz</translation></message>
+        <message><source>Taken when the first game starts, given back when the last one ends</source><translation>İlk oyun başlayınca alınır, son oyun kapanınca geri verilir</translation></message>
+        <message><source>Applies the CPU curve of the scene, or the "%1" profile without a scene</source><translation>Sahnenin CPU eğrisini, sahne yoksa "%1" profilini uygular</translation></message>
+        <message><source>Applies the GPU curve of the scene, or the "%1" profile without a scene</source><translation>Sahnenin GPU eğrisini, sahne yoksa "%1" profilini uygular</translation></message>
+        <message><source>Detect games from Heroic and Bottles</source><translation>Heroic ve Bottles oyunlarını algıla</translation></message>
+        <message><source>Starts and ends game mode for them without launch options</source><translation>Oyun modunu onlar için başlatma seçeneği olmadan açıp kapatır</translation></message>
+        <message><source>NTSYNC for Wine and Proton</source><translation>Wine ve Proton için NTSYNC</translation></message>
+        <message><source>The kernel's own Windows synchronisation: less overhead in games with many threads</source><translation>Çekirdeğin kendi Windows eşzamanlaması: çok iş parçacıklı oyunlarda daha az yük</translation></message>
+        <message><source>Lutris: Configure → System options → Pre-launch script</source><translation>Lutris: Configure → System options → Pre-launch script</translation></message>
+        <message><source>Lutris: Configure → System options → Post-exit script</source><translation>Lutris: Configure → System options → Post-exit script</translation></message>
+        <message><source>Lutris: Configure → System options → Command prefix</source><translation>Lutris: Configure → System options → Command prefix</translation></message>
+        <message><source>In Steam: the properties of the game → General → Launch options. The ★ game preset is applied when the game starts and taken back when it ends.</source><translation>Steam'de: oyunun özellikleri → Genel → Başlatma seçenekleri. ★ oyun ön ayarı oyun başlayınca uygulanır, kapanınca geri alınır.</translation></message>
+        <message><source>Steam: Properties → General → Launch options</source><translation>Steam: Özellikler → Genel → Başlatma seçenekleri</translation></message>
+        <message><source>Also at boot</source><translation>Açılışta da</translation></message>
+        <message><source>Write the changed settings of this page at every start of the system too? The rest of what is written at boot stays as it is.</source><translation>Bu sayfanın değişen ayarları sistemin her açılışında da yazılsın mı? Açılışta yazılan diğer değerler olduğu gibi kalır.</translation></message>
+        <message><source>Risky settings are among them: %1. A bad value would be written before you can sign in.</source><translation>Aralarında riskli ayarlar var: %1. Kötü bir değer sen oturum açamadan yazılır.</translation></message>
+        <message><source>Write at boot</source><translation>Açılışta yaz</translation></message>
+        <message><source>The power profile changed meanwhile, so the proposal no longer fits. Work it out again.</source><translation>Bu sırada güç profili değişti, öneri artık uymuyor. Yeniden hesapla.</translation></message>
+        <message><source>Everything Centurion changed is back at its stock value.</source><translation>Centurion'un değiştirdiği her şey stok değerine döndü.</translation></message>
+        <message>
+            <source>Approve presets</source>
+            <translation>Ön ayarları onayla</translation>
+        </message>
+        <message>
+            <source>From now on scenes, game launches and shortcuts may write exactly these values without asking you. Nothing is written now. A preset whose values changed since you approved it is not ticked: look at its changes first. If you did not make them, do not approve it.</source>
+            <translation>Bundan sonra sahneler, oyun başlatma ve kısayollar tam olarak bu değerleri size sormadan yazabilir. Şu anda hiçbir şey yazılmaz. Onayınızdan sonra değerleri değişen bir ön ayar işaretli gelmez: önce değişikliklerine bakın. Onları siz yapmadıysanız onaylamayın.</translation>
+        </message>
+        <message>
+            <source>Preset and setting</source>
+            <translation>Ön ayar ve ayar</translation>
+        </message>
+        <message>
+            <source>Approved before</source>
+            <translation>Önceki onay</translation>
+        </message>
+        <message>
+            <source>approved without %1, which the safety check refused</source>
+            <translation>güvenlik denetiminin reddettiği %1 dışında onaylandı</translation>
+        </message>
+        <message>
+            <source>To approve</source>
+            <translation>Onaylanacak</translation>
+        </message>
+        <message>
+            <source>%1: drive</source>
+            <translation>%1: sürücü</translation>
+        </message>
+        <message>
+            <source>never</source>
+            <translation>hiç</translation>
+        </message>
+        <message>
+            <source>same values</source>
+            <translation>aynı değerler</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n change(s)</source>
+            <translation>
+                <numerusform>%n değişiklik</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n setting(s)</source>
+            <translation>
+                <numerusform>%n ayar</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Approve</source>
+            <translation>Onayla</translation>
+        </message>
+        <message numerus="yes">
+            <source>Approve %n preset(s)</source>
+            <translation>
+                <numerusform>%n ön ayarı onayla</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Centurion was locked meanwhile. Nothing was approved.</source>
+            <translation>Bu sırada Centurion kilitlendi. Hiçbir şey onaylanmadı.</translation>
+        </message>
+        <message>
+            <source>Another optimization operation is running. Try again when it has finished.</source>
+            <translation>Başka bir optimizasyon işlemi sürüyor. Bitince yeniden deneyin.</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -48910,14 +49007,14 @@ Kayıt kimliği: %6
         </message>
         <message>
             <source>How to approve: unlock Centurion with your PIN (the lock button at the top), then:
-• Optimizations preset: pick it in Optimizations, press Apply preset and answer Yes.
-• Startup preset: load the preset in Optimizations and press Apply at boot (administrator password).
+• Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.
+• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.
 • Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.
 • Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
 Built-in presets that you have not used are not listed.</source>
             <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
-• Optimizasyon ön ayarı: Optimizasyonlar'da seçin, Ön ayarı uygula'ya basın ve Evet deyin.
-• Açılış ön ayarı: ön ayarı Optimizasyonlar'da yükleyip Açılışta uygula'ya basın (yönetici parolası).
+• Optimizasyon ön ayarı: Ön ayarları onayla…'ya basın, değerlere bakın ve onaylayın. Bu işlem hiçbir şeyi uygulamaz.
+• Açılış ön ayarı: Optimizasyonlar → Ön ayarlar'da “Her açılışta yazılır” seçeneğini kapatıp yeniden açın (Klasik: Açılışta uygula). Yönetici parolası sorulur.
 • Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır.
 • Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
 Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
@@ -48954,6 +49051,14 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
             <source>Nothing found, but not everything could be checked.</source>
             <translation>Bekleyen bulunmadı, ancak her şey denetlenemedi.</translation>
         </message>
+        <message>
+            <source>Approve presets…</source>
+            <translation>Ön ayarları onayla…</translation>
+        </message>
+        <message>
+            <source>Approve presets</source>
+            <translation>Ön ayarları onayla</translation>
+        </message>
     </context>
     <context>
         <name>WhatsNew</name>
@@ -48966,8 +49071,68 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
             <translation>Bir daha gösterme</translation>
         </message>
         <message>
-            <source>Waiting for approval…</source>
-            <translation>Onay bekleyenler…</translation>
+            <source>Important: to do after this update</source>
+            <translation>Önemli: bu güncellemeden sonra yapılacaklar</translation>
+        </message>
+        <message>
+            <source>Review and approve…</source>
+            <translation>Gözden geçir ve onayla…</translation>
+        </message>
+        <message>
+            <source>Checking what waits for approval…</source>
+            <translation>Onay bekleyenler denetleniyor…</translation>
+        </message>
+        <message>
+            <source>Scenes, game launches and startup write only values you have approved. What is not approved is skipped, so a scene is applied only in part.</source>
+            <translation>Sahneler, oyun başlatma ve açılış yalnızca onayladığınız değerleri yazar. Onaysız olan atlanır, sahne de yalnızca kısmen uygulanır.</translation>
+        </message>
+        <message>
+            <source>Is your PIN still four digits long?</source>
+            <translation>PIN'iniz hâlâ dört haneli mi?</translation>
+        </message>
+        <message>
+            <source>Choose a new one with 6 to 12 digits, or a passphrase. The old one keeps working, but it is far easier to guess.</source>
+            <translation>6–12 haneli yeni bir PIN ya da bir parola seçin. Eskisi çalışmayı sürdürür ama tahmin edilmesi çok daha kolaydır.</translation>
+        </message>
+        <message>
+            <source>Change PIN…</source>
+            <translation>PIN'i değiştir…</translation>
+        </message>
+        <message>
+            <source>Boot presets are paused</source>
+            <translation>Açılış ön ayarları duraklatıldı</translation>
+        </message>
+        <message>
+            <source>Reason: %1. Nothing is applied at startup until you press “Resume boot presets” on Home.</source>
+            <translation>Nedeni: %1. Ana sayfada “Açılış ön ayarlarını sürdür”e basana kadar açılışta hiçbir şey uygulanmaz.</translation>
+        </message>
+        <message>
+            <source>Open Home</source>
+            <translation>Ana sayfayı aç</translation>
+        </message>
+        <message>
+            <source>Presets: %1</source>
+            <translation>Ön ayarlar: %1</translation>
+        </message>
+        <message>
+            <source>Scenes: %1</source>
+            <translation>Sahneler: %1</translation>
+        </message>
+        <message>
+            <source>Startup and CPU settings: %1</source>
+            <translation>Açılış ve CPU ayarları: %1</translation>
+        </message>
+        <message>
+            <source>Waiting for your approval. %1</source>
+            <translation>Onayınızı bekliyor. %1</translation>
+        </message>
+        <message>
+            <source>Everything is approved. Nothing to do here.</source>
+            <translation>Her şey onaylı. Burada yapılacak bir şey yok.</translation>
+        </message>
+        <message>
+            <source>Not everything could be checked. Open the list to see why.</source>
+            <translation>Her şey denetlenemedi. Nedenini görmek için listeyi açın.</translation>
         </message>
 </context>
 <context>
