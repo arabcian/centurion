@@ -35,7 +35,7 @@ struct Edid {
     QString preferredMode;
     QStringList timings;              // "2560×1600 @ 240.00 Hz"
     int rangeMin = 0, rangeMax = 0;   // range-limits descriptor (vertical, Hz)
-    int vrrMin = 0, vrrMax = 0;       // FreeSync or HDMI VRR block
+    int vrrMin = 0, vrrMax = 0;       // FreeSync, HDMI VRR or DisplayID Adaptive-Sync
     QString vrrSource;
     QStringList extensions;           // "CTA-861", "DisplayID"
     int widthCm = 0, heightCm = 0, week = 0, bitDepth = 0;  // physical size, manufacture week, bits per colour (digital inputs)

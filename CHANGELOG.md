@@ -21,6 +21,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### Fixed
 - **EDID / VRR:** a sound EDID whose DisplayID section is filled up with zeros is no longer reported as damaged; its modes and
   refresh range are shown again.
+- **EDID / VRR:** variable refresh, HDR and colour spaces are also read from DisplayID sections (Adaptive-Sync, and FreeSync and HDR blocks
+  inside them), where laptop panels declare them.
 
 ## [2026.12.1] - 2026-12-25
 
