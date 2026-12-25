@@ -298,7 +298,7 @@ fn la_probe() -> Value {
 
 /// Autonomous mode back on. Takes the stream's lock first, so it never cuts into a live stream.
 fn la_restore() -> Value {
-    let a = match LampArray::open() {
+    let mut a = match LampArray::open() {
         Ok(a) => a,
         Err(sp::Error::NotFound) => return json!({"ok": true, "present": false}),
         Err(e) => return la_err(e),
@@ -306,6 +306,7 @@ fn la_restore() -> Value {
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "a lighting stream is running"});
     }
+    a.use_host_switch();
     match a.set_autonomous(true) {
         Ok(()) => json!({"ok": true, "present": true}),
         Err(e) => la_err(e),
@@ -326,7 +327,7 @@ fn la_fill(req: &Value) -> Value {
             None => return json!({"ok": false, "error": "'seconds' must be an integer 1-30"}),
         },
     };
-    let a = match LampArray::open() {
+    let mut a = match LampArray::open() {
         Ok(a) => a,
         Err(sp::Error::NotFound) => return json!({"ok": true, "present": false}),
         Err(e) => return la_err(e),
@@ -334,6 +335,7 @@ fn la_fill(req: &Value) -> Value {
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "a lighting stream is running"});
     }
+    a.use_host_switch();
     let lamps = match a.lamps() { Ok(l) => l, Err(e) => return la_err(e) };
     let mut restore = Restore(Some(&a));
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
@@ -380,10 +382,13 @@ fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>, lamps: usize) -> Op
 }
 
 static STREAM_FD: AtomicI32 = AtomicI32::new(-1);
+static STREAM_HOST_FD: AtomicI32 = AtomicI32::new(-1);
+/// The switch and host control are renewed this often: the controller may take them back.
+const KEEP_CONTROL: Duration = Duration::from_secs(2);
 
 extern "C" fn stream_signal(sig: libc::c_int) {
     let fd = STREAM_FD.load(Ordering::SeqCst);
-    if fd >= 0 { sp::lamparray::restore_autonomous_fd(fd); }
+    if fd >= 0 { sp::lamparray::restore_autonomous_fd(fd, STREAM_HOST_FD.load(Ordering::SeqCst)); }
     unsafe { libc::_exit(128 + sig) }
 }
 
@@ -399,8 +404,9 @@ impl Drop for Restore<'_> {
 /// `lighting-helper stream`: host-driven lighting on the LampArray interface. Writes one status
 /// line ({"ok", "streaming", "lamps", "min_update_us"}, with `--layout` also "layout": [[id, x_um, y_um,
 /// key_usage], ..]), then reads frames from stdin, one per line
-/// (see `parse_frame`), and shows the newest one at most once per the controller's minimum update
-/// interval (frames arriving faster are dropped, so the colours never lag behind). Nothing is written
+/// (see `parse_frame`), and shows the newest one at the pace the controller can follow
+/// (`lamparray::FRAME_PERIOD`, and its minimum update interval of silence after every frame). Frames
+/// arriving faster are dropped, so the colours never lag behind. Nothing is written
 /// to the controller's profile store. Ends at EOF or on a bad frame, with the final status line;
 /// autonomous mode (the stored effect) comes back on return, on SIGTERM / SIGINT / SIGHUP / SIGPIPE,
 /// and on abort (panics abort in release builds). Only SIGKILL leaves the lamps as last drawn.
@@ -409,7 +415,7 @@ pub fn stream(include_layout: bool) -> Value {
         return json!({"ok":false,"error":error});
     }
     if unsafe { libc::geteuid() } != 0 { return administrator_required(); }
-    let a = match LampArray::open() { Ok(a) => a, Err(e) => return la_err(e) };
+    let mut a = match LampArray::open() { Ok(a) => a, Err(e) => return la_err(e) };
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "another lighting stream is already running"});
     }
@@ -421,6 +427,7 @@ pub fn stream(include_layout: bool) -> Value {
         Ok(positions) => positions,
         Err(e) => return la_err(e),
     };
+    status["host_switch"] = json!(a.use_host_switch());
     // pkexec supplies the caller's UID. Keep the already-open LampArray descriptor
     // and discard administrator credentials before processing any frame data.
     match drop_stream_privileges() {
@@ -430,6 +437,7 @@ pub fn stream(include_layout: bool) -> Value {
     if include_layout {
         status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y, u32::from(lamp.key)]).collect::<Vec<_>>());
     }
+    STREAM_HOST_FD.store(a.host_fd(), Ordering::SeqCst);
     STREAM_FD.store(a.raw_fd(), Ordering::SeqCst);
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGPIPE, libc::SIGABRT] {
         unsafe { libc::signal(sig, stream_signal as *const () as libc::sighandler_t); }
@@ -438,7 +446,8 @@ pub fn stream(include_layout: bool) -> Value {
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
     // HID Usage Tables §26.10.1 also requires this interval before the first
     // update after autonomous mode is disabled.
-    let mut last_update = Instant::now();
+    let mut ready = Instant::now() + interval;
+    let mut renew = Instant::now() + KEEP_CONTROL;
     crate::emit(&status);
 
     // Keep one latest frame even when the writer is faster than the controller.
@@ -460,20 +469,38 @@ pub fn stream(include_layout: bool) -> Value {
         changed.notify_one();
     });
     let (state, changed) = &*latest;
+    let mut painter = sp::lamparray::Painter::new(positions);
     let mut shown = 0u64;
     loop {
-        let mut slot = changed.wait_while(state.lock().unwrap(), |(frame, eof)| frame.is_none() && !*eof).unwrap();
-        if slot.0.is_none() { break; }
-        let remaining = interval.saturating_sub(last_update.elapsed());
-        if !remaining.is_zero() {
-            (slot, _) = changed.wait_timeout_while(slot, remaining, |(frame, _)| frame.as_ref().is_some_and(Result::is_ok)).unwrap();
-        }
-        let Some(frame) = slot.0.take() else { break; };
+        // Until something is to be sent: a frame, the strip lamps left over from the last one, or the renewal.
+        let slot = state.lock().unwrap();
+        let slot = if painter.pending() { slot } else {
+            changed.wait_timeout_while(slot, renew.saturating_duration_since(Instant::now()),
+                                       |(frame, eof)| frame.is_none() && !*eof).unwrap().0
+        };
+        // Then until the controller is ready. The reader keeps replacing the frame meanwhile.
+        let (mut slot, _) = changed.wait_timeout_while(slot, ready.saturating_duration_since(Instant::now()),
+            |(frame, eof)| !*eof && !frame.as_ref().is_some_and(Result::is_err)).unwrap();
+        let (frame, eof) = (slot.0.take(), slot.1);
         drop(slot);
-        let colors = match frame { Ok(c) => c, Err(m) => return json!({"ok": false, "error": m, "frames": shown}) };
-        if let Err(e) = a.show(&positions, &colors) { return merge(la_err(e), json!({"frames": shown})); }
-        last_update = Instant::now();
-        shown += 1;
+        match frame {
+            Some(Err(m)) => return json!({"ok": false, "error": m, "frames": shown}),
+            _ if eof => break,
+            Some(Ok(colors)) => {
+                if let Err(e) = painter.set(&colors) { return merge(la_err(e), json!({"frames": shown})); }
+                shown += 1;
+            }
+            None => {}
+        }
+        let began = Instant::now();
+        if began >= renew {
+            if let Err(e) = a.set_autonomous(false) { return merge(la_err(e), json!({"frames": shown})); }
+            renew = began + KEEP_CONTROL;
+        }
+        let reports = painter.reports();
+        if reports.is_empty() { continue; }
+        if let Err(e) = a.send(&reports) { return merge(la_err(e), json!({"frames": shown})); }
+        ready = (began + sp::lamparray::FRAME_PERIOD).max(Instant::now() + interval);
     }
     if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown})); }
     restore.0 = None;

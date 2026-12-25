@@ -11,12 +11,26 @@
 //! Report ids are the ones that controller declares; [`find`] only accepts an
 //! interface whose descriptor maps the same ids to the same LampArray usages.
 //! LampMultiUpdate is taken to carry 8 lamps, as that descriptor declares.
+//!
+//! Speed, read back from the 16AFR10H while it was being driven: a report takes 3 ms, and the
+//! controller only shows a frame when it gets idle time after it. All 319 lamps (40 reports) plus
+//! 32 ms of idle give 6.6 frames/s, the 102 keys plus 9 reports for the strips 10.3, the keys alone
+//! 12.6. Sending without a pause, or keys more than about 15 times a second, shows *fewer* frames
+//! (1.5 and 3 per second). Hence [`Painter`] and [`FRAME_PERIOD`].
 
-use super::{hid_ids, hidraw_dirs, is_spectrum_product, Error, Result, Rgb};
+use super::{feature_len, hid_ids, hidraw_dirs, is_spectrum_candidate, is_spectrum_product, Error, Result, Rgb, REPORT_ID, REPORT_LEN};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Shortest time from the start of one frame to the start of the next (see the module text).
+pub const FRAME_PERIOD: Duration = Duration::from_millis(70);
+/// Reports in one frame at most: the 13 of a full set of keys and 9 for the strips.
+const FRAME_REPORTS: usize = 22;
+/// Spectrum controller known to have the host switch.
+const HOST_SWITCH_PRODUCT: u16 = 0xC197;
 
 const ATTRIBUTES: u8 = 1; // LampArrayAttributesReport
 const LAMP_REQUEST: u8 = 2; // LampAttributesRequestReport
@@ -77,13 +91,29 @@ pub struct LampArray {
     path: PathBuf,
     count: u16,
     min_update_us: u32,
+    host: Option<File>,
+}
+
+/// Lenovo's own "the computer drives the lights" switch on the Spectrum interface. Not stored.
+/// Without it the 16AFR10H reported its stored effect as the shown colours all along.
+fn host_switch(on: bool) -> [u8; REPORT_LEN] {
+    let mut b = [0u8; REPORT_LEN];
+    b[..5].copy_from_slice(&[REPORT_ID, 0xAA, 1, 0, !on as u8]);
+    b
+}
+
+fn open_host_switch() -> Option<File> {
+    let dir = hidraw_dirs().into_iter().find(|d| {
+        hid_ids(d).is_some_and(|(v, p)| p == HOST_SWITCH_PRODUCT && is_spectrum_candidate(v, feature_len(d)))
+    })?;
+    OpenOptions::new().read(true).write(true).open(Path::new("/dev").join(dir.file_name()?)).ok()
 }
 
 impl LampArray {
     pub fn open() -> Result<Self> {
         let path = find().ok_or(Error::NotFound)?;
         let file = OpenOptions::new().read(true).write(true).open(&path)?;
-        let mut a = LampArray { file, path, count: 0, min_update_us: 0 };
+        let mut a = LampArray { file, path, count: 0, min_update_us: 0, host: None };
         let b = a.get(ATTRIBUTES, 23)?;
         a.count = u16::from_le_bytes([b[1], b[2]]);
         a.min_update_us = u32::from_le_bytes([b[19], b[20], b[21], b[22]]);
@@ -121,8 +151,39 @@ impl LampArray {
         }).collect()
     }
 
+    /// Opens the Spectrum interface for the host switch, where the keyboard has one. From then on
+    /// [`Self::set_autonomous`] works it too. Needs the rights to open that node, so call it before dropping them.
+    pub fn use_host_switch(&mut self) -> bool {
+        self.host = open_host_switch();
+        self.host.is_some()
+    }
+
+    /// Descriptor of the interface with the host switch, -1 without one.
+    pub fn host_fd(&self) -> i32 { self.host.as_ref().map_or(-1, |f| f.as_raw_fd()) }
+
+    /// A keyboard that refuses the switch is driven through LampArray alone, so no error is returned.
+    fn switch_host(&self, on: bool) {
+        let fd = self.host_fd();
+        if fd < 0 { return; }
+        // Other users hold this lock over a question and its answer; do not write in between.
+        unsafe {
+            let locked = libc::flock(fd, libc::LOCK_EX) == 0;
+            let b = host_switch(on);
+            libc::ioctl(fd, ioc(0x06, b.len()) as _, b.as_ptr());
+            if locked { libc::flock(fd, libc::LOCK_UN); }
+        }
+    }
+
     /// Off = the host drives the lamps (RAM only); on = the controller's own (Spectrum) effect.
-    pub fn set_autonomous(&self, on: bool) -> Result<()> { self.set(&control(on)) }
+    pub fn set_autonomous(&self, on: bool) -> Result<()> {
+        if !on { self.switch_host(true); }
+        let done = self.set(&control(on));
+        if on { self.switch_host(false); }
+        done
+    }
+
+    /// Sends what [`Painter::reports`] returned.
+    pub fn send(&self, reports: &[Vec<u8>]) -> Result<()> { reports.iter().try_for_each(|r| self.set(r)) }
 
     /// One frame: a colour per lamp, in lamp-id order.
     pub fn show(&self, lamps: &[Lamp], colors: &[Rgb]) -> Result<()> {
@@ -138,9 +199,89 @@ pub fn control(autonomous: bool) -> [u8; 2] { [CONTROL, autonomous as u8] }
 
 /// Autonomous mode back on through a raw fd: one ioctl, nothing else, so it is
 /// safe inside a signal handler (the stream's last resort on SIGTERM / abort).
-pub fn restore_autonomous_fd(fd: i32) {
+/// `host_fd`: [`LampArray::host_fd`], -1 = none.
+pub fn restore_autonomous_fd(fd: i32, host_fd: i32) {
     let b = control(true);
     unsafe { libc::ioctl(fd, ioc(0x06, b.len()) as _, b.as_ptr()); }
+    if host_fd >= 0 {
+        let b = host_switch(false);
+        unsafe { libc::ioctl(host_fd, ioc(0x06, b.len()) as _, b.as_ptr()); }
+    }
+}
+
+/// Turns frames into the reports worth sending: only lamps whose colour changed, every key in every
+/// frame, and the strips in turns when all of them do not fit into [`FRAME_REPORTS`].
+pub struct Painter {
+    lamps: Vec<Lamp>,
+    target: Vec<[u8; 4]>,
+    /// What the controller holds. None = not written yet.
+    sent: Vec<Option<[u8; 4]>>,
+    /// Strip lamp to begin with: the first one that did not fit last time.
+    turn: usize,
+}
+
+impl Painter {
+    pub fn new(lamps: Vec<Lamp>) -> Self {
+        let n = lamps.len();
+        Painter { lamps, target: vec![[0; 4]; n], sent: vec![None; n], turn: 0 }
+    }
+
+    /// The newest frame: a colour per lamp, in lamp-id order.
+    pub fn set(&mut self, colors: &[Rgb]) -> Result<()> {
+        if colors.len() != self.lamps.len() { return Err(Error::Range("one colour per lamp")); }
+        for ((to, lamp), color) in self.target.iter_mut().zip(&self.lamps).zip(colors) { *to = rgbi(lamp, *color); }
+        Ok(())
+    }
+
+    /// Lamps still differ from the newest frame.
+    pub fn pending(&self) -> bool { self.sent.iter().zip(&self.target).any(|(s, t)| *s != Some(*t)) }
+
+    /// The next reports, which the caller must send. Empty = the keyboard shows the newest frame.
+    pub fn reports(&mut self) -> Vec<Vec<u8>> {
+        let n = self.lamps.len();
+        let changed = |i: &usize| self.sent[*i] != Some(self.target[*i]);
+        let keys: Vec<usize> = (0..n).filter(|&i| self.lamps[i].key != 0).filter(changed).collect();
+        let strips: Vec<usize> = (0..n).map(|k| (self.turn + k) % n).filter(|&i| self.lamps[i].key == 0).filter(changed).collect();
+        let mut out = pack(&keys, &self.target);
+        let room = FRAME_REPORTS.saturating_sub(out.len()).max(1);
+        out.extend(pack(&strips, &self.target).into_iter().take(room));
+        for (_, ids) in &out {
+            for &i in ids { self.sent[i] = Some(self.target[i]); }
+        }
+        if let Some(&next) = strips.iter().find(|&&i| self.sent[i] != Some(self.target[i])) { self.turn = next; }
+        let mut out: Vec<Vec<u8>> = out.into_iter().map(|(report, _)| report).collect();
+        complete(&mut out);
+        out
+    }
+}
+
+/// Reports for `ids` with the lamps each one carries. Runs of 8+ neighbours in one colour go as a range.
+fn pack(ids: &[usize], colors: &[[u8; 4]]) -> Vec<(Vec<u8>, Vec<usize>)> {
+    let mut out = Vec::new();
+    let mut single = Vec::new();
+    let mut rest = ids;
+    while !rest.is_empty() {
+        let len = 1 + rest.windows(2).take_while(|w| w[1] == w[0] + 1 && colors[w[0]] == colors[w[1]]).count();
+        let (run, after) = rest.split_at(len);
+        rest = after;
+        if run.len() >= MULTI_LAMPS {
+            out.push((range(run[0] as u16, run[run.len() - 1] as u16, colors[run[0]]), run.to_vec()));
+        } else {
+            single.extend_from_slice(run);
+        }
+    }
+    out.extend(single.chunks(MULTI_LAMPS).map(|c| {
+        (multi(&c.iter().map(|&i| (i as u16, colors[i])).collect::<Vec<_>>()), c.to_vec())
+    }));
+    out
+}
+
+/// "Update complete" on the last report alone, so the frame shows at once.
+fn complete(reports: &mut [Vec<u8>]) {
+    if let Some(last) = reports.last_mut() {
+        let flags = if last[0] == RANGE_UPDATE { 1 } else { 2 };
+        last[flags] |= UPDATE_COMPLETE;
+    }
 }
 
 fn parse_lamp(b: &[u8]) -> Result<Lamp> {
@@ -150,27 +291,11 @@ fn parse_lamp(b: &[u8]) -> Result<Lamp> {
               levels: [b[23], b[24], b[25], b[26]], programmable: b[27] != 0 })
 }
 
-/// Reports for one frame. Runs of 8+ equal colours go as one range update, everything else as
-/// multi updates of 8 lamps; only the last report carries "update complete", so the frame shows at once.
+/// Reports for one whole frame.
 fn frame_reports(colors: &[[u8; 4]]) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut pending: Vec<(u16, [u8; 4])> = Vec::new();
-    let mut i = 0;
-    while i < colors.len() {
-        let mut j = i + 1;
-        while j < colors.len() && colors[j] == colors[i] { j += 1; }
-        if j - i >= MULTI_LAMPS {
-            out.push(range(i as u16, (j - 1) as u16, colors[i]));
-        } else {
-            pending.extend((i..j).map(|k| (k as u16, colors[k])));
-        }
-        i = j;
-    }
-    out.extend(pending.chunks(MULTI_LAMPS).map(multi));
-    if let Some(last) = out.last_mut() {
-        let flags = if last[0] == RANGE_UPDATE { 1 } else { 2 };
-        last[flags] |= UPDATE_COMPLETE;
-    }
+    let ids: Vec<usize> = (0..colors.len()).collect();
+    let mut out: Vec<_> = pack(&ids, colors).into_iter().map(|(report, _)| report).collect();
+    complete(&mut out);
     out
 }
 
@@ -297,5 +422,70 @@ mod tests {
         let r = frame_reports(&c);
         assert_eq!(r.iter().map(|m| m[1]).collect::<Vec<_>>(), vec![8, 8, 4]);
         assert_eq!(r.iter().map(|m| m[2]).collect::<Vec<_>>(), vec![0, 0, UPDATE_COMPLETE]);
+    }
+
+    /// 102 keys, 217 strip lamps, as on the 16AFR10H.
+    fn keyboard() -> Vec<Lamp> {
+        (0..319).map(|id| Lamp { id, x: 0, y: 0, z: 0, purposes: 0, key: if id < 102 { 4 } else { 0 },
+                                 levels: [255, 255, 255, 1], programmable: true }).collect()
+    }
+
+    /// Applies the reports like the controller and returns the lamps they carried.
+    fn apply(held: &mut [[u8; 4]], reports: &[Vec<u8>]) -> Vec<usize> {
+        let mut ids = Vec::new();
+        for r in reports {
+            let u16_at = |o: usize| usize::from(u16::from_le_bytes([r[o], r[o + 1]]));
+            if r[0] == RANGE_UPDATE {
+                held[u16_at(2)..=u16_at(4)].iter_mut().for_each(|c| c.copy_from_slice(&r[6..10]));
+                ids.extend(u16_at(2)..=u16_at(4));
+            } else {
+                for k in 0..r[1] as usize { let i = u16_at(3 + 2 * k); held[i].copy_from_slice(&r[19 + 4 * k..23 + 4 * k]); ids.push(i); }
+            }
+        }
+        ids
+    }
+
+    #[test]
+    fn painter_sends_all_keys_first_and_the_strips_in_turns() {
+        let mut p = Painter::new(keyboard());
+        let mut held = vec![[9; 4]; 319];
+        let mut strips = std::collections::BTreeSet::new();
+        for frame in 0..4u8 {
+            let colors: Vec<_> = (0..319).map(|i| Rgb(i as u8, 100 + frame, 1)).collect();
+            p.set(&colors).unwrap();
+            let reports = p.reports();
+            assert_eq!(reports.len(), FRAME_REPORTS);
+            assert!(reports[..21].iter().all(|r| r[2] == 0));
+            assert_eq!(reports[21][2], UPDATE_COMPLETE);
+            let ids = apply(&mut held, &reports);
+            assert!((0..102).all(|i| ids[i] == i && held[i] == p.target[i]));
+            strips.extend(ids[102..].iter().copied());
+        }
+        assert_eq!(strips.len(), 217);  // 28 reports, 9 a frame: nobody waits longer than four frames
+        // Without a new frame the rest follows, then nothing is sent any more.
+        while p.pending() { let r = p.reports(); assert!(!r.is_empty()); apply(&mut held, &r); }
+        assert_eq!(held, p.target);
+        assert!(p.reports().is_empty());
+    }
+
+    #[test]
+    fn painter_sends_only_changes() {
+        let mut p = Painter::new(keyboard());
+        let mut colors = vec![Rgb(0, 0, 0); 319];
+        p.set(&colors).unwrap();
+        assert_eq!(p.reports().len(), 2);  // black is written too: what the lamps showed before is unknown
+        assert!(!p.pending());
+        colors[5] = Rgb(1, 2, 3);
+        colors[200] = Rgb(4, 5, 6);
+        p.set(&colors).unwrap();
+        let mut held = vec![[0; 4]; 319];
+        assert_eq!(apply(&mut held, &p.reports()), [5, 200]);
+        assert!(p.set(&colors[1..]).is_err());
+    }
+
+    #[test]
+    fn host_switch_report() {
+        assert_eq!(host_switch(true)[..6], [7, 0xAA, 1, 0, 0, 0]);
+        assert_eq!(host_switch(false)[..6], [7, 0xAA, 1, 0, 1, 0]);
     }
 }
