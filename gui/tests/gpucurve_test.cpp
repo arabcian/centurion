@@ -1054,5 +1054,13 @@ int main(int argc, char **argv) {
     CHECK(pendingOp == QStringLiteral("read_gpu_curve"));
     reply({{"ok", false}});  // no real helper output file in this fixture
     if (int rc = widget()) return rc;
+    // The tab goes while nvidia-smi still runs: the process is a child that ends after ~NvidiaTab, and must not call back into it.
+    CHECK(waitFor([&] { return !a.voltageJob(); }, 3000));
+    a.load(readback(), QString::fromLatin1(UUID));
+    write("smi-mode", "slow");
+    a.live()->setChecked(false);
+    a.live()->setChecked(true);
+    CHECK(waitFor([&] { return a.voltageJob() && a.voltageJob()->state() == QProcess::Running; }, 2000));
+    delete tab;
     return EXIT_SUCCESS;
 }
