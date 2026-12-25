@@ -11,7 +11,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **More contrast in every palette.** Panels are darker and show their colour by hue, not by brightness: text keeps at least four fifths of
   the contrast the palette gives it. Before, every dark palette was lit up to the same 4.5:1 limit.
 - **The palette's own colour everywhere.** Pages and panels are lit in the accent. Green, amber and cyan stay with marks and values; as
-  page light they gave every palette a greenish or yellowish cast.
+  page light they gave every palette a greenish or yellowish cast. A yellow or lime accent does not light a cool page either: that is olive.
+- **The 20 pastel themes are now futuristic ones**: Cyan Grid, Ion Blue, Ultraviolet, Hologram, Hot Magenta, Red Shift, Infrared, Solar Flare,
+  Copper Core, Night City, Gold Circuit, Acid Lime, Matrix, Neon Mint, Aurora, Nebula, Arcade, Titanium, and two light ones, Polar Lab and White
+  Reactor. A saved pastel theme opens as its successor.
+- **The other 46 themes** keep their names and hues, with deeper surfaces, clearer text and stronger accents. Classic keeps all its palettes.
 
 ### Optimize (Experimental look)
 - **A new Optimize page** with four views on one frame that never moves: *Settings*, *Autotune*, *Presets* and *History*. Every setting

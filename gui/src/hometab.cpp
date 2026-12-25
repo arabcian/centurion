@@ -470,7 +470,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("themeGallery")); dlg.setWindowTitle(tr("Theme Gallery")); dlg.resize(712, 560);
         auto *layout = new QVBoxLayout(&dlg);
         auto *search = new QLineEdit; search->setPlaceholderText(tr("Search themes…")); search->setClearButtonEnabled(true); layout->addWidget(search);
-        auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), tr("Pastel themes")}); layout->addWidget(family);
+        auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), theme::experimentalEnabled() ? tr("Futuristic themes") : tr("Pastel themes")}); layout->addWidget(family);
         auto *list = new QListWidget; layout->addWidget(list, 1);
         list->setViewMode(QListView::IconMode); list->setMovement(QListView::Static); list->setResizeMode(QListView::Adjust);
         list->setUniformItemSizes(true); list->setMouseTracking(true); list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);

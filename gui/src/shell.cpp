@@ -33,9 +33,9 @@ void Backdrop::paintEvent(QPaintEvent *event) {
         ground.setColorAt(0, theme::backdropTop());
         ground.setColorAt(1, theme::backdropBottom());
         p.fillRect(image.rect(), ground);
-        // The light is the palette's own accent on every page. Colours that mean something (green for fine, amber for
+        // The light is the same on every page. Colours that mean something (green for fine, amber for
         // watch) laid a greenish or yellowish cast over every palette when they lit whole pages.
-        const QColor colour = theme::pigment(QColor(QString::fromLatin1(theme::ACCENT)));
+        const QColor colour = theme::pigment(theme::pageLight());
         // Pools never overlap at full strength, so each keeps the opacity the palette's text allows.
         const auto pool = [&](QPointF at, double rx, double ry, double wanted) {
             const double alpha = theme::readableTint(colour, wanted);

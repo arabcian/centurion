@@ -32,6 +32,8 @@
 #include <QStandardPaths>
 #include <QRegularExpression>
 #include <array>
+#include <iterator>
+#include <span>
 #include <QStyleFactory>
 #include <QThread>
 #include <QTimer>
@@ -45,6 +47,7 @@ struct Palette {
     //          OK   WARN DANGER DANGER_SOFT INFO PURPLE
     const char *c[19];
 };
+// Classic. The Experimental interface has palettes of its own under the same ids (studiopalettes.h).
 const Palette PALETTES[] = {
     {"graphite", "Graphite", {"#151c26", "#1f2834", "#252f3c", "#2c3644", "#333e4e", "#10161e", "#485567", "#2e3948",
         "#dfe2e6", "#b6bcc1", "#a7aeb9", "#9fbfd4", "#688da6", "#90c491", "#e3c072", "#eb9793", "#8c4a48", "#84b4d8", "#bba3e0"}},
@@ -187,6 +190,8 @@ const Palette PALETTES[] = {
     {"oled-black", "OLED Black", {"#000000", "#101010", "#181818", "#222222", "#303030", "#000000", "#414141", "#282828",
         "#dedede", "#bcbcbc", "#a0a0a0", "#9bc8b4", "#5b8873", "#a4ce9a", "#e5c78b", "#e8a19e", "#8a4846", "#99c7da", "#c5acd9"}},
 };
+#include "studiopalettes.h"
+static_assert(std::size(STUDIO_PALETTES) == std::size(PALETTES));
 QString g_current = QStringLiteral("graphite");
 const auto PLASMA_ID = QStringLiteral("plasma");
 QStringList g_activeColors;
@@ -218,13 +223,18 @@ bool plasmaSession() {
 }
 
 QStringList plasmaPalette(QStringList *sources = nullptr);
+
+std::span<const Palette> palettes() {
+    if (g_experimental) return STUDIO_PALETTES;
+    return PALETTES;
+}
 } // namespace
 
 QList<QPair<QString, QString>> themes() {
     QList<QPair<QString, QString>> out;
     if (plasmaSession())
         out.append({PLASMA_ID, QCoreApplication::translate("theme", "Follow KDE Plasma")});
-    for (const Palette &p : PALETTES) out.append({QString::fromLatin1(p.id), QString::fromUtf8(p.name)});
+    for (const Palette &p : palettes()) out.append({QString::fromLatin1(p.id), QString::fromUtf8(p.name)});
     if (validCustomPalette(settings().value(QStringLiteral("customTheme/colors")).toStringList()))
         out.append({QStringLiteral("custom"), QCoreApplication::translate("theme", "Custom palette")});
     return out;
@@ -238,7 +248,7 @@ static QStringList lookupPalette(const QString &id) {
         const auto colors = settings().value(QStringLiteral("customTheme/colors")).toStringList();
         return validCustomPalette(colors) ? colors : QStringList{};
     }
-    for (const Palette &p : PALETTES) if (id == QLatin1String(p.id)) {
+    for (const Palette &p : palettes()) if (id == QLatin1String(p.id)) {
         QStringList result;
         for (const char *c : p.c) result << QString::fromLatin1(c);
         return result;
@@ -609,6 +619,12 @@ QColor pigment(const QColor &hue) {
         if (readableOn(Rgb(deep).under(sheen, g.top * 0.6))) break;
     }
     return deep;
+}
+QColor pageLight() {
+    const QColor accent = token(ACCENT), surface = token(BG4);
+    const auto within = [](const QColor &c, int from, int to) { return c.hslHue() >= from && c.hslHue() <= to; };
+    const bool clash = !lightTheme() && within(accent, 40, 110) && (surface.hslSaturation() < 12 || !within(surface, 20, 170));
+    return clash ? surface : accent;
 }
 const char *heading() { return FG; }
 
@@ -1379,8 +1395,8 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
     const auto glassFace = [&](double top, double bottom) { return face(wash(g.light, top), wash(g.light, bottom)); };
     // A panel in the hue of what it shows, fading into plain glass. Green, amber and cyan stay with the marks and values:
     // as the colour of a whole panel they gave every palette the same greenish or yellowish cast.
-    const auto tint = [&](const char *hue, double part = 1) {
-        const QColor ink = pigment(QColor(QString::fromLatin1(hue)));
+    const auto tint = [&](const QColor &hue, double part = 1) {
+        const QColor ink = pigment(hue);
         const double a = part * readableTint(ink, isLight ? 0.24 : 0.58);
         const auto stack = [&](double under, double over) {  // glass over tint, as one colour
             const double all = 1 - (1 - under) * (1 - over);
@@ -1399,7 +1415,7 @@ QStatusBar { background: @BG0; border-top: 1px solid @BORDER_SOFT; }
         // Glass, wells and keys: light laid over whatever is behind, as strong as the palette's text allows.
         {"@GLASS_LIT", wash(g.light, isLight ? 1.0 : 0.30)}, {"@GLASS_LINE", isLight ? rgba(BORDER, 0.55) : wash(g.light, 0.13)},
         {"@GLASS_DROP", isLight ? rgba(BORDER, 0.95) : QStringLiteral("rgba(0, 0, 0, 0.38)")}, {"@GLASS", glassFace(g.top, g.bottom)}, {"@NO_FACE", QStringLiteral("transparent; alternate-background-color: transparent")},
-        {"@TINT_BAND_BAD", tint(DANGER, 0.55)}, {"@TINT_BAND", tint(INFO, 0.55)}, {"@TINT_CPU", tint(ACCENT)}, {"@TINT_GPU", tint(ACCENT)}, {"@TINT_ACCENT", tint(ACCENT)}, {"@TINT_PURPLE", tint(PURPLE)}, {"@TINT_WARN", tint(ACCENT)}, {"@TINT_DANGER", tint(DANGER)},
+        {"@TINT_BAND_BAD", tint(token(DANGER), 0.55)}, {"@TINT_BAND", tint(pageLight(), 0.55)}, {"@TINT_CPU", tint(pageLight())}, {"@TINT_GPU", tint(pageLight())}, {"@TINT_ACCENT", tint(pageLight())}, {"@TINT_PURPLE", tint(token(PURPLE))}, {"@TINT_WARN", tint(pageLight())}, {"@TINT_DANGER", tint(token(DANGER))},
         {"@PILL_OK", rgba(OK, 0.16)}, {"@PILL_WARN", rgba(WARN, 0.16)}, {"@PILL_DANGER", rgba(DANGER, 0.16)},
         {"@TOPBAR", glassFace(g.top * 0.55, g.bottom * 0.35)},
         {"@PIT_EDGE", isLight ? rgba(BORDER, 0.9) : QStringLiteral("rgba(0, 0, 0, 0.42)")},

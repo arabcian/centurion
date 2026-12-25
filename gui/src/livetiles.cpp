@@ -336,7 +336,7 @@ void SensorCard::paintEvent(QPaintEvent *event) {
     QFrame::paintEvent(event);
     QColor hue = dial_->glow();
     if (!hue.isValid() || dials::light()) return;
-    if (hue == dials::token(theme::OK) || hue == dials::token(theme::INFO)) hue = dials::token(theme::ACCENT);  // no green cast over the card
+    if (hue == dials::token(theme::OK) || hue == dials::token(theme::INFO)) hue = theme::pageLight();  // no green cast over the card
     const QPointF c = QPointF(dial_->pos()) + dial_->centre();
     const double r = dial_->size() * 0.78;
     QPainter p(this);
