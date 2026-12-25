@@ -1,4 +1,5 @@
 #include "bootadvisor.h"
+#include "knobrow.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "userhelper.h"
@@ -458,6 +459,8 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         false, false, [] { return readAll("/sys/power/mem_sleep").contains("s2idle"); }, tokenOr("mem_sleep_default=s2idle", {}));
     documented("pcie_port_pm=off", QT_TR_NOOP("Disable PCIe port power management to diagnose suspend or device availability. Battery drain can increase."), true);
 
+    if (theme::experimentalEnabled()) { arrangeStudio(); return; }
+
     // ── layout ──
     auto *outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -472,27 +475,13 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     cmdline_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     auto *service = new QPushButton(tr("Boot Service Inspector…"));
     connect(service, &QPushButton::clicked, this, [this] { inspectBootService(this); });
-    if (theme::experimentalEnabled()) {
-        auto *top = new QHBoxLayout;
-        top->addWidget(cmdline_, 1);
-        top->addWidget(service, 0, Qt::AlignTop);
-        v->addLayout(top);
-    } else {
-        v->addWidget(cmdline_);
-        v->addWidget(service);
-    }
+    v->addWidget(cmdline_);
+    v->addWidget(service);
     v->addWidget(muted(tr("Use caution with options marked ! in red. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.")));
 
     // Same column widths in every section, so names / states line up across boxes.
     QList<QLabel *> nameLabels, statusLabels;
-    QTabWidget *groups = nullptr;  // Experimental: one tab per section, the resulting command line always in view
-    if (theme::experimentalEnabled()) {
-        groups = new QTabWidget;
-        groups->setDocumentMode(!theme::experimentalEnabled());
-        groups->setMinimumHeight(160);  // its lists scroll: the command line below stays on screen
-        v->addWidget(groups, 1);
-    }
-    auto section = [&](const QString &title, const QString &tab, const QString &group) {
+    auto section = [&](const QString &title, const QString &group) {
         auto *box = new QGroupBox(title);
         auto *g = new QGridLayout(box);
         g->setHorizontalSpacing(10);
@@ -521,30 +510,16 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
             g->addWidget(it.status, row, 2, Qt::AlignTop);
             g->addWidget(why, row++, 3);
             connect(it.box, &QCheckBox::toggled, this, [this, key = it.excl, self = it.box](bool on) {
-                if (on && !key.isEmpty())
-                    for (Item &o : items_)
-                        if (o.box && o.box != self && o.excl == key) o.box->setChecked(false);
+                if (on) untickOthers(key, self);
                 updateOutput();
             });
         }
-        if (!row) delete box;
-        else if (groups) {
-            box->setTitle(QString());
-            auto *holder = new QWidget;
-            auto *l = new QVBoxLayout(holder);
-            l->setContentsMargins(0, 0, 0, 0);
-            l->addWidget(box);
-            l->addStretch(1);
-            auto *area = new QScrollArea;
-            area->setWidgetResizable(true);
-            area->setWidget(holder);
-            groups->addTab(area, tab);
-        } else v->addWidget(box);
+        if (row) v->addWidget(box); else delete box;
     };
-    section(tr("Kernel command line — latency"), tr("Latency"), "Latency");
-    section(tr("Kernel command line — performance"), tr("Performance"), "Performance");
-    section(tr("Kernel command line — stability && recovery"), tr("Stability && Recovery"), "Stability");
-    section(tr("Kernel command line — power saving"), tr("Power Saving"), "Power saving");
+    section(tr("Kernel command line — latency"), "Latency");
+    section(tr("Kernel command line — performance"), "Performance");
+    section(tr("Kernel command line — stability && recovery"), "Stability");
+    section(tr("Kernel command line — power saving"), "Power saving");
     int nameW = 0;
     for (QLabel *l : nameLabels) nameW = std::max(nameW, l->sizeHint().width());
     for (QLabel *l : nameLabels) l->setMinimumWidth(nameW);
@@ -558,7 +533,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         edit = new QPlainTextEdit;
         edit->setReadOnly(true);
         edit->setStyleSheet("font-family: monospace;");
-        edit->setMaximumHeight(groups ? 38 : 64);
+        edit->setMaximumHeight(64);
         auto *row = new QHBoxLayout;
         row->addWidget(muted(howto), 1);
         auto *copy = new QPushButton(QCoreApplication::translate("BootServiceInspector", "Copy"));
@@ -572,11 +547,77 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         tr("GRUB: append to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.  "
         "systemd-boot / UKI (installkernel, dracut): /etc/kernel/cmdline, then reinstall the kernel.  "
         "Built-in: CONFIG_CMDLINE.  Only options not already active are listed."));
-    if (!groups) v->addStretch(1);
+    v->addStretch(1);
     scroll->setWidget(page);
     outer->addWidget(scroll);
     refresh();
 }
+
+/// The same options as rows of one list, like the settings: what it is, how it stands, a switch at the right end.
+void BootAdvisor::arrangeStudio() {
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 6, 0, 0);
+    outer->setSpacing(0);
+    auto *heads = new knobs::Heads(knobs::Heads::Options);
+    auto *list = new knobs::List;
+    list->setHeads(heads);
+    QList<QWidget *> order;
+    for (const auto &[group, title] : {std::pair("Latency", tr("Latency")), std::pair("Performance", tr("Performance")),
+                                       std::pair("Stability", tr("Stability and recovery")), std::pair("Power saving", tr("Power Saving"))}) {
+        const qsizetype before = order.size();
+        for (int i = 0; i < items_.size(); ++i) {
+            Item &it = items_[i];
+            if (it.group != QLatin1String(group) || !it.applicable()) continue;
+            it.box = new QCheckBox;
+            it.row = new knobs::Row(it.box, list->host(), knobs::Columns::Option);
+            connect(it.box, &QCheckBox::toggled, this, [this, key = it.excl, self = it.box](bool on) {
+                if (on) untickOthers(key, self);
+                updateOutput();
+            });
+            connect(it.row, &knobs::Row::picked, this, [this, i](bool pressed) {
+                if (chosen_ >= 0 && items_.at(chosen_).row) items_.at(chosen_).row->setChosen(false);
+                chosen_ = i;
+                items_.at(i).row->setChosen(true);
+                if (pressed) Q_EMIT picked(); else Q_EMIT changed();
+            });
+            order << it.row;
+        }
+        if (order.size() > before) order.insert(before, list->caption(title));
+    }
+    list->arrange(order);
+    // The line that comes out of it is always in sight.
+    auto *foot = new QWidget;
+    auto *row = new QHBoxLayout(foot);
+    row->setContentsMargins(knobs::PAD, 10, knobs::PAD, 14);
+    cmdOut_ = new QPlainTextEdit;
+    cmdOut_->setReadOnly(true);
+    cmdOut_->setLineWrapMode(QPlainTextEdit::NoWrap);
+    cmdOut_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    cmdOut_->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    cmdOut_->setStyleSheet(QStringLiteral("font-family: monospace;"));
+    cmdOut_->setAccessibleName(tr("Add to the kernel command line"));
+    cmdOut_->setFixedHeight(38);
+    row->addWidget(cmdOut_);
+    outer->addWidget(heads);
+    outer->addWidget(list, 1);
+    outer->addWidget(foot);
+    refresh();
+}
+
+void BootAdvisor::untickOthers(const QString &key, const QCheckBox *self) {
+    if (key.isEmpty()) return;
+    for (Item &o : items_)
+        if (o.box && o.box != self && o.excl == key) o.box->setChecked(false);
+}
+
+std::optional<BootAdvisor::Choice> BootAdvisor::chosen() const {
+    if (chosen_ < 0) return std::nullopt;
+    const Item &it = items_.at(chosen_);
+    return Choice{it.text, it.why, it.row ? it.row->face().stock : QString(), it.caution};
+}
+QString BootAdvisor::running() { return g_cmdline.join(QLatin1Char(' ')); }
+QString BootAdvisor::addition() const { return addition_; }
+void BootAdvisor::inspectService() { inspectBootService(this); }
 
 void BootAdvisor::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
@@ -585,12 +626,25 @@ void BootAdvisor::showEvent(QShowEvent *e) {
 
 void BootAdvisor::refresh() {
     reloadCmdline();
-    cmdline_->setText(tr("Current command line:  %1").arg(g_cmdline.join(' ')));
+    if (cmdline_) cmdline_->setText(tr("Current command line:  %1").arg(g_cmdline.join(' ')));
     for (Item &it : items_) {
         if (!it.box) continue;
         const int st = it.state();
-        it.status->setText(st == 1 ? tr("✓ active") : st == 0 ? tr("not set") : tr("unknown"));
-        it.status->setStyleSheet(QStringLiteral("color: %1;").arg(st == 1 ? theme::OK : st == 0 ? theme::MUTED : theme::WARN));
+        const QString state = st == 1 ? tr("✓ active") : st == 0 ? tr("not set") : tr("unknown");
+        if (it.status) {
+            it.status->setText(state);
+            it.status->setStyleSheet(QStringLiteral("color: %1;").arg(st == 1 ? theme::OK : st == 0 ? theme::MUTED : theme::WARN));
+        }
+        if (it.row) {
+            knobs::Face face = it.row->face();
+            face.title = it.text;
+            const qsizetype end = it.why.indexOf(QStringLiteral(". "));
+            face.brief = it.why.left(end < 0 ? it.why.size() : end);
+            face.stock = state;
+            face.stockInk = st == 1 ? theme::OK : st == 0 ? theme::MUTED : theme::WARN;
+            face.caution = it.caution;
+            it.row->setFace(face);
+        }
         const QSignalBlocker b(it.box);
         // A box that was disabled (already active) or never shown starts from the suggestion; the rest keep the user's choice.
         const bool fresh = !primed_ || !it.box->isEnabled();
@@ -610,5 +664,7 @@ void BootAdvisor::updateOutput() {
         for (const QString &token : it.text.split(' ', Qt::SkipEmptyParts))
             if (!onCmdline(token) && !cmd.contains(token)) cmd << token;
     }
-    cmdOut_->setPlainText(cmd.isEmpty() ? QStringLiteral("# nothing to add") : cmd.join(' '));
+    addition_ = cmd.join(' ');
+    cmdOut_->setPlainText(cmd.isEmpty() ? QStringLiteral("# nothing to add") : addition_);
+    Q_EMIT changed();
 }

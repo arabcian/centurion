@@ -679,8 +679,7 @@ void OptimizeTab::buildUi() {
     fieldBtn->setToolTip(QCoreApplication::translate("OptimizeTab", "Import FLM or MangoHud frame-time logs from your own recorded game sessions. "
         "This does not modify hardware settings; matching A/B game sessions are needed before they affect the model."));
     connect(fieldBtn, &QPushButton::clicked, this, &OptimizeTab::importFieldData);
-    calLabel_ = studio ? new pageparts::Line : muted({});
-    if (studio) calLabel_->setProperty("role", "muted");
+    calLabel_ = muted({});
     calLabel_->setTextFormat(Qt::PlainText);
     autoRow->addWidget(autoLbl);
     autoRow->addWidget(autoGoal_);
@@ -1194,15 +1193,6 @@ QWidget *OptimizeTab::buildLaunchPage() {
     auto *v = new QVBoxLayout(page);
     v->setContentsMargins(2, 6, 2, 2);
     v->setSpacing(5);
-    // Experimental: three tabs instead of one long page.
-    QTabWidget *parts = nullptr;
-    QList<QVBoxLayout *> partLayouts;
-    const auto part = [&](const QString &title) {
-        if (!theme::experimentalEnabled()) return v;
-        partLayouts << experimentalui::pagePart(v, parts, title);
-        return partLayouts.last();
-    };
-
     auto *runBox = box(tr("Launch boost  (saved in the preset's \"run\" block)"), "box_green");
     auto *g = new QGridLayout(runBox);
     g->setHorizontalSpacing(10);
@@ -1270,7 +1260,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     g->addWidget(l3Reserve_, 10, 1);
     g->addWidget(muted(tr("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status.")), 10, 2);
     g->setColumnStretch(2, 1);
-    part(tr("Launch Boost"))->addWidget(runBox);
+    v->addWidget(runBox);
 
     // Global (tune.json), not per preset: takes effect on the next game start.
     auto *uvBox = box(tr("System at game start"), "box_purple");
@@ -1383,8 +1373,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     ntsyncState->setWordWrap(true);
     ug->addWidget(ntsyncState, 6, 2);
     ug->setColumnStretch(2, 1);
-    QVBoxLayout *startPart = part(tr("At Game Start"));
-    startPart->addWidget(uvBox);
+    v->addWidget(uvBox);
     fillGameScenes();
 
     auto *topo = box(tr("CPU topology"), "box_blue");
@@ -1393,7 +1382,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     topoLabel_->setTextFormat(Qt::RichText);
     topoLabel_->setWordWrap(true);
     tl->addWidget(topoLabel_);
-    startPart->addWidget(topo);
+    v->addWidget(topo);
 
     auto *hooks = box(tr("Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)"), "box_yellow");
     auto *hg = new QGridLayout(hooks);
@@ -1420,11 +1409,60 @@ QWidget *OptimizeTab::buildLaunchPage() {
                         "Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost "
                         "(nice, affinity) comes from the RUN prefix / WRAP.")), 4, 0, 1, 3);
     hg->setColumnStretch(1, 1);
-    part(tr("Lutris and Steam"))->addWidget(hooks);
-    if (!parts) v->addStretch();
-    // A stretch, not Qt::AlignTop on the layout: that one takes no more than the size hint and cuts wrapped notes.
-    for (QVBoxLayout *l : std::as_const(partLayouts)) l->addStretch();
+    v->addWidget(hooks);
+    v->addStretch();
     scroll->setWidget(page);
+    QWidget *shown = scroll;
+    if (studio_) {
+        // Experimental: the same controls as rows of one list, like the settings. The boxes around them go.
+        const auto name = [](const char *text) { return QCoreApplication::translate("OptimizeTab", text); };
+        const auto said = [](const QWidget *w) { return QString(w->toolTip()).replace(QLatin1Char('\n'), QLatin1Char(' ')); };
+        const QString boost = tr("Launch Boost"), start = tr("At Game Start"), stores = tr("Lutris and Steam");
+        const QString undervolt = tr("With a scene: the undervolt boxes decide whether its CPU / GPU curve is applied — unticked, "
+                                     "the scene loads without touching the curves. Without a scene: the \"%1\" curve profiles "
+                                     "are applied (CPU first, GPU 2 s later). Run by centurion-gamemode PRE / WRAP.").arg(UNDERVOLT_PROFILE);
+        const QString lutris = tr("Lutris: Configure → System options (per game or in Preferences for all games). Without a preset "
+                        "name the ★ game preset is used; append a name to pin one per game, e.g. PRE \"Competitive\". "
+                        "Game mode is reference counted: the first PRE applies, the last POST restores. Launch boost "
+                        "(nice, affinity) comes from the RUN prefix / WRAP.");
+        for (QLineEdit *command : {lutrisPre_, lutrisPost_, lutrisPrefix_, steam_}) {
+            command->setCursorPosition(0);
+            connect(command->addAction(glyphs::icon(QStringLiteral("copy")), QLineEdit::TrailingPosition), &QAction::triggered, this, [this, command] {
+                QApplication::clipboard()->setText(command->text());
+                showStatus(tr("Copied: %1").arg(command->text()), theme::OK, 3000);
+            });
+        }
+        shown = studio_->launchList({
+            {boost, name("Nice"), nice_, tr("Priority for the game process tree. -5 is a sane start; -15…-20 can starve compositor and audio."), {}, nullptr},
+            {boost, name("Also renice the autogroup"), autogroup_, tr("The kernel ranks programs inside groups of one session. This gives the group of the game the same priority, so that it also counts against the other sessions."), tr("The group of the game gets the same priority, so that it counts against other sessions too"), nullptr},
+            {boost, name("CPU affinity"), affinity_, sysinfo::isIntel()
+                ? tr("Pins the game to the P-cores (or E-cores). Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the E-cores.")
+                : tr("Pins the game to one CCD. Pair it with \"Unbound workqueue CPUs\" / \"IRQ affinity\" on the other CCD."), {}, nullptr},
+            {boost, name("Precise timers (timer slack 1 ns)"), preciseTimers_, said(preciseTimers_), tr("The game's waits and frame limiters wake when they asked to, not up to 50 µs later"), nullptr},
+            {boost, name("Time slice"), sliceUs_, tr("EEVDF slice for the game's threads (sched_setattr, kernel 6.12+). Shorter = a waking thread preempts sooner\n"
+                       "(steadier frame pacing); too short costs throughput. No effect under sched_ext or Project C. Needs RUN / WRAP."), tr("Shorter gives steadier frames, too short costs throughput (kernel 6.12 or newer)"), nullptr},
+            {boost, name("Game CPU share"), gameShare_, tr("The game runs in its own cgroup with this cpu.weight against everything else (default 100): background work\n"
+                       "(builds, indexers) keeps running but yields. Needs cgroup v2 with the cpu controller; removed when game mode ends."), tr("How much processor time the game gets when other programs want it too (default 100)"), nullptr},
+            {boost, name("Recompress cold zram pages after the game"), zramRecompress_, said(zramRecompress_), tr("Pages the game never touched are packed tighter, so more memory is free afterwards"), nullptr},
+            {boost, name("Game uclamp minimum"), uclampMin_, tr("Minimum scheduler utilization for the game. Raising it can increase power use."), tr("The cores never clock lower than this load asks for; costs power"), nullptr},
+            {boost, name("Game uclamp maximum"), uclampMax_, tr("Caps scheduler utilization, which can sharply reduce performance. The frequency depends on the CPU driver, governor and workload."), tr("A ceiling for the clock of the game; can cost much performance"), nullptr},
+            {boost, name("Protect game memory"), memoryLow_, tr("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required."), tr("The pages the game uses are pushed out last when memory gets tight"), nullptr},
+            {boost, name("Reserve L3 cache for the game"), l3Reserve_, tr("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status."),
+                tr("Background programs cannot push the game out of this share of the cache"), nullptr},
+            {start, name("Scene"), gameScene_, said(gameScene_), tr("Taken when the first game starts, given back when the last one ends"), gameSceneNote_},
+            {start, name("Undervolt CPU"), uvCpu_, undervolt, tr("Applies the CPU curve of the scene, or the \"%1\" profile without a scene").arg(UNDERVOLT_PROFILE), uvInfo_},
+            {start, name("Undervolt GPU"), uvGpu_, undervolt, tr("Applies the GPU curve of the scene, or the \"%1\" profile without a scene").arg(UNDERVOLT_PROFILE), nullptr},
+            {start, tr("Detect games from Heroic and Bottles"), detectLaunchers_, said(detectLaunchers_), tr("Starts and ends game mode for them without launch options"), nullptr},
+            {start, tr("NTSYNC for Wine and Proton"), ntsync, said(ntsync), tr("The kernel's own Windows synchronisation: less overhead in games with many threads"), ntsyncState},
+            {stores, tr("Lutris pre-game script"), lutrisPre_, lutris, tr("Lutris: Configure → System options → Pre-launch script"), nullptr},
+            {stores, tr("Lutris post-game script"), lutrisPost_, lutris, tr("Lutris: Configure → System options → Post-exit script"), nullptr},
+            {stores, tr("Lutris command prefix"), lutrisPrefix_, lutris, tr("Lutris: Configure → System options → Command prefix"), nullptr},
+            {stores, tr("Steam launch options"), steam_, tr("In Steam: the properties of the game → General → Launch options. The ★ game preset is applied when the game starts and taken back when it ends."),
+                tr("Steam: Properties → General → Launch options"), nullptr}});
+        topoLabel_->setParent(shown);
+        topoLabel_->hide();
+        delete scroll;
+    }
 
     auto onRun = [this] { updateLaunchPreview(); };
     connect(nice_, &QSpinBox::valueChanged, this, onRun);
@@ -1454,7 +1492,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     connect(uvCpu_, &QCheckBox::toggled, this, &OptimizeTab::saveUndervolt);
     connect(uvGpu_, &QCheckBox::toggled, this, &OptimizeTab::saveUndervolt);
     connect(gameScene_, &QComboBox::activated, this, &OptimizeTab::saveUndervolt);
-    return scroll;
+    return shown;
 }
 
 OptimizeTab::GameLaunch OptimizeTab::gameLaunch() {
@@ -1549,7 +1587,7 @@ void OptimizeTab::updateGameSceneNote() {
                     : key == QLatin1String("before") ? tr("command before apply") : tr("command after success"));
     gameSceneNote_->setText(options.isEmpty() ? QString()
         : tr("Not applied at game start, only from the Centurion window: %1. The scene is then shown as partly applied.").arg(options.join(QStringLiteral(", "))));
-    gameSceneNote_->setVisible(!options.isEmpty());
+    gameSceneNote_->setVisible(!studio_ && !options.isEmpty());  // Experimental shows it beside the list
 }
 
 void OptimizeTab::updateLaunchPreview() {
@@ -4021,7 +4059,8 @@ void OptimizeTab::refreshCalibrationStatus() {
     } else if (!flag.isEmpty()) t = tr("calibration scheduled for the next boot (%1 × %2 min)").arg(flag.value("sessions").toInt()).arg(flag.value("budget").toDouble(), 0, 'f', 0);
     else if (state == QLatin1String("done") || state == QLatin1String("incomplete") || state == QLatin1String("stopped"))
         t = tr("boot calibration %1: %2 of %3 session(s)").arg(state).arg(st.value("done").toInt()).arg(st.value("sessions").toInt());
-    else t = tr("Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.");
+    else t = studio_ ? tr("Measures what the settings do on this computer. Autotune weighs its proposals with the result.")
+                     : tr("Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.");
     calLabel_->setText(t);
 }
 

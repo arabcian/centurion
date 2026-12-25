@@ -871,7 +871,10 @@ drift re-apply send the same full set.
 checked rows (validated by root) in `/etc/centurion/tune-boot.json`.
 
 **The Experimental page** (`optimizestudio.{h,cpp}`, `optimizeviews.cpp`, `knobrow.*`, `tunerail.*`, `knobcatalog.h`) shows the rows of
-`OptimizeTab` in four views; editors, presets and requests stay in `optimizetab.cpp`, which the Classic look uses alone. Requests to
+`OptimizeTab` in four views; editors, presets and requests stay in `optimizetab.cpp`, which the Classic look uses alone. All views, and
+the pages *Game Launch*, *Boot Options*, *Calibration* and *Game measurements*, keep one frame: a 34 px row (search, tabs, one key or switch
+of the view), then list, rows and side panel; the names of the columns stand at one height, the effects are the last 272 px of a list
+(`knobs::EFFECTS`), and `head()` starts every side panel. Titles are 11 pt, texts beside them `knobs::smallFont()`. Requests to
 `tune-helper` / `tune-profile-helper` that it adds:
 
 | Request | Meaning |

@@ -31,7 +31,7 @@ static bool sameEffects(const effectwords::Effects &a, const effectwords::Effect
 }
 bool Known::operator==(const Known &o) const { return kind == o.kind && sameEffects(effects, o.effects); }
 bool Face::operator==(const Face &o) const {
-    return title == o.title && brief == o.brief && stock == o.stock && live == o.live && caution == o.caution && staged == o.staged
+    return title == o.title && brief == o.brief && stock == o.stock && stockInk == o.stockInk && live == o.live && caution == o.caution && staged == o.staged
         && chosen == o.chosen && undo == o.undo && dim == o.dim && known == o.known;
 }
 
@@ -51,7 +51,8 @@ void paintVerdict(QPainter &p, const QRectF &cell, const std::optional<Verdict> 
     }
     const QColor ink = dials::token(v->arrows > 0 ? theme::OK : theme::WARN);
     if (chip) {
-        const QRectF pill(c.x() - 22, c.y() - 10, 44, 20);
+        const double w = std::min(44.0, cell.width() - 6);  // neighbours keep a gap
+        const QRectF pill(c.x() - w / 2, c.y() - 10, w, 20);
         p.setPen(QPen(dials::alpha(ink, 0.38), 1));
         p.setBrush(dials::alpha(ink, 0.13));
         p.drawRoundedRect(pill, 10, 10);
@@ -90,23 +91,24 @@ QString spoken(const Known &known) {
     return parts.join(QStringLiteral(", "));
 }
 
-Columns Columns::setting(int width) {
+Columns Columns::setting(int width, Kind kind) {
     Columns c;
-    c.undo = 44;
-    if (width >= 1000) { c.stock = 130; c.value = 330; c.editor = 202; c.effects = 316; }
-    else if (width >= 780) { c.stock = 96; c.value = 250; c.editor = 168; c.effects = 216; c.undo = 40; }
-    else { c.value = 214; c.editor = 150; c.effects = width >= 600 ? 180 : 0; c.undo = 36; }
+    if (kind == Option) { c.stock = width >= 560 ? 120 : 0; c.value = c.editor = 40; return c; }
+    if (kind == Launch) { c.value = c.editor = width >= 780 ? 300 : width >= 560 ? 220 : 170; return c; }
+    if (width >= 1000) { c.stock = 116; c.value = 300; c.editor = 202; c.effects = EFFECTS; c.undo = 48; }
+    else if (width >= 780) { c.stock = 84; c.value = 190; c.editor = 156; c.effects = 216; c.undo = 46; }
+    else { c.value = 200; c.editor = 150; c.effects = width >= 600 ? 180 : 0; c.undo = c.effects ? 46 : 36; }
     return c;
 }
 
 Columns Columns::change_(int width, bool switches, bool tags) {
     Columns c;
-    c.take = switches ? 35 : 0;
-    c.cells = width >= 1200 ? 232 : width >= 760 ? 176 : width >= 560 ? 150 : 0;
+    c.take = switches ? 40 : 0;
+    c.cells = width >= 1000 ? EFFECTS : width >= 760 ? 216 : width >= 560 ? 180 : 0;
     c.tag = tags && width >= 640 ? 90 : 0;
     const int rest = width - 2 * PAD - c.take - c.cells - c.tag;
-    c.why = rest >= 700 ? rest * 38 / 100 : 0;
-    c.change = std::min(270, (rest - c.why) * 45 / 100);
+    c.why = rest >= 680 ? rest * 37 / 100 : 0;
+    c.change = std::min(250, (rest - c.why) * 43 / 100);
     c.title = rest - c.why - c.change;
     return c;
 }
@@ -114,7 +116,7 @@ Columns Columns::change_(int width, bool switches, bool tags) {
 int rowHeight(const QWidget *w) { return std::max(48, 2 * w->fontMetrics().height() + 14); }
 
 static QFont strongFont(const QWidget *w) { QFont f = w->font(); f.setWeight(QFont::DemiBold); return f; }
-static QFont smallFont(const QWidget *w) { QFont f = w->font(); if (f.pointSizeF() > 0) f.setPointSizeF(f.pointSizeF() * 0.89); return f; }
+QFont smallFont(const QWidget *w) { QFont f = w->font(); if (f.pointSizeF() > 0) f.setPointSizeF(f.pointSizeF() * 0.89); return f; }
 
 /// The ground of a row: a wash when it holds a change or lies under the pointer, a frame when it is the chosen one.
 static void paintGround(QPainter &p, const QRect &rect, bool staged, bool hovered, bool chosen, bool focused) {
@@ -135,8 +137,8 @@ static void paintGround(QPainter &p, const QRect &rect, bool staged, bool hovere
     p.setBrush(Qt::NoBrush);
 }
 
-static void paintPill(QPainter &p, const QRectF &cell, const QString &text, const QColor &ink, bool left) {
-    const double w = p.fontMetrics().horizontalAdvance(text) + 18, h = p.fontMetrics().height() + 5;
+static void paintPill(QPainter &p, const QRectF &cell, const QString &text, const QColor &ink, bool left, double least = 0) {
+    const double w = std::max(least, p.fontMetrics().horizontalAdvance(text) + 18.0), h = p.fontMetrics().height() + 5;
     const QRectF pill(left ? cell.x() : cell.center().x() - w / 2, cell.center().y() - h / 2, std::min(w, cell.width()), h);
     p.setPen(Qt::NoPen);
     p.setBrush(dials::alpha(ink, 0.15));
@@ -148,13 +150,17 @@ static void paintPill(QPainter &p, const QRectF &cell, const QString &text, cons
 
 // ── a setting ───────────────────────────────────────────────────────────────
 
-Row::Row(QWidget *editor, QWidget *parent) : QWidget(parent), editor_(editor), undo_(new QPushButton(this)) {
+Row::Row(QWidget *editor, QWidget *parent, Columns::Kind kind) : QWidget(parent), editor_(editor), undo_(new QPushButton(this)), kind_(kind) {
     setFixedHeight(rowHeight(this));
     setAttribute(Qt::WA_Hover);
     editor_->setParent(this);
     editor_->setFocusPolicy(Qt::StrongFocus);
     editor_->installEventFilter(this);
     for (QWidget *inner : editor_->findChildren<QWidget *>()) inner->installEventFilter(this);
+    // The column decides the width. A drop-down that follows its content makes itself narrower a moment after every new list.
+    if (auto *combo = qobject_cast<QComboBox *>(editor_)) combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    editor_->setMinimumWidth(0);
+    editor_->setMaximumWidth(QWIDGETSIZE_MAX);
     undo_->setObjectName(QStringLiteral("knobUndo"));
     undo_->setIcon(glyphs::icon(QStringLiteral("undo")));
     undo_->setFlat(true);
@@ -191,10 +197,11 @@ void Row::setChosen(bool on) {
 }
 
 void Row::place() {
-    const Columns c = Columns::setting(width());
-    const int right = width() - PAD - c.undo - c.effects;
-    editor_->setGeometry(right - 18 - c.editor, (height() - theme::CONTROL_H) / 2, c.editor, theme::CONTROL_H);
-    undo_->setGeometry(width() - PAD - 30, (height() - 30) / 2, 30, 30);
+    // The way back stands beside the value it changes; the effects end where they end in the other lists.
+    const Columns c = Columns::setting(width(), kind_);
+    const int effects = width() - PAD - c.effects;
+    editor_->setGeometry(effects - c.undo - c.editor, (height() - theme::CONTROL_H) / 2, c.editor, theme::CONTROL_H);
+    undo_->setGeometry(effects - c.undo + 6, (height() - 30) / 2, 30, 30);
 }
 void Row::resizeEvent(QResizeEvent *) { place(); }
 void Row::mousePressEvent(QMouseEvent *e) { if (e->button() == Qt::LeftButton) Q_EMIT picked(true); }
@@ -212,11 +219,11 @@ bool Row::eventFilter(QObject *watched, QEvent *e) {
 
 bool Row::event(QEvent *e) {
     if (e->type() == QEvent::ToolTip) {
-        const Columns c = Columns::setting(width());
-        const int x = static_cast<QHelpEvent *>(e)->pos().x(), effects = width() - PAD - c.undo - c.effects;
+        const Columns c = Columns::setting(width(), kind_);
+        const int x = static_cast<QHelpEvent *>(e)->pos().x(), effects = width() - PAD - c.effects;
         QString text;
-        if (x >= effects && x < effects + c.effects) text = spoken(face_.known);
-        else if (x < effects - c.value - c.stock) text = face_.title + QLatin1Char('\n') + face_.brief;
+        if (c.effects && x >= effects) text = spoken(face_.known);
+        else if (kind_ != Columns::Tuning || x < effects - c.undo - c.value - c.stock) text = face_.title + QLatin1Char('\n') + face_.brief;
         else text = tr("Stock: %1\nNow: %2").arg(face_.stock.isEmpty() ? tr("unknown") : face_.stock, face_.live.isEmpty() ? tr("unknown") : face_.live);
         QToolTip::showText(static_cast<QHelpEvent *>(e)->globalPos(), text, this);
         return true;
@@ -230,8 +237,8 @@ void Row::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     paintGround(p, rect(), face_.staged, underMouse(), face_.chosen, false);
     if (face_.dim) p.setOpacity(0.55);
-    const Columns c = Columns::setting(width());
-    const double effectX = width() - PAD - c.undo - c.effects, valueX = effectX - c.value, stockX = valueX - c.stock;
+    const Columns c = Columns::setting(width(), kind_);
+    const double effectX = width() - PAD - c.effects, editorX = effectX - c.undo - c.editor, valueX = effectX - c.undo - c.value, stockX = valueX - c.stock;
     const QFont strong = strongFont(this), small = smallFont(this);
     const double room = stockX - PAD - 14, line = height() / 2.0;
     p.setFont(strong);
@@ -245,12 +252,14 @@ void Row::paintEvent(QPaintEvent *) {
     p.drawText(QRectF(PAD, line + 1, room, 17), Qt::AlignLeft | Qt::AlignVCenter, QFontMetricsF(small).elidedText(face_.brief, Qt::ElideRight, room));
     p.setFont(font());
     const QFontMetricsF fm(font());
-    const double stockRoom = face_.staged ? c.stock - 8 : c.stock + c.value - c.editor - 26;  // up to where the running value stands
-    if (c.stock) p.drawText(QRectF(stockX, 0, stockRoom, height()), Qt::AlignLeft | Qt::AlignVCenter, fm.elidedText(face_.stock.isEmpty() ? QStringLiteral("—") : face_.stock, Qt::ElideRight, stockRoom));
-    if (face_.staged) {
-        const double w = c.value - c.editor - 26;
+    const double stockRoom = face_.staged ? c.stock - 8 : editorX - stockX - 12;  // up to where the running value stands
+    if (face_.stockInk) p.setPen(dials::token(face_.stockInk));
+    const QString stock = fm.elidedText(face_.stock.isEmpty() ? QStringLiteral("—") : face_.stock, Qt::ElideRight, stockRoom);
+    if (c.stock) p.drawText(QRectF(stockX, 0, stockRoom, height()), Qt::AlignLeft | Qt::AlignVCenter, stock);
+    if (face_.staged) {  // the running value may use what the stock value leaves free
+        const double from = c.stock ? std::min(valueX, stockX + fm.horizontalAdvance(stock) + 14) : valueX, w = editorX - from - 8;
         p.setPen(dials::token(theme::FG_DIM));
-        p.drawText(QRectF(valueX, 0, w, height()), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(face_.live.isEmpty() ? QStringLiteral("?") : face_.live, Qt::ElideRight, w - 20) + QStringLiteral(" →"));
+        p.drawText(QRectF(from, 0, w, height()), Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(face_.live.isEmpty() ? QStringLiteral("?") : face_.live, Qt::ElideRight, w - 20) + QStringLiteral(" →"));
     }
     if (c.effects) { p.setFont(small); paintKnown(p, QRectF(effectX, 0, c.effects, height()), face_.known); }
 }
@@ -346,13 +355,15 @@ void ChangeRow::paintEvent(QPaintEvent *) {
 
 // ── an event ────────────────────────────────────────────────────────────────
 
+static constexpr int EVENT_TEXT = 94, EVENT_TAG = 116;  // where the text starts; every result is a pill of one width
+
 EventRow::EventRow(const EventFace &face, QWidget *parent) : QAbstractButton(parent), face_(face) {
     setAttribute(Qt::WA_Hover);
     setFocusPolicy(Qt::StrongFocus);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAccessibleName(QStringList{face.time, face.title, face.detail, face.tag}.join(QStringLiteral(", ")));
 }
-QSize EventRow::sizeHint() const { return {400, std::max(56, rowHeight(this) + 6)}; }
+QSize EventRow::sizeHint() const { return {400, rowHeight(this)}; }
 void EventRow::setChosen(bool on) { if (chosen_ != on) { chosen_ = on; update(); } }
 void EventRow::paintEvent(QPaintEvent *) {
     QPainter p(this);
@@ -360,18 +371,39 @@ void EventRow::paintEvent(QPaintEvent *) {
     paintGround(p, rect(), false, underMouse(), chosen_, hasFocus() && !chosen_);
     const double line = height() / 2.0;
     p.setPen(dials::token(theme::FG_DIM));
-    p.drawText(QRectF(PAD, 0, 60, height()), Qt::AlignLeft | Qt::AlignVCenter, face_.time);
-    dials::tile(p, QRectF(PAD + 66, line - 15, 30, 30), face_.glyph, glyphs::ink(face_.glyph));
-    const bool tags = width() >= 520;
-    const double x = PAD + 110, tagX = tags ? width() - PAD - std::min(230.0, width() * 0.2) : width() - PAD, room = tagX - x - 12;
+    p.drawText(QRectF(PAD, 0, 48, height()), Qt::AlignLeft | Qt::AlignVCenter, face_.time);
+    dials::tile(p, QRectF(PAD + 52, line - 15, 30, 30), face_.glyph, glyphs::ink(face_.glyph));
+    const double tag = width() >= 520 ? EVENT_TAG : 0, x = PAD + EVENT_TEXT, room = width() - PAD - tag - x - 12;
     p.setFont(strongFont(this));
     p.setPen(dials::token(theme::FG));
-    p.drawText(QRectF(x, line - 19, room, 19), Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(face_.title, Qt::ElideRight, int(room)));
+    p.drawText(QRectF(x, line - 18, room, 19), Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(face_.title, Qt::ElideRight, int(room)));
     p.setFont(smallFont(this));
     p.setPen(dials::token(theme::MUTED));
     p.drawText(QRectF(x, line + 1, room, 17), Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(face_.detail, Qt::ElideRight, int(room)));
-    if (tags && !face_.tag.isEmpty())
-        paintPill(p, QRectF(tagX, 0, width() - PAD - tagX, height()), face_.tag, dials::token(face_.tone == EventFace::Good ? theme::OK : face_.tone == EventFace::Warn ? theme::WARN : theme::MUTED), true);
+    if (tag && !face_.tag.isEmpty())
+        paintPill(p, QRectF(width() - PAD - tag, 0, tag, height()), face_.tag, dials::token(face_.tone == EventFace::Good ? theme::OK : face_.tone == EventFace::Warn ? theme::WARN : theme::MUTED), false, tag);
+}
+
+// ── a game ──────────────────────────────────────────────────────────────────
+
+ScoreRow::ScoreRow(const ScoreFace &face, QWidget *parent) : QWidget(parent), face_(face) {
+    setFixedHeight(rowHeight(this));
+    setAccessibleName(QStringList{face.title, face.detail, face.scores[0], face.scores[1], face.scores[2]}.join(QStringLiteral(", ")));
+}
+int ScoreRow::column(int width) { return width >= 900 ? 170 : width >= 600 ? 120 : 90; }
+void ScoreRow::paintEvent(QPaintEvent *) {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    paintGround(p, rect(), false, false, false, false);
+    const double column = ScoreRow::column(width()), room = width() - 2 * PAD - 3 * column - 12, line = height() / 2.0;
+    p.setFont(strongFont(this));
+    p.setPen(dials::token(theme::FG));
+    p.drawText(QRectF(PAD, line - 18, room, 19), Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(face_.title, Qt::ElideRight, int(room)));
+    for (int i = 0; i < 3; ++i)
+        p.drawText(QRectF(width() - PAD - (3 - i) * column, 0, column, height()), Qt::AlignCenter, p.fontMetrics().elidedText(face_.scores[std::size_t(i)], Qt::ElideRight, int(column) - 8));
+    p.setFont(smallFont(this));
+    p.setPen(dials::token(theme::MUTED));
+    p.drawText(QRectF(PAD, line + 1, room, 17), Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(face_.detail, Qt::ElideRight, int(room)));
 }
 
 // ── the names over the columns ──────────────────────────────────────────────
@@ -395,12 +427,13 @@ void Heads::setMissing(bool on, std::function<void()> calibrate) {
 void Heads::place() {
     if (!missing_) return;
     const int w = std::min(span() / 2, missing_->sizeHint().width() + 8);
-    missing_->setGeometry(span() - PAD - w, 0, w, height());
+    missing_->setGeometry(inset_ + span() - PAD - w, 0, w, height());
 }
 void Heads::resizeEvent(QResizeEvent *) { place(); }
 
 void Heads::paintEvent(QPaintEvent *) {
     QPainter p(this);
+    p.translate(inset_, 0);
     p.setFont(smallFont(this));
     p.setPen(dials::token(theme::MUTED));
     const auto put = [&p, this](double x, double w, const QString &text, Qt::Alignment side = Qt::AlignLeft) {
@@ -411,13 +444,28 @@ void Heads::paintEvent(QPaintEvent *) {
         if (missing) return;
         for (int i = 0; i < 4; ++i) put(x + i * w / 4, w / 4, effectwords::objective(i), Qt::AlignHCenter);
     };
-    if (kind_ == Settings) {
-        const Columns c = Columns::setting(span());
-        const double effectX = span() - PAD - c.undo - c.effects, valueX = effectX - c.value;
-        put(PAD, valueX - c.stock - PAD, tr("Setting"));
-        put(valueX - c.stock, c.stock, tr("Stock"));
-        put(effectX - 18 - c.editor, c.editor, tr("Value"));
+    if (kind_ == Settings || kind_ == Launch || kind_ == Options) {
+        const Columns c = Columns::setting(span(), kind_ == Settings ? Columns::Tuning : kind_ == Launch ? Columns::Launch : Columns::Option);
+        const double effectX = span() - PAD - c.effects, valueX = effectX - c.undo - c.value;
+        put(PAD, valueX - c.stock - PAD, kind_ == Options ? tr("Option") : tr("Setting"));
+        put(valueX - c.stock, c.stock, kind_ == Options ? tr("State") : tr("Stock"));
+        put(effectX - c.undo - c.editor, c.editor, kind_ == Options ? tr("Add") : tr("Value"));
         objectives(effectX, c.effects);
+        return;
+    }
+    if (kind_ == Events) {
+        const int tag = span() >= 520 ? EVENT_TAG : 0;
+        put(PAD, 48, tr("Time"));
+        put(PAD + EVENT_TEXT, span() - 2 * PAD - tag - EVENT_TEXT, tr("What happened"));
+        put(span() - PAD - tag, tag, tr("Result"), Qt::AlignHCenter);
+        return;
+    }
+    if (kind_ == Scores) {
+        const int column = ScoreRow::column(span());
+        put(PAD, span() - 2 * PAD - 3 * column, tr("Game"));
+        put(span() - PAD - 3 * column, column, tr("Frame time shorter by"), Qt::AlignHCenter);
+        put(span() - PAD - 2 * column, column, tr("Slowest 1% shorter by"), Qt::AlignHCenter);
+        put(span() - PAD - column, column, tr("Steadier by"), Qt::AlignHCenter);
         return;
     }
     const Columns c = Columns::change_(span(), kind_ == Changes, kind_ == Changes);
@@ -436,18 +484,14 @@ void Heads::paintEvent(QPaintEvent *) {
 
 // ── the list ────────────────────────────────────────────────────────────────
 
-List::List(QWidget *parent) : QScrollArea(parent), host_(new QWidget), column_(new QVBoxLayout(host_)) {
-    setFrameShape(QFrame::NoFrame);
-    setWidgetResizable(true);
-    setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    // The bar keeps its place: a list that grows must not move the columns.
-    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
-    column_->setContentsMargins(0, 0, 0, 0);
-    column_->setSpacing(0);
-    column_->addStretch(1);
-    setWidget(host_);
-    verticalScrollBar()->setProperty("idle", true);  // nothing to scroll: no handle
-    connect(verticalScrollBar(), &QScrollBar::rangeChanged, this, [bar = verticalScrollBar()](int, int max) {
+void steadyBar(QScrollArea *area) {
+    area->setFrameShape(QFrame::NoFrame);
+    area->setWidgetResizable(true);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    QScrollBar *bar = area->verticalScrollBar();
+    bar->setProperty("idle", true);  // nothing to scroll: no handle
+    QObject::connect(bar, &QScrollBar::rangeChanged, area, [bar](int, int max) {
         if (bar->property("idle").toBool() == (max == 0)) return;
         bar->setProperty("idle", max == 0);
         bar->style()->unpolish(bar);
@@ -455,9 +499,20 @@ List::List(QWidget *parent) : QScrollArea(parent), host_(new QWidget), column_(n
     });
 }
 
+List::List(QWidget *parent) : QScrollArea(parent), host_(new QWidget), column_(new QVBoxLayout(host_)) {
+    steadyBar(this);
+    column_->setContentsMargins(0, 0, 0, 0);
+    column_->setSpacing(0);
+    column_->addStretch(1);
+    setWidget(host_);
+}
+
 void List::resizeEvent(QResizeEvent *e) {
     QScrollArea::resizeEvent(e);
-    if (heads_) heads_->setInset(width() - viewport()->width());
+    // What the bar takes at the right is left free at the left too, so the rows stand in the middle of the panel.
+    const int bar = width() - viewport()->width();
+    column_->setContentsMargins(bar, 0, 0, 0);
+    if (heads_) heads_->setInset(bar);
 }
 
 void List::arrange(const QList<QWidget *> &order) {
@@ -466,7 +521,14 @@ void List::arrange(const QList<QWidget *> &order) {
     const QSet<QWidget *> keep(order.begin(), order.end());
     for (QWidget *w : std::as_const(shown_)) { column_->removeWidget(w); if (!keep.contains(w)) w->hide(); }
     int at = 0;
-    for (QWidget *w : order) { column_->insertWidget(at++, w); w->show(); }
+    bool alone = false;  // a picture and its sentence take the whole height
+    for (QWidget *w : order) {
+        const bool picture = w->property("alone").toBool();
+        column_->insertWidget(at++, w, picture ? 1 : 0);
+        alone = alone || picture;
+        w->show();
+    }
+    column_->setStretch(column_->count() - 1, alone ? 0 : 1);
     shown_ = order;
     host_->setUpdatesEnabled(true);
 }
@@ -488,26 +550,29 @@ QWidget *List::caption(const QString &text) {
     }
     return w;
 }
-QWidget *List::empty(const QString &glyph, const QString &text) {
-    QWidget *&w = texts_[QLatin1Char('!') + glyph + text];
+QWidget *List::empty(const QString &glyph, const QString &text, const QString &note) {
+    QWidget *&w = texts_[QLatin1Char('!') + glyph + text + note];
     if (!w) {
         w = new QWidget(host_);
-        w->setMinimumHeight(340);
+        w->setProperty("alone", true);
         auto *column = new QVBoxLayout(w);
         column->setSpacing(14);
-        auto *l = new QLabel(text);
-        l->setTextFormat(Qt::PlainText);
-        l->setProperty("role", "sensorName");
-        l->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
-        l->setWordWrap(true);
-        l->setMaximumWidth(560);
-        auto *middle = new QHBoxLayout;
-        middle->addStretch(1);
-        middle->addWidget(l, 100);
-        middle->addStretch(1);
         column->addStretch(1);
         column->addWidget(new dials::GlyphTile(glyph, 56), 0, Qt::AlignHCenter);
-        column->addLayout(middle);
+        for (const auto &[words, role] : {std::pair(text, "sensorName"), std::pair(note, "muted")}) {
+            if (words.isEmpty()) continue;
+            auto *l = new QLabel(words);
+            l->setTextFormat(Qt::PlainText);
+            l->setProperty("role", role);
+            l->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+            l->setWordWrap(true);
+            l->setMaximumWidth(560);
+            auto *middle = new QHBoxLayout;
+            middle->addStretch(1);
+            middle->addWidget(l, 100);
+            middle->addStretch(1);
+            column->addLayout(middle);
+        }
         column->addStretch(1);
     }
     return w;
