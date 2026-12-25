@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+## [2026.12.1] - 2026-12-25
+
+### What's New and approvals
+- **What's New** covers the last week and opens with what has to be done after the update: a box above the notes says what waits for
+  approval right now, leads to the list and to a new PIN, and says when the boot presets are paused. The notes explain why approval
+  matters, how it is done, and the other steps: a longer PIN, a restart for the boot services, an old copy of the polkit rules.
+- **Approve presets…** in the list of what waits: shows every value of the waiting presets with what changed since the last approval, and
+  approves the chosen ones at once without applying them. A preset whose values changed since its approval has to be ticked by hand.
+- The list no longer opens by itself in front of What's New after an update.
+
 ### Themes (Experimental look)
 - **No more bands** in the backdrop, the panels, the light behind the temperature dials and the fills under the curves: the slow gradients are
   worked out in 16 bits and dithered for each colour channel.

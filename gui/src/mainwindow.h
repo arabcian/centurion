@@ -146,8 +146,9 @@ private:
     LidWatch *lid_ = nullptr;
     bool forceQuit_ = false, hideOnClose_ = false, wizardChecked_ = false;
     bool approvalsChecking_ = false, approvalRecheckQueued_ = false;
-    bool approvalsRead_ = false, updateNotesPending_ = false, approvalListPending_ = false;
+    bool updateNotesPending_ = false;
     void checkPresetApprovals();
-    void showApprovalList(bool onlyIfWaiting);
+    void showApprovalList();
+    void showWhatsNew(bool atStart);
     void showUpdateNotes();
 };

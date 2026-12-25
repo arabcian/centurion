@@ -18231,6 +18231,72 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>Write at boot</source><translation>Açılışta yaz</translation></message>
         <message><source>The power profile changed meanwhile, so the proposal no longer fits. Work it out again.</source><translation>Bu sırada güç profili değişti, öneri artık uymuyor. Yeniden hesapla.</translation></message>
         <message><source>Everything Centurion changed is back at its stock value.</source><translation>Centurion'un değiştirdiği her şey stok değerine döndü.</translation></message>
+        <message>
+            <source>Approve presets</source>
+            <translation>Ön ayarları onayla</translation>
+        </message>
+        <message>
+            <source>From now on scenes, game launches and shortcuts may write exactly these values without asking you. Nothing is written now. A preset whose values changed since you approved it is not ticked: look at its changes first. If you did not make them, do not approve it.</source>
+            <translation>Bundan sonra sahneler, oyun başlatma ve kısayollar tam olarak bu değerleri size sormadan yazabilir. Şu anda hiçbir şey yazılmaz. Onayınızdan sonra değerleri değişen bir ön ayar işaretli gelmez: önce değişikliklerine bakın. Onları siz yapmadıysanız onaylamayın.</translation>
+        </message>
+        <message>
+            <source>Preset and setting</source>
+            <translation>Ön ayar ve ayar</translation>
+        </message>
+        <message>
+            <source>Approved before</source>
+            <translation>Önceki onay</translation>
+        </message>
+        <message>
+            <source>approved without %1, which the safety check refused</source>
+            <translation>güvenlik denetiminin reddettiği %1 dışında onaylandı</translation>
+        </message>
+        <message>
+            <source>To approve</source>
+            <translation>Onaylanacak</translation>
+        </message>
+        <message>
+            <source>%1: drive</source>
+            <translation>%1: sürücü</translation>
+        </message>
+        <message>
+            <source>never</source>
+            <translation>hiç</translation>
+        </message>
+        <message>
+            <source>same values</source>
+            <translation>aynı değerler</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n change(s)</source>
+            <translation>
+                <numerusform>%n değişiklik</numerusform>
+            </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n setting(s)</source>
+            <translation>
+                <numerusform>%n ayar</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Approve</source>
+            <translation>Onayla</translation>
+        </message>
+        <message numerus="yes">
+            <source>Approve %n preset(s)</source>
+            <translation>
+                <numerusform>%n ön ayarı onayla</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Centurion was locked meanwhile. Nothing was approved.</source>
+            <translation>Bu sırada Centurion kilitlendi. Hiçbir şey onaylanmadı.</translation>
+        </message>
+        <message>
+            <source>Another optimization operation is running. Try again when it has finished.</source>
+            <translation>Başka bir optimizasyon işlemi sürüyor. Bitince yeniden deneyin.</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -50459,14 +50525,14 @@ Kayıt kimliği: %6
         </message>
         <message>
             <source>How to approve: unlock Centurion with your PIN (the lock button at the top), then:
-• Optimizations preset: pick it in Optimizations, press Apply preset and answer Yes.
-• Startup preset: load the preset in Optimizations and press Apply at boot (administrator password).
+• Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.
+• Startup preset: in Optimizations → Presets, turn “Written at every boot” off and on again (Classic: Apply at boot). It asks for the administrator password.
 • Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.
 • Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.
 Built-in presets that you have not used are not listed.</source>
             <translation>Nasıl onaylanır: Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi), sonra:
-• Optimizasyon ön ayarı: Optimizasyonlar'da seçin, Ön ayarı uygula'ya basın ve Evet deyin.
-• Açılış ön ayarı: ön ayarı Optimizasyonlar'da yükleyip Açılışta uygula'ya basın (yönetici parolası).
+• Optimizasyon ön ayarı: Ön ayarları onayla…'ya basın, değerlere bakın ve onaylayın. Bu işlem hiçbir şeyi uygulamaz.
+• Açılış ön ayarı: Optimizasyonlar → Ön ayarlar'da “Her açılışta yazılır” seçeneğini kapatıp yeniden açın (Klasik: Açılışta uygula). Yönetici parolası sorulur.
 • Sahne: Sahneler sekmesinden bir kez uygulayın. Ön ayarı dahil, yazılı her adımı onaylanır.
 • Gelişmiş CPU ayarları: İşlemci Eğrisi sayfasında, o güç modunda deneyin ve onay kutusu işaretliyken koruyun.
 Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
@@ -50503,6 +50569,14 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
             <source>Nothing found, but not everything could be checked.</source>
             <translation>Bekleyen bulunmadı, ancak her şey denetlenemedi.</translation>
         </message>
+        <message>
+            <source>Approve presets…</source>
+            <translation>Ön ayarları onayla…</translation>
+        </message>
+        <message>
+            <source>Approve presets</source>
+            <translation>Ön ayarları onayla</translation>
+        </message>
     </context>
     <context>
         <name>WhatsNew</name>
@@ -50515,8 +50589,68 @@ Kullanmadığınız yerleşik ön ayarlar listelenmez.</translation>
             <translation>Bir daha gösterme</translation>
         </message>
         <message>
-            <source>Waiting for approval…</source>
-            <translation>Onay bekleyenler…</translation>
+            <source>Important: to do after this update</source>
+            <translation>Önemli: bu güncellemeden sonra yapılacaklar</translation>
+        </message>
+        <message>
+            <source>Review and approve…</source>
+            <translation>Gözden geçir ve onayla…</translation>
+        </message>
+        <message>
+            <source>Checking what waits for approval…</source>
+            <translation>Onay bekleyenler denetleniyor…</translation>
+        </message>
+        <message>
+            <source>Scenes, game launches and startup write only values you have approved. What is not approved is skipped, so a scene is applied only in part.</source>
+            <translation>Sahneler, oyun başlatma ve açılış yalnızca onayladığınız değerleri yazar. Onaysız olan atlanır, sahne de yalnızca kısmen uygulanır.</translation>
+        </message>
+        <message>
+            <source>Is your PIN still four digits long?</source>
+            <translation>PIN'iniz hâlâ dört haneli mi?</translation>
+        </message>
+        <message>
+            <source>Choose a new one with 6 to 12 digits, or a passphrase. The old one keeps working, but it is far easier to guess.</source>
+            <translation>6–12 haneli yeni bir PIN ya da bir parola seçin. Eskisi çalışmayı sürdürür ama tahmin edilmesi çok daha kolaydır.</translation>
+        </message>
+        <message>
+            <source>Change PIN…</source>
+            <translation>PIN'i değiştir…</translation>
+        </message>
+        <message>
+            <source>Boot presets are paused</source>
+            <translation>Açılış ön ayarları duraklatıldı</translation>
+        </message>
+        <message>
+            <source>Reason: %1. Nothing is applied at startup until you press “Resume boot presets” on Home.</source>
+            <translation>Nedeni: %1. Ana sayfada “Açılış ön ayarlarını sürdür”e basana kadar açılışta hiçbir şey uygulanmaz.</translation>
+        </message>
+        <message>
+            <source>Open Home</source>
+            <translation>Ana sayfayı aç</translation>
+        </message>
+        <message>
+            <source>Presets: %1</source>
+            <translation>Ön ayarlar: %1</translation>
+        </message>
+        <message>
+            <source>Scenes: %1</source>
+            <translation>Sahneler: %1</translation>
+        </message>
+        <message>
+            <source>Startup and CPU settings: %1</source>
+            <translation>Açılış ve CPU ayarları: %1</translation>
+        </message>
+        <message>
+            <source>Waiting for your approval. %1</source>
+            <translation>Onayınızı bekliyor. %1</translation>
+        </message>
+        <message>
+            <source>Everything is approved. Nothing to do here.</source>
+            <translation>Her şey onaylı. Burada yapılacak bir şey yok.</translation>
+        </message>
+        <message>
+            <source>Not everything could be checked. Open the list to see why.</source>
+            <translation>Her şey denetlenemedi. Nedenini görmek için listeyi açın.</translation>
         </message>
 </context>
 <context>
