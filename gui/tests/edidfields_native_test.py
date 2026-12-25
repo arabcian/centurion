@@ -82,8 +82,31 @@ void nominalDisplayIdTimings() {
     typeX[0] = 7;
     assert(advertisedTimings(displayId(0x20,0x2a,0x20,typeX)).empty());
 }
+// Laptop panels declare a section of fixed size and fill it with zeros behind the last data block.
+void paddedDisplayIdSection() {
+    const std::vector<uint8_t> typeIX{0,0x7f,7,0x37,4,143};
+    for (size_t zeros = 1; zeros <= 20; ++zeros) {
+        auto d = displayId(0x20,0x24,0,typeIX);
+        const size_t end = 136 + typeIX.size();
+        d[130] = uint8_t(d[130] + zeros); d[end] = 0;
+        const auto seal = [&] {
+            unsigned sum = 0;
+            d[end+zeros] = 0;
+            for (size_t i = 129; i < end + zeros; ++i) sum += d[i];
+            d[end+zeros] = uint8_t(-sum);
+            fix(d,1);
+        };
+        seal();
+        const auto padded = inspect(d);
+        assert(trusted(padded)); bounds(padded,d.size());
+        assert(advertisedTimings(d).size() == 1);
+        // Anything but zeros that is too short for a data block is still damage.
+        d[end+zeros-1] = 1; seal();
+        if (zeros % 3) assert(!trusted(inspect(d)));
+    }
+}
 int main(){
- compactDisplayIdTimings(); nominalDisplayIdTimings();
+ compactDisplayIdTimings(); nominalDisplayIdTimings(); paddedDisplayIdSection();
  std::vector<uint8_t>d(256); for(int i=1;i<7;i++)d[i]=255; d[126]=1; fix(d,0); d[128]=2; d[129]=3; d[130]=12; d[132]=0x67; fix(d,1);
  auto a=inspect(d); assert(trusted(a)); bounds(a,d.size()); assert(a.fields.size()>16); assert(!trusted(inspect(std::span(d).first(128))));
  d[200]^=1; assert(!trusted(inspect(d))); d[200]^=1;
