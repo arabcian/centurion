@@ -644,8 +644,9 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
             liveLabel_->clear();
             return;
         }
-        if (busy_ || !curveReadbackValid_ || gpuUuid_.isEmpty()
-            || gpuUuid_.compare(readGpuDevice_.value("uuid").toString(), Qt::CaseInsensitive) != 0) {
+        liveRefused_ = false;
+        if (!liveReady()) {
+            liveRefused_ = true;
             stopLive();
             liveLabel_->setText(tr("Read the curve and verify the GPU first."));
             return;
@@ -653,6 +654,8 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         voltageFailures_ = 0;
         updateClock();
     });
+    // Only a click changes the wish: hiding the page or reading the curve also unchecks the button.
+    connect(liveButton_, &QPushButton::clicked, this, [this](bool on) { liveWanted_ = on || liveRefused_; });
     probeResult_ = lbl(QString(), theme::INFO);
     probeBtn_ = new QPushButton(tr("Measure SM clock"));
     probeBtn_->setToolTip(tr("Runs a short CUDA workload. It can change boost clocks. A gap alone does not prove clock stretching."));
@@ -1117,6 +1120,7 @@ void NvidiaTab::applyStats(quint64 generation, const NvidiaStatusSample &s) {
     setMetric(power_, "Power", s.power ? QStringLiteral("%1 W").arg(*s.power / 1000.0, 0, 'f', 1) : QStringLiteral("— W"));
     clockMHz_ = s.clock;
     updateClock();
+    if (liveWanted_ && !liveButton_->isChecked() && liveReady()) liveButton_->setChecked(true);
     setMetric(memClock_, "Mem Clock", s.memClock ? QStringLiteral("%1 MHz").arg(*s.memClock) : QStringLiteral("— MHz"));
     const QString t = s.reasons ? throttleText(*s.reasons) : QString();
     const QString before = throttle_->text();
@@ -2118,6 +2122,11 @@ void NvidiaTab::reportClamping(const QVector<QPointF> &baseBefore, const QHash<i
 
 static QString coverageHistoryPath() {
     return diagsrc::dataDir() + QStringLiteral("/vf-coverage-v1.json");
+}
+
+bool NvidiaTab::liveReady() const {
+    return !busy_ && curveReadbackValid_ && !gpuUuid_.isEmpty()
+        && gpuUuid_.compare(readGpuDevice_.value("uuid").toString(), Qt::CaseInsensitive) == 0;
 }
 
 void NvidiaTab::stopLive() {
