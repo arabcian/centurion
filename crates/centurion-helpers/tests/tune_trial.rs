@@ -1,6 +1,6 @@
 //! The Optimize page's trial (src/bin/tune/trial.rs), end to end: the real tune-helper and its real detached timer.
 //!
-//! Each test runs again inside its own mount namespace. There /run and /var/lib are empty, /sys holds only
+//! Each test runs again inside its own mount namespace. There /run, /var/lib and /etc/centurion are empty, /sys holds only
 //! a supported model's name, /proc/sys is read-only and the two sysctls the tests write are plain files, so nothing
 //! reaches the machine that runs them.
 //! That needs root or unprivileged user namespaces. Without either the tests say so and pass, unless
@@ -22,7 +22,15 @@ const TRIAL_MS: u64 = 5_000;
 const SETUP: &str = r#"set -e
 mount -t tmpfs -o mode=755 tmpfs /run
 mount -t tmpfs -o mode=755 tmpfs /var/lib
-if [ -d /etc/centurion ]; then mount -t tmpfs -o mode=755 tmpfs /etc/centurion; fi
+if [ ! -d /etc/centurion ]; then
+    # Not installed here, and an ordinary user cannot make the directory: an /etc of links to the real entries.
+    mkdir /run/etc
+    mount --rbind /etc /run/etc
+    mount -t tmpfs -o mode=755 tmpfs /etc
+    for entry in /run/etc/*; do ln -s "$entry" /etc/; done
+    mkdir /etc/centurion
+fi
+mount -t tmpfs -o mode=755 tmpfs /etc/centurion
 mount --bind /proc/sys /proc/sys
 mount -o remount,bind,ro /proc/sys
 mount -t tmpfs -o mode=755 tmpfs /sys
