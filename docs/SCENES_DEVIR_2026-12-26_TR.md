@@ -24,3 +24,7 @@
 - Mevcut 22 Aralık test planı tekrar edilmeden önce değişiklikle ilgili `scenes-tab`, `scenes-import`, `scenes-log`, `scenes-light`, `scenes-rule`, `scenes-policy`, `scenes-options` ve ilgili static testler çalıştırılsın. Sonra gerçek donanımda Wayland portal + ekran değişimi doğrulansın.
 - Önceki K-06 gerçek donanım doğrulaması hâlâ açık. Bunlar donanım test sonucu değildir.
 - Harici dosya değişikliği kontrolü kaydetmeden önce sahne içeriğini karşılaştırır. Uygulama dışındaki eşzamanlı yazıcılarla atomik compare-and-swap sağlamaz.
+
+## 26 Aralık test güncellemesi
+
+Yerel Qt derleme ve 32/32 Scenes test sonucu: [SCENES_TEST_SONUCLARI_2026-12-26_TR.md](SCENES_TEST_SONUCLARI_2026-12-26_TR.md). Gerçek cihaz/portal kısıtları aynı raporda kayıtlıdır.
