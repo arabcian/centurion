@@ -421,14 +421,12 @@ fn summary(st: &State) -> Value {
     let mut keys: Vec<&str> = Vec::new();
     for (k, _, _) in &st.baseline { if !keys.contains(&k.as_str()) { keys.push(k); } }
     let tlp: Vec<&String> = st.origins.iter().filter(|(k, o)| *o == "tlp" && keys.contains(&k.as_str())).map(|(k, _)| k).collect();
-    // The value before the first change, for rows whose files all held the same one and hold what the row takes.
+    // The value before the first change, in the row's own terms; left out where no single value describes it.
     let mut originals = Map::new();
-    let mut mixed: Vec<&str> = Vec::new();
-    for (k, _, v) in &st.baseline {
-        match originals.get(k) { Some(o) if o != v => mixed.push(k), Some(_) => {} None => { originals.insert(k.clone(), json!(v)); } }
+    for key in keys.iter().filter(|k| !tune::is_hotplug(k)) {
+        let saved: Vec<(&Path, &str)> = st.baseline.iter().filter(|(k, _, _)| k == key).map(|(_, p, v)| (p.as_path(), v.as_str())).collect();
+        if let Some(v) = tune::find(key).and_then(|t| tune::original(t, &saved)) { originals.insert((*key).to_owned(), json!(v)); }
     }
-    originals.retain(|k, v| !mixed.contains(&k.as_str()) && !tune::is_hotplug(k)
-        && tune::find(k).is_some_and(|t| v.as_str().is_some_and(|v| centurion_helpers::defaults::storable(t, v))));
     json!({"active": !st.baseline.is_empty() || st.game.is_some(), "refcount": st.refcount(), "preset": st.preset, "originals": originals,
         "pending_game_restore": st.game.is_some() && st.sessions.is_empty(),
         "source": st.source, "saved_files": st.baseline.len(), "keys": keys, "tlp_originals": tlp})
@@ -2842,6 +2840,18 @@ pub(crate) fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn originals_speak_the_terms_of_the_row() {
+        let summary_of = |rows: &[(&str, &str, &str)]| summary(&State {
+            baseline: rows.iter().map(|(k, p, v)| (k.to_string(), PathBuf::from(p), v.to_string())).collect(), ..Default::default() })["originals"].clone();
+        // no_turbo = 0 means turbo on.
+        assert_eq!(summary_of(&[("cpu.boost", "/sys/devices/system/cpu/intel_pstate/no_turbo", "0")]), json!({"cpu.boost": "1"}));
+        assert_eq!(summary_of(&[("cpu.boost", "/sys/devices/system/cpu/cpufreq/boost", "1")]), json!({"cpu.boost": "1"}));
+        assert_eq!(summary_of(&[("vm.swappiness", "/proc/sys/vm/swappiness", "60")]), json!({"vm.swappiness": "60"}));
+        // Files that differed have no common value.
+        assert_eq!(summary_of(&[("cpu.boost", "/a/policy0/boost", "1"), ("cpu.boost", "/a/policy1/boost", "0")]), json!({}));
+    }
 
     #[test]
     fn partial_trial_requires_success_and_never_ignores_preflight_errors() {
