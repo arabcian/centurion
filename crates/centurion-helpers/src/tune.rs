@@ -4742,21 +4742,61 @@ fn sample_paths(fs: &[PathBuf]) -> Vec<String> {
     vec![first.clone(), format!("{}*{}", &first[..head], &first[first.len() - tail..])]
 }
 
+/// A switch file's content in preset terms (1 = on, also where the file says the opposite).
+fn bool_shown(f: &Path, raw: &str) -> String {
+    match bool_norm(raw) {
+        Some(v) if inverted(f) => if v == "1" { "0" } else { "1" }.to_owned(),
+        Some(v) => v.to_owned(),
+        None => raw.to_owned(),
+    }
+}
+
+/// `disable` of every idle state of cpu0, shallowest first.
+fn cstates_disabled() -> Vec<bool> {
+    (0..cstate_names().len())
+        .map(|i| read(&Path::new(CPU_DIR).join(format!("cpu0/cpuidle/state{i}/disable"))).as_deref() == Some("1"))
+        .collect()
+}
+
+/// `cpu.cstate_max` for these `disable` flags. "mixed" where a state deeper than a disabled one is enabled (a driver
+/// can leave a single state off): no limit describes that, and writing one would switch the deeper states off.
+fn cstate_value(disabled: &[bool]) -> String {
+    match disabled.iter().position(|d| *d) {
+        None => "all".into(),
+        Some(first) if disabled[first..].contains(&false) => "mixed".into(),
+        Some(first) => first.saturating_sub(1).to_string(),
+    }
+}
+
+/// The value before the first change, in preset terms, from the raw contents saved per file; None where the files
+/// differ or hold what the row cannot take. Only files that changed are saved.
+pub fn original(t: &Tunable, saved: &[(&Path, &str)]) -> Option<String> {
+    let live = if matches!(t.target, Target::CState) { cstates_disabled() } else { Vec::new() };
+    original_with(t, saved, live).filter(|v| validate(t, &Value::String(v.clone())).is_ok())
+}
+
+/// `cstates`: the live flags of cpu0, for the idle states that were not changed.
+fn original_with(t: &Tunable, saved: &[(&Path, &str)], mut cstates: Vec<bool>) -> Option<String> {
+    if saved.is_empty() { return None; }
+    if matches!(t.target, Target::CState) {
+        for (i, disabled) in cstates.iter_mut().enumerate() {
+            let file = Path::new(CPU_DIR).join(format!("cpu0/cpuidle/state{i}/disable"));
+            if let Some((_, raw)) = saved.iter().find(|(f, _)| *f == file) { *disabled = *raw == "1"; }
+        }
+        return (!cstates.is_empty()).then(|| cstate_value(&cstates));
+    }
+    let mut vals = saved.iter().map(|(f, raw)| if t.kind == Kind::Bool { bool_shown(f, raw) } else { (*raw).to_owned() });
+    let first = vals.next()?;
+    vals.all(|v| v == first).then_some(first)
+}
+
 /// `current` for a caller that already resolved `files(t)` (describe: the
 /// file walk — PCI config, IRQs, Wi-Fi via iw — then runs once per tunable).
 fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
     if fs.is_empty() { return None; }
     match t.target {
         Target::CState => {
-            let n = cstate_names().len();
-            let dis: Vec<bool> = (0..n)
-                .map(|i| read(&Path::new(CPU_DIR).join(format!("cpu0/cpuidle/state{i}/disable"))).as_deref() == Some("1"))
-                .collect();
-            return Some(match dis.iter().position(|d| *d) {
-                None => "all".into(),
-                Some(0) => "0".into(),
-                Some(first) => (first - 1).to_string(),
-            });
+            return Some(cstate_value(&cstates_disabled()));
         }
         Target::SchedFeature(n) => return sched_feature_state(&read(fs.first()?)?, n).map(str::to_owned),
         Target::MinFreq => return min_policy_state(fs).map(|s| s.0),
@@ -4853,8 +4893,7 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
         _ => {}
     }
     let mut vals = fs.iter().filter_map(|p| read(p).map(|r| (p, r))).map(|(p, raw)| match t.kind {
-        Kind::Bool if inverted(p) => match bool_norm(&raw) { Some("1") => "0".to_owned(), Some(_) => "1".to_owned(), None => raw },
-        Kind::Bool => bool_norm(&raw).map(str::to_owned).unwrap_or(raw),
+        Kind::Bool => bool_shown(p, &raw),
         Kind::Int { .. } => parse_int(&raw).map(|n| n.to_string()).unwrap_or(raw),
         Kind::Choice => policy_name(&restorable_at(p, &raw)).to_owned(),
     });
@@ -5715,6 +5754,29 @@ fn sort_values(values: &Map<String, Value>) -> (Map<String, Value>, Vec<Value>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn original_of_the_idle_limit_is_a_limit_and_not_a_flag() {
+        let t = find("cpu.cstate_max").unwrap();
+        let file = |cpu: usize, state: usize| PathBuf::from(format!("{CPU_DIR}/cpu{cpu}/cpuidle/state{state}/disable"));
+        let (a, b, c1) = (file(0, 3), file(1, 3), file(0, 2));
+        let all: &[(&Path, &str)] = &[(&a, "0"), (&b, "0")];
+        // POLL, C1, C2, C3 with C3 switched off by us: everything was on before.
+        assert_eq!(original_with(t, all, vec![false, false, false, true]).as_deref(), Some("all"));
+        // C3 was off already, we took C2 as well.
+        assert_eq!(original_with(t, &[(&c1, "0")], vec![false, false, true, true]).as_deref(), Some("2"));
+        // We switched C3 on.
+        assert_eq!(original_with(t, &[(&a, "1")], vec![false; 4]).as_deref(), Some("2"));
+        assert_eq!(original_with(t, all, vec![]), None);
+    }
+
+    #[test]
+    fn idle_limit_of_the_disable_flags() {
+        for (flags, want) in [(&[false, false, false][..], "all"), (&[false, false, true], "1"), (&[false, true, true], "0"),
+                              (&[true, true, true], "0"), (&[false, true, false], "mixed")] {
+            assert_eq!(cstate_value(flags), want, "{flags:?}");
+        }
+    }
     #[test]
     fn a_summary_of_several_devices_is_no_value() {
         for word in ["mixed", " mixed ", "custom", "stock (per driver)", "offline 8-15", "4000000 kHz"] { assert!(is_summary(&json!(word)), "{word}"); }
