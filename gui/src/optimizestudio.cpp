@@ -15,6 +15,7 @@
 #include "trialbar.h"
 #include "tunerail.h"
 #include "tuneoutcome.h"
+#include "tuneissues.h"
 #include "unlock.h"
 
 #include <QCheckBox>
@@ -677,7 +678,7 @@ void Page::act() {
     // The PIN takes a moment: what is written afterwards must still be what the key said.
     const auto still = [this, wanted, trial](const std::function<void(const Shown &)> &go) {
         const Shown again = resolve(viewPlan());
-        if (identity(again) == wanted && blocked(again, trial).isEmpty()) go(again);
+        if (identity(again) == wanted && tuneplan::needsTrial(again.plan, again.changes) == trial && blocked(again, trial).isEmpty()) go(again);
         else say(tr("The settings changed meanwhile. Look again, then apply."), theme::WARN, SAID_MS);
     };
     if (view_ == View::Presets) {
@@ -686,7 +687,16 @@ void Page::act() {
         if (OptimizeTab::storeFresh(name, preset)) { write(now, trial); return; }
         whenUnlocked([this, still, name, preset, trial] {
             still([&](const Shown &) {
-                tab_->approvePreset(name, preset, [this, name, trial] { QTimer::singleShot(0, this, [this, name, trial] { write(resolve(presetPlan(name)), trial); }); });
+                tab_->approvePreset(name, preset, [this, name, preset, trial, still] {
+                    QTimer::singleShot(0, this, [this, name, preset, trial, still] {
+                        if (view_ != View::Presets || preset_ != name || tab_->presetObject(name) != preset ||
+                            !OptimizeTab::storeFresh(name, preset)) {
+                            say(tr("The preset or approval changed. Review it before applying."), theme::WARN, 0);
+                            return;
+                        }
+                        still([this, trial](const Shown &s) { write(s, trial); });
+                    });
+                });
             });
         });
         return;
@@ -734,24 +744,23 @@ bool Page::applyNamed(const QString &name, bool confirmRisk) {
 void Page::written(const QJsonObject &reply, const Shown &shown, bool tried) {
     QJsonObject requested;
     for (const Change &c : shown.changes) requested.insert(c.key, c.to);
-    QStringList reasons;
-    for (const auto &v : reply.value("results").toArray()) {
+    QJsonArray results = reply.value("results").toArray();
+    for (const auto &v : reply.value("restored").toObject().value("per_key").toArray()) results.append(v);
+    for (const auto &v : results) {
         const QJsonObject row = v.toObject();
-        const QString key = row.value("key").toString(), error = row.value("error").toString();
-        if (key.isEmpty() || row.contains("skipped") || (row.value("ok").toBool() && row.value("mismatch").toArray().isEmpty())) continue;
-        refused_.insert(key, error.isEmpty() ? tr("The kernel or another program put a different value there.") : error);
-        reasons << QStringLiteral("%1: %2").arg(titleOf(key), refused_.value(key));
+        const QString key = row.value("key").toString(), why = tuneissues::reason(row);
+        if (!key.isEmpty() && !why.isEmpty()) refused_.insert(key, why);
     }
-    const QString why = reply.value("error").toString();
-    if (reply.contains("rolled_back") || (!reply.value("ok").toBool() && reply.value("results").toArray().isEmpty())) {
-        const bool back = !reply.contains("rolled_back") || reply.value("rolled_back").toBool();
-        if (back) {
-            say(refused_.isEmpty() ? tr("Nothing changed: %1").arg(why.isEmpty() ? tr("the helper gave no reason") : why)
-                                   : tr("Nothing changed: the kernel did not accept “%1”.").arg(titleOf(refused_.cbegin().key())), theme::WARN, 0);
-        } else {
-            say(tr("Not every old value could be written back. Use “Back to stock”."), theme::DANGER, 0);
-            QMessageBox::warning(this, tr("Apply"), tr("Applying failed and not every old value could be written back. Check the values, then use “Back to stock”.") + QStringLiteral("\n\n") + reasons.join(QLatin1Char('\n')));
-        }
+    for (const auto field : {"approval_omitted_keys", "storage_omitted_keys"})
+        for (const auto &key : reply.value(field).toArray()) refused_.insert(key.toString(), tr("Excluded from this operation"));
+    const QString details = QStringLiteral(" · ") + linked(QStringLiteral("issues"), tr("Show"));
+    // Preflight errors have per-key results even though no write took place.
+    // Never infer success for the unreported keys of a failed transaction.
+    if (reply.contains("rolled_back") || !reply.value("ok").toBool() || reply.value("state_error").isString()) {
+        const bool incomplete = reply.contains("rolled_back") && !reply.value("rolled_back").toBool();
+        say((incomplete ? tr("Rollback incomplete. Check the values and use “Back to stock”.")
+             : reply.contains("rolled_back") ? tr("Apply failed. Changes rolled back.")
+             : tr("Apply failed. Check the results before retrying.")).toHtmlEscaped() + details, theme::DANGER, 0);
         refreshed();
         return;
     }
@@ -763,13 +772,12 @@ void Page::written(const QJsonObject &reply, const Shown &shown, bool tried) {
             r->current = text(c.to).isEmpty() ? r->current : text(c.to);  // until the readback a moment later
             r->include->setChecked(false);
         }
-    const int failed = int(std::count_if(shown.changes.cbegin(), shown.changes.cend(), [this](const Change &c) { return refused_.contains(c.key); }));
-    const int done = int(shown.changes.size()) - failed;
+    const int done = int(shown.changes.size());
     if (tried && !reply.value("trial").toObject().isEmpty()) {
         setTrial(reply.value("trial").toObject());
         bar_->primary->setFocus();
-    } else if (failed) {
-        say(tr("%n setting(s) written, ", nullptr, done).toHtmlEscaped() + tr("%n not accepted by the kernel", nullptr, failed).toHtmlEscaped() + QStringLiteral(" · ") + linked(QStringLiteral("refused"), tr("Show")), theme::WARN, 0);
+    } else if (!refused_.isEmpty()) {
+        say(tr("%n setting(s) skipped, incomplete or unverified", nullptr, int(refused_.size())).toHtmlEscaped() + details, theme::WARN, 0);
     } else {
         const bool verified = shown.plan.kind == Plan::Partial && tuneoutcome::applied(reply, requested).verified;
         say(shown.plan.origin == Plan::Undo ? tr("Undone: %n setting(s) as before.", nullptr, done)
@@ -924,7 +932,7 @@ void Page::updateBars() {
             const int risky = int(std::count_if(shown.changes.cbegin(), shown.changes.cend(), [](const Change &c) { return c.risky; }));
             bar->setSides(tr("Edit in Settings"), tr("Save the current state…"), true);
             bar->first->setEnabled(!preset_.isEmpty());
-            bar->setPrimary(n ? apply : tr("Already in place"), n && why.isEmpty());
+            bar->setPrimary(n ? apply : shown.missing.isEmpty() ? tr("Already in place") : tr("Some settings unavailable"), n && why.isEmpty());
             speak((!why.isEmpty() ? why : risky ? tr("%n risky setting(s): tried for 20 seconds first", nullptr, risky)
                    : n ? tr("Afterwards the system is exactly this preset: other changes go back to stock.") : QString()).toHtmlEscaped(), why.isEmpty() ? nullptr : theme::WARN);
             break;
@@ -968,12 +976,20 @@ void Page::stagePlan(const Plan &plan, const QString &from) {
     const int waiting = pendingCount();
     if (waiting && !ask(this, tr("Edit in Settings"), tr("%n change(s) already wait in Settings. Replace them?", nullptr, waiting), tr("Replace"))) return;
     discard();
+    QJsonArray rejected;
+    QJsonObject requested;
+    for (const auto &target : plan.targets) requested.insert(target.key, target.value);
+    for (const auto &key : shown.missing) rejected.append(QJsonObject{{"key", key}, {"error", tr("Unavailable here")}});
     int elsewhere = 0;
     for (const Change &c : shown.changes) {
         const Row *r = tab_->row(c.key);
         if (!r) continue;
         if (!r->home.isEmpty()) { ++elsewhere; continue; }
-        if (!c.to.isNull() && !c.to.isUndefined()) stage(c.key, text(c.to));
+        if (!c.to.isNull() && !c.to.isUndefined()) {
+            if (!tab_->validFor(*r, text(c.to)))
+                rejected.append(QJsonObject{{"key", c.key}, {"error", tr("Invalid value for this editor")}});
+            else stage(c.key, text(c.to));
+        }
     }
     editing_ = from;
     tab_->loadedPreset_ = from;
@@ -982,6 +998,10 @@ void Page::stagePlan(const Plan &plan, const QString &from) {
     setView(View::Settings);
     levels_->choose(int(Level::Changed));
     setLevel(Level::Changed);
+    if (!rejected.isEmpty()) {
+        tab_->lastIssues_ = tab_->issueDetails({{"name", from}, {"values", requested}}, {{"results", rejected}});
+        tuneissues::show(this, tr("Settings left out of the editor"), tab_->lastIssues_);
+    }
     if (elsewhere) say(tr("%n of these settings are on the pages of System tools and were left out.", nullptr, elsewhere), theme::WARN, SAID_MS);
 }
 
@@ -1082,6 +1102,18 @@ void Page::bringDraftBack() {
 }
 
 void Page::link(const QString &to) {
+    if (to == "conflicts") {
+        auto lines = tuneissues::conflicts(tab_->reportedConflicts_);
+        for (const Row &r : std::as_const(tab_->rows_)) if (!r.conflict.isEmpty())
+            lines << title(r) + " (" + r.key + ")\n" + QCoreApplication::translate("OptimizationBackend", r.conflict.toUtf8().constData());
+        tuneissues::show(this, tr("Optimization conflicts"), lines.isEmpty() ? tr("No current conflicts.")
+            : lines.join("\n\n"));
+        return;
+    }
+    if (to == "issues") {
+        tuneissues::show(this, tr("Last optimization issues"), tab_->lastIssues_.isEmpty() ? tr("No issues reported in this session.") : tab_->lastIssues_);
+        return;
+    }
     said_.clear();
     if (to == QLatin1String("draft")) bringDraftBack();
     else if (to.startsWith(QLatin1String("scene:"))) Q_EMIT tab_->sceneRequested(QUrl::fromPercentEncoding(to.mid(6).toLatin1()));
@@ -1091,18 +1123,11 @@ void Page::link(const QString &to) {
         preset_ = to.section(QLatin1Char(':'), 1);
         if (tab_->gamePreset() != preset_) withPreset([this] { tab_->useForGames(); updateSoon(); });
     }
-    else if (to == QLatin1String("conflicts")) {
-        for (const Row &r : std::as_const(tab_->rows_)) if (r.home.isEmpty() && !r.conflict.isEmpty()) { reveal(r.key); return; }
-        chosen_.clear();
-        page_ = -1;
-        setView(View::Settings);
-        if (rightPanel_->isHidden()) showSide(nullptr);
-    } else if (to == QLatin1String("drift") || to == QLatin1String("refused")) {
+    else if (to == QLatin1String("drift")) {
         page_ = -1;
         setView(View::Settings);
         levels_->choose(int(Level::Changed));
         setLevel(Level::Changed);
-        if (to == QLatin1String("refused")) for (const QString &key : refused_.keys()) if (const Row *r = tab_->row(key); r && r->home.isEmpty()) { reveal(key); break; }
     }
     updateSoon();
 }

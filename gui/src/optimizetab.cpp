@@ -34,6 +34,7 @@
 #include "workspacestate.h"
 #include "tunejournal.h"
 #include "tuneoutcome.h"
+#include "tuneissues.h"
 #include "privileged.h"
 #include "inteltab.h"
 #include "ryzentab.h"
@@ -2392,6 +2393,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     const bool targetChanged = ((!r.draftIdentity.isEmpty() || r.touched) && r.draftIdentity != identity)
         || (r.key.startsWith(QStringLiteral("f2fs.")) && !label.isEmpty() && label != r.label);
     r.draftIdentity = identity;
+    r.conflict = o.value("conflict").toString();
     if (deviceLabel) {
         if (!label.isEmpty() && label!=r.label) { r.label=label; if (r.name) r.name->setText((r.caution || !r.conflict.isEmpty()?QStringLiteral("⚠ "):QString())+shortStorageLabel(label, o)); }
     }
@@ -2854,7 +2856,10 @@ void OptimizeTab::setPresetApprovalCheck(bool running, bool complete) {
     const QString text = running ? tr("Checking preset approvals…")
         : complete ? tr("Recheck preset approvals") : tr("Approval status unknown. Recheck");
     presetApprovalCheck_->setText(text);
-    if (!running) reloadPresets({}, true);
+    if (!running) {
+        reloadPresets({}, true);
+        if (studio_) studio_->refreshed();
+    }
 }
 
 void OptimizeTab::reloadPresets(const QString &select, bool poll) {
@@ -5085,6 +5090,52 @@ void OptimizeTab::returnToBootDefaults() {
     });
 }
 
+QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject &reply) {
+    const QString name = reply.value("preset").toString(request.value("name").toString(request.value("preset").toString()));
+    QStringList lines;
+    for (const auto field : {"error", "state_error"})
+        if (!reply.value(field).toString().isEmpty()) lines << reply.value(field).toString();
+    if (reply.contains("rolled_back"))
+        lines << (reply.value("rolled_back").toBool() ? tr("Changes rolled back.") : tr("Rollback incomplete. Check the current values."));
+    const auto add = [&](const QJsonObject &item, const QString &why) {
+        const QString key = item.value("key").toString(), preset = item.value("preset").toString(name);
+        QJsonValue v = request.value("values").toObject().value(key);
+        if (v.isUndefined()) v = request.value("presets").toObject().value(preset).toObject().value(key);
+        if (v.isUndefined()) v = item.value("value");
+        QStringList entry;
+        QString label = key;
+        if (const Row *r = row(key)) {
+            if (!r->label.isEmpty()) label = r->label + " (" + key + ")";
+            if (!r->current.isEmpty()) entry << tr("Last read: %1").arg(r->current);
+            if (r->kind == "int") entry << tr("Range: %1…%2").arg(r->min).arg(r->max);
+            else if (r->kind == "bool") entry << tr("Allowed: 0, 1");
+            else {
+                QStringList options;
+                for (const auto &o : r->options) options << o.value;
+                if (!options.isEmpty()) entry << tr("Allowed: %1").arg(options.join(", "));
+            }
+        }
+        if (!v.isUndefined()) label += " = " + tuneissues::value(v);
+        if (!preset.isEmpty()) label.prepend(preset + " / ");
+        entry.prepend(label);
+        entry << why;
+        lines << entry.join('\n');
+    };
+    auto results = reply.value("results").toArray();
+    for (const auto &item : reply.value("restored").toObject().value("per_key").toArray()) results.append(item);
+    for (const auto &item : results) {
+        const auto why = tuneissues::reason(item.toObject());
+        if (!why.isEmpty()) add(item.toObject(), why);
+    }
+    for (const auto &item : reply.value("dropped").toArray())
+        add(item.toObject(), tr("Excluded from approval: %1").arg(tuneissues::reason(item.toObject())));
+    QJsonArray omitted = reply.value("approval_omitted_keys").toArray();
+    for (const auto &k : reply.value("storage_omitted_keys").toArray()) if (!omitted.contains(k)) omitted.append(k);
+    for (const auto &k : omitted) add({{"key", k}}, tr("Excluded from the approved copy or storage target check."));
+    if (lines.isEmpty() && !reply.value("ok").toBool()) lines << tr("The helper did not report a reason.");
+    return lines.join("\n\n");
+}
+
 void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then) {
     runOp({{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")},
            {"storage_targets", preset.value("storage_targets")}}, tr("Approve preset"),
@@ -5092,7 +5143,7 @@ void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, 
               if (!res.value(QStringLiteral("ok")).toBool()) return;
               reloadPresets();
               Q_EMIT presetApprovalCheckRequested();
-              if (then) then();
+              if (res.value("dropped").toArray().isEmpty() && then) then();
           });
 }
 
@@ -5215,13 +5266,8 @@ void OptimizeTab::approveNext(QList<Approval> left, QStringList errors, std::fun
         });
     };
     runOp({{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")}, {"storage_targets", preset.value("storage_targets")}},
-          tr("Approve preset"), [next](const QJsonObject &reply) {
-              const bool ok = reply.value("ok").toBool();
-              QStringList refused;  // settings the safety check left out, or the ones it stopped at
-              for (const auto &row : reply.value(ok ? "dropped" : "results").toArray()) refused << row.toObject().value("key").toString();
-              const QString why = reply.value("error").toString(), names = refused.join(QStringLiteral(", "));
-              if (ok) next(refused.isEmpty() ? QString() : tr("approved without %1, which the safety check refused").arg(names));
-              else next((why.isEmpty() ? tr("unknown error") : why) + (refused.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(names)));
+          tr("Approve preset"), [this, next, preset](const QJsonObject &reply) {
+              next(issueDetails(preset, reply));
           }, next);
 }
 
@@ -5286,7 +5332,11 @@ void OptimizeTab::showTransactionJournal() {
 
 void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then,
                         std::function<void(const QString &)> unreached) {
-    if (busy_) return;
+    if (busy_) {
+        const auto why = tr("Another optimization operation is running. Try again when it has finished.");
+        if (unreached) unreached(why); else showStatus(why, theme::WARN);
+        return;
+    }
     if (optimizationHelperActive()) {
         if (unreached) { unreached(tr("An optimization helper is still running. Wait for its process to exit before retrying.")); return; }
         QMessageBox::warning(this,tr("Optimization operation"),tr("An optimization helper is still running. Wait for its process to exit before retrying.")); return;
@@ -5321,7 +5371,9 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
     }
     if (!studio_) showStatus(what + "…" + (tracked && !journaled ? tr(" · transaction journal unavailable") : QString()),
         tracked && !journaled ? theme::WARN : theme::MUTED, 0);
-    privileged::runUntilExit(helperForOp(op), req, this, [this, what, then, unreached, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
+    QJsonObject snapshot = req;
+    if (op == "apply_preset") snapshot["values"] = presetObject(req.value("preset").toString()).value("values");
+    privileged::runUntilExit(helperForOp(op), req, this, [this, snapshot, what, then, unreached, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
         if (tracked && !journaled) QMessageBox::warning(this,tr("Optimization Transaction Journal"),tr("Could not record this transaction. The existing journal was preserved."));
         if (journaled) {
             QJsonArray receipts;
@@ -5350,12 +5402,23 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         } else {
             if (r.json.contains("state")) state_ = r.json.value("state").toObject();
             if (r.json.contains("boot")) boot_ = r.json.value("boot").toObject();
+            if (!unreached && (op == "preset_save" || (studio_ && (op == "apply" || op == "apply_preset" || op == "set_boot")))) {
+                const auto details = issueDetails(snapshot, r.json);
+                if (!details.isEmpty()) {
+                    lastIssues_ = what + "\n\n" + details;
+                    if (!r.ok() || !r.json.value("dropped").toArray().isEmpty())
+                        tuneissues::show(this, what, details);
+                    if (studio_ && op == "preset_save")
+                        studio_->say((r.ok() ? tr("Approved with exclusions.") : tr("Approval failed.")).toHtmlEscaped()
+                            + QStringLiteral(" · <a href='issues'>%1</a>").arg(tr("Show")), theme::WARN, 0);
+                }
+            }
             if (then) then(r.json);
             const bool silent = !r.ok() && (r.json.value("state_error").isString() || r.json.value("results").toArray().isEmpty());
             // Studio's page says why itself after these.
-            if (silent && studio_ && !QStringList{"apply", "apply_preset", "tune_keep", "tune_revert", "set_boot"}.contains(op))
+            if (silent && studio_ && op != "preset_save" && !QStringList{"apply", "apply_preset", "tune_keep", "tune_revert", "set_boot"}.contains(op))
                 showStatus(tr("%1 failed.").arg(what) + QLatin1Char(' ') + r.message(), theme::DANGER, 0);
-            else if (silent && !studio_ && !unreached)
+            else if (silent && !studio_ && !unreached && op != "preset_save")
                 QMessageBox::critical(this, what, r.message().isEmpty() ? tr("unknown error") : r.message());
         }
         updateStateBanner();

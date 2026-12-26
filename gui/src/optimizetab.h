@@ -314,6 +314,8 @@ private:
 
     QLabel *banner_ = nullptr, *bannerDetail_ = nullptr, *status_ = nullptr, *bootLabel_ = nullptr;
     QJsonArray reportedConflicts_;
+    QString lastIssues_;
+    QString issueDetails(const QJsonObject &request, const QJsonObject &reply);
     QStringList reportedDrift_;
     QString reportedDriftCandidates_, firmware_, swapTiers_;
     QLabel *conflictBanner_ = nullptr;  // hardware policy and swap tier diagnostics (read-only)

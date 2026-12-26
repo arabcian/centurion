@@ -1277,6 +1277,7 @@ void Page::fillPreset() {
     presetLine_ = stock ? tr("%n setting(s) away from stock", nullptr, int(s.changes.size())) : waiting ? tr("%n setting(s) differ from now", nullptr, waiting) : tr("This is how the computer runs now");
     aboutPreset();
     QStringList signature{preset_, QString::number(stock), QString::number(table_.size()), QString::number(held)};
+    signature << s.missing;
     for (const Change &c : std::as_const(s.changes)) signature << c.key + QLatin1Char('=') + text(c.from) + QLatin1Char('>') + text(c.to);
     const QString print = signature.join(QLatin1Char('\n'));
     if (print == presetSignature_) return;
@@ -1309,8 +1310,8 @@ void Page::fillPreset() {
     QStringList rest;
     if (same > 0) rest << (stock ? tr("%n more setting(s) of this preset have the stock value.", nullptr, same) : tr("%n more setting(s) already have the value of this preset.", nullptr, same));
     if (covered) rest << tr("%n setting(s) of this preset are decided by another one in it.", nullptr, covered);
-    if (!s.missing.isEmpty()) rest << tr("%n setting(s) of this preset do not exist on this computer.", nullptr, int(s.missing.size()));
-    if (order.isEmpty() && held > 0) order << presetList_->empty(QStringLiteral("check"), stock ? tr("Everything in this preset is the stock value.") : tr("Every value of this preset is in place."), covered || !s.missing.isEmpty() ? rest.mid(same > 0).join(QLatin1Char(' ')) : QString());
+    if (!s.missing.isEmpty()) rest << tr("Unavailable: %1").arg(s.missing.join(", "));
+    if (order.isEmpty() && held > 0) order << presetList_->empty(QStringLiteral("check"), !s.missing.isEmpty() ? tr("Some settings are unavailable") : stock ? tr("Everything in this preset is the stock value.") : tr("Every value of this preset is in place."), covered || !s.missing.isEmpty() ? rest.mid(same > 0).join(QLatin1Char(' ')) : QString());
     else if (!rest.isEmpty()) order << presetList_->remark(QStringLiteral("rest"), rest.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
     presetList_->arrange(order);
 }
@@ -1368,6 +1369,15 @@ void Page::aboutPreset() {
     const QStringList used = scenesUsing(preset_);
     bool fresh = false;
     const QString badge = tab_->approvalBadge(preset_, &fresh);
+    const QString why = presetapprovals::reason(preset_);
+    QStringList omitted;
+    QByteArray record;
+    if (fresh && OptimizeTab::storeFresh(preset_, preset, &record)) {
+        const auto approved = QJsonDocument::fromJson(record).object().value("values").toObject();
+        const auto submitted = preset.value("values").toObject();
+        for (const auto &key : submitted.keys())
+            if (!approved.contains(key)) omitted << key + " = " + text(submitted.value(key));
+    }
     QString proofTitle;
     const char *tone = nullptr;
     const QString proofText = proof(preset_, preset, &proofTitle, &tone);
@@ -1375,7 +1385,7 @@ void Page::aboutPreset() {
     QString said = preset.value("summary").toString();
     if (tab_->isBuiltin(preset_)) said = QCoreApplication::translate("OptimizeTab", said.toUtf8().constData());
     const QString print = QStringList{preset_, presetLine_, said, QString::number(user), QString::number(atBoot), QString::number(games), used.join(QLatin1Char(',')), badge, QString::number(fresh),
-                                      proofTitle, proofText, QString::number(idle), QString::number(preset.value("values").toObject().size())}.join(QLatin1Char('|'));
+                                      why, omitted.join(", "), proofTitle, proofText, QString::number(idle), QString::number(preset.value("values").toObject().size())}.join(QLatin1Char('|'));
     if (print == presetSideSignature_) return;
     presetSideSignature_ = print;
     empty(presetAbout_);
@@ -1405,21 +1415,30 @@ void Page::aboutPreset() {
     caption(presetAbout_, tr("Does it help?"));
     words(presetAbout_, QStringLiteral("<b style='color:%1'>%2</b><br>%3").arg(QLatin1String(tone), proofTitle.toHtmlEscaped(), proofText.toHtmlEscaped()))->setTextFormat(Qt::RichText);
     auto *measure = key(proofTitle == tr("Not measured yet") ? tr("Measure…") : tr("Measure again…"), "curve");
-    measure->setEnabled(idle && fresh);
-    measure->setToolTip(fresh ? QString() : tr("Only an approved preset can be measured."));
+    measure->setEnabled(idle && fresh && omitted.isEmpty());
+    measure->setToolTip(fresh && omitted.isEmpty() ? QString() : tr("Measurement requires an approved preset without exclusions."));
     connect(measure, &QPushButton::clicked, this, [this] { withPreset([this] { tab_->loadedPreset_ = preset_; tab_->verifyPreset(preset_); updateSoon(); }); });
     presetAbout_->addSpacing(theme::GAP_XS);
     presetAbout_->addWidget(measure);
 
     caption(presetAbout_, tr("Approval"));
-    if (fresh) words(presetAbout_, tr("Approved: it can be applied without the PIN, by scenes and by game mode."));
+    if (!omitted.isEmpty())
+        words(presetAbout_, tr("Excluded from the approved copy: %1").arg(omitted.join(", ")))->setTextFormat(Qt::PlainText);
+
+    if (fresh && omitted.isEmpty() && presetapprovals::status(preset_, record) == presetapprovals::CopyStatus::Current)
+        words(presetAbout_, tr("Approved: it can be applied without the PIN, by scenes and by game mode."));
     else {
-        const QString why = presetapprovals::reason(preset_);
-        words(presetAbout_, badge.isEmpty() ? tr("Not approved yet. Scenes and game mode apply approved presets only.") : why.isEmpty() ? tr("Changed since it was approved.") : why);
+        if (omitted.isEmpty()) words(presetAbout_, badge.isEmpty() ? tr("Not approved yet. Scenes and game mode apply approved presets only.") : why.isEmpty() ? badge : why)->setTextFormat(Qt::PlainText);
         auto *approve = key(tr("Approve…"), "shield");
         approve->setEnabled(idle);
         connect(approve, &QPushButton::clicked, this, [this] {
-            withPreset([this] { tab_->approvePreset(preset_, tab_->presetObject(preset_), [this] { say(tr("“%1” is approved.").arg(preset_).toHtmlEscaped(), theme::OK, 10000); updateSoon(); }); });
+            withPreset([this] {
+                const QString name = preset_;
+                tab_->approvePreset(name, tab_->presetObject(name), [this, name] {
+                    say(tr("“%1” is approved.").arg(name).toHtmlEscaped(), theme::OK, 10000);
+                    updateSoon();
+                });
+            });
         });
         presetAbout_->addSpacing(theme::GAP_XS);
         presetAbout_->addWidget(approve);
@@ -1508,6 +1527,7 @@ QWidget *Page::buildHistory() {
     glyphs::button(technical_, "terminal");
     auto *menu = new QMenu(technical_);
     menu->addAction(tr("Transaction journal…"), tab_, &OptimizeTab::showTransactionJournal);
+    menu->addAction(tr("Last optimization issues…"), this, [this] { link("issues"); });
     menu->addAction(tr("Sources and conflicts…"), tab_, &OptimizeTab::sourceWorkspace);
     menu->addAction(tr("Compare two saved states…"), tab_, &OptimizeTab::showSemanticDiff);
     technical_->setMenu(menu);
