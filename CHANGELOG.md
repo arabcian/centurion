@@ -5,6 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Home: fans, GPU mode and firmware state
+- **All fans to Auto counts as done only when the firmware reads back as Auto.** Until then Home shows it, fixed speeds stay blocked and
+  **Retry Auto** asks again. The background check tries twice more, and never asks for a password.
+- The fan guard now needs the processor temperature and, while the NVIDIA GPU is awake, the GPU temperature as well. It also reacts to a firmware
+  temperature target below 90 °C. A Full Speed that is on stays on when the guard steps in.
+- Closing Centurion with a fixed fan speed below the maximum asks to return the fans to Auto first. If the firmware never confirms it, **Exit
+  anyway** closes the application.
+- What cannot be read is shown as unknown instead of Auto, off, a maximum of 6000 RPM or a guessed GPU mode.
+- The power profile on screen is the one read back after a switch. "Limiting now" gave a diagnosis the readings do not allow; the line now says
+  which measured values are near their firmware target.
+- The Cooling page's fan test does not start when the earlier fan targets cannot be read, and sets fixed speeds again only after Auto is confirmed.
+
 ### Screen effects
 - **27 screen effects, each a picture of its own.** Many looked alike before: washed-out copies of the picture. Now each has its own shapes,
   colours and movement: a fire, a church window, velvet curtains, a fogged window, a radar scope, a plasma ball, a thermal camera and more.

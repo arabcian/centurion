@@ -81,6 +81,9 @@ std::function<PresentationReading(PresentationMetric)> testReader;
 }
 std::function<QString()> testCharge;
 QString testFanHwmon;
+bool testDeviceReads = false;             // read the fan files too (homeguard_test.cpp)
+std::optional<bool> testSilentAccess;     // unset = as on this machine
+std::optional<QString> testNvidiaPci;     // unset = this machine's; empty = no NVIDIA GPU
 std::function<QHash<QString, int>()> testFirmware;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); std::abort(); } } while (false)
 
@@ -1075,6 +1078,19 @@ struct HomeTabTest {
             check(true, false, home.maxBannerBtn_, "6500 RPM");
             check(true, true, home.fullSpeedOffBtn_, "10000 RPM");
             check(false, false, home.maxAllBtn_, "0 RPM");
+            // An unverified Auto and a long message move nothing either; the message is whole in its tooltip.
+            const QString note(400, QLatin1Char('n'));
+            home.fanRecovery_ = true;
+            home.setMaxMode(false, false);
+            home.showStatus(note, 0);
+            settle();
+            CHECK(home.fanRetryBtn_->isVisible() && home.fanRetryBtn_->width() >= home.fanRetryBtn_->minimumSizeHint().width());
+            CHECK(home.fanRetryBtn_->parentWidget()->geometry() == actionRect && home.status_->toolTip() == note);
+            CHECK(power->geometry() == powerRect && details->geometry() == deviceRect);
+            home.fanRecovery_ = false;
+            home.setMaxMode(false, false);
+            home.showStatus(QString(), 0);
+            settle();
         };
         checkModes();
         home.resize(1440, 810);
@@ -2889,8 +2905,12 @@ int sceneEngineTest(int argc, char **argv);
 
 void healthNavigationTest();  // healthnavigation_test.cpp
 void systemInfoTest();
+int homeGuardHelper(char **argv);  // homeguard_test.cpp
+int homeGuardTest(int argc, char **argv);
 
 int main(int argc, char **argv) {
+    if (argc > 1 && qEnvironmentVariableIsSet("CENTURION_GUARD_TEST_ROOT") && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return homeGuardHelper(argv);
+    if (argc > 1 && QByteArray(argv[1]) == "--guard") return homeGuardTest(argc, argv);
     if (argc > 1 && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return sceneTestHelper(argc, argv);
     if (argc > 1 && QByteArray(argv[1]) == "--scenes") return sceneEngineTest(argc, argv);
     QApplication app(argc, argv);

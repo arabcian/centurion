@@ -10,6 +10,7 @@ namespace onscreen { class PollPause; }
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 class QButtonGroup;
 class QCheckBox;
@@ -58,11 +59,16 @@ public:
     std::optional<QString> currentProfile() const { return pp::currentProfile(handler_); }
 
     // Fan control for the tray menu (same sysfs writes / EC rules as the Home tab rows).
-    struct FanInfo { QString key; QString name; int min; int max; int target; };  // target 0 = Auto
+    struct FanInfo { QString key; QString name; int min; int max; int target; };  // target 0 = Auto, -1 = unknown; max 0 = unknown
     QList<FanInfo> fanInfo() const;
     bool fansMaxMode() const { return maxMode_; }
     bool fanBusy() const { return devicePending_ > 0; }
-    bool operationActive() const { return applying_ || fanBusy(); }
+    bool fanRecoveryPending() const { return fanRecovery_; }
+    /// Every attempt so far ended without a read-back of Auto, and nothing is on its way.
+    bool fanRecoveryFailed() const { return fanRecovery_ && devicePending_ == 0; }
+    bool hasGuardedFans() const { return fanRecovery_ || !lowManualFans_.isEmpty(); }
+    bool operationActive() const { return applying_ || fanBusy() || muxWriting_; }
+    bool muxOperationActive() const { return muxWriting_; }
     /// False when nothing was requested (locked controls or no fans).
     bool setAllFansMax();
     void setAllFansAuto() { exitMaxMode(); }
@@ -126,6 +132,8 @@ private:
     QComboBox *gpuMode_ = nullptr;
     QTimer *live_ = nullptr;  // runs only while the tab is on screen
     bool gpuModeRead_ = false;
+    quint64 gpuModeReadGen_ = 0;
+    bool muxWriting_ = false;  // reserve through backup, firmware write and read-back
     // Banner when centurion-boot-guard / the login guard paused presets after a crash.
     void refreshGuard();
     QFrame *guardBanner_ = nullptr;
@@ -147,7 +155,7 @@ private:
     // widgets are updated from it on the GUI thread.
     struct DeviceSnap {
         QString charge;                       // raw charge_types line ("[Standard] Fast …")
-        QList<QPair<QString, bool>> toggles;  // ideapad attribute → "1"
+        QList<QPair<QString, std::optional<bool>>> toggles;  // absent = unreadable
         QList<QPair<int, int>> fans;          // per fans_ row: (fanN_input, target); -1 = unreadable
         std::optional<QString> fullSpeedRaw;  // fullSpeedFile_ content (sysfs flag), unset when not read
         int kbdLevel = -1;                    // white keyboard backlight level, -1 = no LED / unreadable
@@ -203,6 +211,7 @@ private:
     QString limiterText_, limiterTone_;
     telemetry::Tick limiterAt_{};
     QHash<QString, int> fwLimits_;
+    quint64 fwLimitsGen_ = 0;
     qint64 fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
     void updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW);
     QLabel *gpuHwKey_ = nullptr, *gpuHwValue_ = nullptr;
@@ -248,6 +257,11 @@ private:
     QProcess *cameraStream_ = nullptr;
     void startCameraStream();
     QHash<QString, QCheckBox *> toggles_;
+    QHash<QString, QCheckBox *> firmwareToggles_;
+    quint64 firmwareToggleGen_ = 0;
+    bool firmwareToggleReadPending_ = false;
+    qint64 nextFirmwareToggleRead_ = 0;
+    void refreshFirmwareToggles();
     bool fnLockInverted_ = false;        // IdeaPad Gaming: the EC bit is "F-keys primary"
     QString kbdLed_;                     // white keyboard backlight LED directory
     QComboBox *kbdBl_ = nullptr;
@@ -260,7 +274,7 @@ private:
     bool fullSpeedPwm_ = false;          // pwm1_enable (0 = full) vs legion fan_fullspeed (1 = full)
     QCheckBox *fullSpeed_ = nullptr;
     QLabel *fanWarn_ = nullptr;
-    bool fullSpeedOn_ = false;           // last known / suspected state
+    bool fullSpeedOn_ = false;           // last verified flag
     int fullSpeedGuess_ = 0;             // consecutive polls that look like Full Speed
     // The RPM heuristic only means "firmware Full Speed" before this session has
     // written any fan target: after our own Max → Auto the EC resets the
@@ -286,6 +300,11 @@ private:
     QSet<QString> lowManualFans_;         // fan keys with 0 < target < max
     void noteFanTarget(const QString &key, int rpm);
     void checkFanGuard();
+    void requestFanRecovery();
+    bool fanRecovery_ = false;  // only cleared by verified all-Auto readback
+    int fanRecoveryAttempts_ = 0;
+    bool fanRecoveryKeepsFullSpeed_ = false;  // started by the guard while Full Speed held the fans at maximum
+    bool fanRecoveryAlerted_ = false;         // the user was told of a problem: tell them when it is over
     int fanGuardMisses_ = 0;           // checks in a row without any temperature
     bool fanGuardBlind(bool readable);
     // "Max fans" mode: every fan at its maximum (or EC Full Speed on). The per-fan
@@ -295,6 +314,7 @@ private:
     QPushButton *maxBannerBtn_ = nullptr;
     QPushButton *fullSpeedOffBtn_ = nullptr;
     QPushButton *maxAllBtn_ = nullptr;
+    QPushButton *fanRetryBtn_ = nullptr;
     void refreshFanLock();
     bool maxMode_ = false;
     bool maxModeEcFullSpeed_ = false;
