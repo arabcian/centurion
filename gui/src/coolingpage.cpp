@@ -593,6 +593,13 @@ void CoolingPage::fanMaxStart() {
 
 void CoolingPage::fanBegin() {
     fanPrev_ = fans_.targets();
+    if (fanPrev_.isEmpty() || std::any_of(fanPrev_.cbegin(), fanPrev_.cend(), [](const auto &p) { return p.second < 0; })) {
+        fanTesting_ = false;
+        operations::notifyChanged();
+        setRunning(false);
+        showVerdict(tr("The previous fan targets could not be verified; the fan test was not started."), theme::WARN);
+        return;
+    }
     fanPrevMax_ = fans_.maxMode();
     fanPeaks_.clear();
     fanFailure_.clear();
@@ -717,6 +724,23 @@ void CoolingPage::fanRestore(int tries, std::function<void(bool)> done) {
     fanMaxed_ = false;
     if (fanPrevMax_) { done(true); return; }  // they were at maximum before the test: leave them there
     fans_.allAuto();
+    fanRestoreTargets(0, std::move(done));
+}
+
+void CoolingPage::fanRestoreTargets(int tries, std::function<void(bool)> done) {
+    if (fans_.busy() && tries < 60) {
+        QTimer::singleShot(500, this, [this, tries, done] { fanRestoreTargets(tries + 1, done); });
+        return;
+    }
+    if (fans_.busy() || fans_.maxMode()) { done(false); return; }
+    const auto targets = fans_.targets();
+    if (targets.size() != fanPrev_.size() || std::any_of(targets.cbegin(), targets.cend(), [](const auto &p) { return p.second != 0; })) {
+        done(false); return;
+    }
+    for (const auto &p : std::as_const(fanPrev_))
+        if (std::none_of(targets.cbegin(), targets.cend(), [&](const auto &t) { return t.first == p.first; })) {
+            done(false); return;
+        }
     for (const auto &p : std::as_const(fanPrev_))
         if (p.second > 0) fans_.setTarget(p.first, p.second);
     fanCheckRestore(0, std::move(done));

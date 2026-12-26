@@ -300,7 +300,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
                 return out;
             },
             [home] { return home->fansMaxMode(); },
-            [home] { return home->fanBusy(); },
+            [home] { return home->fanBusy() || home->fanRecoveryPending(); },
             [home] { return home->setAllFansMax(); },
             [home] {
                 const auto fans = home->fanInfo();
@@ -868,9 +868,9 @@ void MainWindow::syncExperimentalNavigation() {
 void MainWindow::syncHealthChip(int level) {
     if (!expBar_) return;
     QPushButton *chip = expBar_->healthChip();
-    chip->setVisible(level >= 0);
-    if (level < 0) return;
     chip->setProperty("healthLevel", level);
+    chip->setVisible(level >= 0);
+    if (level < 0) { expBar_->refit(); return; }
     const QString text = level >= 2 ? tr("Problem found") : level == 1 ? tr("Needs a look") : tr("All clear");
     chip->setProperty("fullText", text);
     chip->setAccessibleName(tr("Health") + QStringLiteral(": ") + text);
@@ -945,6 +945,13 @@ bool MainWindow::canQuit() {
     if (!active.isEmpty()) {
         QMessageBox::information(this, tr("Exit deferred"), tr("Finish the active operations before exiting Centurion.") + QStringLiteral("\n\n") + active.join(QLatin1Char('\n')));
         return false;
+    }
+    if (home_->hasGuardedFans()) {
+        if (QMessageBox::question(this, tr("Fan recovery before exiting"),
+            tr("A guarded fixed fan target or unverified Auto recovery remains. Return the fans to Auto before exiting?"),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+            home_->setAllFansAuto();
+        return false; // a later exit is possible only after verified recovery
     }
     QStringList unsaved;
     for (const auto *page : findChildren<ScenesTab *>()) if (page->hasUnappliedChanges()) unsaved << tr("Scenes");
@@ -1222,7 +1229,7 @@ void MainWindow::runSafeMode() {
 }
 
 bool MainWindow::coSearchConflictingOperation() const {
-    if (safeModeRunning_ || safeModePending_ || scenes_->operationActive() || optimize_->busy()
+    if (safeModeRunning_ || safeModePending_ || home_->muxOperationActive() || scenes_->operationActive() || optimize_->busy()
         || health_->backup()->operationActive() || health_->cooling()->operationActive()
         || (ryzen_ && (ryzen_->operationActive() || ryzen_->trialActive())))
         return true;

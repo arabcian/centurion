@@ -955,7 +955,7 @@ void Tray::rebuild() {
         QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, theme::FG_DIM, "checklist"), tr("Fans"));
         const bool maxMode = home->fansMaxMode();
         fm->menuAction()->setProperty(TrayMenu::VALUE, maxMode ? tr("Max") : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target > 0; })
-                                                                              ? QString() : tr("Auto"));
+                                                                              ? QString() : std::any_of(fans.begin(), fans.end(), [](const auto &f) { return f.target < 0; }) ? tr("Unknown") : tr("Auto"));
         // A speed of the user's own needs the unlock PIN, and closing the window locks it. Auto always works.
         const bool unlocked = unlock::Manager::instance().unlocked();
         if (!unlocked) {
@@ -965,11 +965,11 @@ void Tray::rebuild() {
         QAction *mx = fm->addAction(entryIcon(trayicons::gauge(1), "temp"), tr("Max all fans"));
         mx->setCheckable(true);
         mx->setChecked(maxMode);
-        mx->setEnabled(unlocked || maxMode);
+        mx->setEnabled(maxMode || (unlocked && !home->fanRecoveryPending() && std::all_of(fans.begin(), fans.end(), [](const auto &f) { return f.max > 0; })));
         connect(mx, &QAction::triggered, this, [this, home, maxMode] {
             if (!claimCooldown()) return;
             if (maxMode) { home->setAllFansAuto(); notify(tr("Fans"), tr("All fans back to Auto…")); }
-            else { home->setAllFansMax(); notify(tr("Fans"), tr("All fans to maximum…")); }
+            else if (home->setAllFansMax()) notify(tr("Fans"), tr("Maximum fan speed requested…"));
         });
         connect(fm->addAction(glyphIcon(glyph::RESET, theme::INFO), tr("All fans to Auto")), &QAction::triggered, this, [this, home] {
             if (!claimCooldown()) return;
@@ -978,19 +978,19 @@ void Tray::rebuild() {
         });
         fm->addSeparator();
         for (const HomeTab::FanInfo &f : fans) {
-            const QString cur = f.target > 0 ? tr("%1 RPM").arg(f.target) : tr("Auto");
+            const QString cur = f.target < 0 ? tr("Unknown") : f.target > 0 ? tr("%1 RPM").arg(f.target) : tr("Auto");
             QMenu *sub = fm->addMenu(entryIcon(glyph::FAN, "checklist"), f.name + "  (" + cur + ")");
-            const int top = f.max > 0 && f.max < 9999 ? f.max : 6000;
+            const int top = std::max(0, f.max);
             auto add = [this, home, sub, f, top, unlocked](const QString &text, int rpm) {
                 QAction *a = sub->addAction(rpm > 0 ? entryIcon(trayicons::gauge(double(rpm) / top), "checklist") : entryIcon(glyph::RESET, QColor(QLatin1String(theme::INFO))), text);
                 a->setCheckable(true);
                 a->setChecked(f.target == rpm);
-                a->setEnabled(unlocked || rpm == 0);
+                a->setEnabled(rpm == 0 || (unlocked && !home->fanRecoveryPending() && top > 0));
                 const QString key = f.key, name = f.name;
                 connect(a, &QAction::triggered, this, [this, home, key, name, rpm] {
                     if (!claimCooldown()) return;
                     home->setFanTarget(key, rpm);
-                    notify(tr("Fans"), rpm > 0 ? tr("%1 → %2 RPM").arg(name).arg(rpm) : tr("%1 → Auto").arg(name));
+                    notify(tr("Fans"), rpm > 0 ? tr("%1: %2 RPM requested").arg(name).arg(rpm) : tr("%1: Auto requested").arg(name));
                 });
             };
             add(tr("Auto"), 0);
