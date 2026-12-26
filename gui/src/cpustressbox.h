@@ -11,6 +11,8 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QWidget>
+#include <functional>
+#include <utility>
 
 class QCheckBox;
 class QComboBox;
@@ -27,6 +29,10 @@ public:
     explicit CpuStressBox(QWidget *parent = nullptr);
     ~CpuStressBox() override;
     bool operationActive() const { return proc_ || starting_ || settling_ || presetHeld_ || releasingPreset_; }
+    /// The "CO validation" preset is in effect for the test, or is being taken back.
+    bool holdsPreset() const { return presetHeld_ || releasingPreset_; }
+    /// Takes the preset back now (a scene brings its own); the test goes on. `done` runs once the earlier tuning is back.
+    void yieldPreset(std::function<void()> done);
     /// A new kernel event of this session (CurvePage::onFault): machine checks and lockups count against a running test.
     void onFault(const QJsonObject &e);
     /// Whether the kernel log is read live (CurvePage::setKernelLog). When not, events come minutes late and are not counted.
@@ -34,6 +40,7 @@ public:
     /// The stored results, newest first; without the test tool there is none.
     const QTreeWidget *results() const { return results_; }
     static QString loadName(const QString &load);
+    static QString loadTip(const QString &load);
 
 Q_SIGNALS:
     void alert(const QString &title, const QString &message);
@@ -53,7 +60,6 @@ private:
     void loadChanged();
     void setIdle(bool idle);
     void note(const QString &text, const char *color);
-    static QString loadTip(const QString &load);
     QString cpuName(int cpu) const;
     QString cpuList(const QList<int> &cpus) const;
     int totalSeconds() const;
@@ -82,5 +88,6 @@ private:
     QList<int> faultCpus_;
     bool releasingPreset_ = false;
     bool cancelled_ = false, settling_ = false, kernelLive_ = true, presetHeld_ = false, starting_ = false;
-    bool presetApplied_ = false;
+    bool presetApplied_ = false, presetYielded_ = false;
+    QList<std::function<void()>> onReleased_;  // waiting for releasePreset()
 };

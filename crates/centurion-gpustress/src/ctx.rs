@@ -1,11 +1,19 @@
 //! The logical device and the few Vulkan helpers both test modes use: buffers, compute pipelines,
-//! descriptor sets and one fenced submission at a time. Nothing is destroyed: the process ends right
+//! descriptor sets and a short queue of fenced submissions. Nothing is destroyed: the process ends right
 //! after a test and the driver frees everything.
 use crate::device::{self, Gpu};
 use ash::{ext, vk, Device, Instance};
+use std::cell::RefCell;
 use std::ffi::CStr;
+use std::time::Instant;
 
-/// A submission is capped near 500 ms (core) or is one 256 MiB chunk (VRAM); 10 s without the fence is a hung GPU.
+/// Submissions in flight: the next ones already wait on the GPU while the host reads a result, so it never
+/// idles between two.
+pub const DEPTH: usize = 3;
+/// Size of one region of a buffer bound with a dynamic offset (a multiple of 256, the largest alignment a
+/// driver may ask for). Every submission in flight writes its results to a region of its own.
+pub const REGION: u64 = 512;
+/// DEPTH submissions take well under a second; 10 s without the fence is a hung GPU.
 const FENCE_TIMEOUT_NS: u64 = 10_000_000_000;
 
 pub struct Ctx {
@@ -16,8 +24,51 @@ pub struct Ctx {
     pub limits: vk::PhysicalDeviceLimits,
     pub max_alloc: u64,
     queue: vk::Queue,
-    cmd: vk::CommandBuffer,
-    fence: vk::Fence,
+    slots: Vec<Slot>,
+    queries: Option<vk::QueryPool>,  // two timestamps per slot; None when the queue has none
+    tick_ns: f64,
+    tick_mask: u64,
+    meter: RefCell<Meter>,
+}
+
+/// What one submission in flight needs for itself.
+struct Slot { cmd: vk::CommandBuffer, fence: vk::Fence }
+
+/// GPU time of the submissions, from the timestamps at the start and end of each, oldest first.
+#[derive(Default, Clone)]
+pub struct Meter {
+    last_end: Option<u64>,
+    busy: u64,     // ticks inside submissions
+    idle: u64,     // ticks between one's end and the next one's start
+    longest: f64,  // seconds of the longest submission
+    invalid: u64,  // submissions whose time could not be read
+}
+
+/// What `end` reports about the submissions.
+pub struct Measured {
+    pub busy: Option<f64>,  // 0..1; None without timestamps
+    pub longest: f64,       // seconds
+    pub gpu_clock: bool,    // timestamps, else the host's clock
+    pub invalid: u64,
+}
+
+impl Meter {
+    /// Returns the ticks this submission took; None when they cannot be true (none at all, or an end before the
+    /// start). Timestamps wrap at `mask`; a start before the previous end (which the recording rules out, but
+    /// a driver may round) is no gap rather than a huge one.
+    fn add(&mut self, start: u64, end: u64, mask: u64) -> Option<u64> {
+        let since = |from: u64, to: u64| { let d = to.wrapping_sub(from) & mask; if d > mask / 2 { 0 } else { d } };
+        let took = since(start, end);
+        if took == 0 { return None; }
+        if let Some(last) = self.last_end { self.idle += since(last, start); }
+        self.last_end = Some(end);
+        self.busy += took;
+        Some(took)
+    }
+    /// Share of the time from the first submission's start to the last one's end that the GPU spent inside them.
+    fn occupancy(&self) -> Option<f64> {
+        (self.busy > 0).then(|| self.busy as f64 / (self.busy + self.idle) as f64)
+    }
 }
 
 pub enum Mem {
@@ -33,10 +84,13 @@ pub struct Buf {
     ptr: *mut u32,  // null unless Mem::Host
 }
 
+/// Index of word `i` of a region.
+pub fn word(region: usize, i: usize) -> usize { region * (REGION / 4) as usize + i }
+
 impl Buf {
     pub fn get(&self, i: usize) -> u32 {
         assert!(!self.ptr.is_null() && (i as u64) * 4 < self.size);
-        // SAFETY: inside a mapped, coherent allocation; the device is idle (every submit waits).
+        // SAFETY: inside a mapped, coherent allocation; callers only touch regions of a slot that `wait` has returned.
         unsafe { self.ptr.add(i).read_volatile() }
     }
     pub fn set(&self, i: usize, v: u32) {
@@ -46,9 +100,10 @@ impl Buf {
     }
     /// The shaders' result layout: the count of wrong words, then the first 16 as (index, expected, actual).
     /// Widened to u64 so the VRAM test can put the full word index in the index slot.
-    pub fn mismatches(&self) -> (u32, Vec<[u64; 3]>) {
-        let n = self.get(0);
-        (n, (0..n.min(16) as usize).map(|k| [self.get(1 + 3 * k) as u64, self.get(2 + 3 * k) as u64, self.get(3 + 3 * k) as u64]).collect())
+    pub fn mismatches(&self, region: usize) -> (u32, Vec<[u64; 3]>) {
+        let at = |i: usize| self.get(word(region, i)) as u64;
+        let n = at(0) as u32;
+        (n, (0..n.min(16) as usize).map(|k| [at(1 + 3 * k), at(2 + 3 * k), at(3 + 3 * k)]).collect())
     }
 }
 
@@ -64,25 +119,34 @@ impl Ctx {
             let dev = instance.create_device(gpu.phys, &vk::DeviceCreateInfo::default().queue_create_infos(&q), None)?;
             let pool = dev.create_command_pool(&vk::CommandPoolCreateInfo::default()
                 .queue_family_index(fam).flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER), None)?;
-            let cmd = dev.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).command_buffer_count(1))?[0];
-            let fence = dev.create_fence(&vk::FenceCreateInfo::default(), None)?;
+            let cmds = dev.allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(pool).command_buffer_count(DEPTH as u32))?;
+            let slots = cmds.into_iter().map(|cmd| Ok(Slot { cmd, fence: dev.create_fence(&vk::FenceCreateInfo::default(), None)? }))
+                .collect::<Result<_, vk::Result>>()?;
+            let bits = fams[fam as usize].timestamp_valid_bits;
+            let queries = if bits == 0 { None } else {
+                Some(dev.create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2 * DEPTH as u32), None)?)
+            };
             let mut m3 = vk::PhysicalDeviceMaintenance3Properties::default();
             let mut p2 = vk::PhysicalDeviceProperties2::default().push_next(&mut m3);
             instance.get_physical_device_properties2(gpu.phys, &mut p2);
             Ok(Ctx {
-                instance: instance.clone(), phys: gpu.phys, queue: dev.get_device_queue(fam, 0), dev, cmd, fence,
+                instance: instance.clone(), phys: gpu.phys, queue: dev.get_device_queue(fam, 0), dev, slots, queries,
+                tick_ns: p2.properties.limits.timestamp_period as f64,
+                tick_mask: if bits >= 64 { u64::MAX } else { (1 << bits) - 1 },
+                meter: RefCell::default(),
                 mem: instance.get_physical_device_memory_properties(gpu.phys),
                 limits: p2.properties.limits, max_alloc: m3.max_memory_allocation_size,
             })
         }
     }
 
-    /// The device-local heap (the biggest, when the driver exposes several) and what this process may use of it.
-    pub fn heap_budget(&self) -> (u32, u64) {
+    /// The device-local heap (the biggest, when the driver exposes several), what this process may still
+    /// allocate from it, and whether the driver said so (else it is a guess, see `free`).
+    pub fn heap_budget(&self) -> (u32, u64, bool) {
         let heaps = &self.mem.memory_heaps[..self.mem.memory_heap_count as usize];
         let (heap, size) = heaps.iter().enumerate().filter(|(_, h)| h.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
             .max_by_key(|(_, h)| h.size).map_or((0, heaps[0].size), |(i, h)| (i, h.size));
-        let mut budget = size;
+        let mut told = None;
         if device::has_ext(&self.instance, self.phys, ext::memory_budget::NAME) {
             let mut b = vk::PhysicalDeviceMemoryBudgetPropertiesEXT::default();
             {
@@ -90,9 +154,9 @@ impl Ctx {
                 // SAFETY: the extension is supported by this device.
                 unsafe { self.instance.get_physical_device_memory_properties2(self.phys, &mut p2) };
             }
-            if b.heap_budget[heap] > 0 { budget = b.heap_budget[heap]; }
+            if b.heap_budget[heap] > 0 { told = Some((b.heap_budget[heap], b.heap_usage[heap])); }
         }
-        (heap as u32, budget)
+        (heap as u32, free(size, told), told.is_some())
     }
 
     pub fn buffer(&self, size: u64, usage: vk::BufferUsageFlags, mem: Mem) -> Result<Buf, vk::Result> {
@@ -126,15 +190,17 @@ impl Ctx {
         }
     }
 
-    /// Descriptor set layout + pipeline layout for one binding per entry of `kinds`.
-    pub fn layout(&self, kinds: &[vk::DescriptorType]) -> Result<(vk::DescriptorSetLayout, vk::PipelineLayout), vk::Result> {
+    /// Descriptor set layout + pipeline layout for one binding per entry of `kinds` and `push` bytes of push
+    /// constants: parameters recorded with the dispatch need no buffer per submission in flight.
+    pub fn layout(&self, kinds: &[vk::DescriptorType], push: u32) -> Result<(vk::DescriptorSetLayout, vk::PipelineLayout), vk::Result> {
         let binds: Vec<_> = kinds.iter().enumerate().map(|(i, &k)| vk::DescriptorSetLayoutBinding::default()
             .binding(i as u32).descriptor_type(k).descriptor_count(1).stage_flags(vk::ShaderStageFlags::COMPUTE)).collect();
         // SAFETY: see `new`.
         unsafe {
             let dsl = self.dev.create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&binds), None)?;
             let layouts = [dsl];
-            Ok((dsl, self.dev.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts), None)?))
+            let ranges = [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::COMPUTE).size(push)];
+            Ok((dsl, self.dev.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts).push_constant_ranges(&ranges), None)?))
         }
     }
 
@@ -149,12 +215,13 @@ impl Ctx {
         }
     }
 
-    /// Points binding i of `set` at `bufs[i]`.
+    /// Points binding i of `set` at `bufs[i]`: all of it, or one REGION chosen by a dynamic offset.
     pub fn bind(&self, set: vk::DescriptorSet, bufs: &[(vk::DescriptorType, &Buf)]) {
         for (i, (kind, b)) in bufs.iter().enumerate() {
-            let info = [vk::DescriptorBufferInfo::default().buffer(b.buf).range(vk::WHOLE_SIZE)];
+            let range = if *kind == vk::DescriptorType::STORAGE_BUFFER_DYNAMIC { REGION } else { vk::WHOLE_SIZE };
+            let info = [vk::DescriptorBufferInfo::default().buffer(b.buf).range(range)];
             let w = [vk::WriteDescriptorSet::default().dst_set(set).dst_binding(i as u32).descriptor_type(*kind).buffer_info(&info)];
-            // SAFETY: the set is not in use (every submit waits for its fence).
+            // SAFETY: the sets are written once, before the first submission.
             unsafe { self.dev.update_descriptor_sets(&w, &[]) };
         }
     }
@@ -172,28 +239,159 @@ impl Ctx {
         unsafe { self.dev.create_compute_pipelines(vk::PipelineCache::null(), &info, None) }.map(|p| p[0]).map_err(|(_, e)| e)
     }
 
-    /// Records with `record`, submits and waits for the fence: one submission at a time, so none comes
-    /// near a driver watchdog and the host may touch the small buffers between submissions.
-    pub fn submit(&self, record: impl FnOnce(&Device, vk::CommandBuffer)) -> Result<(), vk::Result> {
+    /// Records with `record` and submits in `slot`, without waiting. Slots are used in turn, and one is free
+    /// again once `wait` returned for it.
+    pub fn send(&self, slot: usize, record: impl FnOnce(&Device, vk::CommandBuffer)) -> Result<(), vk::Result> {
         let d = &self.dev;
-        let rw = vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE;
-        // SAFETY: see `new`; the command buffer is idle because the previous submit waited.
+        let Slot { cmd, fence } = self.slots[slot];
+        let first = 2 * slot as u32;
+        // SAFETY: see `new`; the slot's command buffer is idle because its last submission was waited for.
         unsafe {
-            d.begin_command_buffer(self.cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))?;
-            // The fence only orders a submission for the host: what an earlier one wrote must also be
-            // made visible to this one on the device.
-            let before = [vk::MemoryBarrier::default().src_access_mask(rw).dst_access_mask(rw)];
-            d.cmd_pipeline_barrier(self.cmd, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::COMPUTE_SHADER,
-                vk::DependencyFlags::empty(), &before, &[], &[]);
-            record(d, self.cmd);
+            d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))?;
+            // The previous submission may still run: finish its work and make what it wrote visible first.
+            shader_barrier(d, cmd);
+            // Bottom of pipe: this start is written once everything submitted before has ended, so the time
+            // between two submissions shows as a gap instead of hiding under an overlap.
+            if let Some(q) = self.queries {
+                d.cmd_reset_query_pool(cmd, q, first, 2);
+                d.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, q, first);
+            }
+            record(d, cmd);
+            if let Some(q) = self.queries { d.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, q, first + 1); }
             let after = [vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::SHADER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ)];
-            d.cmd_pipeline_barrier(self.cmd, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::HOST,
+            d.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::HOST,
                 vk::DependencyFlags::empty(), &after, &[], &[]);
-            d.end_command_buffer(self.cmd)?;
-            d.reset_fences(&[self.fence])?;
-            let cmds = [self.cmd];
-            d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], self.fence)?;
-            d.wait_for_fences(&[self.fence], true, FENCE_TIMEOUT_NS)
+            d.end_command_buffer(cmd)?;
+            d.reset_fences(&[fence])?;
+            let cmds = [cmd];
+            d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], fence)
         }
+    }
+
+    /// How many submissions may be in flight. Without timestamps only one: the host cannot tell when a
+    /// submission began that waited behind another, and a guess would size the next one wrong.
+    pub fn depth(&self) -> usize { if self.queries.is_some() { DEPTH } else { 1 } }
+
+    /// Waits for the submission of `slot` (the oldest in flight) and returns how many seconds it ran on the
+    /// GPU, None when that could not be measured. Without timestamps it is the time since `sent`.
+    pub fn wait(&self, slot: usize, sent: Instant) -> Result<Option<f64>, vk::Result> {
+        // SAFETY: see `new`; the queries were written by the submission whose fence has signalled.
+        let stamps = unsafe {
+            self.dev.wait_for_fences(&[self.slots[slot].fence], true, FENCE_TIMEOUT_NS)?;
+            let mut t = [0u64; 2];
+            match self.queries.map(|q| self.dev.get_query_pool_results(q, 2 * slot as u32, &mut t, vk::QueryResultFlags::TYPE_64)) {
+                None => None,
+                Some(Ok(())) => Some(Some(t)),
+                Some(Err(vk::Result::NOT_READY)) => Some(None),
+                Some(Err(e)) => return Err(e),  // a lost device shows here too
+            }
+        };
+        let mut m = self.meter.borrow_mut();
+        let took = match stamps {
+            Some(t) => t.and_then(|[a, b]| m.add(a & self.tick_mask, b & self.tick_mask, self.tick_mask)).map(|d| d as f64 * self.tick_ns * 1e-9),
+            None => Some(sent.elapsed().as_secs_f64()),
+        };
+        match took {
+            Some(t) => m.longest = m.longest.max(t),
+            None => { m.invalid += 1; m.last_end = None; }  // the gap before the next one is unknown as well
+        }
+        Ok(took)
+    }
+
+    /// One submission on its own, with nothing else in flight. Returns how long it took on the host's clock.
+    pub fn submit(&self, record: impl FnOnce(&Device, vk::CommandBuffer)) -> Result<f64, vk::Result> {
+        let t = Instant::now();
+        self.send(0, record)?;
+        self.wait(0, t)?;
+        Ok(t.elapsed().as_secs_f64())
+    }
+
+    /// Starts the occupancy measurement over: the start-up's single submissions are not the test.
+    pub fn reset_meter(&self) { *self.meter.borrow_mut() = Meter::default(); }
+
+    /// The submissions since `reset_meter`; None when there was none.
+    pub fn measured(&self) -> Option<Measured> {
+        let m = self.meter.borrow();
+        (m.longest > 0.0 || m.invalid > 0).then(|| Measured { busy: m.occupancy(), longest: m.longest, gpu_clock: self.queries.is_some(), invalid: m.invalid })
+    }
+}
+
+#[cfg(test)]
+thread_local! { pub static BARRIERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+
+/// Everything the shaders wrote before is finished and visible to the shaders after.
+pub fn shader_barrier(d: &Device, cmd: vk::CommandBuffer) {
+    let rw = vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE;
+    let b = [vk::MemoryBarrier::default().src_access_mask(rw).dst_access_mask(rw)];
+    #[cfg(test)]
+    BARRIERS.with(|n| n.set(n.get() + 1));
+    // SAFETY: called while `cmd` is being recorded.
+    unsafe {
+        d.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, vk::PipelineStageFlags::COMPUTE_SHADER,
+            vk::DependencyFlags::empty(), &b, &[], &[]);
+    }
+}
+
+/// Push constants as bytes.
+pub fn bytes<const N: usize>(words: [u32; N]) -> Vec<u8> { words.iter().flat_map(|w| w.to_ne_bytes()).collect() }
+
+/// What can still be allocated from a heap of `size` bytes. `told` is (budget, usage) of VK_EXT_memory_budget: the
+/// budget is for the whole process and includes what it already uses. Without it, part of the heap is
+/// certainly in use by others (all of an iGPU's is shared with the system), so only three quarters count.
+fn free(size: u64, told: Option<(u64, u64)>) -> u64 {
+    told.map_or(size / 4 * 3, |(budget, usage)| budget.saturating_sub(usage))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_memory_is_the_budget_less_what_is_used() {
+        assert_eq!(free(8000, Some((7000, 500))), 6500);
+        assert_eq!(free(8000, Some((400, 500))), 0);
+        assert_eq!(free(8000, None), 6000);
+    }
+
+    /// The atomics of the built modules are plain relaxed ones (see build.rs).
+    #[test]
+    fn shader_atomics_have_no_storage_class_semantics() {
+        for (name, spv) in [("core", &include_bytes!(concat!(env!("OUT_DIR"), "/core.spv"))[..]),
+                            ("vram", &include_bytes!(concat!(env!("OUT_DIR"), "/vram.spv"))[..]),
+                            ("exact", &include_bytes!(concat!(env!("OUT_DIR"), "/exact.spv"))[..])] {
+            let w: Vec<u32> = spv.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+            let (mut constants, mut atomics, mut i) = (std::collections::HashMap::new(), 0, 5);
+            while i < w.len() {
+                match w[i] & 0xffff {
+                    43 => { constants.insert(w[i + 2], w[i + 3]); }  // OpConstant
+                    234 => { atomics += 1; assert_eq!(constants.get(&w[i + 5]), Some(&0), "{name}"); }  // OpAtomicIAdd
+                    227..=242 => panic!("{name}: another atomic: check its semantics too"),
+                    _ => {}
+                }
+                i += (w[i] >> 16) as usize;
+            }
+            assert_eq!(atomics, 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn occupancy_counts_the_gaps_between_submissions() {
+        let mask = (1u64 << 36) - 1;
+        let mut m = Meter::default();
+        assert_eq!(m.occupancy(), None);
+        assert_eq!(m.add(100, 1000, mask), Some(900));
+        assert_eq!(m.occupancy(), Some(1.0));  // nothing before the first counts as idle
+        m.add(1100, 2000, mask);
+        assert_eq!((m.busy, m.idle), (1800, 100));
+        assert_eq!(m.add(1999, 3000, mask), Some(1001));  // starts a tick before the last end: no gap
+        assert_eq!(m.idle, 100);
+        // No time at all or an end before the start is no measurement, and changes nothing.
+        assert_eq!((m.add(4000, 4000, mask), m.add(4000, 3900, mask)), (None, None));
+        assert_eq!((m.busy, m.idle), (2801, 100));
+        // the counter wraps between start and end
+        let mut w = Meter::default();
+        assert_eq!(w.add(mask - 9, 10, mask), Some(20));
+        w.add(30, 40, mask);
+        assert_eq!((w.busy, w.idle), (30, 20));
     }
 }

@@ -11,6 +11,8 @@ namespace onscreen { class PollPause; }
 #include <QSet>
 #include <QVector>
 #include <QWidget>
+#include "curvehistory.h"
+#include "uvplan.h"
 #include <algorithm>
 #include <climits>
 #include <functional>
@@ -51,6 +53,8 @@ public:
 
 Q_SIGNALS:
     void profilesChanged();
+    /// Open the GPU core test (Health → Curve stability).
+    void gpuTestRequested();
 
 protected:
     void showEvent(QShowEvent *) override;
@@ -127,11 +131,17 @@ private:
 
     VfCurveWidget *vf_;
     QPushButton *liveButton_ = nullptr;
+    // The live view starts by itself once it can; a click that turns it off holds.
+    bool liveWanted_ = true, liveRefused_ = false;
+    bool liveReady() const;
     QLabel *liveLabel_ = nullptr;
     void updateClock(bool probe = true);
     void readVoltage();
     void probeClock();
     void planUndervolt();
+    QVector<uvplan::Evidence> evidence() const;
+    void markTestedProfiles();
+    curvehistory::Sources evidenceSources_;
     QProcess *voltageJob_ = nullptr, *clockJob_ = nullptr;
     int voltageFailures_ = 0;
     // Fixed, root-owned locations as in the helpers; Gentoo installs nvidia-smi in /opt/bin.

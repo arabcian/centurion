@@ -479,8 +479,11 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
             p.drawText(box, Qt::AlignCenter, text);
         };
         tag({0,pos.y()-9,r.left(),18},QString::number(v.y(),'f',0));
-        tag({std::clamp(pos.x()-38,0.,std::max(0.,width()-76.)),r.bottom()+1,76,18},
-            QString::number(v.x(),'f',1));
+        // Experimental: no wider than the text, so the axis title and the neighbouring labels stay whole.
+        const QString volts = QString::number(v.x(),'f',1);
+        const bool studio = theme::experimentalEnabled();
+        const double wide = studio ? std::min(76., p.fontMetrics().horizontalAdvance(volts) + 8.) : 76.;
+        tag({std::clamp(pos.x()-wide/2,0.,std::max(0.,width()-wide)),r.bottom()+1,wide,studio ? 15. : 18.}, volts);
         p.restore();
     }
     // Keep the point centre free for selection and validation markers.

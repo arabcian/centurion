@@ -32,6 +32,7 @@
 #include "sysinfo.h"
 #include "theme.h"
 #include "tray.h"
+#include "runtimehealth.h"
 #include "zone4tab.h"
 #include "healthtab.h"
 #include "perfprobe.h"
@@ -196,7 +197,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         tabs_->addTab(intel_, tr("Intel Undervolt"));
     }
     if (NvidiaTab::present()) {
-        nvidia_ = new NvidiaTab;
+        nvidia_ = newNvidiaTab();
         tabs_->addTab(nvidia_, tr("NVIDIA Curve"));
     }
     // AMD GPU tuning: discrete Radeon or the CPU's integrated graphics (Hybrid mode).
@@ -459,9 +460,20 @@ MainWindow::~MainWindow() {
     disconnect(&operations::events(), nullptr, this, nullptr);
 }
 
+NvidiaTab *MainWindow::newNvidiaTab() {
+    auto *tab = new NvidiaTab;
+    connect(tab, &NvidiaTab::gpuTestRequested, this, [this] {
+        const int index = tabs_->indexOf(health_);
+        if (index < 0 || !tabs_->isTabEnabled(index)) { uinavigator::showUnavailable(this); return; }
+        tabs_->setCurrentIndex(index);
+        health_->openGpuCoreTest();
+    });
+    return tab;
+}
+
 NvidiaTab *MainWindow::ensureNvidiaTab() {
     if (nvidia_ || !NvidiaTab::present()) return nvidia_;
-    nvidia_ = new NvidiaTab;
+    nvidia_ = newNvidiaTab();
     // Same place it has when present at start-up: before AMD GPU / Optimizations.
     const int at = tabs_->indexOf(amdgpu_ ? static_cast<QWidget *>(amdgpu_) : static_cast<QWidget *>(optimize_));
     tabs_->insertTab(at, nvidia_, tr("NVIDIA Curve"));
@@ -1106,11 +1118,29 @@ bool MainWindow::canQuit() {
     QStringList unsaved;
     for (const auto *page : findChildren<ScenesTab *>()) if (page->hasUnappliedChanges()) unsaved << tr("Scenes");
     if (lighting_ && lighting_->hasUnappliedChanges()) unsaved << tr("Lighting");
-    if (unsaved.isEmpty()) return true;
+    if (unsaved.isEmpty()) return confirmStopMeasurements();
     const bool discard = QMessageBox::question(this, tr("Unsaved changes"),
         tr("Leaving Centurion will discard unsaved changes on these pages:") + QStringLiteral("\n\n") + unsaved.join(QLatin1Char('\n')),
         QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
-    return discard && activeOperations().isEmpty();
+    return discard && activeOperations().isEmpty() && confirmStopMeasurements();
+}
+
+bool MainWindow::confirmStopMeasurements() {
+    const auto running = runningMeasurements(this);
+    // At the end of the session nobody is there to answer.
+    if (running.isEmpty() || qApp->isSavingSession()) return true;
+    if (isMinimized()) showNormal();
+    QMessageBox box(QMessageBox::Question, tr("Measurements are running"),
+        tr("These live measurements are still running:") + QStringLiteral("\n\n• ") + running.join(QStringLiteral("\n• ")) +
+        QStringLiteral("\n\n") + tr("Closing Centurion stops them. To keep them running, minimize the window instead."),
+        QMessageBox::NoButton, this);
+    box.setObjectName(QStringLiteral("runningMeasurements"));
+    auto *stop = box.addButton(tr("Stop and close"), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+    box.exec();
+    if (box.clickedButton() != stop) return false;
+    stopMeasurements(this);
+    return true;
 }
 
 void MainWindow::sampleOperations() {
@@ -1260,8 +1290,11 @@ void MainWindow::showUpdateNotes() {
 }
 
 void MainWindow::showApprovalList(bool onlyIfWaiting) {
-    presetapprovals::showList(this, [this](auto done) { collectApprovals(std::move(done)); },
-                              [this](const QString &page) { showTab(page); }, onlyIfWaiting);
+    presetapprovals::Actions actions;
+    actions.collect = [this](auto done) { collectApprovals(std::move(done)); };
+    actions.openPage = [this](const QString &page) { showTab(page); };
+    actions.approve = [this](QWidget *window, const QStringList &names, auto done) { optimize_->approveWaiting(window, names, std::move(done)); };
+    presetapprovals::showList(this, actions, onlyIfWaiting);
 }
 
 void MainWindow::collectApprovals(std::function<void(const presetapprovals::Report &)> done) {
@@ -1435,6 +1468,7 @@ void MainWindow::hideEvent(QHideEvent *e) {
 void MainWindow::closeEvent(QCloseEvent *e) {
     if (!isMinimized()) QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     if (hideOnClose_ && !forceQuit_) {
+        if (!confirmStopMeasurements()) { e->ignore(); return; }
         unlock::Manager::instance().lock(true);
         if (lightingAccess_) lightingAccess_->release();
         e->ignore();

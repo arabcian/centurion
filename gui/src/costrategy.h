@@ -18,9 +18,12 @@
 // whole set is verified for 30 minutes (verifyTrial), including all-core loads up to the power limit and a thread
 // hopping between the undervolted cores. Correlated verification failures make the implicated
 // core(s) less negative; untraceable failures back off all undervolted cores; then it runs again.
+// A test preset (cotestpreset.h) replaces the tests of that verification, in both modes; the rules stay the same.
 //
 // The state is a plain JSON snapshot (save / load), so a search interrupted by a crash can resume: the trial
 // that was running counts as failed.
+#include "cotestpreset.h"
+
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -137,6 +140,11 @@ public:
     /// All-core mode takes values[0] for every core. False on a bad list or after next().
     bool startVerification(const QList<int> &values);
 
+    /// The user's own set of tests for the final verification / confirmation; nullopt = the built-in one. Before next().
+    /// Saved with the search. False when it is not valid.
+    bool setVerification(const std::optional<cotest::Preset> &tests);
+    const std::optional<cotest::Preset> &verification() const { return verification_; }
+
     /// Per-core progress of one core (cores() order), for display.
     struct CoreState {
         int start = 0;              // configured first probe
@@ -163,7 +171,8 @@ public:
 
     /// Rough length of a whole search, for the dialog.
     /// Per-core: `starts` = start of each tested core (missing: 0).
-    static int estimateMinutes(Mode mode, Level level, int cores, int limit, Tuning tuning = {}, const QList<int> &starts = {});
+    static int estimateMinutes(Mode mode, Level level, int cores, int limit, Tuning tuning = {}, const QList<int> &starts = {},
+                               const std::optional<cotest::Preset> &tests = std::nullopt);
 
 private:
     enum class Stage { AllCore, PerCore, Confirm, Done };
@@ -184,6 +193,7 @@ private:
     Trial perCoreTrial(int core, int value) const;
     Trial confirmTrial() const;  // all-core
     Trial verifyTrial() const;   // per-core
+    QList<Test> presetTests() const;  // empty: the built-in tests
     QStringList cpustress(bool perCore, const QList<int> &cpus, int cycles, int kernel, bool quick = false) const;
     QList<int> topCores() const;
     void finishAllCore();
@@ -200,6 +210,7 @@ private:
     int tested_ = -1;        // per-core: core of the trial in flight
     int trials_ = 0;         // kernel rotation
     int cand_ = 0;           // value of the trial in flight
+    std::optional<cotest::Preset> verification_;
     int blamed_ = 0;         // final-stage crashes the logs blamed on named cores (only the first is believed)
 };
 

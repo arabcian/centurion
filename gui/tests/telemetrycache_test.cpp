@@ -54,5 +54,12 @@ int main() {
     CHECK(display.captured == numeric.captured && freshAt(display.quality, display.captured, Tick(100), now()));
     clock += 100;
     CHECK(!freshAt(numeric.quality, numeric.captured, Tick(100), now()));
+    // A short reuse age reads again while the value still counts as fresh, and does not expire a slow read.
+    Slot<double> quick;
+    int reads = 0;
+    auto count = [&]() -> std::optional<double> { ++reads; clock += 30; return 1.; };
+    CHECK(quick.read(Tick(100), Tick(25), now, count).quality == Quality::Fresh && reads == 1);
+    CHECK(quick.read(Tick(100), Tick(25), now, count).quality == Quality::Fresh && reads == 2);
+    CHECK(quick.read(Tick(100), Tick(35), now, count).quality == Quality::Fresh && reads == 2);
     return 0;
 }

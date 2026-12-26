@@ -7,7 +7,9 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QProcess>
+#include <QPushButton>
 #include <QThread>
+#include <QTreeWidget>
 #include <QWidget>
 #include <cstdio>
 
@@ -71,14 +73,34 @@ int main(int argc, char **argv) {
     CHECK(presetapprovals::reason("Old") == "This version approves different values for: k");
     CHECK(presetapprovals::boot().set && presetapprovals::boot().preset == "Old" && presetapprovals::boot().reason.contains("too many values"));
     presetapprovals::Report report;
-    const auto collect = [&](std::function<void(const presetapprovals::Report &)> done) { done(report); };
+    QStringList asked;
+    presetapprovals::Actions actions;
+    actions.collect = [&](auto done) { done(report); };
+    actions.openPage = [](const QString &) {};
+    // Approving empties the report; the list has to read it again.
+    actions.approve = [&](QWidget *, const QStringList &names, auto done) { asked = names; report.waiting.clear(); done({}); };
     const auto lists = [&] { return host.findChildren<QDialog *>("presetApprovalList").size(); };
-    presetapprovals::showList(&host, collect, {}, true);
+    using presetapprovals::Waiting;
+    report.waiting = {{Waiting::Preset, "Bad", presetapprovals::reason("Bad"), {}, true},
+                      {Waiting::Preset, "Copy only", "x", {}, false},  // no values left to approve
+                      {Waiting::Scene, "Desk", "x", {}, false}};
+    const auto waiting = report.waiting;
+    report.waiting.clear();
+    presetapprovals::showList(&host, actions, true);
     CHECK(lists() == 0);  // after an update: nothing waits, no window
-    report.waiting.append({presetapprovals::Waiting::Preset, "Bad", presetapprovals::reason("Bad"), {}});
-    presetapprovals::showList(&host, collect, {}, true);
-    presetapprovals::showList(&host, collect, {}, false);
+    report.waiting = waiting;
+    presetapprovals::showList(&host, actions, true);
+    presetapprovals::showList(&host, actions);
     CHECK(lists() == 1);
+    auto *table = host.findChild<QTreeWidget *>();
+    auto *approve = host.findChild<QPushButton *>("btnAccent");
+    CHECK(table && approve);
+    if (table && approve) {
+        CHECK(table->topLevelItemCount() == 3 && approve->isEnabled());
+        approve->click();
+        CHECK(asked == QStringList{"Bad"});
+        CHECK(table->topLevelItemCount() == 0 && !approve->isEnabled());
+    }
 
     CHECK(helper.remove());
     QWidget missing;

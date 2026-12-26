@@ -19,6 +19,8 @@
 class QCheckBox;
 class QGroupBox;
 class LineChart;
+class LazyWidget;
+class QTabWidget;
 class BarChart;
 namespace outputtables { class View; }
 class QLabel;
@@ -35,6 +37,8 @@ public:
     void onFault(const QJsonObject &e);
     /// Whether the kernel log is read live (HealthTab); the test boxes say so when it is not.
     void setKernelLog(bool live);
+    /// Shows the GPU test with the core test chosen. Starts nothing.
+    void showGpuCoreTest();
     /// Takes the GPU curve back to stock now (the guard's path; Monitor's action uses it too). `title` names the cause.
     void resetGpuCurve(const QString &title);
     /// "stock" or the journal's state of the last curve write this boot, for "gpu" / "cpu".
@@ -67,6 +71,8 @@ private:
     outputtables::View *detailValues_;
     QLabel *note_;
     QCheckBox *gpuReset_, *cpuReset_;
+    QTabWidget *tests_ = nullptr;
+    LazyWidget *gpuPage_ = nullptr;  // where the GPU test is
     MemTestBox *memTest_ = nullptr;
     GpuStressBox *gpuTest_ = nullptr;
     CpuStressBox *cpuTest_ = nullptr;

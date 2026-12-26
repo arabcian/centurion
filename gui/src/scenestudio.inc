@@ -22,6 +22,13 @@ static QList<QStringList> panelActions(const Scene &s) {
     return actions;
 }
 
+/// centurion-display arguments for the scene's screen brightness; --hold when the scene also changes the display.
+static QStringList brightnessRequest(const Scene &s) {
+    QStringList args{QStringLiteral("set-brightness"), QString::number(s.screenBrightness)};
+    if (!panelActions(s).isEmpty()) args << QStringLiteral("--hold");
+    return args;
+}
+
 // The one launch path for the Command step and the Studio hooks. Root approves the exact line first; the
 // approval round trip can outlast a takeover by another scene or a game, so ownership is checked again right
 // before the program starts. `gameBlocks`: a running game also stops the launch.
@@ -136,7 +143,7 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
             done(mismatch.isEmpty(), msg);
         }, 30000);
     });
-    if (s.screenBrightness > 0) addStep("Brightness readback", [this,want=s.screenBrightness](Done done) {
+    if (s.screenBrightness > 0) addSoftStep("Brightness readback", [this,want=s.screenBrightness](Done done) {
         userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
             int pct = r.value("percent").toInt(-100);
             if (r.value("ok").toBool() && std::abs(want-pct) <= 1) confirmSteps({"Screen brightness"});
@@ -144,7 +151,7 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
         },30000);
     });
     enqueueHook("after", s.studio.value("after").toString());
-    if (trigger_ == "stack restore" || trigger_ == "workload restore")
+    if (trigger_ == "stack restore" || trigger_ == "workload restore" || trigger_ == scenepolicy::ruleReturnTrigger())
         enqueueHook("restore", s.studio.value("restore").toString());
     if (s.studio.value("recover").toBool() && !before.isEmpty() && !s.platformProfile.isEmpty() && before != s.platformProfile)
         addStep("Power recovery", [this,before,want=s.platformProfile](Done done) {
@@ -328,7 +335,7 @@ void SceneEngine::popScene() {
 bool SceneEngine::policyAllowed() const {
     const auto state = readObject(stateFile());
     return !operationActive() && !auto_.paused && !startupPending_ && !loginAfterCalibration_
-        && !flapHold_ && !candidate_ && pending_.isEmpty() && ruleOwner_.isEmpty()
+        && !flapHold_ && !candidate_ && pending_.isEmpty()
         && !privileged::coSearchActive() && !calibrationHold() && bootGuardReason().isEmpty()
         && loginGuardReason().isEmpty() && !gameSessions() && !gameStarting() && !gameSceneActive()
         && onAc().value_or(false) && !partialBlocksPolicy(state)
@@ -408,7 +415,7 @@ void SceneEngine::acceptMetrics(const QString &generation, double cpu, int gpu, 
     p.baseProfile = baseProfile_;
     p.adaptiveProfile = adaptiveProfile_;
     p.workloadBase = workloadBase_;
-    p.workloadTarget = workloadTarget_;
+    p.workloadTarget = ruleHolds() ? QString() : workloadTarget_;  // an app rule comes before the load rule
     p.current = current_;
     // Only needed while thermal control holds the profile down: may the return raise it?
     if (!adaptiveProfile_.isEmpty() && !workloadBase_.isEmpty()) {

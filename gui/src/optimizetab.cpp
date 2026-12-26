@@ -110,6 +110,7 @@
 #include <QTabWidget>
 #include <QSplitter>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <climits>
@@ -3020,7 +3021,7 @@ QStringList OptimizeTab::presetNames() const {
     return out;
 }
 
-QJsonObject OptimizeTab::presetObject(const QString &name) const {
+QJsonObject OptimizeTab::presetObject(const QString &name) {
     if (!validPresetName(name)) return {};
     const QString file = presetsDir() + '/' + name + ".json";
     if (QFile::exists(file)) return readJsonFile(file);
@@ -3066,7 +3067,7 @@ QList<presetapprovals::Waiting> OptimizeTab::waitingApprovals(const QMap<QString
         QStringList users;
         if (name == game) users << tr("Game launches");
         for (const auto &scene : sceneUse.value(name)) users << tr("Scene %1").arg(scene);
-        out.append({Waiting::Preset, name, why, users.join(QStringLiteral(", "))});
+        out.append({Waiting::Preset, name, why, users.join(QStringLiteral(", ")), !preset.value("values").toObject().isEmpty()});
     }
     // Startup applies a copy of its own, which approving the preset again does not renew.
     const auto boot = presetapprovals::boot();
@@ -5287,6 +5288,137 @@ void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, 
           });
 }
 
+void OptimizeTab::approveWaiting(QWidget *over, const QStringList &names, std::function<void(const QString &error)> done) {
+    auto &manager = unlock::Manager::instance();
+    if (!manager.unlocked()) {
+        // One wait at a time, and not for an unlock that comes much later for another reason.
+        delete over->findChild<QTimer *>(QStringLiteral("approvalUnlockWait"), Qt::FindDirectChildrenOnly);
+        auto *wait = new QTimer(over);
+        wait->setObjectName(QStringLiteral("approvalUnlockWait"));
+        wait->setSingleShot(true);
+        connect(wait, &QTimer::timeout, wait, &QObject::deleteLater);
+        connect(&manager, &unlock::Manager::changed, wait, [this, over, names, done, wait](bool unlocked) {
+            if (!unlocked) return;
+            wait->disconnect();
+            wait->deleteLater();
+            QTimer::singleShot(0, over, [this, over, names, done] { if (unlock::Manager::instance().unlocked()) approveWaiting(over, names, done); });
+        });
+        wait->start(120000);
+        manager.requestUnlock(over);
+        return;
+    }
+    const auto session = manager.writeSession();
+
+    QDialog dialog(over);
+    dialog.setObjectName(QStringLiteral("approvePresets"));
+    dialog.setWindowTitle(tr("Approve presets"));
+    dialog.resize(820, 560);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *note = new QLabel(tr("From now on scenes, game launches and shortcuts may write exactly these values without asking you. Nothing is written now. "
+                               "A preset whose values changed since you approved it is not ticked: look at its changes first. If you did not make them, do not approve it."));
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    auto *tree = new QTreeWidget;
+    tree->setObjectName(QStringLiteral("approvePresetValues"));
+    tree->setHeaderLabels({tr("Preset and setting"), tr("Approved before"), tr("To approve")});
+    tree->setSelectionMode(QAbstractItemView::NoSelection);
+    // The style's own box is black on the dark surface: an unticked preset would look as if it had none.
+    theme::setLiveSheet(tree, [] {
+        return QStringLiteral("QTreeWidget::indicator { width: 14px; height: 14px; border: 1px solid %1; border-radius: 4px; background: transparent; }"
+                              "QTreeWidget::indicator:checked { background: %2; border-color: %2; image: url(:/theme/check.png); }")
+            .arg(QLatin1String(theme::MUTED), QLatin1String(theme::ACCENT));
+    });
+    tree->header()->setStretchLastSection(false);
+    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    layout->addWidget(tree, 1);
+
+    QList<Approval> shown;  // what is on screen is what gets approved, whatever happens to the files meanwhile
+    for (const auto &name : names) {
+        const auto preset = presetObject(name);
+        const auto values = preset.value("values").toObject();
+        if (!validPresetName(name) || values.isEmpty()) continue;
+        const auto record = readJsonFile(storeFile(name));
+        const auto submitted = record.value("submitted_values_json");
+        const auto before = submitted.isString() ? QJsonDocument::fromJson(submitted.toString().toUtf8()).object() : record.value("values").toObject();
+        const auto targetsBefore = record.value("storage_targets").toObject(), targets = preset.value("storage_targets").toObject();
+        struct Line { QString name, before, now; };
+        QList<Line> changed, same;
+        const auto text = [](const QJsonValue &v) { return v.isUndefined() ? QStringLiteral("—") : profilediff::display(v); };
+        QStringList keys = values.keys();
+        for (const auto &key : before.keys()) if (!values.contains(key)) keys << key;
+        for (const auto &key : keys) {
+            QString known;
+            for (const auto &row : rows_) if (row.key == key) { known = row.label; break; }
+            const QString label = known.isEmpty() ? key : QStringLiteral("%1  (%2)").arg(known, key);
+            (before.value(key) != values.value(key) ? changed : same) << Line{label, text(before.value(key)), text(values.value(key))};
+            if (!before.isEmpty() && targetsBefore.value(key) != targets.value(key))
+                changed << Line{tr("%1: drive").arg(label), text(targetsBefore.value(key)), text(targets.value(key))};
+        }
+        const bool known = !before.isEmpty(), edited = known && !changed.isEmpty();
+        auto *top = new QTreeWidgetItem(tree, {name, known ? QString() : tr("never"),
+            edited ? tr("%n change(s)", nullptr, int(changed.size())) : known ? tr("same values") : tr("%n setting(s)", nullptr, int(values.size()))});
+        top->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        top->setCheckState(0, edited ? Qt::Unchecked : Qt::Checked);
+        QFont bold = top->font(0);
+        bold.setBold(true);
+        top->setFont(0, bold);
+        for (const auto &line : changed + same) {
+            auto *item = new QTreeWidgetItem(top, {line.name, line.before, line.now});
+            for (int c = 0; c < 3; ++c) item->setToolTip(c, item->text(c));
+        }
+        if (edited) for (int i = 0; i < changed.size(); ++i) top->child(i)->setForeground(2, QColor(theme::WARN));
+        top->setExpanded(edited || names.size() == 1);
+        shown << Approval{name, preset};
+    }
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto *approve = buttons->addButton(tr("Approve"), QDialogButtonBox::AcceptRole);
+    layout->addWidget(buttons);
+    const auto count = [tree, approve] {
+        int n = 0;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) n += tree->topLevelItem(i)->checkState(0) == Qt::Checked;
+        approve->setText(n ? tr("Approve %n preset(s)", nullptr, n) : tr("Approve"));
+        approve->setEnabled(n > 0);
+    };
+    connect(tree, &QTreeWidget::itemChanged, &dialog, count);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    count();
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (!manager.canWrite(session)) { done(tr("Centurion was locked meanwhile. Nothing was approved.")); return; }
+    QList<Approval> chosen;
+    for (int i = 0; i < shown.size(); ++i) if (tree->topLevelItem(i)->checkState(0) == Qt::Checked) chosen << shown.at(i);
+    approveNext(std::move(chosen), {}, std::move(done));
+}
+
+void OptimizeTab::approveNext(QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done) {
+    if (left.isEmpty()) {
+        reloadPresets();
+        Q_EMIT presetApprovalCheckRequested();
+        done(errors.join(QLatin1Char('\n')));
+        return;
+    }
+    if (busy_) { done((errors << tr("Another optimization operation is running. Try again when it has finished.")).join(QLatin1Char('\n'))); return; }
+    const auto [name, preset] = left.takeFirst();
+    // The next one starts once runOp() has finished with this reply.
+    const auto next = [this, name, left, errors, done](const QString &error) {
+        QTimer::singleShot(0, this, [this, left, done, errors = error.isEmpty() ? errors : errors + QStringList{QStringLiteral("%1: %2").arg(name, error)}] {
+            approveNext(left, errors, done);
+        });
+    };
+    runOp({{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")}, {"storage_targets", preset.value("storage_targets")}},
+          tr("Approve preset"), [next](const QJsonObject &reply) {
+              const bool ok = reply.value("ok").toBool();
+              QStringList refused;  // settings the safety check left out, or the ones it stopped at
+              for (const auto &row : reply.value(ok ? "dropped" : "results").toArray()) refused << row.toObject().value("key").toString();
+              const QString why = reply.value("error").toString(), names = refused.join(QStringLiteral(", "));
+              if (ok) next(refused.isEmpty() ? QString() : tr("approved without %1, which the safety check refused").arg(names));
+              else next((why.isEmpty() ? tr("unknown error") : why) + (refused.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(names)));
+          }, next);
+}
+
 static QString tuneJournalPath() {
     const auto dir = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     return dir.isEmpty() ? QString() : dir + QStringLiteral("/centurion/optimization-transactions-v1.json");
@@ -5346,9 +5478,11 @@ void OptimizeTab::showTransactionJournal() {
     dialog.exec();
 }
 
-void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then) {
+void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then,
+                        std::function<void(const QString &)> unreached) {
     if (busy_) return;
     if (optimizationHelperActive()) {
+        if (unreached) { unreached(tr("An optimization helper is still running. Wait for its process to exit before retrying.")); return; }
         QMessageBox::warning(this,tr("Optimization operation"),tr("An optimization helper is still running. Wait for its process to exit before retrying.")); return;
     }
     setBusy(true);
@@ -5356,6 +5490,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
     if (privileged::coSearchActive() && privileged::coSearchBlocks(QFileInfo(helperForOp(op)).fileName(), req)) {
         setBusy(false);
         showStatus(privileged::coSearchUnavailable(), theme::WARN);
+        if (unreached) unreached(privileged::coSearchUnavailable());
         return;
     }
     const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && (op == "apply" || op == "restore" || op == "restore_keys" || op == "restore_defaults" || op == "set_boot");
@@ -5380,7 +5515,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
     }
     showStatus(what + "…" + (tracked && !journaled ? tr(" · transaction journal unavailable") : QString()),
         tracked && !journaled ? theme::WARN : theme::MUTED, 0);
-    privileged::runUntilExit(helperForOp(op), req, this, [this, what, then, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
+    privileged::runUntilExit(helperForOp(op), req, this, [this, what, then, unreached, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
         if (tracked && !journaled) QMessageBox::warning(this,tr("Optimization Transaction Journal"),tr("Could not record this transaction. The existing journal was preserved."));
         if (journaled) {
             QJsonArray receipts;
@@ -5401,12 +5536,13 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         setBusy(false);
         if (!r.reached) {
             showStatus(tr("%1 failed.").arg(what), theme::DANGER);
-            QMessageBox::critical(this, what, r.error);
+            if (unreached) unreached(r.error);
+            else QMessageBox::critical(this, what, r.error);
         } else {
             if (r.json.contains("state")) state_ = r.json.value("state").toObject();
             if (r.json.contains("boot")) boot_ = r.json.value("boot").toObject();
             if (then) then(r.json);
-            if (!r.ok() && (r.json.value("state_error").isString() || r.json.value("results").toArray().isEmpty()))
+            if (!r.ok() && !unreached && (r.json.value("state_error").isString() || r.json.value("results").toArray().isEmpty()))
                 QMessageBox::critical(this, what, r.message().isEmpty() ? tr("unknown error") : r.message());
         }
         updateStateBanner();

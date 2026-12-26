@@ -229,6 +229,13 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     related_->setMenu(new QMenu(related_));
     related_->hide();
     actions->insertWidget(0, related_);
+    // A symptom's report replaces the symptoms: this leads back to them.
+    allSymptoms_ = new QPushButton(tr("All symptoms"));
+    allSymptoms_->setObjectName(QStringLiteral("healthAllSymptoms"));
+    glyphs::button(allSymptoms_, "undo");
+    allSymptoms_->hide();
+    connect(allSymptoms_, &QPushButton::clicked, this, &AdvancedHealthPage::updateMode);
+    actions->insertWidget(0, allSymptoms_);
 
     stack_ = new QStackedWidget;
     view_ = new DiagReportView;
@@ -474,6 +481,7 @@ void AdvancedHealthPage::updateMode() {
     gpuQuery_->setVisible(code == QStringLiteral("H16"));
     gpuQuery_->setEnabled(false);  // after the passive part has run
     related_->setVisible(false);
+    allSymptoms_->hide();
     scan_->setText(incidents ? tr("Reload") : tr("Run"));
     message_->clear();
     if (!incidents && !guided) view_->setMessage(code.isEmpty() ? tr("Save a preset to run several checks together.")
@@ -549,6 +557,7 @@ void AdvancedHealthPage::present(const QString &code, const QString &category, c
     setBusy(false);
     lastEvidence_ = data.value(QStringLiteral("diagnostics"));
     view_->setReport(report);
+    allSymptoms_->setVisible(code == QStringLiteral("H18"));
     if (code == QStringLiteral("H18")) showRelated(toolcatalog::relatedFor(category));
     // H01 counts faults per boot: the boots and their fault kinds are on Boot History.
     else if (code == QStringLiteral("H01")) showRelated({"page:boot", "page:monitor", "page:curves"});
@@ -630,7 +639,16 @@ void AdvancedHealthPage::refreshIncidents() {
     const quint64 mine = ++incidentGeneration_;
     QPointer<AdvancedHealthPage> self(this);
     QThreadPool::globalInstance()->start([self, mine] {
-        auto list = advanceddiagnostics::incidents(diagsrc::savedEvents(), advanceddiagnostics::incidentNotes());
+        const QJsonObject notes = advanceddiagnostics::incidentNotes();
+        QList<diagsrc::LogLine> events = diagsrc::savedEvents();
+        // A note outlives its log line: those incidents are listed from the note store, in time order.
+        const QList<diagsrc::LogLine> lost = advanceddiagnostics::lostIncidentEvents(events, notes);
+        if (!lost.isEmpty()) {
+            events = lost + events;
+            std::stable_sort(events.begin(), events.end(),
+                             [](const diagsrc::LogLine &x, const diagsrc::LogLine &y) { return x.time < y.time; });
+        }
+        auto list = advanceddiagnostics::incidents(events, notes);
         const int stored = advanceddiagnostics::incidentNoteCount();
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, mine, list = std::move(list), stored] {
             if (self && self->incidentGeneration_ == mine) self->populateIncidents(list, stored);
@@ -772,7 +790,10 @@ void AdvancedHealthPage::markReviewed(bool family) {
     if (keys.isEmpty()) return;
     const QString err = advanceddiagnostics::setIncidentsReviewed(keys, true);
     message_->setText(err.isEmpty() ? tr("%n incident(s) marked reviewed.", nullptr, int(keys.size())) : tr("Not marked: %1").arg(err));
-    if (err.isEmpty()) refreshIncidents();
+    if (err.isEmpty()) {
+        advanceddiagnostics::keepIncidentEvents(diagsrc::savedEvents());
+        refreshIncidents();
+    }
 }
 
 void AdvancedHealthPage::saveNote() {
@@ -784,6 +805,7 @@ void AdvancedHealthPage::saveNote() {
     const QString err = advanceddiagnostics::saveIncident(it->data(0, Qt::UserRole).toString(), status, note_->toPlainText(), stamp);
     message_->setText(err.isEmpty() ? tr("Note saved.") : tr("Not saved: %1").arg(err));
     if (err.isEmpty()) {
+        advanceddiagnostics::keepIncidentEvents(diagsrc::savedEvents());
         it->setText(3, incidentStatus_->currentText());
         updateStoreInfo();
         originalIncident_ = {note_->toPlainText(), incidentStatus_->currentData().toString()};

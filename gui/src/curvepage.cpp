@@ -1,9 +1,11 @@
 #include "curvepage.h"
+#include "curvehistory.h"
 #include "glyphs.h"
 #include "curvevalues.h"
 #include "charts.h"
 #include "outputtables.h"
 #include "memtestbox.h"
+#include "cotestpresetpage.h"
 #include "cpustressbox.h"
 #include "gpustressbox.h"
 #include "lazywidget.h"
@@ -35,19 +37,11 @@
 #include <algorithm>
 #include <optional>
 
-static const char *JOURNAL = "/var/lib/centurion/oc-journal.jsonl";
-static const char *EXPOSURE = "/var/lib/centurion/exposure.json";
-static constexpr qint64 EVENT_SLACK_S = 60;      // an error logged just after the interval still counts for it
 static constexpr qint64 RESET_BURST_MS = 60000;  // errors come in bursts: one reset per minute at most
 
 static QSettings guiIni() {
     return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
                      QSettings::IniFormat);
-}
-
-static QString bootId() {
-    QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-    return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString();
 }
 
 static bool nvidiaUsable();  // defined below, with the guard that uses it
@@ -66,46 +60,9 @@ static std::optional<QByteArray> nvidiaPower() {
 static bool nvidiaOnBus() { return nvidiaPower().has_value(); }
 static bool nvidiaAsleep() { return nvidiaPower() == QByteArray("suspended"); }
 
-static QString groupOf(const QString &kind) { return kind == QLatin1String("gpu_curve") ? QStringLiteral("gpu") : QStringLiteral("cpu"); }
+QJsonObject CurvePage::currentCurve(const QString &group) { return curvehistory::current(group); }
 
-struct Rec { qint64 t; QString boot, group, state, kind, fp; QJsonValue values; };
-
-static QList<Rec> journal() {
-    QList<Rec> out;
-    QFile f(QString::fromLatin1(JOURNAL));
-    if (!f.open(QIODevice::ReadOnly) || f.size() > (1 << 20)) return out;
-    for (const QByteArray &l : f.readAll().split('\n')) {
-        const QJsonObject o = QJsonDocument::fromJson(l).object();
-        if (o.isEmpty()) continue;
-        QString st = o.value("state").toString();
-        if (st == QLatin1String("reset")) st = QStringLiteral("stock");
-        // fp / values: written by newer helpers (the values themselves; equal names with other values differ in fp).
-        QString fp = o.value("fp").toString();
-        if (fp.size() != 8 || st == QLatin1String("stock")) fp.clear();
-        out.append({o.value("t").toInteger(), o.value("boot").toString(), groupOf(o.value("kind").toString()), st,
-                    o.value("kind").toString(), fp, o.value("values")});
-    }
-    std::stable_sort(out.begin(), out.end(), [](const Rec &a, const Rec &b) { return a.t < b.t; });
-    return out;
-}
-
-QJsonObject CurvePage::currentCurve(const QString &group) {
-    const QString boot = bootId();
-    QJsonObject out{{"state", QStringLiteral("stock")}};
-    for (const Rec &r : journal()) if (r.boot == boot && r.group == group) {
-        out = QJsonObject{{"state", r.state}, {"kind", r.kind}};
-        if (!r.fp.isEmpty()) out["fp"] = r.fp;
-        if (!r.values.isUndefined() && !r.values.isNull()) out["values"] = r.values;
-    }
-    return out;
-}
-
-QString CurvePage::currentState(const QString &group) {
-    const QString boot = bootId();
-    QString st = QStringLiteral("stock");
-    for (const Rec &r : journal()) if (r.boot == boot && r.group == group) st = r.state;
-    return st;
-}
+QString CurvePage::currentState(const QString &group) { return curvehistory::current(group).value(QStringLiteral("state")).toString(); }
 
 enum { KEY = Qt::UserRole, KIND, VALUES };  // table_ rows: "group|state|fp", the journal's kind and values
 
@@ -232,7 +189,13 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
         tests->addTab(gpuPage, experimentalui::navigationIcon(nvidiaOnBus() ? "NVIDIA Curve" : "GPU"), GpuStressBox::tr("GPU Test"));
         tests->addTab(new LazyWidget(memoryBox), experimentalui::navigationIcon("Memory"), MemTestBox::tr("Memory Test"));
     }
+    if (sysinfo::isAmd()) {  // CO Search is for Ryzen
+        tests->addTab(new LazyWidget([] { return new CoTestPresetPage; }), tr("CO Search Presets"));
+        tests->setTabIcon(tests->count() - 1, glyphs::icon(QStringLiteral("checklist")));
+    }
     gpuPage->installEventFilter(this);
+    tests_ = tests;
+    gpuPage_ = gpuPage;
     auto syncSearch = [this, tests, cpuPage] {
         const bool searching = privileged::coSearchActive();
         const QString reason = searching ? privileged::coSearchUnavailable() : QString();
@@ -317,6 +280,12 @@ void CurvePage::fillTests() {
     testResults_->addTopLevelItems(rows);
 }
 
+void CurvePage::showGpuCoreTest() {
+    tests_->setCurrentWidget(gpuPage_);
+    gpuPage_->content();
+    gpuTest_->chooseCore();
+}
+
 void CurvePage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     recompute();
@@ -334,115 +303,25 @@ void CurvePage::refreshGpuTest(bool wake) {
     gpuTest_->refresh(nvidiaOnBus() && !nvidiaUsable(), !wake && nvidiaAsleep());
 }
 
-namespace {
-struct Boot { QString id; qint64 start = 0, end = 0; };
-struct Interval { QString group, state, boot8, key; qint64 from, to; };
-struct Stat { double hours = 0; int errors = 0; QString last; qint64 lastT = 0; QString state, fp, kind; QJsonValue values; };
-}
-
 void CurvePage::recompute() {
-    const QList<Rec> recs = journal();
-    const QString cur = bootId();
-    const qint64 now = QDateTime::currentSecsSinceEpoch();
-    // Boots: centurion-boot-guard's record, completed by the journal for boots it did not see.
-    QMap<QString, Boot> boots;
-    {
-        QFile f(QString::fromLatin1(EXPOSURE));
-        if (f.open(QIODevice::ReadOnly) && f.size() < (4 << 20)) {
-            for (const QJsonValue &v : QJsonDocument::fromJson(f.readAll()).object().value("boots").toArray()) {
-                const QJsonObject b = v.toObject();
-                Boot x{b.value("boot").toString(), b.value("start").toInteger(), b.value("end").toInteger()};
-                if (!x.id.isEmpty()) boots.insert(x.id, x);
-            }
-        }
-    }
-    for (const Rec &r : recs) {
-        Boot &b = boots[r.boot];
-        if (b.id.isEmpty()) { b.id = r.boot; b.start = r.t; }
-        b.start = std::min(b.start, r.t);
-        if (!b.end || b.end < r.t) b.end = std::max(b.end, r.t);
-    }
-    if (boots.contains(cur)) boots[cur].end = now;
-    // A boot that died without its end: until the next boot started (a lower bound for its last state).
-    QList<Boot> order = boots.values();
-    std::sort(order.begin(), order.end(), [](const Boot &a, const Boot &b) { return a.start < b.start; });
-    for (int i = 0; i + 1 < order.size(); ++i)
-        if (order[i].end <= order[i].start) order[i].end = order[i + 1].start;
-
-    QList<Interval> iv;
-    QMap<QString, Stat> stats;  // "group|state|fp": the same name with other values is another curve
-    for (const Boot &b : order) {
-        if (b.end <= b.start) continue;
-        for (const char *gc : {"gpu", "cpu"}) {
-            const QString g = QLatin1String(gc);
-            Rec cur{0, b.id, g, QStringLiteral("stock"), QString(), QString(), QJsonValue()};
-            qint64 from = b.start;
-            auto close = [&](qint64 to) {
-                if (to <= from) return;
-                const QString key = g + '|' + cur.state + '|' + cur.fp;
-                iv.append({g, cur.state, b.id.left(8), key, from, to});
-                Stat &st = stats[key];
-                st.hours += (to - from) / 3600.0;
-                st.state = cur.state; st.fp = cur.fp; st.kind = cur.kind;
-                if (!cur.values.isUndefined() && !cur.values.isNull()) st.values = cur.values;
-            };
-            for (const Rec &r : recs) {
-                if (r.boot != b.id || r.group != g || r.t < b.start) continue;
-                close(r.t);
-                cur = r;
-                from = r.t;
-            }
-            close(b.end);
-        }
-    }
-
-    // Errors from the saved kernel-error log (Monitor page).
-    QString dir = qEnvironmentVariable("XDG_STATE_HOME");
-    if (dir.isEmpty()) dir = QDir::homePath() + QStringLiteral("/.local/state");
-    static const QRegularExpression re(QStringLiteral("^(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)\\s+boot=(\\S+) seq=\\d+\\s+\\S+\\s+(\\S+)\\s+(.*?)\\s+\\|"));
     int unmatched = 0;
-    for (const QString &name : {QStringLiteral("health.log.1"), QStringLiteral("health.log")}) {
-        QFile f(dir + QStringLiteral("/centurion/") + name);
-        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
-        while (!f.atEnd()) {
-            const QRegularExpressionMatch m = re.match(QString::fromUtf8(f.readLine()));
-            if (!m.hasMatch()) continue;
-            const QString kind = m.captured(3).toUpper(), title = m.captured(4);
-            QString g;
-            if (kind == QLatin1String("XID")) {
-                if (title.startsWith(QLatin1String("Xid 154")) || title.startsWith(QLatin1String("Xid 45:"))) continue;
-                g = QStringLiteral("gpu");
-            } else if (kind == QLatin1String("GSP") || kind == QLatin1String("D3COLD")) g = QStringLiteral("gpu");
-            else if (kind == QLatin1String("MCE") || kind == QLatin1String("LOCKUP")) g = QStringLiteral("cpu");
-            else continue;
-            const qint64 t = QDateTime::fromString(m.captured(1), QStringLiteral("yyyy-MM-dd HH:mm:ss")).toSecsSinceEpoch();
-            const QString b8 = m.captured(2);
-            const Interval *hit = nullptr;
-            for (const Interval &x : std::as_const(iv))
-                if (x.group == g && x.boot8 == b8 && t >= x.from && t <= x.to + EVENT_SLACK_S) hit = &x;
-            if (!hit) { ++unmatched; continue; }
-            Stat &s = stats[hit->key];
-            ++s.errors;
-            if (t >= s.lastT) { s.lastT = t; s.last = m.captured(1) + QStringLiteral("  ") + title.left(60); }
-        }
-    }
+    const auto stats = curvehistory::stats(&unmatched);
 
     const QString selected = table_->currentItem() ? table_->currentItem()->data(0, KEY).toString() : QString();
     table_->clear();
     const bool cpuIntel = sysinfo::isIntel();
     for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
         const QString g = it.key().section('|', 0, 0);
-        const Stat &s = it.value();
+        const curvehistory::Stat &s = it.value();
         const QString state = s.state;
         if (s.hours < 0.01 && !s.errors) continue;
-        const double rate = s.hours > 0 ? s.errors / s.hours * 10 : 0;
-        auto *item = new QTreeWidgetItem({g == QLatin1String("gpu") ? QStringLiteral("GPU (NVIDIA)") : cpuIntel ? QStringLiteral("CPU (undervolt)") : QStringLiteral("CPU (Curve Optimizer)"),
+        const double rate = s.rate();
+        auto *item = new QTreeWidgetItem({g == QLatin1String("gpu") ? tr("GPU (NVIDIA)") : cpuIntel ? tr("CPU (undervolt)") : tr("CPU (Curve Optimizer)"),
                                           curvevalues::label(pretty(state), s.fp), QStringLiteral("%1 h").arg(s.hours, 0, 'f', s.hours < 10 ? 1 : 0),
                                           QString::number(s.errors), s.hours >= 0.5 ? QString::number(rate, 'f', 2) : QStringLiteral("—"), s.last});
         // Worse than stock of the same curve by a clear margin: highlighted.
-        const Stat stock = stats.value(g + QStringLiteral("|stock|"));
-        const double stockRate = stock.hours > 0 ? stock.errors / stock.hours * 10 : 0;
-        if (state != QLatin1String("stock") && s.errors >= 2 && s.hours >= 0.5 && rate > std::max(0.2, 2 * stockRate))
+        const curvehistory::Stat stock = stats.value(g + QStringLiteral("|stock|"));
+        if (curvehistory::suspect(s, stock))
             for (int i = 0; i < 6; ++i) item->setForeground(i, QColor(QLatin1String(theme::WARN)));
         // The values that were written (newer journal lines): which core had which offset while the errors came.
         item->setData(0, KEY, it.key());

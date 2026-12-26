@@ -40,7 +40,7 @@ set(CENTURION_GUI_SOURCES
     src/combopopupdefer.h src/dialogsizes.h src/presetstorage.h
     src/simulation.cpp   src/simulation.h
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
-    src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
+    src/refreshrate.h src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
     src/mainwindow.cpp   src/mainwindow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
@@ -63,7 +63,8 @@ set(CENTURION_GUI_SOURCES
     src/livetiles.cpp src/livetiles.h
     src/quickpanel.cpp src/quickpanel.h
     src/cosearchdialog.cpp src/cosearchdialog.h
-    src/costrategy.cpp src/costrategy.h
+    src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h
+    src/cotestpresetpage.cpp src/cotestpresetpage.h
     src/coevidence.cpp src/coevidence.h
     src/coinsights.cpp src/coinsights.h
     src/inteltab.cpp     src/inteltab.h
@@ -95,6 +96,7 @@ set(CENTURION_GUI_SOURCES
     src/monitorstatus.cpp src/monitorstatus.h
     src/healthsampler.cpp src/healthsampler.h
     src/runtimehealth.cpp src/runtimehealth.h src/dimmtemperatures.h
+    src/systeminfo.cpp   src/systeminfo.h   src/systeminfopage.cpp src/systeminfopage.h
     src/overviewpage.cpp src/overviewpage.h
     src/reportpreview.cpp src/reportpreview.h
     src/userhelper.cpp   src/userhelper.h
@@ -152,6 +154,9 @@ set(CENTURION_GUI_SOURCES
     src/memtestbox.cpp   src/memtestbox.h
     src/gpustress.cpp    src/gpustress.h
     src/gpustressbox.cpp src/gpustressbox.h
+    src/curvehistory.cpp src/curvehistory.h
+    src/uvevidence.cpp   src/uvevidence.h     src/uvplan.h
+    src/undervoltdialog.cpp src/undervoltdialog.h
     src/cpustress.cpp    src/cpustress.h
     src/cpustressbox.cpp src/cpustressbox.h
     src/driftwatch.cpp   src/driftwatch.h src/smudrift.h
@@ -368,7 +373,7 @@ add_executable(centurion-health-collector src/healthcollector.cpp src/healthcent
     src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp src/diagreport.cpp src/diagsources.cpp
     src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp src/systemdiagnostics.cpp
     src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp src/coevidence.cpp
-    src/costrategy.cpp src/consolelog.cpp)
+    src/costrategy.cpp src/cotestpreset.cpp src/cotestpreset.h src/consolelog.cpp)
 target_link_libraries(centurion-health-collector PRIVATE Qt6::Core)
 target_compile_definitions(centurion-health-collector PRIVATE QT_NO_KEYWORDS)
 target_compile_options(centurion-health-collector PRIVATE -Wall -Wextra -Wpedantic)
@@ -421,12 +426,12 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-telemetrycache-test tests/telemetrycache_test.cpp src/telemetrycache.h)
     target_link_libraries(centurion-telemetrycache-test PRIVATE Threads::Threads)
     add_test(NAME telemetrycache COMMAND centurion-telemetrycache-test)
-    add_executable(centurion-hometab-test tests/hometab_test.cpp tests/healthalert_test.cpp tests/sceneengine_test.cpp ${CENTURION_GUI_SOURCES})
+    add_executable(centurion-hometab-test tests/hometab_test.cpp tests/healthalert_test.cpp tests/healthnavigation_test.cpp tests/sceneengine_test.cpp ${CENTURION_GUI_SOURCES})
     target_link_libraries(centurion-hometab-test PRIVATE $<TARGET_PROPERTY:centurion,LINK_LIBRARIES>)
     target_compile_definitions(centurion-hometab-test PRIVATE
         $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST CENTURION_PRIVILEGED_FIXTURE)
     set_source_files_properties(tests/sceneengine_test.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-    foreach(scenario lock hooks game amd policy rule inherit tab import rules log limits light ryzen options translate values source tray grid approvals)
+    foreach(scenario lock coverify hooks game amd policy rule fullrule inherit tab import rules log limits light ryzen options translate values source tray grid approvals stress)
         add_test(NAME scenes-${scenario} COMMAND centurion-hometab-test --scenes ${scenario})
         set_tests_properties(scenes-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
@@ -437,6 +442,8 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME drivedialog COMMAND centurion-hometab-test --drive-dialog)
     add_test(NAME overviewrefresh COMMAND centurion-hometab-test --overview)
     add_test(NAME healthalert COMMAND centurion-hometab-test --health-alert)
+    add_test(NAME healthnavigation COMMAND centurion-hometab-test --health-nav)
+    add_test(NAME systeminfo COMMAND centurion-hometab-test --system-info)
     add_test(NAME optimizelazy COMMAND centurion-hometab-test --optimize-lazy)
     add_executable(centurion-healthrefresh-test tests/healthrefresh_test.cpp)
     set_target_properties(centurion-healthrefresh-test PROPERTIES AUTOMOC OFF)
@@ -467,7 +474,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME hwmonnames COMMAND centurion-hometab-test --hwmon-names)
     add_test(NAME hwmonlocks COMMAND centurion-hometab-test --hwmon-locks)
     add_test(NAME discoverylocks COMMAND centurion-hometab-test --locks)
-    set_tests_properties(hometab drivedialog overviewrefresh healthalert sensorbatch sensorlifetime quickpanel setupwizard homedashboard livetiles dgpulifetime batterylive batteryminute batteryhistory batteryretry hwmonparallel hwmonmetadata hwmoncontended hwmonnames hwmonlocks discoverylocks PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(hometab drivedialog overviewrefresh healthalert healthnavigation systeminfo sensorbatch sensorlifetime quickpanel setupwizard homedashboard livetiles dgpulifetime batterylive batteryminute batteryhistory batteryretry hwmonparallel hwmonmetadata hwmoncontended hwmonnames hwmonlocks discoverylocks PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-telemetryservice-test tests/telemetryservice_test.cpp src/telemetryservice.cpp src/telemetryservice.h)
     target_link_libraries(centurion-telemetryservice-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-telemetryservice-test PRIVATE QT_NO_KEYWORDS)
@@ -638,7 +645,7 @@ if(CENTURION_BUILD_TESTS)
     # Health diagnostics (Evidence Lab, Investigations, System tools): pure report functions over fixtures.
     set(DIAG_TEST_SOURCES src/diagreport.cpp src/diagsources.cpp src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp
         src/systemdiagnostics.cpp src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp
-        src/coevidence.cpp src/costrategy.cpp src/consolelog.cpp)
+        src/coevidence.cpp src/costrategy.cpp src/cotestpreset.cpp src/cotestpreset.h src/consolelog.cpp)
     target_sources(centurion-simulation-visual-test PRIVATE ${DIAG_TEST_SOURCES})
     add_executable(centurion-advanceddiagnostics-test tests/advanceddiagnostics_test.cpp ${DIAG_TEST_SOURCES})
     target_link_libraries(centurion-advanceddiagnostics-test PRIVATE Qt6::Core)
@@ -783,7 +790,9 @@ if(CENTURION_BUILD_TESTS)
         src/platformprofile.cpp src/platformprofile.h
         src/vfclockprobe.h src/unlock.cpp src/unlock.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h
         src/consolelog.cpp src/consolelog.h src/trialbar.cpp src/trialbar.h src/nvregdialog.cpp src/nvregdialog.h
-        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h)
+        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h
+        src/livetiles.cpp src/livetiles.h src/undervoltdialog.cpp src/undervoltdialog.h src/uvevidence.cpp src/uvevidence.h
+        src/uvplan.h src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h src/i18n.cpp src/i18n.h)
     target_link_libraries(centurion-gpucurve-test PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
     target_compile_definitions(centurion-gpucurve-test PRIVATE QT_NO_KEYWORDS
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
@@ -831,6 +840,11 @@ if(CENTURION_BUILD_TESTS)
         target_compile_definitions(centurion-${test}-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME ${test} COMMAND centurion-${test}-test)
     endforeach()
+    add_executable(centurion-uvplan-test tests/uvplan_test.cpp src/uvplan.h src/vfshape.h src/uvevidence.cpp src/uvevidence.h
+        src/curvehistory.cpp src/curvehistory.h src/gpustress.cpp src/gpustress.h)
+    target_link_libraries(centurion-uvplan-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-uvplan-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME uvplan COMMAND centurion-uvplan-test)
     foreach(test IN ITEMS coarchive tunejournal autotunehistory)
         target_sources(centurion-${test}-test PRIVATE src/diagsources.cpp)
     endforeach()
@@ -841,7 +855,7 @@ if(CENTURION_BUILD_TESTS)
         add_test(NAME corecovery-${record} COMMAND centurion-corecovery-test ${record})
         set_tests_properties(corecovery-${record} PROPERTIES TIMEOUT 5)
     endforeach()
-    add_executable(centurion-costrategy-test tests/costrategy_test.cpp src/costrategy.cpp src/costrategy.h)
+    add_executable(centurion-costrategy-test tests/costrategy_test.cpp src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h)
     target_link_libraries(centurion-costrategy-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-costrategy-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME costrategy COMMAND centurion-costrategy-test)
@@ -849,7 +863,7 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-coinsights-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-coinsights-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME coinsights COMMAND centurion-coinsights-test)
-    add_executable(centurion-coevidence-test tests/coevidence_test.cpp src/coevidence.cpp src/coevidence.h src/costrategy.cpp src/costrategy.h)
+    add_executable(centurion-coevidence-test tests/coevidence_test.cpp src/coevidence.cpp src/coevidence.h src/costrategy.cpp src/costrategy.h src/cotestpreset.cpp src/cotestpreset.h)
     target_link_libraries(centurion-coevidence-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-coevidence-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME coevidence COMMAND centurion-coevidence-test)

@@ -37,6 +37,7 @@ int main(int argc, char **argv) {
         {"pci":"0000:01:00.0","name":"NVIDIA GeForce RTX 4060","vendor_id":4318,"device_id":10246,"type":"discrete","vram_mib":8188,"driver":"NVIDIA"}])j";
     const QList<Device> devs = parseDevices(list);
     CHECK(devs.size() == 2 && devs[0].pci == "0000:06:00.0" && devs[1].pci == "0000:01:00.0" && devs[1].vramMib == 8188);
+    CHECK(devs[0].vendorId == AMD && devs[1].vendorId == NVIDIA);
     CHECK(preselect(devs) == 1);
     CHECK(parseDevices("[]").isEmpty() && parseDevices("not json").isEmpty() && preselect({}) == 0);
     CHECK(preselect(QList<Device>{{"a", "A", "integrated", 0}, {"b", "B", "other", 0}}) == 0);  // no discrete GPU: the first
@@ -61,9 +62,35 @@ int main(int argc, char **argv) {
     CHECK(lost.deviceLost && lost.ended && lost.msg == "the device was lost");
 
     // Kernel events that count against a running test.
-    CHECK(isGpuFault("xid", 79) && isGpuFault("xid", 13) && isGpuFault("amdgpu", 0));
-    CHECK(!isGpuFault("xid", 45) && !isGpuFault("xid", 154));  // follow-ups of another Xid
-    CHECK(!isGpuFault("mce", 0) && !isGpuFault("igpu", 0) && !isGpuFault("gsp", 0) && !isGpuFault("lockup", 0));
+    // Only the tested GPU's own driver: every vendor against every kind of event.
+    struct { const char *kind; int code, vendor; } own[] = {
+        {"xid", 79, NVIDIA}, {"xid", 13, NVIDIA}, {"amdgpu", 0, AMD}, {"igpu", 0, INTEL},
+        {"xid", 45, 0}, {"xid", 154, 0},  // follow-ups of another Xid
+        {"mce", 0, 0}, {"gsp", 0, 0}, {"lockup", 0, 0}, {"", 0, 0}};
+    for (const auto &e : own)
+        for (const int vendor : {NVIDIA, AMD, INTEL, 0x10005 /* llvmpipe */, 0})
+            if (isGpuFault(e.kind, e.code, vendor) != (e.vendor != 0 && e.vendor == vendor)) {
+                std::fprintf(stderr, "FAIL isGpuFault(%s, %d, 0x%x)\n", e.kind, e.code, unsigned(vendor));
+                ++failures;
+            }
+
+    // Two GPUs of one vendor: the event's address decides, whichever way it is written; without one it counts.
+    const auto event = [](const char *kind, const char *pci, const char *text) {
+        return QJsonObject{{"kind", kind}, {"code", 79}, {"pci", pci}, {"text", text}};
+    };
+    CHECK(faultOf(event("xid", "0000:01:00", ""), NVIDIA, "0000:01:00.0") && !faultOf(event("xid", "0000:02:00", ""), NVIDIA, "0000:01:00.0"));
+    CHECK(faultOf(event("xid", "00000000:01:00", ""), NVIDIA, "0000:01:00.0") && !faultOf(event("xid", "0000:01:00", ""), AMD, "0000:01:00.0"));
+    const char *ring = "amdgpu 0000:65:00.0: [drm] *ERROR* ring gfx_0.0.0 timeout, signaled seq=2, emitted seq=4";
+    CHECK(faultOf(event("amdgpu", "", ring), AMD, "0000:65:00.0") && !faultOf(event("amdgpu", "", ring), AMD, "0000:03:00.0"));
+    CHECK(faultOf(event("amdgpu", "", "[drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring gfx timeout"), AMD, "0000:03:00.0"));
+    CHECK(faultOf(event("igpu", "", "xe 0000:00:02.0: [drm] GT0: Timedout job"), INTEL, "0000:00:02.0"));
+    CHECK(faultOf(event("igpu", "", "i915 0000:00:02.0: [drm] GPU HANG"), INTEL, "vk:0"));  // no address for the tested GPU
+
+    // What the tool adds to the lines: old output without it reads as before.
+    Run timed = fed({R"j({"ev":"start","mode":"core","load":"exact","name":"RTX","bytes":1})j",
+                     R"j({"ev":"end","status":"device_lost","reason":"timeout","vk_result":2,"passes":1,"errors":0,"gpu_busy_pct":99.1,"submit_ms_max":104.2,"timing":"gpu","timing_invalid":0})j"});
+    CHECK(timed.load == "exact" && timed.reason == "timeout" && timed.deviceLost && timed.timing.size() == 4 && timed.timing.value("gpu_busy_pct").toDouble() == 99.1);
+    CHECK(ok.load.isEmpty() && ok.reason.isEmpty() && ok.timing.isEmpty());
 
     // Verdict: every branch.
     CHECK(verdict(ok, 0, false, false, 0) == Verdict::Pass);
@@ -87,9 +114,34 @@ int main(int argc, char **argv) {
     QTemporaryDir dir;
     qputenv("XDG_STATE_HOME", dir.path().toUtf8());
     CHECK(load().isEmpty() && stateFile().endsWith("/centurion/gpustress.json"));
-    for (int i = 0; i < KEEP + 3; ++i) CHECK(append(QJsonObject{{"t", i}}));
-    const QJsonArray all = load();
+    for (int i = 0; i < KEEP + 3; ++i) CHECK(store(QJsonObject{{"t", i}}));
+    QJsonArray all = load();
     CHECK(all.size() == KEEP && all.first().toObject().value("t").toInt() == 3 && all.last().toObject().value("t").toInt() == KEEP + 2);
+
+    // A run is stored while it runs and replaced by its result; one left behind is a crash only in another boot.
+    CHECK(store({{"id", 7}, {"boot", "a"}, {"verdict", "running"}}) && store({{"id", 7}, {"boot", "a"}, {"verdict", "pass"}}));
+    all = load();
+    CHECK(all.last().toObject().value("verdict").toString() == "pass" && all.at(KEEP - 2).toObject().value("t").toInt() == KEEP + 2);
+    CHECK(settle("a").isEmpty());
+    CHECK(store({{"id", 8}, {"boot", "a"}, {"verdict", "running"}}) && store({{"id", 9}, {"boot", "b"}, {"verdict", "running"}}));
+    const QJsonArray crashed = settle("b");
+    all = load();
+    CHECK(crashed.size() == 1 && crashed.first().toObject().value("id").toInt() == 8);
+    CHECK(all.at(KEEP - 2).toObject().value("verdict").toString() == "crashed" && all.last().toObject().value("verdict").toString() == "incomplete");
+    CHECK(settle("c").isEmpty());
+
+    // Readings under load: idle ones and too few of them give no average.
+    Load l;
+    for (int i = 0; i < MIN_SAMPLES - 1; ++i) l.add(99, 2000 + 2 * i, 80000, 70, i % 4 != 0);
+    l.add(10, 300, 12000, 45, false);
+    l.add(99, 0, 80000, 70, true);
+    CHECK(l.samples == MIN_SAMPLES - 1 && l.summary().isEmpty() && loadText(l.summary()).isEmpty());
+    l.add(99, 2000 + 2 * (MIN_SAMPLES - 1), 80000, 70, true);
+    CHECK(l.summary().value("mhz").toInt() == 2019 && l.summary().value("watts").toDouble() == 80 && l.summary().value("power_limited").toBool());
+    CHECK(loadText(l.summary()) == QStringLiteral("2019 MHz · 80 W · 70 °C"));
+    Load bare;  // a driver without power readings
+    for (int i = 0; i < MIN_SAMPLES; ++i) bare.add(99, 1500, std::nullopt, std::nullopt, false);
+    CHECK(loadText(bare.summary()) == QStringLiteral("1500 MHz") && !bare.summary().value("power_limited").toBool());
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;

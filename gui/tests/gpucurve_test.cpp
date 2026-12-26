@@ -14,12 +14,14 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFrame>
 #include <QHelpEvent>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -126,6 +128,9 @@ struct NvidiaTabTestAccess {
     bool probeEnabled() { return t.probeBtn_->isEnabled(); }
     QString log() { return t.log_->toPlainText(); }
     void plan() { t.planUndervolt(); }
+    void history(const QString &journal) { t.evidenceSources_.journal = t.evidenceSources_.exposure = journal; }
+    QString profile(const QString &name) { return t.profiles_->itemText(t.profiles_->findData(name)); }
+    NvidiaTab *tab() { return &t; }
     VfCurveWidget *curve() { return t.vf_; }
     QSpinBox *cap() { return t.coreCapSpin_; }
     QSpinBox *comp() { return t.capCompSpin_; }
@@ -321,6 +326,16 @@ static int voltage(NvidiaTab &tab, NvidiaTabTestAccess &a) {
     tab.show();
     a.stopTimer();
     CHECK(a.poll());
+
+    // Reopening brings the live view back by itself; a click that turns it off holds.
+    CHECK(a.live()->isChecked());
+    a.live()->click();
+    CHECK(a.poll());
+    CHECK(!a.live()->isChecked() && a.liveText().isEmpty());
+    a.live()->click();
+    CHECK(a.live()->isChecked());
+    CHECK(waitFor([&] { return !a.voltageJob(); }, 4000));
+    a.live()->setChecked(false);
 
     // No nvidia-smi installed: estimates only, nothing started.
     a.tools({dir + QStringLiteral("/missing-nvidia-smi")});
@@ -622,12 +637,12 @@ static int planning(QWidget &window, NvidiaTabTestAccess &a) {
         opensAt50 = table->rowCount() > 10 && table->currentRow() == 10;
         table->setCurrentCell(9, 0);
         table->setCurrentCell(10, 0);
-        for (auto *l : d->findChildren<QLabel *>()) if (l->text().contains("instead of")) summary = l->text();
+        for (auto *l : d->findChildren<QLabel *>()) if (l->text().contains(QStringLiteral(" → ")) && l->text().endsWith("mV")) summary = l->text();
         d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
     });
     a.plan();
     CHECK(opensAt50);
-    CHECK(summary == QStringLiteral("%1 mV instead of %2 mV").arg(base[target].x()).arg(base[stock].x()));
+    CHECK(summary == QStringLiteral("%1 → %2 mV").arg(base[stock].x()).arg(base[target].x()));
     const auto planned = a.curve()->points();
     for (int i = target; i < 127; ++i) CHECK(planned[i].y() == clock);
     CHECK(a.flatFrom() == target && a.flatMhz() == clock && a.cap()->value() == clock && a.comp()->value() == 90);
@@ -670,6 +685,107 @@ static int planning(QWidget &window, NvidiaTabTestAccess &a) {
         CHECK(a.curve()->points() == original);
     }
     a.curve()->clearSelection();
+    return EXIT_SUCCESS;
+}
+
+// ── what tests showed, in the planner and in the profile list ───────────────
+static int planningWithTests(NvidiaTabTestAccess &a) {
+    a.gpuName(QStringLiteral("NVIDIA RTX A"));
+    a.history(dir + QStringLiteral("/no-journal"));
+    a.files(dir);
+    const auto base = a.base();
+    const int clock = int(base[100].y());
+    int stock = 0;
+    while (base[stock].y() < clock) ++stock;
+    const auto button = [](QDialog *d, const char *text) {
+        for (auto *b : d->findChildren<QPushButton *>()) if (b->text() == QLatin1String(text)) return b;
+        return static_cast<QPushButton *>(nullptr);
+    };
+    // The draft a plan of `row` steps of 5 mV leaves behind: what the helper would write and a test would record.
+    const auto draftOf = [&](int row, int top) {
+        onDialog([&, row, top](QDialog *d) {
+            d->findChild<QSpinBox *>()->setValue(clock);
+            d->findChild<QComboBox *>()->setCurrentIndex(top);
+            d->findChild<QTableWidget *>()->setCurrentCell(row, 0);
+            d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        a.plan();
+        const auto draft = a.draft();
+        if (top == 1) {  // boost on: stock again above the held clock, no flat top and no cap for it
+            const auto points = a.curve()->points();
+            if (points.last().y() != base.last().y() || points[stock - row].y() != clock || a.flatFrom() != -1) return QJsonObject();
+        }
+        a.undo();
+        return draft;
+    };
+    CHECK(!draftOf(10, 1).isEmpty());
+    const auto good = draftOf(10, 0), bad = draftOf(15, 0);
+    const auto record = [](const QString &verdict, const QJsonObject &curve, qint64 t) {
+        return QJsonObject{{"mode", "core"}, {"device", "RTX A"}, {"verdict", verdict}, {"seconds", 600}, {"t", t}, {"curve", "custom"},
+                           {"curve_values", curve}, {"errors", verdict == QLatin1String("fail") ? 3 : 0}};
+    };
+    QDir(dir).mkpath(QStringLiteral("centurion"));
+    write("centurion/gpustress.json", QJsonDocument(QJsonArray{record("pass", good, 1000), record("fail", bad, 2000)}).toJson());
+
+    QStringList cells;
+    int start = -1, chosen = -1, goals = 0;
+    QString said;
+    bool testKey = true;
+    onDialog([&](QDialog *d) {
+        auto *table = d->findChild<QTableWidget *>();
+        d->findChild<QSpinBox *>()->setValue(clock);
+        for (int row : {0, 5, 10, 12, 15, 20}) cells << table->item(row, 4)->text();
+        table->setCurrentCell(3, 0);
+        start = table->currentRow();
+        if (auto *key = button(d, "Choose it")) key->click();
+        chosen = table->currentRow();
+        for (auto *w : d->findChildren<QFrame *>("healthCard")) if (w->accessibleName().contains("passed, ")) said = w->accessibleName();
+        for (const char *goal : {"Full speed", "Balanced", "Cool and quiet"})
+            if (auto *key = button(d, goal)) {
+                key->click();
+                goals += key->isChecked() && d->findChild<QSpinBox *>()->value() == key->property("mhz").toInt();
+            }
+        testKey = button(d, "Open GPU test");
+        d->reject();
+    });
+    a.plan();
+    CHECK(cells == QStringList({"✓", "✓", "✓ 10 min", "—", "✗ failed", "✗ expected"}));
+    CHECK(start == 3 && chosen > 10 && chosen < 15);
+    CHECK(said.contains(QStringLiteral("%1 mV passed, %2 mV failed").arg(base[stock - 10].x()).arg(base[stock - 15].x())));
+    CHECK(goals == 3 && !testKey);
+
+    // A curve in use that no test has seen: the planner asks for the test first and opens it.
+    QFile boot(QStringLiteral("/proc/sys/kernel/random/boot_id"));
+    CHECK(boot.open(QIODevice::ReadOnly));
+    write("journal", QJsonDocument(QJsonObject{{"t", 3000}, {"boot", QString::fromLatin1(boot.readAll()).trimmed()}, {"kind", "gpu_curve"},
+                                               {"state", "custom"}, {"fp", "0123abcd"}, {"values", draftOf(12, 0)}}).toJson(QJsonDocument::Compact) + '\n');
+    a.history(dir + QStringLiteral("/journal"));
+    int opened = 0;
+    const auto link = QObject::connect(a.tab(), &NvidiaTab::gpuTestRequested, a.tab(), [&] { ++opened; });
+    const auto before = a.curve()->points();
+    onDialog([&](QDialog *d) {
+        d->findChild<QSpinBox *>()->setValue(clock);
+        cells = {d->findChild<QTableWidget *>()->item(12, 4)->text()};
+        if (auto *key = button(d, "Open GPU test")) key->click();
+        else d->reject();
+    });
+    a.plan();
+    QObject::disconnect(link);
+    CHECK(opened == 1 && cells.first() == "in use now" && a.curve()->points() == before);
+    a.history(dir + QStringLiteral("/no-journal"));
+
+    // Saved profiles carry the result in the Experimental look.
+    const auto save = [](const char *name, const QJsonObject &o) { write(name, QJsonDocument(o).toJson()); };
+    save("tested.json", good);
+    save("failed.json", bad);
+    save("between.json", draftOf(12, 0));
+    a.refresh();
+    const bool marks = theme::experimentalEnabled();
+    CHECK(a.profile("tested").endsWith(marks ? "tested · test passed" : "tested"));
+    CHECK(a.profile("failed").endsWith(marks ? "failed · test failed" : "failed"));
+    CHECK(a.profile("between").endsWith("between"));
+    for (const char *name : {"tested.json", "failed.json", "between.json", "centurion/gpustress.json", "journal"}) QFile::remove(dir + '/' + name);
+    a.refresh();
     return EXIT_SUCCESS;
 }
 
@@ -907,6 +1023,7 @@ int main(int argc, char **argv) {
     };
     CHECK(reads() == 0);  // both reopens above had a suspended card
     if (int rc = planning(window, a)) return rc;
+    if (int rc = planningWithTests(a)) return rc;
     if (int rc = applying(a)) return rc;
     a.load(readback(), QString::fromLatin1(UUID));
     write("pci/card0/power/runtime_status", "active\n");

@@ -65,6 +65,8 @@ public:
     struct NavigationEntry { QString target, label; QStringList keywords; };
     QList<NavigationEntry> navigationEntries() const;
     bool openNavigationTarget(const QString &target) { return navigateTo(target); }
+    /// Curve Stability with the GPU core test chosen (the NVIDIA page sends the user here).
+    void openGpuCoreTest();
     /// A page added to System tools after construction (the Optimizations tab's tuning pages). `key` is
     /// its untranslated name in the tool catalog (toolcatalog.h): area, search words, badges.
     void addToolPage(QWidget *page, const QString &label, const QString &key);
@@ -150,6 +152,12 @@ private:
     void stepHistory(int delta);
     /// The rail's search: Health pages by their search words, and matching System tools in their own group.
     void filterNavigation(const QString &query);
+    /// The first row the search left visible; null for none.
+    QTreeWidgetItem *firstMatch() const;
+    /// Enter in the search: the row that fits the words best.
+    void openBestMatch();
+    /// Folds or unfolds a group and remembers it.
+    void toggleGroup(QTreeWidgetItem *group);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -189,7 +197,9 @@ private:
     int toolAreaFilter_ = -1;  // -1 or a stable toolcatalog::Area value
     QPushButton *groupsButton_ = nullptr, *resetTools_ = nullptr;
     QTreeWidgetItem *toolResults_ = nullptr; // diagnostic shortcuts and tool results
+    QTreeWidgetItem *monitorItem_ = nullptr; // Events & Alerts: its row carries the number of events to review
     QLineEdit *navSearch_ = nullptr;
+    QLabel *noMatch_ = nullptr;
     QToolButton *back_ = nullptr, *forward_ = nullptr;
     QStringList history_;
     int historyPos_ = -1;

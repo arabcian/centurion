@@ -4,7 +4,9 @@
 #include "consolelog.h"
 
 #include "curvepage.h"
+#include "curvehistory.h"
 #include "curvevalues.h"
+#include "nvml.h"
 #include "testcard.h"
 #include "theme.h"
 
@@ -17,12 +19,14 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QThread>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <climits>
+#include <memory>
 
 namespace {
 
@@ -39,6 +43,29 @@ QString findTool(const QString &name) {
 }
 
 } // namespace
+
+/// Reads the GPU under test once a second. NVML can block for a while, so it never runs in the window's thread. The
+/// test keeps the GPU awake anyway: holding NVML open meanwhile costs nothing.
+class GpuLoadMeter final : public QObject {
+    Q_OBJECT
+public:
+    explicit GpuLoadMeter(const QByteArray &pci) : pci_(pci) {}
+    void read() {
+        if (!tried_) { tried_ = true; nvml_.reset(Nvml::open(pci_)); }
+        if (!nvml_) return;
+        gpustress::Load one;
+        const auto reasons = nvml_->eventReasons().value_or(0);
+        const auto usage = nvml_->usage();
+        one.add(usage ? usage->gpu : 100, nvml_->clock(0).value_or(0), nvml_->powerMw(), nvml_->temp(), reasons & 0x04);
+        if (one.samples) Q_EMIT measured(one);
+    }
+Q_SIGNALS:
+    void measured(const gpustress::Load &one);
+private:
+    const QByteArray pci_;
+    std::unique_ptr<Nvml> nvml_;
+    bool tried_ = false;
+};
 
 GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     // A titled frame of its own: each test is a separate run, not part of the one above.
@@ -136,12 +163,26 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     ticker_ = new QTimer(this);  // only while a test runs
     ticker_->setInterval(1000);
     connect(ticker_, &QTimer::timeout, this, &GpuStressBox::tick);
+
+    // A run of an earlier session that never ended: the machine went down under it (or Centurion did).
+    const QJsonArray crashed = gpustress::settle(curvehistory::bootId());
+    if (!crashed.isEmpty()) {
+        const QJsonObject c = crashed.last().toObject();
+        const QString msg = tr("The machine went down during the GPU test (GPU curve: %1). Use a higher voltage before trusting it.")
+            .arg(curvevalues::label(c.value(QStringLiteral("curve")).toString(), c.value(QStringLiteral("curve_fp")).toString()));
+        note(msg, theme::DANGER);
+        crashNote_ = true;
+        QTimer::singleShot(0, this, [this, msg] { Q_EMIT alert(tr("GPU test: the machine went down"), msg); });
+    }
     fill();
 }
 
 // Child processes outlive the widgets their slots use: ~QProcess waits for a running
 // process and emits finished() into them. Cut the slots first, as CoolingPage does.
 GpuStressBox::~GpuStressBox() {
+    // An orderly exit during a run: the "running" record would read as a crash of the machine at the next boot.
+    if (proc_) gpustress::store(record(QStringLiteral("incomplete"), elapsed_.elapsed() / 1000));
+    stopMeter();
     for (auto *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) { p->disconnect(this); p->kill(); p->waitForFinished(2000); }
 }
 
@@ -166,7 +207,7 @@ void GpuStressBox::refresh(bool blocked, bool asleep) {
                 "it or hang). Switch it on and open this page again."), theme::WARN);
         return;
     }
-    if (blocked_) { blocked_ = false; status_->setVisible(false); run_->setEnabled(!devices_.isEmpty()); }
+    if (blocked_) { blocked_ = false; crashNote_ = false; status_->setVisible(false); run_->setEnabled(!devices_.isEmpty()); }
     if (asleep && devices_.isEmpty() && !listProc_) {
         note(tr("The GPU is asleep. Listing the GPUs wakes it."), theme::MUTED);
         run_->setText(tr("Find GPUs"));
@@ -203,7 +244,7 @@ void GpuStressBox::showDevices() {
     run_->setEnabled(!devices_.isEmpty() && !proc_);
     if (devices_.isEmpty())
         note(tr("No Vulkan GPU found. The test needs a Vulkan driver (Mesa, or the NVIDIA driver's Vulkan support)."), theme::WARN);
-    else if (!proc_)
+    else if (!proc_ && !crashNote_)  // what brought the machine down stays until the next test
         status_->setVisible(false);
 }
 
@@ -213,7 +254,20 @@ void GpuStressBox::setKernelLog(bool live) {
 }
 
 void GpuStressBox::onFault(const QJsonObject &e) {
-    if (proc_ && gpustress::isGpuFault(e.value(QStringLiteral("kind")).toString(), e.value(QStringLiteral("code")).toInt())) ++faults_;
+    if (proc_ && gpustress::faultOf(e, vendorId_, pci_)) ++faults_;
+}
+
+void GpuStressBox::chooseCore() {
+    if (mode_ && !proc_) mode_->setCurrentIndex(mode_->findData(static_cast<int>(gpustress::Mode::Core)));
+}
+
+void GpuStressBox::stopMeter() {
+    if (!meterThread_) return;
+    meter_->disconnect(this);
+    // The thread ends by itself after the reading in progress; the window does not wait for the driver.
+    meterThread_->quit();
+    meterThread_ = nullptr;
+    meter_ = nullptr;
 }
 
 void GpuStressBox::start() {
@@ -231,6 +285,9 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
     runMode_ = m;
     seconds_ = seconds;
     pci_ = device_->currentData().toString();
+    vendorId_ = 0;
+    for (const gpustress::Device &d : std::as_const(devices_))
+        if (d.pci == pci_) vendorId_ = d.vendorId;
     deviceName_ = device_->currentText();
     curve_ = CurvePage::currentState(QStringLiteral("gpu"));  // what the result is about: the curve in effect at the start
     curveRecord_ = CurvePage::currentCurve(QStringLiteral("gpu"));
@@ -238,6 +295,23 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
     partial_.clear();
     faults_ = 0;
     cancelled_ = false;
+    crashNote_ = false;
+    load_ = {};
+    id_ = QDateTime::currentSecsSinceEpoch();
+    qRegisterMetaType<gpustress::Load>();
+    meterThread_ = new QThread;
+    meter_ = new GpuLoadMeter(pci_.toLatin1());
+    meter_->moveToThread(meterThread_);
+    connect(meterThread_, &QThread::finished, meter_, &QObject::deleteLater);
+    connect(meterThread_, &QThread::finished, meterThread_, &QObject::deleteLater);
+    connect(meter_, &GpuLoadMeter::measured, this, [this](const gpustress::Load &one) {
+        load_.samples += one.samples;
+        load_.limited += one.limited;
+        load_.mhz += one.mhz;
+        load_.watts += one.watts;
+        load_.celsius += one.celsius;
+    });
+    meterThread_->start(QThread::LowPriority);
     proc_ = new QProcess(this);
     consolelog::watch(proc_);
     operations::notifyChanged();
@@ -255,6 +329,7 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
     connect(proc_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) finished(-1, true);
     });
+    gpustress::store(record(QStringLiteral("running"), 0));  // left behind if the machine goes down
     proc_->start(program_, p.args);
     elapsed_.start();
     ticker_->start();
@@ -267,6 +342,7 @@ void GpuStressBox::tick() {
     if (!proc_) return;
     const qint64 s = elapsed_.elapsed() / 1000;
     if (s >= seconds_ + STUCK_GRACE_S) proc_->kill();  // recorded as not finished
+    if (meter_) QMetaObject::invokeMethod(meter_, [meter = meter_] { meter->read(); }, Qt::QueuedConnection);
     const QString what = runMode_ == gpustress::Mode::Vram ? tr("VRAM") : tr("Core");
     QString text = tr("%1 test on %2: %3 of %4 min, %n pass(es)", nullptr, plural(run_state_.passes))
                        .arg(what, deviceName_).arg(s / 60).arg(seconds_ / 60);
@@ -279,6 +355,7 @@ void GpuStressBox::tick() {
 void GpuStressBox::finished(int exitCode, bool crashed) {
     if (!proc_ || settling_) return;
     ticker_->stop();
+    stopMeter();
     if (!partial_.isEmpty()) gpustress::feed(run_state_, QString::fromUtf8(partial_));
     // The Xid that the failure caused is logged after the process is gone: keep counting faults a moment
     // (proc_ stays set, so onFault counts), with Start disabled, before the verdict is decided.
@@ -288,21 +365,30 @@ void GpuStressBox::finished(int exitCode, bool crashed) {
     QTimer::singleShot(SETTLE_MS, this, [this, exitCode, crashed, seconds] { conclude(exitCode, crashed, seconds); });
 }
 
-void GpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
-    settling_ = false;
-    const gpustress::Verdict v = gpustress::verdict(run_state_, exitCode, crashed, cancelled_, faults_);
+QJsonObject GpuStressBox::record(const QString &verdict, qint64 seconds) const {
     QJsonObject result{
+        {QStringLiteral("id"), id_}, {QStringLiteral("boot"), curvehistory::bootId()},
         {QStringLiteral("t"), QDateTime::currentSecsSinceEpoch()}, {QStringLiteral("mode"), gpustress::modeName(runMode_)},
         {QStringLiteral("pci"), pci_}, {QStringLiteral("device"), deviceName_},
         {QStringLiteral("mib"), run_state_.bytes / (1024 * 1024)}, {QStringLiteral("seconds"), seconds},
         {QStringLiteral("passes"), run_state_.passes}, {QStringLiteral("errors"), run_state_.errors},
-        {QStringLiteral("faults"), faults_}, {QStringLiteral("verdict"), gpustress::verdictName(v)},
+        {QStringLiteral("faults"), faults_}, {QStringLiteral("verdict"), verdict},
         {QStringLiteral("curve"), curve_}};
     // The fingerprint of what was written: a profile saved again under the same name with other offsets differs.
     if (curveRecord_.contains(QStringLiteral("fp"))) result[QStringLiteral("curve_fp")] = curveRecord_.value(QStringLiteral("fp"));
     if (curveRecord_.contains(QStringLiteral("values"))) result[QStringLiteral("curve_values")] = curveRecord_.value(QStringLiteral("values"));
     if (!kernelLive_) result[QStringLiteral("kernel_log")] = false;  // a pass without kernel events is weaker evidence
-    const bool saved = gpustress::append(result);
+    if (!run_state_.load.isEmpty()) result[QStringLiteral("test_load")] = run_state_.load;  // "load" is what NVML measured
+    if (!run_state_.timing.isEmpty()) result[QStringLiteral("submissions")] = run_state_.timing;
+    if (!run_state_.reason.isEmpty()) result[QStringLiteral("reason")] = run_state_.reason;
+    if (const auto measured = load_.summary(); !measured.isEmpty()) result[QStringLiteral("load")] = measured;
+    return result;
+}
+
+void GpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
+    settling_ = false;
+    const gpustress::Verdict v = gpustress::verdict(run_state_, exitCode, crashed, cancelled_, faults_);
+    const bool saved = gpustress::store(record(gpustress::verdictName(v), seconds));
     proc_->deleteLater();
     proc_ = nullptr;
     operations::notifyChanged();
@@ -316,7 +402,9 @@ void GpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
             tr("No errors. A pass is evidence, not proof: the curve may still fail under another load.").toHtmlEscaped());
     else if (v == gpustress::Verdict::Fail)
         text = QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER,
-            (run_state_.deviceLost
+            (run_state_.deviceLost && run_state_.reason == QLatin1String("timeout") && !run_state_.errors && !faults_
+                 ? tr("The GPU did not finish its work in time. The curve or offset in effect may be the cause, but so may the driver or another program using the GPU.")
+             : run_state_.deviceLost
                  ? tr("The GPU was lost during the test. The curve or offset in effect is not stable.")
                  : tr("GPU errors: %1 wrong result(s) from the test, %2 GPU error(s) in the kernel log. The curve or offset in effect is not stable.")
                        .arg(run_state_.errors).arg(faults_)).toHtmlEscaped());
@@ -324,6 +412,8 @@ void GpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
         text = tr("Not finished: the test was stopped or ended early (exit code %1).").arg(exitCode).toHtmlEscaped();
         if (!run_state_.msg.isEmpty() && run_state_.status == QLatin1String("init_failed")) text += QStringLiteral("<br>") + run_state_.msg.toHtmlEscaped();
     }
+    if (const QString measured = gpustress::loadText(load_.summary()); !measured.isEmpty())
+        text += QStringLiteral("<br>") + tr("Average under load: %1").arg(measured).toHtmlEscaped();
     if (!saved) text += QStringLiteral("<br>") + tr("The result could not be saved to %1.").arg(gpustress::stateFile()).toHtmlEscaped();
     status_->setVisible(true);
     status_->setText(text);
@@ -338,7 +428,8 @@ void GpuStressBox::fill() {
     for (qsizetype i = all.size() - 1; i >= 0; --i) {
         const QJsonObject o = all.at(i).toObject();
         const QString v = o.value(QStringLiteral("verdict")).toString();
-        const QString shown = v == QLatin1String("pass") ? tr("pass") : v == QLatin1String("fail") ? tr("fail") : tr("incomplete");
+        const QString shown = v == QLatin1String("pass") ? tr("pass") : v == QLatin1String("fail") ? tr("fail")
+            : v == QLatin1String("crashed") ? tr("machine went down") : tr("incomplete");
         const bool vram = o.value(QStringLiteral("mode")).toString() == QLatin1String("vram");
         const int faults = o.value(QStringLiteral("faults")).toInt();
         QString errors = QString::number(o.value(QStringLiteral("errors")).toInteger());
@@ -350,10 +441,14 @@ void GpuStressBox::fill() {
             tr("%n min", nullptr, int(o.value(QStringLiteral("seconds")).toInteger() / 60)),
             QString::number(o.value(QStringLiteral("passes")).toInteger()), errors, shown,
             curvevalues::label(o.value(QStringLiteral("curve")).toString(), o.value(QStringLiteral("curve_fp")).toString())});
-        const char *color = v == QLatin1String("pass") ? theme::OK : v == QLatin1String("fail") ? theme::DANGER : theme::MUTED;
+        const char *color = v == QLatin1String("pass") ? theme::OK : v == QLatin1String("fail") || v == QLatin1String("crashed") ? theme::DANGER : theme::MUTED;
+        if (const QString measured = gpustress::loadText(o.value(QStringLiteral("load")).toObject()); !measured.isEmpty())
+            for (int column : {1, 7}) it->setToolTip(column, tr("Average under load: %1").arg(measured));
         it->setForeground(7, QColor(QLatin1String(color)));
         results_->addTopLevelItem(it);
     }
     results_->setVisible(!theme::experimentalEnabled() && !all.isEmpty());  // Experimental: CurvePage's joint table
     Q_EMIT resultsChanged();
 }
+
+#include "gpustressbox.moc"

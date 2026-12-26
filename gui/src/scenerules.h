@@ -25,6 +25,45 @@ Decision decide(const Rules &rules, const std::optional<QSet<QString>> &processe
     return {true, false, {}};
 }
 
+// What a rule does with the machine. The scene that was active before the rule (`base`) is applied again as a whole
+// when the rule ends: the hardware values before it cannot all be read back, a saved scene is known and approved.
+
+/// Why no rule acts right now. None: nothing holds it back.
+enum class Hold { None, Off, Paused, Battery, PowerUnknown, Busy, Startup, Calibration, GameLaunch,
+                  CrashGuard, Cooling, Workload, NoScene, ByHand, Unusable, Failed };
+
+struct Owner {
+    QString scene, base;  // the scene a rule applied, and the one to return to
+    bool held() const { return !scene.isEmpty(); }
+};
+enum class Do { Nothing, Apply, Return, Forget };
+struct Move {
+    Do what = Do::Nothing;
+    QString scene, base;
+    Hold why = Hold::None;  // ByHand also stands for Failed: the engine keeps why a scene was declined
+};
+struct View {
+    QString active, target;  // the active scene, the scene of the first matching rule (empty = none)
+    QString fallback;        // the AC scene: the way back when no scene is active yet
+    QString declined;        // not tried again until its app closes
+    bool ac = false;
+};
+
+inline Move next(const Owner &owner, const View &v) {
+    if (owner.held()) {
+        if (v.active != owner.scene) return {Do::Forget, {}, {}, Hold::None};
+        if (v.target == owner.scene) return {};
+        if (v.target.isEmpty() || v.target == owner.base || v.target == v.declined || !v.ac)
+            return owner.base == owner.scene ? Move{Do::Forget, {}, {}, Hold::None} : Move{Do::Return, owner.base, {}, Hold::None};
+        return {Do::Apply, v.target, owner.base, Hold::None};
+    }
+    if (v.target.isEmpty() || v.target == v.active) return {};
+    if (!v.ac) return {Do::Nothing, {}, {}, Hold::Battery};
+    if (v.target == v.declined) return {Do::Nothing, v.target, {}, Hold::ByHand};
+    if (v.active.isEmpty() && v.fallback.isEmpty()) return {Do::Nothing, v.target, {}, Hold::NoScene};
+    return {Do::Apply, v.target, v.active.isEmpty() ? v.fallback : v.active, Hold::None};
+}
+
 // Match the helpers' power policy. Under load a laptop can discharge
 // while plugged in. A known online charger therefore wins over any battery.
 // Optional attributes may be absent. An empty read indicates a busy EC.

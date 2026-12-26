@@ -5,6 +5,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Undervolt planner and GPU test
+- **The Undervolt planner starts from a goal:** *Full speed*, *Balanced* or *Cool and quiet*, or a clock of your own. Above that clock the
+  curve either stops, or boosts on with its stock voltages.
+- **It remembers what your tests showed** (passed, failed, machine went down, GPU errors in use), names the next voltage to try and the
+  limit it found, and estimates the power saved.
+- **GPU test:** each result keeps the average clock, power and temperature under load (NVIDIA). When the machine goes down during a test,
+  the next start says so and stores it as a failure.
+- **GPU test:** no pauses between pieces of work, kernel errors count for the tested GPU only, the VRAM test grows with the measured speed,
+  and work that does not finish in time is reported as such. New `--load exact` on the command line.
+- **GPU Curve:** the live V/F view turns on by itself once the curve is read. Turning it off with the button keeps it off.
+
+### CO Search
+- **CO Search Presets**, a new tab of Curve Stability (AMD): build your own verification out of stress tests and pick it under
+  *Verification* in CO Search.
+- **CO Verification**, a read-only scene for CO Search. What was set before comes back after the search.
+- The scene list also shows the scenes a search cannot use, with the reason.
+
+### Health Center
+- **New page System Information:** model, firmware, kernel, processor, memory, graphics, displays, drives, network and battery on one page,
+  with live readings, a search and *Copy All* (network addresses are left out).
+- Every system tool opens with one click; recently used tools stand above the categories.
+- Folded navigation groups stay folded; *Events & Alerts* counts events waiting for a review; Enter opens the best search match.
+- *Mark reviewed* can be undone.
+- Several live measurements can run at the same time, also while another page is open. Closing the window asks before stopping them.
+- **Fixed:** errors already marked reviewed were announced again at every start; reviewed battery, drive and sleep findings came back every
+  day instead of only when worse; This Boot's Evidence showed "watch" for findings that need attention; the live audio measurement showed
+  the first `pw-top` pass, which has no numbers; noted incidents vanished once their log line was gone.
+
+### Settings, scenes, approvals
+- **Refresh intervals** in Preferences on Home, 0.5 to 10 s in steps of 0.1 s, for the sensor pages, the processor page and the graphics pages.
+- App and game rules can use every saved scene, and return to the scene that was set before.
+- **Approve presets…** in the list of what waits for approval: shows every value and what changed, and approves the chosen presets at once
+  without applying them.
+
 ### Calibration
 - **A new calibration window:** leave everything to the automatic choice, or tick the groups to measure. Bars show which groups need data
   most, and one key picks them. Depth, situations, warm runs, disk writing, the final check and more can be set.
@@ -24,6 +58,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **EDID / VRR:** a sound EDID whose DisplayID section is filled up with zeros is no longer reported as damaged; variable refresh, HDR
   and colour spaces are also read from DisplayID sections.
 - The scene overlay stands at the top on Plasma Wayland.
+- **Changing the scene during the CPU stress test** no longer reports "a game is running". The test holds its "CO validation" preset as a game
+  session; a scene picked by hand now takes its place and gets its own Optimizations preset at once. The test goes on and says so.
+- **Brightness readback failed after a scene that switches HDR off.** KWin writes its own stored brightness some frames after HDR has gone, over the
+  scene's value. A scene that changes the display now watches the backlight until its value stays. A brightness that is not confirmed also no longer
+  cancels the scene's GPU curve or triggers the power profile's recovery.
 - The program builds with clang again.
 
 ### Changed

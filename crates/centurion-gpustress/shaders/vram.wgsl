@@ -5,19 +5,19 @@
 struct Params {
     pattern: u32,  // 0 addr, 1 walk1, 2 walk0, 3 solid, 4 random
     seed: u32,     // the pass number
-    base: u32,     // global index of this chunk's first word (chunk index x words per chunk), low 32 bits
-    words: u32,    // words in this chunk
+    base: u32,     // global index of the first word of this dispatch's slice of a chunk, low 32 bits
+    words: u32,    // words in the slice
     phase: u32,    // solid only: 0 = the pass's value, 1 = its inverse
     base_hi: u32,  // the same index, high 32 bits
-    pad1: u32,
-    pad2: u32,
+    offset: u32,   // where the slice starts in the chunk, in words
 }
-// count of all mismatches, then the first 16 as (global word index, expected, actual)
-struct Found { count: atomic<u32>, first: array<u32, 48> }
+// count of all mismatches, then the first 16 as (global word index, expected, actual), then the high 32 bits
+// of those 16 indices: one submission covers many chunks, so the host cannot tell them from the chunk
+struct Found { count: atomic<u32>, first: array<u32, 48>, high: array<u32, 16> }
 
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
-@group(0) @binding(1) var<uniform> p: Params;
-@group(0) @binding(2) var<storage, read_write> found: Found;
+var<push_constant> p: Params;
+@group(0) @binding(1) var<storage, read_write> found: Found;
 
 // murmur3-style 32-bit finaliser
 fn hash(x: u32) -> u32 {
@@ -59,7 +59,7 @@ fn fill(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: vec3
     if first >= p.words { return; }  // words is a multiple of 4
     for (var j = 0u; j < 4u; j++) {
         let lo = p.base + first + j;
-        data[first + j] = value(lo, high(lo));
+        data[p.offset + first + j] = value(lo, high(lo));
     }
 }
 
@@ -69,12 +69,14 @@ fn verify(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: ve
     if first >= p.words { return; }
     for (var j = 0u; j < 4u; j++) {
         let lo = p.base + first + j;
-        let want = value(lo, high(lo));
-        let got = data[first + j];
+        let hi = high(lo);
+        let want = value(lo, hi);
+        let got = data[p.offset + first + j];
         if got != want {
             let slot = atomicAdd(&found.count, 1u);
             if slot < 16u {
-                found.first[slot * 3u] = lo;  // the host adds the high half
+                found.first[slot * 3u] = lo;
+                found.high[slot] = hi;
                 found.first[slot * 3u + 1u] = want;
                 found.first[slot * 3u + 2u] = got;
             }

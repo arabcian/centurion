@@ -51,7 +51,7 @@ public:
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
     /// Saved or built-in preset by name (file I/O only, no UI); {} if unknown.
-    QJsonObject presetObject(const QString &name) const;
+    static QJsonObject presetObject(const QString &name);
     /// A scene was deleted: drop it as the game scene (tune.json), so centurion-gamemode is not sent to a missing scene.
     void forgetGameScene(const QString &name);
     enum class NamedApply { Started, Unavailable, Declined };
@@ -84,6 +84,8 @@ public:
     /// Presets (and the startup copy) that wait for approval, judged by the latest presetapprovals::check().
     /// `sceneUse`: preset name -> scenes that use it. Built-in presets nobody edited or uses are left out.
     QList<presetapprovals::Waiting> waitingApprovals(const QMap<QString, QStringList> &sceneUse) const;
+    /// presetapprovals::Actions::approve: unlocks first when needed, then shows every value and approves without applying.
+    void approveWaiting(QWidget *over, const QStringList &names, std::function<void(const QString &error)> done);
 
     static bool validPresetName(const QString &n);
     static QString presetsDir();
@@ -270,7 +272,11 @@ private:
     void applyValues(const QJsonObject &values, const QString &preset, const QJsonObject &verifiedFor = {}, bool approvedPreset = false,
                      const QJsonObject &storageInstances = {});
     void revertRow(const QString &key);
-    void runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then = {});
+    /// `unreached` gets the reason when no helper answered (`then` is not called); nothing at all is called while busy_.
+    void runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then = {},
+               std::function<void(const QString &)> unreached = {});
+    struct Approval { QString name; QJsonObject preset; };
+    void approveNext(QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done);
     // Stores the preset's values root-owned (tune-helper preset_save) so it can be applied by name; then() runs on success.
     void approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then);
     QMap<QString, QPushButton *> homeApply_;

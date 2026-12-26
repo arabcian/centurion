@@ -7,11 +7,13 @@
 // change), `core` runs dependent arithmetic and compares every run with a reference run of the same work
 // (use it after a core curve change). It prints one JSON object per line: start, progress, error, end.
 // Results go to $XDG_STATE_HOME/centurion/gpustress.json, newest last, at most KEEP entries, each with the
-// GPU curve state in effect when the run started (CurvePage::currentState).
+// GPU curve state in effect when the run started (CurvePage::currentState). A run is stored as "running" when it
+// starts, so a machine that goes down under the test leaves a record ("crashed"): that is how most undervolts fail.
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QStringList>
+#include <optional>
 
 namespace gpustress {
 
@@ -27,6 +29,7 @@ QString modeName(Mode m);  // "vram" / "core": the tool's argument and the recor
 struct Device {
     QString pci, name, type;  // type: discrete / integrated / other
     qint64 vramMib = 0;
+    int vendorId = 0;  // PCI vendor: whose driver's kernel errors count (isGpuFault)
 };
 /// The devices of `centurion-gpustress list` the user may test: CPU implementations (lavapipe / llvmpipe) are left out.
 QList<Device> parseDevices(const QByteArray &listJson);
@@ -49,22 +52,48 @@ struct Run {
     QString name;            // start: the device
     QString status;          // end: pass / fail / stopped / device_lost / init_failed
     QString msg;             // end
+    QString reason;          // end: why it was lost or could not run ("timeout": work not finished in time, the driver reported no loss)
+    QString load;            // start: what the core test runs (classic / exact)
+    QJsonObject timing;      // end: gpu_busy_pct, submit_ms_max, timing, timing_invalid (docs/GPUSTRESS.md §3a), as far as given
     bool ended = false, deviceLost = false;
 };
 void feed(Run &r, const QString &line);
 
-/// A kernel event of this session that counts against a running test: an NVIDIA Xid (45 and 154 are
-/// follow-ups of another Xid, as everywhere else) or an AMD GPU hang / reset.
-bool isGpuFault(const QString &kind, int code);
+constexpr int NVIDIA = 0x10DE, AMD = 0x1002, INTEL = 0x8086;
+/// A kernel event of this session that counts against a running test of a GPU of `vendorId`: an NVIDIA Xid (45 and
+/// 154 are follow-ups of another Xid, as everywhere else), an amdgpu hang / reset, or an i915 / xe one ("igpu", also
+/// for a discrete Intel card). A laptop has two GPUs: the other vendor's errors say nothing about the tested curve.
+bool isGpuFault(const QString &kind, int code, int vendorId);
+/// isGpuFault for an event of the Monitor, and it is not about another GPU: two cards of one vendor share a driver, but
+/// its messages name the PCI address. One without an address counts.
+bool faultOf(const QJsonObject &event, int vendorId, const QString &pci);
 
 /// `cancelled`: the user stopped it. `crashed`: the process did not exit normally (or was killed after the
 /// deadline). `gpuFaults`: isGpuFault events the Monitor saw during the run.
 Verdict verdict(const Run &r, int exitCode, bool crashed, bool cancelled, int gpuFaults);
 QString verdictName(Verdict v);
 
+/// What NVML said while the test loaded the GPU: the clock, power and temperature the tested curve really gave.
+struct Load {
+    int samples = 0, limited = 0;
+    double mhz = 0, watts = 0, celsius = 0;  // sums
+    /// One reading. Without load (start-up, a pause between passes) or without a clock it is left out.
+    void add(unsigned busy, unsigned clock, std::optional<unsigned> milliwatts, std::optional<unsigned> temperature, bool powerLimited);
+    /// {"mhz", "watts", "celsius", "power_limited"}: averages, and whether the power limit held the clock most of the
+    /// time. Empty under MIN_SAMPLES.
+    QJsonObject summary() const;
+};
+constexpr int MIN_SAMPLES = 20;
+/// "2050 MHz · 78 W · 71 °C" of a stored summary; empty without one.
+QString loadText(const QJsonObject &summary);
+
 QString stateFile();
 QJsonArray load();
-/// Appends one result and keeps the newest KEEP. False when the file could not be written.
-bool append(const QJsonObject &result);
+/// Stores a record: replaces the newest one when it is the same run ("id") and still "running", else appends.
+/// Keeps the newest KEEP. False when the file could not be written.
+bool store(const QJsonObject &result);
+/// Runs left "running" by an earlier session: "crashed" when they started in another boot (the machine went down
+/// under the test), "incomplete" when in this one (Centurion itself ended). Saved; returns the crashed ones.
+QJsonArray settle(const QString &bootId);
 
 } // namespace gpustress

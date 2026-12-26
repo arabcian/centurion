@@ -5,6 +5,7 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "amdgputab.h"
+#include "refreshrate.h"
 #include <algorithm>
 #include "platformprofile.h"
 #include <utility>
@@ -336,7 +337,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     outer->addLayout(st);
 
     liveTimer_ = new QTimer(this);
-    liveTimer_->setInterval(LIVE_MS);
+    refreshrate::follow(liveTimer_, refreshrate::Group::Graphics, LIVE_MS);
     connect(liveTimer_, &QTimer::timeout, this, [this] { if (recording_ || !pause_->skip()) pollLive(); });
     pause_ = new onscreen::PollPause(this, [this] { liveTimer_->stop(); },
                                      [this] { if (isVisible()) { pollLive(); liveTimer_->start(); } });
@@ -1030,7 +1031,7 @@ void AmdGpuTab::frequencyOverview() {
     layout->addWidget(muted(card()->label + QStringLiteral(" · ") + card()->pciId));
     const Card selected = *card();
     const auto now = bootMs();
-    const bool fresh = lastLiveBootMs_ >= 0 && now >= lastLiveBootMs_ && now - lastLiveBootMs_ < 2 * LIVE_MS
+    const bool fresh = lastLiveBootMs_ >= 0 && now >= lastLiveBootMs_ && now - lastLiveBootMs_ < 2 * refreshrate::ms(refreshrate::Group::Graphics, LIVE_MS)
         && sameDevice(selected) && (selected.integrated || runtimeActive(selected));
     layout->addWidget(muted(lastLiveTime_.isEmpty() ? tr("Current clock sample unavailable (GPU may be asleep).")
         : fresh ? tr("Last clock sample: %1 (snapshot, not live)").arg(lastLiveTime_)

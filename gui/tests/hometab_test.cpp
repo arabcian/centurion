@@ -1,6 +1,7 @@
 #include "historybarrier.h"
 #include "../src/firstrunwizard.h"
 #include "../src/mainwindow.h"
+#include "../src/refreshrate.h"
 #include "../src/healthtab.h"
 #include "../src/backuppage.h"
 #include <QKeySequenceEdit>
@@ -55,6 +56,7 @@
 #include <QMessageBox>
 #include <QMenu>
 #include <QSemaphore>
+#include <QDoubleSpinBox>
 #include <QTemporaryDir>
 #include <QFile>
 #include <QThread>
@@ -332,7 +334,7 @@ static void overviewTest() {
     respond({datedWarning});
     CHECK(reviewButton()->isEnabled() && !page.cards().first().toObject()["acknowledged"].toBool());
 
-    // Readings that drift a little every day do not reopen a review, a worse one does.
+    // A review can be taken back; readings that drift a little every day do not reopen it, a worse one does.
     const auto accept = [&] {
         QTimer::singleShot(0, &page, [] {
             auto *confirm = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
@@ -341,10 +343,20 @@ static void overviewTest() {
         });
         reviewButton()->click();
     };
+    const auto undoButton = [&] { return grid->itemAt(0)->widget()->findChild<QPushButton *>("healthUndoReview"); };
     const auto reviewed = [&](const QJsonObject &card) {
         respond({card});
         return page.cards().first().toObject()["acknowledged"].toBool();
     };
+    CHECK(!undoButton());
+    accept();
+    CHECK(readMarker().toLongLong() == now - 60 && undoButton());
+    CHECK(!reply);
+    undoButton()->click();
+    CHECK(readMarker().toLongLong() == now - 120);  // the boot reviewed before this one stays reviewed
+    respond({datedWarning});
+    CHECK(reviewButton() && !undoButton());
+
     const auto worn = [](double health, const char *date, int level = 1) {
         return QJsonObject{{"id", "battery"}, {"level", level}, {"health", health}, {"full_wh", 60.0}, {"date", date}};
     };
@@ -858,6 +870,13 @@ struct HomeTabTest {
         CHECK(!sparks.first()->isHidden() && sparks.first()->values_.size() == 4);
         for (int i = 0; i < 70; ++i) sparks.first()->push(i);
         CHECK(sparks.first()->values_.size() == 60 && sparks.first()->values_.last() == 69.);
+        // The trace covers the same time at every refresh interval.
+        sparks.first()->setStep(500);
+        for (int i = 0; i < 300; ++i) sparks.first()->push(i);
+        CHECK(sparks.first()->values_.size() == 240);
+        sparks.first()->setStep(10000);
+        for (int i = 0; i < 20; ++i) sparks.first()->push(i);
+        CHECK(sparks.first()->values_.size() == 12);
 
         // The dial repaints when its picture changes (a tick, the colour, the peak or the limit), not on every reading.
         struct Paints final : QObject {
@@ -915,6 +934,21 @@ struct HomeTabTest {
         auto *tabs = home.findChild<QTabWidget *>("homeDetailTabs");
         auto *power = home.findChild<QGroupBox *>("homePowerCard");
         CHECK(power && power->title() == HomeTab::tr("Power Profile") && power == home.grid_->parentWidget());
+        // A chosen refresh interval is stored and reaches running timers; a paused page stays paused.
+        {
+            QTimer other;
+            refreshrate::follow(&other, refreshrate::Group::Graphics, 2000);
+            auto *spin = home.findChild<QDoubleSpinBox *>("refreshHome");
+            CHECK(spin && spin->value() == 2. && spin->singleStep() == .1 && home.live_->interval() == 2000);
+            const bool running = home.live_->isActive();
+            spin->stepDown();
+            CHECK(home.live_->interval() == 1900 && home.live_->isActive() == running && other.interval() == 2000);
+            CHECK(QSettings(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui").value("ui/refresh_home_ms").toInt() == 1900);
+            spin->setValue(.1);
+            CHECK(home.live_->interval() == 500);
+            spin->setValue(2.);
+            CHECK(home.live_->interval() == 2000 && !other.isActive());
+        }
         auto *live = home.livePanel_;
         CHECK(host && details && tabs && live && live->parentWidget() == host);
         CHECK(tabs->count() == 2 && tabs->currentIndex() == 0);
@@ -2585,6 +2619,9 @@ int sceneTestHelper(int argc, char **argv);  // sceneengine_test.cpp
 int sceneEngineTest(int argc, char **argv);
 void healthAlertTest();  // healthalert_test.cpp
 
+void healthNavigationTest();  // healthnavigation_test.cpp
+void systemInfoTest();
+
 int main(int argc, char **argv) {
     if (argc > 1 && QByteArray(argv[1]).startsWith(CENTURION_HELPER_DIR "/")) return sceneTestHelper(argc, argv);
     if (argc > 1 && QByteArray(argv[1]) == "--scenes") return sceneEngineTest(argc, argv);
@@ -2595,6 +2632,8 @@ int main(int argc, char **argv) {
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
     else if (app.arguments().contains("--overview")) overviewTest();
     else if (app.arguments().contains("--health-alert")) healthAlertTest();
+    else if (app.arguments().contains("--health-nav")) healthNavigationTest();
+    else if (app.arguments().contains("--system-info")) systemInfoTest();
     else if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
     else if (app.arguments().contains("--sensor-clients")) SensorBatchTest::clients();
     else if (app.arguments().contains("--dgpu")) DgpuPageTest::run();

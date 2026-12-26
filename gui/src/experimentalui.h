@@ -3,6 +3,7 @@ struct HomeTabTest;
 // Experimental UI primitives. Presentation only: no hardware access and no polling.
 // Classic mode never instantiates these widgets.
 #include "glyphs.h"
+#include "refreshrate.h"
 #include "theme.h"
 #include <QEvent>
 #include <QFrame>
@@ -356,7 +357,7 @@ public:
     void append(std::optional<double> cpu, std::optional<double> gpu) {
         const qint64 now = clock_.elapsed();
         samples_.append({now, cpu, gpu});
-        while (!samples_.isEmpty() && (samples_.size() > 2048 || samples_.first().ms < now - 3600000)) samples_.removeFirst();
+        while (!samples_.isEmpty() && (samples_.size() > 8192 || samples_.first().ms < now - 3600000)) samples_.removeFirst();
         update();
     }
     void setRangeMinutes(int minutes) {
@@ -412,7 +413,7 @@ protected:
             for (auto it = first; it != samples_.cend(); ++it) {
                 const auto &sample = *it;
                 const auto &value = cpu ? sample.cpu : sample.gpu;
-                if (!value || (previousMs >= 0 && sample.ms - previousMs > 6000)) inSegment = false;
+                if (!value || (previousMs >= 0 && sample.ms - previousMs > gapMs())) inSegment = false;
                 previousMs = sample.ms;
                 if (!value) continue;
                 x = plot.right() - (now - sample.ms) * plot.width() / double(rangeMs);
@@ -424,7 +425,7 @@ protected:
             }
             p.setPen(QPen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.drawPath(path);
-            const bool live = inSegment && !samples_.isEmpty() && now - samples_.constLast().ms <= 6000;
+            const bool live = inSegment && !samples_.isEmpty() && now - samples_.constLast().ms <= gapMs();
             if (live) {  // the live reading: a dot
                 p.setPen(Qt::NoPen);
                 p.setBrush(color);
@@ -460,6 +461,8 @@ protected:
     }
 private:
     friend struct ::HomeTabTest;
+    // Three readings missed in a row are a gap.
+    static qint64 gapMs() { return 3 * std::max(refreshrate::HOME_MS, refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS)); }
     struct Sample { qint64 ms; std::optional<double> cpu, gpu; };
     QVector<Sample> samples_;
     QElapsedTimer clock_;

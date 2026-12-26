@@ -16,6 +16,8 @@ class QPushButton;
 class QSpinBox;
 class QTimer;
 class QTreeWidget;
+class QThread;
+class GpuLoadMeter;
 
 class GpuStressBox : public QWidget {
     Q_OBJECT
@@ -27,12 +29,14 @@ public:
     /// Vulkan devices would then wake it or hang on it, so the tool is not run and the test is not offered.
     /// `asleep`: usable, but listing would wake it; the page is about more than the GPU, so it waits for a click.
     void refresh(bool blocked, bool asleep = false);
-    /// A new kernel event of this session (CurvePage::onFault): NVIDIA Xids and AMD GPU resets count against a running test.
+    /// A new kernel event of this session (CurvePage::onFault): errors of the tested GPU's driver count against a running test.
     void onFault(const QJsonObject &e);
     /// Whether the kernel log is read live (CurvePage::setKernelLog). When not, events come minutes late and are not counted.
     void setKernelLog(bool live);
     /// The stored results, newest first; without the test tool there is none.
     const QTreeWidget *results() const { return results_; }
+    /// Selects the test of a core curve (the undervolt planner sends the user here). Starts nothing.
+    void chooseCore();
 
 Q_SIGNALS:
     void alert(const QString &title, const QString &message);
@@ -61,12 +65,20 @@ private:
     QProcess *proc_ = nullptr, *listProc_ = nullptr;
     QTimer *ticker_ = nullptr;
     QElapsedTimer elapsed_;
+    // NVIDIA only: the readings of the tested GPU, taken in a thread of their own while the test runs.
+    QThread *meterThread_ = nullptr;
+    GpuLoadMeter *meter_ = nullptr;
+    gpustress::Load load_;
+    qint64 id_ = 0;
+    QJsonObject record(const QString &verdict, qint64 seconds) const;
+    void stopMeter();
     QByteArray partial_;
     gpustress::Run run_state_;
     QList<gpustress::Device> devices_;
     QString pci_, deviceName_, curve_;
     QJsonObject curveRecord_;  // CurvePage::currentCurve at the start
     gpustress::Mode runMode_ = gpustress::Mode::Vram;
+    int vendorId_ = 0;  // of the GPU under test
     int seconds_ = 0, faults_ = 0;
-    bool cancelled_ = false, blocked_ = false, settling_ = false, kernelLive_ = true;
+    bool cancelled_ = false, blocked_ = false, settling_ = false, kernelLive_ = true, crashNote_ = false;
 };

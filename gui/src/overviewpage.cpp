@@ -980,6 +980,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
             connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
             buttons->addWidget(reviewed);
         }
+        if (canReopen(c)) buttons->addWidget(reopenButton(id));
         auto *show = new QPushButton(tr("View details"));
         glyphs::button(show, "list");
         const QString target = targetFor(id);
@@ -1001,6 +1002,37 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
     scheduleCardLayout();
 }
 
+bool OverviewPage::canReopen(const QJsonObject &card) {
+    return card.value(QStringLiteral("acknowledged")).toBool();
+}
+
+QPushButton *OverviewPage::reopenButton(const QString &id) {
+    auto *button = new QPushButton(tr("Undo review"));
+    button->setObjectName(QStringLiteral("healthUndoReview"));
+    glyphs::button(button, "undo");
+    button->setToolTip(tr("Counts this finding as open again."));
+    connect(button, &QPushButton::clicked, this, [this, id] { undoReview(id); });
+    return button;
+}
+
+void OverviewPage::undoReview(const QString &id) {
+    QSettings settings = guiSettings();
+    if (id == QLatin1String("unclean")) {
+        // Back to what was reviewed before this one, so that older boots stay reviewed.
+        const QString before = QStringLiteral("health/unclean_seen_before");
+        settings.setValue(QStringLiteral("health/unclean_seen"), settings.value(before, 0));
+        settings.remove(before);
+    } else settings.remove(reviewKey(id));
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        QMessageBox::warning(this, tr("Undo review"), tr("Could not save the review."));
+        return;
+    }
+    // The helper leaves reviewed shutdowns out of the count, so that card has to be read again.
+    if (id == QLatin1String("unclean")) refresh();
+    else updateCards();
+}
+
 void OverviewPage::markReviewed(QJsonObject card) {
     if (card.value(QStringLiteral("level")).toInt(kNoData) <= kOk) return;
     const QString id = card.value(QStringLiteral("id")).toString();
@@ -1018,7 +1050,9 @@ void OverviewPage::markReviewed(QJsonObject card) {
         const qint64 newest = uncleanReviewTime(card);
         if (!newest) return;
         const QString key = QStringLiteral("health/unclean_seen");
-        settings.setValue(key, std::max(settings.value(key).toLongLong(), newest));
+        const qint64 before = settings.value(key).toLongLong();
+        settings.setValue(QStringLiteral("health/unclean_seen_before"), before);
+        settings.setValue(key, std::max(before, newest));
     } else {
         settings.setValue(reviewKey(id), reviewEvidence(card));
     }

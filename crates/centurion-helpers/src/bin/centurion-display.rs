@@ -3,7 +3,8 @@
 //!   centurion-display list              {"ok", "backend", "output", "resolution", "rates": [Hz…], "current"}
 //!   centurion-display set-refresh HZ    {"ok", "message"} — closest offered rate at the current resolution
 //!   centurion-display brightness        {"ok", "device", "percent"} — the panel backlight now
-//!   centurion-display set-brightness PCT  {"ok", "message"} — panel backlight to PCT % (1-100)
+//!   centurion-display set-brightness PCT [--hold]  {"ok", "message"} — panel backlight to PCT % (1-100);
+//!                                       --hold: right after a display change, until the value stays
 //!
 //! One JSON line on stdout; exit 0 on success, 1 on failure.
 
@@ -83,14 +84,14 @@ fn main() {
             Err(e) => json!({"ok": false, "error": e}),
         },
         Some("set-brightness") => match args.get(1).and_then(|s| s.trim_end_matches('%').parse::<u32>().ok()) {
-            Some(pct) => match display::set_brightness(pct) {
+            Some(pct) => match if args.get(2).is_some_and(|a| a == "--hold") { display::set_brightness_after_display_change(pct) } else { display::set_brightness(pct) } {
                 Ok(m) => json!({"ok": true, "message": m}),
                 Err(e) => json!({"ok": false, "error": e}),
             },
-            None => json!({"ok": false, "error": "usage: centurion-display set-brightness PERCENT"}),
+            None => json!({"ok": false, "error": "usage: centurion-display set-brightness PERCENT [--hold]"}),
         },
         _ => {
-            eprintln!("usage: centurion-display list | set-refresh HZ | set-mode WIDTH HEIGHT HZ | set-scale FACTOR | set-hdr on|off | set-wcg on|off | set-color-profile edid|srgb | brightness | set-brightness PERCENT | audio speaker|microphone [volume PCT|mute on|off]");
+            eprintln!("usage: centurion-display list | set-refresh HZ | set-mode WIDTH HEIGHT HZ | set-scale FACTOR | set-hdr on|off | set-wcg on|off | set-color-profile edid|srgb | brightness | set-brightness PERCENT [--hold] | audio speaker|microphone [volume PCT|mute on|off]");
             std::process::exit(2);
         }
     };

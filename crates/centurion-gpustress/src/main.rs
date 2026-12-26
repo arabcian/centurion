@@ -3,7 +3,7 @@
 //!
 //!   centurion-gpustress list                                           JSON array of the Vulkan devices
 //!   centurion-gpustress vram --device <pci> --percent <10..95> --seconds <s>
-//!   centurion-gpustress core --device <pci> --seconds <s>
+//!   centurion-gpustress core --device <pci> --seconds <s> [--load classic|exact]
 //!
 //! `vram` / `core` print one JSON object per line on stdout (`start`, `progress`, `error`, `end`);
 //! diagnostics go to stderr. Exit code: 0 pass, 1 errors found, 2 device lost, 3 init failure or bad
@@ -12,6 +12,7 @@
 mod cores;
 mod ctx;
 mod device;
+mod exact;
 mod vram;
 
 use ash::vk;
@@ -36,7 +37,9 @@ const LINES_PER_RUN: u32 = 200;
 
 /// What `progress` and `end` report, and the caps on `error` lines.
 #[derive(Default)]
-struct State { passes: u64, errors: u64, bytes_checked: u64, lines: u32, last_progress: f64 }
+struct State { passes: u64, errors: u64, bytes_checked: u64, lines: u32, last_progress: f64,
+    /// How long the submissions took, for `end`; None when none was measured.
+    gpu: Option<ctx::Measured> }
 
 impl State {
     /// At most one `progress` line per second.
@@ -67,34 +70,51 @@ impl State {
 fn secs(t: f64) -> f64 { (t * 1000.0).round() / 1000.0 }
 
 /// Prints the `end` line and returns the exit code that goes with `status`, so the two always agree.
-fn end(status: &str, t: f64, passes: u64, errors: u64, msg: &str) -> i32 {
-    emit(&json!({"ev": "end", "status": status, "t": secs(t), "passes": passes, "errors": errors, "msg": msg}));
+fn end(status: &str, t: f64, st: &State, msg: &str) -> i32 { end_with(status, t, st, msg, &[]) }
+
+/// `end` with more fields.
+fn end_with(status: &str, t: f64, st: &State, msg: &str, more: &[(&str, Value)]) -> i32 {
+    let mut line = json!({"ev": "end", "status": status, "t": secs(t), "passes": st.passes, "errors": st.errors, "msg": msg});
+    if let Some(m) = &st.gpu {
+        if let Some(busy) = m.busy { line["gpu_busy_pct"] = json!((busy * 10_000.0).round() / 100.0); }
+        line["submit_ms_max"] = json!((m.longest * 10_000.0).round() / 10.0);
+        line["timing"] = json!(if m.gpu_clock { "gpu" } else { "host" });
+        line["timing_invalid"] = json!(m.invalid);
+    }
+    for (k, v) in more { line[*k] = v.clone(); }
+    emit(&line);
     match status { "pass" => 0, "fail" => 1, "device_lost" => 2, "init_failed" => 3, _ => 4 }
 }
 
 /// `end` line and exit code 3: nothing was tested.
 fn init_failed(msg: &str) -> ! {
-    std::process::exit(end("init_failed", 0.0, 0, 0, msg))
+    std::process::exit(end("init_failed", 0.0, &State::default(), msg))
 }
 
 /// A Vulkan error after the test started. A lost device (or a hung one, see below) is itself a failed test and is not recreated;
 /// any other error ends the run as `init_failed` (not a verdict about the GPU).
-fn vk_end(e: vk::Result, t: f64, passes: u64, errors: u64) -> i32 {
-    if e == vk::Result::ERROR_DEVICE_LOST { end("device_lost", t, passes, errors, "the device was lost") }
-    // A fence that never signals is a hung GPU, which under a curve is a failed test.
-    else if e == vk::Result::TIMEOUT { end("device_lost", t, passes, errors, "the GPU stopped responding") }
-    else { end("init_failed", t, passes, errors, &format!("Vulkan error: {e}")) }
+fn vk_end(e: vk::Result, t: f64, st: &State) -> i32 {
+    let (status, reason, msg) = match e {
+        vk::Result::ERROR_DEVICE_LOST => ("device_lost", "device_lost", "the device was lost".to_string()),
+        // Work that does not finish in 10 s is a failed test, but `reason` keeps it apart: the driver has not
+        // said that the device is gone, and another program or the driver can be what holds it up.
+        vk::Result::TIMEOUT => ("device_lost", "timeout", "the GPU stopped responding".to_string()),
+        _ => ("init_failed", "vulkan_error", format!("Vulkan error: {e}")),
+    };
+    end_with(status, t, st, &msg, &[("reason", json!(reason)), ("vk_result", json!(e.as_raw()))])
 }
 
-struct Args { vram: bool, device: String, percent: u32, seconds: u64 }
+#[derive(Debug)]
+struct Args { vram: bool, load: cores::Kind, device: String, percent: u32, seconds: u64 }
 
 fn parse(argv: &[String]) -> Result<Args, String> {
     let vram = match argv.first().map(String::as_str) {
         Some("vram") => true,
         Some("core") => false,
-        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> | core --device <pci> --seconds <s>".into()),
+        _ => return Err("usage: centurion-gpustress list | vram --device <pci> --percent <10..95> --seconds <s> | core --device <pci> --seconds <s> [--load classic|exact]".into()),
     };
     let (mut device, mut percent, mut seconds) = (None, None, None);
+    let mut load = cores::Kind::Classic;
     let mut it = argv[1..].iter();
     while let Some(flag) = it.next() {
         let val = it.next().ok_or(format!("{flag} needs a value"))?;
@@ -102,6 +122,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
             "--device" => device = Some(val.clone()),
             "--percent" if vram => percent = Some(val.parse::<u32>().map_err(|_| "--percent is not a number")?),
             "--seconds" => seconds = Some(val.parse::<u64>().map_err(|_| "--seconds is not a number")?),
+            "--load" if !vram => load = cores::Kind::parse(val).ok_or("--load must be classic or exact")?,
             _ => return Err(format!("unknown argument {flag}")),
         }
     }
@@ -109,7 +130,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     if vram && !(10..=95).contains(&percent) { return Err("--percent must be 10..95".into()); }
     let seconds = seconds.ok_or("--seconds is required")?;
     if seconds == 0 { return Err("--seconds must be at least 1".into()); }
-    Ok(Args { vram, device: device.ok_or("--device is required")?, percent, seconds })
+    Ok(Args { vram, load, device: device.ok_or("--device is required")?, percent, seconds })
 }
 
 fn list() -> i32 {
@@ -142,7 +163,7 @@ fn main() {
                 libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
                 libc::signal(libc::SIGINT, on_stop as *const () as libc::sighandler_t);
             }
-            std::process::exit(if a.vram { vram::run(&a.device, a.percent, a.seconds) } else { cores::run(&a.device, a.seconds) })
+            std::process::exit(if a.vram { vram::run(&a.device, a.percent, a.seconds) } else { cores::run(&a.device, a.seconds, a.load) })
         }
         Err(e) => init_failed(&e),
     }
@@ -153,9 +174,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn load_is_for_the_core_test_and_classic_by_default() {
+        let args = |s: &str| parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
+        assert_eq!(args("core --device x --seconds 5").unwrap().load, cores::Kind::Classic);
+        assert_eq!(args("core --device x --seconds 5 --load classic").unwrap().load, cores::Kind::Classic);
+        assert_eq!(args("core --load exact --device x --seconds 5").unwrap().load, cores::Kind::Exact);
+        assert!(args("core --device x --seconds 5 --load power").is_err());
+        assert!(args("vram --device x --percent 10 --seconds 5 --load exact").is_err());
+    }
+
+    #[test]
     fn vk_errors_map_to_exit_codes() {
-        assert_eq!(vk_end(vk::Result::ERROR_DEVICE_LOST, 0.0, 0, 0), 2);
-        assert_eq!(vk_end(vk::Result::TIMEOUT, 0.0, 0, 0), 2);  // fence timeout = hung GPU
-        assert_eq!(vk_end(vk::Result::ERROR_OUT_OF_HOST_MEMORY, 0.0, 0, 0), 3);
+        assert_eq!(vk_end(vk::Result::ERROR_DEVICE_LOST, 0.0, &State::default()), 2);
+        assert_eq!(vk_end(vk::Result::TIMEOUT, 0.0, &State::default()), 2);  // fence timeout = hung GPU
+        assert_eq!(vk_end(vk::Result::ERROR_OUT_OF_HOST_MEMORY, 0.0, &State::default()), 3);
     }
 }

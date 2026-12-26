@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
@@ -170,7 +171,7 @@ static QString pageFor(int kind) {
     return kind == Waiting::Scene ? QStringLiteral("Scenes") : kind == Waiting::CpuTrial ? QStringLiteral("Ryzen Curve") : QStringLiteral("Optimizations");
 }
 
-static void openList(QWidget *parent, const Collect &collect, const std::function<void(const QString &)> &openPage, const Report *first) {
+static void openList(QWidget *parent, const Actions &actions, const Report *first) {
     auto *dialog = new QDialog(parent);
     dialog->setObjectName(QStringLiteral("presetApprovalList"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -199,7 +200,7 @@ static void openList(QWidget *parent, const Collect &collect, const std::functio
     layout->addWidget(table, 1);
     auto *steps = new QLabel(QCoreApplication::translate("PresetApprovals",
         "How to approve: unlock Centurion with your PIN (the lock button at the top), then:\n"
-        "• Optimizations preset: pick it in Optimizations, press Apply preset and answer Yes.\n"
+        "• Optimizations preset: press Approve presets…, look at the values and confirm. Nothing is applied by this.\n"
         "• Startup preset: load the preset in Optimizations and press Apply at boot (administrator password).\n"
         "• Scene: apply it once from the Scenes tab. This approves every step it names, its preset included.\n"
         "• Advanced CPU settings: test them on the CPU Curve page in that power mode and keep them with the approval box checked.\n"
@@ -210,6 +211,9 @@ static void openList(QWidget *parent, const Collect &collect, const std::functio
     auto *open = buttons->addButton(QString(), QDialogButtonBox::ActionRole);
     open->setObjectName(QStringLiteral("presetApprovalOpen"));
     auto *again = buttons->addButton(QCoreApplication::translate("PresetApprovals", "Check again"), QDialogButtonBox::ActionRole);
+    auto *approve = buttons->addButton(QCoreApplication::translate("PresetApprovals", "Approve presets…"), QDialogButtonBox::AcceptRole);
+    approve->setObjectName(QStringLiteral("btnAccent"));
+    approve->setEnabled(false);
     layout->addWidget(buttons);
 
     const auto selected = [table] { const auto *item = table->currentItem(); return item ? item->data(0, Qt::UserRole).toInt() : int(Waiting::Preset); };
@@ -219,13 +223,15 @@ static void openList(QWidget *parent, const Collect &collect, const std::functio
                       : kind == Waiting::CpuTrial ? QCoreApplication::translate("PresetApprovals", "Open CPU Curve")
                       : QCoreApplication::translate("PresetApprovals", "Open Optimizations"));
     };
-    const auto fill = [table, state, again, retitle](const Report &report) {
+    const auto fill = [table, state, again, approve, retitle](const Report &report) {
         table->clear();
+        QStringList presets;
         for (const auto &w : report.waiting) {
             auto *item = new QTreeWidgetItem(table, {w.name, kindLabel(w.kind), w.reason, w.usedBy});
             item->setData(0, Qt::UserRole, int(w.kind));
             item->setToolTip(2, w.reason);
             item->setToolTip(3, w.usedBy);
+            if (w.approvable) presets << w.name;
         }
         if (table->topLevelItemCount()) table->setCurrentItem(table->topLevelItem(0));
         QStringList lines{!report.waiting.isEmpty() ? QCoreApplication::translate("PresetApprovals", "%1 waiting for approval.").arg(report.waiting.size())
@@ -233,16 +239,26 @@ static void openList(QWidget *parent, const Collect &collect, const std::functio
                           : QCoreApplication::translate("PresetApprovals", "Nothing found, but not everything could be checked.")};
         state->setText((lines + report.notes).join(QLatin1Char('\n')));
         again->setEnabled(true);
+        approve->setProperty("presets", presets);
+        approve->setEnabled(!presets.isEmpty());
         retitle();
     };
-    const auto refresh = [dialog = QPointer<QDialog>(dialog), collect, fill, state, again] {
+    const auto refresh = [dialog = QPointer<QDialog>(dialog), collect = actions.collect, fill, state, again, approve] {
         again->setEnabled(false);
+        approve->setEnabled(false);
         state->setText(QCoreApplication::translate("PresetApprovals", "Checking…"));
         collect([dialog, fill](const Report &report) { if (dialog) fill(report); });
     };
     QObject::connect(table, &QTreeWidget::currentItemChanged, dialog, retitle);
     QObject::connect(again, &QPushButton::clicked, dialog, refresh);
-    QObject::connect(open, &QPushButton::clicked, dialog, [openPage, selected] { if (openPage) openPage(pageFor(selected())); });
+    QObject::connect(open, &QPushButton::clicked, dialog, [openPage = actions.openPage, selected] { openPage(pageFor(selected())); });
+    QObject::connect(approve, &QPushButton::clicked, dialog, [ask = actions.approve, dialog, approve, refresh] {
+        ask(dialog, approve->property("presets").toStringList(), [guard = QPointer<QDialog>(dialog), refresh](const QString &error) {
+            if (!guard) return;
+            refresh();
+            if (!error.isEmpty()) QMessageBox::warning(guard, QCoreApplication::translate("PresetApprovals", "Approve presets"), error);
+        });
+    });
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
     retitle();
     if (first) fill(*first); else refresh();
@@ -250,16 +266,16 @@ static void openList(QWidget *parent, const Collect &collect, const std::functio
     dialog->raise();
 }
 
-void showList(QWidget *parent, Collect collect, std::function<void(const QString &)> openPage, bool onlyIfWaiting) {
+void showList(QWidget *parent, const Actions &actions, bool onlyIfWaiting) {
     if (auto *open = parent->findChild<QDialog *>(QStringLiteral("presetApprovalList"))) {
         open->raise();
         open->activateWindow();
         return;
     }
-    if (!onlyIfWaiting) { openList(parent, collect, openPage, nullptr); return; }
-    collect([parent = QPointer<QWidget>(parent), collect, openPage](const Report &report) {
+    if (!onlyIfWaiting) { openList(parent, actions, nullptr); return; }
+    actions.collect([parent = QPointer<QWidget>(parent), actions](const Report &report) {
         if (parent && !report.waiting.isEmpty() && !parent->findChild<QDialog *>(QStringLiteral("presetApprovalList")))
-            openList(parent, collect, openPage, &report);
+            openList(parent, actions, &report);
     });
 }
 }  // namespace presetapprovals
