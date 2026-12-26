@@ -1619,13 +1619,13 @@ void HomeTab::refreshLive() {
     const bool sensors = home && livePanel_ && livePanel_->isVisible();
 #ifndef CENTURION_HOME_TEST
     if (sensors || chart || !dgpuProbed_) refreshGpuLive();
-    if (ecStream_ && !ecFresh()) invalidateEc();
+    checkEcStream();
     if ((sensors || chart) && !dgpuRuntimeStatus_.isEmpty()) startEcStream();
     updateCameraDemand();
 #endif
     const bool device = home && hasDeviceRows() && devicePending_ == 0;
-    if (device) refreshFirmwareToggles();
-    if (livePhase_ != LivePhase::Idle || ((!sensors && !chart) && !device)) return;  // never stack sweeps
+    if (device) { refreshFirmwareToggles(); refreshDeviceAsync(); }
+    if (livePhase_ != LivePhase::Idle || (!sensors && !chart)) return;  // never stack sweeps
 
     // Keep the displayed sample until this sweep completes so the labels
     // never flash a placeholder just because the next sample is in flight.
@@ -1650,24 +1650,19 @@ void HomeTab::refreshLive() {
         if (r.metric) requested.append(*r.metric);
     }
     QPointer<HomeTab> self(this);
-    // The device rows ride along: their EC-backed reads block the same way.
-    std::optional<DevicePaths> paths;
-    if (device) paths = devicePaths();
-    const quint64 gen = deviceGen_;
     const qint64 started = monoMs();
     // Firmware attribute reads are WMI calls answered by the EC: off the GUI thread and at most every 15 s.
     const bool readFw = (sensors || chart) && started - fwLimitsAt_ >= 15000;
     const auto fwGen = fwLimitsGen_;
-    TelemetryService::instance().request(requested, liveContext_.get(), [self, rows, paths, gen, sensors, chart, started, readFw, fwGen](TelemetryService::Results results) {
+    TelemetryService::instance().request(requested, liveContext_.get(), [self, rows, sensors, chart, started, readFw, fwGen](TelemetryService::Results results) {
         if (!self) return;
         self->livePhase_ = LivePhase::Idle;
         if (!onscreen::visible(self) && !self->monitorVisible()) return;
         self->livePhase_ = LivePhase::ReadingDevices;
         std::weak_ptr<QObject> session = self->liveContext_;
-        QThreadPool::globalInstance()->start([self, session, rows, paths, gen, sensors, chart, started, readFw, fwGen, results = std::move(results)]() mutable {
+        QThreadPool::globalInstance()->start([self, session, rows, sensors, chart, started, readFw, fwGen, results = std::move(results)]() mutable {
             // Only inspect the weak token here. Holding a strong reference
             // would delay cancellation and risk destroying QObject off-thread.
-            std::optional<DeviceSnap> snap;
             QHash<QString, int> fw;
             for (auto &row : rows) {
                 if (session.expired()) break;
@@ -1678,9 +1673,8 @@ void HomeTab::refreshLive() {
                     row.text = row.getter();
                 }
             }
-            if (paths && !session.expired()) snap = readDevice(*paths);
             if (readFw && !session.expired()) fw = firmwareLimits();
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, rows = std::move(rows), snap, gen, sensors, chart, started, readFw, fwGen, fw] {
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, rows = std::move(rows), sensors, chart, started, readFw, fwGen, fw] {
                 if (!self) return;
                 self->livePhase_ = LivePhase::Idle;
                 if (session.expired()) {
@@ -1691,7 +1685,6 @@ void HomeTab::refreshLive() {
                 // A sweep that read the hardware before a write started or finished would put the OLD value back
                 // in the combo (the next poll corrects it, but the change looked as if it had not been applied).
                 if (!onscreen::visible(self) && !self->monitorVisible()) return;
-                if (snap && gen == self->deviceGen_ && onscreen::visible(self)) self->applyDevice(*snap);
                 if (readFw && fwGen == self->fwLimitsGen_) {
                     self->fwLimits_ = fw;
                     self->fwLimitsAt_ = started;
@@ -1770,7 +1763,7 @@ void HomeTab::refreshLive() {
                 }
                 const auto limit = [&](const char *key) {
                     const int v = self->fwLimits_.value(QString::fromLatin1(key));
-                    return v > 0 ? std::optional<double>(v) : std::nullopt;
+                    return v > 0 && monoMs() - self->fwLimitsAt_ < 15000 ? std::optional<double>(v) : std::nullopt;
                 };
                 if (self->cpuCard_ && sensors) {
                     self->cpuCard_->dial()->setLimit(limit("cpu_temp"));
@@ -1833,6 +1826,12 @@ QString HomeTab::limiterText() const {
 void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW) {
     // Proximity is not hardware throttling. Report only comparisons we have
     // actually measured, with no assertion that an unknown rail is below target.
+    if (monoMs() - fwLimitsAt_ >= 15000) {
+        limiterText_.clear();
+        limiterTone_.clear();
+        if (limiter_) limiter_->hide();
+        return;
+    }
     int compared = 0;
     if (cpuC && fwLimits_.contains(QStringLiteral("cpu_temp"))) ++compared;
     if (cpuW && fwLimits_.contains(QStringLiteral("ppt_pl1_spl"))) ++compared;
@@ -1919,11 +1918,13 @@ void HomeTab::probeDgpu() {
     dgpuProbed_ = true;
     const QString pci = nvidiaPciDir();
     const QString path = pci.isEmpty() ? QString() : pci + QStringLiteral("/power/runtime_status");
-    if (path != dgpuRuntimeStatus_) {
+    const auto identity = pci.isEmpty() ? std::optional<sensorincarnation::Identity>{} : sensorincarnation::identify(QFile::encodeName(pci).constData());
+    if (path != dgpuRuntimeStatus_ || identity != dgpuIdentity_) {
         stopEcStream();
         invalidateEc();
         gpuRuntimeActive_ = false;
         dgpuRuntimeStatus_ = path;
+        dgpuIdentity_ = identity;
     }
 }
 
@@ -1958,8 +1959,10 @@ void HomeTab::refreshGpuLive() {
     } else {
         t = st.isEmpty() ? tr("GPU runtime state unavailable") : st;  // suspending / resuming / error
     }
-    gpuSpark_->setStep(refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS));
-    if (gpuSpark_) gpuSpark_->push(gpuTemp, gpuTemp ? std::optional<qint64>(ecAt_) : std::nullopt);
+    if (gpuSpark_) {
+        gpuSpark_->setStep(refreshrate::ms(refreshrate::Group::Home, refreshrate::HOME_MS));
+        gpuSpark_->push(gpuTemp, gpuTemp ? std::optional<qint64>(ecAt_) : std::nullopt);
+    }
     if (gpuCard_) {
         gpuCard_->dial()->setReading(gpuTemp ? QStringLiteral("%1 °C").arg(ecGpuTemp_) : QStringLiteral("—"));
         gpuCard_->dial()->setValue(gpuTemp);
@@ -2040,7 +2043,7 @@ void HomeTab::stopCameraStream() {
 void HomeTab::updateCameraDemand() {
     if (!cameraSwitch_) return;
     if (!sleeping_ && (onscreen::visible(this) || (cameraNotify_ && cameraNotify_->isChecked()))) {
-        if (smart::silentHelperAccess()) startCameraStream();
+        if (silentAccess()) startCameraStream();
     } else stopCameraStream();
 }
 
@@ -2048,6 +2051,12 @@ void HomeTab::onCameraPrepareForSleep(bool sleeping) {
     // The IdeaPad driver does not synthesize a fresh switch state on resume.
     sleeping_ = sleeping;
     if (sleeping) {
+        ++deviceReadEpoch_;
+        deviceReadAgain_ = false;
+        fanInfoAt_ = -1;
+        ++fwLimitsGen_;
+        fwLimits_.clear();
+        fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
         liveContext_.reset();
         if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
         stopCameraStream(); stopEcStream(); invalidateEc();
@@ -2063,8 +2072,27 @@ void HomeTab::onCameraPrepareForSleep(bool sleeping) {
 
 bool HomeTab::ecFresh() const {
     const auto age = sysinfo::presentationClock().count() - ecAt_;
-    return !sleeping_ && ecAt_ > 0 && age >= 0 && age < 5000 &&
+    if (!dgpuRuntimeStatus_.isEmpty() && dgpuIdentity_) {
+        const auto pci = QDir::cleanPath(QFileInfo(dgpuRuntimeStatus_).absolutePath() + QStringLiteral("/.."));
+        if (!sensorincarnation::same(QFile::encodeName(pci).constData(), dgpuIdentity_)) return false;
+    }
+    return !sleeping_ && !ecClosing_ && ecAt_ > 0 && age >= 0 && age < 5000 &&
         sysinfo::sameAwakePeriod(ecSuspendNs_, sysinfo::suspendOffsetNs());
+}
+
+void HomeTab::checkEcStream() {
+    if (!ecStream_ || ecClosing_) return;
+    if (!ecFresh()) invalidateEc();
+    const auto now = sysinfo::presentationClock().count();
+    const auto last = ecLastValidAt_ > 0 ? ecLastValidAt_ : ecStartedAt_;
+    if (now - last < 15000) return;
+    // No sample within the watchdog window. Closing stdin is the privileged
+    // helper's documented cancellation protocol. Do not run a second helper
+    // until the old process actually exits.
+    invalidateEc();
+    ecClosing_ = true;
+    ecStream_->closeWriteChannel();
+    if (ecStream_->state() == QProcess::Starting) ecStream_->kill();
 }
 
 void HomeTab::invalidateEc() {
@@ -2074,7 +2102,7 @@ void HomeTab::invalidateEc() {
 }
 
 void HomeTab::startEcStream(bool interactive) {
-    if (sleeping_ || ecStream_ || monoMs() < ecRetryAt_ || (!interactive && !smart::silentHelperAccess())) return;
+    if (sleeping_ || ecStream_ || monoMs() < ecRetryAt_ || (!interactive && !silentAccess())) return;
     QString pkexec;
     for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
         if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
@@ -2085,11 +2113,14 @@ void HomeTab::startEcStream(bool interactive) {
     auto *p = new QProcess(QCoreApplication::instance());
     consolelog::watch(p);
     ecStream_ = p;
+    ecClosing_ = false;
+    ecStartedAt_ = sysinfo::presentationClock().count();
+    ecLastValidAt_ = 0;
     p->setProgram(pkexec);
     p->setArguments({QStringLiteral("--disable-internal-agent"), helper});
     ecSuspendNs_ = sysinfo::suspendOffsetNs();
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
-        if (ecStream_ != p || sleeping_) return;
+        if (ecStream_ != p || sleeping_ || ecClosing_) return;
         QByteArray last;
         while (p->canReadLine()) last = p->readLine();
         const QJsonObject o = QJsonDocument::fromJson(last).object();
@@ -2104,6 +2135,7 @@ void HomeTab::startEcStream(bool interactive) {
         }
         ecGpuTemp_ = o.value("gpu_temp_c").toInt(0);
         ecAt_ = at;
+        ecLastValidAt_ = now;
         ecFailures_ = 0;
         applyEcExtras(o);
     });
@@ -3016,6 +3048,8 @@ HomeTab::DevicePaths HomeTab::devicePaths() const {
 // Pure reads of plain strings: safe on a worker thread.
 HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
     DeviceSnap s;
+    s.capturedAt = sysinfo::presentationClock().count();
+    s.suspendOffset = sysinfo::suspendOffsetNs();
 #ifdef CENTURION_HOME_TEST
     extern std::function<QString()> testCharge;
     if (testCharge) s.charge = testCharge();  // unset in the tests that do not look at it
@@ -3048,7 +3082,33 @@ HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
 
 void HomeTab::refreshDevice() {
     if (devicePending_ > 0 || !hasDeviceRows()) return;  // a write is in flight; its callback refreshes
+    ++deviceReadEpoch_; // a presentation read started earlier cannot overwrite this readback
     applyDevice(readDevice(devicePaths()));
+}
+
+void HomeTab::refreshFanInfo() {
+    if (!fans_.isEmpty()) refreshDeviceAsync();
+}
+
+void HomeTab::refreshDeviceAsync() {
+    if (sleeping_ || fanRecovery_ || devicePending_ > 0 || !hasDeviceRows()) return;
+    if (deviceReadBusy_) { deviceReadAgain_ = true; return; }
+    deviceReadBusy_ = true;
+    const auto paths = devicePaths();
+    const auto gen = deviceGen_, epoch = deviceReadEpoch_;
+    QPointer<HomeTab> self(this);
+    QThreadPool::globalInstance()->start([self, paths, gen, epoch] {
+        const auto snap = readDevice(paths);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, snap, gen, epoch] {
+            if (!self) return;
+            self->deviceReadBusy_ = false;
+            const bool again = std::exchange(self->deviceReadAgain_, false);
+            if (!self->sleeping_ && gen == self->deviceGen_ && epoch == self->deviceReadEpoch_ && self->devicePending_ == 0)
+                self->applyDevice(snap);
+            // A queued request comes only from an actual consumer/explicit action.
+            if (again && !self->sleeping_) self->refreshDeviceAsync();
+        }, Qt::QueuedConnection);
+    });
 }
 
 // A label asks for a new page layout with every text unless its size is fixed. This gives it the room its number of
@@ -3067,17 +3127,30 @@ static void holdReading(QLabel *label, const QString &text) {
 void HomeTab::applyDevice(const DeviceSnap &snap) {
     if (devicePending_ > 0) return;  // a write started while the snapshot was taken: its callback refreshes
     if (snap.fans.size() != fans_.size() || snap.toggles.size() != toggles_.size()) return;  // rows rebuilt meanwhile
+    const auto now = sysinfo::presentationClock().count();
+    const auto offset = sysinfo::suspendOffsetNs();
+    if (snap.capturedAt >= 0 && (now < snap.capturedAt || now - snap.capturedAt >= 6000 ||
+        !sysinfo::sameAwakePeriod(snap.suspendOffset, offset))) {
+        fanInfoAt_ = -1;
+        // Stale observations may add a conservative guard, but must never
+        // remove one or certify Auto. Recheck on the next fresh transaction.
+        for (int i = 0; i < fans_.size(); ++i) {
+            const auto &f = fans_[i];
+            const int target = snap.fans[i].second;
+            if (target > 0 && (f.max <= 0 || target < f.max)) noteFanTarget(f.key, target);
+        }
+        return;
+    }
     fanInfoGen_ = deviceGen_;
-    fanInfoAt_ = sysinfo::presentationClock().count();
-    fanInfoSuspend_ = sysinfo::suspendOffsetNs();
+    fanInfoAt_ = snap.capturedAt >= 0 ? snap.capturedAt : now;
+    fanInfoSuspend_ = snap.capturedAt >= 0 ? snap.suspendOffset : offset;
     for (int i = 0; i < fans_.size(); ++i) fans_[i].knownTarget = snap.fans[i].second;
     if (charge_ && !charge_->view()->isVisible()) {
         const QString &raw = snap.charge;
         const int a = raw.indexOf('['), b = raw.indexOf(']');
-        if (a >= 0 && b > a) {
-            QSignalBlocker blk(charge_);
-            if (const int i = charge_->findData(raw.mid(a + 1, b - a - 1)); i >= 0) charge_->setCurrentIndex(i);
-        }
+        QSignalBlocker blk(charge_);
+        charge_->setPlaceholderText(tr("Unknown"));
+        charge_->setCurrentIndex(a >= 0 && b > a ? charge_->findData(raw.mid(a + 1, b - a - 1)) : -1);
     }
     // The charge limit and behaviour follow the hardware too: a refused write or a change made elsewhere
     // used to leave the requested value on screen.
@@ -3089,14 +3162,14 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
     if (chargeBehaviour_ && !chargeBehaviour_->view()->isVisible()) {
         const QString &raw = snap.chargeBehaviour;
         const int a = raw.indexOf('['), b = raw.indexOf(']');
-        if (a >= 0 && b > a) {
-            QSignalBlocker blk(chargeBehaviour_);
-            if (const int i = chargeBehaviour_->findData(raw.mid(a + 1, b - a - 1)); i >= 0) chargeBehaviour_->setCurrentIndex(i);
-        }
+        QSignalBlocker blk(chargeBehaviour_);
+        chargeBehaviour_->setPlaceholderText(tr("Unknown"));
+        chargeBehaviour_->setCurrentIndex(a >= 0 && b > a ? chargeBehaviour_->findData(raw.mid(a + 1, b - a - 1)) : -1);
     }
-    if (kbdBl_ && snap.kbdLevel >= 0 && !kbdBl_->view()->isVisible()) {
+    if (kbdBl_ && !kbdBl_->view()->isVisible()) {
         QSignalBlocker blk(kbdBl_);
-        if (const int i = kbdBl_->findData(snap.kbdLevel); i >= 0) kbdBl_->setCurrentIndex(i);
+        kbdBl_->setPlaceholderText(tr("Unknown"));
+        kbdBl_->setCurrentIndex(snap.kbdLevel >= 0 ? kbdBl_->findData(snap.kbdLevel) : -1);
     }
     for (const auto &[key, on] : snap.toggles) {
         if (QCheckBox *c = toggles_.value(key)) {
@@ -3341,7 +3414,7 @@ void HomeTab::setFanAuto(const QString &key) {
         mb.exec();
         choice = mb.clickedButton() == all ? 1 : mb.clickedButton() == one ? 2 : 0;
         if (choice && remember->isChecked()) autoAllChoice_ = choice;
-        if (!choice) { refreshDevice(); return; }  // cancelled: show the real state again
+        if (!choice) { refreshDeviceAsync(); return; }  // cancelled: show the real state again
     }
     if (choice == 1 || manual.isEmpty()) { exitMaxMode(); return; }
     clearFullSpeed();
@@ -3434,7 +3507,8 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             setDevice(next.first, next.second);
             return;
         }
-        refreshDevice();  // shows what the hardware actually holds, success or not
+        if (key.startsWith(QLatin1String("fan")) || fanRecovery_) refreshDevice(); // safety readback
+        else refreshDeviceAsync();
         if (fanRecovery_) {
             const auto msg = tr("Fan Auto recovery is not verified. Check fan targets; manual writes remain blocked.");
             showStatus(msg, 0);
@@ -3479,6 +3553,7 @@ void HomeTab::checkFanGuard() {
         return;
     }
     if (lowManualFans_.isEmpty()) { fanGuard_->stop(); return; }
+    guardGpuTemperature();
     const auto cpuTemp = sysinfo::cpuTempC();
     const double cpu = cpuTemp.value_or(0);
     probeDgpu();
@@ -3638,7 +3713,7 @@ void HomeTab::refreshSelection() {
         return;
     }
     if (QPushButton *b = buttons_.value(*current)) {
-        if (!b->isChecked()) { b->setChecked(true); updateDescription(current); if (!fans_.isEmpty()) refreshDevice(); }
+        if (!b->isChecked()) { b->setChecked(true); updateDescription(current); if (!fans_.isEmpty()) refreshDeviceAsync(); }
     } else {
         rebuild();  // a hidden mode became active (hotkey) — give it a button
     }
@@ -3719,6 +3794,7 @@ void HomeTab::showEvent(QShowEvent *e) {
 void HomeTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     live_->stop();
+    deviceReadAgain_ = false;
     if (!monitorVisible()) liveContext_.reset();
     updateCameraDemand();
     QTimer::singleShot(0, this, &HomeTab::updateCameraDemand);
@@ -3736,6 +3812,7 @@ void HomeTab::guardGpuTemperature() {
     if (onscreen::visible(this)) return;  // Home runs the stream itself
     if (!keepEcStream()) { stopEcStream(); return; }
     probeDgpu();
+    checkEcStream();
     // Unattended: never a password prompt.
     if (!dgpuRuntimeStatus_.isEmpty() && !ecStream_ && silentAccess()) startEcStream();
 #endif
@@ -3758,7 +3835,15 @@ bool HomeTab::keepEcStream() const {
 }
 
 void HomeTab::setSceneEngine(SceneEngine *eng) {
-    if (!eng || !pauseBanner_) return;
+    if (!eng) return;
+    connect(eng, &SceneEngine::powerSourceChanged, this, [this](bool) {
+        ++fwLimitsGen_;
+        fwLimits_.clear();
+        fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
+        limiterText_.clear();
+        if (limiter_) limiter_->hide();
+    });
+    if (!pauseBanner_) return;
     pauseBanner_->setVisible(eng->paused());
     connect(eng, &SceneEngine::pausedChanged, pauseBanner_, &QWidget::setVisible);
     connect(resumeScenes_, &QPushButton::clicked, this, [this, eng] {

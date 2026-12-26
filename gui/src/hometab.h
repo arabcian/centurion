@@ -61,6 +61,7 @@ public:
     // Fan control for the tray menu (same sysfs writes / EC rules as the Home tab rows).
     struct FanInfo { QString key; QString name; int min; int max; int target; };  // target 0 = Auto, -1 = unknown; max 0 = unknown
     QList<FanInfo> fanInfo(bool cached = false) const;
+    void refreshFanInfo(); // one nonblocking refresh for an open tray menu
     bool fansMaxMode() const { return maxMode_; }
     bool fanBusy() const { return devicePending_ > 0; }
     bool fanRecoveryPending() const { return fanRecovery_; }
@@ -154,6 +155,7 @@ private:
     // snapshot — on the Live sweep's worker thread for the 2 s poll — and the
     // widgets are updated from it on the GUI thread.
     struct DeviceSnap {
+        qint64 capturedAt = -1, suspendOffset = -1; // acquisition start, not delivery time
         QString charge;                       // raw charge_types line ("[Standard] Fast …")
         QList<QPair<QString, std::optional<bool>>> toggles;  // absent = unreadable
         QList<QPair<int, int>> fans;          // per fans_ row: (fanN_input, target); -1 = unreadable
@@ -171,7 +173,8 @@ private:
     void addFirmwareLevels(const std::function<void(QWidget *, bool)> &place, const QJsonObject &levels);
     static DeviceSnap readDevice(const DevicePaths &p);
     bool hasDeviceRows() const { return charge_ || chargeLimit_ || chargeBehaviour_ || !toggles_.isEmpty() || !fans_.isEmpty() || fullSpeed_ || kbdBl_; }
-    void refreshDevice();                          // synchronous read + apply (after a user action)
+    void refreshDevice(); // synchronous safety/transaction readback
+    void refreshDeviceAsync(); // bounded single-flight presentation read
     void applyDevice(const DeviceSnap &snap);
     void setDevice(const QString &key, const QString &value);
 
@@ -221,6 +224,7 @@ private:
     // dGPU row: runtime-PM state from sysfs, temperature from the EC. The
     // NVIDIA driver is never queried here (see hometab.cpp).
     QString dgpuRuntimeStatus_;        // <pci>/power/runtime_status of the NVIDIA dGPU
+    std::optional<sensorincarnation::Identity> dgpuIdentity_;
     bool dgpuProbed_ = false;
     qint64 nextDgpuProbe_ = 0;
     void probeDgpu();
@@ -231,6 +235,9 @@ private:
     QProcess *ecStream_ = nullptr;
     qint64 ecRetryAt_ = 0;
     int ecFailures_ = 0;
+    qint64 ecStartedAt_ = 0, ecLastValidAt_ = 0;
+    bool ecClosing_ = false;
+    void checkEcStream();
     bool sleeping_ = false;
     qint64 ecSuspendNs_ = -1;
     bool ecFresh() const;
@@ -334,6 +341,8 @@ private:
     bool maxModeEcFullSpeed_ = false;
     void setMaxMode(bool on, bool ecFullSpeed);
     void exitMaxMode();              // session memory: 0 ask, 1 all fans, 2 only this one
+    bool deviceReadBusy_ = false, deviceReadAgain_ = false;
+    quint64 deviceReadEpoch_ = 0;
     int devicePending_ = 0;
     quint64 deviceGen_ = 0;            // bumped when a device write starts and when it ends: a sweep started before that is stale
     QList<QPair<QString, QString>> deviceQueue_;  // writes clicked while one is in flight
