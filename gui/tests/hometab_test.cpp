@@ -2888,7 +2888,7 @@ static void optimizeLazyTest() {
         };
         // The CCDs disagree: that is what the setting for all says, and its parts can be turned.
         QComboBox *boost = combo("cpu.boost");
-        CHECK(boost->currentData().toString() == QStringLiteral("mixed") && boost->currentText() == QStringLiteral("Mixed · set one by one"));
+        CHECK(boost->currentData().toString() == QStringLiteral("mixed") && boost->currentText() == QStringLiteral("Mixed · one by one"));
         CHECK(label("One by one") && button("Nothing to apply") == nullptr);
         CHECK(combo("cpu.boost_ccd0")->isEnabled());
         choose(combo("cpu.boost_ccd1"), "1");

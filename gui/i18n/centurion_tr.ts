@@ -18563,8 +18563,8 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         </message>
         <message><source>Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out.</source><translation>Hızlı sonuç: diğer dengeler ve sınırda kararlar atlandı. Önerinin yanındaki “Seçenekleri incele…” onları hesaplar.</translation></message>
         <message><source>%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3</source><translation>%1 önerilen değer; %2 tanesi şu ankinden farklı ya da okunamadı. Uygula'dan önce hiçbir şey yazılmaz.%3</translation></message>
-        <message><source>Mixed · set one by one</source><translation>Karma · tek tek ayarla</translation></message>
-        <message><source>Stock · each its own value</source><translation>Stok · her birinin kendi değeri</translation></message>
+        <message><source>Mixed · one by one</source><translation>Karma · tek tek</translation></message>
+        <message><source>Stock · each its own</source><translation>Stok · kendi değeri</translation></message>
         <message><source>Stock</source><translation>Stok</translation></message>
         <message><source>This preset is no longer available.</source><translation>Bu ön ayar artık yok.</translation></message>
         <message><source>Approval check finished. Review the status of the selected preset.</source><translation>Onay denetimi bitti. Seçili ön ayarın durumuna bak.</translation></message>
@@ -53682,7 +53682,8 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>each device its own</source><translation>her aygıtın kendisininki</translation></message>
         <message><source>One by one</source><translation>Tek tek</translation></message>
         <message><source>These set a part of it each. A value here is for all of them; “Mixed” leaves it to them.</source><translation>Bunların her biri bir bölümünü ayarlar. Buradaki değer hepsi içindir; “Karma” seçimi onlara bırakır.</translation></message>
-        <message><source>Weights: what counts how much…</source><translation>Ağırlıklar: ne kadar önemli…</translation></message>
+        <message><source>Weights…</source><translation>Ağırlıklar…</translation></message>
+        <message><source>What counts how much for this goal: latency, throughput, power, memory and more.</source><translation>Bu hedef için neyin ne kadar önemli olduğu: gecikme, iş hacmi, güç, bellek ve diğerleri.</translation></message>
         <message><source>Manual switch</source><translation>Elle açılan anahtar</translation></message>
         <message><source>Managed in System tools</source><translation>Sistem araçlarında ayarlanır</translation></message>
         <message><source>Invalid value for this setting</source><translation>Bu ayar için geçersiz değer</translation></message>

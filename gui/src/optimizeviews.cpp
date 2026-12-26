@@ -743,9 +743,9 @@ QWidget *Page::buildAutotune() {
     };
     caption(options, tr("How it is worked out"));
     // First: it is the one choice that says what the user wants.
-    loan_.weights->setText(tr("Weights: what counts how much…"));
+    loan_.weights->setText(tr("Weights…"));
+    loan_.weights->setToolTip(tr("What counts how much for this goal: latency, throughput, power, memory and more."));
     loan_.weights->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    loan_.weights->setMinimumWidth(0);
     glyphs::button(loan_.weights, "sliders");
     options->addWidget(loan_.weights);
     weightsNote_ = words(options, {}, "muted");

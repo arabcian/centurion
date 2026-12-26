@@ -279,7 +279,11 @@ public:
     QSize sizeHint() const override { return {200, heightForWidth(200)}; }
     QSize minimumSizeHint() const override { return {80, 2 * EDGE + wide(name_).height()}; }
 protected:
-    void resizeEvent(QResizeEvent *e) override { QFrame::resizeEvent(e); place(); }
+    void resizeEvent(QResizeEvent *e) override {
+        QFrame::resizeEvent(e);
+        setMinimumHeight(heightForWidth(width()));  // a full column would take the room for a long name's last line
+        place();
+    }
     void changeEvent(QEvent *e) override { QFrame::changeEvent(e); if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) updateGeometry(); }
 private:
     static constexpr int EDGE = 5;

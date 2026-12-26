@@ -2489,13 +2489,13 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
         // What the drop-down offers besides values: the state it is in, "mixed" for a row with narrower ones, its stock.
         QList<Option> before, after;
         const bool parts = studio_ && !narrower(r.key).isEmpty();
-        const QString oneByOne = tr("Mixed · set one by one");
+        const QString oneByOne = tr("Mixed · one by one");
         if (studio_ && !offered && !r.current.isEmpty())
             before << Option{r.current, r.current == MIXED && parts ? oneByOne : QCoreApplication::translate("OptimizationOptions", r.current.toUtf8().constData())};
         // A live state that is not a choice (mixed, "offline 8-15", "4000 kHz"): shown, not applicable.
         else if (!offered) before << Option{QString(), r.current.isEmpty() ? QStringLiteral("—") : QStringLiteral("— (%1)").arg(r.current)};
         if (parts && r.current != MIXED) after << Option{MIXED, oneByOne};
-        if (studio_ && ownStock(r)) after << Option{STOCK, tr("Stock · each its own value")};
+        if (studio_ && ownStock(r)) after << Option{STOCK, tr("Stock · each its own")};
         QStringList extras;
         for (const auto &x : before + after) extras << x.value;
         bool same = r.options.size() == opts.size() && r.combo->property("extras").toStringList() == extras;
@@ -4043,7 +4043,9 @@ void OptimizeTab::showAutotuneWeights() {
             if (qAbs(eff[i] - def[i]) > 1e-6) text += QLatin1Char(' ') + tr("Left at %1, the history of this computer makes it %2.").arg(QLocale().toString(def[i], 'f', 2), QLocale().toString(eff[i], 'f', 2));
             auto *detail = muted(text);
             detail->setWordWrap(true);
-            detail->setMinimumWidth(460);
+            detail->setFixedWidth(480);
+            detail->ensurePolished();
+            detail->setMinimumHeight(detail->heightForWidth(480));  // the form gives a label one height for every width
             detail->setToolTip(effWhy.value(QLatin1String(WEIGHT_KEYS[i])).toString());
             lines->addWidget(detail);
             b->setAccessibleName(labels[i]);

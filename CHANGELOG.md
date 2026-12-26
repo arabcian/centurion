@@ -6,9 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Optimize (Experimental look): "mixed", your own decision, and Autotune that remembers
-- **"Mixed" is a choice.** Where every CCD, device or drive can have its own value, the setting for all of them offers **Mixed · set one by one**: it
+- **"Mixed" is a choice.** Where every CCD, device or drive can have its own value, the setting for all of them offers **Mixed · one by one**: it
   writes nothing itself and frees the narrower settings. A preset that holds "mixed" or "stock (per driver)" is valid; the words are left out and the
-  narrower values stay. A setting whose devices each had a value of their own offers **Stock · each its own value**.
+  narrower values stay. A setting whose devices each had a value of their own offers **Stock · each its own**.
 - **Approve without them:** a preset with values this computer refuses can be approved all the same. The refused values are left out and named.
 - **Apply anyway:** when one refused setting would take a whole preset back, the report and the page offer to keep all the others. The rollback stays
   the default. A refused setting that never moved no longer blocks the next preset.
