@@ -325,7 +325,18 @@ limits, 5-point curve).
   max); the old 16-byte struct was always rejected on version mismatch, so the
   per-P-state API never ran. Core offsets now use it; memory offsets still go
   through the per-domain call first (the ×2 raw scaling was measured on that
-  path) — `CENTURION_NVML_MEM_NEW_API=1` tries the new API first.
+  path) — `CENTURION_NVML_MEM_NEW_API=1` tries the new API first. That call
+  sets **every** P-state on some drivers (RTX 5080 Laptop GPU, 621.73) and only P0 on
+  others; afterwards any other P-state that holds something else goes to 0.
+- **VRAM offset unit**: Centurion counts MHz of memory clock, NVML the transfer
+  rate (twice that). +1500 in Centurion is +3000 in NVML and in `nvidia-settings`.
+- **`reset_gpu_curve` origins** (root helper): none / `manual` = curve and core cap;
+  `scene` = also the VRAM offset; `trial` = also the VRAM lock and power limit.
+- **Simulated card** (`crates/nvcurve/src/sim.rs`, tests only): NvAPI and NVML entry
+  points of a fake GPU behind the real apply / reset / rollback code. `sim_tests.rs`
+  fails every single driver call of every switch, on drivers that behave differently.
+  After changing any of that code, run the long version too (about a minute):
+  `cargo test --release -p nvcurve --lib any_driver -- --ignored`.
 - **V/F point classification** from the driver's per-point records in the
   GetClockBoostMask buffer (`type`, `bVoltageBased`); the old flags heuristic
   is the fallback. `nvcurve read` prints which one was used.

@@ -47,6 +47,10 @@ public:
     QString defaultProfileName() const;
     bool busy() const { return busy_; }
     bool trialActive() const;
+    /// The last trial apply ended with Keep.
+    bool trialKept() const;
+    /// A scene wrote or reset the GPU curve: show it, unless the editor holds unsaved changes.
+    void curveWrittenByScene();
     /// Tray quick-apply: apply a saved profile by name (no JSON rewrite).
     /// `done` gets the outcome for a caller that does not see this page (the tray).
     using Told = std::function<void(bool ok, const QString &error)>;
@@ -111,6 +115,7 @@ private:
 
     // actions
     void readCurve();
+    void readCurveIfUntouched();
     void applyOffsets();
     QJsonObject draftProfileData() const;
     QJsonValue sentComp() const;

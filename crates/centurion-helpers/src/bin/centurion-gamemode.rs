@@ -1390,7 +1390,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 Err(()) => {
                     if did_cpu { std::thread::sleep(UNDERVOLT_GAP); }
                     if superseded() { return false; }
-                    line("GPU curve", pkexec_helper(&format!("{HELPER_DIR}/nvcurve-root-helper"), &json!({"op": "reset_gpu_curve"}))
+                    line("GPU curve", pkexec_helper(&format!("{HELPER_DIR}/nvcurve-root-helper"), &json!({"op": "reset_gpu_curve", "origin": "scene"}))
                         .and_then(|v| if v["ok"] == true { Ok("reset".into()) } else { Err(v["error"].as_str().unwrap_or("failed").into()) }));
                 }
                 // A curve profile (undervolt / overclock) is applied GPU_DEFER after the scene, in the
