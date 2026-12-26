@@ -53,8 +53,6 @@ const ENERGY: &str = "https://docs.kernel.org/scheduler/sched-energy.html";
 const CFS: &str = "https://docs.kernel.org/scheduler/sched-design-CFS.html";
 const SCHEDUTIL: &str = "https://docs.kernel.org/scheduler/schedutil.html";
 const RSEQ: &str = "https://docs.kernel.org/userspace-api/rseq.html";
-const WORKQUEUE: &str = "https://docs.kernel.org/core-api/workqueue.html";
-const SCALING: &str = "https://docs.kernel.org/networking/scaling.html";
 const BFQ: &str = "https://docs.kernel.org/block/bfq-iosched.html";
 const ABI_STABLE: &str = "https://docs.kernel.org/admin-guide/abi-stable.html";
 const ABI_TESTING: &str = "https://docs.kernel.org/admin-guide/abi-testing.html";
@@ -248,16 +246,12 @@ pub const TUNED: &[Tuned] = &[
       &[mv(Off, "0", [0, -1, 0, 0, 0, 0])]),
     docs(LLC_PATCH, &["sched.llc_aggr_tolerance"], Some("1"),
       &[mv(Off, "0", [0, -1, 0, 0, 0, 0])]),
-    docs(FEATURES, &["sched.feat_next_buddy"], Some("0"),
-      &[mv(On, "1", [0, 1, 0, 0, 0, 0])]),
     docs(FEATURES, &["sched.feat_run_to_parity"], Some("1"),
       &[mv(Off, "0", [1, -1, 0, 0, 0, 0])]),
-    docs(FEATURES, &["sched.feat_preempt_short", "sched.feat_wa_idle", "sched.feat_wa_weight"], Some("1"),
+    docs(FEATURES, &["sched.feat_preempt_short"], Some("1"),
       &[mv(Off, "0", [-1, 0, 0, 0, 0, 0])]),
-    docs(FEATURES, &["sched.feat_sis_util", "sched.feat_ttwu_queue", "sched.feat_cache_hot_buddy", "sched.feat_pick_buddy"], Some("1"),
+    docs(FEATURES, &["sched.feat_sis_util", "sched.feat_ttwu_queue", "sched.feat_cache_hot_buddy"], Some("1"),
       &[mv(Off, "0", [0, -1, 0, 0, 0, 0])]),
-    docs(FEATURES, &["sched.feat_hrtick"], None,
-      &[mv(On, "1", [1, 0, 0, 0, 0, 0]), mv(Off, "0", [-1, 0, 0, 0, 0, 0])]),
     docs(CFS, &["sched.feat_wakeup_preemption"], Some("1"),
       &[mv(Off, "0", [-2, 1, 0, 0, 0, 0])]),
     docs(SCHEDUTIL, &["sched.feat_util_est"], Some("1"),
@@ -266,13 +260,11 @@ pub const TUNED: &[Tuned] = &[
       &[mv(Off, "0", [-1, 0, 0, 0, 0, 0])]),
     docs(RSEQ, &["sched.rseq_slice_ext_nsec"], Some("5000"),
       &[mv(Up, "50000", [-1, 0, 0, 0, 0, 0])]),
-    published(WORKQUEUE, &["wq.affinity_scope"], Some("cache_shard"),
-      &[mv(To, "system", [0, 1, -1, 0, 0, 0])]),
     // Storage
     docs(BFQ, &["blk.scheduler"], None,
-      &[mv(To, "bfq", [1, -2, 0, 0, 0, 0]), mv(To, "mq-deadline", [1, -1, 0, 0, 0, 0])]),
+      &[mv(To, "bfq", [1, 0, 0, 0, 0, 0])]),
     docs(BFQ, &["blk.nvme1.scheduler", "blk.nvme2.scheduler"], Some("none"),
-      &[mv(To, "bfq", [1, -2, 0, 0, 0, 0]), mv(To, "mq-deadline", [1, -1, 0, 0, 0, 0])]),
+      &[mv(To, "bfq", [1, -2, 0, 0, 0, 0])]),
     docs(ABI_STABLE, &["blk.wbt_lat_usec", "blk.nvme1.wbt_lat_usec", "blk.nvme2.wbt_lat_usec"], None,
       &[mv(Off, "0", [-1, 1, 0, 0, 0, 0])]),
     docs(ABI_STABLE, &["blk.rq_affinity", "blk.nvme1.rq_affinity", "blk.nvme2.rq_affinity"], Some("1"),
@@ -283,9 +275,7 @@ pub const TUNED: &[Tuned] = &[
     docs(TCP, &["net.tcp_congestion"], Some("cubic"),
       &[mv(To, "bbr", [1, 1, 0, 0, 0, 0])]),
     docs(FQ_CODEL, &["net.default_qdisc"], Some("pfifo_fast"),
-      &[mv(To, "fq_codel", [2, 0, 0, 0, 0, 0]), mv(To, "cake", [2, -1, 0, 0, 0, 0]), mv(To, "fq", [1, 0, 0, 0, 0, 0])]),
-    docs(SCALING, &["net.rps_cpus"], Some("off"),
-      &[mv(To, "all", [0, 1, 0, 0, 0, 0])]),
+      &[mv(To, "fq_codel", [2, 0, 0, 0, 0, 0])]),
     published(WIFI, &["net.wifi_power_save"], None,
       &[mv(On, "1", [-2, 0, 1, 0, 0, 0]), mv(Off, "0", [2, 0, -1, 0, 0, 0])]),
     published(EEE, &["net.eee"], None,
@@ -300,7 +290,7 @@ pub const TUNED: &[Tuned] = &[
     docs(ASPM, &["pci.aspm_nvme1", "pci.aspm_nvme2", "pci.aspm_network"], None,
       &[mv(To, "off", [1, 0, -1, 0, 0, 0]), mv(To, "l1", [-1, 0, 1, 0, 0, 0]), mv(To, "l1ss", [-1, 0, 2, 0, 0, 0])]),
     docs(BWCTRL, &["pci.link_cap1", "pci.link_cap2", "pci.link_cap3", "pci.link_cap4"], Some("0"),
-      &[mv(Up, "1", [0, -1, 1, 0, 0, 0]), mv(Up, "2", [0, -2, 1, 0, 0, 0])]),
+      &[mv(Up, "1", [0, -1, 0, 0, 0, 0]), mv(Up, "2", [0, -2, 0, 0, 0, 0])]),
     docs(SLEEP, &["pm.mem_sleep"], None,
       &[mv(To, "deep", [0, 0, 1, 0, 0, 0]), mv(To, "s2idle", [0, 0, -1, 0, 0, 0])]),
     docs(EC, &["pm.ec_no_wakeup"], Some("0"),
@@ -356,7 +346,8 @@ mod tests {
         "kernel.sched_burst_inherit_type", "kernel.sched_burst_smoothness", "kernel.sched_burst_cache_lifetime",
         "kernel.sched_burst_penalty_offset", "kernel.sched_burst_penalty_scale", "kernel.infinity_smt_divisor",
         "sched.feat_delay_dequeue", "sched.feat_delay_zero", "sched.feat_place_lag", "sched.feat_place_deadline_initial",
-        "sched.feat_place_rel_deadline", "sched.feat_wa_bias", "sched.feat_ni_random", "kernel.sched_rr_timeslice_ms",
+        "sched.feat_place_rel_deadline", "sched.feat_wa_bias", "sched.feat_wa_idle", "sched.feat_wa_weight",
+        "sched.feat_hrtick", "sched.feat_next_buddy", "sched.feat_pick_buddy", "net.rps_cpus", "wq.affinity_scope", "sched.feat_ni_random", "kernel.sched_rr_timeslice_ms",
         "sched.mc_imbalance_pct", "sched.mc_min_interval", "sched.mc_max_interval", "sched.mc_busy_factor",
         "sched.pkg_imbalance_pct", "sched.pkg_min_interval", "sched.pkg_max_interval", "sched.pkg_busy_factor",
         "wq.cpumask", "irq.affinity", "irq.nvme", "irq.nvme1", "irq.nvme2", "irq.network", "irq.nvidia",
