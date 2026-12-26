@@ -13,6 +13,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   with the temperature. Another offset, memory offset, power limit, lock or driver is still another row. Rows written before stay as they are.
 - The curve journal keeps the values of a curve with all its points read back, up to 16 KiB instead of 8.
 
+### Development: shorter CI, and the same checks on your own computer
+- CI ran twice for every commit of an open pull request, and once more when a branch and `experimental` got the same commit. It now runs for pull
+  requests and for pushes to `main` and `experimental`. The GUI job builds and tests on all cores and reuses compiled files between runs.
+- **`scripts/ci-local.sh`** runs the CI checks without root. With `--prs 71 72` it merges those pull requests and tests them once, together.
+
 ### Fine settings, and what each is expected to do
 - **223 more kernel settings** for all supported hardware: TCP and connection tracking, disk schedulers, ext4, XFS, btrfs and F2FS, software RAID and
   encryption, NVMe, network shares, memory, Intel and AMD graphics, USB, virtual machines. A setting whose file this computer lacks is not shown.
