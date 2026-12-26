@@ -392,7 +392,7 @@ private:
     QString gpuDeferBlocker_;                                   // first unsafe prerequisite, not every partial component
     QString gpuDeferProfile_, gpuDeferScene_;
     bool gpuDeferAuto_ = false;
-    int gpuDeferBusyRetries_ = 0, gpuDeferTrialWaits_ = 0;
+    int gpuDeferBusyRetries_ = 0, gpuDeferTrialWaits_ = 0, gpuDeferSleepWaits_ = 0;
     QString gpuDeferTrigger_;  // trigger_ of the apply that left the GPU curve pending
     QTimer *gpuDefer_ = nullptr;
 

@@ -22,6 +22,7 @@ const RESULT_DIR: &str = "/run/nvcurve-gui";
 const READ_RESULT: &str = "nvcurve_read.json";
 const APPLY_RESULT: &str = "nvcurve_apply_result.json";
 const RESET_RESULT: &str = "nvcurve_reset_result.json";
+const TRIAL_RESULT: &str = "nvcurve_trial_owner.json";
 
 const MAX_PROFILE_BYTES: usize = 256 * 1024;
 const MAX_STDIN_BYTES: usize = 1024 * 1024;
@@ -81,11 +82,16 @@ fn validate_profile_data(d: &Obj) -> Result<(), String> {
         ("flatten_from", 0, MAX_CURVE_POINTS - 1), ("flatten_mhz", 1, 10_000),
     ];
     for (k, v) in d {
-        if v.is_null() { continue; }
+        if v.is_null() {
+            if !["gpu_uuid","voltage_layout","gpu_name","curve_deltas","mem_offset_mhz","power_limit_w","mem_locked_min_mhz","mem_locked_max_mhz","gpu_clock_cap_mhz","gpu_clock_comp_mhz","flatten_from","flatten_mhz"].contains(&k.as_str()) { return Err(format!("Unknown or required null field {k}")); }
+            continue;
+        }
         match k.as_str() {
             "name" | "gpu_name" => if !v.as_str().is_some_and(|s| s.len() <= 256) {
                 return Err(format!("field {k:?} must be a str of at most 256 bytes"));
             },
+            "gpu_uuid" => if !v.is_string() { return Err("gpu_uuid must be a string".into()); },
+            "voltage_layout" => if !v.is_array() { return Err("voltage_layout must be an array".into()); },
             "curve_deltas" => if !v.is_object() { return Err(format!("field {k:?} must be dict")); },
             _ => match BOUNDS.iter().find(|b| b.0 == k) {
                 Some(&(_, lo, hi)) => {
@@ -130,6 +136,7 @@ fn validate_profile_data(d: &Obj) -> Result<(), String> {
             return Err(format!("mem_locked_min_mhz ({lo}) is greater than mem_locked_max_mhz ({hi})"));
         }
     }
+    ProfileData::from_value(Value::Object(d.clone()), "helper profile")?.validate_structure()?;
     Ok(())
 }
 
@@ -157,6 +164,9 @@ fn check_expected_curve(p: &Obj, observed: &Value) -> Result<(), String> {
     Ok(())
 }
 
+#[path = "nvcurve-root-helper/trial.rs"]
+mod trial;
+
 fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     let name = name_param(p, "profile_name")?;
     let data = p.get("profile_data").and_then(Value::as_object).ok_or("profile_data must be an object")?;
@@ -175,8 +185,13 @@ fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     check_expected_curve(p, &observed)?;
     if &observed["device_identity"] != expected_device { return Err("GPU device identity changed; read curve again".into()); }
     let profile = ProfileData::from_value(Value::Object(data.clone()), name)?;
-    let mut out = nvcurve::profiles::apply::apply_profile_checked(0,&profile,&config(),Some((expected_gpu,expected_points,expected_device)))?;
-    if !out.errors.is_empty() { return Err(out.errors.join("; ")); }
+    profile.validate_structure()?;
+    let trial_id = trial::arm(p, &profile)?;
+    let mut out = match nvcurve::profiles::apply::apply_profile_checked(0,&profile,&config(),Some((expected_gpu,expected_points,expected_device))) {
+        Ok(out) => out, Err(e) => { trial::failed(trial_id.as_deref(), &e); return Err(e); }
+    };
+    if !out.errors.is_empty() { let e=out.errors.join("; "); trial::failed(trial_id.as_deref(), &e); return Err(e); }
+    trial::finish(trial_id.as_deref()).map_err(|e| format!("GPU apply succeeded but trial verification failed: {e}"))?;
     // Stored only now: a refused or rolled back draft must not replace the last one that was applied.
     if let Err(e) = ensure_dir(Path::new(PROFILES_DIR), 0o755).and_then(|()| write_bytes(&profile_file(name), text.as_bytes(), 0o644)) {
         out.warnings.push(format!("the applied curve could not be stored as {name}: {e}"));
@@ -194,9 +209,21 @@ fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
 
 fn op_apply_named_profile(p: &Obj) -> OpResult {
     let name = name_param(p, "name")?;
+    if name=="_live" { return Err("Reserved internal profile name".into()); }
     if !profile_file(name).is_file() { return Err(format!("Profile not found: {name}")); }
-    let msg = ops::apply_profile_verified(0, name, &config(), 3).map_err(|e| format!("Apply failed: {e}"))?;
-    refresh_result(APPLY_RESULT, p);
+    let profile = nvcurve::profiles::native::load_profile(&profile_file(name))?;
+    let trial_id = trial::arm(p, &profile)?;
+    // Apply the same parsed data used to derive the scoped rollback.
+    let out = match nvcurve::profiles::apply::apply_profile_checked(0, &profile, &config(), None) {
+        Ok(out) => out, Err(e) => { trial::failed(trial_id.as_deref(), &e); return Err(e); }
+    };
+    if !out.errors.is_empty() { let e=out.errors.join("; "); trial::failed(trial_id.as_deref(), &e); return Err(e); }
+    trial::finish(trial_id.as_deref()).map_err(|e| format!("GPU apply succeeded but trial verification failed: {e}"))?;
+    let mut msg = format!("Profile '{name}' applied and verified.");
+    for warning in out.warnings { msg.push('\n'); msg.push_str(&warning); }
+    if let Ok(v) = ops::read_curve_retry(0, 2) {
+        write_result(APPLY_RESULT, &v, p);
+    }
     Ok(msg)
 }
 
@@ -216,9 +243,9 @@ fn report_result(r: ops::ResetReport) -> OpResult {
 
 fn op_reset_gpu_curve(p: &Obj) -> OpResult {
     let result = match p.get("origin").and_then(Value::as_str) {
-        Some("trial") => report_result(ops::reset_trial_verified(0)),
+        Some("trial") => trial::decide(p,false),
         Some("scene") => report_result(ops::reset_scene_verified(0)),
-        _ => ops::reset_gpu_curve_verified(0),
+        _ => ops::reset_core_curve_verified(0),
     };
     refresh_result(RESET_RESULT, p);
     result
@@ -231,6 +258,7 @@ fn op_set_vram_memlock(p: &Obj) -> OpResult {
     if lo <= 0 || hi <= 0 || lo > hi || hi > nvcurve::safety::mem_clock_ceiling(0) {
         return Err("Invalid min_mhz/max_mhz range".into());
     }
+    nvcurve::hal::gpu::require_single_profile_target(0)?;
     limits::set_mem_locked_clocks(lo as u32, hi as u32, 0)?;
     Ok(match limits::get_current_mem_clock(0) {
         Some(actual) if actual as i64 != hi => format!(
@@ -247,11 +275,13 @@ fn op_set_gpu_clocklock(p: &Obj) -> OpResult {
     if !(210..=4000).contains(&hi) || lo < 0 || lo > hi {
         return Err("max_mhz must be 210–4000 and min_mhz 0–max_mhz".into());
     }
+    ops::guard_standalone_cap(Some((lo as u32, hi as u32)))?;
     limits::set_gpu_locked_clocks(lo as u32, hi as u32, 0)?;
     Ok(format!("GPU core clock capped at {hi} MHz (until unlocked, reboot or driver reload)."))
 }
 
 fn op_reset_gpu_clocklock(_: &Obj) -> OpResult {
+    ops::guard_standalone_cap(None)?;
     limits::reset_gpu_locked_clocks(0)?;
     Ok("GPU core clock unlocked (back to the V/F curve's own maximum).".into())
 }
@@ -265,6 +295,7 @@ fn op_reset_all(p: &Obj) -> OpResult {
 fn op_set_powermizer(p: &Obj) -> OpResult {
     let mode = p.get("mode").and_then(Value::as_str).ok_or("mode must be a string")?;
     if limits::power_mizer_mode_id(mode).is_none() { return Err(format!("unknown PowerMizer mode {mode:?}")); }
+    nvcurve::hal::gpu::require_single_profile_target(0)?;
     limits::set_power_mizer(0, mode)?;
     Ok(format!("PowerMizer set to {mode}."))
 }
@@ -276,12 +307,14 @@ fn op_read_sensors(_: &Obj) -> OpResult {
 }
 
 fn op_reset_vram_memlock(_: &Obj) -> OpResult {
+    nvcurve::hal::gpu::require_single_profile_target(0)?;
     limits::reset_mem_locked_clocks(0)?;
     Ok("Memory clock unlocked (returned to driver/P-state control).".into())
 }
 
 fn op_write_nvcurve_profile(p: &Obj) -> OpResult {
     let name = name_param(p, "name")?;
+    if name == "_live" { return Err("Reserved internal profile name".into()); }
     let content = p.get("content").and_then(Value::as_str).ok_or("content must be a string")?;
     if content.len() > MAX_PROFILE_BYTES { return Err("content too large".into()); }
     let parsed: Value = serde_json::from_str(content).map_err(|e| format!("content is not valid JSON: {e}"))?;
@@ -290,6 +323,9 @@ fn op_write_nvcurve_profile(p: &Obj) -> OpResult {
     // apply_gpu_offsets.
     let obj = parsed.as_object().ok_or("content must be a JSON object")?;
     validate_profile_data(obj).map_err(|e| format!("Invalid profile content: {e}"))?;
+    let profile = ProfileData::from_value(parsed.clone(), name)?;
+    if profile.name != name { return Err("Embedded profile name does not match filename".into()); }
+    profile.validate_structure()?;
     ensure_dir(Path::new(PROFILES_DIR), 0o755).map_err(|e| format!("Could not prepare {PROFILES_DIR}: {e}"))?;
     let target = profile_file(name);
     if p.get("replace_existing").and_then(Value::as_bool) == Some(false) && target.exists() {
@@ -303,21 +339,28 @@ fn op_delete_nvcurve_profile(p: &Obj) -> OpResult {
     let name = name_param(p, "name")?;
     let target = profile_file(name);
     if !target.is_file() { return Err(format!("Profile not found: {name}")); }
-    std::fs::remove_file(&target).map_err(|e| format!("Could not delete profile: {e}"))?;
-    let mut msg = format!("Profile '{name}' deleted.");
-    match ops::clear_default_references(name) {
-        Ok(true) => msg.push_str(" (it was the default profile — default cleared too.)"),
-        Ok(false) => {}
-        Err(e) => msg.push_str(&format!("\n⚠️ The default-profile setting could not be checked: {e}. If this was the default, the boot autoload will fail.")),
+    if name == "_live" { return Err("Reserved internal profile name".into()); }
+    // Clear the boot reference before unlinking: a failure must not leave a default pointing
+    // at a deleted file. If unlink fails the profile remains available, but no longer autoloads.
+    let previous=ops::persistent_load(PERSISTENT_CONFIG_FILE)?;
+    let cleared = ops::clear_default_references(name)?;
+    if let Err(e)=std::fs::remove_file(&target) {
+        if cleared {
+            ops::persistent_save(PERSISTENT_CONFIG_FILE,&previous)
+                .map_err(|restore|format!("Profile delete failed ({e}); default reference restore also failed: {restore}"))?;
+        }
+        return Err(format!("Could not delete profile: {e}"));
     }
-    Ok(msg)
+    Ok(format!("Profile '{name}' deleted.{}", if cleared { " Default cleared too." } else { "" }))
 }
 
 fn op_set_default_gpu_profile(p: &Obj) -> OpResult {
     let clear = p.get("clear").and_then(Value::as_bool).unwrap_or(false);
     let name = if clear { None } else {
         let n = name_param(p, "name")?;
+        if n == "_live" { return Err("Reserved internal profile name".into()); }
         if !profile_file(n).is_file() { return Err(format!("Profile not found: {n}")); }
+        nvcurve::profiles::native::load_profile(&profile_file(n))?;
         Some(n)
     };
     ops::set_default_profile(0, name)?;
@@ -342,6 +385,7 @@ fn dispatch(op: &str) -> Option<fn(&Obj) -> OpResult> {
         "apply_gpu_offsets" => op_apply_gpu_offsets,
         "apply_named_profile" => op_apply_named_profile,
         "reset_gpu_curve" => op_reset_gpu_curve,
+        "keep_gpu_trial" => |p| trial::decide(p,true),
         "reset_all" => op_reset_all,
         "set_powermizer" => op_set_powermizer,
         "read_sensors" => op_read_sensors,
@@ -366,7 +410,7 @@ const NEW_VALUE_OPS: &[&str] = &["apply_gpu_offsets", "set_powermizer", "set_vra
 /// (/run/centurion/calibrating.json, centurion_helpers::calibration_hold) they are refused, like the other
 /// hardware helpers do. Unlike centurion_helpers::refuse_during_calibration there is no exception for the
 /// holder itself: centurion-calibrate does not drive the GPU curve through this helper.
-const CURVE_WRITES: &[&str] = &["apply_gpu_offsets", "apply_named_profile", "run_gpu_autoload", "reset_gpu_curve", "reset_all", "set_powermizer",
+const CURVE_WRITES: &[&str] = &["keep_gpu_trial", "apply_gpu_offsets", "apply_named_profile", "run_gpu_autoload", "reset_gpu_curve", "reset_all", "set_powermizer",
                                 "set_vram_memlock", "reset_vram_memlock", "set_gpu_clocklock", "reset_gpu_clocklock"];
 
 fn run() -> Value {
@@ -416,13 +460,13 @@ fn run() -> Value {
         }
     }
     // New GPU state only on a recognised machine (as every other helper); resets stay available everywhere.
-    if CURVE_WRITES.contains(&op) && !op.starts_with("reset") {
+    if CURVE_WRITES.contains(&op) && !op.starts_with("reset") && op!="keep_gpu_trial" {
         if let Err(error) = centurion_helpers::machine::check() {
             return json!({"ok": false, "unsupported": true, "error": error});
         }
     }
     let _hardware = match CURVE_WRITES.contains(&op)
-        .then(|| if op.starts_with("reset") { centurion_helpers::calctx::recovery_lock() } else { centurion_helpers::calctx::hardware_lock() }).transpose() {
+        .then(|| if op.starts_with("reset") || op=="keep_gpu_trial" { centurion_helpers::calctx::recovery_lock() } else { centurion_helpers::calctx::hardware_lock() }).transpose() {
         Ok(lock) => lock, Err(error) => return json!({"ok":false,"error":error}),
     };
     // Raw sensor register reads take the same GPU write lock as the writes.
@@ -434,12 +478,19 @@ fn run() -> Value {
     // Profile edits and deletion never replay a scene approval.
     if profile_change {
         if let Some(r) = centurion_helpers::unlock::refuse(&Value::Null) { return r; }
+    } else if NEW_VALUE_OPS.contains(&op) {
+        if let Some(r) = centurion_helpers::unlock::refuse(&payload) { return r; }
     }
     // A calibration may have acquired its hold while this request waited.
     if CURVE_WRITES.contains(&op) {
         if let Some(pid) = centurion_helpers::calibration_hold() {
             return json!({"ok": false, "calibrating": true, "error": format!("calibration (pid {pid}) started while waiting for GPU lock")});
         }
+    }
+    // Refuse new writes while a verified trial owns the GPU. An explicit emergency
+    // reset may supersede it; Keep/Revert are ID-bound decisions.
+    if CURVE_WRITES.contains(&op) && op!="keep_gpu_trial" && !(op == "reset_gpu_curve" && obj.get("origin").and_then(Value::as_str) == Some("trial")) {
+        if let Err(error)=trial::before_write(op=="reset_all" || (op=="reset_gpu_curve" && obj.get("origin").and_then(Value::as_str)!=Some("scene"))) { return json!({"ok":false,"error":error}); }
     }
     COMPONENTS.with(|c| *c.borrow_mut() = None);
     let result = handler(obj);
@@ -448,9 +499,10 @@ fn run() -> Value {
         Ok(m) => {
             // Curve journal (Health → Curve stability): which curve is in effect from now on.
             match op {
-                "apply_gpu_offsets" => nvcurve::ocjournal::record_values("custom", obj.get("profile_data").map(nvcurve::ocjournal::values).as_ref()),
+                "apply_gpu_offsets" => nvcurve::ocjournal::record_observed("custom", obj.get("profile_data").map(nvcurve::ocjournal::values).as_ref()),
                 "apply_named_profile" => if let Ok(name) = name_param(obj, "name") {
-                    nvcurve::ocjournal::record_profile(name, &profile_file(name));
+                    let profile=nvcurve::profiles::native::load_profile(&profile_file(name)).ok().map(|p|nvcurve::ocjournal::values(&p.to_value()));
+                    nvcurve::ocjournal::record_observed(&format!("profile:{name}"),profile.as_ref());
                 },
                 // Resets write their own line (ops::reset_vf_offsets_verified).
                 _ => {}
@@ -464,6 +516,11 @@ fn run() -> Value {
 }
 
 fn main() {
+    let args:Vec<_>=std::env::args().collect();
+    if args.len()==3 && args[1]=="--gpu-trial-worker" {
+        logging::init(log::Level::Info,true);
+        std::process::exit(if trial::worker(&args[2]).is_ok() {0} else {1});
+    }
     let mut v = run();
     if let Some(o) = v.as_object_mut() { o.insert("helper_version".into(), json!(env!("CARGO_PKG_VERSION"))); }
     println!("{v}");
