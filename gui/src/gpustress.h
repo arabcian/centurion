@@ -21,8 +21,8 @@ enum class Mode { Vram, Core };
 enum class Verdict { Pass, Fail, Incomplete };
 
 constexpr int KEEP = 50;
-/// The core test with voltage droop and load steps in it. A pass of one with a lower number (or none) is weaker evidence.
-constexpr int SUITE = 2;
+/// The core test with all its loads in their present shares. A pass of one with a lower number (or none) is weaker evidence.
+constexpr int SUITE = 3;
 constexpr int MIN_PERCENT = 10, MAX_PERCENT = 95;
 constexpr int DEFAULT_PERCENT = 80, DEFAULT_MINUTES = 10;
 

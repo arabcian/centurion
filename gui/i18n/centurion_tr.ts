@@ -15278,8 +15278,8 @@ iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</trans
             <translation>testte kaldı</translation>
         </message>
         <message>
-            <source>That was an older core test without sudden load changes. Run it again: the test now has them too.</source>
-            <translation>Bu, ani yük değişimi içermeyen eski bir çekirdek testiydi. Yeniden çalıştırın: test artık bunları da içeriyor.</translation>
+            <source>That was an older version of the core test. Run it again: the test has changed since.</source>
+            <translation>Bu, çekirdek testinin eski bir sürümüydü. Yeniden çalıştırın: test o zamandan beri değişti.</translation>
         </message>
         <message>
             <source>Passed the GPU core test, or asks for no more than a curve that did. A pass is evidence, not proof.</source>
@@ -15483,8 +15483,12 @@ iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</trans
             <translation>Bunu seç</translation>
         </message>
         <message>
-            <source>That was an older core test without sudden load changes. Run it again: the test now has them too.</source>
-            <translation>Bu, ani yük değişimi içermeyen eski bir çekirdek testiydi. Yeniden çalıştırın: test artık bunları da içeriyor.</translation>
+            <source>That was an older version of the core test. Run it again: the test has changed since.</source>
+            <translation>Bu, çekirdek testinin eski bir sürümüydü. Yeniden çalıştırın: test o zamandan beri değişti.</translation>
+        </message>
+        <message>
+            <source>A core test did not finish its work in time, %1. The curve may be the cause, but so may the driver or another program.</source>
+            <translation>Bir çekirdek testi işini zamanında bitirmedi, %1. Nedeni eğri olabilir, ama sürücü veya başka bir program da olabilir.</translation>
         </message>
         <message>
             <source>The curve in use now passed only an older core test.</source>

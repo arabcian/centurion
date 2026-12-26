@@ -59,7 +59,7 @@ void feed(Run &r, const QString &line) {
             r.msg = o.value(QStringLiteral("msg")).toString();
             r.reason = o.value(QStringLiteral("reason")).toString();
             r.loads = o.value(QStringLiteral("loads")).toObject();
-            for (const char *key : {"gpu_busy_pct", "submit_ms_max", "timing", "timing_invalid"})
+            for (const char *key : {"gpu_busy_pct", "submit_ms_max", "submit_max_in", "timing", "timing_invalid"})
                 if (o.contains(QLatin1String(key))) r.timing[QLatin1String(key)] = o.value(QLatin1String(key));
             if (r.status == QLatin1String("device_lost")) r.deviceLost = true;
         }

@@ -138,12 +138,24 @@ fn step_passes() { if let Some(end) = known_load_passes("step") { assert!(end.ge
 fn the_mix_runs_every_load() {
     let Some(dev) = cpu_device() else { return };
     let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "10"]);
-    assert_eq!((lines[0]["load"].as_str(), lines[0]["suite"].as_u64()), (Some("mix"), Some(2)), "{stderr}");
+    assert_eq!((lines[0]["load"].as_str(), lines[0]["suite"].as_u64()), (Some("mix"), Some(3)), "{stderr}");
     let end = end(&lines);
     assert_eq!((end["status"].as_str(), code, end["errors"].as_u64()), (Some("pass"), 0, Some(0)), "{lines:?}");
+    assert!(end["submit_max_in"]["load"].is_string() && lines[0]["droop_table_mib"].as_u64().unwrap() >= 16);
     let passes = ["classic", "exact", "droop", "step"].map(|l| end["loads"][l]["passes"].as_u64().unwrap());
     assert!(passes.iter().all(|p| *p > 0), "{end}");
     assert_eq!(passes.iter().sum::<u64>(), end["passes"].as_u64().unwrap());
+}
+
+/// However short the test: a pass has every load in it.
+#[cfg(not(feature = "fault-inject"))]
+#[test]
+fn a_mix_of_one_second_runs_every_load() {
+    let Some(dev) = cpu_device() else { return };
+    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "1"]);
+    let end = end(&lines);
+    assert_eq!((end["status"].as_str(), code), (Some("pass"), 0), "{lines:?}");
+    for load in ["classic", "exact", "droop", "step"] { assert!(end["loads"][load]["passes"].as_u64().unwrap() > 0, "{end}"); }
 }
 
 /// Pass 3 disturbs the f32 chain of one word: the shader's own comparison must find it. Pass 5 disturbs both
@@ -173,19 +185,19 @@ fn droop_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("dro
 #[test]
 fn step_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("step", "step"); }
 
-/// The mix starts with classic, so the disturbed pass is its, and the error counts for that load.
+/// In the mix each load's own third and fifth pass are disturbed, and the errors count for that load.
 #[cfg(feature = "fault-inject")]
 #[test]
 fn mix_faults_are_found() {
     let Some(dev) = cpu_device() else { return };
-    let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "10"]);
-    let errors: Vec<&Value> = lines.iter().filter(|l| l["ev"] == "error").collect();
-    assert_eq!((errors.len(), errors[0]["pass"].as_u64(), errors[0]["pattern"].as_str()), (1, Some(3), Some("core")), "{lines:?}");
-    let word = stderr.lines().find_map(|l| l.strip_prefix("fault-inject: word ")).expect("fault-inject line on stderr");
-    assert_eq!(errors[0]["word"].as_u64().unwrap().to_string(), word);
+    let (lines, code, _) = run(&["core", "--device", &dev, "--seconds", "20"]);
     let end = end(&lines);
-    assert_eq!((end["status"].as_str(), code, end["errors"].as_u64()), (Some("fail"), 1, Some(1)));
-    assert_eq!(["classic", "droop", "exact", "step"].map(|l| end["loads"][l]["errors"].as_u64().unwrap()), [1, 0, 0, 0]);
+    assert_eq!((end["status"].as_str(), code, end["errors"].as_u64()), (Some("fail"), 1, Some(7)), "{lines:?}");
+    assert_eq!(["classic", "droop", "exact", "step"].map(|l| end["loads"][l]["errors"].as_u64().unwrap()), [1, 2, 2, 2]);
+    for pattern in ["core", "droop", "droop_cpu", "exact", "exact_cpu", "step", "step_cpu"] {
+        assert_eq!(lines.iter().filter(|l| l["pattern"] == pattern).count(), 1, "{pattern}: {lines:?}");
+    }
+    assert!(end["loads"]["step"]["first_error_t"].as_f64().unwrap() > end["loads"]["classic"]["first_error_t"].as_f64().unwrap());
 }
 
 /// `gpu_busy_pct` and `submit_ms_max` come from GPU timestamps, which lavapipe has. Their values say nothing

@@ -101,6 +101,7 @@ struct Evidence {
     QVector<QPointF> curve;
     Kind kind = Kind::Pass;
     bool weak = false;      ///< Pass: of a core test that finds less than today's
+    bool timeout = false;   ///< Fail: only because work did not finish in time, which the driver or another program can cause
     bool stock = false;     ///< no offsets were in effect
     qint64 t = 0;
     int seconds = 0;        ///< of the test

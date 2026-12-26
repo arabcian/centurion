@@ -65,8 +65,13 @@ centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|
 ```
 
 - Fields are only ever added. `start` of the core test also has `"load":"mix|classic|exact|droop|step"` and `"suite":N`.
-- `suite` says how much a core test tries: 2 = droop and load steps are in it (the mix), 1 = not (one load alone, or a mix whose
+- `suite` says how much a core test tries: 3 = the mix of §5d, 2 = its first version with only 30 % classic, 1 = not all loads (one load alone, or a mix whose
   droop load found no room for its table). Tools from before the field ran `classic` alone. It goes up when a later mix tries more.
+- `start` of the core test has `droop_table_mib`, and `skipped` (`[{"load":"droop","reason":"out_of_memory"}]`) when a load was left out.
+- `submit_max_in` in `end` of the core test says what the longest submission was: `{"load":"droop","phase":"test"}`; the phases are
+  `test`, `calibration`, `reference` (classic) and `table` (droop). An `error` line found outside `test` has `"phase":"setup"`; its `pass`
+  is the one that would have come next.
+- A load in `loads` that found errors has `first_error_t` (seconds as `t`) and `first_error_gpu_s` (GPU seconds of that load until then).
 - `end` of the core test has `"loads":{"droop":{"passes":P,"errors":E,"gpu_s":S,"submit_ms_max":M},…}`, one entry per load; the errors of its
   calibration runs included. `M` leaves those runs out, so an overall `submit_ms_max` above every `M` was one of them.
 - `gpu_busy_pct` (GPU timestamps only) and `submit_ms_max` in `end`: see §3a. `timing` says which clock measured (`gpu` or
@@ -132,7 +137,7 @@ Patterns, cycled in this order; `seed` = pass number:
 
 **Submission size.** One dispatch covers a slice of a chunk, 8 MiB up to the whole chunk; one `vkQueueSubmit` covers as many as
 should take 75 ms. The first submission is 8 MiB, one at a time. Fill and verify speeds are measured separately: down at once, up
-by halves, and a submission holds at most twice what has fitted before. One over 250 ms starts this over; three in a row of the
+by halves, and a submission holds at most twice what has fitted before. One over 250 ms starts this over (what was already in flight no longer counts for the size); three in a row of the
 smallest size end the test. At most 512 dispatches, 16 passes (each with a result region of its own) and, per
 pass, fewer than 2^32 checked words, which its 32-bit counter can hold. A barrier separates each write stage from the check after it
 and the other way round; everything is written before anything is checked. Each invocation handles a fixed small number of consecutive words
@@ -185,16 +190,17 @@ Goal: find wrong results without a reference run, so also a fault that repeats t
 
 Goal: a sudden rise of current, which makes the voltage sag. An undervolt has the least room for that, and a steady load never does it.
 
-- **Shape.** `cycles` times: `burst` steps of §5a, `workgroupBarrier`, `reads` dependent reads of a table that fits no cache,
+- **Shape.** `cycles` times: `burst` steps of §5a, `workgroupBarrier`, `reads` dependent reads of a table meant to be bigger than the caches,
   `workgroupBarrier`. The barriers make a whole workgroup stop and start together. Workgroups are not in step with each other.
 - **Sweep.** Each pass has one pair of burst (16, 32 … 8192 steps) and reads (1, 2, 4, 8); 40 passes try them all, in an order that
   jumps. Which period hurts differs from card to card and is **not** known here: the tool claims no resonance.
-- **Table.** A power of two of words, up to 256 MiB, at most a quarter of the free memory and at least 16 MiB. `T[i] = (i * A + C) mod size`
+- **Table.** A power of two of words, up to 256 MiB, at most a quarter of the free memory and at least 16 MiB (which some last-level caches can hold: `droop_table_mib` says the size). `T[i] = (i * A + C) mod size`
   with `A % 4 == 1` and `C` odd is one cycle through every word, so reads never fall into a short loop. Written anew every 60 s.
 - **Check.** As §5a: the f32 chain follows the table, the integer chain computes the same words, and the CPU computes 64 of them.
   A wrong word in the table therefore shows here too.
 - **Length.** One step and one stall (with 1 and 8 reads) are timed; the cycles of each pair are worked out for ~100 ms. A burst
-  that would not fit is cut, a GPU too slow for 8 reads gets fewer, and a pass over 250 ms halves the next ones until the next calibration.
+  that would not fit beside its stall is cut, a stall over half of that gets fewer reads, and a pass over 250 ms halves the target of the
+  next ones until the next calibration.
 
 ## 5c. Core mode, `--load step`
 
@@ -211,6 +217,11 @@ Goal: the clock and voltage changes between idle and load, and partial load.
 - **Why classic has 60 %.** On the one unstable curve measured so far (RTX 5080 Laptop, 10 min each) `classic` found every error; droop,
   exact and step found none in 238, 59 and 34 s of GPU time. The first version gave classic 30 % after 12 s of droop and needed 41 s to the first
   error, classic alone 10 s. It is one card and one curve: the shares change when others show something else.
+- **Every load at least once.** The first four passes are one of each load, whatever the time says, so a pass never hides a load that did not
+  run. A test of a second or two therefore takes a little longer than asked.
+- **Overruns.** A pass over 250 ms makes its load wait for what is in flight and size its work again, one run at a time (droop: see §5b). When not
+  even the smallest run fits, the test ends as `too_slow`. Preparing stops at SIGTERM and at the end of the test time.
+- Only a droop table without room is left out of the mix (suite 1, `skipped`); any other failure to set up a load ends the test.
 - Loads follow each other without a pause, except before `step` pieces and a new calibration.
 
 ## 6. Failure handling
@@ -244,8 +255,9 @@ Mirror `memtest.h`:
   device name, size, seconds, passes, errors, verdict, and the GPU curve state in effect at start
   (taken the same way Curve stability attributes states from `oc-journal.jsonl`); also `test_load`, `suite`, `test_loads` (`loads` of `end`),
   `submissions` (the timing fields of `end`) and `reason` when the tool gave them.
-- The undervolt planner and the profile list take a pass with `suite` under 2, or none, as weaker evidence: any pass of today's test is named
-  instead, the planner says so and asks for a new test of the curve in use. A failure counts the same whichever test found it.
+- The undervolt planner and the profile list take a pass with `suite` under 3, or none, as weaker evidence: any pass of today's test is named
+  instead, the planner says so and asks for a new test of the curve in use. A failure counts the same whichever test found it. One that is only a
+  `timeout` counts too (an unstable curve can hang the GPU), but the planner says that something else may have caused it.
 - Suggested defaults: VRAM 80 %, 10 min; Core 10 min. Text tells the user to run VRAM after a memory
   offset change and Core after a core curve change, to save their work first, and that a pass is evidence, not proof.
 
@@ -259,11 +271,12 @@ Mirror `memtest.h`:
 - Fault injection behind a cargo feature `fault-inject` (off in release): after the write dispatch of
   pass 3, `vkCmdFillBuffer` flips one word; the integration test asserts exactly one `error` line with
   the right word index and `status == "fail"`, exit 1. Core mode: perturb one invocation's input for
-  one run; assert errors > 0. `exact`, `droop`, `step` and the mix: pass 3 disturbs one word's f32 chain (the shader must find it), pass 5 both
+  one run; assert errors > 0. `exact`, `droop` and `step`, alone and in the mix, counted per load: pass 3 disturbs one word's f32 chain (the shader must find it), pass 5 both
   chains of a sampled word (only the CPU's copy can); assert exactly those two `error` lines.
 - `exact`: every `a`, `b` pair with four `c`, fused and not, is exact on the CPU; the shader's samples equal the Rust copy.
 - `droop`: the table is one cycle; shader and Rust agree for several shapes; a wrong table word is found; every pair is swept; work fits the target.
-- `mix`: shares and turn lengths for each test time; on lavapipe every load runs in a 10 s test.
+- `mix`: shares and turn lengths for each test time; on lavapipe every load runs in a test of 1 s.
+- VRAM: work sent before an overrun does not make the next submission bigger.
 - Calibration (`rescale`), the occupancy arithmetic and the VRAM batching are pure functions with unit tests.
 - CI installs lavapipe and sets `CENTURION_REQUIRE_LAVAPIPE`, so a missing device fails instead of skipping; it also runs `spirv-val`.
 - lavapipe is a CPU: it proves the results and the plumbing, and says nothing about a real GPU's occupancy, timing or faults.

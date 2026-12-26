@@ -39,6 +39,8 @@ const LINES_PER_RUN: u32 = 200;
 /// What `progress` and `end` report, and the caps on `error` lines.
 #[derive(Default)]
 struct State { passes: u64, errors: u64, bytes_checked: u64, lines: u32, last_progress: f64,
+    /// The core test is sizing its work: `error` lines say so, their `pass` is the one that would come next.
+    setup: bool,
     /// How long the submissions took, for `end`; None when none was measured.
     gpu: Option<ctx::Measured>,
     /// The core test: what each load did.
@@ -62,8 +64,10 @@ impl State {
             if *in_pass < LINES_PER_PASS && self.lines < LINES_PER_RUN {
                 *in_pass += 1;
                 self.lines += 1;
-                emit(&json!({"ev": "error", "t": secs(t0.elapsed().as_secs_f64()), "pass": pass, "pattern": pattern,
-                    "word": word, "expected": format!("0x{expected:08x}"), "actual": format!("0x{actual:08x}")}));
+                let mut line = json!({"ev": "error", "t": secs(t0.elapsed().as_secs_f64()), "pass": pass, "pattern": pattern,
+                    "word": word, "expected": format!("0x{expected:08x}"), "actual": format!("0x{actual:08x}")});
+                if self.setup { line["phase"] = json!("setup"); }
+                emit(&line);
             }
         }
     }
@@ -81,11 +85,16 @@ fn end_with(status: &str, t: f64, st: &State, msg: &str, more: &[(&str, Value)])
     if let Some(m) = &st.gpu {
         if let Some(busy) = m.busy { line["gpu_busy_pct"] = json!((busy * 10_000.0).round() / 100.0); }
         line["submit_ms_max"] = json!((m.longest * 10_000.0).round() / 10.0);
+        if !m.longest_in.0.is_empty() { line["submit_max_in"] = json!({"load": m.longest_in.0, "phase": m.longest_in.1}); }
         line["timing"] = json!(if m.gpu_clock { "gpu" } else { "host" });
         line["timing_invalid"] = json!(m.invalid);
     }
     if !st.loads.is_empty() {
-        line["loads"] = st.loads.iter().map(|l| (l.name.to_string(), json!({"passes": l.passes, "errors": l.errors, "gpu_s": secs(l.gpu_s), "submit_ms_max": (l.longest * 10_000.0).round() / 10.0}))).collect::<serde_json::Map<_, _>>().into();
+        line["loads"] = st.loads.iter().map(|l| {
+            let mut o = json!({"passes": l.passes, "errors": l.errors, "gpu_s": secs(l.gpu_s), "submit_ms_max": (l.longest * 10_000.0).round() / 10.0});
+            if let Some((t, gpu_s)) = l.first_error { o["first_error_t"] = json!(secs(t)); o["first_error_gpu_s"] = json!(secs(gpu_s)); }
+            (l.name.to_string(), o)
+        }).collect::<serde_json::Map<_, _>>().into();
     }
     for (k, v) in more { line[*k] = v.clone(); }
     emit(&line);

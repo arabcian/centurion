@@ -3,7 +3,7 @@
 //! after a test and the driver frees everything.
 use crate::device::{self, Gpu};
 use ash::{ext, vk, Device, Instance};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 use std::time::Instant;
 
@@ -29,7 +29,11 @@ pub struct Ctx {
     tick_ns: f64,
     tick_mask: u64,
     meter: RefCell<Meter>,
+    doing: Cell<Doing>,
 }
+
+/// (load, phase) of a submission of the core test, to say what the longest one was. Empty when not told.
+pub type Doing = (&'static str, &'static str);
 
 /// What one submission in flight needs for itself.
 struct Slot { cmd: vk::CommandBuffer, fence: vk::Fence }
@@ -41,6 +45,7 @@ pub struct Meter {
     busy: u64,     // ticks inside submissions
     idle: u64,     // ticks between one's end and the next one's start
     longest: f64,  // seconds of the longest submission
+    longest_in: Doing,
     invalid: u64,  // submissions whose time could not be read
 }
 
@@ -48,6 +53,7 @@ pub struct Meter {
 pub struct Measured {
     pub busy: Option<f64>,  // 0..1; None without timestamps
     pub longest: f64,       // seconds
+    pub longest_in: Doing,
     pub gpu_clock: bool,    // timestamps, else the host's clock
     pub invalid: u64,
 }
@@ -134,6 +140,7 @@ impl Ctx {
                 tick_ns: p2.properties.limits.timestamp_period as f64,
                 tick_mask: if bits >= 64 { u64::MAX } else { (1 << bits) - 1 },
                 meter: RefCell::default(),
+                doing: Cell::default(),
                 mem: instance.get_physical_device_memory_properties(gpu.phys),
                 limits: p2.properties.limits, max_alloc: m3.max_memory_allocation_size,
             })
@@ -292,7 +299,8 @@ impl Ctx {
             None => Some(sent.elapsed().as_secs_f64()),
         };
         match took {
-            Some(t) => m.longest = m.longest.max(t),
+            Some(t) if t > m.longest => (m.longest, m.longest_in) = (t, self.doing.get()),
+            Some(_) => {}
             None => { m.invalid += 1; m.last_end = None; }  // the gap before the next one is unknown as well
         }
         Ok(took)
@@ -309,13 +317,17 @@ impl Ctx {
     /// Starts the occupancy measurement over: the start-up's single submissions are not the test.
     pub fn reset_meter(&self) { *self.meter.borrow_mut() = Meter::default(); }
 
+    /// What the submissions waited for from now on are.
+    pub fn doing(&self, load: &'static str, phase: &'static str) { self.doing.set((load, phase)); }
+    pub fn phase(&self, phase: &'static str) { self.doing.set((self.doing.get().0, phase)); }
+
     /// The time until the next submission is a pause on purpose, not a gap to report.
     pub fn pause(&self) { self.meter.borrow_mut().last_end = None; }
 
     /// The submissions since `reset_meter`; None when there was none.
     pub fn measured(&self) -> Option<Measured> {
         let m = self.meter.borrow();
-        (m.longest > 0.0 || m.invalid > 0).then(|| Measured { busy: m.occupancy(), longest: m.longest, gpu_clock: self.queries.is_some(), invalid: m.invalid })
+        (m.longest > 0.0 || m.invalid > 0).then(|| Measured { busy: m.occupancy(), longest: m.longest, longest_in: m.longest_in, gpu_clock: self.queries.is_some(), invalid: m.invalid })
     }
 }
 

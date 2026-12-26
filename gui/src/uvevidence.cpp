@@ -33,6 +33,7 @@ std::optional<uvplan::Evidence> fromTest(const QJsonObject &record, const Gpu &g
     out.t = record.value(QStringLiteral("t")).toInteger();
     out.seconds = record.value(QStringLiteral("seconds")).toInt();
     out.errors = int(std::min(1e9, record.value(QStringLiteral("errors")).toDouble() + record.value(QStringLiteral("faults")).toDouble()));
+    out.timeout = out.kind == Kind::Fail && !out.errors && record.value(QStringLiteral("reason")).toString() == QLatin1String("timeout");
     const auto load = record.value(QStringLiteral("load")).toObject();
     out.mhz = load.value(QStringLiteral("mhz")).toDouble();
     out.watts = load.value(QStringLiteral("watts")).toDouble();

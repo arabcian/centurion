@@ -219,10 +219,11 @@ QStringList UndervoltDialog::evidenceText(int row, QString *tip, const char **in
     if (e.kind == Evidence::Kind::Pass) {
         lines << tr("Passed a %1 minute core test, %2.").arg(e.seconds / 60).arg(when);
         if (!same) lines << tr("That curve asked for at least as much as this one.");
-        if (e.weak) lines << tr("That was an older core test without sudden load changes. Run it again: the test now has them too.");
+        if (e.weak) lines << tr("That was an older version of the core test. Run it again: the test has changed since.");
     } else {
         lines << (e.kind == Evidence::Kind::Crash ? tr("The machine went down during a core test, %1.").arg(when)
                   : e.kind == Evidence::Kind::Use ? tr("%1 GPU errors in %2 hours of use, the last %3.").arg(e.errors).arg(e.hours, 0, 'f', 1).arg(when)
+                  : e.timeout ? tr("A core test did not finish its work in time, %1. The curve may be the cause, but so may the driver or another program.").arg(when)
                                                   : tr("Failed a core test with %1 errors, %2.").arg(e.errors).arg(when));
         if (!same) lines << tr("That curve asked for no more than this one, so this one is expected to fail too.");
     }

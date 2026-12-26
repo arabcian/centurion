@@ -1918,7 +1918,7 @@ void NvidiaTab::markTestedProfiles() {
         if (verdict.state == uvplan::Verdict::State::Passed) {
             text += QStringLiteral(" · ") + tr("test passed");
             tip = tr("Passed the GPU core test, or asks for no more than a curve that did. A pass is evidence, not proof.");
-            if (known[verdict.evidence].weak) tip += QLatin1Char('\n') + tr("That was an older core test without sudden load changes. Run it again: the test now has them too.");
+            if (known[verdict.evidence].weak) tip += QLatin1Char('\n') + tr("That was an older version of the core test. Run it again: the test has changed since.");
         } else if (verdict.state == uvplan::Verdict::State::Failed) {
             text += QStringLiteral(" · ") + tr("test failed");
             tip = tr("Failed the GPU core test or collected GPU errors in use, or asks for at least as much as a curve that did.");

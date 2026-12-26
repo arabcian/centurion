@@ -76,7 +76,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **The core test tries more:** it now takes turns between steady work, work with results known in advance (an error that repeats the same way
   is found too), **sudden load changes** (bursts broken off by memory waits) and **pieces of work with pauses**. An unstable curve can
   freeze the machine: save your work first. `--load classic|exact|droop|step` runs one of them alone.
-- **Older core tests count as weaker:** the undervolt planner says when a curve passed only the test from before this and asks for a new one.
+- **Every part of the core test runs at least once,** also in a test of a few seconds. Work that takes too long is made smaller at once, and the result
+  says which part had the longest piece and when each found its first error.
+- **Older core tests count as weaker:** the undervolt planner says when a curve passed only the test from before this and asks for a new one. A test
+  that only ran out of time is no longer described as wrong results.
 - One piece of core work takes at most 250 ms instead of 500 ms when it is set up, further from the drivers' time limits.
 
 ### Live keyboard effects

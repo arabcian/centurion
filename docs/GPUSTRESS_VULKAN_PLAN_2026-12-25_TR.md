@@ -126,6 +126,8 @@ sayıyor. Bu yüzden:
   bugünkü çekirdek, K2 onun yerini alana kadar `--load classic` olarak kalır.
 - `mix` dilimlere ayrılır: dilim süresi `min(15 s, süre / 4)`. Böylece 5 saniyelik arama adımı da her türü görür.
 
+**Tarihsel, artık geçerli değil** (geçerli paylar bölüm 6, Faz 2 ölçümü):
+
 | `core` profili | exact | power | droop | step |
 |---|---|---|---|---|
 | Hızlı (≤ 60 s) | %20 | %20 | %40 | %20 |
@@ -179,7 +181,14 @@ payını `classic` alıyor.
 - Tek bir kart ve eğridir; `droop`un başka yerde işe yaramayacağını göstermez. Aynı nedenle A9'un eski `classic` geçişlerini zayıf sayması da
   bu ölçümle desteklenmiyor.
 - 1292,5 ms'lik gönderim 250 ms sınırının üstünde; nedeni bilinmiyor. `end` artık her yükün en uzun gönderimini ayrı yazıyor.
+- Kararsız koşuda çekirdek +390 ile birlikte bellek ofseti de açıktı. `classic` hatalarının yazılan 200'ü 10-23 bit farklı, yan yana adres yok: hesap
+  hatasına uyuyor, bellek hatasına değil. Ofsetleri ayıran test henüz yapılmadı.
 - K4'ün ölçütü (kaydedilen saat aralığı) ölçülmedi.
+
+**Faz 2 incelemesi (ChatGPT, 28b0b03, 2026-12-26):** 11 bulgu kodda doğrulandı ve düzeltildi, şunlar dışında: (a) A9 sıralaması süreye bakmıyor, uzun
+eski `classic` kaydı kısa yeni `mix`in arkasında kalır; (b) salt `timeout` ve adresi olmayan çekirdek olayı hâlâ eğrinin aleyhine sayılıyor (bilerek: kararsız eğri
+GPU'yu kilitleyebilir), planlayıcı artık başka nedenin de olabileceğini söylüyor; (c) gönderim başına tam kayıt yerine en uzun işin yükü ve aşaması
+yazılıyor; (d) K3'ün yoğun FMA'lı deney profili yazılmadı. 1292,5 ms'nin nedeni hâlâ bilinmiyor.
 
 Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnini ve `centurion_tr.ts`
 çevirisini aynı değişiklikte günceller.

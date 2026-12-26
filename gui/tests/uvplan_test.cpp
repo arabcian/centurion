@@ -196,8 +196,16 @@ static int files() {
     CHECK(pass->weak);
     graded["suite"] = 1;
     CHECK(uvevidence::fromTest(graded, gpu, boot)->weak);
-    graded["suite"] = 2;
+    graded["suite"] = 2;  // droop and step, but little classic
+    CHECK(uvevidence::fromTest(graded, gpu, boot)->weak);
+    graded["suite"] = 3;
     CHECK(!uvevidence::fromTest(graded, gpu, boot)->weak && !uvevidence::fromTest(record(10, "fail", boot), gpu, boot)->weak);
+    // Work that did not finish in time still counts against the curve, but is told apart from wrong results.
+    auto late = record(10, "fail", boot);
+    late["reason"] = "timeout";
+    CHECK(!uvevidence::fromTest(late, gpu, boot)->timeout);  // with errors
+    late["errors"] = late["faults"] = 0;
+    CHECK(uvevidence::fromTest(late, gpu, boot)->timeout && uvevidence::fromTest(late, gpu, boot)->kind == Kind::Fail);
     // Still "running": in this boot it says nothing yet, from another boot the machine went down under it.
     CHECK(!uvevidence::fromTest(record(10, "running", boot), gpu, boot));
     CHECK(uvevidence::fromTest(record(10, "running", "other"), gpu, boot)->kind == Kind::Crash);

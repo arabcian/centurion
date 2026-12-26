@@ -786,7 +786,7 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
     // It passed: that settles it, unless the pass is of an older core test.
     for (const bool today : {false, true}) {
         auto passed = record("pass", draftOf(12, 0), 4000);
-        if (today) passed["suite"] = 2;
+        if (today) passed["suite"] = 3;
         write("centurion/gpustress.json", QJsonDocument(QJsonArray{passed}).toJson());
         bool again = today;
         QString tip;
@@ -797,7 +797,7 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
             d->reject();
         });
         a.plan();
-        CHECK(again == !today && tip.contains("older core test") == !today);
+        CHECK(again == !today && tip.contains("older version of the core test") == !today);
     }
     QObject::disconnect(link);
     write("centurion/gpustress.json", QJsonDocument(QJsonArray{record("pass", good, 1000), record("fail", bad, 2000)}).toJson());

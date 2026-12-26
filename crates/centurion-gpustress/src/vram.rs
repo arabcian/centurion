@@ -105,6 +105,7 @@ impl Step {
 struct Pace {
     speed: [f64; 2],  // bytes per second of fill and of verify; 0 = not known
     cap: u64,         // bytes: at most twice what is known to have fitted
+    round: u32,       // goes up when it starts over
     slow: u32,        // smallest submissions in a row that were over LIMIT_S
 }
 
@@ -113,20 +114,22 @@ struct Pace {
 struct TooSlow;
 
 impl Pace {
-    const START: Pace = Pace { speed: [0.0; 2], cap: SLICE, slow: 0 };
+    const START: Pace = Pace { speed: [0.0; 2], cap: SLICE, round: 0, slow: 0 };
 
     /// One at a time until the size is known to be safe.
     fn depth(&self, next: Step, max: usize) -> usize { if self.cap <= SLICE || self.speed[next.verify as usize] == 0.0 { 1 } else { max } }
 
-    /// Takes in a finished submission. One that could not be timed (None) never makes the next one bigger.
-    fn done(&mut self, steps: &[Step], took: Option<f64>) -> Result<(), TooSlow> {
-        let Some(took) = took.filter(|t| *t > 0.0) else { return Ok(()) };
+    /// Takes in a finished submission of `round`. One that could not be timed (None) never makes the next one bigger, nor
+    /// does one that was sent before it started over.
+    fn done(&mut self, round: u32, steps: &[Step], took: Option<f64>) -> Result<(), TooSlow> {
+        let Some(took) = took.filter(|t| *t > 0.0 && round == self.round) else { return Ok(()) };
         let mut bytes = [0u64; 2];
         for s in steps { bytes[s.verify as usize] += s.len; }
         let all = bytes[0] + bytes[1];
         if took > LIMIT_S {
             self.slow = if all <= SLICE { self.slow + 1 } else { 0 };
             (self.speed, self.cap) = ([0.0; 2], SLICE);
+            self.round += 1;
             return if self.slow >= 3 { Err(TooSlow) } else { Ok(()) };
         }
         self.slow = 0;
@@ -258,7 +261,7 @@ fn inject(rig: &Rig, d: &ash::Device, cmd: vk::CommandBuffer, step: &Step) {
 }
 
 /// A submission in flight.
-struct Flight { slot: usize, sent: Instant, steps: Vec<Step> }
+struct Flight { slot: usize, round: u32, sent: Instant, steps: Vec<Step> }
 
 /// Waits for the oldest submission and counts what it found. Returns how long it ran, if that was measured.
 /// `lines` is (pass, error lines printed for it): a pass can span submissions.
@@ -288,7 +291,7 @@ fn test(rig: &Rig, t0: Instant, seconds: u64, st: &mut State) -> Result<Halt, vk
         if flying.len() >= pace.depth(at, rig.ctx.depth()) {
             let f = flying.pop_front().unwrap();
             let took = reap(rig, &f, t0, &mut lines, st)?;
-            if pace.done(&f.steps, took).is_err() { break Halt::TooSlow; }
+            if pace.done(f.round, &f.steps, took).is_err() { break Halt::TooSlow; }
             continue;  // the wait was long: look at the clock and the stop flag again before sending more
         }
         let steps = batch(at, &sizes, &pace);
@@ -296,7 +299,7 @@ fn test(rig: &Rig, t0: Instant, seconds: u64, st: &mut State) -> Result<Halt, vk
         let slot = sent % DEPTH;
         let now = Instant::now();
         rig.send(slot, &steps)?;
-        flying.push_back(Flight { slot, sent: now, steps });
+        flying.push_back(Flight { slot, round: pace.round, sent: now, steps });
         sent += 1;
     };
     // What is in flight was tested too.
@@ -380,7 +383,7 @@ mod tests {
     }
 
     /// A pace that knows both speeds and is held back by nothing but the time.
-    fn known(speed: f64) -> Pace { Pace { speed: [speed; 2], cap: u64::MAX, slow: 0 } }
+    fn known(speed: f64) -> Pace { Pace { speed: [speed; 2], cap: u64::MAX, round: 0, slow: 0 } }
 
     #[test]
     fn steps_write_everything_before_checking_any_and_miss_nothing() {
@@ -452,7 +455,7 @@ mod tests {
             let b = batch(at, &sizes, pace);
             let took = b.iter().map(|s| s.len as f64 / speed[s.verify as usize]).sum::<f64>();
             (longest, last) = (longest.max(took), b.iter().map(|s| s.len).sum());
-            pace.done(&b, Some(took)).unwrap();
+            pace.done(pace.round, &b, Some(took)).unwrap();
             at = b[b.len() - 1].next(&sizes);
         }
         (longest, last)
@@ -474,25 +477,36 @@ mod tests {
         }
     }
 
+    /// Three in flight, the first too long: what the other two say about the old size does not count any more.
+    #[test]
+    fn work_sent_before_an_overrun_does_not_grow_the_next() {
+        let big = vec![Step { len: 256 * MIB, ..Step::FIRST }];
+        let mut p = Pace { speed: [4e9; 2], cap: 512 * MIB, ..Pace::START };
+        let round = p.round;
+        for took in [0.3, 0.07, 0.08] { p.done(round, &big, Some(took)).unwrap(); }
+        assert!(batch(Step::FIRST, &[256 * MIB; 4], &p).iter().map(|s| s.len).sum::<u64>() <= SLICE);
+        assert_eq!(p.depth(Step::FIRST, 3), 1);
+    }
+
     #[test]
     fn unmeasured_time_never_grows_a_submission() {
         let one = |len| vec![Step { len, ..Step::FIRST }];
         let mut p = Pace::START;
-        for bad in [None, Some(0.0), Some(-1.0)] { p.done(&one(SLICE), bad).unwrap(); }
+        for bad in [None, Some(0.0), Some(-1.0)] { p.done(p.round, &one(SLICE), bad).unwrap(); }
         assert_eq!((p.cap, p.speed, p.depth(Step::FIRST, DEPTH)), (SLICE, [0.0; 2], 1));
-        p.done(&one(SLICE), Some(0.01)).unwrap();
+        p.done(p.round, &one(SLICE), Some(0.01)).unwrap();
         let before = (p.cap, p.speed);
         assert_eq!((p.cap, p.depth(Step::FIRST, DEPTH)), (2 * SLICE, DEPTH));
         assert_eq!(p.depth(Step { verify: true, ..Step::FIRST }, DEPTH), 1);  // its speed is not known yet
-        p.done(&one(2 * SLICE), None).unwrap();
+        p.done(p.round, &one(2 * SLICE), None).unwrap();
         assert_eq!((p.cap, p.speed), before);
         // Over the limit: start again, one at a time. The smallest one three times in a row ends the test.
-        p.done(&one(2 * SLICE), Some(0.3)).unwrap();
+        p.done(p.round, &one(2 * SLICE), Some(0.3)).unwrap();
         assert_eq!((p.cap, p.speed, p.depth(Step::FIRST, DEPTH)), (SLICE, [0.0; 2], 1));
-        p.done(&one(SLICE), Some(0.3)).unwrap();
-        p.done(&one(SLICE), Some(0.2)).unwrap();
-        for _ in 0..2 { p.done(&one(SLICE), Some(0.3)).unwrap(); }
-        assert_eq!(p.done(&one(SLICE), Some(0.3)), Err(TooSlow));
+        p.done(p.round, &one(SLICE), Some(0.3)).unwrap();
+        p.done(p.round, &one(SLICE), Some(0.2)).unwrap();
+        for _ in 0..2 { p.done(p.round, &one(SLICE), Some(0.3)).unwrap(); }
+        assert_eq!(p.done(p.round, &one(SLICE), Some(0.3)), Err(TooSlow));
     }
 
     #[test]
@@ -582,7 +596,7 @@ mod tests {
         let chunks: Vec<Buf> = (0..3).map(|_| ctx.buffer(WORDS as u64 * 4, usage, Mem::Host).unwrap()).collect();
         let rig = Rig::new(ctx, chunks, WORDS).unwrap();
         let steps = batch(Step::FIRST, &[WORDS as u64 * 4; 3], &known(1e15));
-        let f = Flight { slot: 2, sent: Instant::now(), steps };
+        let f = Flight { slot: 2, round: 0, sent: Instant::now(), steps };
         let before = ctx::BARRIERS.get();
         rig.send(f.slot, &f.steps).unwrap();
         assert_eq!(ctx::BARRIERS.get() - before, 2 * (PASSES as u32 + 3));  // every stage, the first against earlier submissions
