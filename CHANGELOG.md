@@ -36,6 +36,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   - Presets: every scene that uses the preset has an **Open** link.
   - History also lists the comparisons of a preset with stock and what they found. A trial that ran out, one you took back and a step of the
     guard have a label each.
+  - Switching a proposed change off no longer jumps to its page in Settings.
 - **Autotune and Optimize (Experimental look), options the new page had left out are back:**
   - Autotune: **Explore…** after a fast search (other balances and close calls without a new run; your switches stay), **Use these weights** for
     another balance, **Close calls** (which decision a slightly different weight would change), the launch boost of the proposal, **Full report…**

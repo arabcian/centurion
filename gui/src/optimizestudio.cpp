@@ -367,9 +367,10 @@ void Page::updateBand() {
         head = preset.isEmpty() ? tr("%n setting(s) changed by hand", nullptr, count) : byHand ? tr("%1, changed by hand").arg(preset) : tr("%1 is active").arg(preset);
         sub = tr("%n setting(s) away from stock", nullptr, std::max(off, count));
         if (drift_.isEmpty() && refused_.isEmpty() && !tab_->readbackStale_) sub += tr(", all in place");
-        if (!history_.isEmpty() && history_.first().boot == diagsrc::bootId()) {
+        const auto newest = std::find_if_not(history_.cbegin(), history_.cend(), tunehistory::isVerification);
+        if (newest != history_.cend() && newest->boot == diagsrc::bootId()) {
             static const char *const WHO[] = {"", QT_TR_NOOP("by hand"), QT_TR_NOOP("by Autotune"), QT_TR_NOOP("by a scene"), QT_TR_NOOP("by game mode"), QT_TR_NOOP("at boot"), QT_TR_NOOP("by the guard")};
-            sub += QStringLiteral(" · ") + ago(history_.first().when) + QStringLiteral(", ") + tr(WHO[int(tunehistory::who(history_.first()))]);
+            sub += QStringLiteral(" · ") + ago(newest->when) + QStringLiteral(", ") + tr(WHO[int(tunehistory::who(*newest))]);
         }
     }
     sub = sub.toHtmlEscaped();
