@@ -64,7 +64,9 @@ public:
             one.add(usage ? std::optional<unsigned>(usage->gpu) : std::nullopt,
                     nvml_->clock(0).value_or(0), nvml_->powerMw(), nvml_->temp(),
                     reasons ? std::optional<bool>((*reasons & 0x04) != 0) : std::nullopt, nvml_->clock(2));
-        } else one.add(std::nullopt, 0, std::nullopt, std::nullopt, std::nullopt);
+        } else {
+            one.add(std::nullopt, 0, std::nullopt, std::nullopt, std::nullopt);
+        }
         Q_EMIT measured(one);
     }
 Q_SIGNALS:

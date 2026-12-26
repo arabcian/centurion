@@ -39,7 +39,7 @@ inline QList<Record> parse(const QByteArray &text) {
         const qint64 when = o.value("t").toInteger();
         if (when <= 0 || !o.value("source").isString()) continue;
         Record r{when, o.value("boot").toString(), o.value("op").toString(), o.value("source").toString(), o.value("preset").toString(),
-                 o.value("trial").toString(), o.value("reason").toString(), o.value("ok").toBool(), {}, {}};
+                 o.value("trial").toString(), o.value("reason").toString(), o.value("ok").toBool(), {}, {}, {}};
         for (const auto &v : o.value("changes").toArray()) {
             const QJsonArray c = v.toArray();
             if (c.size() == 3 && c.at(0).isString()) r.changes.append({c.at(0).toString(), c.at(1), c.at(2)});
