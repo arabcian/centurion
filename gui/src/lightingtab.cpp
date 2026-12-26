@@ -55,6 +55,7 @@ using namespace lighting;
 static constexpr double KEY_ASPECT = 0.86;  // key height / column width of the controller matrix
 static constexpr double LOGO_ROWS = 1.4;    // extra space under the grid for the logo
 static constexpr int BRIGHT_DEBOUNCE_MS = 300, MAX_COLORS = 8, MAX_EFFECTS = 64;
+static constexpr int PREVIEW_MS = 60;
 
 static QString keyMapCachePath() {
     return diagsrc::stateDir() + QStringLiteral("/lighting-keymap.json");
@@ -604,7 +605,7 @@ void LightingTab::buildUi() {
     kb_ = new KeyboardView;
     auto *viewControls=new QHBoxLayout;
     animatePreview_=new QCheckBox(tr("Animate draft preview"));
-    animatePreview_->setToolTip(tr("Approximate software animation only. Reactive and host effects remain static; no keyboard commands are sent."));
+    animatePreview_->setToolTip(tr("Shows roughly what the effects do on the keyboard. Ripple and Type lighting answer your key presses there; here some typing is made up. Sound and Aurora effects stay still. Nothing is sent to the keyboard."));
     viewControls->addWidget(animatePreview_);
     viewControls->addStretch(1);
     auto *zoomOut=mini(QStringLiteral("−"),tr("Zoom keyboard out"));
@@ -986,7 +987,7 @@ void LightingTab::buildUi() {
     connect(apply_, &QPushButton::clicked, this, &LightingTab::write);
     connect(reset_, &QPushButton::clicked, this, &LightingTab::factoryReset);
 
-    previewTimer_=new QTimer(this);previewTimer_->setInterval(80);
+    previewTimer_=new QTimer(this);previewTimer_->setInterval(PREVIEW_MS);
     connect(previewTimer_,&QTimer::timeout,this,[this]{if(!pause_->skip())refreshPreview();});
     pause_=new onscreen::PollPause(this,[this]{previewTimer_->stop();},[this]{syncPreviewTimer();});
     connect(animatePreview_,&QCheckBox::toggled,this,[this]{syncPreviewTimer();refreshPreview();});
@@ -1008,7 +1009,7 @@ void LightingTab::hideEvent(QHideEvent *e) {
 void LightingTab::syncPreviewTimer() {
     if(!previewTimer_)return;
     const bool supported=std::any_of(work_.cbegin(),work_.cend(),[](const Effect &e){return lightingpreview::animated(e.type);});
-    if(isVisible() && canEditEffects() && animatePreview_->isChecked() && supported){
+    if(isVisible() && !map_.isEmpty() && animatePreview_->isChecked() && supported){
         if(!previewTimer_->isActive()){previewClock_.start();previewTimer_->start();}
     } else previewTimer_->stop();
 }
@@ -1413,7 +1414,7 @@ void LightingTab::refreshList() {
         if(hasClockwise(e.type))details<<tr("Rotation code: %1").arg(e.clockwise);
         if(e.colorMode==ColorList)details<<tr("Colors: %1").arg(e.colors.size());
         if(needsHost(e.type))details<<tr("Host effect — kept unchanged; software animation unavailable.");
-        else if(!lightingpreview::animated(e.type)&&e.type!=Static)details<<tr("Reactive effect — static preview only.");
+        else if(e.type==Ripple||e.type==TypeLighting)details<<tr("Lights up when you press a key; the animation makes up some typing.");
         if(!details.isEmpty())it->setToolTip(details.join(QLatin1Char('\n')));
         list_->addItem(it);
     }
@@ -1522,12 +1523,13 @@ void LightingTab::refreshPreview() {
                     c=QColor::fromRgbF(between(from.redF(),to.redF()),between(from.greenF(),to.greenF()),between(from.blueF(),to.blueF()));
                 }
                 else c=QColor::fromHsvF(frame.hue,.75,.92);
-                if(c.isValid())c=QColor::fromRgbF(c.redF()*frame.brightness,c.greenF()*frame.brightness,c.blueF()*frame.brightness);
+                // In whole steps: a key that looks the same as in the frame before is not painted again.
+                if(c.isValid())c=QColor::fromRgb(qRound(c.redF()*frame.brightness*255),qRound(c.greenF()*frame.brightness*255),qRound(c.blueF()*frame.brightness*255));
             } else if (e.colorMode == ColorList && !e.colors.isEmpty()) c = e.colors[n % std::max<qsizetype>(1, e.type == Static ? 1 : e.colors.size())];
             else c = QColor::fromHsv(int(position*360.)%360,190,235);
             if(!c.isValid())c=Qt::black;
             colors.insert(k, c);  // later effects draw over earlier ones
-            if (e.type != Static) animated.insert(k); else animated.remove(k);
+            if (e.type != Static && !moving) animated.insert(k); else animated.remove(k);  // the mark is for keys that stand still here
         }
     }
     kb_->setPreview(colors, animated);

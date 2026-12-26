@@ -9529,6 +9529,10 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <source>Nothing has been applied since Centurion started. The result of each step appears here.</source>
             <translation>Centurion açıldığından beri bir şey uygulanmadı. Her adımın sonucu burada görünür.</translation>
         </message>
+        <message><source>Rejected or unconfirmed options</source><translation>Reddedilen veya doğrulanmayan seçenekler</translation></message>
+        <message><source>Rejected or unconfirmed: %1…</source><translation>Reddedilen veya doğrulanmayan: %1…</translation></message>
+        <message><source>Click for the reasons</source><translation>Nedenleri için tıklayın</translation></message>
+        <message><source>Why it was rejected…</source><translation>Neden reddedildi…</translation></message>
     </context>
     <context>
         <name>SleepPage</name>
@@ -10378,6 +10382,8 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
             <source>Safe mode</source>
             <translation>Güvenli Mod</translation>
         </message>
+        <message><source>No active scene</source><translation>Etkin sahne yok</translation></message>
+        <message><source>Max</source><translation>Azami</translation></message>
     </context>
     <context>
         <name>prewrite</name>
@@ -36276,6 +36282,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Unknown (%1)</source>
             <translation>Bilinmeyen (%1)</translation>
         </message>
+    <message>
+        <source>Shows roughly what the effects do on the keyboard. Ripple and Type lighting answer your key presses there; here some typing is made up. Sound and Aurora effects stay still. Nothing is sent to the keyboard.</source>
+        <translation>Efektlerin klavyede yaklaşık olarak ne yaptığını gösterir. Halka dalga ve Yazarken ışık klavyede tuşlara basınca çalışır; burada örnek tuş vuruşları gösterilir. Ses ve Aurora efektleri sabit kalır. Klavyeye hiçbir şey gönderilmez.</translation>
+    </message>
+    <message>
+        <source>Lights up when you press a key; the animation makes up some typing.</source>
+        <translation>Tuşa basınca yanar; animasyon örnek tuş vuruşları gösterir.</translation>
+    </message>
 </context>
     <context>
         <name>sceneicons</name>
@@ -50477,5 +50491,9 @@ Yalnızca sorunsuz çalıştığını gördüğünüz ayarları kullanın. Bilgi
             <source>%1 h %2 min</source>
             <translation>%1 sa %2 dk</translation>
         </message>
+</context>
+<context>
+    <name>TrayMenu</name>
+        <message><source>Back</source><translation>Geri</translation></message>
 </context>
 </TS>
