@@ -24,6 +24,8 @@ PR #58 sonrası kırmızı olan Rust testi ve clippy, PR #60 ile experimental'de
 3. **Eski indeksli açılış profili sessizce uygulanmıyor (NV-40).** Autoload hata verir ama GUI hâlâ ★ gösterir.
 4. **NVIDIA sayfasında ölçümler (NV-25/26).** `runtime_status` olmayan masaüstünde veya iki NVIDIA kartta
    ölçüm hiç gösterilmez. Kart %0 kullanımdaysa ölçümler 10 saniyede bir yenilenir, Blackwell sıcaklık akışı durur.
+   *İkinci kısım aynı gün düzeltildi: sayfa açıkken boştaki kart da normal aralıkla okunur; sürücü, sayfadan çıkınca veya
+   pencere küçültülünce bırakılır.*
 5. **Açılıştan sonra ilk Trial reddedilir.** Core cap kaydı yoksa önce Reset Curve istenir (bilinçli kural).
 6. **Eski profiller test rozeti almaz.** `gpu_uuid` olmayan profil için yeniden kaydetmek gerekir.
 

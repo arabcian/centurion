@@ -68,6 +68,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   took its own offset for another program's and refused every later profile and scene until Reset All.
 - **A scene with the GPU curve on Reset** also takes back the VRAM offset, and **a scene chosen while a GPU trial apply runs** waits for the trial
   to end instead of dropping its curve. If you press Keep, your settings stay.
+- **The gauges of the open NVIDIA page keep running while the graphics card is idle.** At 0 % load they moved only every ten seconds or more,
+  hotspot and video memory temperature went to "—" and the PowerMizer box stayed grey until Read Curve. The page now lets the driver go when
+  you leave it or minimize the window.
+- **Read Curve no longer switches "Show live V/F" off**, and the PowerMizer box comes back right after a write.
+- **Keep, pressed right after choosing a scene,** also holds when the trial ends before the scene's GPU curve is due. The scene replaced the kept
+  settings before.
 - **The NVIDIA page shows what a scene has set** while it is open, instead of the values typed in before. Unsaved edits stay.
 - **Switching between two capped GPU curves:** the old curve no longer runs for a moment under the new, higher core cap.
 - **`nvcurve snapshot restore`** brings back the core curve only. A snapshot taken under a VRAM offset could not be restored above +1000 MHz, and

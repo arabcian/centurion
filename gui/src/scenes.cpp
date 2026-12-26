@@ -35,6 +35,7 @@
 #include "ryzentab.h"
 #include "ryzenadvanced.h"
 #include "sysinfo.h"
+#include "trialbar.h"
 #include "userhelper.h"
 #include <algorithm>
 #include <utility>
@@ -3058,6 +3059,7 @@ void SceneEngine::finish() {
         gpuDeferAuto_ = autoApply_;
         gpuDeferTrigger_ = trigger_;
         gpuDeferBusyRetries_ = gpuDeferTrialWaits_ = gpuDeferSleepWaits_ = 0;
+        gpuDeferSince_ = TrialBar::nowMs();
         gpuDefer_->start(GPU_DEFER_MS);
     }
     if (published && rule.held()) { ruleOwner_ = rule; ruleOwnerGeneration_ = transactionId_; }
@@ -3262,7 +3264,8 @@ void SceneEngine::gpuDeferredFire() {
         return;
     }
     if (gpuDeferAuto_ && (gameSessions() > 0 || gameStarting() || gameSceneActive())) { report(true, tr("dropped, a game started")); return; }
-    if (gpuDeferTrialWaits_ && win_->nvidia() && win_->nvidia()->trialKept()) {
+    // Kept while this curve waited, whether the trial ended before the delay was over or held the curve back.
+    if (win_->nvidia() && (win_->nvidia()->trialKeptSince(gpuDeferSince_) || (gpuDeferTrialWaits_ && win_->nvidia()->trialKept()))) {
         report(true, tr("skipped (you kept the GPU settings under trial)"));
         return;
     }

@@ -393,6 +393,7 @@ private:
     QString gpuDeferProfile_, gpuDeferScene_;
     bool gpuDeferAuto_ = false;
     int gpuDeferBusyRetries_ = 0, gpuDeferTrialWaits_ = 0, gpuDeferSleepWaits_ = 0;
+    qint64 gpuDeferSince_ = 0;  // TrialBar::nowMs() when the curve was put off
     QString gpuDeferTrigger_;  // trigger_ of the apply that left the GPU curve pending
     QTimer *gpuDefer_ = nullptr;
 

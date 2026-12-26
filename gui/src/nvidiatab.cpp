@@ -640,18 +640,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     liveButton_->setToolTip(tr("Driver voltage when available. Otherwise rings show estimated matches on the last readback."));
     liveLabel_ = lbl(QString(), theme::OK, true);
     connect(liveButton_, &QPushButton::toggled, this, [this](bool on) {
-        if (!on) {
-            if (voltageJob_) {
-                auto *job = voltageJob_;
-                voltageJob_ = nullptr;
-                ++voltageToken_;
-                if (job->state() == QProcess::NotRunning) job->deleteLater();
-                else job->kill();
-            }
-            vf_->setLivePoints({});
-            liveLabel_->clear();
-            return;
-        }
+        if (!on) { pauseLive(); return; }
         liveRefused_ = false;
         if (!liveReady()) {
             liveRefused_ = true;
@@ -662,7 +651,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         voltageFailures_ = 0;
         updateClock();
     });
-    // Only a click changes the wish: hiding the page or reading the curve also unchecks the button.
+    // Only a click changes the wish: hiding the page or a write that failed also unchecks the button.
     connect(liveButton_, &QPushButton::clicked, this, [this](bool on) { liveWanted_ = on || liveRefused_; });
     probeResult_ = lbl(QString(), theme::INFO);
     probeBtn_ = new QPushButton(tr("Measure SM clock"));
@@ -912,7 +901,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         runHelper({{"op", "reset_all"}}, "Everything is back to stock.", "Reset All incomplete",
                   [this](bool ok, const QJsonObject &reply) {
                       clearReleasedLocks(reply);  // partial results: clear only what the helper verified
-                      if (ok) { ++trialId_; trial_->cancel(); }
+                      if (ok) { ++trialId_; managedTrialKept_ = false; trial_->cancel(); }
                       if (ok) {  // the helper released the locks and the cap: the boxes must say so too
                           coreCapSpin_->setValue(0);
                           profiles_->setCurrentIndex(-1);
@@ -1189,7 +1178,7 @@ void NvidiaTab::applyStats(quint64 generation, const NvidiaStatusSample &s) {
     setMetric(power_, "Power", s.power ? QStringLiteral("%1 W").arg(*s.power / 1000.0, 0, 'f', 1) : QStringLiteral("— W"));
     clockMHz_ = s.clock;
     updateClock();
-    if (s.available && (!s.usage || s.usage->gpu != 0) && liveWanted_ && !liveButton_->isChecked() && liveReady()) liveButton_->setChecked(true);
+    if (s.available) resumeLive();
     setMetric(memClock_, "Mem Clock", s.memClock ? QStringLiteral("%1 MHz").arg(*s.memClock) : QStringLiteral("— MHz"));
     const QString t = s.reasons ? throttleText(heldReasons(*s.reasons, s.usage ? std::optional(s.usage->gpu) : std::nullopt, s.power, s.limit)) : QString();
     const QString before = throttle_->text();
@@ -1200,16 +1189,9 @@ void NvidiaTab::applyStats(quint64 generation, const NvidiaStatusSample &s) {
     if (s.available && !s.tempsAvailable && !s.blackwell)
         for (QLabel *l : {hotspot_, vram_})
             l->setToolTip(tr("NvAPI unavailable for this user — `sudo nvcurve sensors` reads it as root"));
-    const bool idle = s.available && s.usage && s.usage->gpu == 0;
-    // Release idle driver sessions and allow runtime suspend. An awake card
-    // will be sampled again after the quiet interval, never forcibly woken.
-    if (idle) {
-        stopLive();
-        stopSensorStream();
-        closeStats();
-        statsBackoff_.start();
-        pmRefreshPending_ = true;
-    } else if (s.blackwell && !sensorStream_ && !retiringSensorStream_ && !streamFailed_) startSensorStream();
+    // An idle card (0 %) is sampled like a busy one: these are the gauges of the open page. Leaving the page or
+    // minimizing the window closes the driver sessions, and a card that sleeps by then is never woken to be read.
+    if (s.blackwell && !sensorStream_ && !retiringSensorStream_ && !streamFailed_) startSensorStream();
     if (s.blackwell && !sensorStream_ && QDateTime::currentMSecsSinceEpoch() - streamAt_ >= 5000) {
         setMetric(hotspot_, "Hotspot", QStringLiteral("— °C"));
         setMetric(vram_, "VRAM", QStringLiteral("— °C"));
@@ -1376,13 +1358,16 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
         if (done) QTimer::singleShot(0, this, [done, why] { done(false, QJsonObject{{"error",why}}); });
         return false;
     }
-    stopLive();
-    stopSensorStream();
-    closeStats();
-    pmRefreshPending_ = true;
+    const QString op = payload.value("op").toString();
+    pauseLive();
+    // Reading the curve changes nothing on the card: the gauges and the PowerMizer box stay as they are.
+    if (op != QStringLiteral("read_gpu_curve")) {
+        stopSensorStream();
+        closeStats();
+        pmRefreshPending_ = true;
+    }
     clearCurveHistory();
     setBusy(true);
-    const QString op = payload.value("op").toString();
     const auto requestId = payload.value("request_id").toString();
     const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !requestId.isEmpty() &&
         (op == QStringLiteral("apply_gpu_offsets") || op == QStringLiteral("apply_named_profile") || op == QStringLiteral("reset_gpu_curve"));
@@ -1436,6 +1421,10 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
         if (!alive) return;
         restoringCurve_ = false;
         clearCurveHistory();
+        if (busy_) return;  // `done` started the next operation
+        if (liveReady()) resumeLive();
+        else stopLive();
+        pollStats();  // now, not at the next tick: the PowerMizer box waits for this sample
     };
     // 120 s for the password and the helper's own limit of 180 s.
     const bool writes = op == QStringLiteral("keep_gpu_trial") || apply || op.startsWith(QStringLiteral("reset_")) ||
@@ -1931,6 +1920,7 @@ void NvidiaTab::startTrial(const QString &requestId) {
             checkTrialResult(id); return;
         }
         const bool keep = decision == TrialBar::Decision::Keep;
+        if (keep) keepPressedAt_ = TrialBar::nowMs();
         const QJsonObject payload{{"op",keep ? QStringLiteral("keep_gpu_trial") : QStringLiteral("reset_gpu_curve")},
                                   {"origin","trial"},{"trial_request_id",trialRequestId_}};
         runHelper(payload, QString(), tr("Trial decision failed"),
@@ -1981,6 +1971,7 @@ bool NvidiaTab::trialActive() const {
     return state=="active" || state=="pending" || state=="restoring";
 }
 bool NvidiaTab::trialKept() const { return managedTrialKept_; }
+bool NvidiaTab::trialKeptSince(qint64 ms) const { return managedTrialKept_ && keepPressedAt_ >= ms; }
 
 void NvidiaTab::resetCurve(Told done) { resetCurveImpl(false, done); }
 void NvidiaTab::resetCurveImpl(bool fromTrial, const Told &done) {
@@ -2008,6 +1999,7 @@ void NvidiaTab::resetCurveImpl(bool fromTrial, const Told &done) {
         }
         curveReadbackValid_ = false;
         ++trialId_;
+        managedTrialKept_ = false;  // what was kept is gone
         trial_->cancel();
         flatFrom_ = -1;
         profiles_->setCurrentIndex(-1);
@@ -2403,6 +2395,24 @@ bool NvidiaTab::liveReady() const {
 void NvidiaTab::stopLive() {
     liveButton_->setChecked(false);
     liveLabel_->clear();
+}
+
+/// Takes the marks off the graph and ends a running voltage query. The button keeps its state.
+void NvidiaTab::pauseLive() {
+    if (voltageJob_) {
+        auto *job = voltageJob_;
+        voltageJob_ = nullptr;
+        ++voltageToken_;
+        if (job->state() == QProcess::NotRunning) job->deleteLater();
+        else job->kill();
+    }
+    vf_->setLivePoints({});
+    liveLabel_->clear();
+}
+
+/// The live view is on whenever it is wanted and the curve on screen is the card's own.
+void NvidiaTab::resumeLive() {
+    if (liveWanted_ && !liveButton_->isChecked() && liveReady()) liveButton_->setChecked(true);
 }
 
 void NvidiaTab::updateClock(bool probe) {

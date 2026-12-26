@@ -49,6 +49,8 @@ public:
     bool trialActive() const;
     /// The last trial apply ended with Keep.
     bool trialKept() const;
+    /// Keep was pressed at `ms` (TrialBar::nowMs()) or later, and what was kept is still the last write of this page.
+    bool trialKeptSince(qint64 ms) const;
     /// A scene wrote or reset the GPU curve: show it, unless the editor holds unsaved changes.
     void curveWrittenByScene();
     /// Tray quick-apply: apply a saved profile by name (no JSON rewrite).
@@ -165,6 +167,8 @@ private:
     QLabel *usage_, *state_, *probeResult_;
     QPushButton *probeBtn_;
     void stopLive();
+    void pauseLive();
+    void resumeLive();
     void showCoverageHistory();
     QLabel *temp_, *power_, *clock_, *memClock_, *hotspot_, *vram_, *throttle_;
     QComboBox *powerMizer_ = nullptr;
@@ -238,6 +242,7 @@ private:
     void revertTrial(quint64 id);
     void checkTrialResult(quint64 id, int attempt = 0);
     bool managedTrialKept_ = false;
+    qint64 keepPressedAt_ = 0;  // TrialBar::nowMs()
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
     void clearReleasedLocks(const QJsonObject &reply);
     void resetCurveImpl(bool fromTrial, const Told &done = {});
