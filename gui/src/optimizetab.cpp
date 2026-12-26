@@ -5118,8 +5118,16 @@ void OptimizeTab::returnToBootDefaults() {
 QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject &reply) {
     const QString name = reply.value("preset").toString(request.value("name").toString(request.value("preset").toString()));
     QStringList lines;
-    for (const auto field : {"error", "state_error"})
-        if (!reply.value(field).toString().isEmpty()) lines << reply.value(field).toString();
+    const bool blocked = tuneissues::restoreBlocked(reply);
+    if (blocked) {
+        const QString old = reply.value("previous_preset").toString(request.value("previous_preset").toString());
+        if (!old.isEmpty()) lines << tr("Previous preset: %1").arg(old);
+        if (!name.isEmpty()) lines << tr("Requested preset: %1").arg(name);
+        lines << (request.value("replace").toBool()
+            ? tr("The new preset leaves out settings changed earlier. Centurion could not restore all their original values, so it stopped before applying the new preset.")
+            : tr("Centurion could not restore all selected settings before applying the changes."));
+    } else if (!reply.value("error").toString().isEmpty()) lines << reply.value("error").toString();
+    if (reply.value("state_error").isString()) lines << reply.value("state_error").toString();
     if (reply.contains("rolled_back"))
         lines << (reply.value("rolled_back").toBool() ? tr("Changes rolled back.") : tr("Rollback incomplete. Check the current values."));
     const auto add = [&](const QJsonObject &item, const QString &why) {
@@ -5146,12 +5154,38 @@ QString OptimizeTab::issueDetails(const QJsonObject &request, const QJsonObject 
         entry << why;
         lines << entry.join('\n');
     };
-    auto results = reply.value("results").toArray();
-    for (const auto &item : reply.value("restored").toObject().value("per_key").toArray()) results.append(item);
-    for (const auto &item : results) {
-        const auto why = tuneissues::reason(item.toObject());
-        if (!why.isEmpty()) add(item.toObject(), why);
+    const auto restore = [&](const QJsonObject &summary, const QString &phase) {
+        QStringList problems;
+        for (const auto &item : summary.value("per_key").toArray()) {
+            const auto row = item.toObject();
+            const auto why = tuneissues::restoreReason(row);
+            if (why.isEmpty()) continue;
+            const auto key = row.value("key").toString();
+            const auto *setting = this->row(key);
+            const auto label = setting && !setting->label.isEmpty() ? setting->label + " (" + key + ")" : key;
+            problems << label + "\n" + why;
+        }
+        for (const auto &item : summary.value("errors").toArray()) {
+            const auto e = item.toObject();
+            problems << (item.isString() ? item.toString() : e.value("key").toString() + ": " + e.value("error").toString());
+        }
+        if (problems.isEmpty() && summary.value("deferred").toInt() > 0)
+            problems << tr("Deferred targets: %1. This helper did not identify the settings.").arg(summary.value("deferred").toInt());
+        if (!problems.isEmpty()) lines << phase + "\n" + problems.join("\n\n");
+    };
+    restore(reply.value("restored").toObject(), tr("Restoring original settings"));
+    for (const auto &item : reply.value("results").toArray()) {
+        const auto result = item.toObject();
+        if (result.contains("per_key") || result.contains("errors")) {
+            restore(result, tr("Restoring original settings"));
+            continue;
+        }
+        const auto why = tuneissues::reason(result);
+        if (!why.isEmpty()) add(result, why);
     }
+    restore({{"per_key", reply.value("rollback_per_key")}, {"errors", reply.value("rollback_errors")}},
+            tr("Rolling back the attempted change"));
+    if (blocked) lines << tr("After resolving the issue, retry Apply. To discard all current tuning instead, use Back to stock → Everything Centurion changed. Check the restore result before trying another preset.");
     for (const auto &item : reply.value("dropped").toArray())
         add(item.toObject(), tr("Excluded from approval: %1").arg(tuneissues::reason(item.toObject())));
     QJsonArray omitted = reply.value("approval_omitted_keys").toArray();
@@ -5319,11 +5353,19 @@ void OptimizeTab::showTransactionJournal() {
     table->setHorizontalHeaderLabels({tr("Transaction"),tr("Time"),tr("Operation"),tr("Setting"),tr("Requested"),tr("Result"),tr("Helper reply"),tr("Boot ID"),tr("Helper receipt")});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers); table->setSelectionBehavior(QAbstractItemView::SelectRows);
     auto add = [&](const QJsonObject &tx, const QString &key, const QJsonValue &requested, const QJsonObject &receipt, const QString &result) {
-        const QStringList cells{tx.value("id").toString(), tx.value("started").toString(), tx.value("op").toString(),key,
+        QString operation = tx.value("op").toString();
+        if (tx.contains("preset")) operation += " · " + tx.value("preset").toString();
+        if (tx.value("failure_stage") == "restore_previous") operation += tr(" · original settings blocked the switch");
+        if (tx.contains("rolled_back")) operation += tx.value("rolled_back").toBool() ? tr(" · rolled back") : tr(" · rollback incomplete");
+        const QStringList cells{tx.value("id").toString(), tx.value("started").toString(), operation,key,
             requested.isUndefined() || requested.isNull() ? QStringLiteral("—") : tuningview::valueText(requested), result, tx.value("reply").toString(), tx.value("boot").toString(),
             profilediff::display(receipt)};
         const int row = table->rowCount(); table->insertRow(row);
-        for (int c = 0; c < cells.size(); ++c) table->setItem(row,c,new QTableWidgetItem(cells.at(c)));
+        for (int c = 0; c < cells.size(); ++c) {
+            auto *item = new QTableWidgetItem(cells.at(c));
+            item->setToolTip(cells.at(c).toHtmlEscaped());
+            table->setItem(row, c, item);
+        }
     };
     if (data) for (qsizetype i = data->size(); i > 0; --i) {
         const auto tx = data->at(i-1).toObject(); const auto requested = tx.value("requested").toObject();
@@ -5368,7 +5410,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         if (unreached) unreached(privileged::coSearchUnavailable());
         return;
     }
-    const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && (op == "apply" || op == "restore" || op == "restore_keys" || op == "restore_defaults" || op == "set_boot");
+    const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && (op == "apply" || op == "apply_preset" || op == "restore" || op == "restore_keys" || op == "restore_defaults" || op == "set_boot");
     const QString path = tracked ? tuneJournalPath() : QString();
     QJsonObject tx;
     bool journaled = false;
@@ -5383,6 +5425,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         for (const auto &key : keys) if (key.isString()) requested.insert(key.toString(),QJsonValue::Null);
         tx = QJsonObject{{"id",QUuid::createUuid().toString(QUuid::WithoutBraces)}, {"op",op}, {"started",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
             {"boot",diagsrc::bootId()}, {"requested",requested}, {"reply","pending"}};
+        if (op == "apply_preset") tx.insert("preset", req.value("preset"));
         journaled = !path.isEmpty() && QDir().mkpath(QFileInfo(path).absolutePath()) && tunejournal::store(path,tx,false);
         // Do not disable recovery because a user-local evidence file is broken.
         // No nested event loop between the resource check and helper dispatch.
@@ -5391,12 +5434,20 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
     if (!studio_) showStatus(what + "…" + (tracked && !journaled ? tr(" · transaction journal unavailable") : QString()),
         tracked && !journaled ? theme::WARN : theme::MUTED, 0);
     QJsonObject snapshot = req;
+    snapshot["previous_preset"] = state_.value("preset");
     if (op == "apply_preset") snapshot["values"] = presetObject(req.value("preset").toString()).value("values");
     privileged::runUntilExit(helperForOp(op), req, this, [this, snapshot, what, then, unreached, tx, path, journaled, tracked, op](const privileged::Result &r) mutable {
         if (tracked && !journaled) QMessageBox::warning(this,tr("Optimization Transaction Journal"),tr("Could not record this transaction. The existing journal was preserved."));
         if (journaled) {
             QJsonArray receipts;
             const auto results = r.json.value("results").toArray();
+            if (tuneissues::restoreBlocked(r.json)) tx.insert("failure_stage", "restore_previous");
+            if (r.json.contains("rolled_back")) tx.insert("rolled_back", r.json.value("rolled_back"));
+            for (const auto &row : r.json.value("restored").toObject().value("per_key").toArray()) {
+                auto receipt = tunejournal::receipt(row.toObject());
+                receipt["phase"] = "restore";
+                receipts.append(receipt);
+            }
             for (const auto &v : results) if (v.isObject()) {
                 const auto o = v.toObject();
                 receipts.append(tunejournal::receipt(o));
@@ -5404,7 +5455,11 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
                     if (row.isObject()) receipts.append(tunejournal::receipt(row.toObject()));
             }
             if (op == "restore_defaults") for (const auto &v : r.json.value("applied").toArray()) if (v.isObject()) receipts.append(tunejournal::receipt(v.toObject()));
-            for (const auto &v : r.json.value("rollback_per_key").toArray()) receipts.append(tunejournal::receipt(v.toObject()));
+            for (const auto &v : r.json.value("rollback_per_key").toArray()) {
+                auto receipt = tunejournal::receipt(v.toObject());
+                receipt["phase"] = "rollback";
+                receipts.append(receipt);
+            }
             tx.insert("receipts",receipts);
             tx.insert("finished",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
             tx.insert("reply",!r.reached ? "unknown" : r.ok() ? "reported_ok" : "reported_failure");
@@ -5421,11 +5476,11 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
         } else {
             if (r.json.contains("state")) state_ = r.json.value("state").toObject();
             if (r.json.contains("boot")) boot_ = r.json.value("boot").toObject();
-            if (!unreached && (op == "preset_save" || (studio_ && (op == "apply" || op == "apply_preset" || op == "set_boot")))) {
+            if (!unreached && (op == "preset_save" || (studio_ && (op == "apply" || op == "apply_preset" || op == "set_boot" || op == "restore" || op == "restore_keys")))) {
                 const auto details = issueDetails(snapshot, r.json);
                 if (!details.isEmpty()) {
                     lastIssues_ = what + "\n\n" + details;
-                    if (!r.ok() || !r.json.value("dropped").toArray().isEmpty())
+                    if (!r.ok() || op == "restore" || op == "restore_keys" || !r.json.value("dropped").toArray().isEmpty())
                         tuneissues::show(this, what, details);
                     if (studio_ && op == "preset_save")
                         studio_->say((r.ok() ? tr("Approved with exclusions.") : tr("Approval failed.")).toHtmlEscaped()

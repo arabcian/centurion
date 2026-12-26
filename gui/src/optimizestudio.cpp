@@ -752,7 +752,8 @@ void Page::written(const QJsonObject &reply, const Shown &shown, bool tried) {
     for (const auto &v : reply.value("restored").toObject().value("per_key").toArray()) results.append(v);
     for (const auto &v : results) {
         const QJsonObject row = v.toObject();
-        const QString key = row.value("key").toString(), why = tuneissues::reason(row);
+        const QString key = row.value("key").toString(), why = row.contains("restored")
+            ? tuneissues::restoreReason(row) : tuneissues::reason(row);
         if (!key.isEmpty() && !why.isEmpty()) refused_.insert(key, why);
     }
     for (const auto field : {"approval_omitted_keys", "storage_omitted_keys"})
@@ -763,6 +764,7 @@ void Page::written(const QJsonObject &reply, const Shown &shown, bool tried) {
     if (reply.contains("rolled_back") || !reply.value("ok").toBool() || reply.value("state_error").isString()) {
         const bool incomplete = reply.contains("rolled_back") && !reply.value("rolled_back").toBool();
         say((incomplete ? tr("Rollback incomplete. Check the values and use “Back to stock”.")
+             : tuneissues::restoreBlocked(reply) ? tr("Could not restore previous settings. The new values were not applied.")
              : reply.contains("rolled_back") ? tr("Apply failed. Changes rolled back.")
              : tr("Apply failed. Check the results before retrying.")).toHtmlEscaped() + details, theme::DANGER, 0);
         refreshed();

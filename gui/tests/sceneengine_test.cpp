@@ -960,6 +960,14 @@ int sceneEngineTest(int argc, char **argv) {
         for (const auto &request : needed) steps << request.step;
         CHECK(steps == QStringList({"Firmware limits", "CPU curve", "CPU curve", "Fan curve", "Command",
                                     "Hook · before", "Hook · after", "Hook · exit"}));
+        const QJsonObject failure{{"ok", false}, {"rolled_back", false}, {"failure_stage", "restore_previous"},
+            {"previous_preset", "A"}, {"restored", QJsonObject{{"per_key", QJsonArray{QJsonObject{{"key","pci.latency_timer"}, {"deferred", 1}}}},
+                {"errors", QJsonArray{QJsonObject{{"key","vm.swappiness"},{"error","original refused"}}}}}},
+            {"rollback_errors", QJsonArray{QJsonObject{{"key","cpu.epp"},{"error","rollback refused"}}}}};
+        const auto details = window.optimize_->issueDetails({{"op","apply_preset"},{"preset","B"},{"replace",true}}, failure);
+        CHECK(details.contains("Previous preset: A") && details.contains("Requested preset: B"));
+        CHECK(details.contains("original refused") && details.contains("rollback refused") && details.contains("pci.latency_timer"));
+        CHECK(details.contains("Rollback incomplete") && details.contains("Back to stock"));
         QString stopped;
         window.optimize_->approveNext(0, {{"Mine", OptimizeTab::presetObject("Mine")}}, {},
             [&](const QString &why) { stopped = why; });

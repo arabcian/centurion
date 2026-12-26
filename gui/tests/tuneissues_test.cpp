@@ -15,6 +15,14 @@ int main(int argc, char **argv) {
     check(!reason({{"ok", true}, {"refused", 3}}).isEmpty());
     check(!reason({{"ok", true}, {"readback_missing", 1}}).isEmpty());
     check(reason({{"ok", false}, {"mismatch", QJsonArray{"expected 42"}}}).contains("expected 42"));
+    check(restoreBlocked({{"error", "could not restore obsolete settings before replacement"}}));
+    check(restoreBlocked({{"failure_stage", "restore_previous"}, {"rolled_back", false}}));
+    check(!restoreBlocked({{"ok", false}, {"rolled_back", true}, {"results", QJsonArray{}}, {"restored", QJsonObject{}}}));
+    const auto pci = restoreReason({{"key", "pci.latency_timer"}, {"deferred", 1}, {"readback_missing", 1},
+        {"deferred_devices", QJsonArray{QJsonObject{{"pci", "0000:08:00.6"}, {"runtime", "suspended"}, {"audio", true}}}}});
+    check(pci.contains("0000:08:00.6") && pci.contains("Play sound") && !pci.contains("could not be verified"));
+    check(restoreReason({{"deferred", 1}, {"policy_skipped", 1}}).contains("Bluetooth"));
+    check(restoreReason({{"ok", true}, {"deferred", 0}}).isEmpty());
     const auto lines = conflicts({QJsonObject{{"kind", "power"}, {"message", "EPP <performance>"}},
                                   QJsonObject{{"kind", "swap"}, {"message", "disk priority"}}});
     check(lines == QStringList{"[power] EPP <performance>", "[swap] disk priority"});

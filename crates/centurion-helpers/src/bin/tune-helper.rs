@@ -724,6 +724,21 @@ fn apply_values(st: &mut State, values: &Map<String, Value>, game: bool) -> (Vec
     apply_values_checked(st, values, game, None, &StorageStamps::new())
 }
 
+// PCIe functions often hardwire the legacy latency byte to 00. Do not leave a
+// new restore obligation for a successful write that demonstrably did nothing.
+// Keep every older original, game layer, ambiguous write and unavailable device.
+fn forget_unchanged_latency(st: &mut State, written: &std::collections::HashSet<PathBuf>,
+                            read: impl Fn(&Path) -> Option<String>) {
+    if written.is_empty() || st.game.is_some() { return; }
+    st.baseline.retain(|(k, p, original)| {
+        !(k == "pci.latency_timer" && original == "00" && written.contains(p)
+          && read(p).as_deref() == Some("00"))
+    });
+    if !st.baseline.iter().any(|(k, _, _)| k == "pci.latency_timer") {
+        st.origins.remove("pci.latency_timer");
+    }
+}
+
 fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                         replacement: Option<&ReplaceSnapshot>, approved_storage: &StorageStamps) -> (Vec<Value>, bool) {
     let combined = match centurion_helpers::scx::combine(values, centurion_helpers::scx::current().as_deref()) {
@@ -761,6 +776,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
     let mut recorded: std::collections::HashSet<PathBuf> = st.baseline.iter().map(|(_, p, _)| p.clone()).collect();
     // (result index, tunable, file, value it should hold): read back once all rows are written.
     let mut verify = Vec::new();
+    let mut fresh_latency = std::collections::HashSet::new();
     // Table order except for paired GC intervals: pstate first, hot-plug last.
     let order = match gc_sleep_order(values, tune::files) {
         Ok(order) => order,
@@ -924,7 +940,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                 }
             }
         }
-        for (f, data, _fresh) in todo {
+        for (f, data, fresh) in todo {
             let result = if tune::scoped_storage(t) {
                 // A dynamic slot may have moved since planning. Never silently
                 // follow its new device or apply to a target no longer in the row.
@@ -935,6 +951,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             match result {
                 Ok(()) => {
                     written += 1;
+                    if fresh && !game && t.key == "pci.latency_timer" { fresh_latency.insert(f.clone()); }
                     checks.push((f.clone(), data.clone()));
                     if !game { if let Some(g) = st.game.as_mut() { g.fresh.remove(&f); g.prev.retain(|(_, q, _)| *q != f); } }
                 }
@@ -1006,8 +1023,13 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
     // A later row may deliberately overwrite a file an earlier one wrote (per-CCD rows follow the global
     // row): only the last row to write a file is judged by what it reads back.
     let verify = last_writes(&verify, &mut results);
-    if !verify.is_empty() {
+    if !verify.is_empty() || !fresh_latency.is_empty() {
         std::thread::sleep(VERIFY_SETTLE);
+        if !fresh_latency.is_empty() {
+            if let Some(t) = tune::find("pci.latency_timer") {
+                forget_unchanged_latency(st, &fresh_latency, |p| tune::baseline_value(t, p));
+            }
+        }
         let mut bad: std::collections::BTreeMap<usize, Vec<String>> = std::collections::BTreeMap::new();
         for Readback { row: i, tunable: t, path: f, expected: data, stamp } in verify {
             let live = checked_readback(t, f, stamp.as_ref());
@@ -1136,7 +1158,24 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
     // The daemon comes back with the affinity it would have fought (only if we stopped it).
     // irqbalance resume belongs after state.baseline has dropped the last pinned IRQ entry.
     // Restarting here would race a still-active per-device pin.
-    RestoreReport::new(items, evidence, errs)
+    let mut report = RestoreReport::new(items, evidence, errs);
+    // A deferral is deliberately not a hard write error. Supply the exact PCI
+    // function without opening config space or waking the device for diagnostics.
+    for row in &mut report.per_key {
+        if row["key"] != "pci.latency_timer" || row["deferred"] == 0 { continue; }
+        let devices: Vec<Value> = items.iter().zip(&report.evidence).filter_map(|((k, f, _), result)| {
+            if k != "pci.latency_timer" || *result != RestoreEvidence::Deferred { return None; }
+            let dev = f.parent()?;
+            let id = dev.file_name()?.to_str()?;
+            if !dev.starts_with("/sys/devices") || id.len() != 12 ||
+                !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.') { return None; }
+            let status = std::fs::read_to_string(dev.join("power/runtime_status")).unwrap_or_default();
+            let audio = std::fs::read_to_string(dev.join("class")).is_ok_and(|v| v.starts_with("0x0403"));
+            Some(json!({"pci":id, "runtime":status.trim(), "audio":audio}))
+        }).take(16).collect();
+        if !devices.is_empty() { row["deferred_devices"] = Value::Array(devices); }
+    }
+    report
 }
 
 /// Evidence stays in request order even when hotplug rows are written first.
@@ -1539,11 +1578,13 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                               "error": "storage target changed during replacement preflight"});
             }
             before = Some(st.clone());
+            let preset_before_restore = st.preset.clone();
             if replace { restored = restore_obsolete(st, values); }
             else if !release.is_empty() { restored = restore_entries(st, Some(&release)); }
             if !obsolete_restore_ok(&restored) {
                 return rollback_replace(st, before.take().unwrap(), &saved, json!({
                     "ok": false, "applied": false, "error": "could not restore obsolete settings before replacement",
+                    "failure_stage": "restore_previous", "previous_preset": preset_before_restore,
                     "restored": restored,
                 }));
             }
@@ -2795,6 +2836,22 @@ mod tests {
 
     fn original(path: &str) -> (String, PathBuf, String) {
         ("vm.swappiness".into(), PathBuf::from(path), "60".into())
+    }
+
+    #[test]
+    fn only_new_unchanged_latency_bytes_can_be_forgotten() {
+        let mut st = State::default();
+        for path in ["fixed", "changed", "asleep", "older", "nonzero"] {
+            st.baseline.push(("pci.latency_timer".into(), PathBuf::from(path),
+                if path == "nonzero" { "20".into() } else { "00".into() }));
+        }
+        let written = ["fixed", "changed", "asleep", "nonzero"].map(PathBuf::from).into_iter().collect();
+        forget_unchanged_latency(&mut st, &written, |p| match p.to_str().unwrap() {
+            "changed" => Some("20".into()), "asleep" => None, "older" => panic!("existing record"),
+            _ => Some("00".into())
+        });
+        assert_eq!(st.baseline.iter().map(|(_, p, _)| p.to_str().unwrap()).collect::<Vec<_>>(),
+                   ["changed", "asleep", "older", "nonzero"]);
     }
 
     #[test]
