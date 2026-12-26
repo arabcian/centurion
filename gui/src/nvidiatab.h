@@ -79,6 +79,7 @@ private:
     // model
     struct CurveDraft {
         QHash<int, int> offsets;
+        QHash<int, qint64> exact;
         int core, flatFrom, flatMhz, cap;
         bool modified;
         bool operator==(const CurveDraft &) const = default;
@@ -152,6 +153,8 @@ private:
     void planUndervolt();
     QVector<uvplan::Evidence> evidence() const;
     void markTestedProfiles();
+    quint64 evidenceGeneration_=0;
+    bool evidenceJobRunning_=false;
     curvehistory::Sources evidenceSources_;
     QProcess *voltageJob_ = nullptr, *clockJob_ = nullptr;
     int voltageFailures_ = 0;
@@ -181,6 +184,9 @@ private:
     quint64 statusGeneration_ = 0, voltageToken_ = 0;
     QElapsedTimer statsBackoff_;
     bool statsPending_ = false, pmRefreshPending_ = false, pmQueryInFlight_ = false;
+    bool statusClosing_ = false, statusTimedOut_ = false;
+    QElapsedTimer sampleAge_, tempsAge_;
+    QProcess *retiringSensorStream_ = nullptr;
     QString gpuUuid_;
     unsigned clockMHz_ = 0;
     double pendingVoltageMv_ = 0;
@@ -192,6 +198,10 @@ private:
     QVector<QPointF> base_;          // (mV, base MHz) of GPU-domain points
     QHash<int, int> pointOffsets_;   // per-point MHz, on top of coreOffset_
     QHash<int, int> readOffsets_;
+    QHash<int,qint64> readExactKhz_, draftExactKhz_;
+    QJsonObject evidenceReadback_;
+    QJsonObject exactDeltas() const;
+    QJsonArray voltageLayout() const;
     QString readSnapshotTime_;
     QVector<int> pointIds_;
     QVector<qint64> pointVoltages_;
@@ -226,6 +236,8 @@ private:
     void startTrial(const QString &requestId = {});
     QString trialRequestId_;
     void revertTrial(quint64 id);
+    void checkTrialResult(quint64 id, int attempt = 0);
+    bool managedTrialKept_ = false;
     quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
     void clearReleasedLocks(const QJsonObject &reply);
     void resetCurveImpl(bool fromTrial, const Told &done = {});

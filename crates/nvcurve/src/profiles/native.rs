@@ -36,6 +36,8 @@ pub struct ProfileData {
     /// `deltas()` at apply time so one malformed key is a reported error.
     pub curve_deltas: Map<String, Value>,
     pub gpu_name: String,
+    pub gpu_uuid: Option<String>,
+    pub voltage_layout: Option<Vec<(usize,u32)>>,
     pub mem_offset_mhz: Option<i64>,
     pub power_limit_w: Option<i64>,
     pub mem_locked_min_mhz: Option<i64>,
@@ -57,7 +59,7 @@ pub struct ProfileData {
 
 const KNOWN: &[&str] = &["name", "curve_deltas", "gpu_name", "mem_offset_mhz", "power_limit_w",
                          "mem_locked_min_mhz", "mem_locked_max_mhz", "gpu_clock_cap_mhz",
-                         "gpu_clock_comp_mhz", "flatten_from", "flatten_mhz"];
+                         "gpu_clock_comp_mhz", "flatten_from", "flatten_mhz", "gpu_uuid", "voltage_layout"];
 const OBSOLETE: &[&str] = &["gpu_locked_min_mhz", "gpu_locked_max_mhz", "vram_p0_offset_mhz"];
 
 fn opt_int(m: &Map<String, Value>, k: &str) -> Result<Option<i64>, String> {
@@ -91,6 +93,8 @@ impl ProfileData {
             name,
             curve_deltas,
             gpu_name: m.get("gpu_name").and_then(Value::as_str).unwrap_or("").to_owned(),
+            gpu_uuid: match m.get("gpu_uuid") { None | Some(Value::Null)=>None, Some(Value::String(s))=>Some(s.clone()), _=>return Err("gpu_uuid must be a string".into()) },
+            voltage_layout: match m.get("voltage_layout") { None | Some(Value::Null)=>None, Some(v)=>Some(serde_json::from_value(v.clone()).map_err(|e|format!("Invalid voltage_layout: {e}"))?) },
             mem_offset_mhz: opt_int(&m, "mem_offset_mhz")?,
             power_limit_w: opt_int(&m, "power_limit_w")?,
             mem_locked_min_mhz: opt_int(&m, "mem_locked_min_mhz")?,
@@ -117,6 +121,24 @@ impl ProfileData {
         if self.gpu_clock_cap_mhz.is_none() && self.gpu_clock_comp_mhz.unwrap_or(0) != 0 {
             return Err("Clock compensation requires a cap".into());
         }
+        if self.gpu_uuid.is_some()!=self.voltage_layout.is_some() { return Err("GPU UUID and voltage layout must be paired".into()); }
+        if let Some(uuid)=&self.gpu_uuid {
+            if !uuid.starts_with("GPU-") || uuid.len()!=40 || !uuid[4..].bytes().enumerate().all(|(i,b)| if [8,13,18,23].contains(&i) {b==b'-'} else {b.is_ascii_hexdigit()}) { return Err("Invalid GPU UUID".into()); }
+        }
+        if let Some(layout)=&self.voltage_layout {
+            if layout.is_empty() || layout.len()>crate::nvapi::CT_POINTS || layout.iter().any(|&(i,v)| i>=crate::nvapi::CT_POINTS || v==0)
+                || layout.windows(2).any(|w|w[0].0>=w[1].0) { return Err("Invalid GPU voltage point layout".into()); }
+        }
+        for (label,v,lo,hi) in [
+            ("mem_offset_mhz",self.mem_offset_mhz,-10000,10000),("power_limit_w",self.power_limit_w,1,1000),
+            ("mem_locked_min_mhz",self.mem_locked_min_mhz,1,crate::safety::MAX_MEM_CLOCK_MHZ),
+            ("mem_locked_max_mhz",self.mem_locked_max_mhz,1,crate::safety::MAX_MEM_CLOCK_MHZ),
+            ("gpu_clock_cap_mhz",self.gpu_clock_cap_mhz,210,4000),
+            ("gpu_clock_comp_mhz",self.gpu_clock_comp_mhz,0,crate::safety::MAX_CLOCK_COMP_MHZ),
+            ("flatten_from",self.flatten_from,0,crate::nvapi::CT_POINTS as i64-1),("flatten_mhz",self.flatten_mhz,210,4000)] {
+            if v.is_some_and(|n|!(lo..=hi).contains(&n)) { return Err(format!("{label} outside {lo}..={hi}")); }
+        }
+        if self.gpu_clock_cap_mhz.is_some_and(|c|c+self.gpu_clock_comp_mhz.unwrap_or(0)>4000) { return Err("Combined GPU clock cap exceeds 4000 MHz".into()); }
         let offsets = self.deltas()?;
         if offsets.len() != self.curve_deltas.len() { return Err("Duplicate numeric point indices".into()); }
         let errors = crate::safety::validate_write(&offsets, crate::nvapi::MAX_DELTA_KHZ);
@@ -130,6 +152,7 @@ impl ProfileData {
     pub fn to_value(&self) -> Value {
         json!({
             "name": self.name, "curve_deltas": self.curve_deltas, "gpu_name": self.gpu_name,
+            "gpu_uuid": self.gpu_uuid, "voltage_layout": self.voltage_layout,
             "mem_offset_mhz": self.mem_offset_mhz, "power_limit_w": self.power_limit_w,
             "mem_locked_min_mhz": self.mem_locked_min_mhz, "mem_locked_max_mhz": self.mem_locked_max_mhz,
             "gpu_clock_cap_mhz": self.gpu_clock_cap_mhz, "gpu_clock_comp_mhz": self.gpu_clock_comp_mhz,
@@ -141,7 +164,8 @@ impl ProfileData {
     /// integer (or an integer-valued number / string, as Python int() allowed).
     pub fn deltas(&self) -> Result<BTreeMap<i64, i64>, String> {
         self.curve_deltas.iter().map(|(k, v)| {
-            let p: i64 = k.trim().parse().map_err(|_| format!("key {k:?} is not an integer"))?;
+            let p: i64 = k.parse().map_err(|_| format!("key {k:?} is not an integer"))?;
+            if p.to_string()!=*k { return Err(format!("Noncanonical curve point index {k:?}")); }
             let d = match v {
                 Value::Number(n) => n.as_i64().or_else(|| n.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64)),
                 Value::String(s) => s.trim().parse().ok(),
@@ -156,6 +180,7 @@ pub fn save_profile(dir: &str, data: &ProfileData) -> std::io::Result<PathBuf> {
     ensure_dir(Path::new(dir), 0o755)?;
     let mut safe = safe_profile_name(&data.name);
     if safe.is_empty() { safe = "Unnamed".into(); }
+    if safe=="_live" { return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,"Reserved profile name")); }
     let path = Path::new(dir).join(format!("{safe}.json"));
     let mut d = data.clone();
     d.name = safe;
@@ -170,6 +195,7 @@ pub fn load_profile(path: &Path) -> Result<ProfileData, String> {
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let p = ProfileData::from_value(v, &path.display().to_string())?;
     p.validate_structure()?;
+    if path.file_stem().and_then(|v|v.to_str())!=Some(p.name.as_str()) { return Err("Profile embedded name does not match filename".into()); }
     Ok(p)
 }
 
@@ -185,7 +211,7 @@ pub fn list_profiles(dir: &str) -> Vec<ProfileData> {
 
 pub fn rename_profile(dir: &str, old: &str, new: &str) -> bool {
     let (Some(op), Some(np)) = (profile_path(dir, old), profile_path(dir, new)) else { return false };
-    if !op.exists() { return false; }
+    if old=="_live" || new=="_live" || !op.exists() || (op!=np && np.exists()) { return false; }
     let r = (|| -> Result<(), String> {
         let mut p = load_profile(&op)?;
         p.name = safe_profile_name(new);
@@ -198,6 +224,7 @@ pub fn rename_profile(dir: &str, old: &str, new: &str) -> bool {
 }
 
 pub fn delete_profile(dir: &str, name: &str) -> bool {
+    if name=="_live" { return false; }
     profile_path(dir, name).is_some_and(|p| p.exists() && std::fs::remove_file(p).is_ok())
 }
 

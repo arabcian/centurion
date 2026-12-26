@@ -458,8 +458,12 @@ fn cmd_profile(a: &Args, cfg: &Config) {
             println!("Core cap: {}, VRAM lock: {}.", shown(cap.map(|c| c + comp.unwrap_or(0))), shown(lock_max));
             let mem_offset = limits::get_clock_offsets(idx as u32).mem_offset_mhz.map(i64::from);
             if mem_offset.is_none() { println!("NOTE: the VRAM offset could not be read: the profile sets it to 0."); }
+            if mem_offset.is_none() { die(1,"Cannot save profile: VRAM offset readback missing"); }
+            let identity = gpu::curve_device_identity(idx,g,&gname).unwrap_or_else(|e| die(1,format!("Cannot bind profile to GPU: {e}")));
+            let layout = s.points.iter().filter(|pt|pt.domain==Domain::Gpu && (pt.freq_khz>0 || pt.volt_uv>0)).map(|pt|(pt.index,pt.volt_uv)).collect();
             let data = ProfileData {
                 name: n.into(), gpu_name: gname, curve_deltas,
+                gpu_uuid: identity["uuid"].as_str().map(str::to_owned), voltage_layout: Some(layout),
                 mem_offset_mhz: mem_offset,
                 power_limit_w: limits::get_power_limit(idx as u32).power_limit_w.map(i64::from),
                 mem_locked_min_mhz: lock_min, mem_locked_max_mhz: lock_max,
@@ -474,6 +478,7 @@ fn cmd_profile(a: &Args, cfg: &Config) {
         }
         Some("apply") => {
             let n = need("apply");
+            if n=="_live" { die(1,"Reserved internal profile name"); }
             if a.flag("--dry-run") {
                 // Read-only preflight only: no root, no lock, no GPU write.
                 let warnings = nvcurve::profiles::apply::dry_run_profile(a.gpu(), n, cfg)
@@ -693,6 +698,7 @@ fn main() {
         | (Some("snapshot"), Some("restore")) | (Some("profile"), Some("apply"))
         | (Some("memlock"), Some("set" | "reset")) | (Some("powermizer"), Some("set")));
     if c0 == Some("autoload") && a.flag("--dry-run") { die(2, "autoload does not support --dry-run"); }
+    let profile_mutation=matches!((c0,c1),(Some("profile"),Some("save"|"default")));
     let sensor_probe = c0 == Some("sensors");
     let as_root = unsafe { libc::geteuid() } == 0;
     let resets = matches!((c0, c1), (Some("reset-all"), _) | (Some("memlock"), Some("reset")))
@@ -700,8 +706,11 @@ fn main() {
     // The same conditions as nvcurve-root-helper, in the same lock order.
     let _hardware = (writes && !a.flag("--dry-run") && as_root)
         .then(|| write_allowed(resets).unwrap_or_else(|e| die(1, format!("nvcurve: {e}"))));
-    let _lock = ((writes || sensor_probe) && !a.flag("--dry-run") && as_root)
+    let _lock = ((writes || sensor_probe || profile_mutation) && !a.flag("--dry-run") && as_root)
         .then(|| ops::gpu_write_lock().unwrap_or_else(|e| die(1, format!("nvcurve: {e}"))));
+    if writes && !a.flag("--dry-run") && as_root {
+        ops::guard_cli_trial(c0==Some("reset-all")).unwrap_or_else(|e| die(1, format!("nvcurve: {e}")));
+    }
     match a.pos.first().map(String::as_str) {
         Some("read") => cmd_read(&a),
         Some("inspect") => cmd_inspect(&a),

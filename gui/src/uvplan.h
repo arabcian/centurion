@@ -91,7 +91,7 @@ inline std::optional<QVector<QPointF>> curveOf(const QJsonObject &values, const 
 inline constexpr double TOLERANCE = 8;
 inline bool covers(const QVector<QPointF> &a, const QVector<QPointF> &b, int start) {
     if (a.size() != b.size() || start < 0 || start >= a.size()) return false;
-    for (int i = start; i < a.size(); ++i) if (a[i].y() + TOLERANCE < b[i].y()) return false;
+    for (int i = 0; i < a.size(); ++i) if (a[i].x()!=b[i].x() || a[i].y() + TOLERANCE < b[i].y()) return false;
     return true;
 }
 
@@ -122,7 +122,7 @@ inline Verdict judge(const QVector<QPointF> &curve, const QVector<Evidence> &all
     Verdict out;
     for (int i = 0; i < all.size(); ++i) {
         const Evidence &e = all[i];
-        if (e.stock) continue;  // a fault at stock is not the undervolt's, and a pass there proves nothing about one
+        if (e.stock || e.timeout || (e.kind==Evidence::Kind::Pass && e.weak)) continue;  // a fault at stock is not the undervolt's, and a pass there proves nothing about one
         const bool bad = e.kind != Evidence::Kind::Pass;
         if (bad ? !covers(curve, e.curve, start) : !covers(e.curve, curve, start)) continue;
         const auto state = bad ? Verdict::State::Failed : Verdict::State::Passed;

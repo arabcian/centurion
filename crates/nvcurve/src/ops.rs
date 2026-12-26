@@ -34,6 +34,23 @@ pub fn gpu_write_lock() -> Result<std::fs::File, String> {
     Err("another nvcurve GPU write is still running (waited 60 s)".into())
 }
 
+/// CLI must respect the GUI managed trial while holding the GPU write lock.
+pub fn guard_cli_trial(emergency:bool)->Result<(),String> {
+    let path=Path::new("/run/nvcurve-gui/nvcurve_trial_owner.json");
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e)=>return Err(e.to_string()),
+        Ok(_)=>{}
+    }
+    let mut v:Value=serde_json::from_str(&crate::atomicio::read_regular(path,256*1024).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    if matches!(v["state"].as_str(),Some("pending"|"active"|"restoring")) {
+        if !emergency { return Err("GPU trial pending; use Keep/Revert before another GPU write".into()); }
+        v["state"]=json!("superseded");
+        write_json(path,&v,0o644).map_err(|e|e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Try acquiring the same lock without waiting. Optional private-register
 /// sensor polls should skip a sample rather than waiting behind a GPU write.
 pub fn gpu_try_lock() -> Result<Option<std::fs::File>, String> {
@@ -68,7 +85,9 @@ pub fn curve_json(gpu_name: &str, state: &CurveState, voltage: Option<u32>) -> V
 pub fn read_curve_retry(gpu_index: usize, retries: u32) -> Result<Value, String> {
     let mut last = String::from("unknown error");
     for attempt in 0..=retries {
-        let (g, name) = gpu::get_gpu(gpu_index).map_err(|e| e.to_string())?;
+        let (g,name) = match gpu::get_gpu(gpu_index) {
+            Ok(g)=>g, Err(e)=> { last=e.to_string(); if attempt<retries { std::thread::sleep(Duration::from_millis(150)); } continue; }
+        };
         let device_before = gpu::curve_device_identity(gpu_index,g,&name).ok();
         match vfcurve::read_curve(g, &name) {
             Ok(s) => {
@@ -81,6 +100,9 @@ pub fn read_curve_retry(gpu_index: usize, retries: u32) -> Result<Value, String>
                     let offs = limits::get_clock_offsets(gpu_index as u32);
                     v["mem_offset_mhz"] = json!(offs.mem_offset_mhz);
                     v["gpc_offset_mhz"] = json!(offs.gpc_offset_mhz);
+                    v["power_limit_mw"] = json!(limits::current_power_limit_mw(gpu_index as u32).ok());
+                    v["core_cap_record"] = json!(limits::recorded_lock("core_cap",gpu_index as u32).map(|range|json!({"range":range})));
+                    v["mem_lock_record"] = json!(limits::recorded_lock("mem_lock",gpu_index as u32).map(|range|json!({"range":range})));
                 }
                 let device_after = gpu::curve_device_identity(gpu_index,g,&name).ok();
                 if device_before.is_none() || device_before != device_after {
@@ -88,7 +110,9 @@ pub fn read_curve_retry(gpu_index: usize, retries: u32) -> Result<Value, String>
                     v["gpc_offset_mhz"] = Value::Null;
                     v["device_identity"] = Value::Null;
                 } else { v["device_identity"] = json!(device_before); }
-                return Ok(v);
+                if attempt<retries && (v["device_identity"].is_null() || v["mem_offset_mhz"].is_null()) {
+                    last="Partial GPU curve readback".into();
+                } else { return Ok(v); }
             }
             Err(e) => last = e,
         }
@@ -472,8 +496,7 @@ pub fn gpu_stable_key_offline(index: usize) -> Option<String> {
 
 /// The default profile of GPU `index`: by stable key, else by the index-keyed entry.
 pub fn default_profile_for(cfg: &Config, index: usize) -> Option<String> {
-    gpu_stable_key_offline(index).and_then(|k| cfg.auto_load_profiles.get(&k).cloned())
-        .or_else(|| cfg.auto_load_profiles.get(&format!("idx:{index}")).cloned())
+    gpu_stable_key_offline(index).filter(|k|k.starts_with("GPU-")).and_then(|k| cfg.auto_load_profiles.get(&k).cloned())
 }
 
 fn migrate_legacy(m: &mut Map<String, Value>) {
@@ -485,6 +508,7 @@ fn migrate_legacy(m: &mut Map<String, Value>) {
 
 /// Set (Some) or clear (None) GPU `index`'s default profile.
 pub fn set_default_profile(index: usize, name: Option<&str>) -> Result<(), String> {
+    if name==Some("_live") { return Err("Reserved internal profile name".into()); }
     let mut m = persistent_load(PERSISTENT_CONFIG_FILE)?;
     migrate_legacy(&mut m);
     let key = gpu_stable_key_offline(index).ok_or_else(|| format!("GPU {index} not found"))?;
