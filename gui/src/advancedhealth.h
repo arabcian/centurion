@@ -81,7 +81,7 @@ private:
     QPushButton *hcAction_, *newPreset_, *deletePreset_, *incidentReportButton_;
     void updateStoreInfo(int used = -1);
     void populateIncidents(const QList<advanceddiagnostics::Incident> &list, int storedNotes);
-    quint64 incidentGeneration_ = 0;
+    quint64 incidentGeneration_ = 0, incidentReportGeneration_ = 0;
     /// Marks the selected incidents (or the current incident's whole family) reviewed.
     void markReviewed(bool family);
     QLabel *storeInfo_;

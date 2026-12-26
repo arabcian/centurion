@@ -23,6 +23,7 @@ std::optional<uvplan::Evidence> fromTest(const QJsonObject &record, const Gpu &g
     else if (verdict == QLatin1String("crashed") || (verdict == QLatin1String("running") && !bootId.isEmpty()
              && record.value(QStringLiteral("boot")).toString() != bootId)) out.kind = Kind::Crash;
     else return std::nullopt;
+    out.weak = out.kind == Kind::Pass && record.value(QStringLiteral("suite")).toInt() < gpustress::SUITE;
     const auto values = record.value(QStringLiteral("curve_values"));
     out.stock = record.value(QStringLiteral("curve")).toString() == QLatin1String("stock");
     if (!out.stock && !values.isObject()) return std::nullopt;

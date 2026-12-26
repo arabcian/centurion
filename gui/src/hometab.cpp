@@ -2711,11 +2711,9 @@ void HomeTab::refreshFanLock() {
     }
 }
 
+// Not behind the unlock PIN: the helper takes Auto from a locked window too (needs_unlock), and the tray and the
+// emergency safe mode ask for it while the window is hidden, which locks it.
 void HomeTab::exitMaxMode() {
-    if (!unlock::Manager::instance().unlocked()) {
-        if (maxModeEcFullSpeed_) clearFullSpeed();
-        return;
-    }
     clearFullSpeed();
     // All targets to 0 together: the only state in which the EC takes the fans back.
     for (const FanRow &f : std::as_const(fans_)) {
@@ -2773,7 +2771,6 @@ void HomeTab::setFanAuto(const QString &key) {
         if (choice && remember->isChecked()) autoAllChoice_ = choice;
         if (!choice) { refreshDevice(); return; }  // cancelled: show the real state again
     }
-    if (!unlock::Manager::instance().unlocked()) { refreshDevice(); return; }
     clearFullSpeed();
     if (choice == 1) {
         for (const FanRow &f : std::as_const(fans_)) {

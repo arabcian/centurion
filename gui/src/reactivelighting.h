@@ -56,6 +56,9 @@ private:
     void startHelper();
     void readHelper();
     void readAudio();
+    void startMonitor(const QString &parec);
+    void syncMonitor();
+    void listen(double seconds);
     bool frameDue() const;
     double frameSeconds();
     /// The effect the page is about: the one starting, or else the running one.
@@ -109,14 +112,14 @@ private:
     bool screenDirty_ = false;
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;
-    lighting::FrameHistory history_;
+    lighting::FlashHistory flashes_;
     std::unique_ptr<ScreenCapture> screen_;
     ScreenPortal *portal_ = nullptr;
     lighting::LampLayout layout_;
     /// The layout the preview draws: the running stream's, else the last one seen.
     lighting::LampLayout previewLayout_;
     QByteArray reply_, pcm_, previousFrame_;
-    qsizetype freshBytes_ = 0;  // playback received since the last frame
+    qsizetype unheard_ = 0;  // bytes at the end of pcm_ that no frame has heard yet
     QByteArray scaled_;  // the brightness-scaled frame, reused (submitFrame)
     QImage captured_;
     bool grabbing_ = false;    // X11: a picture of the screen is being taken in grabs_

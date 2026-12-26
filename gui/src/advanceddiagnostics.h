@@ -6,6 +6,7 @@
 #include "diagreport.h"
 #include "diagsources.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
@@ -89,12 +90,12 @@ int incidentNoteCount();
 /// Keeps the "reviewed" mark. Empty = saved, else the reason.
 /// `verify` (feature 6): the configuration when the incident was set to Monitoring or Resolved; kept while it stays
 /// in one of those, so the fix can be checked later (healthcenter HC06). Dropped when it goes back to New / Investigating.
-QString saveIncident(const QString &key, const QString &status, const QString &note, const QJsonObject &verify = {});
+QString saveIncident(const QString &key, const QString &status, const QString &note, const QJsonObject &verify = {}, const QJsonObject &event = {});
 QString deleteIncidentNote(const QString &key);
 /// Moves every Resolved note to incident-notes-archive.json (bounded, oldest dropped first).
 QString archiveResolvedIncidents(int *moved);
 /// Marks incidents reviewed (or not) without touching their status or note.
-QString setIncidentsReviewed(const QStringList &keys, bool reviewed);
+QString setIncidentsReviewed(const QStringList &keys, bool reviewed, const QHash<QString, QJsonObject> &events = {});
 // Feature 7: error families. The text without what changes between occurrences (PIDs, process names,
 // addresses, timestamps, queue tags); the raw record is never changed.
 QString normalizedMessage(QString text);

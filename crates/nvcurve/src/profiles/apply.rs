@@ -171,6 +171,48 @@ fn changed_points(deltas: &vfcurve::PointDeltas, old: &[i32]) -> vfcurve::PointD
         .map(|(&i, &d)| (i, d)).collect()
 }
 
+/// Memory-domain points of a prepared table. On some drivers they show the NVML memory offset instead of a
+/// separate one: 0 must not be written to, or expected from, them while such an offset is active.
+fn memory_points(state: &CurveState, deltas: &vfcurve::PointDeltas) -> vfcurve::PointDeltas {
+    deltas.iter().filter(|&(&i, _)| state.points.iter().any(|pt| pt.index as i64 == i && pt.domain == Domain::Memory))
+        .map(|(&i, &d)| (i, d)).collect()
+}
+
+/// Is this CT memory delta exactly the NVML offset (effective MHz) as the driver shows it, in the
+/// effective or in NVML's doubled unit? Anything else is a leftover of its own and gets cleared.
+fn mirrors_memory_offset(ct_khz: i64, effective_mhz: i32) -> bool {
+    let khz = i64::from(effective_mhz) * 1000;
+    ct_khz != 0 && (ct_khz == khz || ct_khz == 2 * khz)
+}
+
+/// Memory points after the NVML write: 0 (the driver keeps the offset elsewhere) or the requested offset,
+/// which the driver may clamp here. Another sign, or more than was asked for, is a second offset on top.
+fn verify_memory_points(memory: &vfcurve::PointDeltas, readback: &[i32], effective_mhz: i32) -> Vec<String> {
+    let most = 2 * i64::from(effective_mhz) * 1000;
+    memory.keys().filter_map(|&p| match usize::try_from(p).ok().and_then(|i| readback.get(i)).map(|&v| i64::from(v)) {
+        None => Some(format!("point {p}: missing from ClockBoostTable read-back")),
+        Some(got) if (most.min(0)..=most.max(0)).contains(&got) => None,
+        Some(got) => Some(format!("memory point {p}: read {got:+} kHz with a VRAM offset of {effective_mhz:+} MHz")),
+    }).collect()
+}
+
+/// Setting the NVML memory offset makes some drivers rebuild the clock table and drop every core offset.
+/// Writes the dropped ones once more and verifies them; Ok(true) when that was needed. Only points that
+/// read exactly 0 count as dropped: any other value is someone else's write and fails the apply.
+fn rewrite_dropped_core(core: &vfcurve::PointDeltas, read: impl Fn() -> Result<Vec<i32>, String>,
+                        write: impl FnOnce(&vfcurve::PointDeltas) -> Result<(), String>) -> Result<bool, String> {
+    let now = read()?;
+    let dropped = changed_points(core, &now);
+    if dropped.is_empty() { return Ok(false); }
+    if dropped.keys().any(|&i| usize::try_from(i).ok().and_then(|i| now.get(i)) != Some(&0)) {
+        return Err(format!("core offsets changed with the VRAM offset: {}", vfcurve::verify_readback(core, &now).join("; ")));
+    }
+    write(&dropped)?;
+    let wrong = vfcurve::verify_readback(core, &read()?);
+    if wrong.is_empty() { Ok(true) }
+    else { Err(format!("core offsets lost with the VRAM offset and not taken again: {}", wrong.join("; "))) }
+}
+
 #[derive(Default)]
 struct Changed {
     memory_offset: bool,
@@ -192,35 +234,60 @@ fn running_cap_holds(error: &str, recorded: Option<Option<(u32, u32)>>,
     crate::nvml::unsupported(error) || recorded.is_some_and(|cap| write(cap).is_ok())
 }
 
-/// Best-effort rollback, not an ACID guarantee. Clock lock readback is not
-/// exposed by NVML, so preexisting lock values cannot be reconstructed.
+/// Best-effort rollback, not an ACID guarantee. NVML does not expose clock locks: the previous core cap
+/// is known only from nvcurve's own record (`old_cap`, see `limits::recorded_lock`), taken before the apply.
 fn revert_profile(g: Gpu, t: Target, previous: &vfcurve::PointDeltas,
-                  old_mem: Option<i32>, old_power: Option<u32>, changed_locks: &Changed) -> String {
+                  old_mem: Option<i32>, old_power: Option<u32>, old_cap: Option<Option<(u32, u32)>>,
+                  changed_locks: &Changed) -> String {
     let idx = t.nvml;
     let mut errors = Vec::new();
+    // Stock first when the core cap changed: neither the failed curve nor the previous one may run under
+    // a cap that is not its own while the caps are swapped.
+    let at_stock = !changed_locks.core_lock || match crate::ops::reset_vf_offsets_verified(t.nvapi, None) {
+        Ok(_) => true,
+        Err(e) => { errors.push(format!("stock reset failed ({e}); core lock not touched again over an unverified curve")); false }
+    };
     // Restore NVML memory offset BEFORE any old memory-domain CT offsets;
     // reversing this order could transiently double the VRAM overclock.
-    if changed_locks.memory_offset {
+    // Before the core points too: this write can drop them (rewrite_dropped_core), and the stock reset
+    // above can have cleared an offset the apply itself did not change.
+    if changed_locks.memory_offset || (changed_locks.core_lock && old_mem.is_some_and(|m| m != 0)) {
         if let Some(old) = old_mem {
             if let Err(e) = limits::set_clock_offsets(None, Some(old), idx) {
                 errors.push(format!("NVML memory offset restore: {e}"));
             }
         } else { errors.push("NVML previous memory offset unknown".into()); }
     }
-    if changed_locks.core_lock {
-        // The previous core cap cannot be read back, so the previous curve cannot come back as it
-        // ran: one that relied on its cap would return uncapped (its high-voltage points overclocked)
-        // right as the game loads. Stock is the only curve that is safe without a cap.
-        match crate::ops::reset_vf_offsets_verified(t.nvapi, None) {
-            Ok(_) => match limits::reset_gpu_locked_clocks(idx) {
+    let mut restore_curve = !changed_locks.core_lock;
+    if changed_locks.core_lock && at_stock {
+        match old_cap {
+            // The curve only comes back once its own cap is active again.
+            Some(Some((min, max))) => match limits::set_gpu_locked_clocks(min, max, idx) {
+                Ok(()) => restore_curve = true,
+                Err(e) => errors.push(format!("V/F curve left at STOCK: its core cap could not be set again ({e})")),
+            },
+            Some(None) => match limits::reset_gpu_locked_clocks(idx) {
+                Ok(()) => restore_curve = true,
+                Err(e) if crate::nvml::unsupported(&e) => restore_curve = true,
+                Err(e) => errors.push(format!("V/F curve at stock, core cap release failed: {e}")),
+            },
+            // Never set through nvcurve this boot: a curve that relied on a cap would return uncapped (its
+            // high-voltage points overclocked) right as the game loads. Stock is safe without a cap.
+            None => match limits::reset_gpu_locked_clocks(idx) {
                 Ok(()) => errors.push("V/F curve returned to STOCK, not to the previous curve (its core cap cannot be restored)".into()),
                 Err(e) => errors.push(format!("V/F curve at stock, core cap release failed: {e}")),
             },
-            Err(e) => errors.push(format!("stock reset failed ({e}); core lock not touched again over an unverified curve")),
         }
-    } else if let Err(e) = vfcurve::restore_offsets_verified(g, previous) {
-        crate::ocjournal::record_live(g, "unverified (failed write)");
-        errors.push(format!("CT rollback: {e}"));
+    }
+    if restore_curve {
+        match vfcurve::restore_offsets_verified(g, previous) {
+            // The stock reset above journaled "reset": say what runs now.
+            Ok(()) => if changed_locks.core_lock { crate::ocjournal::record_live(g, "previous curve (failed apply)") },
+            Err(e) => {
+                crate::ocjournal::record_live(g, "unverified (failed write)");
+                errors.push(format!("CT rollback: {e}"));
+            }
+        }
     }
     if changed_locks.power {
         if let Some(old) = old_power {
@@ -376,8 +443,17 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
         old_mem, old_power, warnings, .. } = preflight_profile(gpu_index, p, cfg, expected, &mut Vec::new())?;
     let idx = gpu_index as u32;
     let mut out = ApplyOutcome { warnings, ..ApplyOutcome::default() };
-    let changes = changed_points(&deltas, &previous_offsets);
-    let previous = old_deltas(&changes, &previous_offsets);
+    let memory = memory_points(&state, &deltas);
+    let core: vfcurve::PointDeltas = deltas.iter().filter(|&(i, _)| !memory.contains_key(i)).map(|(&i, &d)| (i, d)).collect();
+    // Memory points that show the active NVML offset are NVML's to change: writing 0 there would drop it.
+    let mirrored = |i: &i64| memory.contains_key(i) && usize::try_from(*i).ok().and_then(|i| previous_offsets.get(i))
+        .is_some_and(|&ct| mirrors_memory_offset(i64::from(ct), old_mem.unwrap_or(0)));
+    let own: vfcurve::PointDeltas = deltas.iter().filter(|&(i, _)| !mirrored(i)).map(|(&i, &d)| (i, d)).collect();
+    let mut changes = changed_points(&deltas, &previous_offsets);
+    changes.retain(|i, _| !mirrored(i));
+    // Every point, not only the changed ones: the memory offset can drop those the apply leaves alone.
+    let previous = old_deltas(&own, &previous_offsets);
+    let old_cap = limits::recorded_lock("core_cap", idx);
     if cfg.auto_snapshot && snapshot::save(g, &gname, &cfg.snapshot_dir, Some(cfg.max_snapshots), Some(raw.bytes())).is_none() {
         warn!("Auto-snapshot failed");
     }
@@ -401,34 +477,36 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
         changed_locks.core_lock = true; // setter can partially succeed
         if let Err(e) = limits::set_gpu_locked_clocks(0, max, idx) {
             // The curve has not been touched: when its own cap is certain to hold, leave it running.
-            if running_cap_holds(&e, limits::recorded_lock("core_cap", idx), |cap| match cap {
+            if running_cap_holds(&e, old_cap, |cap| match cap {
                 Some((min, max)) => limits::set_gpu_locked_clocks(min, max, idx),
                 None => limits::reset_gpu_locked_clocks(idx),
             }) {
                 out.errors.push(format!("core clock cap failed before the curve was written: {e}; the running curve and its core cap were kept"));
                 return Ok(out);
             }
-            let rollback = revert_profile(g, target, &previous, old_mem, old_power, &changed_locks);
+            let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
             out.errors.push(format!("core clock cap failed before the curve was written: {e}; {rollback}"));
             return Ok(out);
         }
     }
+    // Clearing a stale memory point can take the NVML offset with it: a rollback then sets it again.
+    if old_mem != Some(0) && changes.keys().any(|i| memory.contains_key(i)) { changed_locks.memory_offset = true; }
     let (rc, reason) = if changes.is_empty() { (0, String::new()) }
                        else { vfcurve::write_prepared_offsets(g, &changes, raw.bytes()) };
     if rc != 0 {
-        let rollback = revert_profile(g, target, &previous, old_mem, old_power, &changed_locks);
+        let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
         out.errors.push(format!("CT write failed {rc}: {reason}; {rollback}"));
         return Ok(out);
     }
     // CT must be applied/verified before *any* NVML VRAM offset write.
-    let mismatch = vfcurve::read_clock_offsets(g).map(|offs| vfcurve::verify_readback(&deltas, &offs));
+    let mismatch = vfcurve::read_clock_offsets(g).map(|offs| vfcurve::verify_readback(&own, &offs));
     let first_error = match mismatch {
         Err(e) => Some(format!("CT read-back unavailable: {e}")),
         Ok(v) if !v.is_empty() => Some(format!("CT read-back mismatch: {}", v.join("; "))),
         _ => None,
     };
     if let Some(e) = first_error {
-        let rollback = revert_profile(g, target, &previous, old_mem, old_power, &changed_locks);
+        let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
         out.errors.push(format!("{e}; {rollback}"));
         return Ok(out);
     }
@@ -445,9 +523,19 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
         }
         let requested_mem = i32::try_from(p.mem_offset_mhz.unwrap_or(0))
             .map_err(|_| "mem_offset_mhz out of i32 range")?;
-        if old_mem != Some(requested_mem) {
+        // Read again: the CT write above may have changed it.
+        if limits::get_clock_offsets(idx).mem_offset_mhz != Some(requested_mem) {
             changed_locks.memory_offset = true; // setter can partially succeed
             limits::set_clock_offsets(None, Some(requested_mem), idx)?;
+            // Until this the GPU runs the stock curve, still under the core cap set above.
+            let rewritten = rewrite_dropped_core(&core, || vfcurve::read_clock_offsets(g), |lost| {
+                let raw = vfcurve::read_clock_table_raw(g)?;
+                match vfcurve::write_prepared_offsets(g, lost, raw.bytes()) {
+                    (0, _) => Ok(()),
+                    (rc, why) => Err(format!("CT write after the VRAM offset failed {rc}: {why}")),
+                }
+            })?;
+            if rewritten { info!("The driver dropped the core offsets with the VRAM offset; written again and verified"); }
         }
         // Power limit only when the profile names one (GUI profiles never do). Forcing NVML's default
         // overrode the cTGP / Dynamic Boost the scene's firmware step had just set, or failed and
@@ -469,13 +557,17 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
         Ok(())
     })();
     if let Err(e) = apply_limits {
-        let rollback = revert_profile(g, target, &previous, old_mem, old_power, &changed_locks);
+        let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
         out.errors.push(format!("NVML apply failure: {e}; {rollback}"));
         return Ok(out);
     }
     // The NVML setters can change how the driver reports a curve. Verify
     // again after the entire transaction, not only between CT and NVML.
-    let final_check = vfcurve::read_clock_offsets(g).map(|offs| vfcurve::verify_readback(&deltas, &offs));
+    let final_check = vfcurve::read_clock_offsets(g).map(|offs| {
+        let mut wrong = vfcurve::verify_readback(&core, &offs);
+        wrong.extend(verify_memory_points(&memory, &offs, p.mem_offset_mhz.unwrap_or(0) as i32));
+        wrong
+    });
     let final_error = match final_check {
         Err(e) => Some(format!("post-NVML CT read-back unavailable: {e}")),
         Ok(v) if !v.is_empty() => Some(format!("post-NVML CT mismatch: {}", v.join("; "))),
@@ -492,7 +584,7 @@ pub fn apply_profile_checked(gpu_index: usize, p: &ProfileData, cfg: &Config,
         wanted.and_then(|w| (got != Some(w)).then(|| format!("power limit mismatch: requested {w}, read {got:?}")))
     });
     if let Some(e) = final_error {
-        let rollback = revert_profile(g, target, &previous, old_mem, old_power, &changed_locks);
+        let rollback = revert_profile(g, target, &previous, old_mem, old_power, old_cap, &changed_locks);
         out.errors.push(format!("Final verification: {e}; {rollback}"));
         return Ok(out);
     }
@@ -684,6 +776,39 @@ mod tests {
         assert_eq!(c.into_iter().collect::<Vec<_>>(), vec![(2, 0), (3, -50_000)]);  // stale mem cleared, new point set
         old[3] = -50_000; old[2] = 0;
         assert!(changed_points(&d, &old).is_empty());  // same curve again: nothing to send
+    }
+    /// The report: +200 MHz on the core and +500 MHz on the VRAM. The driver answers the NVML write with a
+    /// table that holds the memory offset and no core offset.
+    #[test]
+    fn core_offsets_dropped_by_the_memory_offset_are_written_again() {
+        let table = std::cell::RefCell::new(vec![0, 0, 0, 500_000]);
+        let core = vfcurve::PointDeltas::from([(0, 0), (1, 200_000), (2, 200_000)]);
+        let read = || Ok(table.borrow().clone());
+        let write = |d: &vfcurve::PointDeltas| {
+            assert_eq!(d.keys().copied().collect::<Vec<_>>(), vec![1, 2]);  // never a memory point
+            for (&i, &v) in d { table.borrow_mut()[i as usize] = v as i32; }
+            Ok(())
+        };
+        assert_eq!(rewrite_dropped_core(&core, read, write), Ok(true));
+        assert_eq!(*table.borrow(), vec![0, 200_000, 200_000, 500_000]);
+        let never = |_: &vfcurve::PointDeltas| -> Result<(), String> { panic!("no write expected") };
+        assert_eq!(rewrite_dropped_core(&core, read, never), Ok(false));  // a driver that keeps them
+        table.borrow_mut()[1] = 90_000;
+        assert!(rewrite_dropped_core(&core, read, never).is_err());       // not a drop: someone else wrote
+        table.borrow_mut()[1] = 0;
+        assert!(rewrite_dropped_core(&core, read, |_| Ok(())).is_err());  // the driver ignores the second write
+    }
+    #[test]
+    fn memory_points_follow_the_nvml_offset() {
+        let mem = memory_points(&state(), &vfcurve::PointDeltas::from([(0, 0), (1, 0), (2, 0)]));
+        assert_eq!(mem.keys().copied().collect::<Vec<_>>(), vec![2]);
+        let ok = |ct: i32, mhz: i32| verify_memory_points(&mem, &[0, 0, ct], mhz).is_empty();
+        assert!(ok(500_000, 500) && ok(1_000_000, 500) && ok(0, 500) && ok(-500_000, -500));
+        assert!(!ok(1_500_000, 500) && !ok(-500_000, 500) && !ok(500_000, 0));
+        assert!(!verify_memory_points(&mem, &[0, 0], 500).is_empty());
+        // A leftover delta is not taken for the active NVML offset and gets cleared.
+        assert!(mirrors_memory_offset(500_000, 500) && mirrors_memory_offset(500_000, 250));
+        assert!(!mirrors_memory_offset(400_000, 500) && !mirrors_memory_offset(500_000, 0) && !mirrors_memory_offset(0, 0));
     }
     #[test]
     fn invalid_point_fails_before_any_writer() {

@@ -567,6 +567,12 @@ if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
     request = json.loads(payload)
     state = {"ok": True, "profile": int(profile.read_text()) if profile.exists() else 1,
              "brightness": 5, "logo": False}
+    fail = directory / "fail"  # so many answers are errors
+    left = int(fail.read_text()) if fail.exists() and fail.read_text() else 0
+    if left and request["op"] in ("state", "set"):
+        fail.write_text(str(left - 1))
+        print('{"ok":false,"error":"no answer"}', flush=True)
+        sys.exit(1)
     if request["op"] == "state":
         state.update(active_profile=state["profile"], keymap_product=1, effects=[],
                      keymap={"rows": 1, "cols": 1, "grid": [66]})
@@ -737,7 +743,7 @@ print('{"ok":true,"frames":1}', flush=True)
     QPushButton *startResource = nullptr;
     for (auto *button : resourcePage->findChildren<QPushButton *>())
         if (button->property("rrRun").toString() == "start") startResource = button;
-    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 20 && startResource,
+    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 53 && startResource,
           "every sound and screen effect has a tile and Resource Reactive its own start button");
     // The start button hides while Resource Reactive runs (or is about to); the page is never shown here.
     const auto resourceOn = [&] { return startResource->isHidden(); };
@@ -808,6 +814,29 @@ print('{"ok":true,"frames":1}', flush=True)
         check(QFile::remove(writePath), "reset the write marker");
     }
 
+    {
+        // Off and on again, as the tray does it. The choice shows at once, and an error is told and not left standing.
+        spectrum.setLightsOn(false);
+        check(spectrum.brightnessTarget() == 0 && spectrum.brightness() != 0, "the choice is known before the keyboard answers");
+        check(waitFor([&] { return spectrum.brightness() == 0 && !spectrum.operationActive(); }), "lights off reaches the keyboard");
+        QStringList errors;
+        const auto told = QObject::connect(&spectrum, &LightingTab::failed, [&](const QString &error) { errors << error; });
+        QFile fail(testDirectory + "/fail");
+        check(fail.open(QIODevice::WriteOnly) && fail.write("2") == 1, "the keyboard refuses the write and the read after it");
+        fail.close();
+        spectrum.setLightsOn(true);
+        check(spectrum.brightnessTarget() > 0, "lights on is on its way");
+        check(waitFor([&] { return !spectrum.ready() && !spectrum.busy(); }) && errors.size() == 1 && errors.first().contains("failed"),
+              "a refused change is told once");
+        check(waitFor([&] { return spectrum.ready() && !spectrum.busy(); }, 5000), "the keyboard is read again by itself after one bad answer");
+        spectrum.setLightsOn(false);
+        check(waitFor([&] { return spectrum.brightness() == 0 && !spectrum.operationActive(); }), "and takes changes again");
+        spectrum.setLightsOn(true);
+        check(waitFor([&] { return spectrum.brightness() == 5 && !spectrum.operationActive(); }), "lights on brings the last level back");
+        QObject::disconnect(told);
+        check(QFile::remove(fail.fileName()) && QFile::remove(writePath), "reset the markers");
+    }
+
     qputenv("CENTURION_TEST_DELAY_REQUEST", "1");
     bool finished = false;
     lighting::run({{"op", "set"}, {"profile", 3}}, &access, [&](const privileged::Result &result) {
@@ -851,7 +880,7 @@ print('{"ok":true,"frames":1}', flush=True)
         return false;
     }), "silent playback is distinguished from startup or a helper error");
     for (const char *name : {"Sound loom", "Stereo wings", "Cross echo", "Vinyl groove", "Pendulum",
-                             "Chord garden", "Rhythm weave", "Audio reactive"}) {
+                             "Chord garden", "Rhythm weave", "Beat wipe", "Sound wave", "Audio reactive"}) {
         select->choose(QString::fromLatin1(name));
         check(select->current() == QLatin1String(name) && !QFile::exists(testDirectory + "/eof"),
               "switch audio effects without closing the existing stream");

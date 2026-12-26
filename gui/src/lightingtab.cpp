@@ -55,6 +55,8 @@ using namespace lighting;
 static constexpr double KEY_ASPECT = 0.86;  // key height / column width of the controller matrix
 static constexpr double LOGO_ROWS = 1.4;    // extra space under the grid for the logo
 static constexpr int BRIGHT_DEBOUNCE_MS = 300, MAX_COLORS = 8, MAX_EFFECTS = 64;
+static constexpr int READ_RETRIES = 2, READ_RETRY_MS = 1500;
+static constexpr int PREVIEW_MS = 60;
 
 static QString keyMapCachePath() {
     return diagsrc::stateDir() + QStringLiteral("/lighting-keymap.json");
@@ -604,7 +606,7 @@ void LightingTab::buildUi() {
     kb_ = new KeyboardView;
     auto *viewControls=new QHBoxLayout;
     animatePreview_=new QCheckBox(tr("Animate draft preview"));
-    animatePreview_->setToolTip(tr("Approximate software animation only. Reactive and host effects remain static; no keyboard commands are sent."));
+    animatePreview_->setToolTip(tr("Shows roughly what the effects do on the keyboard. Ripple and Type lighting answer your key presses there; here some typing is made up. Sound and Aurora effects stay still. Nothing is sent to the keyboard."));
     viewControls->addWidget(animatePreview_);
     viewControls->addStretch(1);
     auto *zoomOut=mini(QStringLiteral("−"),tr("Zoom keyboard out"));
@@ -986,7 +988,7 @@ void LightingTab::buildUi() {
     connect(apply_, &QPushButton::clicked, this, &LightingTab::write);
     connect(reset_, &QPushButton::clicked, this, &LightingTab::factoryReset);
 
-    previewTimer_=new QTimer(this);previewTimer_->setInterval(80);
+    previewTimer_=new QTimer(this);previewTimer_->setInterval(PREVIEW_MS);
     connect(previewTimer_,&QTimer::timeout,this,[this]{if(!pause_->skip())refreshPreview();});
     pause_=new onscreen::PollPause(this,[this]{previewTimer_->stop();},[this]{syncPreviewTimer();});
     connect(animatePreview_,&QCheckBox::toggled,this,[this]{syncPreviewTimer();refreshPreview();});
@@ -1008,7 +1010,7 @@ void LightingTab::hideEvent(QHideEvent *e) {
 void LightingTab::syncPreviewTimer() {
     if(!previewTimer_)return;
     const bool supported=std::any_of(work_.cbegin(),work_.cend(),[](const Effect &e){return lightingpreview::animated(e.type);});
-    if(isVisible() && canEditEffects() && animatePreview_->isChecked() && supported){
+    if(isVisible() && !map_.isEmpty() && animatePreview_->isChecked() && supported){
         if(!previewTimer_->isActive()){previewClock_.start();previewTimer_->start();}
     } else previewTimer_->stop();
 }
@@ -1079,6 +1081,7 @@ void LightingTab::reload(bool detectLayout) {
         const bool replied = r.reached && r.json.value("ok").toBool();
         if (replied && applyState(r.json, requireKeyMap)) {
             showBanner({});
+            readRetries_ = 0;
         } else {
             ready_ = false;
             if (replied) showBanner(tr("The controller did not return a valid keyboard layout."));
@@ -1090,7 +1093,12 @@ void LightingTab::reload(bool detectLayout) {
         }
         setBusy(false);
         Q_EMIT stateChanged();
-        if (!ready_ && access_.granted() && access_.session() != session && !dirty()) reload();
+        if (ready_ || !access_.granted() || dirty()) return;
+        if (access_.session() != session) { readRetries_ = 0; reload(); return; }
+        // One answer that could not be used must not leave every lighting control grey until the next unlock.
+        if (readRetries_ >= READ_RETRIES) return;
+        ++readRetries_;
+        QTimer::singleShot(READ_RETRY_MS, this, [this] { if (!ready_ && access_.granted() && !dirty()) reload(); });
     }, &access_);
 }
 
@@ -1170,8 +1178,11 @@ bool LightingTab::sendSet(const QJsonObject &fields, const QString &what, std::f
         if (!logoPending()) logoCheck_->setChecked(logo_);
         filling_ = false;
         if (!r.ok()) {
-            showStatus(tr("%1 failed: %2").arg(what, r.message()), theme::DANGER);
+            const QString error = tr("%1 failed: %2").arg(what, r.message());
+            showStatus(error, theme::DANGER);
             if (!dirty()) reload();
+            Q_EMIT stateChanged();  // back to what the keyboard has
+            Q_EMIT failed(error);
             return;
         }
         showStatus(what + ".", theme::OK);
@@ -1190,7 +1201,10 @@ void LightingTab::activateProfile(int p) {
         setBusy(false);
         if (!r.ok()) {
             profile_->setCurrentIndex(profile_->findData(editProfile_));
-            showStatus(tr("Switching profile failed: %1").arg(r.message()), theme::DANGER);
+            const QString error = tr("Switching profile failed: %1").arg(r.message());
+            showStatus(error, theme::DANGER);
+            Q_EMIT stateChanged();
+            Q_EMIT failed(error);
             return;
         }
         active_ = editProfile_ = p;
@@ -1206,14 +1220,17 @@ void LightingTab::setBrightness(int b) {
     if (brightnessInFlight_) {
         if (ready_ && access_.granted()) queuedBrightness_ = b;
         operations::notifyChanged();
+        Q_EMIT stateChanged();
         return;
     }
     brightnessInFlight_ = true;
+    writingBrightness_ = b;
     const bool sent = sendSet({{"brightness", b}}, b ? tr("Brightness %1").arg(b) : tr("Lights off"), [this] {
         brightnessInFlight_ = false;
         if (queuedBrightness_ >= 0) setBrightness(std::exchange(queuedBrightness_, -1));
     });
     if (!sent) brightnessInFlight_ = false;
+    else Q_EMIT stateChanged();
 }
 
 // Like the brightness: one write at a time, then the newest choice made meanwhile.
@@ -1413,7 +1430,7 @@ void LightingTab::refreshList() {
         if(hasClockwise(e.type))details<<tr("Rotation code: %1").arg(e.clockwise);
         if(e.colorMode==ColorList)details<<tr("Colors: %1").arg(e.colors.size());
         if(needsHost(e.type))details<<tr("Host effect — kept unchanged; software animation unavailable.");
-        else if(!lightingpreview::animated(e.type)&&e.type!=Static)details<<tr("Reactive effect — static preview only.");
+        else if(e.type==Ripple||e.type==TypeLighting)details<<tr("Lights up when you press a key; the animation makes up some typing.");
         if(!details.isEmpty())it->setToolTip(details.join(QLatin1Char('\n')));
         list_->addItem(it);
     }
@@ -1522,12 +1539,13 @@ void LightingTab::refreshPreview() {
                     c=QColor::fromRgbF(between(from.redF(),to.redF()),between(from.greenF(),to.greenF()),between(from.blueF(),to.blueF()));
                 }
                 else c=QColor::fromHsvF(frame.hue,.75,.92);
-                if(c.isValid())c=QColor::fromRgbF(c.redF()*frame.brightness,c.greenF()*frame.brightness,c.blueF()*frame.brightness);
+                // In whole steps: a key that looks the same as in the frame before is not painted again.
+                if(c.isValid())c=QColor::fromRgb(qRound(c.redF()*frame.brightness*255),qRound(c.greenF()*frame.brightness*255),qRound(c.blueF()*frame.brightness*255));
             } else if (e.colorMode == ColorList && !e.colors.isEmpty()) c = e.colors[n % std::max<qsizetype>(1, e.type == Static ? 1 : e.colors.size())];
             else c = QColor::fromHsv(int(position*360.)%360,190,235);
             if(!c.isValid())c=Qt::black;
             colors.insert(k, c);  // later effects draw over earlier ones
-            if (e.type != Static) animated.insert(k); else animated.remove(k);
+            if (e.type != Static && !moving) animated.insert(k); else animated.remove(k);  // the mark is for keys that stand still here
         }
     }
     kb_->setPreview(colors, animated);

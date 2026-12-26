@@ -5,6 +5,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Lighting and live keyboard effects
+- **28 sound effects**, each with its own shapes, movement and colors, driven by the beat (several ideas come from KeyGlow).
+  **Rotate colors** takes a sound effect through three sets of colors made for it.
+- **15 new screen effects** that act on what happens on the screen.
+- **Smoother:** frames go to the keyboard at the pace it was measured to follow; only what fits in a frame is sent, the largest changes first.
+- **Preview:** Rain, Ripple and Type lighting move too, with made-up typing.
+- Lights can be turned on again after an error, and one failed answer from the keyboard no longer leaves the lighting controls grey.
+- The fan setting *Auto* works while the window is locked.
+
+### GPU
+- **Fixed:** Apply no longer fails with "post-NVML CT mismatch" when the VRAM offset is changed, and an active VRAM offset is kept.
+  After a failed Apply the previous curve comes back with its core cap.
+- **The GPU core test tries more:** sudden load changes and pauses as well (`--load classic|exact|droop|step` runs one alone). An unstable
+  curve can freeze the machine, so save your work first. The planner asks for a new test when a curve passed only the older one.
+- An idle GPU is no longer shown as held by its power limit.
+
+### Health Center
+- **Fixed:** event integrity and report handling.
+
 ### Undervolt planner and GPU test
 - **The Undervolt planner starts from a goal:** *Full speed*, *Balanced* or *Cool and quiet*, or a clock of your own. Above that clock the
   curve either stops, or boosts on with its stock voltages.
