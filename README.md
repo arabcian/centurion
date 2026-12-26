@@ -75,7 +75,7 @@ Install the appropriate kernel modules for your **running kernel**. Do not enabl
 
 [Releases](https://github.com/arabcian/centurion/releases) carry x86_64 packages for Arch Linux, Fedora, Ubuntu and Debian, with their install commands. If you installed with `install.sh` before, run `sudo bash uninstall.sh` first: its polkit rule in `/etc` would override the packaged one.
 
-To build one yourself with Docker: `bash packaging/build-package.sh docker ubuntu:26.04` (or `archlinux:base-devel`, `fedora:45`, `debian:13`). The result is in `dist/packages`.
+To build one yourself with Docker: `bash packaging/build-package.sh docker ubuntu:26.04` (or `archlinux:base-devel`, `fedora:45`, `debian:13`). The result is in `dist/packages/<image>`.
 
 ### From source
 

@@ -21,6 +21,12 @@ post_upgrade() {
 }
 
 pre_remove() {
+    # Not run on upgrades. Otherwise the services stay enabled and a later install starts them again.
+    if [ -d /run/systemd/system ]; then
+        systemctl disable --now centurion-netguard.service centurion-intel-uv-daemon.service 2>/dev/null || true
+        systemctl disable centurion-boot-guard.service nvcurve-autoload.service centurion-tune.service \
+            centurion-intel-uv.service centurion-calibrate-boot.service 2>/dev/null || true
+    fi
     # Put every tuned value back while the helper is still there (same as uninstall.sh).
     printf '%s' '{"op":"restore"}' | /usr/libexec/centurion/tune-helper >/dev/null 2>&1 || true
 }

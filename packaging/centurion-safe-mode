@@ -58,6 +58,13 @@ elif ! run "NVIDIA" nvcurve-root-helper '{"op":"reset_all"}' 30; then
     say "" "the NVIDIA driver may be locked up: no module reload was attempted; a reboot resets the GPU to stock"
 fi
 
+# A fixed fan speed first: 0 hands the fan back to the EC. The window's own safe mode does the same.
+for f in /sys/class/hwmon/hwmon*/fan*_target; do
+    [[ -e $f && $(cat "${f%/*}/name" 2>/dev/null) == lenovo_wmi_other ]] || continue
+    n=${f##*/}
+    run "Fan ${n//[!0-9]/}" legion-profile-helper "{\"device\":\"$n\",\"value\":\"0\"}"
+done
+
 run "Optimizations" tune-helper '{"op":"restore"}'
 
 if [[ -e /sys/firmware/acpi/platform_profile ]]; then

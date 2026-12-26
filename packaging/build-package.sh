@@ -5,7 +5,7 @@
 #   packaging/build-package.sh docker <image> [outdir]   does that in Docker, then tests the package in a clean <image>
 #
 # e.g. packaging/build-package.sh docker ubuntu:26.04
-# The package lands in $OUT (default: dist/packages). The program's tests are not run here: ci.yml does that.
+# The package lands in dist/packages/<image>, or in $OUT without Docker. The program's tests are not run here: ci.yml does that.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 V=$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' Cargo.toml)
@@ -19,13 +19,15 @@ vendored_tarball() {  # self-contained source: dist/centurion-$V.tar.xz
 
 case ${1:-} in
 docker)
-    image=${2:?image missing}; out=$(realpath -m "${3:-dist/packages}"); mkdir -p "$out"
+    image=${2:?image missing}; out=$(realpath -m "${3:-dist/packages/${image//:/-}}"); mkdir -p "$out"
     case $image in
         archlinux*) kind=arch ;;
         fedora*) kind=fedora ;;
         ubuntu*|debian*) kind=debian ;;
         *) echo "unknown image: $image" >&2; exit 2 ;;
     esac
+    # The test installs what it finds there.
+    [[ -z $(ls -A "$out") ]] || { echo "$out is not empty" >&2; exit 1; }
     # The tree is copied: the container's root must not leave files in the checkout.
     docker run --rm -v "$PWD:/src:ro" -v "$out:/out" -e OUT=/out "$image" \
         bash -c 'mkdir /build && tar -C /src --exclude=./target --exclude=./dist --exclude=./gui/build --exclude=./gui/build-pgo -c . | tar -C /build -x && exec bash /build/packaging/build-package.sh "$1"' _ "$kind"
