@@ -22827,7 +22827,7 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
         <message>
             <source>cache</source>
-            <translation>önbellek (V-Cache)</translation>
+            <translation>önbellek (cache)</translation>
         </message>
         <message>
             <source>frequency</source>
