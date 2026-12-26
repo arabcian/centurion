@@ -1630,6 +1630,10 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
             <source>The fans did not reach their maximum target within %1 s (a write was delayed or refused). No reference was stored.</source>
             <translation>Fanlar %1 sn içinde azami hedeflerine ulaşmadı (bir yazma gecikti veya reddedildi). Referans kaydedilmedi.</translation>
         </message>
+        <message>
+            <source>The previous fan targets could not be verified; the fan test was not started.</source>
+            <translation>Önceki fan hedefleri doğrulanamadı; fan testi başlatılmadı.</translation>
+        </message>
     </context>
     <context>
         <name>DayBars</name>
@@ -5021,6 +5025,114 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         <translation>EC’nin izlediği Özel kip fan eğrisini düzenler (bütün fanlar, 10 sıcaklık adımı).</translation>
     </message>
         <message><source>Readings and charts on Home, the quick panel, System Information, the fan curve window and Live measurements in Diagnostics.</source><translation>Ana sayfa, hızlı panel, Sistem Bilgisi, fan eğrisi penceresi ve Tanılama içindeki canlı ölçümlerin okumaları ve grafikleri.</translation></message>
+        <message>
+            <source>%1 reached %2 °C with a fixed fan speed; requesting Auto recovery.</source>
+            <translation>Sabit fan hızı ayarlıyken %1 %2 °C'ye ulaştı; fanlar Otomatik'e alınıyor.</translation>
+        </message>
+        <message>
+            <source>%1: firmware kept a different state.</source>
+            <translation>%1: firmware farklı bir durumda kaldı.</translation>
+        </message>
+        <message>
+            <source>%1: requested %2; effective state is unknown</source>
+            <translation>%1: %2 istendi; geçerli durum bilinmiyor</translation>
+        </message>
+        <message>
+            <source>%1: state unknown — %2</source>
+            <translation>%1: durum bilinmiyor — %2</translation>
+        </message>
+        <message>
+            <source>&lt;span style='color:%1'&gt;Fans are near maximum with Auto targets. EC Full Speed is possible, but the firmware flag could not be verified; the normal thermal curve can produce the same readings.&lt;/span&gt;</source>
+            <translation>&lt;span style='color:%1'&gt;Hedefler Otomatik'te olduğu halde fanlar azamiye yakın. EC Tam Hız açık olabilir, ancak firmware bayrağı doğrulanamadı; normal sıcaklık eğrisi de aynı değerleri verebilir.&lt;/span&gt;</translation>
+        </message>
+        <message>
+            <source>A required temperature is unavailable with a fixed fan speed; requesting Auto recovery.</source>
+            <translation>Sabit fan hızı ayarlıyken gerekli bir sıcaklık okunamıyor; fanlar Otomatik'e alınıyor.</translation>
+        </message>
+        <message>
+            <source>All fan targets verified as Auto; EC Full Speed flag is not available.</source>
+            <translation>Tüm fan hedeflerinin Otomatik olduğu doğrulandı; EC Tam Hız bayrağı okunamıyor.</translation>
+        </message>
+        <message>
+            <source>All fan targets verified as Auto; EC Full Speed stays on.</source>
+            <translation>Tüm fan hedeflerinin Otomatik olduğu doğrulandı; EC Tam Hız açık kalıyor.</translation>
+        </message>
+        <message>
+            <source>All fans back to Auto — verified by firmware read-back.</source>
+            <translation>Tüm fanlar Otomatik'e döndü — firmware'den okunarak doğrulandı.</translation>
+        </message>
+        <message>
+            <source>Auto recovery is unverified. Fixed fan speed requests remain blocked.</source>
+            <translation>Otomatik'e dönüş doğrulanmadı. Sabit fan hızı istekleri engelli kalıyor.</translation>
+        </message>
+        <message>
+            <source>Auto requested; the fan may keep its last speed until every fan is on Auto (EC behaviour).</source>
+            <translation>Otomatik istendi; fanların hepsi Otomatik olana kadar bu fan son hızında kalabilir (EC davranışı).</translation>
+        </message>
+        <message>
+            <source>Available readings are below their firmware targets; other limits may be unknown.</source>
+            <translation>Okunabilen değerler firmware hedeflerinin altında; diğer sınırlar bilinmiyor olabilir.</translation>
+        </message>
+        <message>
+            <source>Fan Auto recovery is not verified. Check fan targets; manual writes remain blocked.</source>
+            <translation>Fanların Otomatik'e döndüğü doğrulanmadı. Fan hedeflerini kontrol edin; elle ayar engelli kalıyor.</translation>
+        </message>
+        <message>
+            <source>Fan Auto targets verified</source>
+            <translation>Fanların Otomatik olduğu doğrulandı</translation>
+        </message>
+        <message>
+            <source>Fan maximum unavailable.</source>
+            <translation>Fanın azami hızı okunamıyor.</translation>
+        </message>
+        <message>
+            <source>Fan maximum unavailable; fixed speed not requested.</source>
+            <translation>Fanın azami hızı okunamıyor; sabit hız istenmedi.</translation>
+        </message>
+        <message>
+            <source>Fan recovery is not yet verified; manual request blocked.</source>
+            <translation>Otomatik'e dönüş henüz doğrulanmadı; elle ayar isteği engellendi.</translation>
+        </message>
+        <message>
+            <source>Fan recovery requested</source>
+            <translation>Fanlar Otomatik'e alınıyor</translation>
+        </message>
+        <message>
+            <source>Fan recovery unverified</source>
+            <translation>Otomatik'e dönüş doğrulanmadı</translation>
+        </message>
+        <message>
+            <source>GPU mode not supported or not readable.</source>
+            <translation>GPU modu desteklenmiyor veya okunamıyor.</translation>
+        </message>
+        <message>
+            <source>GPU mode requested — reboot to switch.</source>
+            <translation>GPU modu istendi — geçiş için yeniden başlatın.</translation>
+        </message>
+        <message>
+            <source>GPU mode unavailable</source>
+            <translation>GPU modu kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Near or above measured firmware targets: %1 (not a throttling diagnosis)</source>
+            <translation>Ölçülen firmware hedeflerine yakın veya üzerinde: %1 (kısılma teşhisi değildir)</translation>
+        </message>
+        <message>
+            <source>Requested %1, but the final profile read-back is unknown.</source>
+            <translation>%1 istendi, ancak son profil okunamadı.</translation>
+        </message>
+        <message>
+            <source>Requesting all fans to Auto; waiting for firmware verification.</source>
+            <translation>Tüm fanlar için Otomatik istendi; firmware doğrulaması bekleniyor.</translation>
+        </message>
+        <message>
+            <source>Retry Auto</source>
+            <translation>Otomatik'i yeniden dene</translation>
+        </message>
+        <message>
+            <source>Unknown — awaiting firmware read-back</source>
+            <translation>Bilinmiyor — firmware'den okunması bekleniyor</translation>
+        </message>
 </context>
     <context>
         <name>KlogPage</name>
@@ -6081,6 +6193,18 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
         <message>
             <source>Not approved with these values: %1</source>
             <translation>Bu değerlerle onaylanmadı: %1</translation>
+        </message>
+        <message>
+            <source>Fan recovery before exiting</source>
+            <translation>Çıkmadan önce fanlar</translation>
+        </message>
+        <message>
+            <source>A guarded fixed fan target or unverified Auto recovery remains. Return the fans to Auto before exiting?</source>
+            <translation>Azaminin altında sabit bir fan hedefi veya doğrulanmamış bir Otomatik'e dönüş var. Çıkmadan önce fanlar Otomatik'e alınsın mı?</translation>
+        </message>
+        <message>
+            <source>Exit anyway</source>
+            <translation>Yine de çık</translation>
         </message>
 </context>
     <context>
@@ -10662,6 +10786,22 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
         <message>
             <source>Safe mode</source>
             <translation>Güvenli Mod</translation>
+        </message>
+        <message>
+            <source>%1: %2 RPM requested</source>
+            <translation>%1: %2 RPM istendi</translation>
+        </message>
+        <message>
+            <source>%1: Auto requested</source>
+            <translation>%1: Otomatik istendi</translation>
+        </message>
+        <message>
+            <source>Maximum fan speed requested…</source>
+            <translation>Azami fan hızı istendi…</translation>
+        </message>
+        <message>
+            <source>Unknown</source>
+            <translation>Bilinmiyor</translation>
         </message>
     </context>
     <context>

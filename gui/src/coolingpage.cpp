@@ -597,7 +597,11 @@ void CoolingPage::fanBegin() {
         fanTesting_ = false;
         operations::notifyChanged();
         setRunning(false);
-        showVerdict(tr("The previous fan targets could not be verified; the fan test was not started."), theme::WARN);
+        // The status refresh enables the buttons again; on its own it would hide the banner.
+        tool({QStringLiteral("status")}, [this](const QJsonObject &s) {
+            fillStatus(s);
+            showVerdict(tr("The previous fan targets could not be verified; the fan test was not started."), theme::WARN);
+        });
         return;
     }
     fanPrevMax_ = fans_.maxMode();

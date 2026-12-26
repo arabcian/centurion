@@ -10,6 +10,7 @@ namespace onscreen { class PollPause; }
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 class QButtonGroup;
 class QCheckBox;
@@ -63,6 +64,8 @@ public:
     bool fansMaxMode() const { return maxMode_; }
     bool fanBusy() const { return devicePending_ > 0; }
     bool fanRecoveryPending() const { return fanRecovery_; }
+    /// Every attempt so far ended without a read-back of Auto, and nothing is on its way.
+    bool fanRecoveryFailed() const { return fanRecovery_ && devicePending_ == 0; }
     bool hasGuardedFans() const { return fanRecovery_ || !lowManualFans_.isEmpty(); }
     bool operationActive() const { return applying_ || fanBusy() || muxWriting_; }
     bool muxOperationActive() const { return muxWriting_; }
@@ -300,6 +303,8 @@ private:
     void requestFanRecovery();
     bool fanRecovery_ = false;  // only cleared by verified all-Auto readback
     int fanRecoveryAttempts_ = 0;
+    bool fanRecoveryKeepsFullSpeed_ = false;  // started by the guard while Full Speed held the fans at maximum
+    bool fanRecoveryAlerted_ = false;         // the user was told of a problem: tell them when it is over
     int fanGuardMisses_ = 0;           // checks in a row without any temperature
     bool fanGuardBlind(bool readable);
     // "Max fans" mode: every fan at its maximum (or EC Full Speed on). The per-fan

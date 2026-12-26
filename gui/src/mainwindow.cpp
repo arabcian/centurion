@@ -946,12 +946,21 @@ bool MainWindow::canQuit() {
         QMessageBox::information(this, tr("Exit deferred"), tr("Finish the active operations before exiting Centurion.") + QStringLiteral("\n\n") + active.join(QLatin1Char('\n')));
         return false;
     }
-    if (home_->hasGuardedFans()) {
-        if (QMessageBox::question(this, tr("Fan recovery before exiting"),
+    // At the end of the session nobody is there to answer, and refusing would cancel the logout.
+    if (home_->hasGuardedFans() && !qApp->isSavingSession()) {
+        QMessageBox box(QMessageBox::Question, tr("Fan recovery before exiting"),
             tr("A guarded fixed fan target or unverified Auto recovery remains. Return the fans to Auto before exiting?"),
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
-            home_->setAllFansAuto();
-        return false; // a later exit is possible only after verified recovery
+            QMessageBox::Yes | QMessageBox::Cancel, this);
+        box.setObjectName(QStringLiteral("guardedFans"));
+        box.setDefaultButton(QMessageBox::Cancel);
+        // Firmware that never confirms Auto must not keep Centurion open for good.
+        QPushButton *leave = nullptr;
+        if (home_->fanRecoveryFailed()) leave = box.addButton(tr("Exit anyway"), QMessageBox::DestructiveRole);
+        const int answer = box.exec();
+        if (!leave || box.clickedButton() != leave) {
+            if (answer == QMessageBox::Yes) home_->setAllFansAuto();
+            return false;  // a later exit is possible after verified recovery
+        }
     }
     QStringList unsaved;
     for (const auto *page : findChildren<ScenesTab *>()) if (page->hasUnappliedChanges()) unsaved << tr("Scenes");
