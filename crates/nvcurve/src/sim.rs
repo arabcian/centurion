@@ -66,6 +66,8 @@ pub struct Card {
     pub lock: Option<(u32, u32)>,
     pub power_w: u32,
     pub mizer: u32,
+    /// Cards NVML counts (NvAPI always shows one).
+    pub nvml_gpus: u32,
     /// What limits::record_lock keeps in /run/nvcurve-gui.
     pub records: std::collections::BTreeMap<String, Option<(u32, u32)>>,
     /// The managed trial's journal (trial.rs).
@@ -86,7 +88,7 @@ thread_local! { static CARD: RefCell<Option<Card>> = const { RefCell::new(None) 
 
 impl Card {
     pub fn new(quirks: Quirks) -> Card {
-        Card { quirks, ct: [0; CT_POINTS], mem: [0; 16], cap: None, lock: None, power_w: DEFAULT_POWER_W, mizer: 2, records: Default::default(), trial: None, calls: 0,
+        Card { quirks, ct: [0; CT_POINTS], mem: [0; 16], cap: None, lock: None, power_w: DEFAULT_POWER_W, mizer: 2, nvml_gpus: 1, records: Default::default(), trial: None, calls: 0,
             fault: None, hit: None, writes: Vec::new(), rules: Vec::new(), mem_ceiling: MAX_MEM_RAW, violations: Vec::new() }
     }
     pub fn core(&self) -> &[i32] { &self.ct[..CORE_POINTS] }
@@ -240,7 +242,7 @@ type Text = unsafe extern "C" fn(usize, *mut c_char, u32) -> i32;
 unsafe extern "C" fn error_string(rc: u32) -> *const c_char {
     (match rc { 3 => &b"Not Supported\0"[..], 7 => &b"Insufficient Size\0"[..], _ => &b"Unknown Error\0"[..] }).as_ptr().cast()
 }
-unsafe extern "C" fn count(n: *mut u32) -> i32 { *n = 1; 0 }
+unsafe extern "C" fn count(n: *mut u32) -> i32 { *n = card(|c| c.nvml_gpus); 0 }
 unsafe extern "C" fn handle(_: u32, h: *mut usize) -> i32 { *h = HANDLE; 0 }
 unsafe extern "C" fn name(_: usize, out: *mut c_char, _: u32) -> i32 { copy(out.cast(), NAME); 0 }
 unsafe extern "C" fn uuid(_: usize, out: *mut c_char, _: u32) -> i32 { copy(out.cast(), b"GPU-01234567-89ab-cdef-0123-456789abcdef\0"); 0 }

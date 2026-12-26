@@ -533,6 +533,15 @@ fn main() {
 mod tests {
     use super::*;
     fn o(v: Value) -> Obj { v.as_object().unwrap().clone() }
+    /// Audit NV-43/44: each is refused before anything is written under /etc.
+    #[test]
+    fn reserved_and_mismatched_profile_names() {
+        let write = |name: &str, content: &str| op_write_nvcurve_profile(&o(json!({"name":name,"content":content})));
+        assert!(write("_live", r#"{"name":"_live"}"#).is_err());
+        assert!(write("audit-a", "{}").is_err());
+        assert!(write("audit-a", r#"{"name":"audit-b"}"#).is_err());
+        assert!(op_set_default_gpu_profile(&o(json!({"name":"_live"}))).is_err());
+    }
     #[test]
     fn edited_curve_identity() {
         let observed = json!({"gpu":"A", "vf_curve":[{"domain":"gpu","index":3,"volt_uV":600000}]});

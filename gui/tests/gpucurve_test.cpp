@@ -88,8 +88,11 @@ struct NvidiaTabTestAccess {
     NvidiaTab &t;
     void skipFirstRead() { t.firstShow_ = false; }
     void pciDevices(const QString &path) { t.pciDevicesDir_ = path; }
+    // A helper read succeeded: edits may be applied again (audit NV-05/18: a failed write withdraws this).
+    void readAgain() { t.curveReadbackValid_ = true; t.memReadbackKnown_ = true; }
     void load(const QJsonArray &points, const QString &uuid) {
         t.takeGpuPoints(points, true);
+        t.memReadbackKnown_ = true;
         t.readGpuDevice_ = QJsonObject{{QStringLiteral("uuid"), uuid}};
     }
     QPushButton *live() { return t.liveButton_; }
@@ -98,9 +101,18 @@ struct NvidiaTabTestAccess {
     QProcess *clockJob() { return t.clockJob_; }
     void tools(const QStringList &paths) { t.voltageTools_ = paths; }
     QStringList tools() { return t.voltageTools_; }
+    void kick() { t.pollStats(); }
     bool poll() {
-        t.pollStats();
         QElapsedTimer deadline; deadline.start();
+        // An idle card's session is closed and the next sample put off (runtime suspend): wait for the
+        // close and ask now, as the timer would ten seconds later.
+        while (t.statusClosing_) {
+            if (deadline.elapsed() > 4000) return false;
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(5);
+        }
+        t.statsBackoff_.invalidate();
+        t.pollStats();
         while (t.statsPending_) {
             if (deadline.elapsed() > 4000) return false;
             QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
@@ -157,6 +169,10 @@ struct NvidiaTabTestAccess {
     void files(const QString &base) { t.configFile_ = base + "/config.json"; t.profilesDir_ = base; t.memLockFile_ = base + "/mem-lock"; }
     void refresh() { t.refreshProfiles(); }
     void gpuName(const QString &name) { t.readGpuName_ = name; }
+    // What a helper read leaves behind for test evidence: the card's address, memory offset and limits.
+    void identity(const QJsonObject &readback) { t.readGpuDevice_["pci"] = QStringLiteral("00000000:01:00.0"); t.evidenceReadback_ = readback; }
+    QJsonObject device() const { return t.readGpuDevice_; }
+    QVector<int> pointIds() const { return t.pointIds_; }
     void uuid(const QString &uuid) { t.readGpuDevice_["uuid"] = uuid; }
     void setOffset(int i, int mhz) { t.setOffsetClamped(i, mhz); t.curveModified_ = true; t.recompute(); }
     int offset(int i) { return t.offsetOf(i); }
@@ -504,14 +520,24 @@ static int applying(NvidiaTabTestAccess &a) {
     // A refused Apply keeps the draft and can be sent again.
     const auto draft = a.draft();
     for (int i = 0; i < 2; ++i) {
+        a.readAgain();
         helperCalls.clear();
         a.apply();
         CHECK(helperCalls.size() == 1 && pendingOp == QStringLiteral("apply_gpu_offsets"));
         reply({{"ok", false}});
         CHECK(a.draft() == draft);
+        // What the GPU holds is not known after a failed write: nothing is sent before a new read.
+        helperCalls.clear();
+        a.apply();
+        CHECK(helperCalls.isEmpty());
     }
+    a.readAgain();
+    // A recorded cap counts only for the card, driver and VBIOS it was written on.
+    const auto capRecord = [&](int mhz) {
+        write("core-cap", QJsonDocument(QJsonObject{{"max_mhz", mhz}, {"device", a.device()}}).toJson());
+    };
     // A cap set elsewhere (scene, autoload, CLI) is shown first, not released.
-    write("core-cap", R"({"max_mhz":2490})");
+    capRecord(2490);
     helperCalls.clear();
     a.apply();
     CHECK(helperCalls.isEmpty() && a.cap()->value() == 2400);
@@ -519,6 +545,7 @@ static int applying(NvidiaTabTestAccess &a) {
     CHECK(helperCalls.size() == 1);
     CHECK(helperCalls.first().value("profile_data").toObject().value("gpu_clock_cap_mhz").toInt() == 2400);
     reply({{"ok", false}});
+    a.readAgain();
     // Turned off on purpose afterwards: released.
     a.cap()->setValue(0);
     helperCalls.clear();
@@ -526,15 +553,18 @@ static int applying(NvidiaTabTestAccess &a) {
     CHECK(helperCalls.size() == 1);
     CHECK(helperCalls.first().value("profile_data").toObject().value("gpu_clock_cap_mhz").isNull());
     reply({{"ok", false}});
-    // An apply that ends after the time-out may have written the curve: its trial starts all the same.
+    a.readAgain();
+    // An apply that ends after the time-out, with no root trial receipt: no countdown that could reset
+    // something else. The root worker owns the revert (audit NV-01/39).
     a.trial()->findChild<QCheckBox *>()->setChecked(true);
     a.apply();
     CHECK(pendingTimeout);
     std::exchange(pendingTimeout, {})();
     CHECK(!a.trial()->running() && pendingReply);
     std::exchange(pendingReply, {})({false, {}, QStringLiteral("timed out")});
-    CHECK(a.trial()->running());
-    a.trial()->cancel();
+    CHECK(!a.trial()->running() && a.log().contains("Managed trial receipt missing"));
+    a.trial()->findChild<QCheckBox *>()->setChecked(false);
+    a.readAgain();
     // A click on a selected point is no edit: a pending flatten stays. A drag is one.
     a.loadProfile({{"flatten_from", 90}, {"flatten_mhz", 2400}});
     a.curve()->resize(1200, 520);
@@ -607,21 +637,10 @@ static int applying(NvidiaTabTestAccess &a) {
     saveAs("old", QMessageBox::Yes);
     CHECK(helperCalls.size() == 1 && saved().value("power_limit_w").toInt() == 120 && saved().value("gpu_name") == "RTX A");
     reply({{"ok", false}});
+    a.readAgain();
     saveAs("new", QMessageBox::No);
     CHECK(helperCalls.size() == 1 && saved().value("power_limit_w").isNull() && !helperCalls.first().value("replace_existing").toBool(true));
     reply({{"ok", false}});
-    // A failed trial revert stays armed; a successful one ends the trial.
-    a.trial()->findChild<QCheckBox *>()->setChecked(true);
-    a.startTrial();
-    a.trial()->findChildren<QPushButton *>().last()->click();
-    CHECK(pendingOp == QStringLiteral("reset_gpu_curve") && !a.trial()->running());
-    reply({{"ok", false}});
-    CHECK(a.trial()->running());
-    a.trial()->findChildren<QPushButton *>().last()->click();
-    CHECK(pendingReply);
-    reply({{"ok", true}});
-    CHECK(!a.trial()->running());
-    a.trial()->findChild<QCheckBox *>()->setChecked(false);
     return EXIT_SUCCESS;
 }
 
@@ -732,9 +751,25 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
     };
     CHECK(!draftOf(10, 1).isEmpty());
     const auto good = draftOf(10, 0), bad = draftOf(15, 0);
-    const auto record = [](const QString &verdict, const QJsonObject &curve, qint64 t) {
-        return QJsonObject{{"mode", "core"}, {"device", "RTX A"}, {"verdict", verdict}, {"seconds", 600}, {"t", t}, {"curve", "custom"},
-                           {"curve_values", curve}, {"errors", verdict == QLatin1String("fail") ? 3 : 0}};
+    const QJsonObject readback{{"memory", 0}, {"power_mw", 150000}, {"mem_lock", QJsonObject{{"range", QJsonValue()}}}};
+    a.identity(readback);
+    const auto observed = [&](QJsonObject values) {
+        const auto curve = uvplan::curveOf(values, base, a.pointIds());
+        if (!curve) return values;
+        QJsonArray points;
+        for (int i = 0; i < base.size(); ++i)
+            points.append(QJsonArray{a.pointIds().at(i), qRound(base[i].x() * 1000), qRound(base[i].y() * 1000),
+                                     qRound(curve->at(i).y() * 1000), qRound((curve->at(i).y() - base[i].y()) * 1000)});
+        auto seen = readback;
+        seen["device"] = a.device();
+        seen["points"] = points;
+        values["observed"] = seen;
+        return values;
+    };
+    const auto record = [&](const QString &verdict, const QJsonObject &curve, qint64 t) {
+        return QJsonObject{{"mode", "core"}, {"device", "RTX A"}, {"pci", "0000:01:00.0"}, {"verdict", verdict}, {"seconds", 600}, {"t", t},
+                           {"requested_seconds", 600}, {"curve_unchanged", true}, {"curve", "custom"}, {"suite", 3},
+                           {"curve_values", observed(curve)}, {"errors", verdict == QLatin1String("fail") ? 3 : 0}};
     };
     QDir(dir).mkpath(QStringLiteral("centurion"));
     write("centurion/gpustress.json", QJsonDocument(QJsonArray{record("pass", good, 1000), record("fail", bad, 2000)}).toJson());
@@ -770,7 +805,7 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
     QFile boot(QStringLiteral("/proc/sys/kernel/random/boot_id"));
     CHECK(boot.open(QIODevice::ReadOnly));
     write("journal", QJsonDocument(QJsonObject{{"t", 3000}, {"boot", QString::fromLatin1(boot.readAll()).trimmed()}, {"kind", "gpu_curve"},
-                                               {"state", "custom"}, {"fp", "0123abcd"}, {"values", draftOf(12, 0)}}).toJson(QJsonDocument::Compact) + '\n');
+                                               {"state", "custom"}, {"fp", "0123abcd"}, {"values", observed(draftOf(12, 0))}}).toJson(QJsonDocument::Compact) + '\n');
     a.history(dir + QStringLiteral("/journal"));
     int opened = 0;
     const auto link = QObject::connect(a.tab(), &NvidiaTab::gpuTestRequested, a.tab(), [&] { ++opened; });
@@ -783,10 +818,10 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
     });
     a.plan();
     CHECK(opened == 1 && cells.first() == "in use now" && a.curve()->points() == before);
-    // It passed: that settles it, unless the pass is of an older core test.
+    // It passed: that settles it, unless the pass is of an older core test (history only, audit NV-37).
     for (const bool today : {false, true}) {
         auto passed = record("pass", draftOf(12, 0), 4000);
-        if (today) passed["suite"] = 3;
+        if (!today) passed.remove("suite");
         write("centurion/gpustress.json", QJsonDocument(QJsonArray{passed}).toJson());
         bool again = today;
         QString tip;
@@ -797,21 +832,23 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
             d->reject();
         });
         a.plan();
-        CHECK(again == !today && tip.contains("older version of the core test") == !today);
+        CHECK(again == !today);
     }
     QObject::disconnect(link);
     write("centurion/gpustress.json", QJsonDocument(QJsonArray{record("pass", good, 1000), record("fail", bad, 2000)}).toJson());
     a.history(dir + QStringLiteral("/no-journal"));
 
     // Saved profiles carry the result in the Experimental look.
-    const auto save = [](const char *name, const QJsonObject &o) { write(name, QJsonDocument(o).toJson()); };
+    // Only a profile saved for this card (gpu_uuid) is compared with its test results.
+    const auto save = [&](const char *name, QJsonObject o) { o["gpu_uuid"] = a.device().value("uuid"); write(name, QJsonDocument(o).toJson()); };
     save("tested.json", good);
     save("failed.json", bad);
     save("between.json", draftOf(12, 0));
     a.refresh();
     const bool marks = theme::experimentalEnabled();
-    CHECK(a.profile("tested").endsWith(marks ? "tested · test passed" : "tested"));
-    CHECK(a.profile("failed").endsWith(marks ? "failed · test failed" : "failed"));
+    if (marks) CHECK(waitFor([&] { return a.profile("tested").contains(QStringLiteral("·")); }, 3000));  // compared off the GUI thread
+    CHECK(a.profile("tested").endsWith(marks ? "tested · pass evidence" : "tested"));
+    CHECK(a.profile("failed").endsWith(marks ? "failed · failure evidence" : "failed"));
     CHECK(a.profile("between").endsWith("between"));
     for (const char *name : {"tested.json", "failed.json", "between.json", "centurion/gpustress.json", "journal"}) QFile::remove(dir + '/' + name);
     a.refresh();
@@ -1040,8 +1077,15 @@ int main(int argc, char **argv) {
     tab->resize(window.size());
     if (!waitFor([&] { return tab->isVisible(); }, 2000)) return 92;
     a.stopTimer();
-    CHECK(a.pendingStats());
+    // A suspended card is not asked anything: its driver session would wake it.
+    CHECK(!a.pendingStats());
     bool eventDelivered = false;
+    QTimer::singleShot(0, &window, [&] { eventDelivered = true; });
+    CHECK(waitFor([&] { return eventDelivered; }, 300));
+    write("pci/card0/power/runtime_status", "active\n");
+    a.kick();
+    CHECK(a.pendingStats());
+    eventDelivered = false;
     QTimer::singleShot(0, &window, [&] { eventDelivered = true; });
     CHECK(waitFor([&] { return eventDelivered; }, 300));
     CHECK(a.pendingStats());

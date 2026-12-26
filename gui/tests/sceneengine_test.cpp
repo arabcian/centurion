@@ -81,6 +81,11 @@ static int lockFile(const char *name) {
     return fd;
 }
 
+struct NvidiaTabTestAccess {
+    NvidiaTab &t;
+    void kept() { t.managedTrialKept_ = true; }  // what checkTrialResult() sets for a journal that says "kept"
+};
+
 /// Requests the fake `helper` received so far, oldest first.
 static QList<QJsonObject> requests(const char *helper) {
     QList<QJsonObject> out;
@@ -363,6 +368,8 @@ int sceneEngineTest(int argc, char **argv) {
             // Still this scene's: neither dropped nor written over the trial.
             CHECK(last() == id && e.gpuDefer_->isActive() && step(e, "GPU curve") == "deferred_pending");
             child<QPushButton>(trial, keep ? "Keep" : "Revert now")->click();
+            // The tab learns "kept" from the root trial journal, not from the countdown bar.
+            if (keep) NvidiaTabTestAccess{*window.nvidia_}.kept();
             e.gpuDeferredFire();
             // This machine has no NVIDIA card, so the scene's curve ends at that check, unless the trial was kept.
             CHECK(last().isEmpty() && step(e, "GPU curve") == "deferred_skipped");

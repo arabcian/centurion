@@ -37,6 +37,24 @@ static QJsonObject written(const QVector<QPointF> &curve, int from, int mhz) {
     return out;
 }
 
+// The points, memory offset and limits the helper read back after writing `values` (audit NV-34/35/38).
+static QJsonObject observedDevice() { return {{"uuid", "GPU-test"}, {"pci", "00000000:01:00.0"}}; }
+static QJsonObject observedReadback() { return {{"memory", 0}, {"power_mw", 150000}, {"mem_lock", QJsonObject{{"range", QJsonValue()}}}}; }
+static QJsonObject observed(QJsonObject values) {
+    const auto b = base();
+    const auto curve = curveOf(values, b, ids());
+    if (!curve) return values;
+    QJsonArray points;
+    for (int i = 0; i < b.size(); ++i)
+        points.append(QJsonArray{ids()[i], qRound(b[i].x() * 1000), qRound(b[i].y() * 1000), qRound(curve->at(i).y() * 1000),
+                                 qRound((curve->at(i).y() - b[i].y()) * 1000)});
+    auto seen = observedReadback();
+    seen["device"] = observedDevice();
+    seen["points"] = points;
+    values["observed"] = seen;
+    return values;
+}
+
 static int shapes() {
     const auto b = base();
     CHECK(goalClock(b, START, Goal::Speed) == 2790);
@@ -140,11 +158,11 @@ static int judging() {
     // Of equal results the newest is named.
     v = states({evidence(10, Evidence::Kind::Pass, 5), evidence(10, Evidence::Kind::Pass, 3)});
     CHECK(v[10].evidence == 0);
-    // A pass of an older core test counts, but any pass of today's one outranks it, and so does a failure.
+    // A weak pass (older core test, short run) is history only: no verdict rests on it (audit NV-37).
     auto old = evidence(12, Evidence::Kind::Pass, 9);
     old.weak = true;
     v = states({evidence(10, Evidence::Kind::Pass, 1), old});
-    CHECK(v[10].evidence == 0 && v[12].state == State::Passed && v[12].evidence == 1);
+    CHECK(v[10].evidence == 0 && v[12].state == State::Unknown);
     v = states({old, evidence(10, Evidence::Kind::Pass, 1), evidence(11, Evidence::Kind::Fail, 1)});
     CHECK(v[10].evidence == 1 && v[12].state == State::Failed);
 
@@ -177,14 +195,16 @@ static int files() {
     qputenv("XDG_STATE_HOME", dir.path().toUtf8());
     const auto b = base();
     const auto steps = undervoltSteps(b, volts(), START, 2400, MAX_OFFSET);
-    const uvevidence::Gpu gpu{b, ids(), QStringLiteral("00000000:01:00.0"), QStringLiteral("NVIDIA GeForce RTX 5080 Laptop GPU")};
+    const uvevidence::Gpu gpu{b, ids(), QStringLiteral("00000000:01:00.0"), QStringLiteral("NVIDIA GeForce RTX 5080 Laptop GPU"),
+                              observedDevice(), observedReadback()};
     const QString boot = curvehistory::bootId();
     CHECK(!boot.isEmpty());
     const auto record = [&](int row, const char *verdict, const QString &inBoot) {
         return QJsonObject{{"id", row}, {"boot", inBoot}, {"t", 1000 + row}, {"mode", "core"}, {"pci", "0000:01:00.0"},
                            {"device", "NVIDIA GeForce RTX 5080 Laptop GPU (0000:01:00.0)"}, {"seconds", 600}, {"errors", 5e9}, {"faults", 1},
                            {"verdict", verdict}, {"curve", "custom"},
-                           {"curve_values", written(planned(b, START, steps[row], 2400, Top::Stop), steps[row].point, 2400)},
+                           {"curve_values", observed(written(planned(b, START, steps[row], 2400, Top::Stop), steps[row].point, 2400))},
+                           {"curve_unchanged", true}, {"requested_seconds", 600},
                            {"load", QJsonObject{{"mhz", 2280}, {"watts", 82.5}, {"celsius", 71}, {"power_limited", true}}}};
     };
     using Kind = Evidence::Kind;
@@ -221,18 +241,22 @@ static int files() {
     other.remove("curve_values");  // an old record: only a name
     CHECK(!uvevidence::fromTest(other, gpu, boot));
     other["curve"] = "stock";
+    // Stock is only evidence with its own observed points.
+    CHECK(!uvevidence::fromTest(other, gpu, boot));
+    other["curve_values"] = observed({});
     CHECK(uvevidence::fromTest(other, gpu, boot)->stock);
+    other = record(10, "pass", boot);
+    other["curve_unchanged"] = false;  // something else wrote the curve during the test
+    CHECK(!uvevidence::fromTest(other, gpu, boot));
     uvevidence::Gpu unnamed = gpu;
-    unnamed.pci.clear();
-    CHECK(uvevidence::fromTest(record(10, "pass", boot), unnamed, boot));
-    unnamed.name = "NVIDIA GeForce RTX 4060";
+    unnamed.pci.clear();  // no address, no match by name alone
     CHECK(!uvevidence::fromTest(record(10, "pass", boot), unnamed, boot));
 
     // The journal and the kernel log: a curve with many errors in use counts, stock and a single error do not.
     const qint64 now = QDateTime::currentSecsSinceEpoch(), h = 3600;
     const auto line = [&](qint64 t, const QString &state, int row) {
         QJsonObject o{{"t", t}, {"boot", boot}, {"kind", "gpu_curve"}, {"state", state}, {"fp", QStringLiteral("0000%1").arg(row, 4, 10, QLatin1Char('0'))}};
-        if (row) o["values"] = written(planned(b, START, steps[row], 2400, Top::Stop), steps[row].point, 2400);
+        if (row) o["values"] = observed(written(planned(b, START, steps[row], 2400, Top::Stop), steps[row].point, 2400));
         return QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
     };
     curvehistory::Sources sources{dir.filePath("journal"), dir.filePath("exposure"), dir.filePath("log")};
