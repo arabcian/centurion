@@ -2834,6 +2834,167 @@ static void optimizeLazyTest() {
         for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
         qDeleteAll(owned);
     }
+    // A setting for all with narrower ones beside it: "mixed" is a choice that hands it over to them, never a value to write.
+    CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"j({"ok":true,"state":{"active":true,"keys":["pci.aspm_links","irq.affinity"],"originals":{"irq.affinity":"all"}},"boot":{},
+        "shadows":[{"global":"irq.affinity","when":null,"keys":["irq.nvme"]}],"refines":[{"global":"cpu.boost","keys":["cpu.boost_ccd0","cpu.boost_ccd1"]}],"tunables":[
+        {"key":"cpu.boost","group":"CPU","home":"","label":"Boost","kind":"bool","available":true,"current":"mixed"},
+        {"key":"cpu.boost_ccd0","group":"CPU","home":"","label":"Boost CCD0","kind":"bool","available":true,"current":"1"},
+        {"key":"cpu.boost_ccd1","group":"CPU","home":"","label":"Boost CCD1","kind":"bool","available":true,"current":"0"},
+        {"key":"irq.affinity","group":"CPU","home":"","label":"IRQ","kind":"choice","available":true,"current":"ccd1","options":[{"value":"all","label":"all"},{"value":"ccd1","label":"ccd1"}]},
+        {"key":"irq.nvme","group":"CPU","home":"","label":"IRQ NVMe","kind":"choice","available":true,"current":"ccd1","options":[{"value":"all","label":"all"},{"value":"ccd1","label":"ccd1"}]},
+        {"key":"pci.aspm_links","group":"CPU","home":"","label":"ASPM","kind":"choice","available":true,"current":"stock (per driver)","options":[{"value":"l1","label":"l1"},{"value":"l1ss","label":"l1ss"}]},
+        {"key":"vm.max_map_count","group":"CPU","home":"","label":"Max map count","kind":"int","available":true,"current":"mixed","min":0,"max":100}]})j");
+    f.close();
+    {
+        QFile preset(OptimizeTab::presetsDir() + QStringLiteral("/Auto.json"));
+        CHECK(preset.open(QIODevice::WriteOnly));
+        preset.write(R"j({"values":{"cpu.boost":"mixed","cpu.boost_ccd1":"1","irq.affinity":"mixed","pci.aspm_links":"stock (per driver)"}})j");
+    }
+    {
+        OptimizeTab tab;
+        tab.resize(1700, 1000);
+        tab.show();
+        const auto settle = [] { for (int i = 0; i < 8; ++i) { QCoreApplication::processEvents(QEventLoop::AllEvents, 20); QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); } };
+        settle();
+        auto *page = tab.findChild<optimizestudio::Page *>();
+        CHECK(page);
+        const auto button = [&](const char *name) {
+            QPushButton *found = nullptr;
+            for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
+            return found;
+        };
+        const auto label = [&](const char *part) {
+            QLabel *found = nullptr;
+            for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
+            return found;
+        };
+        button("All")->click();
+        settle();
+        const auto combo = [&](const char *key) {
+            CHECK(page->reveal(QString::fromLatin1(key)));
+            settle();
+            QComboBox *found = nullptr;
+            for (auto *row : tab.findChildren<knobs::Row *>()) if (row->isVisible() && row->face().chosen) found = row->findChild<QComboBox *>();
+            CHECK(found);
+            return found;
+        };
+        const auto choose = [&](QComboBox *box, const char *value) {
+            const int i = box->findData(QString::fromLatin1(value));
+            CHECK(i >= 0);
+            box->setCurrentIndex(i);
+            Q_EMIT box->activated(i);
+            settle();
+        };
+        // The CCDs disagree: that is what the setting for all says, and its parts can be turned.
+        QComboBox *boost = combo("cpu.boost");
+        CHECK(boost->currentData().toString() == QStringLiteral("mixed") && boost->currentText() == QStringLiteral("Mixed · set one by one"));
+        CHECK(label("One by one") && button("Nothing to apply") == nullptr);
+        CHECK(combo("cpu.boost_ccd0")->isEnabled());
+        choose(combo("cpu.boost_ccd1"), "1");
+        CHECK(button("Apply 1 change(s)"));
+        choose(boost, "0");
+        CHECK(button("Apply 2 change(s)"));
+        choose(boost, "mixed");  // takes the value for all back, what waits for a part stays
+        CHECK(button("Apply 1 change(s)"));
+        choose(combo("cpu.boost_ccd1"), "0");
+        CHECK(!button("Apply 1 change(s)"));
+        // One that covers its parts frees them.
+        CHECK(combo("irq.nvme")->isEnabled());  // written once and not waiting: it covers nothing
+        QComboBox *irq = combo("irq.affinity");
+        choose(irq, "all");
+        CHECK(!combo("irq.nvme")->isEnabled());
+        choose(irq, "mixed");
+        CHECK(!button("Apply 1 change(s)"));  // nothing to write by itself
+        CHECK(combo("irq.nvme")->isEnabled());
+        choose(combo("irq.nvme"), "all");
+        CHECK(button("Apply 1 change(s)"));
+        button("Discard")->click();
+        settle();
+        CHECK(combo("irq.affinity")->currentData().toString() == QStringLiteral("ccd1") && combo("irq.nvme")->isEnabled());
+        // Held, and every device had a value of its own: only the way back is known, and it is offered.
+        QComboBox *aspm = combo("pci.aspm_links");
+        CHECK(aspm->findData(QStringLiteral("mixed")) < 0 && aspm->findData(QStringLiteral("@stock")) >= 0);
+        choose(aspm, "@stock");
+        CHECK(button("Apply 1 change(s)"));
+        button("Discard")->click();
+        settle();
+        // A number box shows the word until a number is chosen.
+        CHECK(page->reveal(QStringLiteral("vm.max_map_count")));
+        settle();
+        Int64SpinBox *number = nullptr;
+        for (auto *box : tab.findChildren<Int64SpinBox *>()) if (box->isVisible()) number = box;
+        CHECK(number && number->hasWord());
+        number->setValue(7);
+        settle();
+        CHECK(button("Apply 1 change(s)"));
+        button("Discard")->click();
+        settle();
+        CHECK(number->hasWord());
+        // A preset saved with such words is valid: they are left out, the part it names stays.
+        for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(2);
+        page->openPreset(QStringLiteral("Auto"));
+        settle();
+        CHECK(!label("mixed") && !label("stock (per driver)"));
+        // A refusal has a way on where the user may decide, and only there.
+        const QJsonObject refused{{"ok", false}, {"rolled_back", true}, {"results", QJsonArray{QJsonObject{{"key", "cpu.boost"}, {"error", "EBUSY"}}}}};
+        const QJsonObject apply{{"op", "apply_preset"}, {"preset", "Auto"}, {"replace", true}};
+        CHECK(page->wayOn(apply, refused).first == QStringLiteral("Apply anyway"));
+        QJsonObject again = apply, stuck = refused, fine = refused;
+        again["allow_partial"] = true;
+        stuck["rolled_back"] = false;
+        fine["ok"] = true;
+        CHECK(page->wayOn(again, refused).first.isEmpty() && page->wayOn(apply, stuck).first.isEmpty() && page->wayOn(apply, fine).first.isEmpty());
+        CHECK(page->wayOn({{"op", "apply"}}, refused).first.isEmpty());
+        // Autotune: what the user switched off stays off for its goal, whatever is opened or worked out in between.
+        const auto proposal = [](const char *goal, const char *boost0, const char *irqs) {
+            return QJsonObject{{"ok", true}, {"goal", goal}, {"name", QStringLiteral("Autotune %1").arg(QLatin1String(goal))},
+                {"preset", QJsonObject{{"values", QJsonObject{{"cpu.boost_ccd0", boost0}, {"cpu.boost_ccd1", "1"}, {"irq.affinity", irqs}, {"pci.aspm_links", "l1"}}}}}};
+        };
+        const auto taken = [&] {
+            int n = 0;
+            for (auto *row : tab.findChildren<knobs::ChangeRow *>()) n += row->isVisible() && row->face().take.value_or(false);
+            return n;
+        };
+        const auto flip = [&] {
+            for (auto *row : tab.findChildren<knobs::ChangeRow *>()) if (row->isVisible() && row->face().take.value_or(false)) {
+                QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+                QCoreApplication::sendEvent(row, &press);
+                settle();
+                return;
+            }
+            CHECK(!"nothing to switch off");
+        };
+        const auto goal = [&](const char *name) {
+            for (auto *key : tab.findChildren<QPushButton *>(QStringLiteral("groupKey"))) if (key->isVisible() && key->text() == QLatin1String(name)) { key->click(); settle(); return; }
+            CHECK(!"no such goal");
+        };
+        page->showReport(proposal("gaming", "0", "all"));
+        settle();
+        const int all = taken();
+        CHECK(all >= 2);
+        flip();
+        CHECK(taken() == all - 1);
+        goal("Desktop");
+        goal("Gaming");
+        CHECK(taken() == all - 1);
+        page->showReport(proposal("gaming", "0", "all"));
+        settle();
+        CHECK(taken() == all - 1);
+        // A changed weight makes the proposal old, and the page says so.
+        CHECK(!label("Changed since this proposal"));
+        QSettings().setValue(QStringLiteral("autotune/weights/gaming"), QByteArray(R"({"latency":2.5})"));
+        page->optionsChanged();
+        settle();
+        CHECK(label("Changed since this proposal") && label("Yours: "));
+        QSettings().remove(QStringLiteral("autotune/weights/gaming"));
+        page->optionsChanged();
+        settle();
+        CHECK(!label("Changed since this proposal") && label("The usual weights of this goal"));
+        QList<QWidget *> owned;
+        for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
+        qDeleteAll(owned);
+    }
     qunsetenv("CENTURION_TUNE_FAKE");
 }
 

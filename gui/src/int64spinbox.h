@@ -20,6 +20,11 @@ public:
     void enableTimeUnits(integerunits::TimeUnit canonical);
     /// Shows a value with the largest unit that divides it ("256 MiB", "500 µs"). Off by default: plain numbers.
     void setFriendly(bool on) { friendly_ = on; showValue(); }
+    /// Shows a word instead of the number, for a value that is none ("mixed"). The number behind it is where the
+    /// arrows start. The next number, typed or stepped to, replaces it and counts as a change even if it is the same.
+    void setWord(const QString &token, const QString &shown);
+    bool hasWord() const { return !shown_.isEmpty(); }
+    QString word() const { return word_; }
     static QString friendly(qint64 value, bool bytes, integerunits::TimeUnit unit);
     bool hasExplicitUnits() const { return byteUnits_ || timeUnit_ != integerunits::TimeUnit::None; }
     /// Clamped to [minimum, maximum]; emits valueChanged when it changes.
@@ -42,6 +47,7 @@ protected:
 private:
     bool parseEditor(const QString &text, qint64 *out) const;
     bool parseInRange(const QString &text, qint64 *out = nullptr) const;
+    QString word_, shown_;
     QString display(qint64 value) const { return friendly_ ? friendly(value, byteUnits_, timeUnit_) : QString::number(value); }
     bool byteUnits_ = false, friendly_ = false;
     integerunits::TimeUnit timeUnit_ = integerunits::TimeUnit::None;

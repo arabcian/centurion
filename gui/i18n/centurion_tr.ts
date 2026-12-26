@@ -18563,6 +18563,57 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         </message>
         <message><source>Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out.</source><translation>Hızlı sonuç: diğer dengeler ve sınırda kararlar atlandı. Önerinin yanındaki “Seçenekleri incele…” onları hesaplar.</translation></message>
         <message><source>%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3</source><translation>%1 önerilen değer; %2 tanesi şu ankinden farklı ya da okunamadı. Uygula'dan önce hiçbir şey yazılmaz.%3</translation></message>
+        <message><source>Mixed · set one by one</source><translation>Karma · tek tek ayarla</translation></message>
+        <message><source>Stock · each its own value</source><translation>Stok · her birinin kendi değeri</translation></message>
+        <message><source>Stock</source><translation>Stok</translation></message>
+        <message><source>This preset is no longer available.</source><translation>Bu ön ayar artık yok.</translation></message>
+        <message><source>Approval check finished. Review the status of the selected preset.</source><translation>Onay denetimi bitti. Seçili ön ayarın durumuna bak.</translation></message>
+        <message><source>Some approvals could not be checked. Try again.</source><translation>Bazı onaylar denetlenemedi. Yeniden dene.</translation></message>
+        <message><source>No setting of this page has a value that can be written at boot.</source><translation>Bu sayfada açılışta yazılabilecek değeri olan ayar yok.</translation></message>
+        <message><source>Cancelled</source><translation>İptal edildi</translation></message>
+        <message><source>Autotune was cancelled. Nothing was changed.</source><translation>Otomatik ayar iptal edildi. Hiçbir şey değişmedi.</translation></message>
+        <message><source>Weights · %1</source><translation>Ağırlıklar · %1</translation></message>
+        <message><source>How much each of these counts when Autotune chooses between two values. 0 leaves it out, 1 is normal, higher counts more. The numbers are kept for this goal only.</source><translation>Otomatik ayar iki değer arasında seçim yaparken bunların her biri ne kadar önemli olsun? 0 hesaba katmaz, 1 normaldir, daha yükseği daha önemlidir. Sayılar yalnızca bu hedef için saklanır.</translation></message>
+        <message><source>Steady frames and quick reactions.</source><translation>Düzenli kareler ve hızlı tepki.</translation></message>
+        <message><source>Work done per second: builds, encodes, averages.</source><translation>Saniyede yapılan iş: derleme, video kodlama, ortalama hız.</translation></message>
+        <message><source>Less power drawn, less heat and noise, longer battery life.</source><translation>Daha az güç, daha az ısı ve ses, daha uzun pil ömrü.</translation></message>
+        <message><source>More memory left free for programs.</source><translation>Programlara daha çok boş bellek kalır.</translation></message>
+        <message><source>Fewer risky values. It cannot go below 0.5.</source><translation>Daha az riskli değer. 0,5 altına inmez.</translation></message>
+        <message><source>Speed and power of the drives, as far as they were measured.</source><translation>Ölçüldüğü kadarıyla disklerin hızı ve gücü.</translation></message>
+        <message><source>0 trusts the measurements of the quiet computer, 1 those taken under load with little free memory.</source><translation>0 boştaki bilgisayarın ölçümlerine, 1 yük altında ve az boş bellekle yapılanlara güvenir.</translation></message>
+        <message><source>0 trusts the measurements of the cool computer, 1 those taken after it had warmed up.</source><translation>0 serin bilgisayarın ölçümlerine, 1 ısındıktan sonra yapılanlara güvenir.</translation></message>
+        <message><source>For games: power the processor saves counts as speed of the graphics card (NVIDIA Dynamic Boost).</source><translation>Oyunlar için: işlemcinin tasarruf ettiği güç, ekran kartı hızı sayılır (NVIDIA Dynamic Boost).</translation></message>
+        <message><source>Left at %1, the history of this computer makes it %2.</source><translation>%1 olarak bırakılırsa bu bilgisayarın geçmişi onu %2 yapar.</translation></message>
+        <message><source>Previous preset: %1</source><translation>Önceki ön ayar: %1</translation></message>
+        <message><source>Requested preset: %1</source><translation>İstenen ön ayar: %1</translation></message>
+        <message><source>The new preset leaves out settings changed earlier. Centurion could not restore all their original values, so it stopped before applying the new preset.</source><translation>Yeni ön ayar, daha önce değiştirilen bazı ayarları içermiyor. Centurion bunların hepsinin asıl değerini geri yazamadı, bu yüzden yeni ön ayarı uygulamadan durdu.</translation></message>
+        <message><source>Centurion could not restore all selected settings before applying the changes.</source><translation>Centurion, değişiklikleri uygulamadan önce seçilen ayarların hepsini geri alamadı.</translation></message>
+        <message><source>Partial trial. Close this report and choose Keep before the countdown ends to retain the applied values.</source><translation>Kısmi deneme. Uygulanan değerlerin kalması için bu raporu kapat ve geri sayım bitmeden “Tut” düğmesine bas.</translation></message>
+        <message><source>Applied as far as this computer allows. The settings below were skipped or are incomplete, the others stay.</source><translation>Bu bilgisayarın izin verdiği kadarı uygulandı. Aşağıdaki ayarlar atlandı ya da eksik kaldı, diğerleri kalıyor.</translation></message>
+        <message><source>Changes rolled back.</source><translation>Değişiklikler geri alındı.</translation></message>
+        <message><source>Rollback incomplete. Check the current values.</source><translation>Geri alma tamamlanmadı. Geçerli değerleri kontrol et.</translation></message>
+        <message><source>Last read: %1</source><translation>Son okunan: %1</translation></message>
+        <message><source>Range: %1…%2</source><translation>Aralık: %1…%2</translation></message>
+        <message><source>Allowed: 0, 1</source><translation>İzin verilen: 0, 1</translation></message>
+        <message><source>Allowed: %1</source><translation>İzin verilen: %1</translation></message>
+        <message><source>Deferred targets: %1. This helper did not identify the settings.</source><translation>Ertelenen hedef: %1. Yardımcı program hangi ayarlar olduğunu bildirmedi.</translation></message>
+        <message><source>Restoring original settings</source><translation>Asıl ayarlar geri yazılırken</translation></message>
+        <message><source>IRQ affinity: %1 targets refused the change. This alone does not cause rollback.</source><translation>IRQ dağılımı: %1 hedef değişikliği kabul etmedi. Bu tek başına geri almaya yol açmaz.</translation></message>
+        <message><source>Rolling back the attempted change</source><translation>Denenen değişiklik geri alınırken</translation></message>
+        <message><source>After resolving the issue, retry Apply. To discard all current tuning instead, use Back to stock → Everything Centurion changed. Check the restore result before trying another preset.</source><translation>Sorunu giderdikten sonra Uygula&apos;yı yeniden dene. Tüm ayarlardan vazgeçmek için Stoka dön → Centurion&apos;un değiştirdiği her şey yolunu kullan. Başka bir ön ayar denemeden önce geri alma sonucuna bak.</translation></message>
+        <message><source>Excluded from approval: %1</source><translation>Onayın dışında kalan: %1</translation></message>
+        <message><source>Excluded from the approved copy or storage target check.</source><translation>Onaylı kopyanın ya da disk denetiminin dışında kaldı.</translation></message>
+        <message><source>The helper did not report a reason.</source><translation>Yardımcı program neden bildirmedi.</translation></message>
+        <message><source>Another PIN operation is in progress. Try again when it finishes.</source><translation>Başka bir PIN işlemi sürüyor. Bitince yeniden dene.</translation></message>
+        <message><source>The unlock session ended. Remaining presets were not approved: %1</source><translation>Kilit yeniden kapandı. Kalan ön ayarlar onaylanmadı: %1</translation></message>
+        <message><source>“%1” holds values this computer refuses. Approve it without them?</source><translation>“%1” bu bilgisayarın kabul etmediği değerler içeriyor. Onlar olmadan onaylansın mı?</translation></message>
+        <message><source>Approve without them</source><translation>Onlar olmadan onayla</translation></message>
+        <message><source> · original settings blocked the switch</source><translation> · asıl ayarlar geçişi engelledi</translation></message>
+        <message><source> · rolled back</source><translation> · geri alındı</translation></message>
+        <message><source> · rollback incomplete</source><translation> · geri alma tamamlanmadı</translation></message>
+        <message><source>Approved with exclusions.</source><translation>Bazı değerler dışarıda bırakılarak onaylandı.</translation></message>
+        <message><source>Approval failed.</source><translation>Onaylanamadı.</translation></message>
+        <message><source>Show</source><translation>Göster</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -22838,6 +22889,9 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>not set</source>
             <translation>ayarlanmadı</translation>
         </message>
+        <message><source>mixed</source><translation>karma</translation></message>
+        <message><source>custom</source><translation>özel</translation></message>
+        <message><source>stock (per driver)</source><translation>stok (sürücüye göre)</translation></message>
     </context>
     <context>
         <name>privileged</name>
@@ -53346,8 +53400,6 @@ Tümü: bu bilgisayarın sunduğu her şey.</translation></message>
         <message><source>How it is worked out</source><translation>Nasıl hesaplansın</translation></message>
         <message><source>Power profile</source><translation>Güç profili</translation></message>
         <message><source>Depth of the search</source><translation>Arama derinliği</translation></message>
-        <message><source>What counts how much…</source><translation>Neyin ne kadar önemi var…</translation></message>
-        <message><source>Weights</source><translation>Ağırlıklar</translation></message>
         <message><source>A benchmark is not a game. With this comparison every other start of a game skips the game preset, so your own games show whether the preset helps. Autotune then trusts the settings more that also helped here.</source><translation>Kıyaslama programı oyun değildir. Bu karşılaştırma açıkken bir oyunun her ikinci başlangıcı oyun ön ayarını atlar; ön ayarın işe yarayıp yaramadığını kendi oyunların gösterir. Otomatik ayar da burada işe yarayan ayarlara daha çok güvenir.</translation></message>
         <message><source>Read recorded frame times…</source><translation>Kaydedilen kare sürelerini oku…</translation></message>
         <message><source>Work out again</source><translation>Yeniden hesapla</translation></message>
@@ -53583,13 +53635,83 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>Explore…</source><translation>Seçenekleri incele…</translation></message>
         <message><source>Works out the other balances and the close calls for this proposal. This only reads.</source><translation>Bu öneri için diğer dengeleri ve sınırda kararları hesaplar. Bu yalnız okur.</translation></message>
         <message><source>Use these weights</source><translation>Bu ağırlıkları kullan</translation></message>
-        <message><source>Saves the weights of this balance for the goal and works the proposal out again. “What counts how much…” changes them back.</source><translation>Bu dengenin ağırlıklarını hedef için kaydeder ve öneriyi yeniden hesaplar. “Neyin ne kadar önemi var…” ile geri alınır.</translation></message>
         <message><source>Full report…</source><translation>Tam rapor…</translation></message>
         <message><source>Evidence, notes and limits, confidence, scores of every value, risks and predictions.</source><translation>Kanıtlar, notlar ve sınırlar, güven, her değerin puanı, riskler ve tahminler.</translation></message>
         <message><source>“%1” is written at every boot and is no preset of this list. Press to stop it.</source><translation>“%1” her açılışta yazılıyor ama bu listede bir ön ayar değil. Durdurmak için bas.</translation></message>
         <message><source>“%1” is written at every start of the system. Stop writing it? The values that run now stay.</source><translation>“%1” sistemin her açılışında yazılıyor. Yazılması dursun mu? Şu an çalışan değerler kalır.</translation></message>
         <message><source>Stop writing at boot</source><translation>Açılışta yazmayı durdur</translation></message>
         <message><source>Use for games</source><translation>Oyunlar için kullan</translation></message>
+        <message><source>Set one by one, by the settings of each CCD or device</source><translation>Tek tek ayarlanır: her CCD ya da aygıtın kendi ayarıyla</translation></message>
+        <message><source>Finish the current trial first.</source><translation>Önce süren denemeyi bitir.</translation></message>
+        <message><source>Another PIN operation is in progress. Try again when it finishes.</source><translation>Başka bir PIN işlemi sürüyor. Bitince yeniden dene.</translation></message>
+        <message><source>Preset changed during unlock. Review it before approving.</source><translation>Kilit açılırken ön ayar değişti. Onaylamadan önce gözden geçir.</translation></message>
+        <message><source>The preset or approval changed. Review it before applying.</source><translation>Ön ayar ya da onayı değişti. Uygulamadan önce gözden geçir.</translation></message>
+        <message><source>No applicable values. Review the preset and its approval.</source><translation>Uygulanabilecek değer yok. Ön ayara ve onayına bak.</translation></message>
+        <message><source>Apply anyway</source><translation>Yine de uygula</translation></message>
+        <message><source>Apply “%1” as far as this computer allows? A setting that is refused is skipped and named afterwards; all the others are written and stay. You can take it back with “Undo last change”.</source><translation>“%1” bu bilgisayarın izin verdiği kadarıyla uygulansın mı? Kabul edilmeyen ayar atlanır ve sonunda adı söylenir, diğerlerinin hepsi yazılır ve kalır. “Son değişikliği geri al” ile geri alabilirsin.</translation></message>
+        <message><source>Risky settings are among them: they are tried for %1 seconds first.</source><translation>Aralarında riskli ayarlar var: önce %1 saniye denenirler.</translation></message>
+        <message><source>Settings changed. Review the preset before retrying.</source><translation>Ayarlar değişti. Yeniden denemeden önce ön ayarı gözden geçir.</translation></message>
+        <message><source>Approve without them</source><translation>Onlar olmadan onayla</translation></message>
+        <message><source>Excluded from this operation</source><translation>Bu işlemin dışında kaldı</translation></message>
+        <message><source>Rollback incomplete. Check the values and use “Back to stock”.</source><translation>Geri alma tamamlanmadı. Değerlere bak ve “Stoka dön”ü kullan.</translation></message>
+        <message><source>Could not restore previous settings. The new values were not applied.</source><translation>Önceki ayarlar geri yazılamadı. Yeni değerler uygulanmadı.</translation></message>
+        <message><source>Apply failed. Changes rolled back.</source><translation>Uygulanamadı. Değişiklikler geri alındı.</translation></message>
+        <message><source>Apply failed. Check the results before retrying.</source><translation>Uygulanamadı. Yeniden denemeden önce sonuçlara bak.</translation></message>
+        <message numerus="yes"><source>%n setting(s) skipped, incomplete or unverified</source><translation><numerusform>%n ayar atlandı, eksik kaldı ya da doğrulanamadı</numerusform></translation></message>
+        <message><source>Trial expired. Check the current values.</source><translation>Denemenin süresi doldu. Geçerli değerlere bak.</translation></message>
+        <message><source>Check the current values.</source><translation>Geçerli değerlere bak.</translation></message>
+        <message><source>Keeping the trial failed: %1</source><translation>Deneme kalıcı yapılamadı: %1</translation></message>
+        <message><source>Kept the applied settings.</source><translation>Uygulanan ayarlar kaldı.</translation></message>
+        <message><source>No recent change is available to undo.</source><translation>Geri alınacak yeni bir değişiklik yok.</translation></message>
+        <message><source>Settings changed. Review them before undoing.</source><translation>Ayarlar değişti. Geri almadan önce gözden geçir.</translation></message>
+        <message><source>Some settings were skipped or incomplete. </source><translation>Bazı ayarlar atlandı ya da eksik kaldı. </translation></message>
+        <message><source> · Reverting in %1 s</source><translation> · %1 sn sonra geri alınacak</translation></message>
+        <message><source>The proposal for “%1” is being worked out first.</source><translation>Önce “%1” için öneri hesaplanıyor.</translation></message>
+        <message><source>Review excluded settings in the proposal.</source><translation>Öneride dışarıda kalan ayarlara bak.</translation></message>
+        <message><source>No selected changes to apply.</source><translation>Uygulanacak seçili değişiklik yok.</translation></message>
+        <message><source>No applicable values</source><translation>Uygulanabilecek değer yok</translation></message>
+        <message><source>Some settings unavailable</source><translation>Bazı ayarlar yok</translation></message>
+        <message><source>Unavailable here</source><translation>Burada yok</translation></message>
+        <message><source>Invalid value for this editor</source><translation>Bu alan için geçersiz değer</translation></message>
+        <message><source>Settings left out of the editor</source><translation>Alanlara konmayan ayarlar</translation></message>
+        <message><source>Not in it, because their devices differ: %1.</source><translation>Aygıtları farklı olduğu için içinde olmayanlar: %1.</translation></message>
+        <message><source>Optimization conflicts</source><translation>Ayar çakışmaları</translation></message>
+        <message><source>No current conflicts.</source><translation>Şu anda çakışma yok.</translation></message>
+        <message><source>Last optimization issues</source><translation>Son ayar sorunları</translation></message>
+        <message><source>No issues reported in this session.</source><translation>Bu oturumda sorun bildirilmedi.</translation></message>
+        <message><source>each device its own</source><translation>her aygıtın kendisininki</translation></message>
+        <message><source>One by one</source><translation>Tek tek</translation></message>
+        <message><source>These set a part of it each. A value here is for all of them; “Mixed” leaves it to them.</source><translation>Bunların her biri bir bölümünü ayarlar. Buradaki değer hepsi içindir; “Karma” seçimi onlara bırakır.</translation></message>
+        <message><source>Weights: what counts how much…</source><translation>Ağırlıklar: ne kadar önemli…</translation></message>
+        <message><source>Manual switch</source><translation>Elle açılan anahtar</translation></message>
+        <message><source>Managed in System tools</source><translation>Sistem araçlarında ayarlanır</translation></message>
+        <message><source>Invalid value for this setting</source><translation>Bu ayar için geçersiz değer</translation></message>
+        <message><source>Unknown setting</source><translation>Bilinmeyen ayar</translation></message>
+        <message><source>Cancel</source><translation>İptal</translation></message>
+        <message><source>Stops the search. It only reads, so nothing has to be put back.</source><translation>Aramayı durdurur. Yalnızca okuduğu için geri alınacak bir şey yoktur.</translation></message>
+        <message><source>The usual weights of this goal</source><translation>Bu hedefin olağan ağırlıkları</translation></message>
+        <message><source>Yours: %1</source><translation>Seninkiler: %1</translation></message>
+        <message><source>Changed since this proposal.</source><translation>Bu öneriden sonra değişti.</translation></message>
+        <message numerus="yes"><source>%n setting(s) excluded. See details below.</source><translation><numerusform>%n ayar dışarıda kaldı. Ayrıntılar aşağıda.</numerusform></translation></message>
+        <message><source>Show excluded values and reasons (%1)</source><translation>Dışarıda kalan değerleri ve nedenlerini göster (%1)</translation></message>
+        <message><source>Excluded from Autotune</source><translation>Otomatik ayarın dışında kalanlar</translation></message>
+        <message><source>Saves the weights of this balance for the goal and works the proposal out again. “Weights” changes them back.</source><translation>Bu dengenin ağırlıklarını hedef için kaydeder ve öneriyi yeniden hesaplar. “Ağırlıklar” ile geri değiştirebilirsin.</translation></message>
+        <message><source>Check the saved preset and its approval.</source><translation>Kayıtlı ön ayara ve onayına bak.</translation></message>
+        <message><source>Unavailable: %1</source><translation>Burada yok: %1</translation></message>
+        <message><source>Some settings are unavailable</source><translation>Bazı ayarlar burada yok</translation></message>
+        <message><source>Wait for the current operation to finish.</source><translation>Süren işlemin bitmesini bekle.</translation></message>
+        <message><source>The selected preset changed. Review it and try again.</source><translation>Seçili ön ayar değişti. Gözden geçirip yeniden dene.</translation></message>
+        <message><source>The preset is no longer available.</source><translation>Bu ön ayar artık yok.</translation></message>
+        <message><source>Apply anyway…</source><translation>Yine de uygula…</translation></message>
+        <message><source>Writes every setting of this preset that this computer takes, skips the rest and keeps the result. The usual Apply takes the whole preset back when one setting is refused.</source><translation>Bu ön ayarın bilgisayarın kabul ettiği her ayarını yazar, kalanı atlar ve sonucu korur. Olağan Uygula ise tek bir ayar kabul edilmezse ön ayarın tamamını geri alır.</translation></message>
+        <message><source>Measurement requires an approved preset without exclusions.</source><translation>Ölçüm için, dışarıda değer kalmadan onaylanmış bir ön ayar gerekir.</translation></message>
+        <message><source>Excluded from the approved copy: %1</source><translation>Onaylı kopyanın dışında kalan: %1</translation></message>
+        <message><source>Checking preset approvals…</source><translation>Ön ayar onayları denetleniyor…</translation></message>
+        <message><source>The preset or system state changed. Review the startup settings again.</source><translation>Ön ayar ya da sistemin durumu değişti. Açılış ayarlarını yeniden gözden geçir.</translation></message>
+        <message><source>“%1” holds values this computer refuses: %2. Store it without them?</source><translation>“%1” bu bilgisayarın kabul etmediği değerler içeriyor: %2. Onlar olmadan kaydedilsin mi?</translation></message>
+        <message><source>Store without them</source><translation>Onlar olmadan kaydet</translation></message>
+        <message><source>Last optimization issues…</source><translation>Son ayar sorunları…</translation></message>
+        <message><source>Settings changed. Review them before applying.</source><translation>Ayarlar değişti. Uygulamadan önce gözden geçir.</translation></message>
     </context>
     <context>
         <name>TuneReasons</name>
@@ -53805,5 +53927,19 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
             <source>%1 h %2 min</source>
             <translation>%1 sa %2 dk</translation>
         </message>
+    </context>
+    <context>
+        <name>tuneissues</name>
+        <message><source>Targets refused: %1</source><translation>Kabul etmeyen hedef: %1</translation></message>
+        <message><source>Incomplete readback</source><translation>Değerler eksik geri okundu</translation></message>
+        <message><source>No successful result reported</source><translation>Başarılı sonuç bildirilmedi</translation></message>
+        <message><source>The Wi-Fi/Bluetooth power management lock prevents this restore. Review the lock before retrying.</source><translation>Wi-Fi/Bluetooth güç yönetimi kilidi bu geri almayı engelliyor. Yeniden denemeden önce kilide bak.</translation></message>
+        <message><source>Deferred targets: %1. Their original values are still saved.</source><translation>Ertelenen hedef: %1. Asıl değerleri hâlâ saklı.</translation></message>
+        <message><source>PCI device %1 · runtime status: %2</source><translation>PCI aygıtı %1 · çalışma durumu: %2</translation></message>
+        <message><source>Play sound through the affected audio device and retry while playback continues.</source><translation>İlgili ses aygıtından ses çal ve ses sürerken yeniden dene.</translation></message>
+        <message><source>PCI configuration access was deferred. Retry when the device is active. Protected GPU devices are skipped.</source><translation>PCI yapılandırmasına erişim ertelendi. Aygıt etkinken yeniden dene. Korunan ekran kartları atlanır.</translation></message>
+        <message><source>Retry when the device is available. The kernel may manage this setting.</source><translation>Aygıt hazır olunca yeniden dene. Bu ayarı çekirdek yönetiyor olabilir.</translation></message>
+        <message><source>The restored value did not stick. Check for competing power profiles or services.</source><translation>Geri yazılan değer kalmadı. Aynı ayarı değiştiren bir güç profili ya da hizmet olup olmadığına bak.</translation></message>
+        <message><source>Some original values could not be verified. Refresh the readings before retrying.</source><translation>Bazı asıl değerler doğrulanamadı. Yeniden denemeden önce değerleri yeniden oku.</translation></message>
     </context>
 </TS>

@@ -6,7 +6,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QVBoxLayout>
+#include <functional>
 
 namespace tuneissues {
 inline QString tr(const char *s) { return QCoreApplication::translate("OptimizeTab", s); }
@@ -74,7 +76,8 @@ inline QStringList conflicts(const QJsonArray &items) {
 }
 
 // Non-modal: the trial countdown and the undo button must remain accessible.
-inline void show(QWidget *owner, const QString &title, const QString &body) {
+// `other`: a way on in spite of what is reported, with a key of that name beside Close.
+inline void show(QWidget *owner, const QString &title, const QString &body, const QString &other = {}, std::function<void()> go = {}) {
     auto *dialog = new QDialog(owner);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setObjectName("optimizationIssues");
@@ -86,6 +89,13 @@ inline void show(QWidget *owner, const QString &title, const QString &body) {
     layout->addWidget(report);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+    if (go && !other.isEmpty()) {
+        auto *on = buttons->addButton(other, QDialogButtonBox::ActionRole);
+        on->setObjectName("wayOn");
+        on->setAutoDefault(false);
+        // The dialog goes first: what follows may ask for the PIN or a confirmation.
+        QObject::connect(on, &QPushButton::clicked, owner, [dialog, go = std::move(go)] { dialog->close(); go(); });
+    }
     layout->addWidget(buttons);
     dialog->resize(720, 440);
     dialog->show();

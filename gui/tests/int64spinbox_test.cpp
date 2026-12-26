@@ -186,6 +186,23 @@ int main(int argc, char **argv) {
     size.stepBy(-1);
     CHECK(size.value() == 1023LL << 10 && size.text() == QStringLiteral("1023 KiB"));
 
+    // A word in the place of the number: the state of a setting whose devices differ.
+    Int64SpinBox word;
+    word.setRange(0, 100);
+    word.setValue(40);
+    int told = 0;
+    QObject::connect(&word, &Int64SpinBox::valueChanged, &word, [&told] { ++told; });
+    word.setWord(QStringLiteral("mixed"), QStringLiteral("Mixed"));
+    CHECK(word.hasWord() && word.word() == QStringLiteral("mixed") && word.text() == QStringLiteral("Mixed") && !told);
+    word.setRange(0, 50);  // a new range chooses nothing
+    CHECK(word.hasWord() && !told);
+    CHECK(state(word, "Mixed") == QValidator::Acceptable && state(word, "Mix") == QValidator::Intermediate && state(word, "30") == QValidator::Acceptable);
+    word.setValue(40);  // the number that stood behind the word is a choice too
+    CHECK(!word.hasWord() && word.word().isEmpty() && word.text() == QStringLiteral("40") && told == 1);
+    word.setWord(QStringLiteral("mixed"), QStringLiteral("Mixed"));
+    word.stepBy(1);
+    CHECK(!word.hasWord() && word.value() == 41 && told == 2);
+
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("int64spinbox: all checks passed");
     return 0;

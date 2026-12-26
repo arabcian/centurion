@@ -91,13 +91,27 @@ inline tuneplan::Plan before(const QList<Record> &newestFirst, int index, const 
     return plan;
 }
 
-/// The newest record "Undo last change" takes back: one of this boot that changed something. -1: none.
+/// Written by nobody's wish: a trial that went back and the guard's rescue. They end a change, they are none.
+inline bool takenBack(const Record &r) { return r.source == QLatin1String("trial") || r.source == QLatin1String("guard"); }
+
+/// A trial that went back leaves two records, one for each way. Both together changed nothing.
+inline bool failedTrial(const QList<Record> &newestFirst, int index) {
+    const Record &r = newestFirst.at(index);
+    return !r.trial.isEmpty() && std::any_of(newestFirst.cbegin(), newestFirst.cend(), [&r](const Record &x) { return x.source == QLatin1String("trial") && x.trial == r.trial; });
+}
+
+/// The newest record "Undo last change" takes back: one of this boot whose values still stand somewhere. Never a trial
+/// that went back or what the guard took away: undoing the rescue would write the failed values again. -1: none.
 inline int last(const QList<Record> &newestFirst, const QString &boot) {
+    QHash<QString, QJsonValue> now;  // what later records of this boot left behind
     for (int i = 0; i < newestFirst.size(); ++i) {
         const Record &r = newestFirst.at(i);
         if (isVerification(r)) continue;
         if (r.boot != boot || boot.isEmpty()) return -1;
-        if (r.changes.isEmpty()) continue;
+        for (const auto &c : r.changes) if (!now.contains(c.key)) now.insert(c.key, c.to);
+        if (r.changes.isEmpty() || takenBack(r) || failedTrial(newestFirst, i)) continue;
+        // Everything it wrote was taken away again, by the guard for example.
+        if (std::all_of(r.changes.cbegin(), r.changes.cend(), [&now](const auto &c) { return !c.from.isNull() && !c.from.isUndefined() && tuneplan::same(now.value(c.key), c.from); })) continue;
         return i;
     }
     return -1;
@@ -105,9 +119,24 @@ inline int last(const QList<Record> &newestFirst, const QString &boot) {
 
 /// The preset that was in place before record `index`, as far as the same boot tells. Empty: none, or unknown.
 inline QString presetBefore(const QList<Record> &newestFirst, int index, const QString &boot) {
-    for (int i = index + 1; i < newestFirst.size(); ++i)
-        if (!isVerification(newestFirst.at(i))) return newestFirst.at(i).boot == boot ? newestFirst.at(i).preset : QString();
+    for (int i = index + 1; i < newestFirst.size(); ++i) {
+        const Record &r = newestFirst.at(i);
+        // A trial names the preset it tried, also in the record of its end.
+        if (isVerification(r) || takenBack(r) || (r.boot == boot && failedTrial(newestFirst, i))) continue;
+        return r.boot == boot ? r.preset : QString();
+    }
     return {};
+}
+
+/// The value a setting was last given before record `index` in the same boot. Undefined: nobody set it.
+inline QJsonValue givenBefore(const QList<Record> &newestFirst, int index, const QString &boot, const QString &key) {
+    for (int i = index + 1; i < newestFirst.size(); ++i) {
+        const Record &r = newestFirst.at(i);
+        if (isVerification(r)) continue;
+        if (r.boot != boot) break;
+        for (const auto &c : r.changes) if (c.key == key) return c.to;
+    }
+    return QJsonValue(QJsonValue::Undefined);
 }
 
 /// A trial ended by the user's own "Take back now", not by its deadline.

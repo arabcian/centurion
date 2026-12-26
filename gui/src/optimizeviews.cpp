@@ -287,12 +287,14 @@ void Page::listRows(bool keep) {
         if (!changed.isEmpty()) parts << std::pair(tr("Away from stock"), changed);
     } else {
         QMap<int, QStringList> bySection;
+        QSet<QString> parted;  // decided one by one: the parts are what matters then
+        for (const Row &r : std::as_const(tab_->rows_)) if (r.group == group_ && (r.open || (r.current == OptimizeTab::MIXED && tab_->held(r.key)))) for (const QString &k : tab_->narrower(r.key)) parted.insert(k);
         QStringList missing;
         for (const Row &r : std::as_const(tab_->rows_)) {
             if (!r.home.isEmpty() || r.group != group_) continue;
             if (!r.available) { ++absent; if (level_ == Level::All && absentShown_) missing << r.key; continue; }
             const auto *entry = knobcatalog::find(r.key);
-            if (level_ == Level::Essential && !(entry && entry->level == 1) && !pending(r) && !away(r) && !strong(r.key)) { ++left; continue; }
+            if (level_ == Level::Essential && !parted.contains(r.key) && !(entry && entry->level == 1) && !pending(r) && !away(r) && !strong(r.key)) { ++left; continue; }
             bySection[knobcatalog::section(r.key)] << r.key;
         }
         for (auto it = bySection.cbegin(); it != bySection.cend(); ++it)
@@ -382,6 +384,7 @@ void Page::about() {
     for (const Row &x : std::as_const(tab_->rows_)) if (x.available && x.home.isEmpty() && (all || x.group == group_)) { ++there; changed += away(x); waiting += pending(x); }
     QStringList signature{chosen_, group_, QString::number(int(all) + int(searching)), QString::number(listed_.size()), QString::number(there), QString::number(changed), QString::number(waiting), QString::number(longHelp_), QString::number(table_.size()), QString::number(tab_->reportedConflicts_.size()), QString::number(tab_->busy_)};
     signature << QString::fromUtf8(QJsonDocument(tab_->reportedConflicts_).toJson(QJsonDocument::Compact)) << tab_->firmware_ << tab_->swapTiers_;
+    if (r) for (const QString &part : tab_->narrower(r->key)) if (const Row *x = tab_->row(part)) signature << x->current;
     if (r) signature << r->conflict << r->current << stockOf(*r) << (pending(*r) ? tab_->editorValue(*r) : QString()) << r->shadowedBy << r->liveTip << refused_.value(r->key)
                      << text(tab_->boot_.value("values").toObject().value(r->key)) << tab_->state_.value("preset").toString() << r->storageInstance;
     const QString print = signature.join(QLatin1Char('\n'));
@@ -476,8 +479,20 @@ void Page::about() {
     else if (r->debugfs && r->available) { fact(about_, tr("Now"), tr("readable by root only")); readAgain(); }
     if (const QString boot = text(tab_->boot_.value("values").toObject().value(id)); !boot.isEmpty()) fact(about_, tr("Written at boot"), shown(*r, boot));
     if (pending(*r)) fact(about_, tr("Waiting"), shown(*r, wanted));
+    if (tab_->ownStock(*r)) fact(about_, tr("Stock"), tr("each device its own"));
     if (r->kind == QLatin1String("int") && r->available) fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(r->min).arg(r->max));
     if (r->liveTip.contains(QLatin1Char('\n'))) words(about_, r->liveTip.section(QLatin1Char('\n'), 1), "muted")->setTextFormat(Qt::PlainText);
+
+    if (const QStringList parts = tab_->narrower(id); !parts.isEmpty()) {
+        caption(about_, tr("One by one"));
+        words(about_, tr("These set a part of it each. A value here is for all of them; “Mixed” leaves it to them."), "muted");
+        for (const QString &part : parts) {
+            const Row *x = tab_->row(part);
+            QLabel *l = words(about_, linked(QStringLiteral("p"), titleOf(part)) + (x && !x->current.isEmpty() ? QStringLiteral(" · ") + shown(*x, x->current).toHtmlEscaped() : QString()));
+            l->setTextFormat(Qt::RichText);
+            connect(l, &QLabel::linkActivated, this, [this, part] { reveal(part); });
+        }
+    }
 
     // Which presets set it, and to what: one line per value, in the order of the presets.
     QStringList given;
@@ -511,8 +526,10 @@ void Page::about() {
               : r->storageTarget.startsWith(QLatin1String("session-")) ? tr("The drive is known for this boot only. A preset asks again after a restart.") : tr("Bound to this very drive, also after a restart."), "muted");
     about_->addStretch(1);
     auto *back = key(away(*r) || pending(*r) ? tr("Back to stock") : tr("At its stock value"), "undo");
-    back->setEnabled(r->available && !stock.isEmpty() && (wanted != stock || away(*r)) && r->shadowedBy.isEmpty());
-    connect(back, &QPushButton::clicked, this, [this, id, stock] { stage(id, stock); });
+    // Devices that each had a value of their own go back to it.
+    const QString home = tab_->ownStock(*r) ? OptimizeTab::STOCK : stock;
+    back->setEnabled(r->available && !home.isEmpty() && (wanted != home || away(*r)) && r->shadowedBy.isEmpty());
+    connect(back, &QPushButton::clicked, this, [this, id, home] { stage(id, home); });
     about_->addSpacing(theme::GAP_S);
     about_->addWidget(back);
 }
@@ -683,8 +700,8 @@ static constexpr Goal GOALS[] = {
     {"desktop", "display", QT_TRANSLATE_NOOP("optimizestudio::Page", "Desktop"), QT_TRANSLATE_NOOP("optimizestudio::Page", "quick and cool every day")},
     {"throughput", "boost", QT_TRANSLATE_NOOP("optimizestudio::Page", "Throughput"), QT_TRANSLATE_NOOP("optimizestudio::Page", "compiling, encoding, computing")},
     {"powersave", "battery", QT_TRANSLATE_NOOP("optimizestudio::Page", "Battery"), QT_TRANSLATE_NOOP("optimizestudio::Page", "long battery life, little heat")}};
-static QString goalName(const QString &id) {
-    for (const Goal &g : GOALS) if (id == QLatin1String(g.id)) return Page::tr(g.name);
+QString Page::goalName(const QString &id) {
+    for (const Goal &g : GOALS) if (id == QLatin1String(g.id)) return tr(g.name);
     return id;
 }
 
@@ -725,11 +742,22 @@ QWidget *Page::buildAutotune() {
         options->addWidget(w);
     };
     caption(options, tr("How it is worked out"));
+    // First: it is the one choice that says what the user wants.
+    loan_.weights->setText(tr("Weights: what counts how much…"));
+    loan_.weights->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    loan_.weights->setMinimumWidth(0);
+    glyphs::button(loan_.weights, "sliders");
+    options->addWidget(loan_.weights);
+    weightsNote_ = words(options, {}, "muted");
+    weightsNote_->setTextFormat(Qt::PlainText);
     tab_->autoCtx_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     option(tr("Power profile"), tab_->autoCtx_);
     option(tr("Depth of the search"), tab_->autoMode_);
-    loan_.weights->setText(tr("What counts how much…"));
-    option(tr("Weights"), loan_.weights);
+    optionsNote_ = words(options, {});
+    optionsNote_->setTextFormat(Qt::RichText);
+    optionsNote_->hide();
+    connect(optionsNote_, &QLabel::linkActivated, this, [this] { tab_->runAutotune(); updateSoon(); });
+    for (QComboBox *box : {tab_->autoCtx_, tab_->autoMode_}) connect(box, &QComboBox::currentIndexChanged, this, &Page::updateSoon);
     outer->addWidget(options_);
     outer->addStretch(1);
     reportNote_ = words(outer, {}, "muted");
@@ -758,20 +786,32 @@ QWidget *Page::buildAutotune() {
     again_->setObjectName(QStringLiteral("tuneSlot"));
     glyphs::button(again_, "sync");
     slot_->addWidget(again_);
-    connect(again_, &QPushButton::clicked, this, [this] { tab_->runAutotune(); updateSoon(); });
+    connect(again_, &QPushButton::clicked, this, [this] { if (tab_->autoRunning_) tab_->cancelAutotune(); else tab_->runAutotune(); updateSoon(); });
     reportHeads_ = new knobs::Heads(knobs::Heads::Changes);
     reportList_ = new knobs::List;
     goal_ = tab_->autoGoal_->currentData().toString();
     return listPage(reportHeads_, reportList_);
 }
 
+void Page::keepChoices() {
+    if (const auto it = reports_.find(goal_); it != reports_.end()) { it->taken = taken_; it->balance = balanceIndex_; }
+}
+
+/// What the user chose, carried over to other values: switched off stays off, but the yes to a risky value is for that value.
+static QHash<QString, bool> carried(const QHash<QString, bool> &taken, const QJsonObject &before, const QJsonObject &now) {
+    QHash<QString, bool> out;
+    for (auto it = taken.cbegin(); it != taken.cend(); ++it) if (!it.value() || before.value(it.key()) == now.value(it.key())) out.insert(it.key(), it.value());
+    return out;
+}
+
 void Page::chooseGoal(const QString &goal) {
+    keepChoices();
     goal_ = goal;
     evidence_ = 0;
     { const int i = tab_->autoGoal_->findData(goal); if (i >= 0) tab_->autoGoal_->setCurrentIndex(i); }
     report_ = reports_.value(goal);
-    balanceIndex_ = -1;
-    taken_.clear();
+    balanceIndex_ = report_.balance;
+    taken_ = report_.taken;
     reportChosen_.clear();
     openPlaced_ = openLeft_ = openClose_ = false;
     reportSignature_.clear();
@@ -818,17 +858,19 @@ void Page::fillGoals() {
     }
 }
 
-QJsonObject Page::reportValues() const {
-    QJsonObject values = report_.d.value("preset").toObject().value("values").toObject();
-    const QJsonArray others = report_.d.value("alternatives").toArray();
-    if (balanceIndex_ < 0 || balanceIndex_ >= others.size()) return values;
-    for (const auto &c : others.at(balanceIndex_).toObject().value("changes").toArray()) {
+/// The values of a proposal, or of its other balance `balance`.
+static QJsonObject valuesOf(const QJsonObject &report, int balance) {
+    QJsonObject values = report.value("preset").toObject().value("values").toObject();
+    const QJsonArray others = report.value("alternatives").toArray();
+    if (balance < 0 || balance >= others.size()) return values;
+    for (const auto &c : others.at(balance).toObject().value("changes").toArray()) {
         const QString key = c.toObject().value("key").toString();
         const QJsonValue v = c.toObject().value("value");
         if (v.isNull()) values.remove(key); else values.insert(key, v);
     }
     return values;
 }
+QJsonObject Page::reportValues() const { return valuesOf(report_.d, balanceIndex_); }
 
 bool Page::isTaken(const Change &c) const { return taken_.value(c.key, !c.risky); }
 
@@ -890,16 +932,13 @@ QString Page::reason(const QString &key) const {
 void Page::showReport(const QJsonObject &report) {
     const QString goal = report.value("goal").toString();
     said_.clear();  // how far the work was
-    const Report before = reports_.value(goal);
-    const bool explorable = report.value("explore_available").toBool();
-    reports_.insert(goal, {report, QDateTime::currentSecsSinceEpoch(), explorable ? tab_->exploreReq_ : QJsonObject()});
+    keepChoices();
+    const QJsonObject before = valuesOf(reports_.value(goal).d, reports_.value(goal).balance), now = valuesOf(report, -1);
+    reports_[goal] = {report, QDateTime::currentSecsSinceEpoch(), report.value("explore_available").toBool() ? tab_->exploreReq_ : QJsonObject(), tab_->autoOptions_.isEmpty() ? tab_->autotuneOptions(goal) : tab_->autoOptions_,
+                      carried(reports_.value(goal).taken, before, now), -1};
     if (goal != goal_ && !goal_.isEmpty()) { updateSoon(); return; }
-    // The same proposal with its other balances added: what the user switched on and off stays.
-    const auto values = [](const QJsonObject &d) { return d.value("preset").toObject().value("values").toObject(); };
-    const auto taken = !explorable && !before.request.isEmpty() && values(before.d) == values(report) ? taken_ : QHash<QString, bool>();
+    goal_.clear();  // its choices are kept already
     chooseGoal(goal);
-    taken_ = taken;
-    if (!taken_.isEmpty()) { reportSignature_.clear(); updateSoon(); }
 }
 void Page::autotuneFailed(const QString &why) { say(why, theme::WARN, 0); }
 
@@ -929,8 +968,16 @@ QString Page::launchBoost() const {
 }
 
 void Page::fillReport() {
-    again_->setEnabled(!report_.d.isEmpty() && !tab_->autoRunning_ && !tab_->busy_);
-    again_->setText(tab_->autoRunning_ ? tr("Working it out…") : tr("Work out again"));
+    again_->setEnabled(tab_->autoRunning_ || (!report_.d.isEmpty() && !tab_->busy_));
+    again_->setText(tab_->autoRunning_ ? tr("Cancel") : tr("Work out again"));
+    again_->setToolTip(tab_->autoRunning_ ? tr("Stops the search. It only reads, so nothing has to be put back.") : QString());
+    QStringList own;
+    const QJsonObject weights = tab_->autotuneWeights(goal_);
+    for (auto it = weights.constBegin(); it != weights.constEnd(); ++it) own << autotunereport::objectiveName(it.key()) + QLatin1Char(' ') + QLocale(i18n::effective()).toString(it.value().toDouble());
+    tell(weightsNote_, own.isEmpty() ? tr("The usual weights of this goal") : tr("Yours: %1").arg(own.join(QStringLiteral(", "))));
+    const bool old = !report_.d.isEmpty() && !report_.options.isEmpty() && report_.options != tab_->autotuneOptions(goal_) && !tab_->autoRunning_ && !tab_->busy_;
+    if (old) tell(optionsNote_, tr("Changed since this proposal.").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("again"), tr("Work out again")));
+    optionsNote_->setVisible(old);
     aboutReport();
     // A setting another proposed one decides over is no change, until that one is switched off.
     QJsonArray excluded;
@@ -939,7 +986,7 @@ void Page::fillReport() {
     for (const auto &v : report_.d.value("decisions").toArray()) source.insert(v.toObject().value("key").toString(), v.toObject().value("source").toString());
     const auto measured = [&source](const QString &key) { const QString s = source.value(key); return !s.isEmpty() && s != QLatin1String("structural"); };
 
-    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(table_.size()), QString::number(tab_->autoRunning_), search_->text().trimmed()};
+    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(table_.size()), QString::number(working()), search_->text().trimmed()};
     int byMeasurement = 0, proposed = 0;
     for (const Change &c : all.changes) {
         signature << c.key + QLatin1Char('=') + text(c.from) + QLatin1Char('>') + text(c.to);
@@ -959,7 +1006,7 @@ void Page::fillReport() {
     for (const Goal &g : GOALS) if (goal_ == QLatin1String(g.id)) reportTile_->setGlyph(QString::fromLatin1(g.glyph));
     reportTitle_->setText(goalName(goal_));
     if (report_.d.isEmpty()) {
-        tell(reportCount_, tab_->autoRunning_ ? tr("Working out a proposal…") : tr("No proposal yet"));
+        tell(reportCount_, working() ? tr("Working out a proposal…") : tr("No proposal yet"));
         tell(reportLine_, tr("The measurements of this computer and the rules for its hardware are weighed. This takes from a second to a few minutes."));
     } else {
         tell(reportCount_, (all.changes.isEmpty() ? tr("Nothing to change") : tr("%n change(s) proposed", nullptr, int(all.changes.size()))) + QStringLiteral(" · ") + ago(report_.when));
@@ -978,7 +1025,7 @@ void Page::fillReport() {
     reportRows_.clear();
     QList<QWidget *> order;
     if (report_.d.isEmpty()) {
-        reportList_->arrange({reportList_->empty(tab_->autoRunning_ ? QStringLiteral("sync") : QStringLiteral("curve"), tab_->autoRunning_ ? tr("You can go on working meanwhile.")
+        reportList_->arrange({reportList_->empty(working() ? QStringLiteral("sync") : QStringLiteral("curve"), working() ? tr("You can go on working meanwhile.")
             : tr("Autotune looks at your processor, memory, drives and at what the calibration measured, then proposes only the settings worth changing for this goal. "
                  "You see each one with its reason and decide. Nothing is written before you press Apply, and the result is tried for 20 seconds first."))});
         return;
@@ -1074,7 +1121,11 @@ void Page::aboutReport() {
         k->setEntry({name, detail, changes > 0 ? QString::number(changes) : QString(), {}, {}});
         if (changes > 0) k->setToolTip(name + QStringLiteral(" · ") + detail + QStringLiteral(" · ") + tr("%n different", nullptr, changes));
         k->setChecked(index == balanceIndex_);
-        connect(k, &QPushButton::clicked, this, [this, index] { balanceIndex_ = index; taken_.clear(); update_(); });
+        connect(k, &QPushButton::clicked, this, [this, index] {
+            taken_ = carried(taken_, reportValues(), valuesOf(report_.d, index));
+            balanceIndex_ = index;
+            update_();
+        });
         reportAbout_->addWidget(k);
     };
     add(-1, tr("The proposal"), report_.d.value("predicted").toObject(), 0);
@@ -1098,11 +1149,12 @@ void Page::aboutReport() {
         words(reportAbout_, explorable ? tr("The quick search left the other balances out.") : tr("No other balance was worked out. A deeper search finds them."), "muted");
         if (explorable) action(tr("Explore…"), "compare", tr("Works out the other balances and the close calls for this proposal. This only reads."), idle, [this] {
             tab_->exploreReq_ = report_.request;
+            tab_->autoOptions_ = report_.options;
             tab_->runAutotune(true);
             updateSoon();
         });
     } else if (balanceIndex_ >= 0 && balanceIndex_ < others.size()) {
-        action(tr("Use these weights"), "save", tr("Saves the weights of this balance for the goal and works the proposal out again. “What counts how much…” changes them back."), idle,
+        action(tr("Use these weights"), "save", tr("Saves the weights of this balance for the goal and works the proposal out again. “Weights” changes them back."), idle,
                [this, weights = others.at(balanceIndex_).toObject().value("weights").toObject()] {
             OptimizeTab::storeAutotuneWeights(goal_, weights);
             tab_->runAutotune();
@@ -1369,7 +1421,7 @@ static QString found(const QJsonObject &v, const char **tone) {
     return Page::tr("No difference found");
 }
 static QString foundIn(const QJsonObject &v, const QString &when) {
-    const QString goal = goalName(v.value("goal").toString());
+    const QString goal = Page::goalName(v.value("goal").toString());
     switch (tunehistory::verdict(v)) {
     case tunehistory::Verdict::Unfinished: return Page::tr("The last measurement (%1) did not finish.").arg(when);
     case tunehistory::Verdict::Better: return Page::tr("Better than stock for %1, measured %2.").arg(goal, when);
@@ -1443,10 +1495,9 @@ void Page::aboutPreset() {
     head(presetAbout_, user ? QStringLiteral("star") : QStringLiteral("archive"), preset_, presetLine_);
     if (!said.isEmpty()) words(presetAbout_, said)->setTextFormat(Qt::PlainText);
     auto *anyway = key(tr("Apply anyway…"), "shield");
-    anyway->setEnabled(idle && fresh);
-    anyway->setToolTip(fresh ? tr("Try approved settings without resetting other values. Review any failures before keeping changes.")
-                              : tr("Approve this preset first."));
-    connect(anyway, &QPushButton::clicked, this, &Page::applyAnyway);
+    anyway->setEnabled(idle);
+    anyway->setToolTip(tr("Writes every setting of this preset that this computer takes, skips the rest and keeps the result. The usual Apply takes the whole preset back when one setting is refused."));
+    connect(anyway, &QPushButton::clicked, this, [this] { applyAnyway(preset_); });
     presetAbout_->addWidget(anyway);
     caption(presetAbout_, tr("Where it is used"));
     const auto toggle = [&](const QString &name, bool on, const QString &tip, const std::function<void(bool)> &then) {
@@ -1559,13 +1610,26 @@ void Page::setBoot(bool on) {
         }
         const QJsonObject request = on ? QJsonObject{{"op", "set_boot"}, {"values", values}, {"preset", name}, {"storage_targets", preset.value("storage_targets").toObject()}}
                                        : QJsonObject{{"op", "set_boot"}, {"values", QJsonValue::Null}};
-        tab_->runOp(request, tr("Written at every boot"), [this, on, name](const QJsonObject &reply) {
+        const auto store = [this, on, name](auto &&self, const QJsonObject &request) -> void {
+          tab_->runOp(request, tr("Written at every boot"), [this, on, name, request, self](const QJsonObject &reply) {
+            if (!reply.value("ok").toBool() && !request.contains("force") && !reply.value("results").toArray().isEmpty()) {
+                QStringList refused;
+                for (const auto &row : reply.value("results").toArray()) refused << titleOf(row.toObject().value("key").toString());
+                QTimer::singleShot(0, this, [this, name, refused, request, self] {
+                    if (!ask(this, tr("Written at every boot"), tr("“%1” holds values this computer refuses: %2. Store it without them?").arg(name, refused.join(QStringLiteral(", "))), tr("Store without them"))) return;
+                    QJsonObject forced = request;
+                    forced["force"] = true;
+                    self(self, forced);
+                });
+            }
             QStringList dropped;
             for (const auto &d : reply.value("dropped").toArray()) dropped << titleOf(d.toObject().value("key").toString());
             if (!reply.value("ok").toBool()) say(tr("Not stored: %1").arg(reply.value("error").toString()), theme::DANGER, 0);
             else if (!dropped.isEmpty()) say(tr("Stored without %1: the safety check refused them.").arg(dropped.join(QStringLiteral(", "))), theme::WARN, 0);
             else say(on ? tr("“%1” is written at every boot.").arg(name) : tr("Nothing is written at boot any more."), theme::OK, 10000);
-        });
+          });
+        };
+        store(store, request);
     });
 }
 
@@ -1659,6 +1723,7 @@ void Page::fillHistory(bool force) {
         QList<QWidget *> order;
         QDate day;
         int first = -1;
+        bool listed = false;
         for (int i = 0; i < history_.size(); ++i) {
             const auto &r = history_.at(i);
             if (author_ != tunehistory::Who::All && tunehistory::who(r) != author_) continue;
@@ -1688,6 +1753,7 @@ void Page::fillHistory(bool force) {
             auto *w = new knobs::EventRow(f, historyList_->host());
             w->setProperty("record", i);
             if (first < 0) first = i;
+            listed = listed || i == record_;
             connect(w, &QAbstractButton::clicked, this, [this, i] {
                 record_ = i;
                 for (QAbstractButton *b : historyList_->host()->findChildren<QAbstractButton *>(Qt::FindDirectChildrenOnly))
@@ -1697,7 +1763,7 @@ void Page::fillHistory(bool force) {
             });
             order << w;
         }
-        if (record_ < 0) record_ = first;
+        if (!listed) record_ = first;  // the panel at the right tells of an entry of the list
         for (QWidget *w : std::as_const(order)) if (w->property("record").isValid()) static_cast<knobs::EventRow *>(w)->setChosen(w->property("record").toInt() == record_);
         historyHeads_->setVisible(!order.isEmpty());
         if (order.isEmpty()) order << historyList_->empty(QStringLiteral("history"), history_.isEmpty() ? tr("Nothing was changed yet. Every change of these settings is noted here, whoever makes it.") : tr("Nothing here for this choice."));
@@ -1758,7 +1824,7 @@ void Page::aboutRecord() {
 }
 
 void Page::bringBack() {
-    Plan plan = tunehistory::before(history_, record_, diagsrc::bootId());
+    Plan plan = planBefore(record_);
     plan.origin = Plan::User;
     if (resolve(plan).changes.isEmpty()) { say(tr("Those values are back already."), theme::FG_DIM, 10000); return; }
     stagePlan(plan, {});

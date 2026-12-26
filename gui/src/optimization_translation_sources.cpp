@@ -785,5 +785,9 @@ namespace {
     QT_TRANSLATE_NOOP("OptimizationOptions", "missing"),
     QT_TRANSLATE_NOOP("OptimizationOptions", "reset"),
     QT_TRANSLATE_NOOP("OptimizationOptions", "not set"),
+    // What a setting says when its devices differ.
+    QT_TRANSLATE_NOOP("OptimizationOptions", "mixed"),
+    QT_TRANSLATE_NOOP("OptimizationOptions", "custom"),
+    QT_TRANSLATE_NOOP("OptimizationOptions", "stock (per driver)"),
 };
 } // namespace

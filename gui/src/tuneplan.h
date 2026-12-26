@@ -17,11 +17,28 @@ inline bool same(const QJsonValue &x, const QJsonValue &y) {
     const auto text = [](const QJsonValue &b) { return QString::fromLatin1(b.toBool() ? "1" : "0"); };
     if (x.isBool() && y.isString()) return y.toString() == text(x);
     if (y.isBool() && x.isString()) return x.toString() == text(y);
+    if (x.isBool() && y.isDouble()) return y.toDouble() == int(x.toBool());
+    if (y.isBool() && x.isDouble()) return x.toDouble() == int(y.toBool());
     const QJsonValue number = x.isDouble() ? x : y, str = x.isDouble() ? y : x;
     if (!number.isDouble() || !str.isString()) return false;
     bool ok = false;
     const auto integer = str.toString().toLongLong(&ok);
     return ok && QJsonValue(integer) == number;
+}
+
+/// tune::summary_word of the helper: what it says about a setting whose devices differ or hold no value of the list. It
+/// describes the computer and cannot be written; in a preset it leaves the setting to the narrower ones.
+inline bool summary(const QString &v) {
+    static const QSet<QString> words{QStringLiteral("mixed"), QStringLiteral("custom"), QStringLiteral("stock (per driver)")};
+    const QString w = v.trimmed();
+    if (words.contains(w)) return true;
+    if (w.startsWith(QLatin1String("offline "))) return w.size() > 8 && w.at(8).isDigit();
+    if (!w.endsWith(QLatin1String(" kHz")) || w.size() < 5) return false;
+    return std::all_of(w.cbegin(), w.cend() - 4, [](QChar c) { return c >= QLatin1Char('0') && c <= QLatin1Char('9'); });
+}
+inline QJsonObject withoutSummaries(QJsonObject values) {
+    for (auto it = values.begin(); it != values.end();) it = it.value().isString() && summary(it.value().toString()) ? values.erase(it) : std::next(it);
+    return values;
 }
 
 struct Target { QString key; QJsonValue value; bool toStock = false; };
@@ -46,6 +63,7 @@ struct Live {
     bool risky = false;       ///< caution or hot-plug
     bool fixed = false;       ///< never changed by a plan that did not name it: radios, unverified drives, System tools rows
     bool shadowed = false;    ///< another setting of the plan decides over it
+    bool loose = false;       ///< `now` describes several devices or lies outside the list: nothing that can be stored
 };
 using System = QHash<QString, Live>;
 
@@ -56,7 +74,8 @@ struct Change {
 };
 
 /// tune::SHADOWS of the helper: while a request holds `global` (with `when`: at that value), it skips `keys`.
-struct Shadow { QString global; QJsonValue when; QStringList keys; };
+/// tune::REFINES (`refines`): `keys` set a part of what `global` sets and are written after it, nothing is skipped.
+struct Shadow { QString global; QJsonValue when; QStringList keys; bool refines = false; };
 
 inline QList<Shadow> shadows(const QJsonArray &table) {
     QList<Shadow> out;
@@ -67,16 +86,23 @@ inline QList<Shadow> shadows(const QJsonArray &table) {
     }
     return out;
 }
+/// Both tables: every setting that narrower ones set in parts.
+inline QList<Shadow> families(const QJsonArray &covers, const QJsonArray &refines) {
+    QList<Shadow> out = shadows(covers);
+    for (Shadow s : shadows(refines)) { s.refines = true; out << s; }
+    return out;
+}
 
 /// Marks what the settings of `plan` decide over, the way the helper does when it gets the request of this plan: a
 /// Replace plan is sent whole, of a Partial one only what differs and is not released.
 inline void cover(const Plan &plan, System &system, const QList<Shadow> &shadows) {
     for (const Shadow &s : shadows) {
+        if (s.refines) continue;
         const auto t = std::find_if(plan.targets.cbegin(), plan.targets.cend(), [&s](const Target &x) { return x.key == s.global; });
         if (t == plan.targets.cend()) continue;
         const Live live = system.value(s.global);
         const QJsonValue to = t->toStock ? live.stock : t->value;
-        if (s.when.isString() && !same(to, s.when)) continue;
+        if ((s.when.isString() && !same(to, s.when)) || (to.isString() && summary(to.toString()))) continue;
         if (plan.kind == Plan::Partial) {
             const bool known = !live.stock.isNull() && !live.stock.isUndefined();
             if (!live.available || same(live.now, to) || (live.changed && (t->toStock || (known && same(live.stock, to))))) continue;
@@ -130,13 +156,26 @@ inline bool needsTrial(const Plan &plan, const QList<Change> &changes) {
 
 /// The helper request for exactly these changes. A changed setting going back to its stock value is released (its
 /// saved original is written and forgotten); a value another program changed is written like any other.
-inline QJsonObject request(const Plan &plan, const QList<Change> &changes, const System &system, int trialMs, const QJsonObject &storage = {}) {
+/// `families`: a released setting takes the devices of its narrower ones along, so what the plan wants there is written
+/// again even if it stands now.
+inline QJsonObject request(const Plan &plan, const QList<Change> &changes, const System &system, int trialMs, const QJsonObject &storage = {},
+                           const QList<Shadow> &families = {}) {
     QJsonObject values, instances;
     QJsonArray release;
     for (const Change &c : changes) {
         if (c.toStock && system.value(c.key).changed) { release.append(c.key); continue; }
         values.insert(c.key, c.to);
         if (storage.contains(c.key)) instances.insert(c.key, storage.value(c.key));
+    }
+    for (const Shadow &s : families) {
+        if (!release.contains(s.global)) continue;
+        for (const Target &t : plan.targets) {
+            const Live live = system.value(t.key);
+            if (s.keys.contains(t.key) && !t.toStock && live.available && !live.shadowed && !live.fixed && !release.contains(t.key)) {
+                values.insert(t.key, t.value);
+                if (storage.contains(t.key)) instances.insert(t.key, storage.value(t.key));
+            }
+        }
     }
     QJsonObject req{{"op", "apply"}, {"mode", "manual"}, {"values", values}, {"storage_instances", instances}};
     if (!release.isEmpty()) req["release"] = release;
@@ -148,19 +187,49 @@ inline QJsonObject request(const Plan &plan, const QList<Change> &changes, const
 
 /// What a preset made of the state after these changes holds: the values away from stock and the settings `keep`
 /// names (those of the preset being edited). Unknown stock values count as away from stock.
-inline QJsonObject saved(const QList<Change> &changes, const System &system, const QSet<QString> &keep) {
+/// Where the devices of a setting differ, its narrower settings carry the values (`families`); a preset with both would
+/// lose the narrower ones. `lost`: changed settings whose state no value can describe.
+inline QJsonObject saved(const QList<Change> &changes, const System &system, const QSet<QString> &keep, const QList<Shadow> &families = {}, QStringList *lost = nullptr) {
     QHash<QString, QJsonValue> to;
     for (const Change &c : changes) to.insert(c.key, c.to);
     QJsonObject out;
+    QStringList open;
+    const auto standing = [&](const QString &key) {
+        const auto it = system.constFind(key);
+        if (it == system.cend() || !it->available || it->shadowed) return QJsonValue(QJsonValue::Undefined);
+        return to.contains(key) ? to.value(key) : it->loose ? QJsonValue(QJsonValue::Undefined) : it->now;
+    };
+    const auto nothing = [](const QJsonValue &v) { return v.isNull() || v.isUndefined() || (v.isString() && summary(v.toString())); };
     for (auto it = system.cbegin(); it != system.cend(); ++it) {
         if (!it->available || it->shadowed) continue;  // the helper would skip it in this preset
         const bool planned = to.contains(it.key());
-        const QJsonValue v = planned ? to.value(it.key()) : it->now;
-        if (v.isNull() || v.isUndefined()) continue;
+        const QJsonValue v = standing(it.key());
+        if (!planned && it->loose && it->changed && !it->fixed) open << it.key();
+        if (nothing(v)) continue;
         const bool stockKnown = !it->stock.isNull() && !it->stock.isUndefined();
         const bool away = stockKnown ? !same(v, it->stock) : planned || it->changed;
         if (keep.contains(it.key()) || planned || (away && !it->fixed)) out.insert(it.key(), v);
     }
+    for (const Shadow &s : families) {
+        if (s.when.isString() || to.contains(s.global)) continue;
+        const Live global = system.value(s.global);
+        const bool parted = std::any_of(s.keys.cbegin(), s.keys.cend(), [&to](const QString &k) { return to.contains(k); });
+        if (!s.refines && out.contains(s.global) && !parted) {  // one value for all of them
+            for (const QString &k : s.keys) out.remove(k);
+            continue;
+        }
+        if (!global.loose && !(parted && !s.refines && out.contains(s.global))) continue;
+        out.remove(s.global);
+        // What it wrote on their devices is not theirs in the books, so it does not count as changed there.
+        bool carried = false;
+        for (const QString &k : s.keys) {
+            const QJsonValue v = standing(k);
+            if ((global.changed || parted) && !nothing(v) && !system.value(k).fixed) out.insert(k, v);
+            carried |= out.contains(k);
+        }
+        if (carried) open.removeAll(s.global);
+    }
+    if (lost) { open.sort(); *lost = open; }
     return out;
 }
 

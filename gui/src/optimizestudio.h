@@ -56,9 +56,12 @@ public:
     void say(const QString &text, const char *tone, int ms);
     void showReport(const QJsonObject &report);
     void autotuneFailed(const QString &why);
+    void optionsChanged() { updateSoon(); }   ///< the weights of a goal were edited
     bool reveal(const QString &key);          ///< shows a setting of this page and gives its editor the focus
     void openSettings(int page);              ///< development aid: the group or page with that number
     void openVerification();                  ///< the calibration page with the verification results
+    /// The other way out of a refusal, for the report of `reply`: a name and what it does. No name: there is none.
+    std::pair<QString, std::function<void()>> wayOn(const QJsonObject &request, const QJsonObject &reply);
     void setDrift(const QStringList &keys, const QString &culprits);
     bool applyNamed(const QString &name, bool confirmRisk);    ///< writes a preset asked for elsewhere, such as in the tray
     void openPreset(const QString &name);
@@ -69,6 +72,7 @@ public:
     void setFieldSwitches(QWidget *compare, QWidget *record);  ///< the A/B switches, built with the launch page
     /// The page of one System tools home inside `holder`: its rows, its own bar.
     void fillHome(const QString &home, QWidget *holder);
+    static QString goalName(const QString &id);
     /// A question whose answer names what it does. Closing the window is "no".
     static bool ask(QWidget *parent, const QString &title, const QString &text, const QString &yes, bool danger = false);
 
@@ -110,22 +114,26 @@ private:
     bool strong(const QString &key) const;
     void unstage(const QString &key);
     void undoRow(const QString &key);
+    QList<tuneplan::Shadow> families() const { return tuneplan::families(tab_->shadows_, tab_->refines_); }
 
     // Plans
     tuneplan::System system(bool whole) const;
     tuneplan::Plan rowsPlan(const QString &home) const;
+    /// The values from before record `index` of the history, with what "mixed" stood for: each device's own value.
+    tuneplan::Plan planBefore(int index) const;
     tuneplan::Plan viewPlan() const;
     Shown resolve(const tuneplan::Plan &plan) const;
     Shown resolve(const tuneplan::Plan &plan, const tuneplan::Plan &deciding) const;  ///< `deciding`: the plan whose settings cover others
     void act();                          ///< the primary key
     void actSide(int which);
-    void applyAnyway();
+    void applyAnyway(const QString &name);  ///< writes what this computer takes of a preset, and keeps it
     void write(const Shown &shown, bool trial, const QString &home = {});
     void written(const QJsonObject &reply, const Shown &shown, bool tried);
     void whenUnlocked(std::function<void()> then);
     void decideTrial(bool keep);
     void undoLast();
-    void stagePlan(const tuneplan::Plan &plan, const QString &from);
+    /// `origin`: what the proposal the values come from says of itself.
+    void stagePlan(const tuneplan::Plan &plan, const QString &from, const QJsonObject &origin = {});
     void discard(const QString &home = {});
     void save(const Shown &shown);
     void saveDraft();
@@ -173,6 +181,8 @@ private:
     QString launchBoost() const;
     tuneplan::Plan reportPlan(bool everything = false, QJsonArray *excluded = nullptr) const;
     void chooseGoal(const QString &goal);
+    void keepChoices();                  ///< what was switched on and off stays with its goal
+    bool working() const { return tab_->autoRunning_ && tab_->autoWorking_ == goal_; }
     void openEvidence(int which);
     bool isTaken(const tuneplan::Change &c) const;
     QJsonObject reportValues() const;    ///< of the chosen balance
@@ -291,7 +301,8 @@ private:
     Loan loan_;
     mutable QJsonObject signature_;
     mutable qint64 signatureStamp_ = -1;
-    struct Report { QJsonObject d; qint64 when = 0; QJsonObject request; };  ///< request: what Explore… asks again, after a quick search
+    /// `request`: what Explore… asks again, after a quick search. `options`: what the search was told. Then what the user chose.
+    struct Report { QJsonObject d; qint64 when = 0; QJsonObject request, options; QHash<QString, bool> taken; int balance = -1; };
     QHash<QString, Report> reports_;     ///< by goal
     Report report_;
     QString reportIssues_;
@@ -301,6 +312,7 @@ private:
     int evidence_ = 0;                   ///< 1: the calibration, 2: the game measurements, instead of the proposal
     int balanceIndex_ = -1;              ///< -1: the proposal itself, else an index of its alternatives
     QHash<QString, bool> taken_;
+    QLabel *weightsNote_ = nullptr, *optionsNote_ = nullptr;
     QHash<QString, knobs::ChangeRow *> reportRows_;
     QString reportChosen_;
     bool openPlaced_ = false, openLeft_ = false, openClose_ = false;

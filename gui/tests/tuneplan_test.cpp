@@ -190,7 +190,7 @@ static void history() {
         R"({"t":20,"boot":"now","op":"apply","source":"user","ok":true,"changes":[["a","1","2"],["b",null,"9"]],"refused":["c"]})" "\n"
         R"({"t":30,"boot":"now","op":"trial","source":"trial","ok":true,"changes":[["a","2","3"],["d","7","8"]],"refused":[],"trial":"x"})" "\n");
     CHECK(r.size() == 3 && r[0].when == 30 && r[2].preset == "P" && r[1].refused == QStringList{"c"});
-    CHECK(last(r, "now") == 0 && last(r, "other") == -1);
+    CHECK(last(r, "now") == 1 && last(r, "other") == -1);  // what a trial's end wrote is never "the last change"
     const auto oldest = before(r, 1, "now");
     CHECK(oldest.targets.size() == 2 && oldest.targets[0].key == "a" && oldest.targets[0].value == QJsonValue("1") && oldest.targets[1].key == "d");
     CHECK(before(r, 0, "now").targets.size() == 2 && before(r, 2, "now").targets.size() == 1);
@@ -211,9 +211,76 @@ static void history() {
     QList<Record> all = r;
     addVerifications(all, {measured(5, true, true, 0.01, 0.03), measured(25, true, true, 0.01, 0.03), measured(40, true, true, 0.01, 0.03), QJsonObject{{"t", 50}}});
     CHECK(all.size() == 6 && isVerification(all[0]) && all[1].when == 30 && isVerification(all[2]) && all[3].when == 20 && all[4].when == 10 && isVerification(all[5]));
-    CHECK(last(all, "now") == 1 && last(all, "other") == -1 && who(all[0]) == Who::You);
+    CHECK(last(all, "now") == 3 && last(all, "other") == -1 && who(all[0]) == Who::You);
     CHECK(before(all, 3, "now").targets.size() == 2 && before(all, 0, "now").targets.isEmpty());
     CHECK(presetBefore(all, 1, "now").isEmpty() && presetBefore(all, 3, "old") == "P" && presetBefore(all, 3, "now").isEmpty());
+
+    // A trial of "Risky" that went back, on top of "Good": undoing must not bring the failed values again.
+    const auto line = [](int t, const char *op, const char *source, const char *preset, const char *trial, const char *changes) {
+        return QStringLiteral(R"({"t":%1,"boot":"now","op":"%2","source":"%3","preset":"%4","ok":true,"changes":%6,"refused":[],"trial":"%5"})" "\n").arg(t).arg(QLatin1String(op), QLatin1String(source), QLatin1String(preset), QLatin1String(trial), QLatin1String(changes)).toUtf8();
+    };
+    const QByteArray good = line(1, "apply", "user", "Good", "", R"([["a","1","2"]])");
+    const QByteArray tried = line(2, "apply_preset", "user", "Risky", "T", R"([["a","2","9"],["b","0","5"]])");
+    const QByteArray gone = line(3, "trial", "trial", "Risky", "T", R"([["a","9","2"],["b","5","0"]])");
+    CHECK(last(parse(good + tried + gone), "now") == 2 && last(parse(tried + gone), "now") == -1);
+    CHECK(last(parse(good + tried), "now") == 0 && presetBefore(parse(good + tried), 0, "now") == "Good");
+    const auto later = parse(good + tried + gone + line(4, "apply", "user", "Next", "", R"([["a","2","3"]])"));
+    CHECK(last(later, "now") == 0 && presetBefore(later, 0, "now") == "Good");
+    // The guard took all of it back, or a part.
+    CHECK(last(parse(good + line(2, "guard", "guard", "Good", "", R"([["a","2","1"]])")), "now") == -1);
+    const QByteArray two = line(1, "apply", "user", "Two", "", R"([["a","1","2"],["b","0","5"]])");
+    CHECK(last(parse(two + line(2, "guard", "guard", "Two", "", R"([["a","2","1"]])")), "now") == 1);
+    // Undo can be undone.
+    CHECK(last(parse(good + line(2, "apply", "undo", "", "", R"([["a","2","1"]])")), "now") == 0);
+    CHECK(givenBefore(later, 0, "now", "a") == QJsonValue("2") && givenBefore(later, 3, "now", "a").isUndefined() && givenBefore(later, 0, "other", "a").isUndefined());
+}
+
+/// Settings of several devices that disagree.
+static void mixed() {
+    using namespace tuneplan;
+    for (const char *w : {"mixed", "custom", "stock (per driver)", "offline 8-15", "4000000 kHz"}) CHECK(summary(QString::fromLatin1(w)));
+    for (const char *w : {"", "all", "ccd0", "offline", "offline x", " kHz", "fast kHz", "0"}) CHECK(!summary(QString::fromLatin1(w)));
+    CHECK(withoutSummaries({{"irq.affinity", "mixed"}, {"pci.aspm_links", "stock (per driver)"}, {"vm.swappiness", 60}, {"irq.nvme", "ccd1"}}) == QJsonObject({{"vm.swappiness", 60}, {"irq.nvme", "ccd1"}}));
+    CHECK(same(true, 1) && same(0, false) && !same(true, 0) && !same(true, 2));
+
+    const auto tables = families({QJsonObject{{"global", "irq.affinity"}, {"when", QJsonValue::Null}, {"keys", QJsonArray{"irq.nvme", "irq.network"}}},
+                                  QJsonObject{{"global", "cpu.dynamic_epp"}, {"when", "enabled"}, {"keys", QJsonArray{"cpu.epp"}}}},
+                                 {QJsonObject{{"global", "cpu.boost"}, {"keys", QJsonArray{"cpu.boost_ccd0", "cpu.boost_ccd1"}}}});
+    CHECK(tables.size() == 3 && tables.last().refines && !tables.first().refines);
+
+    // Written: IRQs on ccd0, then the drive's on ccd1; boost off on one CCD. The books name only the global rows.
+    System now{{"irq.affinity", {"mixed", QJsonValue(), true}}, {"irq.nvme", {"ccd1", "ccd1", false}}, {"irq.network", {"ccd0", "ccd0", false}},
+               {"cpu.boost", {"mixed", "1", true}}, {"cpu.boost_ccd0", {"1", "1", false}}, {"cpu.boost_ccd1", {"0", "0", false}},
+               {"net.eee", {"mixed", "1", true}}};
+    for (const char *k : {"irq.affinity", "cpu.boost", "net.eee"}) now[k].loose = true;
+    QStringList lost;
+    CHECK(saved({}, now, {}, tables, &lost) == QJsonObject({{"irq.nvme", "ccd1"}, {"irq.network", "ccd0"}, {"cpu.boost_ccd0", "1"}, {"cpu.boost_ccd1", "0"}}));
+    CHECK(lost == QStringList{"net.eee"});
+    // Not even a preset that named them before keeps the word.
+    CHECK(!saved({}, now, {"irq.affinity"}, tables).contains("irq.affinity"));
+
+    // One value for all, and one device about to differ: with the global row in the preset the device would be skipped.
+    now["irq.affinity"] = {"ccd0", QJsonValue(), true};
+    now["irq.nvme"].now = now["irq.nvme"].stock = "ccd0";
+    CHECK(saved({}, now, {}, tables).value("irq.affinity") == QJsonValue("ccd0") && !saved({}, now, {}, tables).contains("irq.nvme"));
+    const Change drive{"irq.nvme", "ccd0", "ccd1"};
+    const QJsonObject parted = saved({drive}, now, {}, tables);
+    CHECK(!parted.contains("irq.affinity") && parted.value("irq.nvme") == QJsonValue("ccd1") && parted.value("irq.network") == QJsonValue("ccd0"));
+    // Boost of one CCD refines the global row: both stay.
+    now["cpu.boost"] = {"0", "1", true};
+    now["cpu.boost_ccd1"].now = "0"; now["cpu.boost_ccd0"].now = "0";
+    const QJsonObject refined = saved({{"cpu.boost_ccd0", "0", "1"}}, now, {}, tables);
+    CHECK(refined.value("cpu.boost") == QJsonValue("0") && refined.value("cpu.boost_ccd0") == QJsonValue("1"));
+
+    // A plan that says "mixed" covers nothing, and releasing the global row writes the devices of the plan again.
+    System covered = now;
+    cover({{}, Plan::Replace, Plan::User, {{"irq.affinity", "mixed"}, {"irq.nvme", "ccd1"}}}, covered, tables);
+    CHECK(!covered["irq.nvme"].shadowed);
+    const Plan back{{}, Plan::Partial, Plan::Undo, {{"irq.affinity", {}, true}, {"irq.nvme", "ccd0"}}};
+    const auto list = changes(back, now);
+    CHECK(list.size() == 1 && list[0].key == "irq.affinity" && list[0].toStock);
+    const QJsonObject req = request(back, list, now, 0, {}, tables);
+    CHECK(req.value("release").toArray() == QJsonArray{"irq.affinity"} && req.value("values").toObject() == QJsonObject({{"irq.nvme", "ccd0"}}));
 }
 
 int main() {
@@ -222,5 +289,6 @@ int main() {
     words();
     catalogue();
     history();
+    mixed();
     return failures ? 1 : 0;
 }

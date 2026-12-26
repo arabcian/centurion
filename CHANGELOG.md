@@ -5,6 +5,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize (Experimental look): "mixed", your own decision, and Autotune that remembers
+- **"Mixed" is a choice.** Where every CCD, device or drive can have its own value, the setting for all of them offers **Mixed · set one by one**: it
+  writes nothing itself and frees the narrower settings. A preset that holds "mixed" or "stock (per driver)" is valid; the words are left out and the
+  narrower values stay. A setting whose devices each had a value of their own offers **Stock · each its own value**.
+- **Approve without them:** a preset with values this computer refuses can be approved all the same. The refused values are left out and named.
+- **Apply anyway:** when one refused setting would take a whole preset back, the report and the page offer to keep all the others. The rollback stays
+  the default. A refused setting that never moved no longer blocks the next preset.
+- **Undo last change** skips a trial that went back and what the guard took away: undoing those wrote the failed values again.
+- **Autotune:** what you switched off stays off for its goal, also after another goal, another balance or a new search. A search can be cancelled. The
+  page says when the weights, the power profile or the depth changed since the proposal. The weights stand first, with a plain explanation of each.
+- Values set by hand are no longer saved as an older proposal of Autotune. The panel in History shows an entry of the list, not a hidden one.
+- "Also at boot" no longer stored 0 for a number that read "mixed".
+
 ### GPU test: experimental core loads
 - **Power** and **Droop-FMA** loads can be chosen for the core test, to compare how hard each one works the card. Mix stays the default. A pass
   of one load alone is not used as evidence by the Undervolt planner; a failure is.

@@ -16,6 +16,8 @@ namespace onscreen { class PollPause; }
 #include <QJsonObject>
 #include "presetapprovals.h"
 #include <QMap>
+#include <QPointer>
+#include <QProcess>
 #include <QStringList>
 #include <QWidget>
 #include <functional>
@@ -129,6 +131,7 @@ private:
         bool userSwitch = false;  // radio on/off (rf.*): never filled in from the boot snapshot
         bool storageBound = false;
         bool touched = false;  // user edited the editor since the last sync
+        bool open = false;     // "mixed" was chosen: nothing is written for this row, its narrower rows decide
         QString liveTip;       // more about the live value: files, garbage collection, the NPU
         QString shadowedBy;    // label of the checked global row that covers this one (tune::SHADOWS)
         QCheckBox *include = nullptr;
@@ -256,6 +259,9 @@ private:
     // Autotune: tune-helper {"op":"autotune"} profiles the hardware and
     // returns a preset for the chosen base (see centurion_helpers::autotune).
     void runAutotune(bool exploreOnly = false);
+    void cancelAutotune();
+    /// What the next search for `goal` is told besides the goal: its weights, the power profile, the depth.
+    QJsonObject autotuneOptions(const QString &goal) const;
     /// Makes these the weights of the goal; what equals its default is not stored.
     static void storeAutotuneWeights(const QString &goal, const QJsonObject &weights);
     /// Per-goal objective weights (QSettings autotune/weights/<goal>); empty = goal defaults.
@@ -295,7 +301,10 @@ private:
     struct Approval { QString name; QJsonObject preset; };
     void approveNext(quint64 session, QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done);
     // Stores the preset's values root-owned (tune-helper preset_save) so it can be applied by name; then() runs on success.
-    void approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then);
+    /// `force`: values this computer refuses are left out of the approved copy instead of refusing the preset.
+    void approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then, bool force = false);
+    struct Approving { QString name; QJsonObject preset; std::function<void()> then; } approving_;  ///< the one under way
+    std::function<void()> wayOn_;  ///< what "Apply anyway" does after the last operation; none: it was not refused
     QMap<QString, QPushButton *> homeApply_;
     void refreshEditorLock();
     void refreshPresetApplyLock();
@@ -308,6 +317,14 @@ private:
     bool readbackStale_ = true;
     QJsonArray discovered_;  // scheduler entries the helper's table does not know (read-only)
     QJsonArray shadows_;     // tune::SHADOWS: {"global", "when", "keys"}
+    QJsonArray refines_;     // tune::REFINES: {"global", "keys"}
+    /// The available rows that set a part of what `key` sets, one CCD or one device each.
+    QStringList narrower(const QString &key) const;
+    bool held(const QString &key) const { return state_.value("keys").toArray().contains(key); }
+    /// Editor values of the Experimental page that are no values of the setting.
+    static inline const QString MIXED = QStringLiteral("mixed"), STOCK = QStringLiteral("@stock");
+    /// Held by Centurion while no single value describes what stood there before: it can only be released.
+    bool ownStock(const Row &r) const;
     bool active_ = false, busy_ = false, describing_ = false, helperMissing_ = false;
     bool needFull_ = true;                 // next describe must read the slow rows too
     int opGen_ = 0;                        // bumped when a privileged op starts: a describe begun before it is stale
@@ -331,7 +348,10 @@ private:
     QPushButton *autoBtn_ = nullptr, *autoExploreBtn_ = nullptr;
     // The request of the last Fast result: Explore… asks the same question (goal, weights, profile).
     QJsonObject exploreReq_;
-    bool autoRunning_ = false;
+    bool autoRunning_ = false, autoCancelled_ = false;
+    QString autoWorking_;                ///< the goal of the running search
+    QPointer<QProcess> autoProcess_;
+    QJsonObject autoOptions_;            ///< autotuneOptions() of the last search, or of the proposal that is explored
     QStringList autoTimeline_;
     QSpinBox *nice_ = nullptr;
     QComboBox *sliceUs_ = nullptr, *gameShare_ = nullptr, *uclampMin_ = nullptr, *uclampMax_ = nullptr, *memoryLow_ = nullptr, *l3Reserve_ = nullptr;

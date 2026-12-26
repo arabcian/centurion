@@ -431,6 +431,7 @@ QJsonValue Page::typed(const Row &r, const QString &raw) const {
 /// The way the editor writes it: a translated choice, or a number with its unit.
 QString Page::shown(const Row &r, const QString &raw) const {
     if (raw.isEmpty()) return {};
+    if (raw == OptimizeTab::STOCK) return tr("stock");
     for (const auto &o : r.options)
         if (o.value == raw) return QCoreApplication::translate("OptimizationOptions", o.label.toUtf8().constData());
     bool ok = false;
@@ -545,13 +546,14 @@ void Page::rowChanged(OptimizeTab::Row &r) {
     const QString stock = stockOf(r), value = pending(r) ? tab_->editorValue(r) : r.current;
     knobs::Face f;
     f.title = title(r);
-    f.brief = !r.shadowedBy.isEmpty() ? tr("Decided by “%1”").arg(r.shadowedBy) : brief(r);
+    f.brief = !r.shadowedBy.isEmpty() ? tr("Decided by “%1”").arg(r.shadowedBy)
+            : (r.open || (r.current == OptimizeTab::MIXED && !f.staged)) && !tab_->narrower(r.key).isEmpty() ? tr("Set one by one, by the settings of each CCD or device") : brief(r);
     f.stock = shown(r, stock);
     f.live = shown(r, r.current);
     f.caution = r.caution || !r.conflict.isEmpty() || refused_.contains(r.key);
     f.staged = pending(r);
     f.chosen = r.home.isEmpty() && r.key == chosen_;
-    f.undo = f.staged || away(r);
+    f.undo = f.staged || r.open || away(r);
     f.dim = !r.available || !r.shadowedBy.isEmpty();
     f.known = known(r.key, value, stock);
     w->setFace(f);
@@ -569,18 +571,20 @@ void Page::stage(const QString &key, const QString &value) {
     if (!r) return;
     tab_->buildSection(r->section);
     r = tab_->row(key);
-    if (!r->include || !tab_->validFor(*r, value) || !tab_->setEditorValue(*r, value)) return;
+    if (!r->include || !(tab_->validFor(*r, value) || (value == OptimizeTab::STOCK && tab_->ownStock(*r))) || !tab_->setEditorValue(*r, value)) return;
     edited(*r);
 }
 void Page::edited(OptimizeTab::Row &r) {
-    r.touched = tab_->differs(r);
+    // "Mixed" writes nothing itself: it hands the setting to the narrower ones and takes back a waiting value for all.
+    r.open = r.combo && tab_->editorValue(r) == OptimizeTab::MIXED && r.current != OptimizeTab::MIXED;
+    r.touched = !r.open && tab_->differs(r);
     if (r.include->isChecked() == r.touched) { rowChanged(r); updateSoon(); draftTimer_.start(); }  // no signal: the same switch, another value
     r.include->setChecked(r.touched);
 }
 void Page::unstage(const QString &key) {
     Row *r = tab_->row(key);
     if (!r || !r->include) return;
-    r->touched = false;
+    r->touched = r->open = false;
     if (!tab_->setEditorValue(*r, r->current) && r->spin) tab_->setEditorValue(*r, stockOf(*r));
     r->include->setChecked(false);
     rowChanged(*r);
@@ -588,8 +592,8 @@ void Page::unstage(const QString &key) {
 void Page::undoRow(const QString &key) {
     const Row *r = tab_->row(key);
     if (!r) return;
-    if (pending(*r)) { unstage(key); return; }
-    const QString stock = stockOf(*r);
+    if (pending(*r) || r->open) { unstage(key); return; }
+    const QString stock = tab_->ownStock(*r) ? OptimizeTab::STOCK : stockOf(*r);
     if (stock.isEmpty()) say(tr("The stock value of this setting is not known."), theme::WARN, SAID_MS);
     else stage(key, stock);
 }
@@ -607,7 +611,7 @@ tuneplan::System Page::system(bool whole) const {
         const QString now = OptimizeTab::ccdRole(r.key) ? tab_->canonicalCcd(r.current) : r.current;
         const bool lost = r.storageBound && (r.storageInstance.isEmpty() || r.cached);
         out.insert(r.key, {typed(r, now), typed(r, stockOf(r)), changed.contains(r.key), r.available, r.caution || r.hotplug,
-                           !whole && (r.userSwitch || lost || !r.home.isEmpty()), false});
+                           !whole && (r.userSwitch || lost || !r.home.isEmpty()), false, !now.isEmpty() && !tab_->validFor(r, now)});
     }
     return out;
 }
@@ -616,7 +620,8 @@ Plan Page::rowsPlan(const QString &home) const {
     Plan plan;
     for (const Row &r : std::as_const(tab_->rows_)) {
         if (r.home != home || !pending(r) || !r.shadowedBy.isEmpty()) continue;
-        if (const QString v = tab_->editorValue(r); tab_->validFor(r, v)) plan.targets.append({r.key, typed(r, v)});
+        if (const QString v = tab_->editorValue(r); v == OptimizeTab::STOCK) plan.targets.append({r.key, {}, true});
+        else if (tab_->validFor(r, v)) plan.targets.append({r.key, typed(r, v)});
     }
     return plan;
 }
@@ -635,6 +640,25 @@ Page::Shown Page::resolve(const Plan &plan, const Plan &deciding) const {
     tuneplan::cover(deciding, s.system, tuneplan::shadows(tab_->shadows_));
     s.changes = tuneplan::changes(plan, s.system, &s.missing);
     return s;
+}
+Plan Page::planBefore(int index) const {
+    const QString boot = diagsrc::bootId();
+    Plan plan = tunehistory::before(history_, index, boot);
+    QSet<QString> named;
+    for (const auto &t : std::as_const(plan.targets)) named.insert(t.key);
+    QList<tuneplan::Target> targets;
+    for (const auto &t : std::as_const(plan.targets)) {
+        const Row *r = tab_->row(t.key);
+        if (!r || !r->available || t.toStock || tab_->validFor(*r, OptimizeTab::ccdRole(t.key) ? tab_->canonicalCcd(text(t.value)) : text(t.value))) { targets << t; continue; }
+        // "mixed", or a limit another form of it had replaced: no value to write. What was saved goes back.
+        if (tab_->held(t.key)) targets.append({t.key, {}, true});
+        for (const QString &part : tab_->narrower(t.key)) {
+            const QJsonValue v = tunehistory::givenBefore(history_, index, boot, part);
+            if (!named.contains(part) && !v.isNull() && !v.isUndefined() && !tuneplan::summary(text(v))) targets.append({part, v});
+        }
+    }
+    plan.targets = targets;
+    return plan;
 }
 /// Two plans that would write the same values to the same machine.
 QByteArray Page::identity(const Shown &s) {
@@ -708,27 +732,26 @@ void Page::act() {
     whenUnlocked([this, still, trial] { still([&](const Shown &s) { write(s, trial); }); });
 }
 
-void Page::applyAnyway() {
-    const auto name = preset_;
-    QByteArray record;
-    if (!OptimizeTab::storeFresh(name, tab_->presetObject(name), &record)) {
-        say(tr("Approve this preset first."), theme::WARN, SAID_MS);
+void Page::applyAnyway(const QString &name) {
+    const QJsonObject preset = tab_->presetObject(name);
+    if (preset.isEmpty() || tab_->busy_) return;
+    if (!OptimizeTab::storeFresh(name, preset)) {
+        whenUnlocked([this, name, preset] {
+            if (preset == tab_->presetObject(name)) tab_->approvePreset(name, preset, [this, name] { QTimer::singleShot(0, this, [this, name] { applyAnyway(name); }); });
+        });
         return;
     }
-    auto overlay = [this, name] {
-        auto plan = presetPlan(name);
-        plan.kind = Plan::Partial;
-        return resolve(plan);
-    };
-    auto shown = overlay();
-    if (const auto why = blocked(shown, true); !why.isEmpty()) { say(why.toHtmlEscaped(), theme::WARN, SAID_MS); return; }
-    if (shown.plan.targets.isEmpty()) { say(tr("No approved settings to try."), theme::WARN, SAID_MS); return; }
+    const auto now = [this, name] { return resolve(presetPlan(name)); };
+    const Shown shown = now();
+    const bool trial = tuneplan::needsTrial(shown.plan, shown.changes);
+    if (const auto why = blocked(shown, trial); !why.isEmpty()) { say(why.toHtmlEscaped(), theme::WARN, SAID_MS); return; }
+    if (shown.plan.kind != Plan::Replace) { say(tr("No applicable values. Review the preset and its approval."), theme::WARN, SAID_MS); return; }
+    if (shown.changes.isEmpty()) { say(tr("“%1” is in place already.").arg(name).toHtmlEscaped(), theme::OK, SAID_MS); return; }
     if (!ask(this, tr("Apply anyway"),
-             tr("Try the approved settings in “%1” and leave other settings in place? Some devices may reject values or apply them only in part. Review the results and choose Keep within %2 seconds or the previous settings will be restored.").arg(name).arg(TRIAL_MS / 1000),
+             tr("Apply “%1” as far as this computer allows? A setting that is refused is skipped and named afterwards; all the others are written and stay. You can take it back with “Undo last change”.").arg(name)
+                 + (trial ? QStringLiteral("\n\n") + tr("Risky settings are among them: they are tried for %1 seconds first.").arg(TRIAL_MS / 1000) : QString()),
              tr("Apply anyway"), true)) return;
-    QByteArray current;
-    if (name != preset_ || !OptimizeTab::storeFresh(name, tab_->presetObject(name), &current)
-        || current != record || identity(overlay()) != identity(shown) || !blocked(shown, true).isEmpty()) {
+    if (identity(now()) != identity(shown) || !OptimizeTab::storeFresh(name, tab_->presetObject(name)) || !blocked(shown, trial).isEmpty()) {
         say(tr("Settings changed. Review the preset before retrying."), theme::WARN, SAID_MS);
         return;
     }
@@ -736,10 +759,31 @@ void Page::applyAnyway() {
     trialCount_ = 0;
     said_.clear();
     refused_.clear();
-    tab_->runOp({{"op", "apply_preset"}, {"mode", "manual"}, {"preset", name},
-                 {"trial_ms", TRIAL_MS}, {"allow_partial", true}}, tr("Apply anyway"),
-                [this, shown](const QJsonObject &reply) { written(reply, shown, true); });
+    QJsonObject req{{"op", "apply_preset"}, {"mode", "manual"}, {"preset", name}, {"replace", true}, {"allow_partial", true}};
+    if (trial) req["trial_ms"] = TRIAL_MS;
+    tab_->runOp(req, tr("Apply anyway"), [this, shown, trial](const QJsonObject &reply) { written(reply, shown, trial); });
     updateBars();
+}
+
+std::pair<QString, std::function<void()>> Page::wayOn(const QJsonObject &request, const QJsonObject &reply) {
+    if (reply.value("ok").toBool()) return {};
+    const QString op = request.value("op").toString();
+    const bool named = !reply.value("results").toArray().isEmpty();
+    if (op == QLatin1String("preset_save") && named && !request.contains("force") && tab_->approving_.then) {
+        return {tr("Approve without them"), [this, a = tab_->approving_] {
+            whenUnlocked([this, a] {
+                if (tab_->presetObject(a.name) != a.preset) { say(tr("Preset changed during unlock. Review it before approving."), theme::WARN, 0); return; }
+                tab_->approvePreset(a.name, a.preset, a.then, true);
+            });
+        }};
+    }
+    // Something else than single settings stood in the way when nothing is named, and a rollback that got stuck comes first.
+    if (op == QLatin1String("apply_preset") && request.value("replace").toBool() && !request.value("allow_partial").toBool()
+        && (named || tuneissues::restoreBlocked(reply)) && reply.value("rolled_back").toBool(true)) {
+        const QString name = request.value("preset").toString();
+        if (!name.isEmpty()) return {tr("Apply anyway"), [this, name] { applyAnyway(name); }};
+    }
+    return {};
 }
 
 void Page::write(const Shown &shown, bool trial, const QString &home) {
@@ -751,7 +795,9 @@ void Page::write(const Shown &shown, bool trial, const QString &home) {
     } else {
         QJsonObject values;
         for (const Change &c : shown.changes) values.insert(c.key, c.to);
-        const QJsonObject instances = tab_->selectedStorage(values, true);
+        QJsonObject wanted = values;
+        for (const auto &t : shown.plan.targets) wanted.insert(t.key, t.value);
+        const QJsonObject instances = tab_->selectedStorage(wanted, true);
         for (const Change &c : shown.changes) {
             const Row *r = tab_->row(c.key);
             if (r && r->storageBound && !instances.contains(c.key)) {
@@ -759,7 +805,7 @@ void Page::write(const Shown &shown, bool trial, const QString &home) {
                 return;
             }
         }
-        req = tuneplan::request(shown.plan, shown.changes, shown.system, trial ? TRIAL_MS : 0, instances);
+        req = tuneplan::request(shown.plan, shown.changes, shown.system, trial ? TRIAL_MS : 0, instances, families());
     }
     trialCount_ = int(shown.changes.size());
     trialPlan_ = trial && shown.plan.origin == Plan::User && shown.plan.kind == Plan::Partial && home.isEmpty() ? std::optional(shown.plan) : std::nullopt;
@@ -805,7 +851,8 @@ void Page::written(const QJsonObject &reply, const Shown &shown, bool tried) {
         say((incomplete ? tr("Rollback incomplete. Check the values and use “Back to stock”.")
              : tuneissues::restoreBlocked(reply) ? tr("Could not restore previous settings. The new values were not applied.")
              : reply.contains("rolled_back") ? tr("Apply failed. Changes rolled back.")
-             : tr("Apply failed. Check the results before retrying.")).toHtmlEscaped() + details, theme::DANGER, 0);
+             : tr("Apply failed. Check the results before retrying.")).toHtmlEscaped() + details
+             + (tab_->wayOn_ ? QStringLiteral(" · ") + linked(QStringLiteral("anyway"), tr("Apply anyway")) : QString()), theme::DANGER, 0);
         refreshed();
         return;
     }
@@ -895,7 +942,7 @@ void Page::undoLast() {
     const QString boot = diagsrc::bootId();
     const int last = tunehistory::last(history_, boot);
     if (last < 0) { say(tr("No recent change is available to undo."), theme::WARN, SAID_MS); return; }
-    Plan plan = tunehistory::before(history_, last, boot);
+    Plan plan = planBefore(last);
     plan.origin = Plan::Undo;
     plan.preset = tunehistory::presetBefore(history_, last, boot);
     const Shown shown = resolve(plan);
@@ -975,8 +1022,8 @@ void Page::updateBars() {
         case View::Autotune:
             bar->setSides(tr("Edit in Settings"), tr("Save as preset…"), n > 0);
             if (report_.d.isEmpty()) {
-                bar->setPrimary(tab_->autoRunning_ ? tr("Working it out…") : tr("Work out a proposal"), !tab_->autoRunning_ && why.isEmpty() && !tab_->rows_.isEmpty());
-                speak((why.isEmpty() ? tr("This only reads. Nothing is written.") : why).toHtmlEscaped(), why.isEmpty() ? nullptr : theme::WARN);
+                bar->setPrimary(working() ? tr("Working it out…") : tr("Work out a proposal"), !tab_->autoRunning_ && why.isEmpty() && !tab_->rows_.isEmpty());
+                speak((!why.isEmpty() ? why : tab_->autoRunning_ && !working() ? tr("The proposal for “%1” is being worked out first.").arg(goalName(tab_->autoWorking_)) : tr("This only reads. Nothing is written.")).toHtmlEscaped(), why.isEmpty() ? nullptr : theme::WARN);
             } else {
                 bar->setPrimary(n ? apply : tr("Nothing to change"), n && why.isEmpty() && !tab_->autoRunning_);
                 speak((!why.isEmpty() ? why : n ? tr("Tried for 20 seconds first. Not proven yet: saved as a preset, it can be measured against stock.") : !reportIssues_.isEmpty() ? tr("Review excluded settings in the proposal.") : tr("No selected changes to apply.")).toHtmlEscaped(), why.isEmpty() ? nullptr : theme::WARN);
@@ -1017,19 +1064,20 @@ void Page::actSide(int which) {
 void Page::editInSettings() {
     const Plan plan = view_ == View::Presets ? presetPlan(preset_, true) : viewPlan();
     const QString from = view_ == View::Presets ? preset_ : report_.d.value("name").toString();
+    QJsonObject origin;
     if (view_ == View::Autotune) {
         const QJsonObject preset = report_.d.value("preset").toObject();
-        tab_->autotuneOrigin_ = {};
-        for (const char *k : {"autotune", "summary"}) if (preset.contains(QLatin1String(k))) tab_->autotuneOrigin_[QLatin1String(k)] = preset.value(QLatin1String(k));
-    } else tab_->autotuneOrigin_ = {};
-    stagePlan(plan, from);
+        for (const char *k : {"autotune", "summary"}) if (preset.contains(QLatin1String(k))) origin[QLatin1String(k)] = preset.value(QLatin1String(k));
+    }
+    stagePlan(plan, from, origin);
 }
 
-void Page::stagePlan(const Plan &plan, const QString &from) {
+void Page::stagePlan(const Plan &plan, const QString &from, const QJsonObject &origin) {
     const Shown shown = resolve(plan);
     const int waiting = pendingCount();
     if (waiting && !ask(this, tr("Edit in Settings"), tr("%n change(s) already wait in Settings. Replace them?", nullptr, waiting), tr("Replace"))) return;
     discard();
+    tab_->autotuneOrigin_ = origin;
     QJsonArray rejected;
     QJsonObject requested;
     for (const auto &target : plan.targets) requested.insert(target.key, target.value);
@@ -1039,7 +1087,8 @@ void Page::stagePlan(const Plan &plan, const QString &from) {
         const Row *r = tab_->row(c.key);
         if (!r) continue;
         if (!r->home.isEmpty()) { ++elsewhere; continue; }
-        if (!c.to.isNull() && !c.to.isUndefined()) {
+        if (c.toStock && tab_->ownStock(*r)) stage(c.key, OptimizeTab::STOCK);
+        else if (!c.to.isNull() && !c.to.isUndefined()) {
             if (!tab_->validFor(*r, text(c.to)))
                 rejected.append(QJsonObject{{"key", c.key}, {"error", tr("Invalid value for this editor")}});
             else stage(c.key, text(c.to));
@@ -1061,9 +1110,9 @@ void Page::stagePlan(const Plan &plan, const QString &from) {
 
 void Page::discard(const QString &home) {
     QStringList keys;
-    for (const Row &r : std::as_const(tab_->rows_)) if (r.home == home && r.include && (r.include->isChecked() || r.touched)) keys << r.key;
+    for (const Row &r : std::as_const(tab_->rows_)) if (r.home == home && r.include && (r.include->isChecked() || r.touched || r.open)) keys << r.key;
     for (const QString &key : std::as_const(keys)) unstage(key);
-    if (home.isEmpty()) { editing_.clear(); draft_ = 0; }
+    if (home.isEmpty()) { editing_.clear(); tab_->autotuneOrigin_ = {}; draft_ = 0; }
     updateSoon();
 }
 
@@ -1081,7 +1130,8 @@ void Page::save(const Shown &shown) {
     // Centurion changed there belongs in it. A proposal of Autotune stays the proposal.
     if (!report) for (const Row &r : std::as_const(tab_->rows_))
         if (!r.home.isEmpty() && !r.userSwitch && !(r.storageBound && (r.storageInstance.isEmpty() || r.cached)) && now.value(r.key).changed) now[r.key].fixed = false;
-    QJsonObject values = tuneplan::saved(shown.changes, now, QSet<QString>(oldKeys.cbegin(), oldKeys.cend()));
+    QStringList lost;
+    QJsonObject values = tuneplan::saved(shown.changes, now, QSet<QString>(oldKeys.cbegin(), oldKeys.cend()), families(), &lost);
     for (auto it = old.constBegin(); it != old.constEnd(); ++it) if (const Row *r = tab_->row(it.key()); !r || !r->available || !r->home.isEmpty()) values.insert(it.key(), it.value());
     if (values.isEmpty()) { say(tr("Everything is at its stock value: there is nothing to save."), theme::WARN, SAID_MS); return; }
     bool ok = false;
@@ -1093,7 +1143,7 @@ void Page::save(const Shown &shown) {
         && !ask(this, tr("Save as preset"), tr("“%1” exists already. Overwrite it?").arg(name), tr("Overwrite"), true)) return;
     if (!unlock::Manager::instance().canWrite(session)) return;
     QJsonObject preset;
-    const QJsonObject source = report ? report_.d.value("preset").toObject() : tab_->autotuneOrigin_;
+    const QJsonObject source = report ? report_.d.value("preset").toObject() : view_ == View::Settings ? tab_->autotuneOrigin_ : QJsonObject();
     for (const char *k : {"autotune", "summary"}) if (source.contains(QLatin1String(k))) preset[QLatin1String(k)] = source.value(QLatin1String(k));
     const QJsonObject run = report ? source.value("run").toObject() : edited.value("run").toObject();
     preset["run"] = run.isEmpty() ? tab_->collectRun() : run;
@@ -1109,8 +1159,9 @@ void Page::save(const Shown &shown) {
     tab_->reloadPresets(name);
     presetKeysSignature_.clear();
     const bool games = report && report_.d.value("goal").toString() == QLatin1String("gaming") && tab_->gamePreset() != name;
-    tab_->approvePreset(name, preset, [this, name, games, n = int(values.size())] {
-        say(tr("“%1” saved with %n setting(s).", nullptr, n).arg(name).toHtmlEscaped() + QStringLiteral(" · ") + linked(QStringLiteral("presets"), tr("Show"))
+    for (QString &key : lost) key = titleOf(key);
+    tab_->approvePreset(name, preset, [this, name, games, lost, n = int(values.size())] {
+        say(tr("“%1” saved with %n setting(s).", nullptr, n).arg(name).toHtmlEscaped() + (lost.isEmpty() ? QString() : QLatin1Char(' ') + tr("Not in it, because their devices differ: %1.").arg(lost.join(QStringLiteral(", "))).toHtmlEscaped()) + QStringLiteral(" · ") + linked(QStringLiteral("presets"), tr("Show"))
                 + (games ? QStringLiteral(" · ") + linked(QStringLiteral("games:") + name, tr("Use for games")) : QString()), theme::OK, SAID_MS);
     });
     updateSoon();
@@ -1169,6 +1220,7 @@ void Page::link(const QString &to) {
         return;
     }
     said_.clear();
+    if (to == QLatin1String("anyway")) { if (const auto go = tab_->wayOn_) go(); return; }
     if (to == QLatin1String("draft")) bringDraftBack();
     else if (to.startsWith(QLatin1String("scene:"))) Q_EMIT tab_->sceneRequested(QUrl::fromPercentEncoding(to.mid(6).toLatin1()));
     else if (to == QLatin1String("reapply")) { if (tab_->driftReapply_) tab_->driftReapply_(); setDrift({}, {}); }

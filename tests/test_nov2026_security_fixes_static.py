@@ -91,7 +91,7 @@ class Audit20261119(unittest.TestCase):
     def test_cen08_replace_validated_and_rolled_back(self):
         s = source(TPROF)
         block = s[s.index('fn apply_with('):s.index('fn guard_after(')]
-        self.assertLess(block.index('preflight_replace(values)'), block.index('restore_obsolete(st, values)'))
+        self.assertLess(block.index('preflight_replace(values)'), block.index('restore_obsolete(st, &named)'))
         self.assertIn('snapshot_replace(st, &plan)', block)
         self.assertIn('Some(before) if !ok => rollback_replace(st, before, &saved, result)', block)
         self.assertIn('if out.get("rolled_back").is_some() { return out; }', s)

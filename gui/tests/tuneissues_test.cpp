@@ -34,4 +34,14 @@ int main(int argc, char **argv) {
     check(report && report->isReadOnly() && report->toPlainText() == lines.join("\n\n"));
     dialog->close();
     check(!dialog->isVisible());
+    // A way on in spite of the report stands beside Close, and only where there is one.
+    check(!dialog->findChild<QPushButton *>("wayOn"));
+    QWidget other;
+    int went = 0;
+    show(&other, "Refused", "cpu.boost", "Apply anyway", [&] { ++went; });
+    auto *second = other.findChild<QDialog *>("optimizationIssues");
+    auto *on = second->findChild<QPushButton *>("wayOn");
+    check(on && on->text() == "Apply anyway" && !on->isDefault() && !on->autoDefault());
+    on->click();
+    check(went == 1 && !second->isVisible());
 }

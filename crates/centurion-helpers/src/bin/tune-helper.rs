@@ -2461,7 +2461,8 @@ fn op_set_boot(req: &Value) -> Value {
             Err(e) => json!({"ok": false, "error": format!("{BOOT_FILE}: {e}")}),
         },
         Value::Object(values) => {
-            let (mut clean, mut dropped) = match clean_values(values) {
+            let force = req["force"] == true;
+            let (mut clean, mut dropped) = match if force { tune::clean_values_forced(values) } else { clean_values(values) } {
                 Ok(x) => x,
                 Err(rejected) => return json!({"ok": false, "error": "invalid values", "results": rejected}),
             };
