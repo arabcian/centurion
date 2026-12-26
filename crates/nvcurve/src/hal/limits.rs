@@ -505,14 +505,14 @@ pub fn get_current_mem_clock(gpu_index: u32) -> Option<u32> {
 
 pub fn set_mem_locked_clocks(min_mhz: u32, max_mhz: u32, gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    if let Err(e)=n.set_memory_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz) { invalidate_lock("mem_lock",gpu_index); return Err(e); }
+    if let Err(e)=n.set_memory_locked_clocks(n.handle(gpu_index)?, min_mhz, max_mhz) { mem_lock_failed(&e,gpu_index); return Err(e); }
     record_lock("mem_lock", gpu_index, Some((min_mhz, max_mhz)));
     Ok(())
 }
 
 pub fn reset_mem_locked_clocks(gpu_index: u32) -> Result<(), String> {
     let n = nvml::ready()?;
-    if let Err(e)=n.reset_memory_locked_clocks(n.handle(gpu_index)?) { invalidate_lock("mem_lock",gpu_index); return Err(e); }
+    if let Err(e)=n.reset_memory_locked_clocks(n.handle(gpu_index)?) { mem_lock_failed(&e,gpu_index); return Err(e); }
     record_lock("mem_lock", gpu_index, None);
     Ok(())
 }
@@ -537,23 +537,36 @@ fn lock_identity(gpu_index:u32)->Option<serde_json::Value> {
     let n=nvml::ready().ok()?; let h=n.handle(gpu_index).ok()?;
     Some(serde_json::json!({"uuid":n.uuid(h).ok()?,"pci":n.pci_identity(h).ok()?,"driver":n.driver_version().ok()?,"vbios":n.vbios_version(h).ok()?}))
 }
+/// A driver without VRAM locks changed nothing, so what is recorded still holds. After any other error it is unknown.
+fn mem_lock_failed(error:&str,gpu_index:u32) {
+    if !nvml::unsupported(error) { invalidate_lock("mem_lock",gpu_index); }
+}
+
+/// What an uncertain write leaves behind: `recorded_lock` reads it as unknown, and the file still tells
+/// "unknown" from "never written this boot" (`mem_lock_state`).
+const UNKNOWN_LOCK: &str = r#"{"unknown":true}"#;
+
 fn invalidate_lock(kind:&str,gpu_index:u32) {
     #[cfg(test)]
-    if crate::sim::installed() { return crate::sim::card(|c| { c.records.remove(kind); }); }
-    let _=std::fs::remove_file(Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json")));
+    if crate::sim::installed() { return crate::sim::card(|c| { c.records.remove(kind); c.unknown_records.insert(kind.to_owned()); }); }
+    let file=Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
+    let marker:serde_json::Value=serde_json::from_str(UNKNOWN_LOCK).unwrap_or_default();
+    if ensure_dir(Path::new(LOCK_DIR),0o755).and_then(|()|write_json(&file,&marker,0o644)).is_err() {
+        let _=std::fs::remove_file(&file); // no record beats a wrong one
+    }
 }
 
 /// NVML can't report an active core cap or VRAM lock. Leave the last one written here for the GUI and
 /// `profile save`, so they neither release nor omit one set elsewhere. tmpfs: a reboot clears both.
 fn record_lock(kind: &str, gpu_index: u32, range: Option<(u32, u32)>) {
     #[cfg(test)]
-    if crate::sim::installed() { return crate::sim::card(|c| { c.records.insert(kind.to_owned(), range); }); }
+    if crate::sim::installed() { return crate::sim::card(|c| { c.unknown_records.remove(kind); c.records.insert(kind.to_owned(), range); }); }
     let file = Path::new(LOCK_DIR).join(format!("{kind}_{gpu_index}.json"));
     let Some(identity)=lock_identity(gpu_index) else { invalidate_lock(kind,gpu_index); return; };
     let v = serde_json::json!({"min_mhz": range.map(|r| r.0), "max_mhz": range.map(|r| r.1),"device":identity});
     if let Err(e) = ensure_dir(Path::new(LOCK_DIR), 0o755).and_then(|()| write_json(&file, &v, 0o644)) {
         warn!("{kind} record not written: {e}");
-        let _ = std::fs::remove_file(&file); // no record beats a wrong one
+        invalidate_lock(kind, gpu_index);
     }
 }
 
@@ -566,6 +579,24 @@ pub fn recorded_lock(kind: &str, gpu_index: u32) -> Option<Option<(u32, u32)>> {
     let v:serde_json::Value=serde_json::from_str(&text).ok()?;
     if v["device"]!=lock_identity(gpu_index)? { return None; }
     parse_lock(&text)
+}
+
+/// The VRAM lock for comparing test conditions: Some(None) = no lock, None = unknown. A lock does not survive a
+/// reboot and neither do the records, so without a record nvcurve has set none this boot. Callers that restore a
+/// lock need `recorded_lock`, which keeps "never written" apart from "released".
+pub fn mem_lock_state(gpu_index: u32) -> Option<Option<(u32, u32)>> {
+    #[cfg(test)]
+    if crate::sim::installed() {
+        return crate::sim::card(|c| if c.unknown_records.contains("mem_lock") { None } else { Some(c.records.get("mem_lock").copied().flatten()) });
+    }
+    let file = Path::new(LOCK_DIR).join(format!("mem_lock_{gpu_index}.json"));
+    if never_written(&file) { return Some(None); }
+    recorded_lock("mem_lock", gpu_index)
+}
+
+/// Only a missing file counts: one that cannot be read is unknown.
+fn never_written(file: &Path) -> bool {
+    std::fs::symlink_metadata(file).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
 fn parse_lock(text: &str) -> Option<Option<(u32, u32)>> {
@@ -644,7 +675,17 @@ mod tests {
     fn lock_records() {
         assert_eq!(parse_lock(r#"{"min_mhz":0,"max_mhz":2490}"#), Some(Some((0, 2490))));
         assert_eq!(parse_lock(r#"{"min_mhz":null,"max_mhz":null}"#), Some(None));
-        for bad in ["", "{}", "[]", r#"{"max_mhz":"x"}"#] { assert_eq!(parse_lock(bad), None, "{bad}"); }
+        for bad in ["", "{}", "[]", r#"{"max_mhz":"x"}"#, super::UNKNOWN_LOCK] { assert_eq!(parse_lock(bad), None, "{bad}"); }
+    }
+    #[test]
+    fn only_a_missing_lock_record_means_never_written() {
+        let dir = std::env::temp_dir().join(format!("nvcurve-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("mem_lock_0.json");
+        assert!(super::never_written(&file) && super::never_written(&dir.join("absent/mem_lock_0.json")));
+        std::fs::write(&file, super::UNKNOWN_LOCK).unwrap();
+        assert!(!super::never_written(&file) && !super::never_written(&file.join("not-a-directory")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn throttle_decoding() {
