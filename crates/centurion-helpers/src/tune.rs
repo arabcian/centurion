@@ -3703,8 +3703,25 @@ fn parse_int(raw: &str) -> Option<i64> {
     match s.strip_prefix("0x") { Some(h) => i64::from_str_radix(h, 16).ok(), None => s.parse().ok() }
 }
 
-/// Current value in preset terms; "mixed" if per-file values differ; None if unreadable.
-pub fn current(t: &Tunable) -> Option<String> { current_with(t, &files(t)) }
+/// Current value in preset terms; "mixed" if per-file values differ; None if unreadable. Without root a debugfs row
+/// comes from root's copy (DEBUGFS_SNAPSHOT), so a plan made as a user knows the same rows as the run made as root.
+pub fn current(t: &Tunable) -> Option<String> {
+    current_with(t, &files(t)).or_else(|| {
+        if !t.debugfs || unsafe { libc::geteuid() } == 0 { return None; }
+        copied(&debugfs_snapshot()?, t.key)
+    })
+}
+
+/// A row's value in root's copy; None for one that is not there or that root could not read either.
+fn copied(copy: &Map<String, Value>, key: &str) -> Option<String> { copy.get(key)?.as_str().map(str::to_owned) }
+
+/// This machine or kernel does not have the knob. A debugfs row counts as missing only when root looked: debugfs is
+/// closed to users, and where nobody could tell the row stays.
+pub fn missing(t: &Tunable) -> bool {
+    if !files(t).is_empty() { return false; }
+    if !t.debugfs || !vendor_ok(t) { return true; }
+    if unsafe { libc::geteuid() } == 0 { debugfs_mounted() } else { debugfs_snapshot().is_some_and(|m| !m.contains_key(t.key)) }
+}
 
 /// `current` for the history record of a write: None for rows that take long to read (their old value is not worth
 /// holding the tune lock for).
@@ -4508,7 +4525,7 @@ pub fn describe_with(light: bool) -> Value {
             "available": !fs.is_empty() || (t.debugfs && debugfs.as_ref().map(|m| m.contains_key(t.key)).unwrap_or(true)),
             "debugfs": t.debugfs, "caution": t.caution, "hotplug": is_hotplug(t.key), "user_switch": user_switch(t), "home": home(t.key),
             "files": fs.len(), "slow": slow_to_read(t), "draft_identity": draft,
-            "current": current.or_else(|| if t.debugfs { debugfs.as_ref().and_then(|m| m.get(t.key)).and_then(Value::as_str).map(str::to_owned) } else { None }),
+            "current": current.or_else(|| if t.debugfs { debugfs.as_ref().and_then(|m| copied(m, t.key)) } else { None }),
         });
         if matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::NvmeControllerLatency(..)) {
             row["base_label"] = json!(t.label);
@@ -5514,4 +5531,15 @@ mod tests {
         assert!(lock_firmware_writer(&lock).is_ok(), "exited child still holds the lock");
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn root_only_rows_are_read_from_roots_copy() {
+        let copy = json!({"sched.llc_epoch_period": "3", "sched.feat_ni_random": "1", "sched.preempt": null});
+        let copy = copy.as_object().unwrap();
+        assert_eq!(copied(copy, "sched.llc_epoch_period").as_deref(), Some("3"));
+        assert_eq!(copied(copy, "sched.feat_ni_random").as_deref(), Some("1"));
+        assert_eq!(copied(copy, "sched.preempt"), None);        // there, but root could not read it
+        assert_eq!(copied(copy, "sched.base_slice_ns"), None);  // not on that kernel
+    }
+
 }

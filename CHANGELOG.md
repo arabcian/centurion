@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: scheduler settings that only root can read
+- The calibration plan, its data bars and Autotune know the values under `/sys/kernel/debug` again. Without root they were listed as "live value
+  unreadable" and left out, among them the cache-aware scheduling epochs, the scheduler feature switches and the base slice.
+- A setting this kernel does not have is now named as such, and Autotune no longer proposes one from debugfs that is not there.
+
 ### Optimize (Experimental look): "mixed", your own decision, and Autotune that remembers
 - **"Mixed" is a choice.** Where every CCD, device or drive can have its own value, the setting for all of them offers **Mixed · one by one**: it
   writes nothing itself and frees the narrower settings. A preset that holds "mixed" or "stock (per driver)" is valid; the words are left out and the

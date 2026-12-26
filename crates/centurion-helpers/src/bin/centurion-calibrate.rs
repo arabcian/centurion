@@ -714,14 +714,14 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         }
         if calib::dev_key(t.key) {
             if !battery { skipped.push((t.key.to_owned(), "device power state: measured on battery only (RAPL cannot see it)".into())); continue; }
-            if !t.debugfs && tune::files(t).is_empty() { skipped.push((t.key.to_owned(), "not on this machine/kernel".into())); continue; }
+            if tune::missing(t) { skipped.push((t.key.to_owned(), "not on this machine/kernel".into())); continue; }
             keys.push((t.key.to_owned(), "Devices"));
             continue;
         }
         if !["CPU", "Scheduler", "Memory", "Storage"].contains(&t.group) { continue; }
         if let Some((_, why)) = calib::EXCLUDED.iter().find(|(k, _)| *k == t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
         let why = if !tune::vendor_ok(t) { Some("other CPU vendor") }
-            else if !t.debugfs && tune::files(t).is_empty() { Some("not on this machine/kernel") }
+            else if tune::missing(t) { Some("not on this machine/kernel") }
             else if t.key.starts_with("zswap.") && (zram || !swap) { Some("zram / no swap: zswap unused") }
             else if (t.key == "vm.swappiness" || t.key == "vm.page_cluster") && !swap { Some("no swap") }
             else if (t.key == "kernel.numa_balancing" || t.key == "vm.zone_reclaim_mode") && numa <= 1 { Some("single NUMA node") }
@@ -735,7 +735,11 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         if key.starts_with("kernel.sched_burst_") && live_label("kernel.sched_bore", None).as_deref() == Some("0") {
             skipped.push((key, "BORE is off (kernel.sched_bore 0): its tunables change nothing".into())); continue;
         }
-        let Some(reference) = live_label(&key, disk.as_ref().ok().map(String::as_str)) else { skipped.push((key, "live value unreadable".into())); continue };
+        let Some(reference) = live_label(&key, disk.as_ref().ok().map(String::as_str)) else {
+            let root_only = tune::find(&key).is_some_and(|t| t.debugfs) && unsafe { libc::geteuid() } != 0;
+            skipped.push((key, if root_only { "readable by root only: refresh the Optimize page once, then try again" } else { "live value unreadable" }.into()));
+            continue;
+        };
         if key == tune::MGLRU_MIN_TTL && !tune::mglru_ttl_supported(&reference, tune::mglru_ttl_step_ms()) {
             skipped.push((key, "live TTL cannot be confirmed as restorable at this kernel's tick resolution".into()));
             continue;
@@ -3288,6 +3292,8 @@ fn main() {
         .find(|d| bench::disk_of(d).is_ok()).unwrap_or(&"/var/tmp").to_string());
     let disk = bench::disk_of(&dir);
     let battery_now = bench::power_source() == "battery";
+    // The scheduler's knobs live there; a run on a system that does not mount it would leave them all out.
+    if !flag("--list") && unsafe { libc::geteuid() } == 0 { tune::ensure_debugfs(); }
     let (items, skipped) = plan(rounds, scale, ram, &only, &phase, &cal, &disk, battery_now);
     let total_secs: f64 = items.iter().map(|i| i.secs).sum();
     let depth_opt = opt("--depth");
@@ -3980,7 +3986,7 @@ enum Standing { InEffect, Differs, Unknown }
 /// A value the verification may not write counts as in effect only when every target it would be
 /// written to already reads as it: a summary of several files is not enough where nothing gets tested.
 fn standing(t: &'static tune::Tunable, val: &str) -> Standing {
-    if !t.debugfs && tune::files(t).is_empty() { return Standing::Unknown; }
+    if tune::missing(t) { return Standing::Unknown; }
     let live = tune::current(t);
     if !NOT_IN_VERIFY.contains(&t.key) { return if live.as_deref() == Some(val) { Standing::InEffect } else { Standing::Differs }; }
     if live.is_none() { return Standing::Unknown; }

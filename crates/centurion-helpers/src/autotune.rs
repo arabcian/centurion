@@ -846,7 +846,7 @@ impl Profile {
             current,
             unusable: tune::TUNABLES.iter().filter_map(|t| {
                 if !tune::vendor_ok(t) { return Some((t.key.to_owned(), false)); }
-                (!t.debugfs && tune::files(t).is_empty()).then(|| (t.key.to_owned(), true))
+                tune::missing(t).then(|| (t.key.to_owned(), true))
             }).collect(),
             refused: RefCell::default(),
             host: true,
