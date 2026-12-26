@@ -783,7 +783,7 @@ print('{"ok":true,"frames":1}', flush=True)
     QPushButton *startResource = nullptr;
     for (auto *button : resourcePage->findChildren<QPushButton *>())
         if (button->property("rrRun").toString() == "start") startResource = button;
-    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 53 && startResource,
+    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 55 && startResource,
           "every sound and screen effect has a tile and Resource Reactive its own start button");
     // The start button hides while Resource Reactive runs (or is about to); the page is never shown here.
     const auto resourceOn = [&] { return startResource->isHidden(); };

@@ -764,6 +764,10 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-lightingframes-test PRIVATE Qt6::Gui)
     target_compile_definitions(centurion-lightingframes-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
+    add_executable(centurion-screeneffects-test tests/screeneffects_test.cpp src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp)
+    target_link_libraries(centurion-screeneffects-test PRIVATE Qt6::Gui)
+    target_compile_definitions(centurion-screeneffects-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME screeneffects COMMAND centurion-screeneffects-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
         src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screeneffects.cpp src/screeneffects.h src/soundeffects.cpp src/screenportal.cpp src/screenportal.h
         src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h

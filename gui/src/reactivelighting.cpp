@@ -62,14 +62,7 @@ bool usesAudio(lighting::LiveMode mode) {
         || mode == lighting::LiveMode::Glitch;
 }
 
-bool usesScreen(lighting::LiveMode mode) {
-    return mode == lighting::LiveMode::Screen || mode == lighting::LiveMode::ScreenEdge
-        || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass
-        || mode == lighting::LiveMode::PanCompass || mode == lighting::LiveMode::SceneCurtain
-        || mode == lighting::LiveMode::InkContour || mode == lighting::LiveMode::ShadowTheatre
-        || mode == lighting::LiveMode::DepthOfField || mode == lighting::LiveMode::RainGlass
-        || lighting::sceneEffect(mode);
-}
+bool usesScreen(lighting::LiveMode mode) { return lighting::screenEffect(mode); }
 
 // What an effect does, in one sentence (its tile's tooltip).
 QString description(lighting::LiveMode mode) {
@@ -103,31 +96,33 @@ QString description(lighting::LiveMode mode) {
     case Mode::LightTunnel: return ReactiveLighting::tr("A flight through frames of light. The bass is the speed.");
     case Mode::DnaHelix: return ReactiveLighting::tr("Two strands wind around each other along the keyboard. The rungs between them light up on the beat.");
     case Mode::Glitch: return ReactiveLighting::tr("A television test card that every beat tears apart.");
-    case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture.");
-    case Mode::MotionEmbers: return ReactiveLighting::tr("Movement on the screen glows and cools.");
-    case Mode::StainedGlass: return ReactiveLighting::tr("Screen colors become panes of glass.");
-    case Mode::PanCompass: return ReactiveLighting::tr("Camera pans send colored bands across the keys.");
-    case Mode::InkContour: return ReactiveLighting::tr("Edges in the picture are drawn in two inks.");
-    case Mode::DepthOfField: return ReactiveLighting::tr("The sharpest part of the picture stays in focus.");
-    case Mode::RainGlass: return ReactiveLighting::tr("Drops in the picture's colors run down the keys; movement makes it rain harder.");
-    case Mode::ColourRiver: return ReactiveLighting::tr("The screen's main colors flow across the keys, each as wide as its share of the picture.");
-    case Mode::MotionComet: return ReactiveLighting::tr("A comet chases whatever moves on the screen and drags a rainbow tail.");
-    case Mode::PaintSplash: return ReactiveLighting::tr("Every change on the screen splashes paint of its color on the keys; the paint dries slowly.");
-    case Mode::RisingBubbles: return ReactiveLighting::tr("Bubbles in the picture's colors rise from the front; movement brings more of them.");
-    case Mode::FlipMosaic: return ReactiveLighting::tr("A board of tiles that flip over when their part of the picture changes.");
-    case Mode::RadarSweep: return ReactiveLighting::tr("A turning beam paints the picture on the keys, where it slowly fades.");
-    case Mode::MirrorPrism: return ReactiveLighting::tr("The picture folded in mirrors, turning faster when it moves.");
-    case Mode::HeatCamera: return ReactiveLighting::tr("Brightness shown as heat, with a ring around the movement.");
-    case Mode::WaterTank: return ReactiveLighting::tr("A bright picture fills the keyboard with water, a dark one drains it; movement makes waves.");
-    case Mode::FlashBolt: return ReactiveLighting::tr("Lightning strikes where the picture flashes.");
-    case Mode::Fireflies: return ReactiveLighting::tr("Fireflies gather at the colorful lights of the picture and blink.");
-    case Mode::ColourVortex: return ReactiveLighting::tr("The screen's main colors swirl in a whirlpool that movement spins up.");
-    case Mode::ScreenPulse: return ReactiveLighting::tr("The picture's colors beat with the sound: every beat bursts from the middle.");
-    case Mode::ScreenBars: return ReactiveLighting::tr("Sound bars painted in the picture's colors, bass in the middle.");
-    case Mode::ScreenShockwave: return ReactiveLighting::tr("Every beat sends a ring out from the most colorful spot of the picture.");
-    case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.");
-    case Mode::SceneCurtain: return ReactiveLighting::tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.");
-    case Mode::ShadowTheatre: return ReactiveLighting::tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.");
+    case Mode::Screen: return ReactiveLighting::tr("The keys take the colors of the picture, and nothing else.");
+    case Mode::MotionEmbers: return ReactiveLighting::tr("A fire that burns movement: whatever moves on the screen goes up in flames, and a still picture leaves a bed of coals.");
+    case Mode::StainedGlass: return ReactiveLighting::tr("A church window in the picture's colors, with dark lead between the panes and a sunbeam that wanders over them.");
+    case Mode::PanCompass: return ReactiveLighting::tr("A compass needle swings at rest. When the camera pans, colored arrows march the same way, one color for every direction.");
+    case Mode::InkContour: return ReactiveLighting::tr("The outlines of the picture as neon tubes in the dark: upright lines in cyan, level ones in pink.");
+    case Mode::DepthOfField: return ReactiveLighting::tr("A round lens shows the true colors where something happens; around it the picture melts into dark blue.");
+    case Mode::RainGlass: return ReactiveLighting::tr("A fogged window: raindrops wipe clear tracks through which you see the picture, until they mist over again.");
+    case Mode::ColourRiver: return ReactiveLighting::tr("The four main colors of the picture as streams that wind along the keyboard. Movement makes the river run.");
+    case Mode::MotionComet: return ReactiveLighting::tr("A comet hunts whatever moves on the screen, circles it and drags a rainbow tail.");
+    case Mode::PaintSplash: return ReactiveLighting::tr("Every change throws a splash of loud paint on the keys. It runs down and dries slowly.");
+    case Mode::RisingBubbles: return ReactiveLighting::tr("Hollow soap bubbles in the picture's colors rise through dark water, swell and burst at the hinge.");
+    case Mode::FlipMosaic: return ReactiveLighting::tr("A split-flap board of large tiles. When the picture changes, they flip over one after the other to the opposite colors.");
+    case Mode::RadarSweep: return ReactiveLighting::tr("A green radar scope. The beam goes round and finds what is on the screen: amber echoes, red for what moves.");
+    case Mode::MirrorPrism: return ReactiveLighting::tr("White light enters a glass prism and leaves it as a rainbow. Each band is as bright as its color is strong in the picture.");
+    case Mode::HeatCamera: return ReactiveLighting::tr("A thermal camera: dark is cold and blue, bright is hot, from green and yellow to red. The hottest key blinks white.");
+    case Mode::WaterTank: return ReactiveLighting::tr("A tank of water that a bright picture fills and a dark one drains. Movement makes waves that slosh from wall to wall.");
+    case Mode::FlashBolt: return ReactiveLighting::tr("A plasma ball: violet arcs reach for the bright and moving parts of the picture, and a flash on the screen lets them all strike.");
+    case Mode::Fireflies: return ReactiveLighting::tr("Fireflies dance above dark grass, gather at the lights of the picture and blink in its colors.");
+    case Mode::ColourVortex: return ReactiveLighting::tr("A black hole in the middle swallows the main colors of the picture in long spiral arms. Movement spins it up.");
+    case Mode::ScreenPulse: return ReactiveLighting::tr("Three prints of the picture side by side in loud, wrong colors. Every beat of the sound prints them anew.");
+    case Mode::ScreenBars: return ReactiveLighting::tr("Sound bars that open from the middle row, painted in the picture's colors, bass in the center.");
+    case Mode::ScreenShockwave: return ReactiveLighting::tr("Every beat sends a ring from the most colorful spot of the picture across the dark keys.");
+    case Mode::ScreenEdge: return ReactiveLighting::tr("The bottom of the picture pours over the hinge and runs to the front in waves. Every change of color is a bright crest.");
+    case Mode::SceneCurtain: return ReactiveLighting::tr("The picture plays on a stage between red velvet curtains with gold hems. They fall at every cut and open on the new scene.");
+    case Mode::ShadowTheatre: return ReactiveLighting::tr("The bright parts of the picture are lantern light in amber, everything dark is a black silhouette in front of it.");
+    case Mode::FallingBlocks: return ReactiveLighting::tr("Blocks in the picture's colors fall and pile up. A full row flashes and is gone; movement makes them fall faster.");
+    case Mode::KoiPond: return ReactiveLighting::tr("Three koi swim in a dark pond. They come to where something moves, and every movement leaves a ring in the water.");
     default: return {};
     }
 }
@@ -168,6 +163,8 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::ScreenPulse, "screen-pulse"},
     {lighting::LiveMode::ScreenBars, "screen-bars"},
     {lighting::LiveMode::ScreenShockwave, "screen-shockwave"},
+    {lighting::LiveMode::FallingBlocks, "falling-blocks"},
+    {lighting::LiveMode::KoiPond, "koi-pond"},
     {lighting::LiveMode::ResourceReactive, "resource-reactive"},
     {lighting::LiveMode::BeatWipe, "beat-wipe"}, {lighting::LiveMode::SoundWave, "sound-wave"},
     {lighting::LiveMode::DiscoFloor, "disco-floor"}, {lighting::LiveMode::Thunderstorm, "thunderstorm"},
@@ -447,7 +444,7 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::DnaHelix, tr("DNA helix")}, {Mode::Glitch, tr("Glitch")},
             {Mode::PanCompass, tr("Panoramic compass")},
             {Mode::SceneCurtain, tr("Scene curtain")},
-            {Mode::InkContour, tr("Ink contour")},
+            {Mode::InkContour, tr("Neon contour")},
             {Mode::ShadowTheatre, tr("Shadow theatre")},
             {Mode::DepthOfField, tr("Depth of field")}, {Mode::RainGlass, tr("Rain glass")},
             {Mode::ColourRiver, tr("Color river")},
@@ -456,15 +453,17 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::RisingBubbles, tr("Rising bubbles")},
             {Mode::FlipMosaic, tr("Flip mosaic")},
             {Mode::RadarSweep, tr("Radar sweep")},
-            {Mode::MirrorPrism, tr("Mirror prism")},
+            {Mode::MirrorPrism, tr("Prism")},
             {Mode::HeatCamera, tr("Heat camera")},
             {Mode::WaterTank, tr("Water tank")},
-            {Mode::FlashBolt, tr("Flash bolt")},
+            {Mode::FlashBolt, tr("Plasma ball")},
             {Mode::Fireflies, tr("Fireflies")},
             {Mode::ColourVortex, tr("Color vortex")},
-            {Mode::ScreenPulse, tr("Screen pulse")},
+            {Mode::ScreenPulse, tr("Pop art")},
             {Mode::ScreenBars, tr("Screen bars")},
             {Mode::ScreenShockwave, tr("Screen shockwave")},
+            {Mode::FallingBlocks, tr("Falling blocks")},
+            {Mode::KoiPond, tr("Koi pond")},
             {Mode::ResourceReactive, tr("Resource Reactive")}};
 }
 
@@ -629,14 +628,14 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         }
         for (int c = 0; c < across; ++c) grid->setColumnStretch(c, 1);
         if (studio) {
-            // Why a group is unavailable takes the place of the note, for the sound effects under the tiles.
+            // Why a group is unavailable takes the place of the note.
             for (int row = 0; row < rows; ++row) grid->setRowStretch(row, 1);
             auto *why = new QLabel(box);
             why->setObjectName(QStringLiteral("whyNot"));
             why->setProperty("role", "muted");
             why->setAlignment(Qt::AlignCenter);
             why->setWordWrap(true);
-            grid->addWidget(why, sound ? rows : own * tall, 0, sound ? 1 : rows - own * tall, across);
+            grid->addWidget(why, own * tall, 0, std::max(1, rows - own * tall), across);
         } else {
             grid->setRowStretch(index / across + 1, 1);  // the fewer screen effects keep level with the sound effects
             galleries->addWidget(box, 1);
@@ -1319,9 +1318,7 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    const bool animated = lighting::sceneEffect(mode_) || rotates(mode_) || flashes_.held || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass
-        || mode_ == Mode::SceneCurtain || (mode_ == Mode::ScreenEdge && motion_.edgeMoving) || mode_ == Mode::DepthOfField
-        || mode_ == Mode::RainGlass;
+    const bool animated = mode_ != Mode::Screen || rotates(mode_) || flashes_.held;
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     listen(motion_.seconds);
