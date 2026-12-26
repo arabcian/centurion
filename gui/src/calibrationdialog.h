@@ -37,6 +37,7 @@ public:
     QJsonObject request() const;
     bool atBoot() const;
     int writeLimit() const;
+    static QString groupName(const QString &id);  ///< of calibrationplan::ids(), as the dialog shows it
     /// The scheduled calibration is to be cancelled instead.
     bool cancelScheduled() const { return cancelScheduled_; }
     void showPlan(const calibrationplan::Plan &plan);

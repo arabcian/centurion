@@ -55,6 +55,36 @@ struct Change {
     bool toStock = false, risky = false, unknown = false;  ///< unknown: the running value cannot be read; it is written
 };
 
+/// tune::SHADOWS of the helper: while a request holds `global` (with `when`: at that value), it skips `keys`.
+struct Shadow { QString global; QJsonValue when; QStringList keys; };
+
+inline QList<Shadow> shadows(const QJsonArray &table) {
+    QList<Shadow> out;
+    for (const auto &v : table) {
+        Shadow s{v[QLatin1String("global")].toString(), v[QLatin1String("when")], {}};
+        for (const auto &k : v[QLatin1String("keys")].toArray()) s.keys << k.toString();
+        out << s;
+    }
+    return out;
+}
+
+/// Marks what the settings of `plan` decide over, the way the helper does when it gets the request of this plan: a
+/// Replace plan is sent whole, of a Partial one only what differs and is not released.
+inline void cover(const Plan &plan, System &system, const QList<Shadow> &shadows) {
+    for (const Shadow &s : shadows) {
+        const auto t = std::find_if(plan.targets.cbegin(), plan.targets.cend(), [&s](const Target &x) { return x.key == s.global; });
+        if (t == plan.targets.cend()) continue;
+        const Live live = system.value(s.global);
+        const QJsonValue to = t->toStock ? live.stock : t->value;
+        if (s.when.isString() && !same(to, s.when)) continue;
+        if (plan.kind == Plan::Partial) {
+            const bool known = !live.stock.isNull() && !live.stock.isUndefined();
+            if (!live.available || same(live.now, to) || (live.changed && (t->toStock || (known && same(live.stock, to))))) continue;
+        }
+        for (const QString &key : s.keys) if (const auto it = system.find(key); it != system.end()) it->shadowed = true;
+    }
+}
+
 /// Settings that can cost the picture, the input or the running session, whatever their table entry says.
 inline bool drastic(const QString &key) {
     static const QSet<QString> keys{QStringLiteral("clock.source"), QStringLiteral("sched.ext"), QStringLiteral("cpu.ccd_park"), QStringLiteral("cpu.smt")};
@@ -80,7 +110,7 @@ inline QList<Change> changes(const Plan &plan, const System &system, QStringList
     if (plan.kind != Plan::Replace) return out;
     QStringList back;
     for (auto it = system.cbegin(); it != system.cend(); ++it)
-        if (it->changed && it->available && !it->fixed && !named.contains(it.key())) back << it.key();
+        if (it->changed && it->available && !it->fixed && !it->shadowed && !named.contains(it.key())) back << it.key();
     back.sort();
     for (const QString &key : std::as_const(back)) {
         const Live &l = system[key];
@@ -123,7 +153,7 @@ inline QJsonObject saved(const QList<Change> &changes, const System &system, con
     for (const Change &c : changes) to.insert(c.key, c.to);
     QJsonObject out;
     for (auto it = system.cbegin(); it != system.cend(); ++it) {
-        if (!it->available) continue;
+        if (!it->available || it->shadowed) continue;  // the helper would skip it in this preset
         const bool planned = to.contains(it.key());
         const QJsonValue v = planned ? to.value(it.key()) : it->now;
         if (v.isNull() || v.isUndefined()) continue;

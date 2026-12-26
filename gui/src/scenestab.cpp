@@ -1860,6 +1860,15 @@ void ScenesTab::noteDeletedScene() {
     setStatus(tr("Scene '%1' was deleted outside Centurion. Save to keep your unsaved changes, or choose another scene.").arg(loaded_.name), theme::WARN);
 }
 
+void ScenesTab::openScene(const QString &name) {
+    for (int i = 0; i < list_->count(); ++i) {
+        if (list_->item(i)->data(Qt::UserRole).toString() != name) continue;
+        if (list_->item(i)->isHidden() && sceneSearch_) sceneSearch_->clear();
+        list_->setCurrentRow(i);
+        return;
+    }
+}
+
 void ScenesTab::select(const QString &name) {
     if (name.isEmpty() || name == loaded_.name) return;
     auto restoreSelection = [this] {

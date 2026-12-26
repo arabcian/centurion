@@ -560,6 +560,8 @@ void CalibrationDialog::refresh() {
     if (own_) own_->setEnabled(!atBoot());
 }
 
+QString CalibrationDialog::groupName(const QString &id) { return about(id).name; }
+
 /// The state of the data: first what was measured (at once), then judged by the model (seconds on a long log).
 void CalibrationDialog::load(bool need) {
     if (!need) {

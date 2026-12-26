@@ -322,6 +322,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(home_, &HomeTab::whatsNewRequested, this, [this] { showWhatsNew(false); });
     connect(optimize_, &OptimizeTab::presetApprovalCheckRequested, this, &MainWindow::checkPresetApprovals);
     connect(optimize_, &OptimizeTab::waitingApprovalsRequested, this, &MainWindow::showApprovalList);
+    connect(optimize_, &OptimizeTab::sceneRequested, this, [this](const QString &name) {
+        showTab(QStringLiteral("Scenes"));
+        auto *lazy = dynamic_cast<LazyWidget *>(tabs_->currentWidget());
+        if (auto *page = lazy ? qobject_cast<ScenesTab *>(lazy->content()) : nullptr) page->openScene(name);
+    });
     QTimer::singleShot(0, this, &MainWindow::checkPresetApprovals);
 
     scenes_ = new SceneEngine(this);

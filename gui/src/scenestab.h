@@ -42,6 +42,7 @@ class ScenesTab : public QWidget {
 public:
     ScenesTab(MainWindow *win, SceneTabState *state);
     bool hasUnappliedChanges() const;
+    void openScene(const QString &name);  ///< puts it in the editor, asking about unsaved edits first
     /// What a scene sets, in a few words ("Custom · RGB"); empty when nothing of note.
     static QString summary(const scenes::Scene &scene);
     /// What *Capture current* stores: the writable firmware attributes as they read now. `wmiUnread`: the

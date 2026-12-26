@@ -2,6 +2,7 @@
 // The Experimental face of Optimize: four views (Settings, Autotune, Presets, History) on one frame that never
 // moves. OptimizeTab keeps the rows, the presets and every operation; this page shows them, collects what the user
 // wants as a plan (tuneplan.h) and asks the tab to write it. Nothing is written before the one key at the bottom.
+#include "calibrationplan.h"
 #include "effectwords.h"
 #include "optimizetab.h"
 #include "tunehistory.h"
@@ -115,6 +116,7 @@ private:
     tuneplan::Plan rowsPlan(const QString &home) const;
     tuneplan::Plan viewPlan() const;
     Shown resolve(const tuneplan::Plan &plan) const;
+    Shown resolve(const tuneplan::Plan &plan, const tuneplan::Plan &deciding) const;  ///< `deciding`: the plan whose settings cover others
     void act();                          ///< the primary key
     void actSide(int which);
     void write(const Shown &shown, bool trial, const QString &home = {});
@@ -178,6 +180,8 @@ private:
     void aboutMeasurements();
     void showCalibration();              ///< what the panel says beside the calibration report
     const QJsonObject &signature() const;
+    void askNeed();                      ///< which groups lack data: asks the calibration, once per state of its data
+    QString needNote() const;
 
     // Presets
     QWidget *buildPresets();
@@ -290,6 +294,8 @@ private:
     struct Report { QJsonObject d; qint64 when = 0; QJsonObject request; };  ///< request: what Explore… asks again, after a quick search
     QHash<QString, Report> reports_;     ///< by goal
     Report report_;
+    calibrationplan::Plan need_;         ///< invalid: not known (yet)
+    qint64 needStamp_ = -1;
     QString goal_, reportSignature_, reportSideSignature_;
     int evidence_ = 0;                   ///< 1: the calibration, 2: the game measurements, instead of the proposal
     int balanceIndex_ = -1;              ///< -1: the proposal itself, else an index of its alternatives
@@ -314,7 +320,7 @@ private:
     knobs::List *historyList_ = nullptr;
     QVBoxLayout *recordAbout_ = nullptr;
     QList<tunehistory::Record> history_;
-    qint64 historyStamp_ = -1;
+    qint64 historyStamp_ = -1, verifyStamp_ = -1;
     tunehistory::Who author_ = tunehistory::Who::All;
     int record_ = -1;                    ///< of history_
     QString historySignature_, recordSignature_;
