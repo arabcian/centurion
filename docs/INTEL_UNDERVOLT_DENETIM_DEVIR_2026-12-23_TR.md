@@ -102,6 +102,31 @@ Denetimler: `cargo test -p centurion-helpers` ve `cargo clippy --workspace --all
 
 Birim testleri ve lavapipe ile (yazılım Vulkan) denendi; Intel donanımında ve lockdown altında denenmedi.
 
+## Üçüncü tur: simülasyon (2026-12-26)
+
+`docs/qa/intel-uv-2026-12-26/run.sh` gerçek `intel-uv-helper`, servis, `uvsearch` ve gerçek sayfayı sahte bir Intel işlemciyle çalıştırır.
+Haswell, Coffee Lake, Rocket Lake sınıfı, Raptor Lake HX, Arrow Lake HX ve doğrulanmamış Meteor Lake modelleri var. 30 helper/servis senaryosu ve
+9 sayfa senaryosu geçiyor. Aynı senaryolar eski kodda aşağıdaki hataları gösterdi.
+
+| No | Önem | Bulgu | Düzeltme |
+|---|---|---|---|
+| IU-01 | Yüksek | Sıfırlama (sayfa, tepsi) ve çökme koruması servise haber vermiyordu: servis PL1/PL2/TCC'yi birkaç saniyede, voltajı fiş değişiminde ya da uyanınca geri yazıyordu. | İstek "hold" ile gider. Yeni açılış profili kaydedilince ya da yeniden başlatınca servis yeniden devralır. Otomatik deneme geri alımı bilerek hold göndermez. |
+| IU-02 | Yüksek | Servis yokken uyanma kancası, sahnenin ya da sıfırlamanın üzerine açılış profilini yazıyordu. | Önce hold kaydına bakılır. |
+| IU-03 | Orta | BIOS yazmayı durum koduyla reddedince hiçbir şey değişmediği hâlde sonuç "bilinmiyor" oluyordu; servis yeniden denemeyi hemen bırakıyordu. | Eski değerini koruyan yazmaç geri alınmış sayılır, yeniden yazılmaz. |
+| IU-04 | Orta | Deneme sürerken tepsiden uygulanan profil, denemenin süresi dolunca sıfırlanıyordu. | Deneme bitene kadar reddedilir (yalnızca kod okuması). |
+| IU-05 | Orta | PL1, PL2 ve TCC kutusu işaretlenince 55 W / 90 W / 0 °C öneriliyordu; yalnızca işaretleyip uygulamak sınırı değiştiriyordu. | Canlı değer öneriliyor. |
+| IU-06 | Orta | Okuma hatası sayfadaki düzlemleri gizliyor, düzenlenen değerleri siliyor ve "okundu" yazıyordu. | Hata yazılır, sayfa olduğu gibi kalır. |
+| IU-07 | Düşük | Profil olmayan güç kaynağına geçiş "Bağlam geçişleri" listesine yazılmıyordu. | Yazılıyor. |
+| IU-08 | Düşük | ThrottleStop içe aktarımı, sınırlanan değer yerine dosyadaki değeri yazıyordu. | Girilen değer de yazılır (yalnızca kod okuması). |
+
+**Simülasyonun kanıtladığı:** kodlama, geri alma, stoka dönüş, servis, uyanma, alarm, karantina, arama, eşzamanlı yazma ve tanınmayan
+işlemciye hiç yazmama. **Kanıtlamadığı:** gerçek BIOS kilitlerinin yanıtı, IccMax parametresinin anlamı, düzlem 5, Arrow Lake HX'in MCHBAR
+kimliği, EC'nin davranışı ve bir ofsetin gerçekten kararlı olup olmadığı. Sahte işlemci belgelere göre yazıldı; belge yanlışsa simülasyon
+da yanlıştır.
+
+Bilerek değiştirilmedi: PL1'in PL2'den büyük girilmesi uyarısız kabul ediliyor. Servis çalışırken elle uygulanan PL1/PL2/TCC, servisin
+sonraki yazmasında açılış profiline döner; sayfa artık bunu günlükte söylüyor.
+
 ## Açık maddeler
 
 Hepsi 255HX'i bekliyor.

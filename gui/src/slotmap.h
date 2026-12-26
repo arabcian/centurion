@@ -13,7 +13,10 @@ namespace slotmap {
 using CoreIds = std::vector<std::optional<int>>;
 
 /// Empty when list position == physical slot for every core; otherwise why the search must not run.
-inline std::string problem(const std::vector<CoreIds> &ccds, const std::vector<int> &offline) {
+/// `smuSlots`: per CCD, ascending, the slots the SMU answered for in the last live read (empty = not read). Linux can
+/// number the cores of a partly fused-off CCD without a gap, so the ids alone do not show which slot is missing.
+inline std::string problem(const std::vector<CoreIds> &ccds, const std::vector<int> &offline,
+                           const std::vector<std::vector<int>> &smuSlots = {}) {
     if (!offline.empty()) {
         std::string cpus;
         for (int c : offline) cpus += (cpus.empty() ? "" : ", ") + std::to_string(c);
@@ -29,6 +32,11 @@ inline std::string problem(const std::vector<CoreIds> &ccds, const std::vector<i
                 return where + "the cores' physical numbering has a gap or is out of order, so list position and SMU slot "
                                "can differ. The search is not run on this layout.";
         }
+        if (ccd < smuSlots.size())
+            for (std::size_t i = 0; i < smuSlots[ccd].size(); ++i)
+                if (smuSlots[ccd][i] != int(i))
+                    return "CCD" + std::to_string(ccd) + ": the SMU has no core in slot " + std::to_string(i) + ", so list position "
+                           "and SMU slot differ. The search is not run on this layout.";
     }
     return {};
 }

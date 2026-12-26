@@ -13719,7 +13719,7 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <message><source>%1 is not a log of this format (different first line) — choose a new file</source><translation>%1 bu biçimde bir günlük değil (ilk satırı farklı) — yeni bir dosya seçin</translation></message>
         <message><source>Logging live-monitor samples to %1</source><translation>Canlı izleme örnekleri %1 dosyasına kaydediliyor</translation></message>
         <message><source> (tick Live monitor to start sampling)</source><translation> (örneklemeyi başlatmak için Canlı izleme'yi işaretleyin)</translation></message>
-        <message><source>Intel CPU detected. Nothing is written until you press Apply.</source><translation>Intel işlemci algılandı. Apply'a basana kadar hiçbir şey yazılmaz.</translation></message>
+        <message><source>Intel CPU detected. Nothing is written until you press Apply.</source><translation>Intel işlemci algılandı. Uygula'ya basana kadar hiçbir şey yazılmaz.</translation></message>
         <message><source>Profile has %1 hwphint rules; only the first is editable here (all are kept in the file).</source><translation>Profilde %1 hwphint kuralı var; burada yalnızca ilki düzenlenebilir (hepsi dosyada tutulur).</translation></message>
         <message><source>Nothing to apply</source><translation>Uygulanacak bir şey yok</translation></message>
         <message><source>Tick at least one value to write.</source><translation>Yazılacak en az bir değeri işaretleyin.</translation></message>
@@ -14474,6 +14474,18 @@ ve son okumadaki değer yan yana.</translation>
         <source>untouched (now %1)</source>
         <translation>değiştirilmez (şimdi %1)</translation>
     </message>
+        <message>
+            <source>ThrottleStop %1: %2 mV is outside the range allowed here, entered as %3 mV</source>
+            <translation>ThrottleStop %1: %2 mV burada izin verilen aralığın dışında, %3 mV olarak girildi</translation>
+        </message>
+        <message>
+            <source>The boot service leaves these values alone until you store a boot profile again or restart the computer.</source>
+            <translation>Açılış servisi, yeniden bir açılış profili kaydedene ya da bilgisayarı yeniden başlatana kadar bu değerlere dokunmaz.</translation>
+        </message>
+        <message>
+            <source>A boot/resume profile is stored: its service can write its own values over these. Store these as the boot profile to keep them.</source>
+            <translation>Kayıtlı bir açılış/uyanma profili var: servisi bu değerlerin üzerine kendi değerlerini yazabilir. Kalıcı olmaları için bunları açılış profili olarak kaydedin.</translation>
+        </message>
 </context>
     <context>
         <name>NvidiaTab</name>
@@ -19290,6 +19302,10 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message><source>Write at boot</source><translation>Açılışta yaz</translation></message>
         <message><source>The power profile changed meanwhile, so the proposal no longer fits. Work it out again.</source><translation>Bu arada güç profili değişti, öneri artık uymuyor. Yeniden hesaplat.</translation></message>
         <message><source>Everything Centurion changed is back at its stock value.</source><translation>Centurion'un değiştirdiği her şey stok değerine döndü.</translation></message>
+        <message>
+            <source>This trial had already ended. Check the live values.</source>
+            <translation>Bu deneme zaten sona ermişti. Canlı değerleri kontrol edin.</translation>
+        </message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -37783,6 +37799,10 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message><source>a CPU trial is running</source><translation>bir CPU denemesi sürüyor</translation></message>
         <message><source>The app rule ended, but scene &apos;%1&apos; could not be applied. Apply it by hand; &apos;%2&apos; stays recorded as active.</source><translation>Uygulama kuralı bitti, ancak &apos;%1&apos; sahnesi uygulanamadı. Elle uygulayın; &apos;%2&apos; etkin olarak kayıtlı kalıyor.</translation></message>
         <message><source>the crash guard could not be armed</source><translation>çökme koruması kurulamadı</translation></message>
+        <message>
+            <source>a trial apply is still running: keep or revert it first</source>
+            <translation>bir deneme uygulaması hâlâ sürüyor: önce onu koruyun ya da geri alın</translation>
+        </message>
     </context>
 <context>
     <name>FirewallDiff</name>

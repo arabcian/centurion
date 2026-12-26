@@ -7,8 +7,8 @@ MOC=$(command -v moc6 || echo /usr/lib/qt6/libexec/moc)
 # Same source, with the sysfs / procfs / run paths pointed at the fixture.
 sed -e "s#/sys/kernel/ryzen_smu_drv#$FX/smu#g; s#/sys/devices/system/cpu#$FX/cpu#g; s#/run/centurion#$FX/run#g; s#\"/proc/cpuinfo\"#\"$FX/cpuinfo\"#g; s#/sys/class/hwmon#$FX/hwmon#g; s#/sys/bus/platform#$FX/platform#g" "$G/ryzentab.cpp" > ryzentab.cpp
 cp "$Q/harness.cpp" "$Q/stubs.cpp" .
-for h in ryzentab ryzenadvanced trialbar smutelemetrytab unlock operationevents platformprofile theme mainwindow cosearchdialog consolelog; do "$MOC" -DQT_NO_KEYWORDS "$G/$h.h" -o moc_$h.cpp -p "$G"; done
-for f in ryzenadvanced trialbar theme platformprofile sysinfo smutelemetrytab smulayout cpustress consolelog; do ln -s "$G/$f.cpp" .; done
+for h in ryzentab ryzenadvanced trialbar smutelemetrytab unlock livetiles operationevents platformprofile theme mainwindow cosearchdialog consolelog; do "$MOC" -DQT_NO_KEYWORDS "$G/$h.h" -o moc_$h.cpp -p "$G"; done
+for f in ryzenadvanced livetiles trialbar theme platformprofile sysinfo smutelemetrytab smulayout cpustress consolelog; do ln -s "$G/$f.cpp" .; done
 echo "-std=c++20 -O0 -fPIC -DQT_NO_KEYWORDS -DCENTURION_HELPER_DIR=\\\"/opt/fake\\\" -DCENTURION_VERSION=\\\"0\\\" -DFX=\\\"$FX\\\" -DOUTD=\\\"$W\\\" -I$G $(pkg-config --cflags Qt6Widgets Qt6Network Qt6DBus Qt6Svg)" > flags
 ls *.cpp | xargs -P"$(nproc)" -I{} sh -c 'g++ @flags -c {} -o obj/{}.o'
 g++ obj/*.o -o t $(pkg-config --libs Qt6Widgets Qt6Network Qt6DBus Qt6Svg) -Wl,--unresolved-symbols=ignore-all
@@ -31,5 +31,8 @@ fixture; sed -i 's/^model.*/model\t\t: 112/' "$FX/cpuinfo"; go strix
 fixture; for i in 2 5 18 21; do rm -r "$FX/cpu/cpu$i"; done   # CCD0 without physical cores 2 and 5
 echo 0-1,3-4,6-17,19-20,22-31 | tee "$FX/cpu/online" > "$FX/cpu/present"
 for i in 0 1 3 4 6 7 16 17 19 20 22 23; do echo 0-1,3-4,6-7,16-17,19-20,22-23 > "$FX/cpu/cpu$i/cache/index3/shared_cpu_list"; done; go harv
+fixture; for i in 6 7 22 23; do rm -r "$FX/cpu/cpu$i"; done   # two cores fused off, Linux numbers the rest 0..5
+echo 0-5,8-21,24-31 | tee "$FX/cpu/online" > "$FX/cpu/present"
+for i in 0 1 2 3 4 5 16 17 18 19 20 21; do echo 0-5,16-21 > "$FX/cpu/cpu$i/cache/index3/shared_cpu_list"; done; go fused
 if [ -n "$SHOTS" ]; then fixture; go shot "$SHOTS"; fi  # SHOTS=<folder>: also save screenshots, in the language of QM=<.qm file>
 exit $RC

@@ -682,8 +682,11 @@ pub fn run_daemon() -> i32 {
                             // The other source's voltage planes back to 0 mV, its power/TCC/BD PROCHOT/IccMax to firmware's.
                             Some(reset) => {
                                 eprintln!("centurion-intel-uv: no profile for {src} — back to the firmware's values");
+                                if applied.is_some() && why != "resume" { why = "power source"; }
                                 let result = intel_uv::apply_atomic(&reset);
                                 report(src, &result, true);
+                                record_transition(&mut journal, why, src, &result);
+                                why = "power source";
                                 if fully_applied(&result) { rebase_alarm(&mut alarm_saved, &reset); applied = Some(ac); retry.reset(); }
                                 else { retry.failed(&result); }
                             }
@@ -753,6 +756,12 @@ pub fn apply_boot() -> Value {
     if let Some(reason) = crate::refuse_during_calibration() { return reason; }
     if let Some(reason) = crate::bootguard::should_skip() {
         return json!({"ok": true, "message": format!("boot profile skipped: {reason}")});
+    }
+    // Without the daemon this runs after every resume too: what a scene or a reset put there stays in force.
+    match load_hold() {
+        Some(Some(held)) => return intel_uv::apply_atomic(&held),
+        Some(None) => return json!({"ok": true, "message": "boot profile skipped: the CPU was reset, or a scene holds it"}),
+        None => {}
     }
     if let (Some((boot, config)), Some(current)) = (read_guard(), fingerprint()) {
         if guard_verdict(Some((&boot, &config)), &crate::bootguard::boot_id(), &current) == Guard::Quarantine {

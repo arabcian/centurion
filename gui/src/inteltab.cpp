@@ -1078,8 +1078,11 @@ void IntelTab::importThrottleStop() {
             int t = int(((v & 0xFFFFFFFFull) >> 21) & 0x7FF);
             if (t >= 0x400) t -= 0x800;
             const double mv = qRound(t / 1.024 * 10.0) / 10.0;
-            for (Row &r : volt_) if (r.key == keys[plane]) { r.on->setChecked(true); r.val->setValue(mv); }
-            log(QStringLiteral("ThrottleStop %1 → %2 mV").arg(keys[plane]).arg(mv, 0, 'f', 1));
+            double set = mv;
+            for (Row &r : volt_) if (r.key == keys[plane]) { r.on->setChecked(true); r.val->setValue(mv); set = r.val->value(); }
+            if (qAbs(set - mv) < 0.06) log(QStringLiteral("ThrottleStop %1 → %2 mV").arg(keys[plane]).arg(mv, 0, 'f', 1));
+            else log(tr("ThrottleStop %1: %2 mV is outside the range allowed here, entered as %3 mV").arg(keys[plane])
+                         .arg(mv, 0, 'f', 1).arg(set, 0, 'f', 1), "warn");
             ++n;
         }
     }
@@ -1361,8 +1364,8 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
     const QString op = req.value("op").toString();
     if (op != "status") log(tr("Sending '%1' via pkexec…").arg(op), "cmd");
     setBusy(true);
-    const bool revert = std::exchange(trialRevert_, false);
-    privileged::run(helperPath(), req, this, [this, op, then, revert](const privileged::Result &r) {
+    const bool revert = std::exchange(trialRevert_, false), held = req.value("hold").toBool();
+    privileged::run(helperPath(), req, this, [this, op, then, revert, held](const privileged::Result &r) {
         setBusy(false);
         // The tested offsets may still be active: count down again and retry, until they are reset or kept.
         if (revert && !r.ok()) {
@@ -1380,12 +1383,26 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
             log(o.value("what").toString() + ": " + o.value("message").toString(),
                 !o.value("ok").toBool() ? "err" : o.value("warn").toBool() ? "warn" : "ok");
         }
-        if (op == "status") { if (!r.ok()) log(r.message(), "err"); showStatus(j); }
+        if (op == "status") {
+            // A failed read holds no values: showing it would hide the planes and untick what is being edited.
+            if (r.ok()) showStatus(j);
+            else {
+                const QString why = r.message().isEmpty() ? tr("%1 failed").arg(op) : r.message();
+                log(why, "err");
+                if (status_.isEmpty()) info_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::DANGER), why.toHtmlEscaped()));
+            }
+        }
         else if (r.ok()) log(j.value("message").toString(tr("%1 done.").arg(op)), "ok");
         else log(r.message().isEmpty() ? tr("%1 failed").arg(op) : tr("%1 failed: %2").arg(op, r.message()), "err");
         // Only a confirmed write takes over (or ends) the revert responsibility; a cancelled password
         // prompt or a failed reset keeps the running trial and its revert.
         if (r.ok() && op == QLatin1String("reset")) { ++trialId_; trial_->cancel(); }
+        if (r.ok() && j.value("boot_profile").toBool()) {
+            if (op == QLatin1String("reset") && held)
+                log(tr("The boot service leaves these values alone until you store a boot profile again or restart the computer."));
+            else if (op == QLatin1String("apply"))
+                log(tr("A boot/resume profile is stored: its service can write its own values over these. Store these as the boot profile to keep them."), "warn");
+        }
         if (r.ok() && op == QLatin1String("apply")) { const quint64 id = ++trialId_; trial_->offer([this, id] { revertTrial(id); }); }
         if (then) then(j);
     }, PKEXEC_TIMEOUT_MS);
@@ -1502,6 +1519,7 @@ void IntelTab::showStatus(const QJsonObject &s) {
         const bool tccLocked = t.value("locked").toBool();  // MSR 0x1A2 bit 31: until reset
         if (tccLocked) tjCur_->setText(tjCur_->text() + tr(" · locked"));
         if (t.contains("max_offset")) tj_->setMaximum(t.value("max_offset").toInt());
+        if (!tjOn_->isChecked()) tj_->setValue(t.value("offset").toInt());
         tjOn_->setEnabled(t.value("programmable").toBool(true) && !tccLocked);
         if (!tjOn_->isEnabled()) tjOn_->setChecked(false);
     } else tjCur_->setText(tr("n/a"));
@@ -1568,8 +1586,15 @@ void IntelTab::showStatus(const QJsonObject &s) {
         return QStringLiteral("%1 W · %2 s%3").arg(o.value("watts").toDouble(), 0, 'f', 1).arg(o.value("seconds").toDouble(), 0, 'g', 4)
             .arg(o.value("enabled").toBool() ? QString() : tr(" (off)"));
     };
-    pl1_.cur->setText(pw.contains("pl1") ? term(pw.value("pl1").toObject()) : tr("n/a"));
-    pl2_.cur->setText(pw.contains("pl2") ? term(pw.value("pl2").toObject()) : tr("n/a"));
+    for (auto [row, key] : {std::pair{&pl1_, "pl1"}, std::pair{&pl2_, "pl2"}}) {
+        const QJsonObject o = pw.value(key).toObject();
+        const double watts = o.value("watts").toDouble();
+        row->cur->setText(o.isEmpty() ? tr("n/a") : term(o));
+        if (watts > row->w->maximum())
+            row->cur->setText(row->cur->text() + tr(" — above the %1 W editor maximum: ticking lowers it to %1 W").arg(row->w->maximum(), 0, 'f', 0));
+        // Pre-fill with the live limit so ticking the box changes nothing by itself.
+        if (!row->on->isChecked() && watts >= 1) { row->w->setValue(watts); row->s->setValue(o.value("seconds").toDouble()); }
+    }
     QStringList inForce;
     bool copyRead = true;
     for (const char *k : {"pl1", "pl2"}) {
@@ -1646,10 +1671,12 @@ void IntelTab::revertTrial(quint64 id) {
     if (busy_) { QTimer::singleShot(1500, this, [this, id] { revertTrial(id); }); return; }
     log(tr("Trial over: resetting the voltage offsets to 0 mV."), "cmd");
     trialRevert_ = true;
-    applyReset();
+    // Without "hold": after a trial the boot service goes on with the stored profile.
+    runOp({{"op", "reset"}}, [this](const QJsonObject &) { readStatus(); });
 }
 
-void IntelTab::applyReset() { runOp({{"op", "reset"}}, [this](const QJsonObject &) { readStatus(); }); }
+// "hold": the user asked for stock values, so the boot service must not write its profile over them.
+void IntelTab::applyReset() { runOp({{"op", "reset"}, {"hold", true}}, [this](const QJsonObject &) { readStatus(); }); }
 
 // ── profiles ────────────────────────────────────────────────────────────────
 

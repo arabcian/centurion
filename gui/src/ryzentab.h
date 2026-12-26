@@ -34,7 +34,10 @@ struct Layout {
     QSet<int> parked;                  // CCDs parked by Optimizations (from tune-helper's park record)
     QMap<int, int> l3Kib;              // per CCD: L3 size (KiB) - hardware identity, e.g. the V-Cache die
     QList<int> offline;                // present CPUs that are offline and not part of a parked CCD
+    QMap<int, QList<int>> smuSlots;    // per CCD, ascending: the slots the SMU answered for (last live read; empty = none yet)
 };
+/// What a live read found; detect() returns it from then on (a fuse map does not change).
+void rememberSmuSlots(const QMap<int, QList<int>> &slots);
 /// CPUs of the CCD parked by Optimizations, if the park is still in effect.
 QList<int> parkedCpus();
 Layout detect();
