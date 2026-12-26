@@ -129,6 +129,54 @@ static void earTests(const LampLayout &layout) {
     check(count == unsigned(loose.size()), "a loose drum is followed hit by hit");
 }
 
+// A person at the drums: the tempo wanders around 112 beats a minute, every hit is up to 25 ms early or late, and
+// every ninth beat is left out.
+static void drummerTests(const LampLayout &layout) {
+    std::minstd_rand chance(11);
+    const auto slip = [&] { return 0.05 * (chance() % 1000 / 999.0 - 0.5); };
+    QVector<double> beats, missing, kicks, hats;
+    double at = 0.6;
+    for (int i = 0; at < 38; ++i) {
+        const double period = 60 / (112 * (1 + 0.04 * std::sin(at * 2 * std::numbers::pi / 17)));
+        beats << at;
+        if (i % 9 == 7) missing << at;
+        else kicks << at + slip();
+        if (i % 4 == 2) kicks << at + 0.5 * period + slip();
+        hats << at + slip() << at + 0.5 * period + slip();
+        at += period;
+    }
+    const double end = at;
+    const auto song = drums(end + 6, kicks, hats);
+    for (const double step : {0.03, 0.09}) {
+        QVector<double> lights;
+        play(layout, song, LiveMode::BassBloom, step, [&](double, const QByteArray &, const AudioLevels &levels) {
+            if (levels.ear.beat.count != lights.size()) lights << levels.ear.beat.at + SoundEar::Lead;
+        });
+        const auto onTime = [&](const QVector<double> &sounds) {
+            int all = 0, met = 0;
+            for (const double sound : sounds) {
+                if (sound < 8) continue;  // it has to hear a few bars first
+                ++all;
+                met += std::any_of(lights.cbegin(), lights.cend(), [&](double light) { return std::abs(light - sound) <= 0.07; });
+            }
+            return double(met) / all;
+        };
+        if (qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE"))
+            std::cerr << "drummer, frames of " << step << " s: " << onTime(beats) << " of the beats and " << onTime(missing)
+                      << " of those left out are lit on time, " << lights.size() << " lights\n";
+        check(onTime(beats) >= 0.85, "the beats of a person at the drums are lit on time");
+        check(onTime(missing) >= 0.7, "a beat that is left out is still felt");
+        for (int i = 1; i < lights.size(); ++i) check(lights[i] - lights[i - 1] > 0.08, "a hit is not lit twice");
+        check(lights.last() < end + 0.6, "the light stops with the drummer");
+    }
+    // Hits without any rhythm, as in speech: the light only follows, however long they go on.
+    QVector<double> words, breaths;
+    for (double t = 0.4; t < 38; t += 0.14 + 0.5 * (chance() % 1000 / 999.0)) (chance() % 3 ? words : breaths) << t;
+    play(layout, drums(39, words, breaths), LiveMode::BassBloom, 0.09, [&](double, const QByteArray &, const AudioLevels &levels) {
+        check(!levels.ear.foreseen, "no beat is made up where there is no rhythm");
+    });
+}
+
 // How far two frames are apart, 0..1: the mean over the lamps [first, end) of the largest change of a channel.
 static double apart(const QByteArray &a, const QByteArray &b, int first, int end) {
     double sum = 0;
@@ -316,6 +364,7 @@ int main() {
     roleTests(board);
     flashTests();
     earTests(board);
+    drummerTests(board);
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
     const auto lamps = streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", 61800}});
