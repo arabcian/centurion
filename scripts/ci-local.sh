@@ -4,7 +4,7 @@
 #   scripts/ci-local.sh gui rust           only these parts: rust gpustress deny gui python
 #   scripts/ci-local.sh --prs 71 72        experimental with these pull requests merged in, tested once together
 #   scripts/ci-local.sh --prs 71 72 gui    the same, only these parts
-# Exit code 0: nothing failed. A part whose tool is missing is reported as SKIPPED, not as passed.
+# Exit code 0: at least one check ran and nothing failed. A part whose tool is missing is reported as SKIPPED, not as passed.
 set -uo pipefail
 self="$(readlink -f "${BASH_SOURCE[0]}")"
 root="$(dirname "$(dirname "$self")")"
@@ -43,8 +43,10 @@ if ((want_prs)); then
     git -C "$root" worktree prune
     git -C "$root" worktree add -q --detach "$tree" refs/ci-local/base || exit 1
   fi
+  # Nearly every pull request adds to the top of the changelog; here both sides are simply kept.
+  echo 'CHANGELOG.md merge=union' >"$work/attributes"
   for n in "${prs[@]}"; do
-    if ! git -C "$tree" -c user.name=ci-local -c user.email=ci-local@localhost -c commit.gpgsign=false \
+    if ! git -C "$tree" -c core.attributesFile="$work/attributes" -c user.name=ci-local -c user.email=ci-local@localhost -c commit.gpgsign=false \
         merge -q --no-edit -m "ci-local: #$n" "refs/ci-local/$n"; then
       echo "#$n does not merge with experimental and the pull requests before it. Conflicts:" >&2
       git -C "$tree" diff --name-only --diff-filter=U >&2
@@ -153,7 +155,8 @@ for part in "${parts[@]}"; do "part_$part"; done
   echo "total $((SECONDS / 60)) min $((SECONDS % 60)) s"
   skipped=0; for line in "${summary[@]}"; do [[ $line == SKIPPED* ]] && skipped=$((skipped + 1)); done
   result=PASSED; ((failed)) && result=FAILED
+  ((skipped == ${#summary[@]})) && result="NOTHING RAN"
   echo "RESULT: $result, $skipped skipped"
 } >"$logs/summary.txt"
 printf '\n'; cat "$logs/summary.txt"; printf '\nLogs: %s\n' "$logs"
-exit "$failed"
+[[ $(tail -n 1 "$logs/summary.txt") == "RESULT: PASSED,"* ]]
