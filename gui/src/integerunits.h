@@ -56,9 +56,9 @@ inline constexpr TimeUnit timeUnitForKey(std::string_view key) {
                    "kernel.sched_rr_timeslice_ms", "net.mt76_idle_timeout", "sched.mc_min_interval",
                    "sched.mc_max_interval", "sched.pkg_min_interval", "sched.pkg_max_interval",
                    "blk.dl_read_expire_ms", "blk.dl_write_expire_ms", "blk.bfq_slice_idle_ms",
-                   "usb.autosuspend_ms", "pm.ahci_runtime_timeout"})
+                   "usb.autosuspend_ms", "pm.ahci_runtime_timeout", "fs.f2fs_wb_interval_ms"})
         if (key == k) return TimeUnit::Ms;
-    for (auto k : {"vm.stat_interval", "snd.hda_power_save", "usb.autosuspend", "mce.check_interval"})
+    for (auto k : {"vm.stat_interval", "snd.hda_power_save", "usb.autosuspend", "mce.check_interval", "fs.f2fs_cp_interval_s"})
         if (key == k) return TimeUnit::Seconds;
     return TimeUnit::None;
 }

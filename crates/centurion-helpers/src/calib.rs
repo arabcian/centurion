@@ -554,6 +554,10 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("vm.min_unmapped_ratio", "manual NUMA reclaim threshold"),
     ("vm.dirtytime_expire_seconds", "12 h timestamp age: longer than a run, unmeasurable"),
     ("mm.ksm_pages_to_scan", "no effect without mergeable memory"), ("mm.ksm_sleep_ms", "no effect without mergeable memory"),
+    ("fs.f2fs_cp_interval_s", "periodic checkpoint every 60 s: longer than a run, unmeasurable"),
+    ("fs.f2fs_wb_interval_ms", "periodic metadata writeback: too rare for a run to resolve"),
+    ("kernel.rcu_expedited", "grace-period waits do not occur in the benchmarks: unmeasurable"),
+    ("kernel.rcu_normal", "grace-period waits do not occur in the benchmarks: unmeasurable"),
     ("mm.damon_reclaim", "reclaims pages idle for 2 min: longer than a run, unmeasurable"),
 ];
 
@@ -590,6 +594,12 @@ pub fn override_values(key: &str, live: &str, ram_kb: u64) -> Option<Vec<String>
         "blk.rq_affinity" => v(&[0, 1, 2]),
         // deny/force are the kernel's emergency/testing switches, not settings.
         "thp.shmem_enabled" => Some(["always", "within_size", "advise", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
+        // Wasted memory is nothing this measurement sees, so "always" is left out.
+        "thp.mthp_shmem_64k" => Some(["within_size", "never"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
+        // Four doses across the range (64 only where the driver takes numbers); "default" and "dynamic" are no doses.
+        "cpu.epp" | crate::autotune::EPP_DIES_KEY => Some(["performance", "64", "balance_performance", "balance_power", "power"].iter()
+            .filter(|x| **x != live).take(4).map(|x| x.to_string()).collect()),
+        "wq.affinity_scope" => Some(["smt", "cache_shard", "cache", "numa"].iter().filter(|x| **x != live).map(|x| x.to_string()).collect()),
         "vm.stat_interval" => v(&[1, 10]),
         "vm.page_lock_unfairness" => v(&[1, 5, 10]),
         // The kernel takes 5 to 50 us.

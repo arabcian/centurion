@@ -236,7 +236,8 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         "smoother jitter on many-core CPUs. Costs a little power (CPUs wake at different moments)."),
         false, false, always, tokenOr("skew_tick=1", {}));
     cmd("rcupdate.rcu_expedited=1", tr("Makes RCU grace periods expedited: kernel operations that wait for RCU (module load, "
-        "network and cgroup changes, some driver paths) finish much sooner. Sends more IPIs; small power cost."),
+        "network and cgroup changes, some driver paths) finish much sooner. Sends more IPIs; small power cost. "
+        "Kernel documentation warns that it can raise real-time latency and power draw. Optimize → Scheduler changes it without a reboot."),
         false, false, always, tokenOr("rcupdate.rcu_expedited=1", [param] { return param("rcupdate", "rcu_expedited") == "1" ? 1 : 0; }));
     cmd("cpuidle.governor=teo", tr("Boot with the teo idle governor (CPU tab switches it at runtime): better C-state choices on CPUs "
         "with few idle states, like Zen."), false, false,

@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize and Autotune: more kernel settings
+- **EPP has steps in between:** 64, 96 and 160 where the driver takes numbers (amd-pstate since 7.1, intel_pstate with HWP EPP). On CPUs with two
+  CCDs the calibration now measures EPP, and Autotune can use the result. This needs a new calibration.
+- **New settings:** 64 KB pages for shared memory, the F2FS checkpoint interval, the F2FS metadata writeback (kernel 7.4+), and the two RCU switches.
+- **MediaTek Wi-Fi sleep** (mt76) moved from System tools to Optimize. Autotune keeps the adapter awake for gaming and lets it sleep to save power.
+  The wireless power-management switch keeps both sleep settings from being turned on.
+- **Autotune no longer turns NEXT_BUDDY on by rule.** The kernel switched it off again in January 2026; only a measurement turns it on now.
+- **Workqueue scope** knows `cache_shard`, the kernel default since 7.1. Autotune replaced it with `cache` and called that the default.
+- Expedited RCU left on by a tool is switched off. Set on the kernel command line it is kept and only noted.
+- To save power Autotune lets F2FS write less often. After a crash up to about two minutes of work that no program synced can be lost.
+
 ### Calibration: scheduler settings that only root can read
 - The calibration plan, its data bars and Autotune know the values under `/sys/kernel/debug` again. Without root they were listed as "live value
   unreadable" and left out, among them the cache-aware scheduling epochs, the scheduler feature switches and the base slice.

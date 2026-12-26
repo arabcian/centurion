@@ -20081,8 +20081,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>amd-pstate active modunda bu ayar esas olarak EPP'nin çalışıp çalışmayacağını belirler: 'performance', aşağıdaki EPP ayarından bağımsız olarak EPP'yi 0'a sabitler; 'powersave' EPP'nin karar vermesine izin verir. Oyun için burada 'powersave' bırakıp davranışı EPP ile yönetin: EPP daha ince basamaklara sahiptir (2 yerine 5 seviye) ve daha hızlı değişir. 'performance' yalnızca sabit, en kötü durum alt sınırı gerektiğinde (ör. Competitive profili) veya çekirdek/firmware EPP'yi yok sayıyorsa kullanın. İki veya daha fazla CCD'li yongalarda bu satır gizlenir; Governor · CCD0 ve · CCD1 üzerinden ayarlayın (tüm yongada tek yönetici istiyorsanız ikisine de aynı değeri verin). Tek CCD'li yongada CCD satırları bulunmadığı için tek ayar yeri burasıdır.</translation>
         </message>
         <message>
-            <source>EPP hint to CPPC firmware (active mode), five steps from most aggressive to most efficient. Needs governor 'powersave' to take effect. Pick by scenario: competitive/latency-sensitive -&gt; performance; general gaming on AC -&gt; balance_performance (usually indistinguishable in fps, noticeably cooler/quieter); on battery or light desktop work -&gt; balance_power; power -&gt; power-priority, expect lower sustained clocks. If frame times feel spiky right after a load change, try balance_performance before touching anything else - that spikiness is often EPP being too cautious to boost. On a 2+ CCD chip this row is hidden - set EPP · CCD0 and · CCD1 instead; a single-CCD chip has no CCD rows, so this is the only place to set it.</source>
-            <translation>CPPC firmware'ine gönderilen EPP tercihi (active modunda); en agresiften en verimliye beş kademedir. Etkili olması için frekans yöneticisi 'powersave' olmalıdır. Kullanıma göre seçin: rekabetçi/gecikmeye duyarlı kullanım → performance; AC'de genel oyun → balance_performance (genellikle FPS farkı yoktur, ancak belirgin biçimde daha serin/sessizdir); pilde veya hafif masaüstü işleri → balance_power; power → güç tasarrufu önceliği ve daha düşük sürekli frekans. Yük değişiminden hemen sonra kare süreleri dalgalanıyorsa başka ayarlara dokunmadan balance_performance deneyin; bu dalgalanma çoğu kez EPP'nin Boost için fazla temkinli davranmasından kaynaklanır. 2+ CCD'li yongada bu satır gizlenir; EPP · CCD0 ve · CCD1 kullanılır. Tek CCD'li yongada CCD satırları olmadığından tek ayar yeri burasıdır.</translation>
+            <source>EPP hint to CPPC firmware (active mode), five steps from most aggressive to most efficient. Needs governor 'powersave' to take effect. Pick by scenario: competitive/latency-sensitive -&gt; performance; general gaming on AC -&gt; balance_performance (usually indistinguishable in fps, noticeably cooler/quieter); on battery or light desktop work -&gt; balance_power; power -&gt; power-priority, expect lower sustained clocks. If frame times feel spiky right after a load change, try balance_performance before touching anything else - that spikiness is often EPP being too cautious to boost. On a 2+ CCD chip this row is hidden - set EPP · CCD0 and · CCD1 instead; a single-CCD chip has no CCD rows, so this is the only place to set it. Kernels that accept raw values (amd-pstate since 7.1, intel_pstate with HWP) also offer steps in between, from 0 = performance to 255 = power.</source>
+            <translation>CPPC firmware'ine gönderilen EPP tercihi (active modunda); en agresiften en verimliye beş kademedir. Etkili olması için frekans yöneticisi 'powersave' olmalıdır. Kullanıma göre seçin: rekabetçi/gecikmeye duyarlı kullanım → performance; AC'de genel oyun → balance_performance (genellikle FPS farkı yoktur, ancak belirgin biçimde daha serin/sessizdir); pilde veya hafif masaüstü işleri → balance_power; power → güç tasarrufu önceliği ve daha düşük sürekli frekans. Yük değişiminden hemen sonra kare süreleri dalgalanıyorsa başka ayarlara dokunmadan balance_performance deneyin; bu dalgalanma çoğu kez EPP'nin Boost için fazla temkinli davranmasından kaynaklanır. 2+ CCD'li yongada bu satır gizlenir; EPP · CCD0 ve · CCD1 kullanılır. Tek CCD'li yongada CCD satırları olmadığından tek ayar yeri burasıdır. Sayısal değer kabul eden çekirdekler (7.1'den beri amd-pstate, HWP'li intel_pstate) ara kademeler de sunar: 0 = performance, 255 = power.</translation>
         </message>
         <message>
             <source>Per-core EPP boost (amd_pstate.epp_boost, global; the patch series has no per-policy knob). Only on kernels with the (not upstream) epp_boost patch; the row shows n/a otherwise. While it is on, the driver samples every core's busy share (at most every 10 ms) and gives a core that is at least half busy the performance EPP for as long as it stays busy, whatever EPP its policy has; idle and lightly used cores keep the policy's efficient EPP. That is what a game's main thread needs when the package power is shared with the GPU: better 1 % lows without raising the whole package. Autotune turns it on for the Gaming and Throughput goals as a fixed part of the goal (no benchmark overrides it) and the Gaming / Competitive / Compile throughput presets carry it; off for power saving.</source>
@@ -20501,8 +20501,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Cache duyarlı zamanlama koruması: tercih edilen LLC'nin bu kullanım yüzdesinin üzerinde kümelenme gevşetilir; iş parçacıkları yeniden diğer LLC'ye yayılır. Sonraki bazı sürümlerde dosya adı llc_overaggr_pct'dir; hangisi varsa o kullanılır. CONFIG_SCHED_CACHE gerekir.</translation>
         </message>
         <message>
-            <source>Wakeup-preemption buddy: after a task wakes another, prefer running the woken task next, on the assumption that waker and wakee share cache-hot data (a game's main thread handing work to a render or audio thread, a pipe or futex hand-off). Kernel source describes it as improving cache locality; it was off by default for years and was switched on in the scheduler tree in Nov 2025 (kernels after that have it on already - the row shows the live value). On for interactive and game loads; leave at kernel default for pure throughput.</source>
-            <translation>Uyanma ön alma buddy mekanizması: bir görev diğerini uyandırdığında, ikisinin cache'te sıcak veri paylaştığı varsayımıyla uyananı sıradaki görev olarak tercih eder (oyunun ana iş parçacığının render/ses iş parçacığına iş vermesi, pipe veya futex devri). Çekirdek kaynağı bunu daha iyi cache yakınlığı olarak açıklar. Yıllarca varsayılan kapalıydı; Kasım 2025'te zamanlayıcı ağacında açıldı (sonraki çekirdeklerde zaten açıktır; satır canlı değeri gösterir). Etkileşimli/oyun yüklerinde açık, salt iş hacminde çekirdek varsayılanında bırakın.</translation>
+            <source>Wakeup-preemption buddy: after a task wakes another, prefer running the woken task next, on the assumption that waker and wakee share cache-hot data (a game's main thread handing work to a render or audio thread, a pipe or futex hand-off). Kernel source describes it as improving cache locality; it was off by default for years. It was switched on in the scheduler tree in Nov 2025 and off again in Jan 2026, because databases and Java servers became slower; releases ship with it off. Try it for a game only when a measurement on this machine shows a gain.</source>
+            <translation>Uyanma ön alma buddy mekanizması: bir görev diğerini uyandırdığında, ikisinin cache'te sıcak veri paylaştığı varsayımıyla uyananı sıradaki görev olarak tercih eder (oyunun ana iş parçacığının render/ses iş parçacığına iş vermesi, pipe veya futex devri). Çekirdek kaynağı bunu daha iyi cache yakınlığı olarak açıklar. Yıllarca varsayılan kapalıydı. Kasım 2025'te zamanlayıcı ağacında açıldı, veritabanları ve Java sunucuları yavaşladığı için Ocak 2026'da yeniden kapatıldı; yayımlanan sürümlerde kapalıdır. Oyun için yalnızca bu makinedeki bir ölçüm kazanç gösteriyorsa deneyin.</translation>
         </message>
         <message>
             <source>Wakeup preemption is inhibited until the running task has reached its zero-lag point or used up its slice (default on); tasks with a shorter slice may still cancel it (PREEMPT_SHORT). On = fewer preemptions and context switches, better throughput; off = every eligible wakeup may preempt at once, lower worst-case wake-up latency, more switches. Leave on unless you are chasing a specific latency spike.</source>
@@ -20821,8 +20821,8 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <translation>Zamanlama alanı PKG: tüm paketi, yani önbellek alanları (CCD'ler) arası dengelemeyi kapsar. CPU meşgulken dengeleme aralığının kaç kat uzatıldığı. Standart 16. Düşük = meşgul CPU'lar daha sık dengelenir, yüksek = meşgul bir CPU daha uzun süre rahat bırakılır. Her CPU'nun PKG alanına uygulanır; çekirdek, CPU hot-plug ve cpuset değişikliklerinde alanları yeniden kurar ve bu değeri sıfırlar. Yalnız o seviye varsa görünür.</translation>
         </message>
         <message>
-            <source>Kernel 6.6+: how widely an unbound work item may travel from the CPU that queued it. cache (stock) = within the same L3 - on a two-CCD Ryzen the work stays on the die that asked for it, no cross-CCD cache traffic; smt / cpu = even closer (better locality, less work-conservation); numa / system = anywhere (best for spreading heavy work, worst locality). Use together with 'Unbound workqueue CPUs', which is a hard CPU mask; this row is only the locality preference inside that mask.</source>
-            <translation>Çekirdek 6.6+: bağımsız workqueue işinin onu kuyruğa alan CPU'dan ne kadar uzağa taşınabileceği. cache (varsayılan) = aynı L3 içinde; iki CCD'li Ryzen'de iş istendiği yongada kalır, CCD'ler arası cache trafiği yoktur. smt / cpu = daha dar alan (daha iyi yerellik, daha zayıf iş dağılımı); numa / system = her yere gidebilir (ağır işi dağıtmak için en iyi, yerellik için en kötü). Bunu 'Unbound workqueue CPUs' ile birlikte kullanın: o katı CPU maskesidir, bu satır yalnızca maskenin içindeki yerellik tercihidir.</translation>
+            <source>Kernel 6.6+: how widely an unbound work item may travel from the CPU that queued it. cache (stock before 7.1) = within the same L3 - on a two-CCD Ryzen the work stays on the die that asked for it, no cross-CCD cache traffic; cache_shard (stock since 7.1) = groups of at most cache_shard_size cores inside one L3, which keeps large L3 domains from sharing one worker pool lock; on a CCD with 8 cores it equals cache; smt / cpu = even closer (better locality, less work-conservation); numa / system = anywhere (best for spreading heavy work, worst locality). Use together with 'Unbound workqueue CPUs', which is a hard CPU mask; this row is only the locality preference inside that mask.</source>
+            <translation>Çekirdek 6.6+: bağımsız workqueue işinin onu kuyruğa alan CPU'dan ne kadar uzağa taşınabileceği. cache (7.1 öncesinde varsayılan) = aynı L3 içinde; iki CCD'li Ryzen'de iş istendiği yongada kalır, CCD'ler arası cache trafiği yoktur. cache_shard (7.1'den beri varsayılan) = bir L3 içinde en çok cache_shard_size çekirdeklik gruplar; büyük L3 alanlarının tek bir işçi havuzu kilidini paylaşmasını önler, 8 çekirdekli CCD'de cache ile aynıdır. smt / cpu = daha dar alan (daha iyi yerellik, daha zayıf iş dağılımı); numa / system = her yere gidebilir (ağır işi dağıtmak için en iyi, yerellik için en kötü). Bunu 'Unbound workqueue CPUs' ile birlikte kullanın: o katı CPU maskesidir, bu satır yalnızca maskenin içindeki yerellik tercihidir.</translation>
         </message>
         <message>
             <source>Confines every unbound kernel workqueue (writeback, crypto, most filesystem background work) to the CPUs of one CCD, keeping that background work off whichever CCD the game runs on. Typical use: set this to 'frequency' (or whichever CCD is NOT hosting the game) while the Game launch tab's affinity points the game at 'cache'/the V-Cache CCD - filesystem/crypto work then physically cannot preempt or share L2/L3 with the game's threads. Pick 'all' to undo (kernel default spreads across every CPU). Only offered with 2+ CCDs; a single-CCD chip has nothing to confine work away from.</source>
@@ -21179,6 +21179,26 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message>
             <source>Asks the firmware of an AMD Ryzen AI NPU (amdxdna driver) for one of its power modes. &apos;default&apos; lets the firmware pick the clock from the load. &apos;low&apos; and &apos;medium&apos; save power, &apos;high&apos; and &apos;turbo&apos; hold higher clocks for local AI work and cost power and heat, shared with the CPU cores. Games do not use the NPU. The driver offers no clock or voltage control. The row is hidden on CPUs without this NPU. Hover the live value for the NPU&apos;s firmware, size, clocks and power.</source>
             <translation>AMD Ryzen AI NPU&apos;sunun (amdxdna sürücüsü) donanım yazılımından güç modlarından birini ister. &apos;default&apos; saati yüke göre donanım yazılımına bırakır. &apos;low&apos; ve &apos;medium&apos; güç tasarrufu sağlar; &apos;high&apos; ve &apos;turbo&apos; yerel yapay zekâ işleri için daha yüksek saatleri korur, işlemci çekirdekleriyle paylaşılan güç ve ısı bütçesinden harcar. Oyunlar NPU&apos;yu kullanmaz. Sürücü saat veya voltaj denetimi sunmaz. Bu NPU&apos;su olmayan işlemcilerde satır gizlidir. NPU&apos;nun donanım yazılımı, boyutu, saatleri ve gücü için canlı değerin üzerinde bekleyin.</translation>
+        </message>
+        <message>
+            <source>64 KB folios for shared memory (memfd, Wine/Proton shared sections, some graphics buffers). within_size = only where the whole 64 KB lies inside the file, so almost no memory is wasted; advise = only where the program asks; always = everywhere, can waste memory in sparse files; inherit = follow THP shmem above; never = kernel default. Existing files keep their pages until they are written again.</source>
+            <translation>Paylaşılan bellek için 64 KB sayfalar (memfd, Wine/Proton paylaşılan bölümleri, bazı grafik arabellekleri). boyut sınırında (within_size) = yalnızca 64 KB'ın tamamı dosyanın içindeyse, bu yüzden neredeyse hiç bellek boşa gitmez; isteğe göre (advise) = yalnızca program isterse; her zaman (always) = her yerde, seyrek dosyalarda bellek israf edebilir; devral (inherit) = yukarıdaki THP shmem satırına uyar; asla (never) = çekirdek varsayılanı. Var olan dosyalar yeniden yazılana kadar eski sayfalarını korur.</translation>
+        </message>
+        <message>
+            <source>All mounted F2FS volumes: how long changes to the file system's own records may wait before a periodic checkpoint writes them (stock 60 s). Longer = fewer background writes and longer NVMe sleep; after a crash or power cut more recent work that no program synced can be lost. Programs that call fsync are not affected.</source>
+            <translation>Bağlı bütün F2FS bölümleri: dosya sisteminin kendi kayıtlarındaki değişikliklerin, düzenli denetim noktası onları yazana kadar ne kadar bekleyebileceği (varsayılan 60 s). Uzun aralık = daha az arka plan yazması ve daha uzun NVMe uykusu; çökme veya elektrik kesintisinde hiçbir programın diske eşitlemediği daha fazla yeni iş kaybolabilir. fsync çağıran programlar etkilenmez.</translation>
+        </message>
+        <message>
+            <source>All mounted F2FS volumes, kernel 7.4+: how often a background thread writes cached metadata back (stock 5000 ms). Longer = fewer wake-ups on battery; more cached metadata stays in memory.</source>
+            <translation>Bağlı bütün F2FS bölümleri, çekirdek 7.4+: bir arka plan iş parçacığının önbellekteki üst veriyi ne sıklıkla diske yazdığı (varsayılan 5000 ms). Uzun aralık = pilde daha az uyanma; bellekte daha çok üst veri bekler.</translation>
+        </message>
+        <message>
+            <source>1 = kernel work that waits for RCU (module loading, network and cgroup changes) finishes sooner, by interrupting every busy CPU; this can raise CPU use, real-time latency and power draw. 0 = kernel default. Set at boot by rcupdate.rcu_expedited=1. Has no effect while the row below is 1.</source>
+            <translation>1 = RCU bekleyen çekirdek işleri (modül yükleme, ağ ve cgroup değişiklikleri) meşgul olan her CPU kesilerek daha erken biter; bu, CPU kullanımını, gerçek zamanlı gecikmeyi ve güç tüketimini artırabilir. 0 = çekirdek varsayılanı. Önyüklemede rcupdate.rcu_expedited=1 ile açılır. Alttaki satır 1 iken etkisi yoktur.</translation>
+        </message>
+        <message>
+            <source>1 = every wait for RCU takes the normal, quieter path, even where the kernel asks for the fast one: fewer interruptions, but module loading, network and cgroup changes can take noticeably longer. 0 = kernel default. Wins over the row above.</source>
+            <translation>1 = çekirdek hızlı yolu istese bile her RCU beklemesi normal, daha sessiz yolu kullanır: daha az kesinti olur, ancak modül yükleme, ağ ve cgroup değişiklikleri belirgin biçimde uzayabilir. 0 = çekirdek varsayılanı. Üstteki satıra göre önceliklidir.</translation>
         </message>
     </context>
     <context>
@@ -22611,6 +22631,26 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
             <source>NPU power mode (amdxdna)</source>
             <translation>NPU güç modu (amdxdna)</translation>
         </message>
+        <message>
+            <source>mTHP 64 KB shmem</source>
+            <translation>mTHP 64 KB paylaşılan bellek</translation>
+        </message>
+        <message>
+            <source>F2FS · Checkpoint interval (s)</source>
+            <translation>F2FS · Denetim noktası aralığı (s)</translation>
+        </message>
+        <message>
+            <source>F2FS · Metadata cache writeback (ms)</source>
+            <translation>F2FS · Üst veri önbelleğini yazma (ms)</translation>
+        </message>
+        <message>
+            <source>RCU expedited grace periods</source>
+            <translation>RCU hızlandırılmış bekleme süreleri</translation>
+        </message>
+        <message>
+            <source>RCU normal grace periods only</source>
+            <translation>RCU yalnızca normal bekleme süreleri</translation>
+        </message>
     </context>
     <context>
         <name>OptimizationGroups</name>
@@ -22892,6 +22932,26 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message><source>mixed</source><translation>karma</translation></message>
         <message><source>custom</source><translation>özel</translation></message>
         <message><source>stock (per driver)</source><translation>stok (sürücüye göre)</translation></message>
+        <message>
+            <source>cache_shard</source>
+            <translation>önbellek parçası</translation>
+        </message>
+        <message>
+            <source>inherit</source>
+            <translation>devral (inherit)</translation>
+        </message>
+        <message>
+            <source>64 (close to performance)</source>
+            <translation>64 (performansa yakın)</translation>
+        </message>
+        <message>
+            <source>96 (close to balance_performance)</source>
+            <translation>96 (dengeli performansa yakın)</translation>
+        </message>
+        <message>
+            <source>160 (between balance_performance and balance_power)</source>
+            <translation>160 (dengeli performans ile dengeli güç arası)</translation>
+        </message>
     </context>
     <context>
         <name>privileged</name>
@@ -38290,8 +38350,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Her CPU'nun zamanlayıcı tikini kaydırır; hepsi aynı anda tetiklenip aynı çekirdek kilitleri için çekişmez: çok çekirdekli CPU'larda daha düzgün titreşim. Biraz güç harcar (CPU'lar farklı anlarda uyanır).</translation>
         </message>
         <message>
-            <source>Makes RCU grace periods expedited: kernel operations that wait for RCU (module load, network and cgroup changes, some driver paths) finish much sooner. Sends more IPIs; small power cost.</source>
-            <translation>RCU grace period'larını hızlandırır: RCU bekleyen çekirdek işlemleri (modül yükleme, ağ ve cgroup değişiklikleri, bazı sürücü yolları) çok daha çabuk biter. Daha fazla IPI gönderir; güç maliyeti küçüktür.</translation>
+            <source>Makes RCU grace periods expedited: kernel operations that wait for RCU (module load, network and cgroup changes, some driver paths) finish much sooner. Sends more IPIs; small power cost. Kernel documentation warns that it can raise real-time latency and power draw. Optimize → Scheduler changes it without a reboot.</source>
+            <translation>RCU grace period'larını hızlandırır: RCU bekleyen çekirdek işlemleri (modül yükleme, ağ ve cgroup değişiklikleri, bazı sürücü yolları) çok daha çabuk biter. Daha fazla IPI gönderir; güç maliyeti küçüktür. Çekirdek belgeleri bunun gerçek zamanlı gecikmeyi ve güç tüketimini artırabileceği konusunda uyarır. Optimize → Zamanlayıcı bunu yeniden başlatmadan değiştirir.</translation>
         </message>
         <message>
             <source>Boot with the teo idle governor (CPU tab switches it at runtime): better C-state choices on CPUs with few idle states, like Zen.</source>
@@ -52995,7 +53055,7 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Cores for kernel jobs</source><translation>Çekirdek işleri nerede</translation></message>
         <message><source>Keeps kernel background jobs off the game's cores</source><translation>Çekirdeğin arka plan işlerini oyunun çekirdeklerinden uzak tutar</translation></message>
         <message><source>How far kernel jobs may move</source><translation>Çekirdek işleri ne kadar uzağa gider</translation></message>
-        <message><source>cache keeps them near the program that asked</source><translation>cache, işi isteyen programın yakınında tutar</translation></message>
+        <message><source>cache and cache_shard keep them near the program that asked</source><translation>cache ve cache_shard, işi isteyen programın yakınında tutar</translation></message>
         <message><source>Cores for device interrupts</source><translation>Aygıt kesmeleri nerede</translation></message>
         <message><source>Keeps device interrupts off the game's cores</source><translation>Aygıt kesmelerini oyunun çekirdeklerinden uzak tutar</translation></message>
         <message><source>Lock-up detector</source><translation>Kilitlenme algılayıcı</translation></message>
@@ -53097,6 +53157,21 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>File systems</source><translation>Dosya sistemleri</translation></message>
         <message><source>Each drive</source><translation>Sürücü başına</translation></message>
         <message><source>Fine tuning</source><translation>İnce ayar</translation></message>
+        <message><source>64 KB pages in shared memory</source><translation>Paylaşılan bellekte 64 KB sayfalar</translation></message>
+        <message><source>Medium-size pages for memory shared between programs</source><translation>Programların paylaştığı bellek için orta boy sayfalar</translation></message>
+        <message><source>Wi-Fi adapter sleep</source><translation>Wi-Fi kartının uykusu</translation></message>
+        <message><source>Wi-Fi deep sleep</source><translation>Wi-Fi derin uykusu</translation></message>
+        <message><source>Lowest idle power, slower first packet</source><translation>En düşük boşta güç, ilk paket daha yavaş</translation></message>
+        <message><source>Wait before Wi-Fi sleeps</source><translation>Wi-Fi uyumadan önceki bekleme</translation></message>
+        <message><source>Only matters while adapter sleep is on</source><translation>Yalnızca kart uykusu açıkken etkili</translation></message>
+        <message><source>F2FS checkpoint interval</source><translation>F2FS denetim noktası aralığı</translation></message>
+        <message><source>Longer saves battery but risks more unsaved work</source><translation>Uzun aralık pili korur, çökmede kayıp riski artar</translation></message>
+        <message><source>F2FS metadata writeback</source><translation>F2FS üst veri yazma aralığı</translation></message>
+        <message><source>How often cached file records are written</source><translation>Önbellekteki dosya kayıtlarının yazılma sıklığı</translation></message>
+        <message><source>Fast RCU waits</source><translation>Hızlı RCU beklemesi</translation></message>
+        <message><source>Some kernel jobs finish sooner, at a power cost</source><translation>Bazı kernel işleri erken biter, güç harcar</translation></message>
+        <message><source>Quiet RCU waits only</source><translation>Yalnızca sessiz RCU beklemesi</translation></message>
+        <message><source>Fewer interruptions, slower kernel changes</source><translation>Daha az kesinti, daha yavaş kernel işlemleri</translation></message>
     </context>
     <context>
         <name>EffectWords</name>

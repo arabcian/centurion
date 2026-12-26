@@ -1,8 +1,25 @@
 # Knob envanteri (kalibrasyon ve autotune)
 
+## 26 Aralık 2026 güncellemesi
+
+Toplam 362 ayar tanımı var. Değerler çekirdek kaynağından ve belgelerinden seçildi; etkileri henüz bir makinede ölçülmedi.
+
+| Sayfa | Anahtar | Kapsam ve sınırlar |
+|---|---|---|
+| Optimize → CPU | `cpu.epp`, `cpu.epp_ccd{0,1}`, `cpu.epp_pcore`, `cpu.epp_ecore` | Çekirdek sayısal EPP kabul ediyorsa (amd-pstate 7.1+, `hwp_epp` olan intel_pstate) 64, 96 ve 160 da seçilebilir. Önayar 0–255 arası her tam sayıyı tutabilir. |
+| Optimize → Memory | `thp.mthp_shmem_64k` | Yeni satır. Paylaşılan bellek için 64 KB sayfa. Autotune yalnızca ölçümle seçer; `always` ölçülmez. |
+| Optimize → Scheduler | `kernel.rcu_expedited`, `kernel.rcu_normal` | Yeni satırlar. `rcu_normal=1` ötekini etkisiz bırakır. Autotune, önyükleme parametresi yokken açık kalmış `rcu_expedited` değerini 0 yapar. |
+| Optimize → Scheduler | `wq.affinity_scope` | `cache_shard` eklendi (7.1'den beri çekirdek varsayılanı). |
+| Optimize → Scheduler | `sched.feat_next_buddy` | Kural kaldırıldı, yalnızca ölçüm açar. |
+| Optimize → Storage | `fs.f2fs_cp_interval_s` | Yeni satır. Bağlı bütün F2FS bölümleri, 10–600 s. Uzun aralıkta çökme anında kaybolabilecek iş artar. |
+| Optimize → Storage | `fs.f2fs_wb_interval_ms` | Yeni satır. Bağlı bütün F2FS bölümleri, 100–30.000 ms, çekirdek 7.4+. |
+| Optimize → Network | `net.mt76_{runtime_pm,deep_sleep,idle_timeout}` | Network Tuning sayfasından taşındı. İlk ikisi için kural var: Gaming kapatır, PowerSave açar. Kablosuz güç kilidi açıkken bu ikisi açılamaz. |
+
+Kalibrasyona iki anahtar girdi: `thp.mthp_shmem_64k` ve `cpu.epp_dies`. İkincisi tabloda satırı olmayan bir ölçüm anahtarıdır; iki CCD'ye aynı EPP değerini yazar.
+
 ## 22 Aralık 2026 güncellemesi
 
-Toplam 357 ayar tanımı var. Yeni satır: `npu.power_mode` (Optimize → Devices), `amdxdna` sürücüsünün beş güç modu. NPU'su olmayan işlemcide görünmez. Yerleşik profiller, kalibrasyon ve Autotune bu değeri seçmez.
+Toplam 357 ayar tanımı vardı. Yeni satır: `npu.power_mode` (Optimize → Devices), `amdxdna` sürücüsünün beş güç modu. NPU'su olmayan işlemcide görünmez. Yerleşik profiller, kalibrasyon ve Autotune bu değeri seçmez.
 
 ## 21 Aralık 2026 güncellemesi
 
@@ -71,11 +88,11 @@ Kaynak koddan üretildi (2026-11-01; 2026-11-23: 13 EEVDF feature biti, /sys dö
 - Her knob, dosyası bu makinede/çekirdekte yoksa atlanır (ör. `cpu.epp_boost` yalnız yamalı çekirdekte).
 - **Faz[test]**: knobun kendi test listesi. Idle/load tasarım koşuları her koşuda CPU paketini (oyun döngüsü, kare süreleri, single/multi, işler) ve bellek probunu (fault, TLB, RSS) birlikte çalıştırır; köşeli parantez tek-knob (`--oat`) modunu ve süre tahminini belirler.
 - **Autotune**: *ölçüm (joint)* = ortak modelden seçilir; *kural + ölçüm* = kural ön bilgidir, ölçüm güvenle aksini gösterirse ezer; *yalnız kural* = ölçülmeden kuralla; — = hiç ayarlanmaz (yalnız elle).
-- Birleşik knoblar (`thp`, `vm.dirty`, `launch.slice_us`) TUNABLES dışında tanımlıdır; `thp` 5 mod, idle+load; `vm.dirty` IO fazı.
+- Birleşik knoblar (`thp`, `vm.dirty`, `launch.slice_us`, `cpu.epp_dies`) TUNABLES dışında tanımlıdır; `thp` 5 mod, idle+load; `vm.dirty` IO fazı; `cpu.epp_dies` birden çok CCD varken iki CCD'nin EPP'si, idle+load.
 
-Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 satır (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
+Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
 
-Özet: 260 knob · kalibre + autotune 123 · yalnız autotune kuralı 52 · hiçbiri 85
+Özet: 265 knob · kalibre + autotune 124 · yalnız autotune kuralı 57 · hiçbiri 84
 
 ## CPU (38)
 
@@ -120,7 +137,7 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 sat�
 | `cpu.smt` | hayır | — | yalnız kural | takes CPUs offline |
 | `cpu.ccd_park` | hayır | — | yalnız kural | takes CPUs offline |
 
-## Memory (63)
+## Memory (64)
 
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
@@ -135,6 +152,7 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 sat�
 | `thp.mthp_256k` | evet | idle[mem] load[mem] | kural + ölçüm |  |
 | `thp.mthp_512k` | evet | idle[mem] load[mem] | kural + ölçüm |  |
 | `thp.mthp_1m` | evet | idle[mem] load[mem] | kural + ölçüm |  |
+| `thp.mthp_shmem_64k` | evet | idle[mem] load[mem] | ölçüm (joint) |  |
 | `thp.khp_max_ptes_none` | hayır | — | yalnız kural | khugepaged: minutes |
 | `thp.khp_pages_to_scan` | hayır | — | yalnız kural | khugepaged: minutes |
 | `thp.khp_scan_sleep_ms` | hayır | — | yalnız kural | khugepaged: minutes |
@@ -188,7 +206,7 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 sat�
 | `kernel.numa_promote_rate_limit` | hayır | — | — | memory tiering only |
 | `mm.swap_vma_readahead` | evet | load[mem] | ölçüm (joint) |  |
 
-## Scheduler (76)
+## Scheduler (78)
 
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
@@ -196,6 +214,8 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 sat�
 | `kernel.split_lock_mitigate` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.watchdog` | hayır | — | yalnız kural | never disabled |
 | `kernel.nmi_watchdog` | evet | idle[cpu+power] | kural + ölçüm |  |
+| `kernel.rcu_expedited` | hayır | — | yalnız kural | grace-period waits do not occur in the benchmarks: unmeasurable |
+| `kernel.rcu_normal` | hayır | — | — | grace-period waits do not occur in the benchmarks: unmeasurable |
 | `kernel.numa_balancing` | evet (tek NUMA düğümünde atlanır) | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.timer_migration` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.sched_autogroup` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
@@ -214,7 +234,7 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 sat�
 | `sched.llc_aggr_tolerance` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.llc_imb_pct` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.llc_overload_pct` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
-| `sched.feat_next_buddy` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
+| `sched.feat_next_buddy` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.feat_run_to_parity` | evet | idle[cpu] load[mem+cpu] | kural + ölçüm |  |
 | `kernel.sched_bore` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `kernel.sched_burst_inherit_type` | evet (BORE kapalıysa atlanır) | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
@@ -269,7 +289,7 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 sat�
 | `sched.pkg_max_interval` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 | `sched.pkg_busy_factor` | evet | idle[cpu] load[mem+cpu] | ölçüm (joint) |  |
 
-## Storage (20)
+## Storage (22)
 
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
@@ -280,6 +300,8 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 sat�
 | `blk.nomerges` | evet | io[io] | kural + ölçüm |  |
 | `blk.iostats` | evet | io[io] | kural + ölçüm |  |
 | `blk.add_random` | evet | io[io] | kural + ölçüm |  |
+| `fs.f2fs_cp_interval_s` | hayır | — | yalnız kural | periodic checkpoint every 60 s: longer than a run, unmeasurable |
+| `fs.f2fs_wb_interval_ms` | hayır | — | yalnız kural | periodic metadata writeback: too rare for a run to resolve |
 | `blk.nr_requests` | evet | io[io] | kural + ölçüm |  |
 | `blk.max_sectors_kb` | evet | io[io] | ölçüm (joint) |  |
 | `blk.kyber_read_lat_ns` | hayır | — | — | elevator tunable: manual only |
@@ -314,9 +336,9 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 sat�
 | `net.wifi_aql_enable` | hayır | — | — | no calibration phase for this group |
 | `net.wifi_aql_threshold` | hayır | — | — | no calibration phase for this group |
 | `net.wifi_napi_threaded` | hayır | — | — | no calibration phase for this group |
-| `net.mt76_runtime_pm` | hayır | — | — | no calibration phase for this group |
+| `net.mt76_runtime_pm` | hayır | — | yalnız kural | no calibration phase for this group |
 | `net.mt76_idle_timeout` | hayır | — | — | no calibration phase for this group |
-| `net.mt76_deep_sleep` | hayır | — | — | no calibration phase for this group |
+| `net.mt76_deep_sleep` | hayır | — | yalnız kural | no calibration phase for this group |
 | `bt.conn_min_interval` | hayır | — | — | no calibration phase for this group |
 | `bt.conn_max_interval` | hayır | — | — | no calibration phase for this group |
 | `net.netdev_budget` | hayır | — | — | no calibration phase for this group |

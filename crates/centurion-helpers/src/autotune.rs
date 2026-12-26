@@ -988,7 +988,7 @@ pub const LIVE_KEYS: &[&str] = &[
     "vm.zone_reclaim_mode", "vm.vfs_cache_pressure", "vm.max_map_count", tune::MGLRU_MIN_TTL,
     "zswap.enabled", "vm.dirty_bytes", "vm.dirty_background_bytes", "kernel.watchdog",
     "blk.scheduler", "blk.wbt_lat_usec", "blk.read_ahead_kb", "blk.rq_affinity", "blk.nomerges", "blk.iostats",
-    "blk.add_random", "blk.nr_requests", "kernel.nmi_watchdog", "clock.source",
+    "blk.add_random", "blk.nr_requests", "kernel.nmi_watchdog", "clock.source", "kernel.rcu_expedited",
 ];
 
 const MTHP: [(&str, u32); 7] = [("thp.mthp_16k", 16), ("thp.mthp_32k", 32), ("thp.mthp_64k", 64), ("thp.mthp_128k", 128),
@@ -1045,9 +1045,10 @@ fn json_value(v: &str) -> Value { v.parse::<i64>().map(Value::from).unwrap_or_el
 
 const DIRTY_WINDOWS: [f64; 4] = [1.0, 0.25, 0.5, 2.0];
 
-/// Value of a model knob in the calibration's terms, from the settings a plan holds (`eff`). Two model
-/// knobs are no rows of their own: "thp" (mode + mTHP) and "vm.dirty" (the window, in seconds of
-/// writeback, whose limits the two byte rows hold; None for limits no window gives). The one place
+/// Value of a model knob in the calibration's terms, from the settings a plan holds (`eff`). Three model
+/// knobs are no rows of their own: "thp" (mode + mTHP), "vm.dirty" (the window, in seconds of
+/// writeback, whose limits the two byte rows hold; None for limits no window gives) and EPP_DIES_KEY
+/// (one EPP on both CCDs; None while they differ). The one place
 /// that knows it: the joint pass's context, and the plan and the boot state of the prediction.
 fn model_value(key: &str, eff: &dyn Fn(&str) -> Option<String>, rate_bps: u64, ram_bytes: u64) -> Option<String> {
     match key {
@@ -1062,6 +1063,7 @@ fn model_value(key: &str, eff: &dyn Fn(&str) -> Option<String>, rate_bps: u64, r
             let mthp = ["thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k"].iter().any(|k| eff(k).is_some_and(|v| v != "never"));
             Some(if mthp { format!("{m}+mthp") } else { m })
         }
+        EPP_DIES_KEY => eff(EPP_DIES[0]).filter(|v| eff(EPP_DIES[1]).as_ref() == Some(v)),
         _ => tune::find(key).and_then(|t| eff(t.key)),
     }
 }
@@ -1071,6 +1073,7 @@ fn group_rows(key: &str) -> &'static [&'static str] {
     match key {
         "vm.dirty" => &["vm.dirty_background_bytes", "vm.dirty_bytes"],
         "thp" => &["thp.enabled", "thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k"],
+        EPP_DIES_KEY => &EPP_DIES,
         _ => &[],
     }
 }
@@ -2117,6 +2120,10 @@ fn io_rules(r: &mut Rules) {
     r.choose("blk.wbt_lat_usec", leave(), vec![
         cand(0, fx(-0.15, 0.05, 0.0, 0.0, -0.05), 0.3, "No writeback throttling: writes flush at full device speed, but reads queue behind them."),
     ]);
+    if r.is(PowerSave) {
+        r.set("fs.f2fs_cp_interval_s", 120, "F2FS checkpoints every 2 min instead of every minute: fewer background writes, longer NVMe sleep (estimate, not measured). A crash or power cut can then lose up to about 2 min of work no program synced.");
+        r.set("fs.f2fs_wb_interval_ms", 15_000, "F2FS writes cached metadata back every 15 s instead of every 5 s: fewer wake-ups (estimate, not measured).");
+    }
     if matches!(r.g, Gaming | Desktop | Throughput) {
         r.set_live("net.tcp_congestion", "bbr", "BBR models bandwidth/RTT instead of reacting to loss: steadier latency on Wi-Fi and long routes.");
         r.set_live("net.default_qdisc", "fq", "fq pacing, the qdisc BBR was designed for.");
@@ -2126,6 +2133,17 @@ fn io_rules(r: &mut Rules) {
             cand("0", fx(0.12, 0.0, -0.10, 0.0, 0.0), 0.2, "Radio never dozes between beacons: no 802.11 power-save ping spikes; ~0.5 W more."),
             cand("1", fx(-0.08, 0.0, 0.08, 0.0, 0.0), 0.2, "802.11 power save: radio dozes between beacons; ping jitter under light traffic."),
         ]);
+        match r.g {
+            Gaming => {
+                r.set("net.mt76_runtime_pm", "0", "The Wi-Fi adapter stays awake: no wake-up delay on the first packet after a quiet moment (estimate, not measured).");
+                r.set("net.mt76_deep_sleep", "0", "No firmware deep sleep: no wake-up delay on the first packet after a quiet moment (estimate, not measured).");
+            }
+            PowerSave => {
+                r.set("net.mt76_runtime_pm", "1", "The Wi-Fi adapter may sleep between bursts of traffic (estimate, not measured).");
+                r.set("net.mt76_deep_sleep", "1", "The Wi-Fi adapter may use firmware deep sleep between bursts of traffic (estimate, not measured).");
+            }
+            Desktop | Throughput => {}
+        }
     }
 }
 
@@ -2271,6 +2289,30 @@ fn repair_live(r: &mut Rules) {
 
 // ── CPU and scheduler (structural rules) ─────────────────────────────────────
 
+/// The measured EPP (EPP_DIES_KEY) that beats the rule's value for this goal, with the reason. None without a
+/// measurement of the rule's own value: there is nothing to compare with then, and the rule stands.
+fn epp_dose(r: &mut Rules, rule: &str) -> Option<(String, String)> {
+    let p = r.p;
+    let cal = p.calibration.as_ref()?;
+    if !r.seen(EPP_DIES_KEY) || EPP_DIES.iter().any(|k| p.learned_risk(k).is_none()) { return None; }
+    let (stored_ref, mut vals) = cal.values(EPP_DIES_KEY, "")?;
+    if !vals.contains(&stored_ref) { vals.push(stored_ref.clone()); }
+    let blend = r.blend();
+    if rule != stored_ref && cal.get(EPP_DIES_KEY, &stored_ref, rule, blend).is_none() { return None; }
+    let measured = |v: &str, dev: f64| {
+        let mut c = cand(v, Fx::default(), dev, format!("EPP {v} on both CCDs."));
+        if v != stored_ref { p.apply_measured(blend, EPP_DIES_KEY, &stored_ref, v, &mut c); }
+        c
+    };
+    let reference = measured(rule, 0.0);
+    let alts: Vec<Cand> = vals.iter()
+        .filter(|v| *v != rule && (**v == stored_ref || cal.get(EPP_DIES_KEY, &stored_ref, v, blend).is_some()))
+        .filter(|v| !p.measured_unsafe(EPP_DIES_KEY, v) && EPP_DIES.iter().all(|k| p.refusal(k, v).is_none()))
+        .map(|v| measured(v, 0.2)).collect();
+    let c = &alts[r.pick(EPP_DIES_KEY, &reference, &alts)?];
+    Some((vstr(&c.value), format!("{} It beats the rule's {rule}. {}", c.why, c.fx.explain(&r.w, c.dev))))
+}
+
 fn cpu_rules(r: &mut Rules) {
     use Goal::*;
     let p = r.p;
@@ -2311,6 +2353,7 @@ fn cpu_rules(r: &mut Rules) {
     };
     if p.epp && !desktop_dyn {
         if p.multi_ccd() {
+            let dose = epp_dose(r, epp);
             for ccd in 0..p.ccds.len().min(2) {
                 let (gk, ek) = if ccd == 0 { ("cpu.governor_ccd0", "cpu.epp_ccd0") } else { ("cpu.governor_ccd1", "cpu.epp_ccd1") };
                 r.set(gk, "powersave", "Governor 'powersave' hands the decision to EPP (performance would pin EPP to 0 and make the EPP row moot).");
@@ -2319,7 +2362,15 @@ fn cpu_rules(r: &mut Rules) {
                 } else if r.is(Gaming) && p.x3d() && Some(ccd) == p.cache_ccd {
                     ("performance", format!("CCD{ccd} carries the 3D V-Cache and hosts the game (see launch affinity): most aggressive boost."))
                 } else { (epp, why.clone()) };
-                r.set(ek, v, w);
+                // The frequency die's EPP during a game is a role, not a dose: only the rule's own value gives way.
+                match dose.as_ref().filter(|_| v == epp) {
+                    Some((v, w)) => {
+                        let prev = std::mem::replace(&mut r.src, "measured");
+                        r.set(ek, v.clone(), w.clone());
+                        r.src = prev;
+                    }
+                    None => r.set(ek, v, w),
+                }
             }
         } else {
             r.set("cpu.governor", "powersave", "Governor 'powersave' hands the decision to EPP.");
@@ -2503,13 +2554,17 @@ fn sched_rules(r: &mut Rules) {
     if p.cur("kernel.sched_schedstats") == Some("1") && r.g != Desktop {
         r.set("kernel.sched_schedstats", "0", "Schedstats were left on by some tool: per-switch accounting cost removed.");
     }
-    // Scheduler feature bits (debugfs). NEXT_BUDDY: the kernel's stated rationale is that
-    // waker and wakee share cache-hot data, so the wakee runs next (game main <-> render /
-    // audio thread hand-offs); it became the default in the scheduler tree in Nov 2025, so
-    // on newer kernels this only pins the value. RUN_TO_PARITY (default on) is kept for
-    // goals that value fewer preemptions.
+    if p.cur("kernel.rcu_expedited") == Some("1") {
+        if p.boot_param("rcupdate.rcu_expedited").is_some() {
+            r.notes.push("RCU expedited grace periods are on because of rcupdate.rcu_expedited on the kernel command line; left as you set them.".into());
+        } else {
+            r.set("kernel.rcu_expedited", "0", "Expedited RCU was left on by some tool: every grace period interrupted all busy CPUs (kernel default restored).");
+        }
+    }
+    // Scheduler feature bits (debugfs). RUN_TO_PARITY (default on) is kept for goals that value fewer
+    // preemptions. NEXT_BUDDY has no rule: releases ship with it off, only a measurement may turn it on.
     match r.g {
-        Gaming | Desktop => r.set("sched.feat_next_buddy", "1", "Producer/consumer thread hand-offs (game <-> render/audio, compositor <-> client) run back-to-back on warm caches; the kernel commit enabling it gives exactly this reason. Not measured on X3D by this tool."),
+        Gaming | Desktop => {}
         Throughput | PowerSave => r.set("sched.feat_run_to_parity", "1", "A running task is not preempted by wakeups before its slice or lag point: fewer context switches, more work per slice (kernel default, pinned in case a tool turned it off)."),
     }
     r.set("sched.itmt", "1", "Preferred cores first: light loads run on the best-binned cores.");
@@ -2528,8 +2583,10 @@ fn sched_rules(r: &mut Rules) {
     if r.is(Throughput) {
         r.set("sched.migration_cost_ns", 5_000_000, "Tasks count as cache-hot for 5 ms (TuneD throughput value): fewer cache-destroying migrations.");
     }
-    if p.cur("wq.affinity_scope").is_some_and(|v| v != "cache") {
-        r.set("wq.affinity_scope", "cache", "Unbound kernel work stays inside the L3 domain that queued it (kernel default).");
+    // The kernel default is cache_shard since 7.1, cache before.
+    let scope = if p.kernel_at_least(7, 1) || p.cur("wq.affinity_scope") == Some("cache_shard") { "cache_shard" } else { "cache" };
+    if p.cur("wq.affinity_scope").is_some_and(|v| v != scope) {
+        r.set("wq.affinity_scope", scope, "Unbound kernel work stays inside the L3 domain that queued it (kernel default).");
     }
     // Steering: keep IRQs and unbound kernel work off the game's cores.
     if r.is(Gaming) {
@@ -2578,6 +2635,11 @@ fn sched_rules(r: &mut Rules) {
 
 /// Calibration pseudo-knob for the launch block's `slice_us` (see sched_rules / assemble).
 pub const SLICE_KEY: &str = "launch.slice_us";
+
+/// Calibration pseudo-knob: one EPP value written to both CCDs (the CCD rows are roles and are not measured).
+pub const EPP_DIES_KEY: &str = "cpu.epp_dies";
+/// The rows it stands for.
+pub const EPP_DIES: [&str; 2] = ["cpu.epp_ccd0", "cpu.epp_ccd1"];
 
 const SLACK_WHY: &str = "Timer slack 1 ns for the game's process tree: the kernel may deliver a normal thread's sleep or wait time-out up to 50 µs late (the default slack, used to batch wake-ups); frame limiters, audio and Wine's waits then wake when they asked to.";
 
@@ -3889,6 +3951,94 @@ mod tests {
         assert_eq!(calib::phases_for(SLICE_KEY, "Scheduler").len(), 2);
         assert_eq!(calib::override_values(SLICE_KEY, "0", 0).unwrap(), vec!["1000", "2000", "3000"]);
     }
+    #[test]
+    fn measured_epp_replaces_the_rule_only_with_a_clear_gain() {
+        let epp = |p: &Profile, g: Goal| {
+            let d = decide(g, p);
+            EPP_DIES.map(|k| d.iter().find(|x| x.key == k).map(|x| (vstr(&x.value), x.source)))
+        };
+        let with = |gain: f64| {
+            let mut p = legion();
+            let mut cal = calib::Calibration::default();
+            sig(&mut cal, EPP_DIES_KEY, "balance_performance", "performance", false, meas(0.0, 0.0, None), 6);
+            sig(&mut cal, EPP_DIES_KEY, "balance_performance", "64", false, meas(gain, gain, None), 6);
+            p.calibration = Some(cal);
+            p
+        };
+        let rule = |v: &str| Some((v.to_owned(), "structural"));
+        assert_eq!(epp(&legion(), Goal::Gaming), [rule("performance"), rule("balance_power")]);
+        assert_eq!(epp(&with(0.3), Goal::Gaming), [Some(("64".into(), "measured")), rule("balance_power")]);
+        assert_eq!(epp(&with(0.01), Goal::Gaming), [rule("performance"), rule("balance_power")]);
+        // Without a die role the dose holds for both; a rule's value that was never measured stands.
+        assert_eq!(epp(&with(0.3), Goal::Throughput), [Some(("64".into(), "measured")), Some(("64".into(), "measured"))]);
+        assert_eq!(epp(&with(0.3), Goal::PowerSave), [rule("power"), rule("power")]);
+    }
+
+    #[test]
+    fn one_epp_for_both_dies_is_a_model_value() {
+        let at = |a: &'static str, b: &'static str| model_value(EPP_DIES_KEY, &move |k| Some(if k == EPP_DIES[0] { a } else { b }.to_owned()), 0, 0);
+        assert_eq!(at("64", "64").as_deref(), Some("64"));
+        assert_eq!(at("performance", "balance_power"), None);
+        assert_eq!(model_value(EPP_DIES_KEY, &|_| None, 0, 0), None);
+        assert_eq!(group_rows(EPP_DIES_KEY), EPP_DIES);
+    }
+
+    #[test]
+    fn workqueue_scope_goes_back_to_the_kernels_own_default() {
+        let scope = |kernel, live: &str| {
+            let mut p = legion();
+            p.kernel = kernel;
+            p.current.insert("wq.affinity_scope".into(), live.into());
+            Goal::ALL.map(|g| get(&decide(g, &p), "wq.affinity_scope").map(vstr))
+        };
+        let all = |v: Option<&str>| [(); Goal::ALL.len()].map(|_| v.map(str::to_owned));
+        assert_eq!(scope((7, 1), "cache_shard"), all(None));
+        assert_eq!(scope((7, 1), "system"), all(Some("cache_shard")));
+        assert_eq!(scope((7, 0), "system"), all(Some("cache")));
+        assert_eq!(scope((7, 0), "cache"), all(None));
+    }
+
+    #[test]
+    fn next_buddy_needs_a_measurement() {
+        for g in Goal::ALL { assert!(get(&decide(g, &legion()), "sched.feat_next_buddy").is_none(), "{g:?}"); }
+    }
+
+    #[test]
+    fn wifi_adapter_sleep_follows_the_goal() {
+        let sleep = |p: &Profile, g: Goal| ["net.mt76_runtime_pm", "net.mt76_deep_sleep"].map(|k| get(&decide(g, p), k).map(vstr));
+        let p = legion();
+        assert_eq!(sleep(&p, Goal::Gaming), [Some("0".to_owned()), Some("0".to_owned())]);
+        assert_eq!(sleep(&p, Goal::PowerSave), [Some("1".to_owned()), Some("1".to_owned())]);
+        assert_eq!(sleep(&p, Goal::Desktop), [None, None]);
+        assert_eq!(sleep(&p, Goal::Throughput), [None, None]);
+        let mut wired = legion();
+        wired.wifi = false;
+        for g in Goal::ALL { assert_eq!(sleep(&wired, g), [None, None], "{g:?}"); }
+    }
+
+    #[test]
+    fn f2fs_writes_less_often_only_to_save_power() {
+        for g in Goal::ALL {
+            let d = decide(g, &legion());
+            let want = (g == Goal::PowerSave).then(|| (json!(120), json!(15_000)));
+            assert_eq!(get(&d, "fs.f2fs_cp_interval_s").cloned().zip(get(&d, "fs.f2fs_wb_interval_ms").cloned()), want, "{g:?}");
+        }
+    }
+
+    #[test]
+    fn expedited_rcu_is_repaired_unless_the_command_line_asks_for_it() {
+        for g in Goal::ALL {
+            let mut p = legion();
+            assert!(get(&decide(g, &p), "kernel.rcu_expedited").is_none(), "{g:?}");
+            p.current.insert("kernel.rcu_expedited".into(), "1".into());
+            assert_eq!(get(&decide(g, &p), "kernel.rcu_expedited"), Some(&json!("0")), "{g:?}");
+            p.cmdline.push_str(" rcupdate.rcu_expedited=1");
+            let (d, _, notes) = decide_weighted(g, &p, Weights::for_goal(g));
+            assert!(get(&d, "kernel.rcu_expedited").is_none(), "{g:?}");
+            assert!(notes.iter().any(|n| n.contains("rcupdate.rcu_expedited")), "{g:?}: {notes:?}");
+        }
+    }
+
     #[test]
     fn calibration_replaces_estimates() {
         let mut p = legion();

@@ -495,6 +495,9 @@ fn gc_sleep_order(values: &Map<String, Value>, resolve: impl Fn(&tune::Tunable) 
     Ok(rows)
 }
 
+/// A preset's value as a word: presets hold numbers, booleans and strings alike.
+fn setting_word(v: &Value) -> String { v.as_str().map_or_else(|| v.to_string(), str::to_owned) }
+
 /// A replacing scene/preset must be completely valid before any earlier
 /// optimization is restored. Resolve planned sysfs writes without touching
 /// hardware and reject conflicts, invalid values and audit failures up front.
@@ -524,7 +527,7 @@ fn preflight_replace(values: &Map<String, Value>) -> Result<Vec<(String, PathBuf
             errors.push(json!({"key": t.key, "ok": false, "error": format!("refused by the safety audit: {}", issue.msg)}));
             continue;
         }
-        if t.key == "net.wifi_power_save" && tune::wireless_pm_locked() { continue; }
+        if tune::wireless_pm_blocks(t.key, &setting_word(raw)) { continue; }
         // Unavailable features are intentionally skipped by apply_values for
         // cross-hardware presets; do not mount debugfs just for validation.
         let files = tune::files(t);
@@ -797,7 +800,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             all_ok = false;
             continue;
         }
-        if t.key == "net.wifi_power_save" && tune::wireless_pm_locked() {
+        if tune::wireless_pm_blocks(t.key, &setting_word(raw)) {
             // controlled_by: the user turned the switch on themselves, so a scene must not report this row as partial.
             results.push(json!({"key": t.key, "ok": true, "controlled_by": "wireless_pm_lock", "skipped": "held off by the Wi-Fi/Bluetooth power-management master switch"}));
             continue;
@@ -1119,7 +1122,7 @@ fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> Re
         // Master switch outranks restore, but do not discard an original that
         // has not been restored. It can be retried after the switch is off.
         if let Some(w) = &wireless {
-            if key == "net.wifi_power_save" || w.iter().any(|d| f.starts_with(d.join("power")) || f.starts_with(d.join("link"))) {
+            if tune::wireless_pm_blocks(key, orig) || w.iter().any(|d| f.starts_with(d.join("power")) || f.starts_with(d.join("link"))) {
                 evidence[i] = RestoreEvidence::PolicySkipped; continue;
             }
         }

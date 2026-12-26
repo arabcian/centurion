@@ -236,6 +236,8 @@ pub enum Target {
     NetIf(&'static str),
     /// discard/<attr> of every mounted btrfs file system (/sys/fs/btrfs/<uuid>/discard).
     BtrfsDiscard(&'static str),
+    /// One attribute of every mounted F2FS volume (unlike `F2fs`, bound to no slot).
+    F2fsAll(&'static str),
     /// debugfs sched/domains/cpu*/domain*/<attr> of every CPU's scheduling domain whose `name` is the given level (SMT / MC / PKG).
     SchedDomain(&'static str, &'static str),
 }
@@ -297,6 +299,7 @@ pub const SHADOWS: &[(&str, Option<&str>, &[&str])] = &[
     ("cpu.dynamic_epp", Some("enabled"), &["cpu.epp", "cpu.epp_ccd0", "cpu.epp_ccd1", "cpu.epp_pcore", "cpu.epp_ecore"]),
     ("vm.dirty_bytes", None, &["vm.dirty_ratio"]),
     ("vm.dirty_background_bytes", None, &["vm.dirty_background_ratio"]),
+    ("kernel.rcu_normal", Some("1"), &["kernel.rcu_expedited"]),
 ];
 
 /// A global row and the narrower rows that refine it: they are applied after it and both may stand in one preset. While
@@ -355,7 +358,7 @@ pub const TUNABLES: &[Tunable] = &[
       "In amd-pstate active mode this mostly gates EPP: 'performance' pins EPP to 0 regardless of the EPP row below, 'powersave' lets EPP decide. For gaming keep 'powersave' here and control behaviour with EPP instead - EPP has finer steps (5 levels vs 2) and swaps faster. Set 'performance' only for a fixed worst-case floor (e.g. Competitive preset) or on kernels/firmware where EPP is ignored. On a 2+ CCD chip this row is hidden - set Governor · CCD0 and · CCD1 instead (to the same value, if you want one governor for the whole chip); a single-CCD chip has no CCD rows, so this is the only place to set it.",
       Kind::Choice, Options::ListFile("scaling_available_governors"), Target::PerPolicy("scaling_governor")),
     t("cpu.epp", "CPU", "Energy-performance preference",
-      "EPP hint to CPPC firmware (active mode), five steps from most aggressive to most efficient. Needs governor 'powersave' to take effect. Pick by scenario: competitive/latency-sensitive -> performance; general gaming on AC -> balance_performance (usually indistinguishable in fps, noticeably cooler/quieter); on battery or light desktop work -> balance_power; power -> power-priority, expect lower sustained clocks. If frame times feel spiky right after a load change, try balance_performance before touching anything else - that spikiness is often EPP being too cautious to boost. On a 2+ CCD chip this row is hidden - set EPP · CCD0 and · CCD1 instead; a single-CCD chip has no CCD rows, so this is the only place to set it.",
+      "EPP hint to CPPC firmware (active mode), five steps from most aggressive to most efficient. Needs governor 'powersave' to take effect. Pick by scenario: competitive/latency-sensitive -> performance; general gaming on AC -> balance_performance (usually indistinguishable in fps, noticeably cooler/quieter); on battery or light desktop work -> balance_power; power -> power-priority, expect lower sustained clocks. If frame times feel spiky right after a load change, try balance_performance before touching anything else - that spikiness is often EPP being too cautious to boost. On a 2+ CCD chip this row is hidden - set EPP · CCD0 and · CCD1 instead; a single-CCD chip has no CCD rows, so this is the only place to set it. Kernels that accept raw values (amd-pstate since 7.1, intel_pstate with HWP) also offer steps in between, from 0 = performance to 255 = power.",
       Kind::Choice, Options::ListFile("energy_performance_available_preferences"), Target::PerPolicy("energy_performance_preference")),
     amd(t("cpu.epp_boost", "CPU", "amd-pstate epp_boost",
       "Per-core EPP boost (amd_pstate.epp_boost, global; the patch series has no per-policy knob). Only on kernels with the (not upstream) epp_boost patch; the row shows n/a otherwise. While it is on, the driver samples every core's busy share (at most every 10 ms) and gives a core that is at least half busy the performance EPP for as long as it stays busy, whatever EPP its policy has; idle and lightly used cores keep the policy's efficient EPP. That is what a game's main thread needs when the package power is shared with the GPU: better 1 % lows without raising the whole package. Autotune turns it on for the Gaming and Throughput goals as a fixed part of the goal (no benchmark overrides it) and the Gaming / Competitive / Compile throughput presets carry it; off for power saving.",
@@ -495,6 +498,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("thp.mthp_1m", "Memory", "mTHP 1 MB anon",
       "Multi-size THP (kernel 6.8+): lets anonymous memory use 1 MB folios instead of only 4 KB or 2 MB pages. Mid-size folios cut TLB misses and page-fault count for mid-size allocations while wasting far less memory than 2 MB pages. inherit = follow THP enabled above; madvise = only regions that ask for huge pages; never = off (kernel default for these sizes). A reasonable trial is madvise for 64K-256K; measure before keeping it, gains are workload-dependent.",
       Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-1024kB/enabled")),
+    t("thp.mthp_shmem_64k", "Memory", "mTHP 64 KB shmem",
+      "64 KB folios for shared memory (memfd, Wine/Proton shared sections, some graphics buffers). within_size = only where the whole 64 KB lies inside the file, so almost no memory is wasted; advise = only where the program asks; always = everywhere, can waste memory in sparse files; inherit = follow THP shmem above; never = kernel default. Existing files keep their pages until they are written again.",
+      Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-64kB/shmem_enabled")),
     t("thp.khp_max_ptes_none", "Memory", "khugepaged max_ptes_none",
       "How many empty (never-touched) 4 KB slots khugepaged accepts when collapsing a 2 MB range into a huge page. 511 (default) = collapse even an almost empty range, which fills in memory the program never used: with THP enabled=always this is the main source of RSS bloat. 0-64 = only collapse ranges that are really in use - much less wasted memory, huge pages still form where they help. With any mTHP size enabled the kernel only honours 0 or 511 for mTHP collapse (other values log a warning and act as 0). Has no effect with THP off.",
       int(0, 511), NO, Target::File("/sys/kernel/mm/transparent_hugepage/khugepaged/max_ptes_none")),
@@ -657,6 +663,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("f2fs.fs2.discard_idle_interval", "Storage", "F2FS 2 · Idle time before discard (s)",
       "Idle interval used by the F2FS discard thread on this partition. Longer waits can reduce competition with active I/O but delay block reclamation. Requires background discard.",
       int(1, 60), NO, Target::F2fs("discard_idle_interval", 1)),
+    t("fs.f2fs_cp_interval_s", "Storage", "F2FS · Checkpoint interval (s)",
+      "All mounted F2FS volumes: how long changes to the file system's own records may wait before a periodic checkpoint writes them (stock 60 s). Longer = fewer background writes and longer NVMe sleep; after a crash or power cut more recent work that no program synced can be lost. Programs that call fsync are not affected.",
+      int(10, 600), NO, Target::F2fsAll("cp_interval")),
+    t("fs.f2fs_wb_interval_ms", "Storage", "F2FS · Metadata cache writeback (ms)",
+      "All mounted F2FS volumes, kernel 7.4+: how often a background thread writes cached metadata back (stock 5000 ms). Longer = fewer wake-ups on battery; more cached metadata stays in memory.",
+      int(100, 30_000), NO, Target::F2fsAll("cache_wb_interval")),
     t("zram.2_mem_limit_bytes", "Memory", "zram 2 · RAM limit (bytes)",
       "Physical RAM budget for the active zram device (0 = no memory limit). This is not the virtual disksize, and cannot change the compression algorithm of an active swap device.",
       int(0, 274_877_906_944), NO, Target::ZramMemLimit(1)),
@@ -679,6 +691,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("kernel.watchdog_thresh", "Scheduler", "Lockup watchdog threshold (s)",
       "Seconds without progress before the kernel reports a hard lockup; soft lockups are reported after twice this time (stock 10). 0 turns both detectors off. Only matters while the watchdog rows are on; a higher value also makes their periodic checks rarer.",
       int(0, 60), NO, Target::File("/proc/sys/kernel/watchdog_thresh")),
+    t("kernel.rcu_expedited", "Scheduler", "RCU expedited grace periods",
+      "1 = kernel work that waits for RCU (module loading, network and cgroup changes) finishes sooner, by interrupting every busy CPU; this can raise CPU use, real-time latency and power draw. 0 = kernel default. Set at boot by rcupdate.rcu_expedited=1. Has no effect while the row below is 1.",
+      Kind::Bool, NO, Target::File("/sys/kernel/rcu_expedited")),
+    t("kernel.rcu_normal", "Scheduler", "RCU normal grace periods only",
+      "1 = every wait for RCU takes the normal, quieter path, even where the kernel asks for the fast one: fewer interruptions, but module loading, network and cgroup changes can take noticeably longer. 0 = kernel default. Wins over the row above.",
+      Kind::Bool, NO, Target::File("/sys/kernel/rcu_normal")),
     t("kernel.numa_balancing", "Scheduler", "kernel.numa_balancing",
       "Background NUMA balancing periodically unmaps and re-faults pages to measure and improve node locality. On a single-node system (this laptop) there is no second node to migrate toward, so this is pure page-fault sampling overhead with zero possible benefit - 0 is correct here and in every preset. Only meaningful to leave non-zero on an actual multi-socket/multi-node machine.",
       int(0, 3), NO, Target::File("/proc/sys/kernel/numa_balancing")),
@@ -737,7 +755,7 @@ pub const TUNABLES: &[Tunable] = &[
       "Cache-aware scheduling guard: utilisation of the preferred LLC (percent) above which aggregation backs off and threads spread to the other LLC again. Called llc_overaggr_pct in some later revisions - whichever file exists is the one used. Needs CONFIG_SCHED_CACHE.",
       int(1, 1000), NO, Target::AnyFile(&["/sys/kernel/debug/sched/llc_balancing/overaggr_pct", "/sys/kernel/debug/sched/llc_overload_pct", "/sys/kernel/debug/sched/llc_overaggr_pct"]))),
     dbg(t("sched.feat_next_buddy", "Scheduler", "NEXT_BUDDY (debugfs)",
-      "Wakeup-preemption buddy: after a task wakes another, prefer running the woken task next, on the assumption that waker and wakee share cache-hot data (a game's main thread handing work to a render or audio thread, a pipe or futex hand-off). Kernel source describes it as improving cache locality; it was off by default for years and was switched on in the scheduler tree in Nov 2025 (kernels after that have it on already - the row shows the live value). On for interactive and game loads; leave at kernel default for pure throughput.",
+      "Wakeup-preemption buddy: after a task wakes another, prefer running the woken task next, on the assumption that waker and wakee share cache-hot data (a game's main thread handing work to a render or audio thread, a pipe or futex hand-off). Kernel source describes it as improving cache locality; it was off by default for years. It was switched on in the scheduler tree in Nov 2025 and off again in Jan 2026, because databases and Java servers became slower; releases ship with it off. Try it for a game only when a measurement on this machine shows a gain.",
       Kind::Bool, NO, Target::SchedFeature("NEXT_BUDDY"))),
     dbg(t("sched.feat_run_to_parity", "Scheduler", "RUN_TO_PARITY (debugfs)",
       "Wakeup preemption is inhibited until the running task has reached its zero-lag point or used up its slice (default on); tasks with a shorter slice may still cancel it (PREEMPT_SHORT). On = fewer preemptions and context switches, better throughput; off = every eligible wakeup may preempt at once, lower worst-case wake-up latency, more switches. Leave on unless you are chasing a specific latency spike.",
@@ -1094,8 +1112,8 @@ pub const TUNABLES: &[Tunable] = &[
       "Scheduling domain PKG, covering the whole package, i.e. balancing between cache domains (CCDs). How many times longer the balance interval is stretched while the CPU is busy. Stock 16. Lower = busy CPUs are re-balanced more often, higher = a busy CPU is left alone for longer. Applies to every CPU's PKG domain; the kernel rebuilds the domains on CPU hot-plug and cpuset changes, which resets the value. Present only when that level exists.",
       int(1, 255), NO, Target::SchedDomain("PKG", "busy_factor"))),
     t("wq.affinity_scope", "Scheduler", "Unbound workqueue affinity scope",
-      "Kernel 6.6+: how widely an unbound work item may travel from the CPU that queued it. cache (stock) = within the same L3 - on a two-CCD Ryzen the work stays on the die that asked for it, no cross-CCD cache traffic; smt / cpu = even closer (better locality, less work-conservation); numa / system = anywhere (best for spreading heavy work, worst locality). Use together with 'Unbound workqueue CPUs', which is a hard CPU mask; this row is only the locality preference inside that mask.",
-      Kind::Choice, Options::Fixed(&["cpu", "smt", "cache", "numa", "system"]), Target::File("/sys/module/workqueue/parameters/default_affinity_scope")),
+      "Kernel 6.6+: how widely an unbound work item may travel from the CPU that queued it. cache (stock before 7.1) = within the same L3 - on a two-CCD Ryzen the work stays on the die that asked for it, no cross-CCD cache traffic; cache_shard (stock since 7.1) = groups of at most cache_shard_size cores inside one L3, which keeps large L3 domains from sharing one worker pool lock; on a CCD with 8 cores it equals cache; smt / cpu = even closer (better locality, less work-conservation); numa / system = anywhere (best for spreading heavy work, worst locality). Use together with 'Unbound workqueue CPUs', which is a hard CPU mask; this row is only the locality preference inside that mask.",
+      Kind::Choice, Options::Special, Target::File("/sys/module/workqueue/parameters/default_affinity_scope")),
     t("wq.cpumask", "Scheduler", "Unbound workqueue CPUs",
       "Confines every unbound kernel workqueue (writeback, crypto, most filesystem background work) to the CPUs of one CCD, keeping that background work off whichever CCD the game runs on. Typical use: set this to 'frequency' (or whichever CCD is NOT hosting the game) while the Game launch tab's affinity points the game at 'cache'/the V-Cache CCD - filesystem/crypto work then physically cannot preempt or share L2/L3 with the game's threads. Pick 'all' to undo (kernel default spreads across every CPU). Only offered with 2+ CCDs; a single-CCD chip has nothing to confine work away from.",
       Kind::Choice, Options::Special, Target::WqCpumask),
@@ -2404,7 +2422,7 @@ pub const HOME_NETWORK: &[&str] = &[
     "net.tcp_slow_start_after_idle", "net.tcp_mtu_probing", "net.netdev_max_backlog", "net.tcp_notsent_lowat",
     "net.tcp_fastopen", "net.gro_flush_timeout", "net.napi_defer_hard_irqs", "net.busy_poll", "net.busy_read",
     "net.napi_threaded", "net.wifi_aql_enable", "net.wifi_aql_threshold", "net.wifi_napi_threaded",
-    "net.mt76_runtime_pm", "net.mt76_idle_timeout", "net.mt76_deep_sleep", "bt.conn_min_interval",
+    "bt.conn_min_interval",
     "bt.conn_max_interval", "net.netdev_budget", "net.netdev_budget_usecs", "net.dev_weight",
     "net.gro_normal_batch", "net.tcp_limit_output_bytes", "net.tcp_autocorking", "net.tcp_pacing_ss_ratio",
     "net.tcp_pacing_ca_ratio", "net.tcp_ecn", "net.rmem_max", "net.wmem_max",
@@ -2519,6 +2537,19 @@ fn wifi_set(f: &Path, data: &str) -> Result<(), String> {
 pub const WIRELESS_PM_LOCK: &str = "/etc/centurion/wireless-pm-lock";
 
 pub fn wireless_pm_locked() -> bool { crate::read_root_file(WIRELESS_PM_LOCK, 64).is_some() }
+
+/// Whether the master switch, when on, keeps this row from taking `value`: Wi-Fi power save altogether (the switch
+/// holds it off), the mt76 sleep switches only when they would be turned on.
+fn wireless_pm_holds(key: &str, value: &str) -> bool {
+    match key {
+        "net.wifi_power_save" => true,
+        "net.mt76_runtime_pm" | "net.mt76_deep_sleep" => bool_norm(value) == Some("1"),
+        _ => false,
+    }
+}
+
+/// `wireless_pm_holds` for the switch as it is now.
+pub fn wireless_pm_blocks(key: &str, value: &str) -> bool { wireless_pm_holds(key, value) && wireless_pm_locked() }
 
 /// The PCI function or USB device behind every Wi-Fi interface and Bluetooth controller.
 fn wireless_devs() -> Vec<PathBuf> {
@@ -3053,6 +3084,10 @@ fn f2fs_instances(root: &Path) -> Vec<PathBuf> {
     dirs.sort();
     dirs
 }
+/// `<volume>/<attr>` of every mounted F2FS volume whose kernel has the attribute.
+fn f2fs_all_files(root: &Path, attr: &str) -> Vec<PathBuf> {
+    f2fs_instances(root).into_iter().map(|d| d.join(attr)).filter(|p| p.is_file()).collect()
+}
 fn f2fs_slot_path(slot: usize, attr: &str) -> Vec<PathBuf> {
     let dirs = f2fs_instances(Path::new("/sys/fs/f2fs"));
     dirs.get(slot).map(|d| d.join(attr)).filter(|p| p.is_file())
@@ -3404,6 +3439,15 @@ pub fn write_scoped_storage(t: &Tunable, path: &Path, data: &str, expected: &Val
     Ok(())
 }
 
+/// F2FS answers EAGAIN while the volume is busy: up to three tries, 50 ms apart. Any other error is final.
+fn retry_busy(mut write: impl FnMut() -> Result<(), String>) -> Result<(), String> {
+    let busy = format!("(os error {})", libc::EAGAIN);
+    for _ in 0..2 {
+        match write() { Err(e) if e.contains(&busy) => std::thread::sleep(std::time::Duration::from_millis(50)), r => return r }
+    }
+    write()
+}
+
 /// Writes one tunable value to one concrete target, dispatching the targets
 /// that are not plain files. Everything else goes through write_checked.
 pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
@@ -3420,6 +3464,7 @@ pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
             write_checked(f, data)
         }
         Target::DirtyBytes { ratio, .. } if data.starts_with("ratio:") => write_checked(Path::new(ratio), &data[6..]),
+        Target::F2fsAll(_) => retry_busy(|| write_checked(f, data)),
         _ if f.file_name().is_some_and(|name| name == "energy_performance_preference") =>
             write_checked(f, epp_mode(data)),
         _ => write_checked(f, data),
@@ -3518,6 +3563,7 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
         Target::EthWol => eth_ifaces(),
         Target::NetIf(a) => net_if_files(Path::new("/sys/class/net"), a),
         Target::BtrfsDiscard(a) => btrfs_discard_files(Path::new("/sys/fs/btrfs"), a),
+        Target::F2fsAll(a) => f2fs_all_files(Path::new("/sys/fs/f2fs"), a).iter().filter_map(|p| canonical_in_sysfs(p)).collect(),
         Target::SchedDomain(level, a) => sched_domain_files(Path::new("/sys/kernel/debug/sched/domains"), level, a),
         // An NPU whose driver has no power modes is left out; one this user may not open stays (root can).
         Target::NpuMode => crate::npu::devices().into_iter()
@@ -3546,6 +3592,64 @@ fn epp_options(targets: &[PathBuf]) -> Vec<String> {
     choices
 }
 
+/// Workqueue affinity scopes, narrowest first.
+fn affinity_scopes(sharded: bool) -> Vec<String> {
+    ["cpu", "smt", "cache", "cache_shard", "numa", "system"].into_iter().filter(|v| sharded || *v != "cache_shard").map(str::to_owned).collect()
+}
+
+/// The steps between the named EPP values: (named value they follow, value, label).
+const EPP_STEPS: &[(&str, &str, &str)] = &[
+    ("performance", "64", "64 (close to performance)"),
+    ("performance", "96", "96 (close to balance_performance)"),
+    ("balance_performance", "160", "160 (between balance_performance and balance_power)"),
+];
+
+/// Whether every policy takes a number from 0 to 255 as EPP. amd-pstate (7.1+) says so with "custom" in its list
+/// (the word itself cannot be written); intel_pstate needs a CPU with HWP EPP. A list without balance_performance
+/// is that of a policy whose governor pins EPP: anything above 0 is refused there.
+fn raw_epp(targets: &[PathBuf]) -> bool {
+    let hwp_epp = || crate::cpuinfo_head().lines().any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hwp_epp"));
+    !targets.is_empty() && targets.iter().all(|p| {
+        let list = read(&p.with_file_name("energy_performance_available_preferences")).unwrap_or_default();
+        let has = |w: &str| list.split_whitespace().any(|o| o == w);
+        has("balance_performance")
+            && (has("custom") || (read(&p.with_file_name("scaling_driver")).as_deref() == Some("intel_pstate") && hwp_epp()))
+    })
+}
+
+/// (value, label) of an EPP row: the names every policy takes and, where numbers are taken, the steps in between.
+fn epp_choices(targets: &[PathBuf]) -> Vec<(String, String)> {
+    let raw = raw_epp(targets);
+    let mut out = Vec::new();
+    for name in epp_options(targets) {
+        let steps = EPP_STEPS.iter().filter(|(after, _, _)| raw && *after == name).map(|(_, v, l)| ((*v).to_owned(), (*l).to_owned()));
+        let steps: Vec<_> = steps.collect();
+        out.push((name.clone(), name));
+        out.extend(steps);
+    }
+    out
+}
+
+/// The name the driver gives an EPP number, else the number itself; None for anything that is no number up to 255.
+/// Written as a number a named value would read back as its name.
+fn epp_number(s: &str, intel: bool) -> Option<String> {
+    let n: u8 = s.parse().ok()?;
+    Some(match n {
+        0 => "performance".into(),
+        128 => "balance_performance".into(),
+        191 if !intel => "balance_power".into(),
+        192 if intel => "balance_power".into(),
+        255 => "power".into(),
+        n => n.to_string(),
+    })
+}
+
+/// A value for these EPP files that is no listed option: a number, where the driver takes numbers.
+fn epp_raw_value(targets: &[PathBuf], s: &str, intel: bool) -> Option<String> {
+    let v = epp_number(s, intel).filter(|_| raw_epp(targets))?;
+    (v.parse::<u8>().is_ok() || epp_options(targets).contains(&v)).then_some(v)
+}
+
 /// Live option list (value, label).
 pub fn options(t: &Tunable) -> Vec<(String, String)> {
     let same = |v: Vec<String>| v.into_iter().map(|s| (s.clone(), s)).collect();
@@ -3554,8 +3658,7 @@ pub fn options(t: &Tunable) -> Vec<(String, String)> {
         (Options::ListFile("energy_performance_available_preferences"), _) => {
             // Governors can differ between CCDs and even across policies in one CCD.
             // Offer only values accepted by every policy this row will change.
-            let targets = files(t);
-            same(epp_options(&targets))
+            epp_choices(&files(t))
         }
         (Options::ListFile(f), _) => {
             let p = policies().into_iter().next().map(|p| p.join(f));
@@ -3584,6 +3687,11 @@ pub fn options(t: &Tunable) -> Vec<(String, String)> {
             let mut v = zswap_compressors();
             if let Some(cur) = read(Path::new(p)) { if !cur.is_empty() && !v.contains(&cur) { v.push(cur); } }
             same(v)
+        }
+        (Options::Special, Target::File(p)) if p.ends_with("default_affinity_scope") => {
+            // An older kernel refuses cache_shard (EINVAL).
+            let sharded = Path::new(p).with_file_name("cache_shard_size").is_file() || read(Path::new(p)).as_deref() == Some("cache_shard");
+            same(affinity_scopes(sharded))
         }
         (Options::Special, Target::File(p)) if p.ends_with("tcp_congestion_control") => {
             // Loaded algorithms, plus bbr when its module exists (writing it autoloads it).
@@ -3889,7 +3997,10 @@ pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> {
         Kind::Choice => {
             let s = if matches!(t.target, Target::WqCpumask | Target::Irq | Target::CcdPark | Target::DeviceIrq(_) | Target::NetQueueMask(_)) { canonical_ccd(&s) } else { s };
             let opts = options(t);
-            if opts.iter().any(|(v, _)| *v == s) { Ok(s) } else {
+            let raw = || if matches!(t.options, Options::ListFile("energy_performance_available_preferences")) {
+                epp_raw_value(&files(t), &s, cpu_vendor() == Vendor::Intel)
+            } else { None };
+            if opts.iter().any(|(v, _)| *v == s) { Ok(s) } else if let Some(v) = raw() { Ok(v) } else {
                 Err(format!("'{s}' is not offered here ({})", opts.iter().map(|o| o.0.as_str()).collect::<Vec<_>>().join(", ")))
             }
         }
@@ -4843,6 +4954,8 @@ mod tests {
             ("net.tcp_wmem_max", "network", 65_536, 1_073_741_824),
             ("vm.lowmem_reserve_ratio_dma32", "kernel", 16, 1024),
             ("nvme.temp_warn_c", "", 40, 95),
+            ("fs.f2fs_cp_interval_s", "", 10, 600),
+            ("fs.f2fs_wb_interval_ms", "", 100, 30_000),
         ] {
             let t = find(key).unwrap();
             assert_eq!(home(key), page);
@@ -5327,6 +5440,82 @@ mod tests {
         std::fs::write(handler.join("name"), "amd-pstate-epp-cpu1\n").unwrap();
         assert_eq!(baseline_value(epp, &paths[1]).as_deref(), Some("dynamic"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn epp_steps_only_where_the_driver_takes_numbers() {
+        let dir = std::env::temp_dir().join(format!("centurion-rawepp-{}", std::process::id()));
+        let paths: Vec<_> = (0..2).map(|i| dir.join(format!("policy{i}/energy_performance_preference"))).collect();
+        let list = |i: usize, names: &str| std::fs::write(paths[i].with_file_name("energy_performance_available_preferences"), names).unwrap();
+        for p in &paths { std::fs::create_dir_all(p.parent().unwrap()).unwrap(); }
+        let named = "default performance balance_performance balance_power power";
+        for i in 0..2 { list(i, &format!("{named} custom dynamic\n")); }
+        let values = |fs: &[PathBuf]| epp_choices(fs).into_iter().map(|(v, _)| v).collect::<Vec<_>>();
+        assert!(raw_epp(&paths));
+        assert_eq!(values(&paths), ["default", "performance", "64", "96", "balance_performance", "160", "balance_power", "power", "dynamic"]);
+        assert_eq!(epp_choices(&paths)[2].1, "64 (close to performance)");
+        let raw = |s: &str| epp_raw_value(&paths, s, false);
+        assert_eq!(raw("77").as_deref(), Some("77"));
+        assert_eq!(raw("0").as_deref(), Some("performance"));
+        assert_eq!(raw("128").as_deref(), Some("balance_performance"));
+        assert_eq!((raw("191").as_deref(), raw("192").as_deref()), (Some("balance_power"), Some("192")));
+        assert_eq!((epp_number("191", true).as_deref(), epp_number("192", true).as_deref()), (Some("191"), Some("balance_power")));
+        assert_eq!(raw("255").as_deref(), Some("power"));
+        for bad in ["256", "-1", "custom", "performance"] { assert_eq!(raw(bad), None, "{bad}"); }
+        // One policy that takes names only, or whose governor pins EPP: names only for the row.
+        for other in [named, "performance custom"] {
+            list(1, other);
+            assert!(!raw_epp(&paths), "{other}");
+            assert!(values(&paths).iter().all(|v| v.parse::<u8>().is_err()), "{other}");
+            assert_eq!(epp_raw_value(&paths, "77", false), None);
+        }
+        assert!(!raw_epp(&[]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn affinity_scope_offers_shards_only_where_the_kernel_has_them() {
+        assert_eq!(affinity_scopes(true), ["cpu", "smt", "cache", "cache_shard", "numa", "system"]);
+        assert_eq!(affinity_scopes(false), ["cpu", "smt", "cache", "numa", "system"]);
+    }
+    #[test]
+    fn wireless_switch_holds_adapter_sleep_only_when_turned_on() {
+        for v in ["0", "1", "off"] { assert!(wireless_pm_holds("net.wifi_power_save", v)); }
+        for k in ["net.mt76_runtime_pm", "net.mt76_deep_sleep"] {
+            assert!(wireless_pm_holds(k, "1") && wireless_pm_holds(k, "true") && !wireless_pm_holds(k, "0"), "{k}");
+        }
+        assert!(!wireless_pm_holds("net.mt76_idle_timeout", "1") && !wireless_pm_holds("vm.swappiness", "1"));
+    }
+    #[test]
+    fn f2fs_rows_cover_every_volume_that_has_the_attribute() {
+        let root = std::env::temp_dir().join(format!("centurion-f2fsall-{}", std::process::id()));
+        for (vol, files) in [("dm-0", &["free_segments", "cp_interval", "cache_wb_interval"][..]), ("nvme0n1p3", &["free_segments", "cp_interval"]),
+                             ("features", &["cp_interval"])] {
+            std::fs::create_dir_all(root.join(vol)).unwrap();
+            for f in files { std::fs::write(root.join(vol).join(f), "60\n").unwrap(); }
+        }
+        assert_eq!(f2fs_all_files(&root, "cp_interval"), [root.join("dm-0/cp_interval"), root.join("nvme0n1p3/cp_interval")]);
+        assert_eq!(f2fs_all_files(&root, "cache_wb_interval"), [root.join("dm-0/cache_wb_interval")]);
+        assert!(f2fs_all_files(&root, "nothing").is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+        let t = find("fs.f2fs_cp_interval_s").unwrap();
+        assert!(!scoped_storage(t) && !bound_storage(t));
+    }
+    #[test]
+    fn a_busy_volume_is_tried_three_times() {
+        let tries = |errno: i32, ok_at: usize| {
+            let mut n = 0;
+            let r = retry_busy(|| { n += 1; if n == ok_at { Ok(()) } else { Err(format!("/sys/x: {}", std::io::Error::from_raw_os_error(errno))) } });
+            (n, r.is_ok())
+        };
+        assert_eq!(tries(libc::EAGAIN, 3), (3, true));
+        assert_eq!(tries(libc::EAGAIN, 9), (3, false));
+        assert_eq!(tries(libc::EINVAL, 2), (1, false));
+    }
+    #[test]
+    fn normal_rcu_waits_shadow_expedited_ones() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(shadowed(&m(json!({"kernel.rcu_normal": "1", "kernel.rcu_expedited": "1"}))), [("kernel.rcu_expedited", "kernel.rcu_normal")]);
+        assert!(shadowed(&m(json!({"kernel.rcu_normal": "0", "kernel.rcu_expedited": "1"}))).is_empty());
+        assert_eq!(TUNABLES.len(), 362);
     }
     #[test]
     fn column_and_nvme_rows_change_only_their_number() {

@@ -618,6 +618,16 @@ journal, so the run measured an EPP change and later runs started from another
 EPP than the reference. Rows an older version logged for these keys stay in the
 model as context; they never decide the key (the goal's rule does).
 
+**One EPP for both dies.** On a CPU with two CCDs the global EPP row is hidden and the
+CCD rows are roles, so EPP was never measured there. `cpu.epp_dies` is a measurement key
+without a row of its own (like `launch.slice_us`): it writes one value to both CCD rows,
+and every run of the session starts from its reference on both. Values: performance, 64
+(only where the driver takes numbers: amd-pstate since 7.1, intel_pstate with HWP EPP),
+balance_performance, balance_power, power. It is skipped while a governor is
+`performance` or dynamic EPP is on. Autotune lets a measured value replace the goal's rule
+only when the rule's own value was measured too and loses by the margin; while gaming on an
+X3D part only the V-Cache die changes, the frequency die keeps its role.
+
 **Design, not a queue.** The old flow measured one knob at a time (`ref, c1 … cn,
 ref`), so every effect rested on two or three runs, interactions were never
 seen, and a change had to prove itself alone. The default mode is a
@@ -758,7 +768,8 @@ pays a stability cost of 0.25 × the stability weight (a price, not a ban).
 
 **THP.** Tested as its own family: the `thp` group (enabled never / madvise /
 always, each with or without 16–64 KiB mTHP), `thp.defrag`, `thp.shmem_enabled`
-and the 128 KiB – 1 MiB mTHP sizes as separate knobs, idle and loaded. The heap
+and the 128 KiB – 1 MiB mTHP sizes as separate knobs, idle and loaded, and so is
+`thp.mthp_shmem_64k` (within_size / never; `always` wastes memory this probe cannot see). The heap
 probe (a disposable child, 2 MiB-aligned heaps) measures what THP changes:
 sparse-heap footprint (bloat), fault latency and huge-page coverage of a plain
 heap, dependent random loads over a plain heap (TLB reach programs get without
@@ -1157,7 +1168,19 @@ picks it; a shallow cap with a real measured latency gain can still win for gami
 | `mm.lru_gen_min_ttl` | scored against OOM risk; with the default weights it stays off |
 | `vm.compaction_proactiveness`, `vm.vfs_cache_pressure` | scored; at least one defrag path stays on with THP `always` |
 
+## Scheduler defaults
+
+- `sched.feat_next_buddy` has no rule: the kernel switched it on in Nov 2025 and off again in
+  Jan 2026, and releases ship with it off. Only a measurement turns it on.
+- `wq.affinity_scope` goes back to the kernel's default: `cache_shard` since 7.1, `cache` before.
+- `kernel.rcu_expedited` left at 1 is set to 0, unless `rcupdate.rcu_expedited` is on the kernel
+  command line: then it is your choice and only noted. `kernel.rcu_normal` is manual.
+
 ## Storage
+
+F2FS: power saving sets the checkpoint interval to 120 s (stock 60) and, on kernel 7.4+, the
+metadata writeback to 15 s (stock 5). Both are estimates; a crash can lose up to about 2 min of
+work no program synced. Other goals leave them alone.
 
 Without a signature: flash-only machines get `none`, a spinning disk
 `bfq`/`mq-deadline`; read-ahead 256 KiB for gaming, 512 KiB (2 MiB on a
@@ -1170,7 +1193,9 @@ queue depth × throttling × dirty window), weighed by the storage weight.
 ## Devices
 
 Runtime PM, ASPM, USB autosuspend, NVMe APST, HDA power save, Wi-Fi power save
-and suspend mode are scored with a stability cost.
+and suspend mode are scored with a stability cost. On MediaTek adapters (mt76) gaming turns runtime PM
+and deep sleep off and power saving turns them on (estimates, not measured; other goals leave them
+alone). The wireless power-management switch keeps them from being turned on.
 
 **Suspend mode leans towards s2idle.** It is the path current laptop firmware and drivers are
 validated on and it resumes in about a second; S3 (`deep`) saves drain but its firmware path is

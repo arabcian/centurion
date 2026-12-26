@@ -2549,6 +2549,15 @@ bool OptimizeTab::editable(const Row &r) const {
     return (studio_ || unlock::Manager::instance().unlocked()) && r.available && r.shadowedBy.isEmpty();
 }
 
+/// A plain number from 0 to 255 for an EPP row whose driver takes numbers (it then offers the steps in between).
+static bool rawEpp(const auto &r, const QString &v) {
+    if (r.kind != QLatin1String("choice") || !r.key.startsWith(QLatin1String("cpu.epp"))
+        || std::none_of(r.options.begin(), r.options.end(), [](const auto &o) { return o.value == QLatin1String("64"); })) return false;
+    bool ok = false;
+    const uint n = v.toUInt(&ok);
+    return ok && n <= 255 && QString::number(n) == v;
+}
+
 bool OptimizeTab::validFor(const Row &r, const QString &v) {
     if (v.isEmpty() || !r.available) return false;
     if (r.kind == "int") {
@@ -2558,7 +2567,7 @@ bool OptimizeTab::validFor(const Row &r, const QString &v) {
     }
     if (r.kind == "bool") return v == "1" || v == "0";
     // debugfs choice rows are Fixed lists; the kernel has the last word.
-    return std::any_of(r.options.begin(), r.options.end(), [&](const Option &o) { return o.value == v; });
+    return std::any_of(r.options.begin(), r.options.end(), [&](const Option &o) { return o.value == v; }) || rawEpp(r, v);
 }
 
 QStringList OptimizeTab::narrower(const QString &key) const {
@@ -2607,9 +2616,10 @@ bool OptimizeTab::setEditorValue(Row &r, const QString &v0) {
         return true;
     }
     if (r.combo) {
-        const int i = r.combo->findData(v);
-        if (i < 0) return false;
         const QSignalBlocker b(r.combo);
+        int i = r.combo->findData(v);
+        if (i < 0 && rawEpp(r, v)) { i = r.combo->count(); r.combo->addItem(v, v); }
+        if (i < 0) return false;
         r.combo->setCurrentIndex(i);
         return true;
     }

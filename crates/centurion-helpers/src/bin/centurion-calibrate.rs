@@ -71,7 +71,7 @@
 //! Optimizations → Restore originals first.
 #![allow(clippy::type_complexity, clippy::too_many_arguments)]
 
-use centurion_helpers::autotune::{Goal, Weights, MARGIN};
+use centurion_helpers::autotune::{Goal, Weights, EPP_DIES, EPP_DIES_KEY, MARGIN};
 use centurion_helpers::field::t_crit;
 use centurion_helpers::bench;
 use centurion_helpers::calib::{self, Benches, Calibration, Metric, Objective, Phase, Row, Sample};
@@ -352,6 +352,7 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
             bench::PROBE_SLICE_US.store(value.parse().map_err(|_| "bad slice")?, Ordering::SeqCst);
             Ok(())
         }
+        EPP_DIES_KEY => EPP_DIES.iter().try_for_each(|k| j.set(k, value)),
         "thp" => {
             let (mode, mthp) = value.split_once('+').map_or((value, false), |(m, _)| (m, true));
             j.set("thp.enabled", mode)?;
@@ -372,6 +373,19 @@ fn reset_probe_state() {
     bench::PROBE_SLICE_US.store(0, Ordering::SeqCst);
 }
 
+/// Live EPP of both CCDs.
+fn dies_epp() -> Option<[String; 2]> {
+    let cur = |k: &str| tune::find(k).and_then(tune::current);
+    Some([cur(EPP_DIES[0])?, cur(EPP_DIES[1])?])
+}
+
+/// Why one EPP for both CCDs cannot be measured now (None = it can). `governors`: of the two CCD rows.
+fn dies_epp_blocked(governors: [Option<String>; 2], dynamic_epp: Option<String>) -> Option<&'static str> {
+    if governors.iter().any(|g| g.as_deref() == Some("performance")) { return Some("governor 'performance' pins EPP: set powersave first"); }
+    if dynamic_epp.as_deref() == Some("enabled") { return Some("dynamic EPP is on: the kernel owns EPP"); }
+    None
+}
+
 /// Live value of a group, as one of its labels. A Storage row whose disks disagree ("mixed",
 /// e.g. a USB stick next to the NVMe drives) takes the value of the disk the suite measures.
 fn live_label(key: &str, disk: Option<&str>) -> Option<String> {
@@ -386,6 +400,8 @@ fn live_label(key: &str, disk: Option<&str>) -> Option<String> {
     match key {
         "vm.dirty" => Some("1".into()),
         "launch.slice_us" => Some("0".into()),
+        // CCDs that differ have no value of their own: the runs start from this one (`Runner::base`).
+        EPP_DIES_KEY => Some(match dies_epp()? { [a, b] if a == b && a != "mixed" => a, _ => "balance_performance".into() }),
         "thp" => {
             let m = cur("thp.enabled")?;
             if m != "always" && m != "madvise" && m != "never" { return None; }
@@ -696,6 +712,14 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
     let mut keys: Vec<(String, &'static str)> = vec![("vm.dirty".into(), "Memory"), ("thp".into(), "Memory")];
     if tune::slice_supported() { keys.push((centurion_helpers::autotune::SLICE_KEY.into(), "Scheduler")); }
     else { skipped.push((centurion_helpers::autotune::SLICE_KEY.into(), "slice request needs EEVDF on 6.12+ (not sched_ext / Project C)".into())); }
+    // One chip-wide EPP on a multi-CCD CPU: the global row is hidden there and the CCD rows are roles.
+    if tune::ccx_groups().len() > 1 && EPP_DIES.iter().all(|k| tune::find(k).is_some_and(|t| !tune::files(t).is_empty())) {
+        let cur = |k: &str| tune::find(k).and_then(tune::current);
+        match dies_epp_blocked([cur("cpu.governor_ccd0"), cur("cpu.governor_ccd1")], cur("cpu.dynamic_epp")) {
+            Some(why) => skipped.push((EPP_DIES_KEY.into(), why.into())),
+            None => keys.push((EPP_DIES_KEY.into(), "CPU")),
+        }
+    }
     let scx_active = centurion_helpers::scx::active();
     for t in tune::TUNABLES {
         if scx_active && centurion_helpers::scx::fair_key(t.key) {
@@ -753,6 +777,12 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             "thp" => vec!["never".into(), "madvise".into(), "always".into(), "madvise+mthp".into(), "always+mthp".into()],
             _ => calib::override_values(&key, &reference, ram / 1024).or_else(|| t.map(|t| calib::generic_values(&t.kind, &reference, &opts))).unwrap_or_default(),
         };
+        // No row of its own: what both CCD rows offer.
+        if key == EPP_DIES_KEY {
+            let mut both = EPP_DIES.iter().filter_map(|k| tune::find(k)).map(|t| tune::options(t).into_iter().map(|(v, _)| v).collect::<Vec<_>>());
+            opts = both.next().unwrap_or_default();
+            for other in both { opts.retain(|o| other.contains(o)); }
+        }
         let mut values = Vec::new();
         for v in raw {
             let vs = if v == "@wsf" {
@@ -761,6 +791,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             } else { vec![v] };
             for x in vs {
                 if t.is_some_and(|t| t.kind == tune::Kind::Choice) && !opts.is_empty() && !opts.contains(&x) { continue; }
+                if key == EPP_DIES_KEY && !opts.contains(&x) { continue; }
                 // Outside the key's own range: refused later, in the middle of a run.
                 if let (Some(tune::Kind::Int { min, max }), Ok(n)) = (t.map(|t| &t.kind), x.parse::<i64>()) { if !(*min..=*max).contains(&n) { continue; } }
                 if x != reference && !values.contains(&x) { values.push(x); }
@@ -2413,9 +2444,10 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let heat_f = Factor { key: "ctx.heat".into(), reference: "cool".into(), values: vec!["hot".into()] };
     let design_factors = |fs: &[Factor], refused: &[(String, String)]| -> Vec<Factor> { let mut v = writable(fs, refused); if heat { v.push(heat_f.clone()); } v };
     // vm.dirty's reference is window "1" (what autotune reads it as), not the live limits: every run of
-    // this phase starts from it, so the reference runs are what the label says.
+    // this phase starts from it, so the reference runs are what the label says. The same for one EPP on both
+    // CCDs, whose live values may differ.
     let dirty_ok = tune::find("vm.dirty_bytes").is_some_and(|t| !tune::files(t).is_empty());
-    rn.base = factors.iter().filter(|f| f.key == "vm.dirty" && dirty_ok).map(|f| (f.key.clone(), f.reference.clone())).collect();
+    rn.base = factors.iter().filter(|f| (f.key == "vm.dirty" && dirty_ok) || f.key == EPP_DIES_KEY).map(|f| (f.key.clone(), f.reference.clone())).collect();
     let cost = run_cost_hint(cal, phase, &rn.c.cx, est_secs(phase, bs, rn.c.scale).max(1.0));
     let heat_secs = rn.c.heat_secs;
     let run_cost = move |c: &Cfg| cost + if is_hot(c) { heat_secs } else { 0.0 };
@@ -4301,7 +4333,9 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     // drifted from it (a new kernel default, a tool) would turn every row into a measurement against
     // another baseline under the old labels.
     let drifted: Vec<String> = cal.refs.keys().filter(|k| !calib::io_key(k) && !calib::dev_key(k))
-        .filter(|k| match (live_label(k, ctx.disk.as_deref()), cal.ref_for(k, &ctx.cx)) { (Some(v), Some(r)) => v != r, _ => false })
+        .filter(|k| match (live_label(k, ctx.disk.as_deref()), cal.ref_for(k, &ctx.cx)) { (Some(v), Some(r)) => v != r, _ => false }
+            // Here the reference runs are the live state: CCDs that differ are no single value.
+            || (*k == EPP_DIES_KEY && dies_epp().is_some_and(|[a, b]| a != b)))
         .cloned().collect();
     // The main phase: idle, or load (under the memory ballast, like the design's load phase).
     let main = if load { Phase::Load } else { Phase::Idle };
@@ -5324,6 +5358,17 @@ mod tests {
         assert!(!dependency_due(true, true, 0, 1, true));
         assert!(!dependency_due(true, false, DEPENDENCY_LIMIT, 1, true));
         assert!(!dependency_due(true, false, 0, 1, false));
+    }
+
+    #[test]
+    fn one_epp_for_both_dies_waits_for_a_governor_that_leaves_it_free() {
+        let g = |a: &str, b: &str| [Some(a.to_owned()), Some(b.to_owned())];
+        assert_eq!(dies_epp_blocked(g("powersave", "powersave"), Some("disabled".into())), None);
+        assert_eq!(dies_epp_blocked(g("powersave", "powersave"), None), None);
+        assert!(dies_epp_blocked(g("powersave", "performance"), None).unwrap().contains("pins EPP"));
+        assert!(dies_epp_blocked(g("powersave", "powersave"), Some("enabled".into())).unwrap().contains("dynamic EPP"));
+        assert_eq!(calib::override_values(EPP_DIES_KEY, "balance_performance", 0).unwrap(), ["performance", "64", "balance_power", "power"]);
+        assert_eq!(calib::group_of(EPP_DIES_KEY, "CPU"), "cpu");
     }
 
     /// The probes' slice request is not a file the journal restores: every run starts from the reference
