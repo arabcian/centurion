@@ -13534,6 +13534,50 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
     <context>
         <name>GpuStressBox</name>
         <message>
+            <source>Checked compute passes: %1</source>
+            <translation>Doğrulanmış hesaplama turu: %1</translation>
+        </message>
+        <message>
+            <source>VRAM · %1</source>
+            <translation>VRAM · %1</translation>
+        </message>
+        <message>
+            <source>Combined profiles reserve memory for compute and interleave checked GPU work with VRAM passes. They may allocate less VRAM.</source>
+            <translation>Birleşik profiller hesaplama için bellek ayırır ve doğrulanan GPU işlerini VRAM turlarıyla dönüşümlü yürütür. Daha az VRAM ayırabilirler.</translation>
+        </message>
+        <message>
+            <source>Combined · Droop-FMA</source>
+            <translation>Birleşik · Droop-FMA</translation>
+        </message>
+        <message>
+            <source>Combined · Power</source>
+            <translation>Birleşik · Güç</translation>
+        </message>
+        <message>
+            <source>Verify and invert</source>
+            <translation>Doğrula ve tersle</translation>
+        </message>
+        <message>
+            <source>Patterns (default)</source>
+            <translation>Desenler (varsayılan)</translation>
+        </message>
+        <message>
+            <source>VRAM load</source>
+            <translation>VRAM yükü</translation>
+        </message>
+        <message>
+            <source>VRAM throughput is %1% below the previous comparable run. This is a warning, not a test failure.</source>
+            <translation>VRAM işlem hızı önceki karşılaştırılabilir testten %1% düşük. Bu bir uyarıdır, test hatası değildir.</translation>
+        </message>
+        <message>
+            <source>VRAM payload: %1 GB/s</source>
+            <translation>VRAM test verisi: %1 GB/s</translation>
+        </message>
+        <message>
+            <source>Active window: %1</source>
+            <translation>Etkin ölçüm aralığı: %1</translation>
+        </message>
+        <message>
             <source>Core · %1</source>
             <translation>Çekirdek · %1</translation>
         </message>
@@ -15472,6 +15516,18 @@ iki katıdır: burada 1500 olan orada 3000 görünür. Bir kez yazılır.</trans
     </context>
     <context>
         <name>UndervoltDialog</name>
+        <message>
+            <source>The curve in use has only weak test evidence.</source>
+            <translation>Kullanımdaki eğri için yalnız zayıf test kanıtı var.</translation>
+        </message>
+        <message>
+            <source>Weak pass (%1 min)</source>
+            <translation>Zayıf geçiş (%1 dk)</translation>
+        </message>
+        <message>
+            <source>This pass has insufficient verified duration, coverage or observation. It is history only; run the complete Mix before lowering voltage.</source>
+            <translation>Bu geçişin doğrulanmış süresi, kapsamı veya gözlemi yetersiz. Yalnız geçmiş kaydıdır; gerilimi düşürmeden önce tam karma testi çalıştırın.</translation>
+        </message>
         <message>
             <source>Undervolt planner</source>
             <translation>Undervolt planlayıcı</translation>

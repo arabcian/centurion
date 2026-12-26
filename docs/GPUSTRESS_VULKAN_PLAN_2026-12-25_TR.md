@@ -240,3 +240,16 @@ K3 karşılaştırması aynı başlangıç, çağrı sayısı ve toplam FMA adı
 **Uygulama:** power-1/2/4, power-mem64/256 ve droop-fma-control/barrier/fma ayrı yüklerdir. GUI seçim ve sonuç kaydı, CLI parametreleri ve tamamlanan iş sayaçları bulunur. Mix ağırlıkları ve suite 3 değişmedi. Gerçek kartta güç/gerilim kabulü, eşit iş şekliyle A/B/C karşılaştırması ve otomatik aday seçimi açık kalır.
 
 **Yama incelenirken değiştirilenler (2026-12-26):** Her yükün en az bir kez çalışması, süre dolsa da korunur; yoksa Intel voltaj aramasının kısa testleri başarısız sayılırdı. Tek deney yükünün geçmesi planlayıcıda kanıt sayılmaz, hata bulması sayılır. Hiç eğri yazılmamış ya da yarım satır kalmış günlük, eğrinin değiştiği anlamına gelmez. Elle verilen `--rounds`, ölçülen süreye göre 250 ms sınırına sığıyorsa çalışır.
+
+## A4–A7 ve A9 takip değişikliği
+
+A4: AMD/Intel PCI'ye bağlı salt-okunur telemetri, etkin çalışma durumu kontrolü ve Intel enerji farkı; A5: ayrı bellek saat örnekleri; A6: tamamlanan mantıksal VRAM trafiği, aynı koşullara yakın geçmişle karşılaştırma ve yalnız uyarı; A7: örnek satır sınırından bağımsız tüm raporlanan hata sözcükleri için bit histogramı, tek bit oranına temel sayı ve adres sınırları. A9: eksik süre/kapsam/ölçüm içeren geçiş sadece geçmiş olarak görünür, daha düşük voltaj önerisini desteklemez. Kesin başarısızlıklar önceliklidir. Ölçütler GPUSTRESS.md'de; gerçek kart doğrulaması ve sonraki fazların yeni çekirdekleri açık kalır.
+
+
+## V1 ve V4 takip uygulaması
+
+V1: `vram --vram-profile invert` tek ilk doldurmadan sonra okuma + doğrulama + beklenen değerin tersini yazma işlemlerini birleştirir. Sonraki tur ters sırada doğrular; iki tam doğrulanmış tur olmadan geçiş verilmez. Eski beş desen varsayılan kalır.
+
+V4: `combo-power` ve `combo-droop` hesap yükünün belleğini önce ayırır, kalan bütçede VRAM'i doldurur, aynı Vulkan kuyruğunda uçuşta iş bırakmadan FMA/parçalı VRAM işlerini dönüşümlü yürütür. Tam VRAM turu ve hesap turu olmadan geçiş yoktur. Eşzamanlı çalıştığı veya daha çok güç/ısı ürettiği iddia edilmez; gerçek kart kabul ölçümü açıktır. V1 hız karşılaştırması da gerçek kartta yapılacaktır.
+
+**A4–A7/A9, V1, V4 yaması incelenirken değiştirilenler (2026-12-26):** i915 saat dosyaları PCI aygıtında değil DRM kart düğümündedir, oradan okunur. VRAM hız karşılaştırması eğri günlüğünün hiç olmamasını dışlama sebebi saymaz (`curve_unchanged` yeter). Aynı boyuttaki birkaç yavaş gönderim deney yükünü bir kez yarıya indirir ve sonraki ölçüm yeniden büyütebilir; önceden üst üste yarılanıp küçük kalıyordu (RTX 5080'de `power-4` 8,8 ms'ye düşmüştü).

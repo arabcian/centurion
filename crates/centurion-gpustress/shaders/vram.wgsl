@@ -7,13 +7,18 @@ struct Params {
     seed: u32,     // the pass number
     base: u32,     // global index of the first word of this dispatch's slice of a chunk, low 32 bits
     words: u32,    // words in the slice
-    phase: u32,    // solid only: 0 = the pass's value, 1 = its inverse
+    phase: u32,    // solid: 0/1; fused verify/invert: 2 = original, 3 = complement
     base_hi: u32,  // the same index, high 32 bits
     offset: u32,   // where the slice starts in the chunk, in words
 }
 // count of all mismatches, then the first 16 as (global word index, expected, actual), then the high 32 bits
 // of those 16 indices: one submission covers many chunks, so the host cannot tell them from the chunk
-struct Found { count: atomic<u32>, first: array<u32, 48>, high: array<u32, 16> }
+// Shared region ABI: first 16 examples, 32 bit counters and word-index bounds.
+struct Found {
+    count: atomic<u32>, first: array<u32, 48>, high: array<u32, 16>,
+    bits: array<atomic<u32>, 32>, single: atomic<u32>,
+    min_lo: atomic<u32>, max_lo: atomic<u32>, min_hi: atomic<u32>, max_hi: atomic<u32>,
+}
 
 @group(0) @binding(0) var<storage, read_write> data: array<u32>;
 var<push_constant> p: Params;
@@ -70,10 +75,23 @@ fn verify(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: ve
     for (var j = 0u; j < 4u; j++) {
         let lo = p.base + first + j;
         let hi = high(lo);
-        let want = value(lo, hi);
+        let initial = value(lo, hi);
+        let want = select(initial, ~initial, p.phase == 3u);
         let got = data[p.offset + first + j];
         if got != want {
             let slot = atomicAdd(&found.count, 1u);
+            let diff = want ^ got;
+            if countOneBits(diff) == 1u { atomicAdd(&found.single, 1u); }
+            var remaining = diff;
+            while remaining != 0u {
+                let bit = firstTrailingBit(remaining);
+                atomicAdd(&found.bits[bit], 1u);
+                remaining &= remaining - 1u;
+            }
+            atomicMin(&found.min_lo, lo);
+            atomicMax(&found.max_lo, lo);
+            atomicMin(&found.min_hi, hi);
+            atomicMax(&found.max_hi, hi);
             if slot < 16u {
                 found.first[slot * 3u] = lo;
                 found.high[slot] = hi;
@@ -81,5 +99,6 @@ fn verify(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: ve
                 found.first[slot * 3u + 2u] = got;
             }
         }
+        if p.phase >= 2u { data[p.offset + first + j] = ~want; }
     }
 }

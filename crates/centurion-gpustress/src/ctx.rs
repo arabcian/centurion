@@ -93,7 +93,52 @@ pub struct Buf {
 /// Index of word `i` of a region.
 pub fn word(region: usize, i: usize) -> usize { region * (REGION / 4) as usize + i }
 
+/// Counts every reported mismatch, independent of the 16 example slots.
+#[derive(Clone, Debug, Default)]
+pub struct ErrorStats {
+    pub words: u64, pub bits: [u64; 32], pub single: u64,
+    pub bounds: Option<(u64, u64)>, pub exact: bool,
+}
+
+impl ErrorStats {
+    pub fn add(&mut self, word: u64, expected: u32, got: u32) {
+        let diff = expected ^ got;
+        let mut one = Self { words: 1, single: u64::from(diff.count_ones() == 1),
+            bounds: Some((word, word)), exact: true, ..Self::default() };
+        for (bit, count) in one.bits.iter_mut().enumerate() { *count = u64::from((diff >> bit) & 1); }
+        self.merge(&one);
+    }
+    pub fn merge(&mut self, other: &Self) {
+        if other.words == 0 { return; }
+        self.exact = (self.words == 0 || self.exact) && other.exact;
+        self.words = self.words.saturating_add(other.words);
+        self.single = self.single.saturating_add(other.single);
+        for (a, b) in self.bits.iter_mut().zip(other.bits) { *a = a.saturating_add(b); }
+        self.bounds = match (self.bounds, other.bounds) {
+            (None, b) => b, (a, None) => a,
+            (Some((a, b)), Some((c, d))) => Some((a.min(c), b.max(d))),
+        };
+    }
+}
+
 impl Buf {
+    /// All result counters belong to the slot returned by its fence. Minima use a sentinel.
+    pub fn reset_findings(&self, region: usize) {
+        self.set(word(region, 0), 0);
+        for i in 65..=101 { self.set(word(region, i), if i == 98 || i == 100 { u32::MAX } else { 0 }); }
+    }
+    pub fn error_stats(&self, region: usize) -> ErrorStats {
+        let at = |i| self.get(word(region, i)) as u64;
+        let words = at(0);
+        if words == 0 { return ErrorStats::default(); }
+        ErrorStats {
+            words, bits: std::array::from_fn(|i| at(65+i)), single: at(97),
+            // Portable u32 atomics: separate high/low extrema give conservative enclosing
+            // bounds when the region crosses a 2^32-word boundary, exact otherwise.
+            bounds: Some(((at(100)<<32)|at(98), (at(101)<<32)|at(99))),
+            exact: at(100)==at(101),
+        }
+    }
     pub fn get(&self, i: usize) -> u32 {
         assert!(!self.ptr.is_null() && (i as u64) * 4 < self.size);
         // SAFETY: inside a mapped, coherent allocation; callers only touch regions of a slot that `wait` has returned.
@@ -371,6 +416,20 @@ mod tests {
         assert_eq!(free(8000, None), 6000);
     }
 
+    #[test]
+    fn error_statistics_merge_without_sample_cap() {
+        let mut full = ErrorStats::default();
+        for i in 0..200 { full.add(i, 0, 1 << (i%32)); }
+        let mut more = ErrorStats::default();
+        more.add(1<<33, 1, 2);
+        full.merge(&more);
+        assert_eq!(full.words, 201);
+        assert_eq!(full.single, 200);
+        assert_eq!(full.bits.iter().sum::<u64>(),202);
+        assert_eq!(full.bounds, Some((0,1<<33)));
+        assert!(full.exact);
+    }
+
     /// The atomics of the built modules are plain relaxed ones (see build.rs).
     #[test]
     fn shader_atomics_have_no_storage_class_semantics() {
@@ -383,13 +442,13 @@ mod tests {
             while i < w.len() {
                 match w[i] & 0xffff {
                     43 => { constants.insert(w[i + 2], w[i + 3]); }  // OpConstant
-                    234 => { atomics += 1; assert_eq!(constants.get(&w[i + 5]), Some(&0), "{name}"); }  // OpAtomicIAdd
+                    234 | 237 | 239 => { atomics += 1; assert_eq!(constants.get(&w[i + 5]), Some(&0), "{name}"); }  // OpAtomicIAdd
                     227..=242 => panic!("{name}: another atomic: check its semantics too"),
                     _ => {}
                 }
                 i += (w[i] >> 16) as usize;
             }
-            assert_eq!(atomics, 1, "{name}");
+            assert_eq!(atomics, 7, "{name}");
         }
     }
 

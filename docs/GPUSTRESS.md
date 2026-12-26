@@ -338,3 +338,47 @@ acceptance require controlled hardware measurements. Single-profile runs are
 suite 1 and are not equivalent to a complete suite-3 pass. The JSON start/end
 includes the experiment parameters; per-load completed passes report checked
 bytes and FMA operations (excluding calibration/reference and comparisons).
+
+
+### Additional evidence and telemetry (A4–A7, A9)
+
+- AMD amdgpu and Intel i915/xe use the selected PCI device's sysfs/hwmon attributes only where present and only when runtime status is active and vendor/driver identity matches. Intel energy-counter differences use monotonic sample time, reject resets and long gaps; unknown availability remains missing. This is a best-effort runtime-PM check, not an atomic guarantee against hardware state changes. No external privileged helper or writes.
+- NVIDIA uses NVML with memory clock type 2. AMD memory/core frequencies are converted from Hz to MHz. Intel clocks refer to the primary GT; unsupported sensor fields are omitted. `mem_mhz` is the loaded-window memory clock (native clock, not a derived effective data rate), with its own sample count. The separate active-window values are not represented as load-gated samples; this matters for drivers with no utilization sensor.
+- VRAM `progress` / `end` may include `gbps` and `traffic` (schema 1: completed logical read/write bytes, actual elapsed seconds, bandwidth in decimal GB/s, optional GPU-timestamp bandwidth only when all timings are valid). This is test payload throughput, not a DRAM hardware counter. The GUI compares only clean unchanged-curve tests, matching PCI, device, driver, exact allocation and requested duration, at least five complete passes and 60 seconds. A reduction of 5% or more is a warning only; cooling, competing workloads and driver scheduling can affect it.
+- `end.error_stats` contains per-pattern all reported wrong words, 32 XOR-bit counters, single-bit-word counts and word-index bounds, independent of the first-16 / 200-line example cap. Bounds are conservative when one result region spans multiple 2^32-word ranges; `bounds_exact` marks this limitation. CPU-sampled independent errors use the same summary. A lost or unfinished submission cannot report its unread results.
+- The undervolt planner treats weak passes as history, never authorization to lower voltage. A strong pass requires full suite-3 Mix, requested and active duration at least five minutes (two seconds scheduling tolerance), observed kernel log, unchanged curve and fully observed journal, full successful coverage with valid GPU timestamps, at least 40% of requested time in Classic, at least 3.5% in each other load and at least 70% total measured GPU time. These thresholds are conservative engineering choices, not proof of stability. Among comparable positive evidence, measured Classic time, total GPU time, duration and then recency decide which record is shown. A definitive failure outweighs passes; timeout alone stays inconclusive. An older Classic-only run can still be shown as weak evidence; the other single-load passes remain excluded from the planner. Incomplete trailing journal data does not by itself count as a curve change, but it rules out strong positive evidence.
+
+### VRAM alternatives (V1, V4)
+
+The default `vram` command still uses the original complete five-pattern fill/verify
+test. Select an alternative in the VRAM load selector or explicitly on the CLI:
+
+- `--vram-profile invert`: one full address-dependent pseudorandom fill, then each
+  sweep checks the expected value and writes its known complement in the same
+  dispatch. The next sweep reads that complement before writing back the original.
+  Chunk and slice order alternate forward/reverse; invocations within a Vulkan
+  workgroup are not globally ordered. The first fill is never repeated between
+  sweeps. A mismatch is recorded before repair. Passing requires at least two full
+  checked sweeps, including a check of the first inversion. This is a different
+  memory workload, not a replacement for the five patterns.
+- `--vram-profile combo-power` / `combo-droop`: allocate the checked FMA workload
+  (power-4 or droop-fma) first and subtract its reservation from the VRAM budget.
+  Allocate and fill the remaining requested VRAM share. Interleave one checked
+  compute submission with VRAM batches, no more often than every 250 ms after the
+  previous compute slice completes. Drain VRAM submissions before reusing command
+  slots; both loads share one queue and distinct buffers. The FMA workload is
+  calibrated before the active test and resized on overrun; VRAM keeps the normal
+  adaptive batch target. This is **interleaved**, not proof of simultaneous GPU
+  execution, power improvement or voltage droop. Passing requires a complete VRAM
+  pass and a completed checked compute slice. Insufficient memory or work coverage
+  is incomplete, and any reported mismatch is a failure.
+
+JSON start/end includes `vram_profile`; combined start also gives reserved payload
+bytes (a conservative estimate), and end reports the checked FMA workload in
+`loads` with its own passes, errors and FMA counts. Top-level `passes` are VRAM
+sweeps only. Traffic counts both the read and write of a fused sweep, and uses
+active wall time (not startup calibration). GPU-timestamp bandwidth counts only
+the completed VRAM submissions. A1 queue-depth rules and the 250 ms soft submission
+limit still apply. All-sensor power and throughput comparisons require real cards;
+the GUI compares only the same non-combined VRAM profile against its history.
+Combined results cannot establish a core-only stability pass in the Undervolt planner.

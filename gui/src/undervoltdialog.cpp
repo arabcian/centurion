@@ -208,7 +208,7 @@ void UndervoltDialog::fill() {
 QStringList UndervoltDialog::evidenceText(int row, QString *tip, const char **ink) const {
     QStringList out;
     if (row == applied_) { out << tr("in use now"); *ink = theme::FG; }
-    const Verdict &v = verdicts_[row];
+    const Verdict v = uvplan::judge(plans_[row], in_.evidence, in_.start, true);
     if (v.state == Verdict::State::Unknown) return out.isEmpty() ? QStringList{QStringLiteral("—")} : out;
     const Evidence &e = in_.evidence[v.evidence];
     const bool passed = v.state == Verdict::State::Passed;
@@ -219,7 +219,7 @@ QStringList UndervoltDialog::evidenceText(int row, QString *tip, const char **in
     if (e.kind == Evidence::Kind::Pass) {
         lines << tr("Passed a %1 minute core test, %2.").arg(e.seconds / 60).arg(when);
         if (!same) lines << tr("That curve asked for at least as much as this one.");
-        if (e.weak) lines << tr("That was an older version of the core test. Run it again: the test has changed since.");
+        if (e.weak) lines << tr("This pass has insufficient verified duration, coverage or observation. It is history only; run the complete Mix before lowering voltage.");
     } else {
         lines << (e.kind == Evidence::Kind::Crash ? tr("The machine went down during a core test, %1.").arg(when)
                   : e.kind == Evidence::Kind::Use ? tr("%1 GPU errors in %2 hours of use, the last %3.").arg(e.errors).arg(e.hours, 0, 'f', 1).arg(when)
@@ -234,7 +234,8 @@ QStringList UndervoltDialog::evidenceText(int row, QString *tip, const char **in
             lines << tr("The test ran below %1 MHz, so the voltage for that clock itself was hardly tried. Play something light as well.").arg(clock());
     }
     *tip = lines.join(QLatin1Char('\n'));
-    if (!same) out << (passed ? QStringLiteral("✓") : tr("✗ expected"));
+    if (passed && e.weak) out << tr("Weak pass (%1 min)").arg(e.seconds / 60);
+    else if (!same) out << (passed ? QStringLiteral("✓") : tr("✗ expected"));
     else if (passed) out << (e.mhz > 0 && e.watts > 0 ? QStringLiteral("✓ %1 MHz, %2 W").arg(qRound(e.mhz)).arg(qRound(e.watts)) : tr("✓ %1 min").arg(e.seconds / 60));
     else out << (e.kind == Evidence::Kind::Crash ? tr("✗ went down") : e.kind == Evidence::Kind::Use ? tr("✗ errors in use") : tr("✗ failed"));
     return out;
@@ -247,12 +248,12 @@ void UndervoltDialog::advise() {
         for (int i = in_.start; i < in_.applied.size(); ++i) if (in_.applied[i].y() > in_.base[i].y() + uvplan::TOLERANCE) return true;
         return false;
     }();
-    const Verdict inUse = uvplan::judge(in_.applied, in_.evidence, in_.start);
+    const Verdict inUse = uvplan::judge(in_.applied, in_.evidence, in_.start, true);
     const bool weak = inUse.state == Verdict::State::Passed && in_.evidence[inUse.evidence].weak;
     testFirst_ = in_.canTest && raised && (inUse.state == Verdict::State::Unknown || weak);
     next_->setText(testFirst_ ? tr("Open GPU test") : tr("Choose it"));
     if (testFirst_) {
-        strip_->say(Mark::Watch, weak ? tr("The curve in use now passed only an older core test.") : tr("The curve in use now has not been tested yet."), tr("Run the core test on it before you go lower."));
+        strip_->say(Mark::Watch, weak ? tr("The curve in use has only weak test evidence.") : tr("The curve in use now has not been tested yet."), tr("Run the core test on it before you go lower."));
         return;
     }
     const auto at = [this](int row) { return row >= 0 && row < steps_.size() ? mv(row) : QString(); };

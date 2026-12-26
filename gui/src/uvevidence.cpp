@@ -1,6 +1,7 @@
 #include "uvevidence.h"
 #include "gpustress.h"
 #include <cmath>
+#include <QRegularExpression>
 
 namespace uvevidence {
 
@@ -26,6 +27,45 @@ static std::optional<QVector<QPointF>> observedCurve(const QJsonObject &values,c
     }
     return out;
 }
+// A full suite is useful evidence only when all workloads actually completed sufficient work.
+// Host wait time is not GPU execution time. The thresholds are conservative engineering
+// requirements, not a statistical claim of stability; the user can still inspect weak runs.
+static void gradePass(uvplan::Evidence &e, const QJsonObject &r) {
+    const auto loads = r.value("test_loads").toObject();
+    const auto timing = r.value("submissions").toObject();
+    const bool gpuTimed = timing.value("timing").toString() == "gpu";
+    bool coverage = true;
+    double total = 0;
+    const double requested = r.value("requested_seconds").toDouble();
+    for (const auto *n : {"classic", "exact", "droop", "step"}) {
+        const auto load = loads.value(n).toObject();
+        const double seconds = gpuTimed ? load.value("gpu_s").toDouble() : 0;
+        const double valid = std::isfinite(seconds) && seconds > 0 ? seconds : 0;
+        if (QLatin1String(n) == QLatin1String("classic")) e.classicSeconds = valid;
+        total += valid;
+        const double minimum = QLatin1String(n) == QLatin1String("classic") ? requested*0.40 : requested*0.035;
+        if (load.value("passes").toInteger() <= 0 || !load.value("errors").isDouble() || load.value("errors").toInteger() != 0 || valid < minimum)
+            coverage = false;
+    }
+    e.gpuSeconds = total;
+    const double active = r.value("active_s").toDouble();
+    e.weak = r.value("suite").toInt() < gpustress::SUITE || r.value("test_load").toString() != "mix" ||
+        requested < 300 || r.value("seconds").toDouble() < requested-2 || active < requested-2 ||
+        r.value("kernel_log") != QJsonValue(true) || !r.value("curve_journal_verified").toBool() || !gpuTimed ||
+        timing.value("timing_invalid").toInteger(-1) != 0 || !timing.value("coverage_complete").toBool() ||
+        !coverage || total < requested*0.70 || total > active+2;
+}
+
+static QString pciAddress(const QString &pci) {
+    static const QRegularExpression pattern(QStringLiteral("^([0-9a-fA-F]{4,8}):([0-9a-fA-F]{2}):([0-9a-fA-F]{2}\\.[0-7])$"));
+    const auto m = pattern.match(pci);
+    bool ok=false;
+    if (!m.hasMatch()) return {};
+    const auto domain=m.captured(1).toUInt(&ok,16);
+    if (!ok) return {};
+    return QString::number(domain,16)+":"+m.captured(2).toLower()+":"+m.captured(3).toLower();
+}
+
 std::optional<uvplan::Evidence> fromTest(const QJsonObject &record, const Gpu &gpu, const QString &bootId) {
     using Kind = uvplan::Evidence::Kind;
     if (record.value(QStringLiteral("mode")).toString() != QLatin1String("core") || !record.value("curve_unchanged").toBool()) return std::nullopt;
@@ -35,18 +75,17 @@ std::optional<uvplan::Evidence> fromTest(const QJsonObject &record, const Gpu &g
         // One load alone is an experiment: it can show that a curve fails, not that it holds. `classic` was the whole
         // test once, and records from before the field have no name.
         const QString load = record.value(QStringLiteral("test_load")).toString();
-        if (!load.isEmpty() && load != QLatin1String("mix") && load != QLatin1String("classic")) return std::nullopt;
-        out.kind = Kind::Pass;
+        const bool contradiction = record.value("errors").toDouble()>0 || record.value("faults").toDouble()>0;
+        if (!contradiction && !load.isEmpty() && load != QLatin1String("mix") && load != QLatin1String("classic")) return std::nullopt;
+        out.kind = contradiction ? Kind::Fail : Kind::Pass;
     }
     else if (verdict == QLatin1String("fail")) out.kind = Kind::Fail;
     else if (verdict == QLatin1String("crashed") || (verdict == QLatin1String("running") && !bootId.isEmpty()
              && record.value(QStringLiteral("boot")).toString() != bootId)) out.kind = Kind::Crash;
     else return std::nullopt;
-    const auto address=[](const QString &pci){return pci.section(QLatin1Char(':'),-2).toLower();};
-    if (gpu.pci.isEmpty() || address(record.value("pci").toString())!=address(gpu.pci)) return std::nullopt;
-    out.weak = out.kind == Kind::Pass && (record.value(QStringLiteral("suite")).toInt() < gpustress::SUITE ||
-        record.value("seconds").toInt()<300 || record.value("seconds").toInt()<record.value("requested_seconds").toInt()-2 ||
-        record.value("kernel_log")==QJsonValue(false));
+    const auto address=pciAddress(gpu.pci);
+    if (address.isEmpty() || pciAddress(record.value("pci").toString())!=address) return std::nullopt;
+    if (out.kind == Kind::Pass) gradePass(out, record);
     const auto values = record.value(QStringLiteral("curve_values"));
     out.stock = record.value(QStringLiteral("curve")).toString() == QLatin1String("stock");
     if (!out.stock && !values.isObject()) return std::nullopt;

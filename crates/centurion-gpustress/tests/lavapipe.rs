@@ -46,6 +46,38 @@ fn end(lines: &[Value]) -> &Value {
 
 #[cfg(not(feature = "fault-inject"))]
 #[test]
+fn invert_and_combined_profiles_require_checked_parts() {
+    let Some(dev)=cpu_device() else { return };
+    for profile in ["invert","combo-power","combo-droop"] {
+        let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","15","--vram-profile",profile]);
+        let e=end(&lines);
+        assert_eq!(e["vram_profile"],profile);
+        assert_eq!((e["status"].as_str(),code),(Some("pass"),0),"{profile}: {lines:?}");
+        assert_eq!(e["errors"],0);
+        assert!(e["passes"].as_u64().unwrap()>=if profile=="invert" {2} else {1});
+        assert_eq!(e["coverage_complete"],true);
+        if profile.starts_with("combo-") {
+            let name=e["experiment"]["profile"].as_str().unwrap();
+            assert!(e["loads"][name]["passes"].as_u64().unwrap()>0);
+            assert!(e["loads"][name]["fma_operations"].as_u64().unwrap()>0);
+            assert_eq!(e["coverage_complete"],true);
+        }
+    }
+}
+
+#[cfg(feature = "fault-inject")]
+#[test]
+fn invert_fault_is_reported_before_repair() {
+    let Some(dev)=cpu_device() else { return };
+    let (lines,code,_)=run(&["vram","--device",&dev,"--percent","10","--seconds","15","--vram-profile","invert"]);
+    let e=end(&lines);
+    assert_eq!((e["status"].as_str(),code),(Some("fail"),1));
+    assert_eq!(e["error_stats"]["invert"]["wrong_words"],1);
+    assert_eq!(e["error_stats"]["invert"]["single_bit_words"],1);
+}
+
+#[cfg(not(feature = "fault-inject"))]
+#[test]
 fn vram_passes() {
     let Some(dev) = cpu_device() else { return };
     let (lines, code, _) = run(&["vram", "--device", &dev, "--percent", "10", "--seconds", "10"]);
@@ -55,6 +87,11 @@ fn vram_passes() {
     assert!(end(&lines)["passes"].as_u64().unwrap() > 0);
     assert_eq!(end(&lines)["errors"], 0);
     assert_measured(end(&lines));
+    let t = &end(&lines)["traffic"];
+    assert_eq!(t["schema"], 1);
+    assert!(t["written_bytes"].as_u64().unwrap() > 0 && t["read_bytes"].as_u64().unwrap() > 0);
+    assert!(t["gbps"].as_f64().unwrap() > 0.0);
+    assert_eq!(t["gbps"], end(&lines)["gbps"]);
 }
 
 #[cfg(feature = "fault-inject")]
@@ -74,6 +111,17 @@ fn vram_fault_is_found_once() {
     assert_eq!(errors[0]["actual"].as_str().unwrap(), format!("0x{flipped:08x}"));
     assert_eq!((errors[0]["pass"].as_u64(), errors[0]["pattern"].as_str()), (Some(3), Some("walk0")));
     assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("fail"), 1, Some(1)));
+    let stats = &end(&lines)["error_stats"]["walk0"];
+    assert_eq!(stats["wrong_words"], 1);
+    assert_eq!(stats["single_bit_words"], 1);
+    let bits = stats["bit_counts"].as_array().unwrap();
+    assert_eq!(bits.len(), 32);
+    assert_eq!(bits[0], 1);
+    assert!(bits[1..].iter().all(|b| *b == 0));
+    let index: u64 = word.parse().unwrap();
+    assert_eq!(stats["word_bounds"], serde_json::json!([index,index]));
+    assert_eq!(stats["bounds_exact"], true);
+
 }
 
 #[cfg(not(feature = "fault-inject"))]
@@ -171,6 +219,12 @@ fn faults_are_found_by_the_shader_and_by_the_cpu(load: &str, name: &str) {
     }).collect();
     assert_eq!(errors, [(3, name.to_string(), named("fault-inject: word ")), (5, format!("{name}_cpu"), named("fault-inject: sampled word "))], "{lines:?}");
     assert_eq!((end(&lines)["status"].as_str(), code, end(&lines)["errors"].as_u64()), (Some("fail"), 1, Some(2)));
+    let stats = &end(&lines)["error_stats"];
+    for key in [name.to_string(),format!("{name}_cpu")] {
+        assert_eq!(stats[&key]["wrong_words"],1);
+        assert_eq!(stats[&key]["bit_counts"].as_array().unwrap().len(),32);
+    }
+
 }
 
 #[cfg(feature = "fault-inject")]

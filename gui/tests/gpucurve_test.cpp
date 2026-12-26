@@ -837,8 +837,13 @@ static int planningWithTests(NvidiaTabTestAccess &a) {
         return values;
     };
     const auto record = [&](const QString &verdict, const QJsonObject &curve, qint64 t) {
+        // A complete mix: only that counts in favour of a curve.
+        const auto load = [](double gpu) { return QJsonObject{{"passes", 100}, {"gpu_s", gpu}, {"errors", 0}}; };
         return QJsonObject{{"mode", "core"}, {"device", "RTX A"}, {"pci", "0000:01:00.0"}, {"verdict", verdict}, {"seconds", 600}, {"t", t},
                            {"requested_seconds", 600}, {"curve_unchanged", true}, {"curve", "custom"}, {"suite", 3},
+                           {"test_load", "mix"}, {"active_s", 600}, {"kernel_log", true}, {"curve_journal_verified", true},
+                           {"submissions", QJsonObject{{"timing", "gpu"}, {"timing_invalid", 0}, {"coverage_complete", true}}},
+                           {"test_loads", QJsonObject{{"classic", load(350)}, {"exact", load(55)}, {"droop", load(110)}, {"step", load(40)}}},
                            {"curve_values", observed(curve)}, {"errors", verdict == QLatin1String("fail") ? 3 : 0}};
     };
     QDir(dir).mkpath(QStringLiteral("centurion"));

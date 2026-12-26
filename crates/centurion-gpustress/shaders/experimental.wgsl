@@ -6,7 +6,12 @@ struct Params {
     stride: u32, flag_start: u32, flag_period: u32, off: u32, words: u32,
     inject_word: u32, inject_cycle: u32,
 }
-struct Found { count: atomic<u32>, first: array<u32,48> }
+// Shared region ABI: first 16 examples, 32 bit counters and word-index bounds.
+struct Found {
+    count: atomic<u32>, first: array<u32, 48>, high: array<u32, 16>,
+    bits: array<atomic<u32>, 32>, single: atomic<u32>,
+    min_lo: atomic<u32>, max_lo: atomic<u32>, min_hi: atomic<u32>, max_hi: atomic<u32>,
+}
 @group(0) @binding(0) var<storage,read_write> output: array<u32>;
 @group(0) @binding(1) var<storage,read> reference: array<u32>;
 @group(0) @binding(2) var<storage,read_write> found: Found;
@@ -284,6 +289,18 @@ fn compare(@builtin(global_invocation_id) gid: vec3<u32>) {
         if flag { got|=want; want=0u; }
         if want!=got {
             let slot=atomicAdd(&found.count,1u);
+            let diff = want ^ got;
+            if countOneBits(diff) == 1u { atomicAdd(&found.single, 1u); }
+            var remaining = diff;
+            while remaining != 0u {
+                let bit = firstTrailingBit(remaining);
+                atomicAdd(&found.bits[bit], 1u);
+                remaining &= remaining - 1u;
+            }
+            atomicMin(&found.min_lo, i);
+            atomicMax(&found.max_lo, i);
+            atomicMin(&found.min_hi, 0u);
+            atomicMax(&found.max_hi, 0u);
             if slot<16u {
                 found.first[slot*3u]=i;
                 found.first[slot*3u+1u]=want;

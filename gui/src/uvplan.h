@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QStringList>
 #include <optional>
+#include <tuple>
 
 namespace uvplan {
 
@@ -100,11 +101,12 @@ struct Evidence {
     enum class Kind { Pass, Fail, Crash, Use };
     QVector<QPointF> curve;
     Kind kind = Kind::Pass;
-    bool weak = false;      ///< Pass: of a core test that finds less than today's
+    bool weak = false;      ///< Pass: insufficient verified duration, coverage or observation
     bool timeout = false;   ///< Fail: only because work did not finish in time, which the driver or another program can cause
     bool stock = false;     ///< no offsets were in effect
     qint64 t = 0;
     int seconds = 0;        ///< of the test
+    double classicSeconds = 0, gpuSeconds = 0; ///< measured completed work, never host wait
     double hours = 0;       ///< Use: in effect
     int errors = 0;
     double mhz = 0, watts = 0, celsius = 0;  ///< averages under the test's load, 0 = not measured
@@ -116,20 +118,27 @@ struct Verdict {
     State state = State::Unknown;
     int evidence = -1;  ///< which one decided
 };
-/// What the evidence says about a curve. One failure outweighs any pass, and a pass of today's core test a weak one; of
-/// equal ones the newest is named.
-inline Verdict judge(const QVector<QPointF> &curve, const QVector<Evidence> &all, int start) {
+/// A verified failure outweighs any pass. Weak passes may be displayed but never drive advice.
+/// Within positive evidence select classic exposure, total GPU exposure, duration, then recency.
+inline Verdict judge(const QVector<QPointF> &curve, const QVector<Evidence> &all, int start, bool includeWeak = false) {
     Verdict out;
     for (int i = 0; i < all.size(); ++i) {
         const Evidence &e = all[i];
-        if (e.stock || e.timeout || (e.kind==Evidence::Kind::Pass && e.weak)) continue;  // a fault at stock is not the undervolt's, and a pass there proves nothing about one
+        if (e.stock || e.timeout || (e.kind==Evidence::Kind::Pass && e.weak && !includeWeak)) continue;  // a fault at stock is not the undervolt's, and a pass there proves nothing about one
         const bool bad = e.kind != Evidence::Kind::Pass;
         if (bad ? !covers(curve, e.curve, start) : !covers(e.curve, curve, start)) continue;
         const auto state = bad ? Verdict::State::Failed : Verdict::State::Passed;
         const auto rank = [](Verdict::State s, const Evidence &by) { return int(s) * 2 - (s == Verdict::State::Passed && by.weak); };
         const int now = rank(state, e), before = out.evidence < 0 ? 0 : rank(out.state, all[out.evidence]);
-        const bool stronger = now > before, newer = now == before && e.t >= all[out.evidence].t;
-        if (stronger || newer) out = {state, i};
+        bool better = now > before;
+        if (now == before && out.evidence >= 0) {
+            const auto &old = all[out.evidence];
+            if (!bad) {
+                const auto exposure = [](const Evidence &x) { return std::tuple(x.classicSeconds, x.gpuSeconds, x.seconds, x.t); };
+                better = exposure(e) >= exposure(old);
+            } else better = e.t >= old.t;
+        }
+        if (better) out = {state, i};
     }
     return out;
 }

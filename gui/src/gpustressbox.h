@@ -57,8 +57,8 @@ private:
     void note(const QString &text, const char *color);
 
     QString program_;
-    QComboBox *device_ = nullptr, *mode_ = nullptr, *minutes_ = nullptr, *profile_ = nullptr;
-    QWidget *profileRow_ = nullptr;
+    QComboBox *device_ = nullptr, *mode_ = nullptr, *minutes_ = nullptr, *profile_ = nullptr, *vramProfile_ = nullptr;
+    QWidget *profileRow_ = nullptr, *vramProfileRow_ = nullptr;
     QSpinBox *percent_ = nullptr;
     QLabel *percentLabel_ = nullptr, *status_ = nullptr, *klogNote_ = nullptr;
     QPushButton *run_ = nullptr;
@@ -74,7 +74,7 @@ private:
     qint64 lastMeterSecond_ = -1, activeSinceMs_ = -1, meterRequestedMs_ = -1;
     quint64 meterGeneration_ = 0;
     std::optional<QByteArray> curveJournal_;
-    bool curveChanged_ = false;
+    bool curveChanged_ = false, curveJournalVerified_ = false;
     qint64 id_ = 0;
     QJsonObject record(const QString &verdict, qint64 seconds) const;
     void stopMeter();
@@ -86,5 +86,5 @@ private:
     gpustress::Mode runMode_ = gpustress::Mode::Vram;
     int vendorId_ = 0;  // of the GPU under test
     int seconds_ = 0, faults_ = 0;
-    bool cancelled_ = false, blocked_ = false, settling_ = false, kernelLive_ = true, crashNote_ = false;
+    bool cancelled_ = false, blocked_ = false, settling_ = false, kernelLive_ = false, kernelObserved_ = false, crashNote_ = false;
 };

@@ -107,6 +107,11 @@ impl Experiment {
             sent: 0, overrun_fixed: false, next_rounds: None, table_ready: false, sets: [sets[0], sets[1]], layout, burn, compare, fill, found })
     }
 
+    /// Conservative requested payload reservation for a shared VRAM test, including both output buffers.
+    pub(crate) fn reserved_bytes(&self) -> u64 {
+        self.bytes().saturating_mul(2).saturating_add(self.table_bytes)
+            .saturating_add(REGION * DEPTH as u64).saturating_add(16 * MIB)
+    }
     fn params(&self, rounds: u32, seed: u32) -> [u32; 12] {
         [rounds, seed, self.options.burst, self.options.reads, (self.table_bytes / 4 - 1) as u32,
             self.profile.stride(), 8, self.profile.flag_period(), 0, 0, NO_INJECT, NO_INJECT]
@@ -155,10 +160,10 @@ impl Experiment {
         let r = self.ctx.submit(|d, cmd| self.dispatch(d, cmd, self.burn, 1, 0, p, self.invocations / GROUP))?;
         if halt(log.until).is_some() || r > MAX_S { return Ok((if r > MAX_S { r } else { f64::INFINITY }, 0)); }
         self.ctx.phase("calibration");
-        self.found.set(0, 0);
+        self.found.reset_findings(0);
         let t = self.ctx.submit(|d, cmd| self.check(d, cmd, 0, p))?;
         let (count, first) = self.found.mismatches(0);
-        if count > 0 { log.wrong(vec![(self.profile.name(), count, first)]); }
+        if count > 0 { log.wrong(vec![(self.profile.name(), count, first, self.found.error_stats(0))]); }
         Ok((r.max(t), count))
     }
 }
@@ -171,7 +176,7 @@ impl Load for Experiment {
             self.table_ready = true;
         }
         let until = log.until;
-        let max = self.options.max_rounds(self.profile).min(self.next_rounds.unwrap_or(u32::MAX));
+        let max = self.options.max_rounds(self.profile);
         let min = self.profile.min_rounds();
         let mut rounds = self.next_rounds.take().unwrap_or(self.rounds).clamp(min, max);
         if let Some(requested) = self.options.rounds {
@@ -214,17 +219,19 @@ impl Load for Experiment {
             }
         }
         self.sent += 1;
-        self.found.set(ctx::word(slot, 0), 0);
+        self.found.reset_findings(slot);
         self.ctx.send(slot, |d, cmd| self.check(d, cmd, slot, p))
     }
     fn wrong(&self, pass: u64) -> Vec<Wrong> {
         let (n, first) = self.found.mismatches((pass % DEPTH as u64) as usize);
-        vec![(self.profile.name(), n, first)]
+        vec![(self.profile.name(), n, first, self.found.error_stats((pass % DEPTH as u64) as usize))]
     }
     fn took(&mut self, seconds: f64) -> bool {
         if seconds <= MAX_S { return false; }
         if self.options.rounds.is_some() { self.overrun_fixed = true; }
-        else { self.next_rounds = Some((self.next_rounds.unwrap_or(self.rounds) / 2).max(self.profile.min_rounds())); }
+        // Half of the size in use, however many runs of it that were in flight are slow. It is only where the next
+        // calibration starts: that measures again and may grow back.
+        else { self.next_rounds = Some((self.rounds / 2).max(self.profile.min_rounds())); }
         true
     }
     fn bytes(&self) -> u64 { self.invocations as u64 * self.profile.stride() as u64 * 4 }
@@ -243,6 +250,18 @@ impl Load for Experiment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slow_runs_of_one_size_halve_it_once() {
+        let require = std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_some();
+        let Ok((_entry, instance)) = crate::device::open() else { assert!(!require, "CPU Vulkan required"); return; };
+        let gpus = crate::device::list(&instance).unwrap();
+        let Some(gpu) = gpus.iter().find(|g| g.kind == "cpu") else { assert!(!require, "CPU Vulkan required"); return; };
+        let ctx = Rc::new(Ctx::new(&instance, gpu).unwrap());
+        let mut load = Experiment::new(ctx, Profile::Power4, Options::default()).unwrap();
+        load.rounds = 8000;
+        for _ in 0..3 { assert!(load.took(MAX_S * 2.0)); }
+        assert_eq!(load.next_rounds, Some(4000));
+    }
     #[test]
     fn experimental_shader_controls_and_injection() {
         let require = std::env::var_os("CENTURION_REQUIRE_LAVAPIPE").is_some();
@@ -287,7 +306,7 @@ mod tests {
             assert_eq!(cur.get(i), reference.get(i));
         }
         for cycle in 0..3 {
-            p[11] = cycle; found.set(0,0);
+            p[11] = cycle; found.reset_findings(0);
             launch(pipeline(c"droop_fma"), 0, p, 1);
             launch(compare, 0, p, 1);
             assert!(found.mismatches(0).0 > 0);
@@ -298,18 +317,21 @@ mod tests {
         for i in 0..4096 { table.set(i, table.get(i) ^ 1); }
         launch(pipeline(c"droop_fma"), 1, p, 1);
         launch(pipeline(c"droop_fma"), 0, p, 1);
-        found.set(0,0); launch(compare, 0, p, 1);
-        assert!(found.mismatches(0).0 > 0);
+        found.reset_findings(0); launch(compare, 0, p, 1);
+        assert!(found.mismatches(0).0 > 16);
+        let stats=found.error_stats(0);
+        assert_eq!(stats.words,found.mismatches(0).0 as u64);
+        assert!(stats.bits.iter().sum::<u64>()>=stats.words);
         launch(pipeline(c"fill"), 0, p, 16);
         for profile in Profile::ALL.into_iter().filter(|p| !p.droop()) {
             p[0]=profile.min_rounds(); p[5]=profile.stride(); p[7]=profile.flag_period();
             let burn = pipeline(profile.entry());
             launch(burn, 1, p, 1);
             launch(burn, 0, p, 1);
-            found.set(0,0); launch(compare, 0, p, 1);
+            found.reset_findings(0); launch(compare, 0, p, 1);
             assert_eq!(found.mismatches(0).0,0);
             p[10]=0; launch(burn, 0, p, 1);
-            found.set(0,0); launch(compare, 0, p, 1);
+            found.reset_findings(0); launch(compare, 0, p, 1);
             assert_eq!(found.mismatches(0).0,1);
             p[10]=NO_INJECT;
         }

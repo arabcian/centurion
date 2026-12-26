@@ -201,7 +201,7 @@ static int files() {
     CHECK(!boot.isEmpty());
     const auto record = [&](int row, const char *verdict, const QString &inBoot) {
         return QJsonObject{{"id", row}, {"boot", inBoot}, {"t", 1000 + row}, {"mode", "core"}, {"pci", "0000:01:00.0"},
-                           {"device", "NVIDIA GeForce RTX 5080 Laptop GPU (0000:01:00.0)"}, {"seconds", 600}, {"errors", 5e9}, {"faults", 1},
+                           {"device", "NVIDIA GeForce RTX 5080 Laptop GPU (0000:01:00.0)"}, {"seconds", 600}, {"errors", QString::fromLatin1(verdict)=="pass" ? 0.0 : 5e9}, {"faults", QString::fromLatin1(verdict)=="pass" ? 0 : 1},
                            {"verdict", verdict}, {"curve", "custom"},
                            {"curve_values", observed(written(planned(b, START, steps[row], 2400, Top::Stop), steps[row].point, 2400))},
                            {"curve_unchanged", true}, {"requested_seconds", 600},
@@ -210,7 +210,8 @@ static int files() {
     using Kind = Evidence::Kind;
     const auto pass = uvevidence::fromTest(record(10, "pass", boot), gpu, boot);
     CHECK(pass && pass->kind == Kind::Pass && pass->mhz == 2280 && pass->watts == 82.5 && pass->powerLimited && !pass->stock);
-    CHECK(pass->errors == 1000000000);
+    CHECK(pass->errors == 0);
+    CHECK(uvevidence::fromTest(record(10,"fail",boot), gpu, boot)->errors == 1000000000);
     // Without the number of the test, or with a lower one, the pass is of a weaker test. A failure stays a failure.
     auto graded = record(10, "pass", boot);
     CHECK(pass->weak);
@@ -219,6 +220,14 @@ static int files() {
     graded["suite"] = 2;  // droop and step, but little classic
     CHECK(uvevidence::fromTest(graded, gpu, boot)->weak);
     graded["suite"] = 3;
+    CHECK(uvevidence::fromTest(graded, gpu, boot)->weak);
+    graded["test_load"]="mix"; graded["active_s"]=600; graded["kernel_log"]=true; graded["curve_journal_verified"]=true;
+    graded["submissions"]=QJsonObject{{"timing","gpu"},{"timing_invalid",0},{"coverage_complete",true}};
+    const QJsonObject full{{"classic",QJsonObject{{"passes",100},{"gpu_s",350},{"errors",0}}},
+        {"exact",QJsonObject{{"passes",100},{"gpu_s",55},{"errors",0}}},
+        {"droop",QJsonObject{{"passes",100},{"gpu_s",110},{"errors",0}}},
+        {"step",QJsonObject{{"passes",100},{"gpu_s",40},{"errors",0}}}};
+    graded["test_loads"]=full;
     CHECK(!uvevidence::fromTest(graded, gpu, boot)->weak && !uvevidence::fromTest(record(10, "fail", boot), gpu, boot)->weak);
     // A load on its own can only show that a curve fails.
     for (const char *load : {"power-4", "droop-fma", "exact", "step"}) {
@@ -230,6 +239,22 @@ static int files() {
     }
     graded["test_load"] = "mix";
     CHECK(uvevidence::fromTest(graded, gpu, boot)->kind == Kind::Pass);
+    auto unread=graded; unread["curve_journal_verified"]=false;
+    CHECK(uvevidence::fromTest(unread,gpu,boot)->weak);
+    auto shortRun=graded; shortRun["active_s"]=120;
+    CHECK(uvevidence::fromTest(shortRun,gpu,boot)->weak);
+    auto missing=graded; auto partial=full; partial.remove("droop"); missing["test_loads"]=partial;
+    CHECK(uvevidence::fromTest(missing,gpu,boot)->weak);
+    auto wrong=graded; wrong["errors"]=1;
+    CHECK(uvevidence::fromTest(wrong,gpu,boot)->kind==Kind::Fail);
+    wrong=graded; wrong["pci"]="0001:01:00.0";
+    CHECK(!uvevidence::fromTest(wrong,gpu,boot));
+    auto older=*uvevidence::fromTest(graded,gpu,boot), newer=older;
+    older.t=1; older.classicSeconds=350; newer.t=2; newer.classicSeconds=250;
+    CHECK(judge(older.curve,{older,newer},START).evidence==0);
+    older.weak=true; newer.weak=true;
+    CHECK(judge(older.curve,{older,newer},START).state==Verdict::State::Unknown);
+    CHECK(judge(older.curve,{older,newer},START,true).evidence==0);
     // Work that did not finish in time still counts against the curve, but is told apart from wrong results.
     auto late = record(10, "fail", boot);
     late["reason"] = "timeout";

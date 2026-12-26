@@ -21,13 +21,15 @@ fn main() {
 
 /// naga 22 writes `atomicAdd` with the memory semantics UniformMemory (0x40) and no ordering bit, which Vulkan
 /// forbids (VUID-StandaloneSpirv-MemorySemantics-10871: a storage class needs Acquire / Release). WGSL atomics are relaxed, so
-/// the operand of every such OpAtomicIAdd becomes a new constant 0. Nothing else uses it, and other constants stay.
+/// the operand of each supported relaxed integer atomic becomes a new constant 0. Nothing else uses it, and other constants stay.
 /// Any other semantics stops the build: a later naga may write something this would break.
 fn relax_atomics(words: &mut Vec<u32>) {
     const OP_TYPE_INT: u32 = 21;
     const OP_CONSTANT: u32 = 43;
     const OP_FUNCTION: u32 = 54;
     const OP_ATOMIC_IADD: u32 = 234;
+    const OP_ATOMIC_UMIN: u32 = 237;
+    const OP_ATOMIC_UMAX: u32 = 239;
     let zero = words[3];  // the header's bound: the first free id
     let (mut uint, mut functions, mut constants) = (None, None, std::collections::HashMap::new());
     let mut i = 5;
@@ -37,8 +39,8 @@ fn relax_atomics(words: &mut Vec<u32>) {
             OP_TYPE_INT if words[i + 2] == 32 && words[i + 3] == 0 => uint = Some(words[i + 1]),
             OP_CONSTANT if len == 4 => { constants.insert(words[i + 2], words[i + 3]); }
             OP_FUNCTION if functions.is_none() => functions = Some(i),
-            OP_ATOMIC_IADD => {  // type, result, pointer, scope, semantics, value
-                assert_eq!(constants.get(&words[i + 5]), Some(&0x40), "atomicAdd has other memory semantics than naga 22 gave it");
+            OP_ATOMIC_IADD | OP_ATOMIC_UMIN | OP_ATOMIC_UMAX => {  // type, result, pointer, scope, semantics, value
+                assert_eq!(constants.get(&words[i + 5]), Some(&0x40), "atomic has other memory semantics than naga 22 gave it");
                 words[i + 5] = zero;
             }
             _ => {}
