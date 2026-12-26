@@ -3,7 +3,8 @@
 //  - nvidia-smi is a script in a temporary directory;
 //  - the SM probe child is this binary (applicationFilePath() --vf-clock-probe);
 //  - root helpers are the privileged:: stand-ins below: nothing is written anywhere.
-// Arguments: none (full run), "--minimal" (NVML without utilisation/P-state symbols).
+// Arguments: none (full run), "--minimal" (NVML without utilisation/P-state symbols), "--widget" (the graph alone),
+// "--steady" (the readouts under the graph never move it; CENTURION_TEST_QM names a translation to load).
 #include "../src/nvidiatab.h"
 #include "../src/theme.h"
 #include "../src/trialbar.h"
@@ -43,6 +44,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QToolTip>
+#include <QTranslator>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -111,6 +113,11 @@ struct NvidiaTabTestAccess {
     }
     void helper(const char *op) { t.runHelper({{"op", QLatin1String(op)}}, {}, {}); }
     QString liveText() { return t.liveLabel_->text(); }
+    void showClock(unsigned mhz) { t.clockMHz_ = mhz; t.updateClock(false); }
+    void showProbe(const QString &text) { t.probeResult_->setText(text); }
+    QLabel *liveLabel() { return t.liveLabel_; }
+    QLabel *probeLabel() { return t.probeResult_; }
+    QPushButton *probeButton() { return t.probeBtn_; }
     QProcess *voltageJob() { return t.voltageJob_; }
     QProcess *clockJob() { return t.clockJob_; }
     void tools(const QStringList &paths) { t.voltageTools_ = paths; }
@@ -1093,6 +1100,59 @@ static int widget() {
     return EXIT_SUCCESS;
 }
 
+// ── the readouts under the graph change every second: the graph and the keys beside them stay where they are ──
+static int steady(QWidget &window, NvidiaTab &tab, NvidiaTabTestAccess &a) {
+    // An idle card: 28 points share 180 MHz, which gives the longest readout.
+    QJsonArray points = readback();
+    for (int i = 0; i < 28; ++i) {
+        QJsonObject point = points.at(i).toObject();
+        point["freq_kHz"] = point["base_kHz"] = 180000;
+        points[i] = point;
+    }
+    a.load(points, QString::fromLatin1(UUID));
+    a.tools({});  // estimates only
+    a.live()->setChecked(true);
+    CHECK(a.live()->isChecked());
+    int moved = 0, worst = 0;
+    for (int width = 1000; width <= 2000; width += 10) {
+        window.resize(width, 1000);
+        tab.resize(window.size());
+        a.showClock(0);
+        a.showProbe({});
+        // Folding rows take several passes; the starting point is the page at rest.
+        QRect rest;
+        int calm = 0;
+        CHECK(waitFor([&] { calm = std::exchange(rest, a.curve()->geometry()) == rest ? calm + 1 : 0; return calm > 3; }, 2000));
+        const QRect graph = a.curve()->geometry();
+        const QPoint key = a.live()->mapTo(&tab, QPoint());
+        bool still = true;
+        for (const unsigned mhz : {180u, 1500u, 5000u, 180u}) for (const char *probe : {"", "Possible stretching · gap 12.5%"}) {
+            a.showClock(mhz);
+            a.showProbe(QString::fromUtf8(probe));
+            settle(0);
+            QCoreApplication::processEvents();
+            still = still && a.curve()->geometry() == graph && a.live()->mapTo(&tab, QPoint()) == key;
+            worst = std::max(worst, std::abs(a.curve()->height() - graph.height()));
+            // Each readout keeps to its own place.
+            const auto place = [&](QWidget *w) { return QRect(w->mapTo(&tab, QPoint()), w->size()); };
+            CHECK(!place(a.liveLabel()).intersects(place(a.probeLabel())));
+            CHECK(!place(a.liveLabel()).intersects(place(a.probeButton())));
+        }
+        if (!still) { ++moved; std::fprintf(stderr, "the graph moves at width %d\n", width); }
+    }
+    if (const QString shot = qEnvironmentVariable("CENTURION_TEST_SHOT"); !shot.isEmpty()) {
+        window.resize(1726, 1040);
+        tab.resize(window.size());
+        a.showProbe({});
+        a.showClock(180);
+        settle(50);
+        tab.grab().save(shot);
+    }
+    if (moved) std::fprintf(stderr, "%d widths, by up to %d px\n", moved, worst);
+    CHECK(moved == 0);
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv) {
     if (argc == 3 && QByteArray(argv[1]) == "--vf-clock-probe") {
         const QByteArray mode = qgetenv("CENTURION_TEST_PROBE");
@@ -1131,6 +1191,16 @@ int main(int argc, char **argv) {
 
     QApplication app(argc, argv);
     if (widgetOnly) return widget();
+    const bool steadyOnly = argc == 2 && QByteArray(argv[1]) == "--steady";
+    QTranslator translation;
+    if (steadyOnly) {
+        theme::apply(app);
+        CHECK(theme::experimentalEnabled());
+        if (const QString qm = qEnvironmentVariable("CENTURION_TEST_QM"); !qm.isEmpty()) {
+            CHECK(translation.load(qm));
+            app.installTranslator(&translation);
+        }
+    }
     QWidget window;
     window.resize(1844, 852);
     auto *tab = new NvidiaTab(&window);
@@ -1167,6 +1237,7 @@ int main(int argc, char **argv) {
     CHECK(a.poll());
     qunsetenv("CENTURION_FAKE_NVML_INIT_DELAY_MS");
     CHECK(a.metricCaptions().size() == 8);
+    if (steadyOnly) return steady(window, *tab, a);
     if (int rc = status(a, minimal)) return rc;
     if (minimal) return EXIT_SUCCESS;
     a.load(readback(), QString::fromLatin1(UUID));

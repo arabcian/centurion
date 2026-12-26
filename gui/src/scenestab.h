@@ -73,6 +73,7 @@ private:
     void rulesSaved();
     bool saveCurrent();
     void applyCurrent();
+    void importSettings(const QString &path);
     void newScene(bool duplicate);
     void deleteScene();
     void captureFirmware();

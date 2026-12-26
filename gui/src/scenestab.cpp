@@ -623,25 +623,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         const QString path = QFileDialog::getOpenFileName(this, tr("Import settings"), QDir::homePath(), tr("Centurion bundle (*.centurion.json *.json)"));
         if (path.isEmpty()) return;
         if (!unlock::Manager::instance().canWrite(session)) return;
-        bundle::importFrom(path, this, [this](const QString &r, bool ok) {
-            if (r.isEmpty()) return;  // cancelled
-            setStatus(r, ok ? theme::OK : theme::DANGER);
-            if (!ok) return;
-            // A bundle can be empty or partially imported. Preserve the editor,
-            // including changes made while an NVIDIA helper was running.
-            const auto importedAuto = scenes::loadAuto();
-            if (importedAuto != eng_->autoConfig()) {
-                if (QString err; !eng_->setAuto(importedAuto, &err))
-                    setStatus(tr("%1 Automatic switching was not reloaded: %2").arg(r, err), theme::WARN);
-            }
-            if (!hasUnappliedChanges() && !loaded_.name.isEmpty()) {
-                if (const auto current = scenes::load(loaded_.name); current && *current != loaded_)
-                    setEditor(*current);
-            }
-            reloadList();
-            reloadAuto();
-            win_->shortcuts()->sync();
-        });
+        importSettings(path);
     });
     dup_ = new QPushButton(tr("Copy…"));
     dup_->setToolTip(tr("Duplicate this scene under a new name"));
@@ -1205,7 +1187,14 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             QHash<QString, QTreeWidgetItem *> groups;
             QList<QTreeWidgetItem *> roots;
             QHash<QString, QString> labels;
+            QHash<QString, QString> terminalStates;
+            QHash<QString, QHash<QString, QString>> deferredStates;
             for (const auto &e : std::as_const(events)) {
+                // Keep the latest disposition for each deferred component even
+                // if the user's filter hides an intermediate event.
+                if (e.step.isEmpty()) terminalStates.insert(e.id, e.state);
+                else if (e.state.startsWith(QLatin1String("deferred_")))
+                    deferredStates[e.id].insert(e.step, e.state);
                 const bool routine = e.state == "not_needed" || e.state == "running" || e.state == "returned_ok"
                     || e.state == "deferred_running" || e.state == "restoring" || e.state == "restore_returned_ok";
                 if (!all->isChecked() && routine) continue;
@@ -1233,6 +1222,27 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                 } else {
                     group->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
                     pending[group].append(qMakePair(e, label));
+                }
+            }
+            // The saved initial receipt can say "pending" even when a later
+            // component event completed. Reflect its final disposition in
+            // the group heading as well as the expanded component rows.
+            for (auto it = deferredStates.cbegin(); it != deferredStates.cend(); ++it) {
+                auto *group = groups.value(it.key());
+                if (!group) continue;
+                const auto original = terminalStates.value(it.key());
+                if (original != QLatin1String("deferred_pending") && original != QLatin1String("returned_unverified")) continue;
+                bool failure = false, waiting = false;
+                for (const auto &state : it.value()) {
+                    failure |= state == QLatin1String("deferred_failed") || state == QLatin1String("deferred_skipped")
+                            || state == QLatin1String("deferred_superseded");
+                    waiting |= state == QLatin1String("deferred_pending") || state == QLatin1String("deferred_running");
+                }
+                if (failure) {
+                    group->setText(2, scenes::outcomeLabel(QStringLiteral("partial")));
+                    group->setForeground(2, QColor(theme::WARN));
+                } else if (!waiting) {
+                    group->setText(2, tr("Returned (not verified)"));
                 }
             }
             tree->setUpdatesEnabled(false);
@@ -1584,6 +1594,31 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     reloadList();
     updatePowerLabel();
     if (!state_->status_.isEmpty() || !state_->lastApply_.isEmpty() || state_->applying_) syncActivity();
+}
+
+void ScenesTab::importSettings(const QString &path) {
+    const auto previousAuto = scenes::loadAuto();
+    bundle::importFrom(path, this, [this, previousAuto](const QString &r, bool ok) {
+        if (r.isEmpty()) return;  // cancelled
+        setStatus(r, ok ? theme::OK : theme::DANGER);
+        if (!ok) return;
+        // A bundle can be empty or partially imported. Preserve the editor,
+        // including changes made while an NVIDIA helper was running.
+        const auto importedAuto = scenes::loadAuto();
+        if (importedAuto != previousAuto && importedAuto != eng_->autoConfig()) {
+            if (QString err; !eng_->setAuto(importedAuto, &err))
+                setStatus(tr("%1 Automatic switching was not reloaded: %2").arg(r, err), theme::WARN);
+        }
+        if (!loaded_.name.isEmpty()) {
+            if (const auto current = scenes::load(loaded_.name); current && *current != loaded_) {
+                if (!hasUnappliedChanges()) setEditor(*current);
+                else setStatus(tr("%1 Scene '%2' changed on disk. Your draft is kept; copy it to a new scene before saving.").arg(status_->text(), loaded_.name), theme::WARN);
+            }
+        }
+        reloadList();
+        reloadAuto();
+        win_->shortcuts()->sync();
+    });
 }
 
 void ScenesTab::showEvent(QShowEvent *e) {

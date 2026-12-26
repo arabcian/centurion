@@ -728,6 +728,113 @@ int sceneEngineTest(int argc, char **argv) {
         CHECK(asked && QFile::exists(scenes::dir() + "/A.json") && !QFile::exists(scenes::dir() + "/v1.2.json"));
         const auto imported = QJsonDocument::fromJson(get(automation)).object();
         CHECK(imported.value("on_ac").toString() == "A" && !imported.value("auto").toBool() && imported.value("rules_on") == false);
+    } else if (test == "regression") {  // SC-35–38, SC-41–43
+        ScenesTab tab(&window, new SceneTabState(&e));
+        tab.show();
+        tab.openScene("A");
+        CHECK(tab.loaded_.name == "A");
+        tab.command_->setText("/bin/true draft");
+        const auto draft = tab.fromEditor();
+        const QString file = root + "/bundle.json";
+        put(file, "invalid");
+        tab.importSettings(file);
+        CHECK(tab.hasUnappliedChanges() && tab.fromEditor() == draft);
+        CHECK(tab.status_->text().contains("Import failed"));
+        put(file, R"({"format":"centurion-bundle","version":1})");
+        tab.importSettings(file);
+        CHECK(tab.fromEditor() == draft && tab.hasUnappliedChanges());
+
+        put(file, R"({"format":"centurion-bundle","version":1,"scenes":{"A":{"command":"/bin/true imported"}}})");
+        withDialog([&] { tab.importSettings(file); }, [&](QWidget *w) {
+            auto *box = qobject_cast<QMessageBox *>(w);
+            CHECK(box);
+            box->button(QMessageBox::Cancel)->click();
+        });
+        CHECK(tab.fromEditor() == draft && scenes::load("A")->command.isEmpty());
+        withDialog([&] { tab.importSettings(file); }, [&](QWidget *w) {
+            auto *box = qobject_cast<QMessageBox *>(w);
+            CHECK(box);
+            for (auto *b : box->buttons())
+                if (b->text() == "Overwrite existing" || b->text() == "Import with commands") { b->click(); return; }
+            CHECK(false);
+        });
+        CHECK(tab.fromEditor() == draft && tab.hasUnappliedChanges());
+        CHECK(scenes::load("A")->command == "/bin/true imported" && !tab.saveCurrent());
+
+        // Copy keeps the draft and both automation selectors immediately know it.
+        withDialog([&] { tab.newScene(true); }, [&](QWidget *w) {
+            auto *input = qobject_cast<QInputDialog *>(w);
+            CHECK(input);
+            input->setTextValue("Copy A");
+            input->accept();
+        });
+        CHECK(scenes::load("Copy A")->command == draft.command);
+        CHECK(tab.onAc_->findData("Copy A") >= 0 && tab.onBattery_->findData("Copy A") >= 0);
+
+        scenes::Auto a;
+        a.onAc = "Copy A";
+        a.onBattery = "Copy A";
+        a.rules = {{"example", "Copy A", false}};
+        CHECK(e.setAuto(a));
+        tab.reloadAuto();
+        // File removal is refused after the confirmation, but the original
+        // automation still refers to the scene and the disk and engine agree.
+        withDialog([&] { tab.deleteScene(); }, [&](QWidget *w) {
+            auto *box = qobject_cast<QMessageBox *>(w);
+            CHECK(box);
+            QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).setValue("locks/Copy A", true);
+            box->button(QMessageBox::Yes)->click();
+        });
+        CHECK(scenes::load("Copy A") && e.autoConfig() == a && scenes::loadAuto() == a);
+        CHECK(tab.onAc_->currentData() == a.onAc && tab.onBattery_->currentData() == a.onBattery);
+        CHECK(tab.status_->text().contains("Could not delete"));
+        QSettings(scenes::dir() + "/.cards.ini", QSettings::IniFormat).remove("locks/Copy A");
+
+        {
+            QObject owner;
+            CHECK(privileged::acquireCoSearchLease(&owner));
+            tab.auto_->click();
+            CHECK(!tab.auto_->isChecked() && !tab.resume_->isEnabled() && e.autoConfig() == a);
+            CHECK(tab.status_->text().contains("Could not save"));
+        }
+        CHECK(!privileged::coSearchActive());
+
+        // The fixture initially exits 1. A broken interpreter additionally
+        // exercises QProcess::FailedToStart, then another visit can recover.
+        const auto settled = [&] {
+            QElapsedTimer t;
+            t.start();
+            while (tab.ratesAsked_ && t.elapsed() < 12000) wait(20);
+            CHECK(!tab.ratesAsked_);
+        };
+        settled();
+        const QString display = scenes::displayTool();
+        const auto script = [&](const QByteArray &contents) {
+            put(display, contents);
+            CHECK(QFile::setPermissions(display, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        };
+        script("#!/nonexistent-centurion-display-interpreter\n");
+        tab.queryRates();
+        settled();
+        script("#!/bin/sh\nprintf '%s\n' '{\"ok\":true,\"rates\":[60,165]}'\n");
+        tab.hide();
+        tab.show();
+        settled();
+        CHECK(tab.rates_ == QList<double>({60.0, 165.0}));
+        script("#!/bin/sh\nprintf '%s\n' '{\"ok\":true,\"rates\":[120,240]}'\n");
+        tab.queryRates();
+        tab.queryRates();  // overlapping requests must settle
+        settled();
+        wait(100);
+        settled();
+        CHECK(tab.rates_ == QList<double>({120.0, 240.0}));
+        script("#!/bin/sh\nexec sleep 30\n");
+        tab.queryRates();
+        settled();  // timeout kills the child, and frees the in-flight flag
+        script("#!/bin/sh\nprintf '%s\n' '{\"ok\":true,\"rates\":[60,240]}'\n");
+        tab.queryRates();
+        settled();
+        CHECK(tab.rates_ == QList<double>({60.0, 240.0}));
     } else if (test == "rules") {  // SC-25, SC-26, SC-27
         ScenesTab tab(&window, new SceneTabState(&e));
         tab.show();
@@ -877,6 +984,27 @@ int sceneEngineTest(int argc, char **argv) {
         e.liveTransaction_ = "superseded";
         e.endLiveWatch("deferred_superseded", "Replaced");
         CHECK(saved().contains("deferred_returned_unverified") && saved().contains("deferred_superseded"));
+        // Exercise the controller connections without authorizing a hardware
+        // stream: model a pending screen request whose user selects Off.
+        {
+            LightingAccess access;
+            ReactiveLighting live(access);
+            auto *previous = window.reactiveLighting_;
+            window.reactiveLighting_ = &live;
+            const auto oldId = e.transactionId_;
+            const auto oldScene = e.current_;
+            e.transactionId_ = "owned";
+            e.current_ = "B";
+            live.pending_ = lighting::LiveMode::Screen;
+            e.watchLiveEffect("screen");
+            CHECK(e.liveTransaction_ == "owned");
+            live.pending_ = lighting::LiveMode::Off;
+            Q_EMIT live.changed();
+            CHECK(e.liveTransaction_.isEmpty() && step(e, "Reactive") == "deferred_superseded");
+            e.transactionId_ = oldId;
+            e.current_ = oldScene;
+            window.reactiveLighting_ = previous;
+        }
         if (originalState.isEmpty()) QFile::remove(stateFile());
         else put(stateFile(), originalState);
 
@@ -885,6 +1013,12 @@ int sceneEngineTest(int argc, char **argv) {
         tab.show();
         QJsonArray parts;
         for (int i = 0; i < 210; ++i) parts.append(QJsonObject{{"step", QStringLiteral("S%1").arg(i)}, {"state", "failed"}, {"detail", "saved"}});
+        const QJsonObject pending{{"t", QDateTime::currentSecsSinceEpoch()}, {"scene", "B"}, {"transaction_id", "late-log"}, {"outcome", "deferred_pending"},
+                                  {"components", QJsonArray{QJsonObject{{"step", "Reactive"}, {"state", "deferred_pending"}}}}};
+        CHECK(diagsrc::appendSavedLog(diagsrc::SavedLog::SceneTransactions, QJsonDocument(pending).toJson(QJsonDocument::Compact) + '\n', 512LL << 10));
+        e.liveTransaction_ = "late-log";
+        e.liveScene_ = "B";
+        e.endLiveWatch("deferred_failed", "late archived failure");
         const QJsonObject whole{{"t", QDateTime::currentSecsSinceEpoch()}, {"scene", "B"}, {"transaction_id", "long"}, {"outcome", "partial"}, {"components", parts}};
         CHECK(diagsrc::appendSavedLog(diagsrc::SavedLog::SceneTransactions, QJsonDocument(whole).toJson(QJsonDocument::Compact) + '\n', 512LL << 10));
         Q_EMIT e.transactionState("long", "B", {}, "started", {});
@@ -902,6 +1036,13 @@ int sceneEngineTest(int argc, char **argv) {
                 group->setExpanded(true);
                 if (!group->childCount() || group->child(0)->text(3) != "saved") return;  // the file is still being read
                 rows = group->childCount();
+                bool latePartial = false;
+                for (int j = 0; j < tree->topLevelItemCount(); ++j) {
+                    const auto *late = tree->topLevelItem(j);
+                    if (late->toolTip(0) == "late-log")
+                        latePartial = late->text(2) == scenes::outcomeLabel("partial");
+                }
+                CHECK(latePartial);
                 static_cast<QDialog *>(w)->reject();
                 return;
             }

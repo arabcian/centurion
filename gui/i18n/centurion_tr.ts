@@ -8843,6 +8843,22 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message>
+            <source>%1 Scene '%2' changed on disk. Your draft is kept; copy it to a new scene before saving.</source>
+            <translation>%1 '%2' sahnesi diskte değişti. Taslağınız korundu. Kaydetmeden önce yeni bir sahneye kopyalayın.</translation>
+        </message>
+        <message>
+            <source>Could not restore automatic switching: %1</source>
+            <translation>Otomatik geçiş ayarları geri yüklenemedi: %1</translation>
+        </message>
+        <message>
+            <source>Automatic switching changed meanwhile. Review the scene and try deleting again.</source>
+            <translation>Bu sırada otomatik geçiş ayarları değişti. Sahneyi gözden geçirip silmeyi yeniden deneyin.</translation>
+        </message>
+        <message>
+            <source>Scene '%1' changed on disk. Copy your edits to a new scene or reload before saving.</source>
+            <translation>'%1' sahnesi diskte değişti. Düzenlemelerinizi yeni bir sahneye kopyalayın veya kaydetmeden önce yeniden yükleyin.</translation>
+        </message>
         <message><source>Rejected or unconfirmed options</source><translation>Reddedilen veya doğrulanmayan seçenekler</translation></message>
         <message><source>Rejected or unconfirmed: %1…</source><translation>Reddedilen veya doğrulanmayan: %1…</translation></message>
         <message><source>Click for the reasons</source><translation>Nedenleri için tıklayın</translation></message>
@@ -37998,6 +38014,10 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>SceneEngine</name>
+        <message>
+            <source>Another live lighting selection replaced it</source>
+            <translation>Başka bir canlı aydınlatma seçimi bunun yerini aldı</translation>
+        </message>
         <message>
             <source>&apos;%1&apos; is a read-only scene of Centurion. Choose another name.</source>
             <translation>&apos;%1&apos;, Centurion&apos;un salt okunur sahnesidir. Başka bir ad seçin.</translation>

@@ -14,6 +14,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Autotune lists settings to try by hand** that fit the goal's weights. It never writes them and the calibration does not measure them.
 - Early memory reclaim (DAMON) shows its value again: only root can read that file, so it is now read through root's copy.
 
+### NVIDIA Curve (Experimental look): the page no longer jumps while the live V/F is on
+- The live reading under the graph grew longer when the card idled on points that share one clock. The row then folded into two and pushed the graph
+  up. The readings now use the room beside the keys and never change the layout. Where the room is short they end in "…", with all of it in the tooltip.
+
 ### Optimize: interrupts on the CCD you choose, and every NVMe drive by itself
 - **The CCD choice for interrupts shows what it did.** It moved the interrupts that can be moved, but the row kept reading "mixed", stayed in the
   waiting list and reported refused targets: it counted in those the kernel places itself, above all the queues of NVMe drives. These are left out
