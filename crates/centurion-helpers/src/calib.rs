@@ -502,7 +502,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("cpu.boost_ccd0", "CCD role (structural)"), ("cpu.boost_ccd1", "CCD role (structural)"),
     ("cpu.epp_pcore", "core-type role (structural)"), ("cpu.epp_ecore", "core-type role (structural)"),
     ("cpu.max_freq_pcore", "core-type role (structural)"), ("cpu.max_freq_ecore", "core-type role (structural)"),
-    ("cpu.x3d_mode", "V-Cache role (structural)"), ("cpu.min_freq", "floor, power only"), ("cpu.floor_freq", "floor, power only"),
+    ("cpu.x3d_mode", "V-Cache role (structural)"), ("cpu.floor_freq", "floor, power only"),
     ("thp.enabled", "tested as the thp group"), ("thp.mthp_16k", "thp group"), ("thp.mthp_32k", "thp group"), ("thp.mthp_64k", "thp group"),
     ("thp.khugepaged_defrag", "khugepaged: minutes"), ("thp.khp_max_ptes_none", "khugepaged: minutes"),
     ("thp.khp_pages_to_scan", "khugepaged: minutes"), ("thp.khp_scan_sleep_ms", "khugepaged: minutes"),
@@ -524,6 +524,15 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     // run of the session started from another EPP than the reference.
     ("cpu.dynamic_epp", "hands EPP to the kernel: rewrites every EPP row (structural)"),
     ("clock.source", "repair only (structural)"),
+    // Nothing the benchmarks do depends on these; strict overcommit (2) can also stop a game, a browser or Wine
+    // from starting while memory is free, which an unattended run must never try.
+    ("vm.overcommit_memory", "strict mode can refuse memory to running programs: never tried unattended"),
+    ("vm.overcommit_ratio", "acts only with vm.overcommit_memory = 2"), ("vm.user_reserve_kbytes", "acts only with vm.overcommit_memory = 2"),
+    ("vm.admin_reserve_kbytes", "an emergency reserve, not a cost"), ("vm.lowmem_reserve_ratio_dma32", "an emergency reserve, not a cost"),
+    ("kernel.sched_rr_timeslice_ms", "SCHED_RR programs only: none in the benchmarks"),
+    ("kernel.watchdog_thresh", "when a lockup is reported: behaviour, not performance"),
+    ("kernel.split_lock_mitigate", "no split locks in the benchmarks: unmeasurable"),
+    ("fs.fuse_max_pages_limit", "FUSE file systems mounted afterwards only"),
     // ITMT hands the preferred cores to whatever runs all the time: under load that is the ballast's
     // spinners, so the probes got the lower-ranked cores and "on" measured worse than it is.
     ("sched.itmt", "preferred cores go to the load phase's ballast, not to the probes (structural)"),
@@ -675,6 +684,8 @@ pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
         k if k == "thp" || k == "thp.shmem_enabled" || k.starts_with("thp.mthp_") =>
             vec![(Phase::Idle, b(true, false, false, false)), (Phase::Load, b(true, false, false, false))],
         "vm.stat_interval" => vec![(Phase::Idle, b(false, false, true, true))],
+        // The floor only holds while a core has little to do: under load the governor is far above it.
+        "cpu.min_freq" => vec![(Phase::Idle, b(false, false, true, true))],
         // Only the game and cache loops' own threads request the slice: the CPU suite, quiet and contended.
         "launch.slice_us" => vec![(Phase::Idle, b(false, false, false, true)), (Phase::Load, b(false, false, false, true))],
         // The hard-lockup detector costs a performance counter and its NMIs: idle power, nothing under load.
@@ -3726,6 +3737,24 @@ mod tests {
         assert_eq!(c.active_bv(Phase::Idle), BENCH_VERSION, "an older set never becomes the active one");
         c.rows.push(row(Phase::Idle, 2, BENCH_VERSION + 1));
         assert_eq!(c.active_bv(Phase::Idle), BENCH_VERSION + 1);
+    }
+
+    /// Settings no benchmark here can judge, one of which (strict overcommit) can stop programs from starting.
+    #[test]
+    fn settings_the_benchmarks_cannot_judge_are_never_tested() {
+        for k in ["vm.overcommit_memory", "vm.overcommit_ratio", "vm.user_reserve_kbytes", "vm.admin_reserve_kbytes", "vm.lowmem_reserve_ratio_dma32",
+                  "kernel.sched_rr_timeslice_ms", "kernel.watchdog_thresh", "kernel.split_lock_mitigate", "fs.fuse_max_pages_limit"] {
+            assert!(crate::tune::find(k).is_some(), "{k}");
+            assert!(why_excluded(k).is_some_and(|w| !w.is_empty()), "{k}");
+        }
+    }
+
+    #[test]
+    fn the_frequency_floor_is_measured_on_a_quiet_machine_only() {
+        assert_eq!(why_excluded("cpu.min_freq"), None);
+        let ph = phases_for("cpu.min_freq", "CPU");
+        assert_eq!(ph.len(), 1);
+        assert!(ph[0].0 == Phase::Idle && ph[0].1.idle && ph[0].1.cpu, "idle power, frame time and game-loop power");
     }
 
     #[test]
