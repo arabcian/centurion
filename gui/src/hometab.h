@@ -60,7 +60,7 @@ public:
 
     // Fan control for the tray menu (same sysfs writes / EC rules as the Home tab rows).
     struct FanInfo { QString key; QString name; int min; int max; int target; };  // target 0 = Auto, -1 = unknown; max 0 = unknown
-    QList<FanInfo> fanInfo() const;
+    QList<FanInfo> fanInfo(bool cached = false) const;
     bool fansMaxMode() const { return maxMode_; }
     bool fanBusy() const { return devicePending_ > 0; }
     bool fanRecoveryPending() const { return fanRecovery_; }
@@ -222,19 +222,25 @@ private:
     // NVIDIA driver is never queried here (see hometab.cpp).
     QString dgpuRuntimeStatus_;        // <pci>/power/runtime_status of the NVIDIA dGPU
     bool dgpuProbed_ = false;
+    qint64 nextDgpuProbe_ = 0;
     void probeDgpu();
     void refreshGpuLive();
     QTimer *gpuLease_ = nullptr;       // wantGpuTemp(): stream kept while hidden until it fires
     // EC-side dGPU temperature (legion-ec-sensors root stream, while the tab is
     // visible or a wantGpuTemp() lease runs): the GPU temperature without asking the driver.
     QProcess *ecStream_ = nullptr;
-    bool ecFailed_ = false;            // unsupported firmware / not authorized: don't retry
+    qint64 ecRetryAt_ = 0;
+    int ecFailures_ = 0;
+    bool sleeping_ = false;
+    qint64 ecSuspendNs_ = -1;
+    bool ecFresh() const;
+    void invalidateEc();
     int ecGpuTemp_ = 0;                // °C, 0 = no reading
     qint64 ecAt_ = 0;                  // monotonic ms of the last EC reading
     void startLive();
     bool keepEcStream() const;
     void guardGpuTemperature();
-    void startEcStream();
+    void startEcStream(bool interactive = false);
     void stopEcStream();
     // Extra EC readings on the same stream (firmware capability list permitting):
     // fan speeds where no fan hwmon exists, and the "charger too weak" verdict.
@@ -256,6 +262,12 @@ private:
     QCheckBox *cameraNotify_ = nullptr;
     QProcess *cameraStream_ = nullptr;
     void startCameraStream();
+    void stopCameraStream();
+    void updateCameraDemand();
+    std::optional<bool> cameraBaseline_;
+    qint64 cameraRetryAt_ = 0;
+    QTimer *monitorTimer_ = nullptr;
+    bool monitorVisible() const;
     QHash<QString, QCheckBox *> toggles_;
     QHash<QString, QCheckBox *> firmwareToggles_;
     quint64 firmwareToggleGen_ = 0;
@@ -265,8 +277,10 @@ private:
     bool fnLockInverted_ = false;        // IdeaPad Gaming: the EC bit is "F-keys primary"
     QString kbdLed_;                     // white keyboard backlight LED directory
     QComboBox *kbdBl_ = nullptr;
-    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; };
+    struct FanRow { QString key; QLabel *rpm; QLineEdit *target; QCheckBox *autoBox; QCheckBox *maxBox; QPushButton *set; int max; dials::Rotor *rotor = nullptr; int min = 0; int knownTarget = -1; };
     QList<FanRow> fans_;
+    quint64 fanInfoGen_ = 0;
+    qint64 fanInfoAt_ = -1, fanInfoSuspend_ = -1;
     // EC "Full Speed" flag: separate from fanN_target and persistent across
     // reboots (e.g. switched on in Windows). fullSpeedFile_ is empty when the
     // running kernel exposes no interface for it.

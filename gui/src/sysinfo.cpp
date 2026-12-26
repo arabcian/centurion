@@ -517,7 +517,7 @@ static std::optional<PresentationReading> read_fans() {
     }
     QStringList l; QMap<QString, double> values;
     for (auto it = rpmByIndex.cbegin(); it != rpmByIndex.cend(); ++it) {
-        if (it.value() > 0) l << QStringLiteral("Fan %1 %2 RPM").arg(it.key()).arg(it.value());
+        l << QStringLiteral("Fan %1 %2 RPM").arg(it.key()).arg(it.value());
         values.insert(QStringLiteral("fan%1_rpm").arg(it.key()), double(it.value()));
     }
     if (values.isEmpty()) return std::nullopt;
@@ -574,7 +574,7 @@ static std::optional<PresentationReading> read_power() {
             // Text shows the first four reported rails; numeric API keeps the
             // first rail for each hwmon name, as before. Never read a rail twice.
             if (l.size() >= 4 && values.contains(key)) continue;
-            if (auto uw = chipRead(c, f.path, &sources); uw && *uw > 0) {
+            if (auto uw = chipRead(c, f.path, &sources); uw && *uw >= 0) {
                 if (l.size() < 4) l << QStringLiteral("%1 %2 W").arg(name).arg(*uw / 1e6, 0, 'f', 1);
                 if (!values.contains(key)) { values.insert(key, *uw / 1e6); metrics.append({key,f.path,c.device,MetricUnit::Watts,*uw / 1e6}); }
             }

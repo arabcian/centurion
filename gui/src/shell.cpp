@@ -13,6 +13,8 @@
 #include <QPushButton>
 #include <QStyle>
 #include <QToolButton>
+#include <QMenu>
+#include <QAction>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -75,13 +77,30 @@ void Backdrop::hideEvent(QHideEvent *event) {
 TopBar::TopBar(QWidget *parent)
     : QFrame(parent), left_(new QWidget(this)), right_(new QWidget(this)), nav_(new QFrame(this)),
       navRow_(new QHBoxLayout(nav_)), rightRow_(new QHBoxLayout(right_)), model_(new QLabel), words_(new QWidget),
-      health_(new QPushButton) {
+      health_(new QPushButton), overflow_(new QToolButton(nav_)) {
     setObjectName(QStringLiteral("expTopbar"));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setFixedHeight(HEIGHT);
     nav_->setObjectName(QStringLiteral("expNav"));
     navRow_->setContentsMargins(4, 4, 4, 4);
     navRow_->setSpacing(3);
+    overflow_->setText(tr("More"));
+    overflow_->setAccessibleName(tr("More pages"));
+    overflow_->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(overflow_);
+    overflow_->setMenu(menu);
+    connect(menu, &QMenu::aboutToShow, this, [this, menu] {
+        menu->clear();
+        for (auto *key : keys_) {
+            if (!key->isHidden()) continue;
+            auto *action = menu->addAction(key->icon(), key->accessibleName());
+            action->setEnabled(key->isEnabled());
+            action->setCheckable(true);
+            action->setChecked(key->isChecked());
+            connect(action, &QAction::triggered, key, &QPushButton::click);
+        }
+    });
+    overflow_->hide();
     rightRow_->setContentsMargins(0, 0, 0, 0);
     rightRow_->setSpacing(theme::GAP_S);
     auto *row = new QHBoxLayout(left_);
@@ -125,6 +144,7 @@ void TopBar::addTool(QWidget *key) { rightRow_->addWidget(key); }
 void TopBar::setNavigation(const QList<QPushButton *> &keys) {
     keys_ = keys;
     for (QPushButton *key : keys_) navRow_->addWidget(key);
+    navRow_->addWidget(overflow_);
     level_ = -1;
     refit();
 }
@@ -190,9 +210,10 @@ void TopBar::apply(int level) {
 }
 
 int TopBar::navWidth() const {
-    int all = 8 + navRow_->spacing() * int(keys_.size() - 1);
-    for (const QPushButton *key : keys_) all += key->minimumWidth();
-    return all;
+    int all = 8, count = 0;
+    for (const QPushButton *key : keys_) if (!key->isHidden()) { all += key->minimumWidth(); ++count; }
+    if (!overflow_->isHidden()) { all += overflow_->sizeHint().width(); ++count; }
+    return all + navRow_->spacing() * std::max(0, count - 1);
 }
 
 void TopBar::refit() {
@@ -200,6 +221,8 @@ void TopBar::refit() {
     fitting_ = true;
     const int margin = theme::GAP_L, gap = theme::GAP_M;
     int left = 0, right = 0, middle = 0;
+    for (auto *key : keys_) key->show();
+    overflow_->hide();
     // From the roomiest arrangement down; a chip may have changed its words since the last pass.
     for (int level = 0; level <= 6; ++level) {
         apply(level);
@@ -208,6 +231,15 @@ void TopBar::refit() {
         right = right_->sizeHint().width();
         middle = navWidth();
         if (2 * (std::max(left, right) + gap + margin) + middle <= width()) break;
+    }
+    const int room = width() - left - right - 2 * (margin + gap);
+    if (middle > room) {
+        overflow_->show();
+        for (auto it = keys_.crbegin(); it != keys_.crend() && navWidth() > room; ++it)
+            if (!(*it)->isChecked()) (*it)->hide();
+        if (navWidth() > room)
+            for (auto *key : keys_) key->hide();
+        middle = navWidth();
     }
     const int centred = (width() - middle) / 2;
     const int x = std::max(margin + left + gap, std::min(centred, width() - margin - right - gap - middle));

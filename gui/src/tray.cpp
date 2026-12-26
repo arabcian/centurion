@@ -950,7 +950,7 @@ void Tray::rebuild() {
     addLightingMenu();
 
     // Fans: all to max / Auto, or one fan at a fixed RPM (multiples of 100).
-    const QList<HomeTab::FanInfo> fans = home->fanInfo();
+    const QList<HomeTab::FanInfo> fans = home->fanInfo(true);
     if (!fans.isEmpty()) {
         QMenu *fm = menu_->addMenu(areaIcon(glyph::FAN, theme::FG_DIM, "checklist"), tr("Fans"));
         const bool maxMode = home->fansMaxMode();
