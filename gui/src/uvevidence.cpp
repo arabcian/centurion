@@ -1,21 +1,34 @@
 #include "uvevidence.h"
 #include "gpustress.h"
+#include <cmath>
 
 namespace uvevidence {
 
-static bool sameGpu(const QJsonObject &record, const Gpu &gpu) {
-    // NVML writes the PCI domain with eight digits, Vulkan and sysfs with four.
-    const auto address = [](const QString &pci) { return pci.section(QLatin1Char(':'), -2).toLower(); };
-    const QString tested = record.value(QStringLiteral("pci")).toString();
-    if (gpu.pci.contains(QLatin1Char(':')) && tested.contains(QLatin1Char(':'))) return address(tested) == address(gpu.pci);
-    QString name = gpu.name;
-    name.remove(QStringLiteral("NVIDIA "), Qt::CaseInsensitive);
-    return !name.isEmpty() && record.value(QStringLiteral("device")).toString().contains(name, Qt::CaseInsensitive);
+static std::optional<QVector<QPointF>> observedCurve(const QJsonObject &values,const Gpu &gpu) {
+    const auto observed=values.value("observed").toObject();
+    const auto dev=observed.value("device").toObject();
+    if (gpu.device.isEmpty() || dev!=gpu.device || gpu.base.size()!=gpu.ids.size()) return std::nullopt;
+    // No inferred comparison across a different memory offset, power limit or
+    // VRAM lock configuration. Unknown metadata is not evidence of equality.
+    for (const auto *key: {"memory","power_mw","mem_lock"}) {
+        const auto v=observed.value(key);
+        if (v.isNull() || v.isUndefined() || v!=gpu.readback.value(key)) return std::nullopt;
+    }
+    const auto rows=observed.value("points").toArray();
+    if (rows.size()!=gpu.base.size()) return std::nullopt;
+    QVector<QPointF> out;
+    for (qsizetype i=0;i<rows.size();++i) {
+        const auto r=rows.at(i).toArray();
+        if (r.size()!=5 || r[0].toInt(-1)!=gpu.ids.at(i) || !r[2].isDouble() || !r[3].isDouble() ||
+            std::abs(r[1].toDouble()/1000.0-gpu.base.at(i).x())>=1.0 ||
+            std::abs(r[2].toDouble()/1000.0-gpu.base.at(i).y())>uvplan::TOLERANCE) return std::nullopt;
+        out.append(QPointF(gpu.base.at(i).x(),r[3].toDouble()/1000.0));
+    }
+    return out;
 }
-
 std::optional<uvplan::Evidence> fromTest(const QJsonObject &record, const Gpu &gpu, const QString &bootId) {
     using Kind = uvplan::Evidence::Kind;
-    if (record.value(QStringLiteral("mode")).toString() != QLatin1String("core") || !sameGpu(record, gpu)) return std::nullopt;
+    if (record.value(QStringLiteral("mode")).toString() != QLatin1String("core") || !record.value("curve_unchanged").toBool()) return std::nullopt;
     uvplan::Evidence out;
     const QString verdict = record.value(QStringLiteral("verdict")).toString();
     if (verdict == QLatin1String("pass")) out.kind = Kind::Pass;
@@ -23,11 +36,15 @@ std::optional<uvplan::Evidence> fromTest(const QJsonObject &record, const Gpu &g
     else if (verdict == QLatin1String("crashed") || (verdict == QLatin1String("running") && !bootId.isEmpty()
              && record.value(QStringLiteral("boot")).toString() != bootId)) out.kind = Kind::Crash;
     else return std::nullopt;
-    out.weak = out.kind == Kind::Pass && record.value(QStringLiteral("suite")).toInt() < gpustress::SUITE;
+    const auto address=[](const QString &pci){return pci.section(QLatin1Char(':'),-2).toLower();};
+    if (gpu.pci.isEmpty() || address(record.value("pci").toString())!=address(gpu.pci)) return std::nullopt;
+    out.weak = out.kind == Kind::Pass && (record.value(QStringLiteral("suite")).toInt() < gpustress::SUITE ||
+        record.value("seconds").toInt()<300 || record.value("seconds").toInt()<record.value("requested_seconds").toInt()-2 ||
+        record.value("kernel_log")==QJsonValue(false));
     const auto values = record.value(QStringLiteral("curve_values"));
     out.stock = record.value(QStringLiteral("curve")).toString() == QLatin1String("stock");
     if (!out.stock && !values.isObject()) return std::nullopt;
-    const auto curve = uvplan::curveOf(out.stock ? QJsonObject() : values.toObject(), gpu.base, gpu.ids);
+    const auto curve = observedCurve(values.toObject(),gpu);
     if (!curve) return std::nullopt;
     out.curve = *curve;
     out.t = record.value(QStringLiteral("t")).toInteger();
@@ -47,7 +64,7 @@ QVector<uvplan::Evidence> fromUse(const QMap<QString, curvehistory::Stat> &stats
     const auto stock = stats.value(QStringLiteral("gpu|stock|"));
     for (auto it = stats.cbegin(); it != stats.cend(); ++it) {
         if (!it.key().startsWith(QLatin1String("gpu|")) || !it->values.isObject() || !curvehistory::suspect(*it, stock)) continue;
-        const auto curve = uvplan::curveOf(it->values.toObject(), gpu.base, gpu.ids);
+        const auto curve = observedCurve(it->values.toObject(),gpu);
         if (!curve) continue;
         uvplan::Evidence e;
         e.curve = *curve;

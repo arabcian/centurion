@@ -34,6 +34,23 @@ pub fn gpu_write_lock() -> Result<std::fs::File, String> {
     Err("another nvcurve GPU write is still running (waited 60 s)".into())
 }
 
+/// CLI must respect the GUI managed trial while holding the GPU write lock.
+pub fn guard_cli_trial(emergency:bool)->Result<(),String> {
+    let path=Path::new("/run/nvcurve-gui/nvcurve_trial_owner.json");
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e)=>return Err(e.to_string()),
+        Ok(_)=>{}
+    }
+    let mut v:Value=serde_json::from_str(&crate::atomicio::read_regular(path,256*1024).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    if matches!(v["state"].as_str(),Some("pending"|"active"|"restoring")) {
+        if !emergency { return Err("GPU trial pending; use Keep/Revert before another GPU write".into()); }
+        v["state"]=json!("superseded");
+        write_json(path,&v,0o644).map_err(|e|e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Try acquiring the same lock without waiting. Optional private-register
 /// sensor polls should skip a sample rather than waiting behind a GPU write.
 pub fn gpu_try_lock() -> Result<Option<std::fs::File>, String> {
@@ -68,7 +85,9 @@ pub fn curve_json(gpu_name: &str, state: &CurveState, voltage: Option<u32>) -> V
 pub fn read_curve_retry(gpu_index: usize, retries: u32) -> Result<Value, String> {
     let mut last = String::from("unknown error");
     for attempt in 0..=retries {
-        let (g, name) = gpu::get_gpu(gpu_index).map_err(|e| e.to_string())?;
+        let (g,name) = match gpu::get_gpu(gpu_index) {
+            Ok(g)=>g, Err(e)=> { last=e.to_string(); if attempt<retries { std::thread::sleep(Duration::from_millis(150)); } continue; }
+        };
         let device_before = gpu::curve_device_identity(gpu_index,g,&name).ok();
         match vfcurve::read_curve(g, &name) {
             Ok(s) => {
@@ -81,6 +100,9 @@ pub fn read_curve_retry(gpu_index: usize, retries: u32) -> Result<Value, String>
                     let offs = limits::get_clock_offsets(gpu_index as u32);
                     v["mem_offset_mhz"] = json!(offs.mem_offset_mhz);
                     v["gpc_offset_mhz"] = json!(offs.gpc_offset_mhz);
+                    v["power_limit_mw"] = json!(limits::current_power_limit_mw(gpu_index as u32).ok());
+                    v["core_cap_record"] = json!(limits::recorded_lock("core_cap",gpu_index as u32).map(|range|json!({"range":range})));
+                    v["mem_lock_record"] = json!(limits::recorded_lock("mem_lock",gpu_index as u32).map(|range|json!({"range":range})));
                 }
                 let device_after = gpu::curve_device_identity(gpu_index,g,&name).ok();
                 if device_before.is_none() || device_before != device_after {
@@ -88,7 +110,9 @@ pub fn read_curve_retry(gpu_index: usize, retries: u32) -> Result<Value, String>
                     v["gpc_offset_mhz"] = Value::Null;
                     v["device_identity"] = Value::Null;
                 } else { v["device_identity"] = json!(device_before); }
-                return Ok(v);
+                if attempt<retries && (v["device_identity"].is_null() || v["mem_offset_mhz"].is_null()) {
+                    last="Partial GPU curve readback".into();
+                } else { return Ok(v); }
             }
             Err(e) => last = e,
         }
@@ -190,6 +214,7 @@ pub fn reset_vf_offsets_verified(gpu_index: usize, domain: Option<crate::types::
 /// GUI Reset Curve also releases its core cap; memory NVML offsets/locks are
 /// deliberately left untouched (Reset All handles those separately).
 pub fn reset_gpu_curve_verified(gpu_index: usize) -> Result<String, String> {
+    gpu::require_single_profile_target(gpu_index)?;
     let summary = reset_vf_offsets_verified(gpu_index, None)?;
     match limits::reset_gpu_locked_clocks(gpu_index as u32) {
         Ok(()) => Ok(format!("{summary}; GPU cap released")),
@@ -197,6 +222,35 @@ pub fn reset_gpu_curve_verified(gpu_index: usize) -> Result<String, String> {
             Ok(format!("{summary}; core lock API unavailable")),
         Err(e) => Err(format!("{summary}; core cap release failed: {e}")),
     }
+}
+
+/// Manual core-only reset preserves memory-domain CT entries and NVML VRAM settings.
+pub fn reset_core_curve_verified(gpu_index: usize) -> Result<String, String> {
+    gpu::require_single_profile_target(gpu_index)?;
+    let summary = reset_vf_offsets_verified(gpu_index, Some(crate::types::Domain::Gpu))?;
+    match limits::reset_gpu_locked_clocks(gpu_index as u32) {
+        Ok(()) => Ok(format!("{summary}; GPU cap released")),
+        Err(e) if crate::nvml::unsupported(&e) => Ok(format!("{summary}; core lock API unavailable")),
+        Err(e) => Err(format!("{summary}; core cap release failed: {e}")),
+    }
+}
+
+/// A standalone change must not expose the upper points of a tuned curve.
+/// A lower known cap is allowed; raising or removing it requires a stock curve.
+pub fn guard_standalone_cap(requested: Option<(u32,u32)>) -> Result<(), String> {
+    gpu::require_single_profile_target(0)?;
+    let (g, name) = gpu::get_gpu(0).map_err(|e| e.to_string())?;
+    let state = vfcurve::read_curve(g, &name)?;
+    if state.points.iter().all(|p| p.domain != crate::types::Domain::Gpu) {
+        return Err("Cannot verify the running core curve".into());
+    }
+    if state.points.iter().any(|p| p.domain == crate::types::Domain::Gpu && p.delta_khz != 0) {
+        let old = limits::recorded_lock("core_cap", 0).flatten();
+        if !matches!((requested,old), (Some((0,new)),Some((_,max))) if new <= max) {
+            return Err("Modified core curve may depend on its cap; use Reset Curve or apply a complete validated profile first".into());
+        }
+    }
+    Ok(())
 }
 
 /// Hardware steps of the stock resets. A trait so the order and the per-step classification can be
@@ -333,6 +387,35 @@ pub fn reset_scene_verified(gpu_index: usize) -> ResetReport { reset_scene_with(
 
 pub fn reset_trial_verified(gpu_index: usize) -> ResetReport { reset_trial_with(&Nv(gpu_index)) }
 
+/// GUI trial recovery must not overwrite limits omitted by the applied profile.
+/// The caller verifies trial ownership and the live curve under the GPU lock.
+pub fn reset_trial_scoped(gpu_index: usize, reset_mem_offset_requested: bool, reset_mem_lock_requested: bool,
+                          previous_power: Option<u32>) -> ResetReport {
+    let hw = Nv(gpu_index);
+    let mut r = ResetReport::default();
+    if let Err(e) = hw.identity() {
+        r.errs.push(e);
+        return r;
+    }
+    match reset_core_curve_verified(gpu_index) {
+        Ok(m) => { r.done.push(m); r.set("curve", "verified"); }
+        Err(e) => { r.errs.push(e); r.set("curve", "failed"); }
+    }
+    if !r.ok() { return r; }
+    if reset_mem_offset_requested { reset_mem_offset(&hw, &mut r); }
+    else { r.set("mem_offset", "unchanged"); }
+    if reset_mem_lock_requested { reset_mem_lock(&hw, &mut r); }
+    else { r.set("mem_lock", "unchanged"); }
+    if let Some(previous) = previous_power {
+        match hw.set_power_limit(previous).and_then(|()| hw.power_limit()) {
+            Ok((now, _)) if now == previous => r.set("power_limit", "verified"),
+            Ok((now, _)) => { r.errs.push(format!("power limit restore read-back {now}, expected {previous}")); r.set("power_limit", "failed"); }
+            Err(e) => { r.errs.push(format!("power limit restore: {e}")); r.set("power_limit", "failed"); }
+        }
+    } else { r.set("power_limit", "unchanged"); }
+    r
+}
+
 /// Everything back to stock, in the order LACT's reset uses too: curve offsets (every point, both
 /// domains), NVML offsets in every P-state, core and memory clock locks, power limit, PowerMizer → Auto.
 /// The device identity is checked first and nothing is written when it is ambiguous. A failed V/F
@@ -413,8 +496,7 @@ pub fn gpu_stable_key_offline(index: usize) -> Option<String> {
 
 /// The default profile of GPU `index`: by stable key, else by the index-keyed entry.
 pub fn default_profile_for(cfg: &Config, index: usize) -> Option<String> {
-    gpu_stable_key_offline(index).and_then(|k| cfg.auto_load_profiles.get(&k).cloned())
-        .or_else(|| cfg.auto_load_profiles.get(&format!("idx:{index}")).cloned())
+    gpu_stable_key_offline(index).filter(|k|k.starts_with("GPU-")).and_then(|k| cfg.auto_load_profiles.get(&k).cloned())
 }
 
 fn migrate_legacy(m: &mut Map<String, Value>) {
@@ -426,9 +508,13 @@ fn migrate_legacy(m: &mut Map<String, Value>) {
 
 /// Set (Some) or clear (None) GPU `index`'s default profile.
 pub fn set_default_profile(index: usize, name: Option<&str>) -> Result<(), String> {
+    if name==Some("_live") { return Err("Reserved internal profile name".into()); }
     let mut m = persistent_load(PERSISTENT_CONFIG_FILE)?;
     migrate_legacy(&mut m);
     let key = gpu_stable_key_offline(index).ok_or_else(|| format!("GPU {index} not found"))?;
+    if !key.starts_with("GPU-") {
+        return Err("Cannot verify GPU UUID; read the GPU before changing its boot profile".into());
+    }
     let entry = m.entry("auto_load_profiles").or_insert_with(|| json!({}));
     if !entry.is_object() { *entry = json!({}); }
     let profiles = entry.as_object_mut().unwrap();

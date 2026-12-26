@@ -1924,6 +1924,18 @@ static QString nvidiaUnavailableReason() {
     return {};
 }
 
+// Passive-only check for a bound NVIDIA GPU in runtime suspend. Do not use nvidia-smi here.
+static bool nvidiaRuntimeSleeping() {
+    const QDir d(QStringLiteral("/sys/bus/pci/devices"));
+    for (const auto &e:d.entryList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::System)) {
+        auto rd=[&](const char *f){QFile x(d.filePath(e)+QLatin1Char('/')+QLatin1String(f));return x.open(QIODevice::ReadOnly)?x.readAll().trimmed():QByteArray();};
+        if (rd("vendor")!="0x10de" || !rd("class").startsWith("0x03")) continue;
+        const auto status=rd("power/runtime_status");
+        if (status=="suspended" || status=="suspending" || status=="resuming") return true;
+    }
+    return false;
+}
+
 static bool nvidiaUsable() { return nvidiaUnavailableReason().isEmpty(); }
 
 void SceneEngine::addStep(const QString &what, Step step) {
@@ -2719,7 +2731,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     done(true, tr("skipped (scene ownership changed before GPU reset)"));
                     return;
                 }
-                const auto reason = nvidiaUnavailableReason();
+                const auto reason = nvidiaRuntimeSleeping() ? tr("GPU is runtime suspended; no wake requested") : nvidiaUnavailableReason();
                 if (!reason.isEmpty()) {
                     stepDisposition_ = QStringLiteral("skipped");
                     done(true, tr("skipped (%1)").arg(reason));
@@ -3045,7 +3057,7 @@ void SceneEngine::finish() {
         gpuDeferTransactionId_ = transactionId_;
         gpuDeferAuto_ = autoApply_;
         gpuDeferTrigger_ = trigger_;
-        gpuDeferBusyRetries_ = gpuDeferTrialWaits_ = 0;
+        gpuDeferBusyRetries_ = gpuDeferTrialWaits_ = gpuDeferSleepWaits_ = 0;
         gpuDefer_->start(GPU_DEFER_MS);
     }
     if (published && rule.held()) { ruleOwner_ = rule; ruleOwnerGeneration_ = transactionId_; }
@@ -3211,6 +3223,19 @@ void SceneEngine::gpuDeferredFire() {
             return;
         }
     }
+    // Keep the same scene generation pending for up to five minutes while
+    // the GPU sleeps naturally; a new scene/game cancels this ownership.
+    if (writeLock->fd>=0 && nvidiaRuntimeSleeping() && gpuDeferSleepWaits_<60) {
+        const auto st=readObject(stateFile());
+        if (st.value("scene_generation").toString()==gpuDeferTransactionId_ &&
+            st.value("gpu_pending").toString()==gpuDeferTransactionId_ &&
+            !gameStarting() && gameSessions()==0 && !gameSceneActive() &&
+            (!gpuDeferAuto_ || scenepolicy::deferredGpuAllowed(gpuDeferTrigger_,auto_.enabled,auto_.rulesEnabled,auto_.paused))) {
+            ++gpuDeferSleepWaits_;
+            gpuDefer_->start(5000);
+            return;
+        }
+    }
     const QString id = std::exchange(gpuDeferTransactionId_, QString());
     const QString name = gpuDeferProfile_, scene = gpuDeferScene_;
     if (writeLock->fd < 0 || !claimGpuPending(id)) {
@@ -3241,6 +3266,7 @@ void SceneEngine::gpuDeferredFire() {
         report(true, tr("skipped (you kept the GPU settings under trial)"));
         return;
     }
+    if (nvidiaRuntimeSleeping()) { report(true,tr("skipped (GPU remained asleep or deferred ownership ended; no wake requested)")); return; }
     const auto reason = nvidiaUnavailableReason();
     if (!reason.isEmpty()) { report(true, tr("skipped (%1)").arg(reason)); return; }
     win_->ensureNvidiaTab();
