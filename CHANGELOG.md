@@ -22,7 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - An idle GPU is no longer shown as held by its power limit.
 
 ### Health Center
-- **Fixed:** event integrity and report handling (events could be lost or shown from the wrong state).
+- **Fixed:** event integrity and report handling.
 
 ### Undervolt planner and GPU test
 - **The Undervolt planner starts from a goal:** *Full speed*, *Balanced* or *Cool and quiet*, or a clock of your own. Above that clock the
