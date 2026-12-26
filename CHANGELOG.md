@@ -199,7 +199,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   beats that are left out, and remember which steps of the last bars had a bass drum or a snare. On 41 recordings of drummers 70 % of the beats were lit
   within 70 ms of the sound, 21 % before. This was computed from the recordings, with the keyboard's delay taken as 0.17 s. In recordings of
   people talking no beat was made up.
-- **Listening costs less:** about 0.08 % of one core instead of 0.12 %, and the same in silence. Until now the silence after music took up to 10 %.
+- **Aksak rhythms:** 5/8, 7/8, 9/8 (2+2+2+3), 10/8 and 11/8 are lit on their long and short beats, wherever the long one stands. Tried only on
+  generated drum patterns with uneven playing, not yet on recorded music.
+- **Listening costs less:** about 0.1 % of one core instead of 0.12 %, and the same in silence. Until now the silence after music took up to 10 %.
 - **Light strips in step with the keys:** sound effects draw the strips in a few blocks of one colour, so they reach the keyboard in the same frame.
 - **Back to the effects before the rework of 22 December.** Screen effects look and move as they did before it. They had
   become slow and jerky on the 16AFR10H since. Gone with them: the fade from one effect to the next and the longer sound window of Chord garden.
