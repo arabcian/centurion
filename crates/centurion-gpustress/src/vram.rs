@@ -141,7 +141,7 @@ impl Pace {
             let expected: f64 = (0..2).filter(|&k| bytes[k] > 0).map(|k| bytes[k] as f64 / self.speed[k]).sum();
             let f = expected / took;
             let f = if f > 1.0 { (1.0 + f) / 2.0 } else { f };
-            for k in 0..2 { if bytes[k] > 0 { self.speed[k] *= f; } }
+            for (speed, _) in self.speed.iter_mut().zip(bytes).filter(|(_, b)| *b > 0) { *speed *= f; }
         }
         Ok(())
     }

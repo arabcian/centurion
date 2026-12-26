@@ -73,7 +73,7 @@ class Invariants(unittest.TestCase):
         self.assertIn('ops::apply_profile_verified(a.gpu(), n, cfg, 1)',cli)
         self.assertIn('let out = apply_profile(gpu_index, name, cfg)?;',ops)
         self.assertIn('match crate::ops::apply_profile_verified(gpu_index, name, cfg, 1)',app)
-        self.assertIn('ops::apply_profile_verified(0, name, &config(), 3)',root)
+        self.assertEqual(root.count('apply_profile_checked(0'),2)  # the drawn curve and a stored profile
         self.assertNotIn('vfcurve::reset_all_offsets(g, false);\n    if rc != 0 { return Err(format!("Reset failed',ops)
         self.assertNotIn('std::thread::sleep(',app)
 
@@ -89,7 +89,7 @@ class Invariants(unittest.TestCase):
         a=src('crates/nvcurve/src/profiles/apply.rs')
         self.assertIn('revert_profile(g, target, &previous',a)
         self.assertIn('vfcurve::restore_offsets_verified(g, previous)',a)
-        for phrase in ['old_power','old_mem','changed_locks','its core cap cannot be restored','previous VRAM clock-lock range cannot be restored','Final verification:']:
+        for phrase in ['old_power','old_mem','changed_locks','its core cap cannot be restored','Prior VRAM lock range unknown','Final verification:']:
             self.assertIn(phrase,a)
         self.assertLess(a.index('if changed_locks.memory_offset ||'),a.index('vfcurve::restore_offsets_verified(g, previous)'))
 
@@ -149,7 +149,7 @@ class Invariants(unittest.TestCase):
         curve_err=reset_all.split('Err(e) => {',1)[1].split('}\n    }',1)[0]
         self.assertIn('format!("V/F reset: {e}',curve_err); self.assertIn('return r;',curve_err)
         self.assertLess(reset_all.index('hw.curve()'),reset_all.index('hw.all_clock_offsets()'))
-        self.assertIn('ops::reset_gpu_curve_verified(0)',root)
+        self.assertIn('ops::reset_core_curve_verified(0)',root)
 
     def test_gui_profile_offset_parsing(self):
         s=src('gui/src/nvidiatab.cpp')

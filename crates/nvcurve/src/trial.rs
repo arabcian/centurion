@@ -1,11 +1,19 @@
 //! Boot-local managed GPU trial. All journal transitions and recovery writes
-//! are serialized by the same hardware/GPU locks as normal profile applies.
-use super::{ProfileData, Value, Obj, json, limits, ops, RESULT_DIR, TRIAL_RESULT};
-use nvcurve::hal::{gpu, vfcurve};
-use nvcurve::atomicio::{ensure_dir, read_regular, write_json};
+//! are serialized by the same hardware/GPU locks as normal profile applies. A "pending" or "restoring"
+//! journal seen by someone who holds those locks therefore belongs to a process that died.
+use crate::atomicio::{ensure_dir, read_regular, write_json};
+use crate::hal::{gpu, limits, vfcurve};
+use crate::ops;
+use crate::profiles::native::ProfileData;
+use serde_json::{json, Map, Value};
 use std::{path::Path, process::{Command, Stdio}, os::unix::process::CommandExt, time::Duration, io};
 
-fn path() -> std::path::PathBuf { Path::new(RESULT_DIR).join(TRIAL_RESULT) }
+type Obj = Map<String, Value>;
+const DIR: &str = "/run/nvcurve-gui";
+/// The argument that makes nvcurve-root-helper the rollback timer of one trial.
+pub const WORKER_ARG: &str = "--gpu-trial-worker";
+
+fn path() -> std::path::PathBuf { Path::new(DIR).join("nvcurve_trial_owner.json") }
 fn now() -> Result<i64,String> {
     let mut t = libc::timespec { tv_sec:0, tv_nsec:0 };
     if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut t) } != 0 { return Err(io::Error::last_os_error().to_string()); }
@@ -19,6 +27,8 @@ fn caller() -> Result<u32,String> {
     }
 }
 fn read() -> Result<Option<Value>,String> {
+    #[cfg(test)]
+    if crate::sim::installed() { return Ok(crate::sim::card(|c| c.trial.clone())); }
     match std::fs::symlink_metadata(path()) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
@@ -28,18 +38,20 @@ fn read() -> Result<Option<Value>,String> {
     serde_json::from_str(&s).map(Some).map_err(|e| e.to_string())
 }
 fn save(v:&Value) -> Result<(),String> {
-    let dir = Path::new(RESULT_DIR);
+    #[cfg(test)]
+    if crate::sim::installed() { return crate::sim::card(|c| { c.trial = Some(v.clone()); Ok(()) }); }
+    let dir = Path::new(DIR);
     if let Ok(m) = std::fs::symlink_metadata(dir) {
         if !m.is_dir() { return Err("Invalid GPU trial directory".into()); }
     }
     ensure_dir(dir,0o755).and_then(|()| write_json(&path(),v,0o644)).map_err(|e| e.to_string())
 }
 fn power_mw() -> Result<u32,String> {
-    let n = nvcurve::nvml::ready()?;
+    let n = crate::nvml::ready()?;
     n.power_limit_mw(n.handle(0)?)
 }
 fn set_power_mw(mw:u32) -> Result<(),String> {
-    let n = nvcurve::nvml::ready()?;
+    let n = crate::nvml::ready()?;
     let h = n.handle(0)?;
     let (lo,hi) = n.power_limit_constraints_mw(h)?;
     if !(lo..=hi).contains(&mw) { return Err("Previous power outside live constraints".into()); }
@@ -70,7 +82,7 @@ fn snapshot(v:&Value) -> Result<Value,String> {
     capture(v["touch_power"].as_bool().unwrap_or(false),v["touch_mem_lock"].as_bool().unwrap_or(false))
 }
 fn valid_id(s:&str) -> bool { s.len()==36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') }
-pub(super) fn arm(p:&Obj, profile:&ProfileData) -> Result<Option<String>,String> {
+pub fn arm(p:&Obj, profile:&ProfileData) -> Result<Option<String>,String> {
     if p.get("trial").and_then(Value::as_bool)!=Some(true) { return Ok(None); }
     let id = p.get("request_id").and_then(Value::as_str).filter(|s| valid_id(s)).ok_or("Invalid trial request ID")?.to_owned();
     let touch_power = profile.power_limit_w.is_some();
@@ -78,25 +90,34 @@ pub(super) fn arm(p:&Obj, profile:&ProfileData) -> Result<Option<String>,String>
     let base = capture(touch_power,touch_mem_lock)?;
     let v = json!({"schema":2,"request_id":id,"owner":caller()?,"state":"pending","deadline_ms":now()?+240_000,
         "baseline":base,"touch_power":touch_power,"touch_mem_lock":touch_mem_lock});
-    // Child detaches from pkexec and its GUI pipes; no hardware work until it acquires our locks.
-    let mut c = Command::new("/proc/self/exe");
-    c.args(["--gpu-trial-worker",&id]).env_clear().current_dir("/")
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    unsafe { c.pre_exec(|| { if libc::setsid()<0 { Err(io::Error::last_os_error()) } else { Ok(()) } }); }
     save(&v)?;
-    if let Err(e)=c.spawn() { failed(Some(&id), &e.to_string()); return Err(format!("Could not start GPU recovery worker: {e}")); }
+    if let Err(e)=spawn(&id) { failed(Some(&id), &e); return Err(format!("Could not start GPU recovery worker: {e}")); }
     Ok(Some(id))
 }
-pub(super) fn finish(id:Option<&str>) -> Result<(),String> {
+fn spawn(id:&str) -> Result<(),String> {
+    if cfg!(test) { return Ok(()); }
+    // Child detaches from pkexec and its GUI pipes; no hardware work until it acquires our locks.
+    let mut c = Command::new("/proc/self/exe");
+    c.args([WORKER_ARG,id]).env_clear().current_dir("/")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    unsafe { c.pre_exec(|| { if libc::setsid()<0 { Err(io::Error::last_os_error()) } else { Ok(()) } }); }
+    c.spawn().map(drop).map_err(|e|e.to_string())
+}
+/// The apply was verified: the trial's time starts. When its result cannot be recorded nothing could end the
+/// trial later, so it ends here.
+pub fn finish(id:Option<&str>) -> Result<(),String> {
     let Some(id)=id else { return Ok(()); };
     let mut v=read()?.ok_or("Trial journal missing")?;
     if v["request_id"]!=id || v["state"]!="pending" { return Err("Trial ownership changed".into()); }
-    v["target"]=snapshot(&v)?;
-    v["deadline_ms"]=json!(now()?+30_000);
-    v["state"]=json!("active");
-    save(&v)
+    let started=(|| {
+        v["target"]=snapshot(&v)?;
+        v["deadline_ms"]=json!(now()?+30_000);
+        v["state"]=json!("active");
+        save(&v)
+    })();
+    started.map_err(|e:String| match recover(v,&e) { Ok(m)=>format!("{e}; {m}"), Err(r)=>format!("{e}; {r}") })
 }
-pub(super) fn failed(id:Option<&str>, why:&str) {
+pub fn failed(id:Option<&str>, why:&str) {
     if let Some(id)=id {
         if let Ok(Some(mut v))=read() {
             if v["request_id"]==id && v["state"]=="pending" {
@@ -122,7 +143,7 @@ fn restore(v:&Value) -> Result<(),String> {
     let memory=baseline["memory"].as_i64().and_then(|x|i32::try_from(x).ok()).ok_or("Invalid VRAM baseline")?;
     // Never raise/release a cap over the trial curve. Clear only GPU-domain CT,
     // restore its old cap, then memory and the exact prior CT entries.
-    ops::reset_vf_offsets_verified(0,Some(nvcurve::types::Domain::Gpu))?;
+    ops::reset_vf_offsets_verified(0,Some(crate::types::Domain::Gpu))?;
     match core { Some((lo,hi))=>limits::set_gpu_locked_clocks(lo,hi,0)?, None=>limits::reset_gpu_locked_clocks(0)? }
     if v["touch_mem_lock"]==true {
         match lock { Some((lo,hi))=>limits::set_mem_locked_clocks(lo,hi,0)?,None=>limits::reset_mem_locked_clocks(0)? }
@@ -143,7 +164,7 @@ fn restore(v:&Value) -> Result<(),String> {
     if !changes.is_empty() { vfcurve::restore_offsets_verified(g,&changes)?; }
     if let Some(mw)=baseline["power_mw"].as_u64().and_then(|x|u32::try_from(x).ok()) { set_power_mw(mw)?; }
     if snapshot(v)?!=*baseline { return Err("Restored GPU state does not match the captured baseline".into()); }
-    nvcurve::ocjournal::record_live(g,"previous curve (trial rollback)");
+    crate::ocjournal::record_live(g,"previous curve (trial rollback)");
     Ok(())
 }
 fn rollback(mut v:Value) -> Result<String,String> {
@@ -157,7 +178,36 @@ fn rollback(mut v:Value) -> Result<String,String> {
     save(&v)?;
     r.map(|()|"Previous GPU settings restored and verified (lock ranges based on nvcurve records).".into())
 }
-pub(super) fn decide(p:&Obj,keep:bool) -> Result<String,String> {
+/// Ends a trial that has no verified target: its apply or its rollback died, or was never recorded. Nobody else
+/// writes the GPU meanwhile, so what differs from the baseline is the trial's. The previous curve cannot be put
+/// back over a half-written one, and leaving an overclock nobody confirmed is worse than stock.
+fn recover(mut v:Value,why:&str) -> Result<String,String> {
+    let r=if snapshot(&v).ok().as_ref()==Some(&v["baseline"]) { Ok("restored") } else { to_stock(&v).map(|()|"stock") };
+    v["state"]=json!(r.as_ref().map_or("unknown",|s|*s));
+    v["detail"]=json!(match &r { Err(e)=>format!("{why}; return to stock failed: {e}"), Ok("stock")=>format!("{why}; the GPU was returned to stock"), Ok(_)=>why.to_owned() });
+    save(&v)?;
+    r.map(|s| if s=="stock" { "the GPU was returned to stock".into() } else { "the previous GPU settings are in place".into() })
+}
+fn to_stock(v:&Value) -> Result<(),String> {
+    // Curve and cap, the VRAM offset every profile sets, and only those other limits the profile named.
+    let r=ops::reset_trial_scoped(0,true,v["touch_mem_lock"]==true,None);
+    let mut errors=r.errs;
+    if let Some(mw)=v["baseline"]["power_mw"].as_u64().and_then(|x|u32::try_from(x).ok()) {
+        if let Err(e)=set_power_mw(mw) { errors.push(format!("power limit: {e}")); }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+}
+fn expired(v:&Value) -> Result<bool,String> { Ok(now()?>=v["deadline_ms"].as_i64().unwrap_or(0)) }
+/// Ends a trial that is over. The caller holds the hardware and GPU locks. Ok(false): it still runs.
+fn settle(v:Value) -> Result<bool,String> {
+    match v["state"].as_str() {
+        Some("pending"|"restoring") => recover(v,"The GPU write of this trial ended before its result was recorded").map(|_|true),
+        Some("active") if expired(&v)? => rollback(v).map(|_|true),
+        Some("active") => Ok(false),
+        _ => Ok(true),
+    }
+}
+pub fn decide(p:&Obj,keep:bool) -> Result<String,String> {
     let id=p.get("trial_request_id").and_then(Value::as_str).ok_or("Missing trial ID")?;
     let mut v=read()?.ok_or("No GPU trial")?;
     if v["request_id"]!=id || v["owner"]!=caller()? { return Err("Trial ownership mismatch".into()); }
@@ -168,38 +218,36 @@ pub(super) fn decide(p:&Obj,keep:bool) -> Result<String,String> {
     }
     rollback(v)
 }
-pub(super) fn before_write(reset:bool) -> Result<(),String> {
+/// Before any GPU write but a stock reset. A trial that is over and whose worker is gone is ended first.
+pub fn before_write() -> Result<(),String> {
+    let Some(v)=read()? else { return Ok(()); };
+    if settle(v)? { Ok(()) } else { Err("GPU trial pending: keep or revert it before another write".into()) }
+}
+/// After a stock reset that succeeded. Not before it: a trial whose reset failed must still end by itself.
+pub fn superseded() -> Result<(),String> {
     if let Some(mut v)=read()? {
-        if matches!(v["state"].as_str(),Some("pending"|"active"|"restoring")) {
-            if !reset { return Err("GPU trial pending: keep or revert it before another write".into()); }
-            v["state"]=json!("superseded"); save(&v)?;
-        }
+        if matches!(v["state"].as_str(),Some("pending"|"active"|"restoring")) { v["state"]=json!("superseded"); save(&v)?; }
     }
     Ok(())
 }
-pub(super) fn worker(id:&str) -> Result<(),String> {
+pub fn worker(id:&str) -> Result<(),String> {
     if unsafe { libc::geteuid() }!=0 || !valid_id(id) { return Err("Invalid worker invocation".into()); }
     // No inherited GUI or pkexec pipe. Use the normal lock order; retry lock contention rather than write concurrently.
     loop {
         std::thread::sleep(Duration::from_millis(500));
         let Some(v)=read()? else { return Ok(()); };
         if v["request_id"]!=id { return Ok(()); }
-        if !matches!(v["state"].as_str(),Some("active"|"pending")) { return Ok(()); }
-        if now()?<v["deadline_ms"].as_i64().unwrap_or(0) { continue; }
+        match v["state"].as_str() {
+            Some("active") => if !expired(&v)? { continue; },
+            // Its writer holds the GPU lock until it is done: once the lock is free, that process is gone.
+            Some("pending"|"restoring") => if !matches!(ops::gpu_try_lock(),Ok(Some(_))) { continue; },
+            _ => return Ok(()),
+        }
         let Ok(_hardware)=centurion_helpers::calctx::recovery_lock() else { continue; };
         let Ok(_gpu)=ops::gpu_write_lock() else { continue; };
         if centurion_helpers::calibration_hold().is_some() { continue; }
-        let Some(mut v)=read()? else { return Ok(()); };
-        if v["request_id"]!=id || now()?<v["deadline_ms"].as_i64().unwrap_or(0) { continue; }
-        if v["state"]=="pending" {
-            // The apply died before producing verified target evidence. If baseline is intact,
-            // record it; otherwise do not guess which hardware changes are ours.
-            let intact=snapshot(&v).ok().as_ref()==Some(&v["baseline"]);
-            v["state"]=json!(if intact {"restored"} else {"unknown"});
-            v["detail"]=json!("Apply ended before a verified target was recorded");
-            return save(&v);
-        }
-        if v["state"]=="active" { return rollback(v).map(|_|()); }
-        return Ok(());
+        let Some(v)=read()? else { return Ok(()); };
+        if v["request_id"]!=id { return Ok(()); }
+        if settle(v)? { return Ok(()); }
     }
 }

@@ -1956,7 +1956,7 @@ void NvidiaTab::checkTrialResult(quint64 id, int attempt) {
     if (!managedTrialKept_) {
         curveReadbackValid_ = false;
         log(tr("Trial result: %1. %2").arg(state,owner.value("detail").toString()));
-        if (restored && !busy_) readCurve();
+        if ((restored || state == QStringLiteral("stock")) && !busy_) readCurve();
     }
 }
 

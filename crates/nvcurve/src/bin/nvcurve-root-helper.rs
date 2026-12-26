@@ -12,7 +12,7 @@ use nvcurve::config::{Config, PERSISTENT_CONFIG_FILE};
 use nvcurve::hal::limits;
 use nvcurve::profiles::apply::run_autoload;
 use nvcurve::profiles::native::{is_canonical_profile_name, ProfileData};
-use nvcurve::{logging, ops};
+use nvcurve::{logging, ops, trial};
 use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -22,7 +22,6 @@ const RESULT_DIR: &str = "/run/nvcurve-gui";
 const READ_RESULT: &str = "nvcurve_read.json";
 const APPLY_RESULT: &str = "nvcurve_apply_result.json";
 const RESET_RESULT: &str = "nvcurve_reset_result.json";
-const TRIAL_RESULT: &str = "nvcurve_trial_owner.json";
 
 const MAX_PROFILE_BYTES: usize = 256 * 1024;
 const MAX_STDIN_BYTES: usize = 1024 * 1024;
@@ -163,9 +162,6 @@ fn check_expected_curve(p: &Obj, observed: &Value) -> Result<(), String> {
     if &live != points { return Err("GPU voltage layout changed; read the curve again".into()); }
     Ok(())
 }
-
-#[path = "nvcurve-root-helper/trial.rs"]
-mod trial;
 
 fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     let name = name_param(p, "profile_name")?;
@@ -488,12 +484,18 @@ fn run() -> Value {
         }
     }
     // Refuse new writes while a verified trial owns the GPU. An explicit emergency
-    // reset may supersede it; Keep/Revert are ID-bound decisions.
-    if CURVE_WRITES.contains(&op) && op!="keep_gpu_trial" && !(op == "reset_gpu_curve" && obj.get("origin").and_then(Value::as_str) == Some("trial")) {
-        if let Err(error)=trial::before_write(op=="reset_all" || (op=="reset_gpu_curve" && obj.get("origin").and_then(Value::as_str)!=Some("scene"))) { return json!({"ok":false,"error":error}); }
+    // reset supersedes it once it succeeded; Keep/Revert are ID-bound decisions.
+    let origin = obj.get("origin").and_then(Value::as_str);
+    let trial_end = op == "keep_gpu_trial" || (op == "reset_gpu_curve" && origin == Some("trial"));
+    let supersedes = op == "reset_all" || (op == "reset_gpu_curve" && !matches!(origin, Some("trial" | "scene")));
+    if CURVE_WRITES.contains(&op) && !trial_end && !supersedes {
+        if let Err(error) = trial::before_write() { return json!({"ok": false, "error": error}); }
     }
     COMPONENTS.with(|c| *c.borrow_mut() = None);
-    let result = handler(obj);
+    let mut result = handler(obj);
+    if supersedes && result.is_ok() {
+        if let Err(e) = trial::superseded() { result = result.map(|m| format!("{m}\nThe trial journal could not be closed: {e}")); }
+    }
     let components = COMPONENTS.with(|c| c.borrow_mut().take());
     let mut reply = match result {
         Ok(m) => {
@@ -517,7 +519,7 @@ fn run() -> Value {
 
 fn main() {
     let args:Vec<_>=std::env::args().collect();
-    if args.len()==3 && args[1]=="--gpu-trial-worker" {
+    if args.len()==3 && args[1]==trial::WORKER_ARG {
         logging::init(log::Level::Info,true);
         std::process::exit(if trial::worker(&args[2]).is_ok() {0} else {1});
     }

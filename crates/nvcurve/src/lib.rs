@@ -21,6 +21,7 @@ mod sim;
 #[cfg(test)]
 mod sim_tests;
 pub mod timefmt;
+pub mod trial;
 pub mod types;
 
 pub use nvapi::{Gpu, NvError};
