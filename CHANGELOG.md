@@ -25,6 +25,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Apply to next tests** lines up with the All-core start row.
 
 ### Fixed
+- **Autotune and Optimize (Experimental look), options the new page had left out are back:**
+  - Autotune: **Explore…** after a fast search (other balances and close calls without a new run; your switches stay), **Use these weights** for
+    another balance, **Close calls** (which decision a slightly different weight would change), the launch boost of the proposal, **Full report…**
+    with evidence, confidence, scores and risks, and **Use for games** after saving a gaming proposal.
+  - Settings: **Read the values again**, the list of the settings this kernel or hardware does not have, and **Leave it and hide the notice**
+    for values another program changed.
+  - Presets: what is written at boot can be stopped also when its preset is gone or has no page.
+  - **A preset saved from Settings also holds the changed values of the System tools pages** (network, storage, kernel). Before, they were
+    left out, and applying that preset put them back to stock.
 - **NVIDIA V/F curve with a VRAM overclock:** Apply no longer fails with "post-NVML CT mismatch". Some drivers drop every core offset when
   the memory offset is set; the core curve is now written again and verified. An active VRAM offset is no longer cleared by the next Apply.
 - **After a failed Apply** the previous curve comes back together with its core cap when that cap was last set or released in Centurion.

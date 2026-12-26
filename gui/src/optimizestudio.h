@@ -153,6 +153,7 @@ private:
     void setLevel(Level level);
     void choose(const QString &key, bool pressed);
     void about();
+    void readAgain();                    ///< the link that reads every value again
     void openPage(int index);
     int pageCount() const;
     void buildPages();                   ///< game launch, boot options and the calibration report, and the panel beside them
@@ -165,6 +166,8 @@ private:
     void fillGoals();
     void fillReport();
     void aboutReport();
+    QString flip(const QString &key, const QString &said) const;
+    QString launchBoost() const;
     tuneplan::Plan reportPlan(bool everything = false) const;
     void chooseGoal(const QString &goal);
     void openEvidence(int which);
@@ -230,6 +233,7 @@ private:
     QVBoxLayout *about_ = nullptr;
     QWidget *wireless_ = nullptr;        ///< the master switch of Wi-Fi and Bluetooth power management
     bool longHelp_ = false;
+    bool absentShown_ = false;           ///< the settings this computer does not have stand in the list too
     QString group_, chosen_, aboutSignature_;
     int page_ = -1;                      ///< of pages_, instead of the list
     Level level_ = Level::Essential, plainLevel_ = Level::Essential;
@@ -283,7 +287,7 @@ private:
     Loan loan_;
     mutable QJsonObject signature_;
     mutable qint64 signatureStamp_ = -1;
-    struct Report { QJsonObject d; qint64 when = 0; };
+    struct Report { QJsonObject d; qint64 when = 0; QJsonObject request; };  ///< request: what Explore… asks again, after a quick search
     QHash<QString, Report> reports_;     ///< by goal
     Report report_;
     QString goal_, reportSignature_, reportSideSignature_;
@@ -292,7 +296,7 @@ private:
     QHash<QString, bool> taken_;
     QHash<QString, knobs::ChangeRow *> reportRows_;
     QString reportChosen_;
-    bool openPlaced_ = false, openLeft_ = false;
+    bool openPlaced_ = false, openLeft_ = false, openClose_ = false;
 
     // Presets
     tunerail::Side *presetKeys_ = nullptr;

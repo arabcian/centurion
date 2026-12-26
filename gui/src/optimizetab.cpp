@@ -3838,6 +3838,15 @@ QJsonObject OptimizeTab::autotuneWeights(const QString &goal) const {
     return QJsonDocument::fromJson(raw).object();
 }
 
+void OptimizeTab::storeAutotuneWeights(const QString &goal, const QJsonObject &weights) {
+    const QList<double> def = defaultWeights(goal);
+    QJsonObject w;
+    for (int i = 0; i < N_WEIGHTS; ++i)
+        if (weights.contains(WEIGHT_KEYS[i]) && qAbs(weights.value(WEIGHT_KEYS[i]).toDouble() - def[i]) > 1e-6) w[WEIGHT_KEYS[i]] = weights.value(WEIGHT_KEYS[i]).toDouble();
+    const QString key = QStringLiteral("autotune/weights/") + goal;
+    if (w.isEmpty()) QSettings().remove(key); else QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
+}
+
 void OptimizeTab::editAutotuneWeights() {
     if (weightsPending_ || busy_) return;
     if (!helperWeights().goals.isEmpty()) { showAutotuneWeights(); return; }
@@ -4376,7 +4385,7 @@ void OptimizeTab::importFieldData() {
 static constexpr double RISK_FLAG = -0.05;
 
 void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly) {
-    buildAllRows();  // reads or sets the editors of rows on any page
+    if (!studio_) buildAllRows();  // reads or sets the editors of rows on any page
     const QJsonObject preset = d.value("preset").toObject();
     const QJsonObject values = preset.value("values").toObject();
     const QJsonObject why = d.value("rationale").toObject();
@@ -4390,18 +4399,18 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     auto *root = new QVBoxLayout(&dlg);
     auto *tabs = new QTabWidget;
     root->addWidget(tabs, 1);
-    const auto scrollPage = [tabs](const QString &title) {
+    const auto scrollPage = [this, tabs](const QString &title) {
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
         auto *page = new QWidget;
         auto *layout = new QVBoxLayout(page);
         layout->setSpacing(6);
         scroll->setWidget(page);
-        tabs->addTab(scroll, title);
+        tabs->addTab(scroll, studio_ ? QString(title).replace(QLatin1Char('&'), QStringLiteral("&&")) : title);
         return layout;
     };
     auto *v = scrollPage(tr("Summary & evidence"));
-    if (exploreOnly) {
+    if (exploreOnly && !studio_) {  // the Experimental page keeps the proposal and decides beside its list
         auto *notice = new QLabel(d.contains(QStringLiteral("context_changed"))
             ? tr("Autotune finished, but the power profile changed during the request. "
                           "The result is read-only; run Autotune again before applying.")
@@ -4435,7 +4444,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         v->addWidget(perf);
     }
     if (d.value(QStringLiteral("explore_available")).toBool()) {
-        auto *hint = new QLabel(QCoreApplication::translate("OptimizeTab", "Fast result: trade-offs and weight sensitivity were skipped. Use Explore after closing this report to calculate comparisons on demand."));
+        auto *hint = new QLabel(studio_ ? tr("Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out.")
+            : QCoreApplication::translate("OptimizeTab", "Fast result: trade-offs and weight sensitivity were skipped. Use Explore after closing this report to calculate comparisons on demand."));
         hint->setWordWrap(true);
         v->addWidget(hint);
     }
@@ -4484,7 +4494,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             extra << tr("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
         }
         auto *wl = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Weights</b>&nbsp; %1%2").arg(w.join(QStringLiteral(" · ")).toHtmlEscaped(),
-            extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QStringLiteral("<br>")).toHtmlEscaped()));
+            extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
         wl->setWordWrap(true);
         wl->setTextFormat(Qt::RichText);
         wl->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -4751,12 +4761,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             use->setToolTip(QCoreApplication::translate("OptimizeTab", "Saves this trade-off's weights for the goal and runs Autotune again."));
             const QJsonObject wts = a.value(QStringLiteral("weights")).toObject();
             connect(use, &QPushButton::clicked, &dlg, [&dlg, &rerun, goal, wts] {
-                const QList<double> def = defaultWeights(goal);
-                QJsonObject w;
-                for (int i = 0; i < N_WEIGHTS; ++i)
-                    if (wts.contains(WEIGHT_KEYS[i]) && qAbs(wts.value(WEIGHT_KEYS[i]).toDouble() - def[i]) > 1e-6) w[WEIGHT_KEYS[i]] = wts.value(WEIGHT_KEYS[i]).toDouble();
-                const QString key = QStringLiteral("autotune/weights/") + goal;
-                if (w.isEmpty()) QSettings().remove(key); else QSettings().setValue(key, QJsonDocument(w).toJson(QJsonDocument::Compact));
+                storeAutotuneWeights(goal, wts);
                 rerun = true;
                 dlg.reject();
             });
@@ -4789,7 +4794,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     }
     off << notLoaded;
     off.removeDuplicates();
-    auto *foot = muted((exploreOnly ? tr("Explore only: %1 proposed values; %2 displayed rows differ or have unverified live values. The editor was not changed.%3")
+    auto *foot = muted((studio_ ? tr("%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3")
+                                  : exploreOnly ? tr("Explore only: %1 proposed values; %2 displayed rows differ or have unverified live values. The editor was not changed.%3")
                                   : tr("%1 proposed values; %2 displayed rows differ or have unverified live values. Nothing has been written to hardware: review selections in the tab, then Apply checked.%3"))
                            .arg(values.size() - notLoaded.size()).arg(changing)
                            .arg(off.isEmpty() ? QString() : tr("\nNot offered on this machine/kernel: ") + off.join(QStringLiteral(", "))));

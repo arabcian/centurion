@@ -249,6 +249,7 @@ void Page::listRows(bool keep) {
     if (tab_->rows_.isEmpty() || page_ >= 0) return;
     const QString query = search_->text().trimmed();
     QList<std::pair<QString, QStringList>> parts;  // caption, keys
+    const QString drifted = tr("Changed by another program afterwards");
     int left = 0, absent = 0, elsewhere = 0;
     if (!query.isEmpty()) {
         QList<std::pair<int, int>> found;  // rank, index of the row
@@ -277,19 +278,21 @@ void Page::listRows(bool keep) {
             else if (away(r) || refused_.contains(r.key)) changed << r.key;
         }
         if (!waiting.isEmpty()) parts << std::pair(tr("Waiting for Apply"), waiting);
-        if (!others.isEmpty()) parts << std::pair(tr("Changed by another program afterwards"), others);
+        if (!others.isEmpty()) parts << std::pair(drifted, others);
         if (!changed.isEmpty()) parts << std::pair(tr("Away from stock"), changed);
     } else {
         QMap<int, QStringList> bySection;
+        QStringList missing;
         for (const Row &r : std::as_const(tab_->rows_)) {
             if (!r.home.isEmpty() || r.group != group_) continue;
-            if (!r.available) { ++absent; continue; }
+            if (!r.available) { ++absent; if (level_ == Level::All && absentShown_) missing << r.key; continue; }
             const auto *entry = knobcatalog::find(r.key);
             if (level_ == Level::Essential && !(entry && entry->level == 1) && !pending(r) && !away(r) && !strong(r.key)) { ++left; continue; }
             bySection[knobcatalog::section(r.key)] << r.key;
         }
         for (auto it = bySection.cbegin(); it != bySection.cend(); ++it)
             parts << std::pair(bySection.size() > 1 ? knobcatalog::tr(knobcatalog::SECTIONS[it.key()].title) : QString(), it.value());
+        if (!missing.isEmpty()) parts << std::pair(tr("Not on this kernel or hardware"), missing);
     }
     QSet<QString> keys;
     for (const auto &[name, list] : std::as_const(parts)) keys.unite(QSet<QString>(list.cbegin(), list.cend()));
@@ -305,6 +308,8 @@ void Page::listRows(bool keep) {
     for (const auto &[name, list] : std::as_const(parts)) {
         if (!name.isEmpty()) order << list_->caption(name);
         for (const QString &k : list) if (knobs::Row *w = rows_.value(k)) order << w;
+        if (name == drifted)
+            order << list_->remark(QStringLiteral("dismiss"), tr("Is this what you want?").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("d"), tr("Leave it and hide the notice")), [this] { setDrift({}, {}); QTimer::singleShot(0, this, [this] { listRows(false); }); });
     }
     const QString group = groupName(group_);
     if (!query.isEmpty()) {
@@ -316,7 +321,9 @@ void Page::listRows(bool keep) {
     } else {
         const auto all = [this] { levels_->choose(int(Level::All)); setLevel(Level::All); };
         if (left) order << list_->remark(QStringLiteral("more"), tr("%n more setting(s) for experts in %1.", nullptr, left).arg(group).toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("all"), tr("Show all")), all);
-        else if (level_ == Level::All && absent) order << list_->remark(QStringLiteral("absent"), tr("%n more setting(s) do not exist on this kernel or hardware.", nullptr, absent).toHtmlEscaped());
+        else if (level_ == Level::All && absent) order << list_->remark(QStringLiteral("absent"), absentShown_ ? linked(QStringLiteral("absent"), tr("Hide them"))
+            : tr("%n more setting(s) do not exist on this kernel or hardware.", nullptr, absent).toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("absent"), tr("Show them")),
+            [this] { absentShown_ = !absentShown_; QTimer::singleShot(0, this, [this] { listRows(false); }); });
         if (group_ == QLatin1String("Scheduler") && level_ == Level::All && !tab_->discovered_.isEmpty()) {
             QStringList items;
             for (const auto &v : std::as_const(tab_->discovered_)) items << QStringLiteral("%1 = %2").arg(v.toObject().value("name").toString(), v.toObject().value("value").toString());
@@ -393,6 +400,7 @@ void Page::about() {
         if (!all && group_ == QLatin1String("Memory") && !tab_->swapTiers_.isEmpty()) { caption(about_, tr("Swap, in the order of use")); words(about_, tab_->swapTiers_)->setTextFormat(Qt::PlainText); }
         about_->addSpacing(theme::GAP_S);
         words(about_, tr("Press a setting to see what it does, what was measured here and where its value comes from."), "muted");
+        readAgain();
         about_->addStretch(1);
         return;
     }
@@ -459,7 +467,7 @@ void Page::about() {
     if (!r->available) words(about_, tr("Not present on this kernel or hardware."));
     if (!stock.isEmpty()) fact(about_, tr("Stock"), shown(*r, stock));
     if (!r->current.isEmpty()) fact(about_, tr("Now"), shown(*r, r->current));
-    else if (r->debugfs && r->available) fact(about_, tr("Now"), tr("readable by root only"));
+    else if (r->debugfs && r->available) { fact(about_, tr("Now"), tr("readable by root only")); readAgain(); }
     if (const QString boot = text(tab_->boot_.value("values").toObject().value(id)); !boot.isEmpty()) fact(about_, tr("Written at boot"), shown(*r, boot));
     if (pending(*r)) fact(about_, tr("Waiting"), shown(*r, wanted));
     if (r->kind == QLatin1String("int") && r->available) fact(about_, tr("Allowed"), QStringLiteral("%1 – %2").arg(r->min).arg(r->max));
@@ -501,6 +509,13 @@ void Page::about() {
     connect(back, &QPushButton::clicked, this, [this, id, stock] { stage(id, stock); });
     about_->addSpacing(theme::GAP_S);
     about_->addWidget(back);
+}
+
+/// F5 does the same. Values that only root can read are read this way too.
+void Page::readAgain() {
+    QLabel *l = words(about_, linked(QStringLiteral("read"), tr("Read the values again")));
+    l->setToolTip(tr("Asks the kernel for every value again, also for those that only root can read (F5)."));
+    connect(l, &QLabel::linkActivated, this, [this] { tab_->refreshDebugfs(); });
 }
 
 void Page::setFieldSwitches(QWidget *compare, QWidget *record) {
@@ -752,7 +767,7 @@ void Page::chooseGoal(const QString &goal) {
     balanceIndex_ = -1;
     taken_.clear();
     reportChosen_.clear();
-    openPlaced_ = openLeft_ = false;
+    openPlaced_ = openLeft_ = openClose_ = false;
     reportSignature_.clear();
     reportSideSignature_.clear();
     setView(View::Autotune);
@@ -855,11 +870,42 @@ QString Page::reason(const QString &key) const {
 void Page::showReport(const QJsonObject &report) {
     const QString goal = report.value("goal").toString();
     said_.clear();  // how far the work was
-    reports_.insert(goal, {report, QDateTime::currentSecsSinceEpoch()});
-    if (goal == goal_ || goal_.isEmpty()) chooseGoal(goal);
-    else updateSoon();
+    const Report before = reports_.value(goal);
+    const bool explorable = report.value("explore_available").toBool();
+    reports_.insert(goal, {report, QDateTime::currentSecsSinceEpoch(), explorable ? tab_->exploreReq_ : QJsonObject()});
+    if (goal != goal_ && !goal_.isEmpty()) { updateSoon(); return; }
+    // The same proposal with its other balances added: what the user switched on and off stays.
+    const auto values = [](const QJsonObject &d) { return d.value("preset").toObject().value("values").toObject(); };
+    const auto taken = !explorable && !before.request.isEmpty() && values(before.d) == values(report) ? taken_ : QHash<QString, bool>();
+    chooseGoal(goal);
+    taken_ = taken;
 }
 void Page::autotuneFailed(const QString &why) { say(why, theme::WARN, 0); }
+
+/// "latency -30 % -> 60" of the helper, in words.
+QString Page::flip(const QString &key, const QString &said) const {
+    static const QRegularExpression form(QStringLiteral("^(\\w+) ([-+])30 % -> (.*)$"));
+    const auto m = form.match(said);
+    if (!m.hasMatch()) return said;
+    const QString weight = autotunereport::objectiveName(m.captured(1)), value = m.captured(3);
+    const QString to = value == QLatin1String("(leave)") ? tr("left alone") : shownOf(key, value);
+    return m.captured(2) == QLatin1String("-") ? tr("less %1: %2").arg(weight, to) : tr("more %1: %2").arg(weight, to);
+}
+
+/// What the proposal says about the start of a game: priority, cores, timers.
+QString Page::launchBoost() const {
+    const QJsonObject run = report_.d.value("preset").toObject().value("run").toObject();
+    if (run.isEmpty() || !report_.d.value("rationale").toObject().contains("run")) return {};
+    QStringList out{tr("priority (nice) %1").arg(run.value("nice").toInt())};
+    const QString cores = tab_->canonicalCcd(run.value("affinity").toString());
+    if (!cores.isEmpty() && cores != QLatin1String("none")) {
+        const int i = tab_->affinity_ ? tab_->affinity_->findData(cores) : -1;
+        out << (i < 0 ? tr("cores: %1").arg(cores) : tab_->affinity_->itemText(i));
+    }
+    if (run.value("timerslack_ns").toInt() > 0) out << tr("precise timers");
+    if (const int slice = run.value("slice_us").toInt(); slice > 0) out << tr("time slice %1 µs").arg(slice);
+    return out.join(QStringLiteral(" · "));
+}
 
 void Page::fillReport() {
     again_->setEnabled(!report_.d.isEmpty() && !tab_->autoRunning_ && !tab_->busy_);
@@ -870,7 +916,7 @@ void Page::fillReport() {
     for (const auto &v : report_.d.value("decisions").toArray()) source.insert(v.toObject().value("key").toString(), v.toObject().value("source").toString());
     const auto measured = [&source](const QString &key) { const QString s = source.value(key); return !s.isEmpty() && s != QLatin1String("structural"); };
 
-    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(table_.size()), QString::number(tab_->autoRunning_), search_->text().trimmed()};
+    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(table_.size()), QString::number(tab_->autoRunning_), search_->text().trimmed()};
     int byMeasurement = 0, proposed = 0;
     for (const Change &c : all.changes) {
         signature << c.key + QLatin1Char('=') + text(c.from) + QLatin1Char('>') + text(c.to);
@@ -936,9 +982,9 @@ void Page::fillReport() {
     if (!back.isEmpty()) order << reportList_->caption(tr("Going back to stock"));
     for (const Change &c : std::as_const(back)) add(c);
     if (order.isEmpty()) order << reportList_->empty(QStringLiteral("check"), all.changes.isEmpty() ? tr("Every setting of this proposal is in place already.") : tr("No proposed change has this name."));
-    const auto fold = [&](const QString &id, bool open, const QString &name, const QStringList &lines, bool Page::*flag) {
+    const auto fold = [&](const QString &id, bool open, const QString &name, const QStringList &lines, int count, bool Page::*flag) {
         if (lines.isEmpty()) return;
-        order << reportList_->remark(id, linked(id, QStringLiteral("%1 · %2 %3").arg(name).arg(lines.size()).arg(open ? QStringLiteral("▴") : QStringLiteral("▾"))), [this, flag] { this->*flag = !(this->*flag); updateSoon(); });
+        order << reportList_->remark(id, linked(id, QStringLiteral("%1 · %2 %3").arg(name).arg(count).arg(open ? QStringLiteral("▴") : QStringLiteral("▾"))), [this, flag] { this->*flag = !(this->*flag); updateSoon(); });
         if (!open) return;
         QWidget *w = reportList_->remark(id + QLatin1Char('+'), lines.join(QStringLiteral("<br>")));
         static_cast<QLabel *>(w)->setAlignment(Qt::AlignLeft | Qt::AlignTop);
@@ -947,17 +993,33 @@ void Page::fillReport() {
     const auto line = [this](const QString &key, const QString &value, const QString &why) {
         return QStringLiteral("<b>%1</b>%2 · %3").arg(titleOf(key).toHtmlEscaped(), value.isEmpty() ? QString() : QStringLiteral(": ") + value.toHtmlEscaped(), why.toHtmlEscaped());
     };
-    QStringList placedLines, leftLines;
+    QStringList placedLines, leftLines, closeLines;
     for (const QString &key : std::as_const(placed)) placedLines << line(key, shownOf(key, values.value(key)), reason(key));
     for (const auto &s : report_.d.value("skipped").toArray()) leftLines << line(s.toObject().value("key").toString(), {}, QCoreApplication::translate("TuneReasons", s.toObject().value("why").toString().toUtf8().constData()));
-    fold(QStringLiteral("placed"), openPlaced_, tr("In place already"), placedLines, &Page::openPlaced_);
-    fold(QStringLiteral("left"), openLeft_, tr("Not possible here, and why"), leftLines, &Page::openLeft_);
+    for (const auto &s : report_.d.value("sensitivity").toArray()) {
+        const QString key = s.toObject().value("key").toString();
+        QStringList flips;
+        for (const auto &f : s.toObject().value("flips").toArray()) flips << flip(key, f.toString());
+        closeLines << line(key, shownOf(key, s.toObject().value("value")), flips.join(QStringLiteral("; ")));
+    }
+    if (!closeLines.isEmpty()) {
+        closeLines.prepend(tr("A weight that is 30 % lower or higher would decide these differently:").toHtmlEscaped());
+        QStringList untried;
+        for (const auto &x : report_.d.value("sensitivity_untried").toArray()) untried << autotunereport::objectiveName(x.toString());
+        if (!untried.isEmpty()) closeLines << tr("Not tried: the weights of %1.").arg(untried.join(QStringLiteral(", "))).toHtmlEscaped();
+    }
+    if (const QString boost = launchBoost(); !boost.isEmpty())
+        order << reportList_->remark(QStringLiteral("boost"), tr("For games it also proposes a launch boost: %1. It is saved with the preset.").arg(boost).toHtmlEscaped());
+    fold(QStringLiteral("close"), openClose_, tr("Close calls"), closeLines, int(report_.d.value("sensitivity").toArray().size()), &Page::openClose_);
+    fold(QStringLiteral("placed"), openPlaced_, tr("In place already"), placedLines, int(placedLines.size()), &Page::openPlaced_);
+    fold(QStringLiteral("left"), openLeft_, tr("Not possible here, and why"), leftLines, int(leftLines.size()), &Page::openLeft_);
     reportList_->arrange(order);
 }
 
 void Page::aboutReport() {
     const QJsonArray others = report_.d.value("alternatives").toArray();
-    const QString print = QStringLiteral("%1|%2|%3").arg(goal_).arg(report_.when).arg(balanceIndex_);
+    const bool idle = !tab_->autoRunning_ && !tab_->busy_;
+    const QString print = QStringLiteral("%1|%2|%3|%4").arg(goal_).arg(report_.when).arg(balanceIndex_).arg(idle);
     if (print == reportSideSignature_) return;
     reportSideSignature_ = print;
     empty(reportAbout_);
@@ -985,7 +1047,31 @@ void Page::aboutReport() {
                              : label.startsWith(QLatin1String("Cooler")) || label.contains(QLatin1String("power"), Qt::CaseInsensitive) ? tr("Cooler and quieter") : label.section(QStringLiteral(" ("), 0, 0);
         add(i, name, o.value("predicted").toObject(), int(o.value("changes").toArray().size()));
     }
-    if (others.isEmpty()) words(reportAbout_, tr("No other balance was worked out. A deeper search finds them."), "muted");
+    const auto action = [&](const QString &name, const char *glyph, const QString &tip, bool on, const std::function<void()> &then) {
+        QPushButton *k = key(name, glyph);
+        k->setToolTip(tip);
+        k->setEnabled(on);
+        connect(k, &QPushButton::clicked, this, then);
+        reportAbout_->addSpacing(theme::GAP_XS);
+        reportAbout_->addWidget(k);
+    };
+    if (others.isEmpty()) {
+        const bool explorable = !report_.request.isEmpty();
+        words(reportAbout_, explorable ? tr("The quick search left the other balances out.") : tr("No other balance was worked out. A deeper search finds them."), "muted");
+        if (explorable) action(tr("Explore…"), "compare", tr("Works out the other balances and the close calls for this proposal. This only reads."), idle, [this] {
+            tab_->exploreReq_ = report_.request;
+            tab_->runAutotune(true);
+            updateSoon();
+        });
+    } else if (balanceIndex_ >= 0 && balanceIndex_ < others.size()) {
+        action(tr("Use these weights"), "save", tr("Saves the weights of this balance for the goal and works the proposal out again. “What counts how much…” changes them back."), idle,
+               [this, weights = others.at(balanceIndex_).toObject().value("weights").toObject()] {
+            OptimizeTab::storeAutotuneWeights(goal_, weights);
+            tab_->runAutotune();
+            updateSoon();
+        });
+    }
+    action(tr("Full report…"), "note", tr("Evidence, notes and limits, confidence, scores of every value, risks and predictions."), true, [this] { tab_->showAutotuneReport(report_.d, {}, true); });
     int rules = 0;
     for (const auto &v : report_.d.value("decisions").toArray()) rules += v.toObject().value("source").toString() == QLatin1String("structural");
     if (table_.isEmpty()) reportNote_->setText(tr("Nothing was measured on this computer, so everything here rests on rules.").toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("c"), tr("Calibrate…")));
@@ -1072,7 +1158,10 @@ void Page::fillPresets() {
         if (name == boot && !tab_->boot_.isEmpty()) e.marks << QStringLiteral("power");
         return e;
     };
-    const QString print = (mine + QStringList{QStringLiteral("|")} + ready).join(QLatin1Char('\n')) + QString::number(waiting);
+    // Values written at boot under a name that is no preset (any more): they have no page with a switch.
+    const QJsonObject bootValues = tab_->boot_.value("values").toObject();
+    const bool stray = !bootValues.isEmpty() && !tab_->presetNames().contains(boot);
+    const QString print = (mine + QStringList{QStringLiteral("|")} + ready).join(QLatin1Char('\n')) + QString::number(waiting) + (stray ? boot + QString::number(bootValues.size()) : QString());
     if (print != presetKeysSignature_) {
         presetKeysSignature_ = print;
         presetKeys_->clear();
@@ -1084,8 +1173,17 @@ void Page::fillPresets() {
         };
         add(tr("Mine"), mine, "star");
         add(tr("Ready-made"), ready, "archive");
+        if (waiting || stray) presetKeys_->line();
+        if (stray) {
+            const QString called = boot.isEmpty() ? tr("unnamed") : boot;
+            auto *k = presetKeys_->key(QStringLiteral("#boot"), QStringLiteral("power"), {tr("Written at every boot"), called + QStringLiteral(" · ") + tr("%n setting(s)", nullptr, int(bootValues.size())), {}, {}, {}});
+            k->setToolTip(tr("“%1” is written at every boot and is no preset of this list. Press to stop it.").arg(called));
+            connect(k, &QPushButton::clicked, this, [this, called] {
+                presetKeys_->mark(preset_);
+                if (!tab_->busy_ && ask(this, tr("Written at every boot"), tr("“%1” is written at every start of the system. Stop writing it? The values that run now stay.").arg(called), tr("Stop writing at boot"))) setBoot(false);
+            });
+        }
         if (waiting) {
-            presetKeys_->line();
             connect(presetKeys_->key(QStringLiteral("#waiting"), QStringLiteral("shield"), {tr("Waiting for approval"), {}, QString::number(waiting), {}, {}}), &QPushButton::clicked, this, [this] { presetKeys_->mark(preset_); Q_EMIT tab_->waitingApprovalsRequested(); });
         }
     }

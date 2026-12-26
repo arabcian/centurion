@@ -7,6 +7,7 @@
 #include <QKeySequenceEdit>
 #include <QLineEdit>
 #include "../src/notifyprefs.h"
+#include "../src/optimizestudio.h"
 #include "../src/optimizetab.h"
 #include "../src/knobrow.h"
 #include "../src/int64spinbox.h"
@@ -2698,6 +2699,77 @@ static void optimizeLazyTest() {
             if (i == 1) { open("Game measurements"); open("Calibration"); open("Gaming"); }
         }
         QList<QWidget *> owned;  // all of them first: a new page reads the boot line of the others
+        for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
+        qDeleteAll(owned);
+    }
+    // What the first design of the page had left out: each is reachable where its subject stands.
+    CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"({"ok":true,"state":{"active":true,"keys":["vm.swappiness"]},"boot":{"preset":"Gone","values":{"vm.swappiness":35}},"tunables":[
+        {"key":"vm.swappiness","group":"Memory","home":"","label":"Swappiness","kind":"int","available":true,"current":"35","min":0,"max":200},
+        {"key":"vm.max_map_count","group":"Memory","home":"","label":"Max map count","kind":"int","available":false,"current":"","min":0,"max":100}]})");
+    f.close();
+    {
+        OptimizeTab tab;
+        tab.resize(1700, 900);
+        tab.show();
+        const auto settle = [] { for (int i = 0; i < 8; ++i) { QCoreApplication::processEvents(QEventLoop::AllEvents, 20); QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); } };
+        settle();
+        auto *page = tab.findChild<optimizestudio::Page *>();
+        CHECK(page);
+        const auto button = [&](const char *name) {
+            QPushButton *found = nullptr;
+            for (auto *b : tab.findChildren<QPushButton *>()) if (b->isVisible() && b->text() == QString::fromUtf8(name)) found = b;
+            return found;
+        };
+        const auto label = [&](const char *part) {
+            QLabel *found = nullptr;
+            for (auto *l : tab.findChildren<QLabel *>()) if (l->isVisible() && l->text().contains(QString::fromUtf8(part))) found = l;
+            return found;
+        };
+        const auto press = [&](QLabel *l) { CHECK(l); Q_EMIT l->linkActivated(QStringLiteral("x")); settle(); };
+        // The values can be read again without knowing the F5 key.
+        CHECK(label("Read the values again"));
+        // Settings this computer does not have are counted, and shown when they are asked for.
+        button("All")->click();
+        settle();
+        CHECK(!label("Not on this kernel or hardware"));
+        press(label("Show them"));
+        CHECK(label("Not on this kernel or hardware"));
+        press(label("Hide them"));
+        CHECK(!label("Not on this kernel or hardware"));
+        // What another program changed can be accepted.
+        page->setDrift({QStringLiteral("vm.swappiness")}, {});
+        button("Changed")->click();
+        settle();
+        CHECK(label("Changed by another program afterwards"));
+        press(label("Leave it and hide the notice"));
+        CHECK(!label("Changed by another program afterwards") && label("Away from stock"));
+        // A quick search: its other balances can still be worked out, and the whole report opens.
+        const auto report = [](const char *more) {
+            return QJsonDocument::fromJson(QByteArray(R"({"ok":true,"goal":"gaming","goal_label":"Gaming","name":"Autotune Gaming","rationale":{"vm.swappiness":"why","run":"why"},
+                "preset":{"values":{"vm.swappiness":10},"run":{"nice":-5,"affinity":"none","timerslack_ns":1}},"decisions":[{"key":"vm.swappiness","source":"measured"}])") + more + "}").object();
+        };
+        const QJsonObject quick = report(R"(,"explore_available":true)"), deep = report(R"j(,"alternatives":[{"label":"Leaner memory (x)","weights":{"memory":2.0},"changes":[{"key":"vm.swappiness","from":"10","value":"20"}],"predicted":{}}],
+            "sensitivity":[{"key":"vm.swappiness","value":"10","flips":["power -30 % -> 60","latency +30 % -> (leave)"]}],"sensitivity_untried":["memory"])j");
+        CHECK(!quick.isEmpty() && !deep.isEmpty());
+        page->showReport(quick);
+        settle();
+        CHECK(button("Full report…") && label("launch boost: priority (nice) -5 · precise timers"));
+        CHECK(!label("Close calls") && !button("Use these weights"));
+        page->showReport(deep);
+        settle();
+        CHECK(!button("Explore…"));
+        press(label("Close calls"));
+        CHECK(label("less") && label("left alone") && label("Not tried: the weights of"));
+        CHECK(!button("Use these weights"));  // the proposal has the weights already
+        button("Less memory")->click();
+        settle();
+        CHECK(button("Use these weights"));
+        // Values written at boot that belong to no preset of the list can still be stopped.
+        for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(2);
+        settle();
+        CHECK(button("Written at every boot"));
+        QList<QWidget *> owned;
         for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
         qDeleteAll(owned);
     }

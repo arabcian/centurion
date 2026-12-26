@@ -997,7 +997,11 @@ void Page::save(const Shown &shown) {
     const QString base = view_ == View::Settings ? editing_ : QString();
     const QJsonObject edited = base.isEmpty() ? QJsonObject() : tab_->presetObject(base), old = edited.value("values").toObject();
     const QStringList oldKeys = old.keys();
-    const tuneplan::System now = system(false);
+    tuneplan::System now = system(false);
+    // A preset is a whole state: applying it takes back what it does not name, on the pages of System tools too. So what
+    // Centurion changed there belongs in it. A proposal of Autotune stays the proposal.
+    if (!report) for (const Row &r : std::as_const(tab_->rows_))
+        if (!r.home.isEmpty() && !r.userSwitch && !(r.storageBound && (r.storageInstance.isEmpty() || r.cached)) && now.value(r.key).changed) now[r.key].fixed = false;
     QJsonObject values = tuneplan::saved(shown.changes, now, QSet<QString>(oldKeys.cbegin(), oldKeys.cend()));
     for (auto it = old.constBegin(); it != old.constEnd(); ++it) if (const Row *r = tab_->row(it.key()); !r || !r->available || !r->home.isEmpty()) values.insert(it.key(), it.value());
     if (values.isEmpty()) { say(tr("Everything is at its stock value: there is nothing to save."), theme::WARN, SAID_MS); return; }
@@ -1025,7 +1029,11 @@ void Page::save(const Shown &shown) {
     if (view_ == View::Settings) { editing_ = name; tab_->loadedPreset_ = name; }
     tab_->reloadPresets(name);
     presetKeysSignature_.clear();
-    tab_->approvePreset(name, preset, [this, name, n = int(values.size())] { say(tr("“%1” saved with %n setting(s).", nullptr, n).arg(name).toHtmlEscaped() + QStringLiteral(" · ") + linked(QStringLiteral("presets"), tr("Show")), theme::OK, SAID_MS); });
+    const bool games = report && report_.d.value("goal").toString() == QLatin1String("gaming") && tab_->gamePreset() != name;
+    tab_->approvePreset(name, preset, [this, name, games, n = int(values.size())] {
+        say(tr("“%1” saved with %n setting(s).", nullptr, n).arg(name).toHtmlEscaped() + QStringLiteral(" · ") + linked(QStringLiteral("presets"), tr("Show"))
+                + (games ? QStringLiteral(" · ") + linked(QStringLiteral("games:") + name, tr("Use for games")) : QString()), theme::OK, SAID_MS);
+    });
     updateSoon();
 }
 
@@ -1073,6 +1081,10 @@ void Page::link(const QString &to) {
     if (to == QLatin1String("draft")) bringDraftBack();
     else if (to == QLatin1String("reapply")) { if (tab_->driftReapply_) tab_->driftReapply_(); setDrift({}, {}); }
     else if (to == QLatin1String("presets")) setView(View::Presets);
+    else if (to.startsWith(QLatin1String("games:"))) {
+        preset_ = to.section(QLatin1Char(':'), 1);
+        if (tab_->gamePreset() != preset_) withPreset([this] { tab_->useForGames(); updateSoon(); });
+    }
     else if (to == QLatin1String("conflicts")) {
         for (const Row &r : std::as_const(tab_->rows_)) if (r.home.isEmpty() && !r.conflict.isEmpty()) { reveal(r.key); return; }
         chosen_.clear();

@@ -254,6 +254,8 @@ private:
     // Autotune: tune-helper {"op":"autotune"} profiles the hardware and
     // returns a preset for the chosen base (see centurion_helpers::autotune).
     void runAutotune(bool exploreOnly = false);
+    /// Makes these the weights of the goal; what equals its default is not stored.
+    static void storeAutotuneWeights(const QString &goal, const QJsonObject &weights);
     /// Per-goal objective weights (QSettings autotune/weights/<goal>); empty = goal defaults.
     QJsonObject autotuneWeights(const QString &goal) const;
     void editAutotuneWeights();

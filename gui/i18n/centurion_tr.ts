@@ -18315,6 +18315,8 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source>Another optimization operation is running. Try again when it has finished.</source>
             <translation>Başka bir optimizasyon işlemi sürüyor. Bitince yeniden deneyin.</translation>
         </message>
+        <message><source>Fast result: other balances and close calls were skipped. “Explore…” beside the proposal works them out.</source><translation>Hızlı sonuç: diğer dengeler ve sınırda kararlar atlandı. Önerinin yanındaki “Seçenekleri incele…” onları hesaplar.</translation></message>
+        <message><source>%1 proposed values; %2 of them differ from now or could not be read. Nothing is written before Apply.%3</source><translation>%1 önerilen değer; %2 tanesi şu ankinden farklı ya da okunamadı. Uygula'dan önce hiçbir şey yazılmaz.%3</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -53273,6 +53275,35 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>No proposed change has this name.</source><translation>Bu adla önerilen bir değişiklik yok.</translation></message>
         <message><source>%1 starts without, %2 with the preset</source><translation>Ön ayarsız %1, ön ayarla %2 başlatma</translation></message>
         <message><source>Shorter frame times are better: a number above zero means that the preset helps.</source><translation>Kare süresinin kısalması iyidir: sıfırın üstündeki sayı ön ayarın işe yaradığını gösterir.</translation></message>
+        <message><source>Is this what you want?</source><translation>İstediğin bu mu?</translation></message>
+        <message><source>Leave it and hide the notice</source><translation>Böyle kalsın, uyarıyı gizle</translation></message>
+        <message><source>Not on this kernel or hardware</source><translation>Bu çekirdekte veya donanımda yok</translation></message>
+        <message><source>Show them</source><translation>Göster</translation></message>
+        <message><source>Hide them</source><translation>Gizle</translation></message>
+        <message><source>Read the values again</source><translation>Değerleri yeniden oku</translation></message>
+        <message><source>Asks the kernel for every value again, also for those that only root can read (F5).</source><translation>Her değeri çekirdekten yeniden sorar; yalnız root'un okuyabildiklerini de (F5).</translation></message>
+        <message><source>less %1: %2</source><translation>daha az %1: %2</translation></message>
+        <message><source>more %1: %2</source><translation>daha çok %1: %2</translation></message>
+        <message><source>left alone</source><translation>dokunulmaz</translation></message>
+        <message><source>priority (nice) %1</source><translation>öncelik (nice) %1</translation></message>
+        <message><source>cores: %1</source><translation>çekirdekler: %1</translation></message>
+        <message><source>precise timers</source><translation>hassas zamanlayıcılar</translation></message>
+        <message><source>time slice %1 µs</source><translation>zaman dilimi %1 µs</translation></message>
+        <message><source>A weight that is 30 % lower or higher would decide these differently:</source><translation>Ağırlıklardan biri % 30 az ya da çok olsaydı bunlarda karar değişirdi:</translation></message>
+        <message><source>Not tried: the weights of %1.</source><translation>Denenmeyen ağırlıklar: %1.</translation></message>
+        <message><source>For games it also proposes a launch boost: %1. It is saved with the preset.</source><translation>Oyunlar için bir başlatma desteği de öneriyor: %1. Ön ayarla birlikte kaydedilir.</translation></message>
+        <message><source>Close calls</source><translation>Sınırda kararlar</translation></message>
+        <message><source>The quick search left the other balances out.</source><translation>Hızlı arama diğer dengeleri atladı.</translation></message>
+        <message><source>Explore…</source><translation>Seçenekleri incele…</translation></message>
+        <message><source>Works out the other balances and the close calls for this proposal. This only reads.</source><translation>Bu öneri için diğer dengeleri ve sınırda kararları hesaplar. Bu yalnız okur.</translation></message>
+        <message><source>Use these weights</source><translation>Bu ağırlıkları kullan</translation></message>
+        <message><source>Saves the weights of this balance for the goal and works the proposal out again. “What counts how much…” changes them back.</source><translation>Bu dengenin ağırlıklarını hedef için kaydeder ve öneriyi yeniden hesaplar. “Neyin ne kadar önemi var…” ile geri alınır.</translation></message>
+        <message><source>Full report…</source><translation>Tam rapor…</translation></message>
+        <message><source>Evidence, notes and limits, confidence, scores of every value, risks and predictions.</source><translation>Kanıtlar, notlar ve sınırlar, güven, her değerin puanı, riskler ve tahminler.</translation></message>
+        <message><source>“%1” is written at every boot and is no preset of this list. Press to stop it.</source><translation>“%1” her açılışta yazılıyor ama bu listede bir ön ayar değil. Durdurmak için bas.</translation></message>
+        <message><source>“%1” is written at every start of the system. Stop writing it? The values that run now stay.</source><translation>“%1” sistemin her açılışında yazılıyor. Yazılması dursun mu? Şu an çalışan değerler kalır.</translation></message>
+        <message><source>Stop writing at boot</source><translation>Açılışta yazmayı durdur</translation></message>
+        <message><source>Use for games</source><translation>Oyunlar için kullan</translation></message>
     </context>
     <context>
         <name>TuneReasons</name>
