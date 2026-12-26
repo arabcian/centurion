@@ -743,7 +743,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             continue;
         }
         if !["CPU", "Scheduler", "Memory", "Storage"].contains(&t.group) { continue; }
-        if let Some((_, why)) = calib::EXCLUDED.iter().find(|(k, _)| *k == t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
+        if let Some(why) = calib::why_excluded(t.key) { skipped.push((t.key.to_owned(), why.to_string())); continue; }
         let why = if !tune::vendor_ok(t) { Some("other CPU vendor") }
             else if tune::missing(t) { Some("not on this machine/kernel") }
             else if t.key.starts_with("zswap.") && (zram || !swap) { Some("zram / no swap: zswap unused") }
@@ -760,7 +760,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             skipped.push((key, "BORE is off (kernel.sched_bore 0): its tunables change nothing".into())); continue;
         }
         let Some(reference) = live_label(&key, disk.as_ref().ok().map(String::as_str)) else {
-            let root_only = tune::find(&key).is_some_and(|t| t.debugfs) && unsafe { libc::geteuid() } != 0;
+            let root_only = tune::find(&key).is_some_and(tune::needs_root) && unsafe { libc::geteuid() } != 0;
             skipped.push((key, if root_only { "readable by root only: refresh the Optimize page once, then try again" } else { "live value unreadable" }.into()));
             continue;
         };

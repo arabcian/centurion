@@ -48,6 +48,8 @@
 #include "optimizestudio.h"
 #include "autotunereport.h"
 #include "diagsources.h"
+#include "effectadvice.h"
+#include "integerunits.h"
 
 #include <memory>
 #include <utility>
@@ -1724,7 +1726,8 @@ void OptimizeTab::refresh(bool fromPoll) {
     if (describing_ || busy_ || debugfsRefreshing_) return;
     // CENTURION_TUNE_FAKE=/path/describe.json renders canned data (dev only).
     if (const QString fake = qEnvironmentVariable("CENTURION_TUNE_FAKE"); !fake.isEmpty()) {
-        onDescribe(readJsonFile(fake));
+        QFile canned(fake);  // a full describe is larger than a preset may be
+        onDescribe(canned.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(canned.readAll()).object() : QJsonObject());
         return;
     }
     if (!QFileInfo(helperPath()).isExecutable()) {
@@ -2027,7 +2030,9 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         r.help = QCoreApplication::translate("OptimizationBackend", o.value("help").toString().toUtf8().constData());
         r.kind = o.value("kind").toString();
         r.storageBound = o.value("storage_bound").toBool();
-        r.debugfs = o.value("debugfs").toBool();
+        r.rootOnly = o.value("root_only").toBool();
+        r.debugfs = r.rootOnly || o.value("debugfs").toBool();
+        r.effects = o.value("effects").toObject();
         r.caution = o.value("caution").toBool();
         r.conflict = o.value("conflict").toString();
         r.hotplug = o.value("hotplug").toBool();
@@ -2227,10 +2232,20 @@ void OptimizeTab::buildSection(int index) {
         QString tip = QStringLiteral("<div style='max-width:420px;'><b>%1</b><br>%2</div>")
                           .arg(r.key.toHtmlEscaped(), r.help.toHtmlEscaped());
         if (shown != r.label) tip.prepend(r.label.toHtmlEscaped() + QStringLiteral("<br>"));
-        if (r.debugfs) tip += tr("<br><i>debugfs: current values can only be read by root.</i>");
+        if (r.rootOnly) tip += tr("<br><i>The current value can only be read by root.</i>");
+        else if (r.debugfs) tip += tr("<br><i>debugfs: current values can only be read by root.</i>");
         if (r.hotplug) tip += tr("<br><i>Hot-plugs CPU cores: applied last and restored first.</i>");
         if (r.caution) tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(theme::WARN, tr("May adversely affect stability, temperature or idle power consumption."));
         if (!r.conflict.isEmpty()) tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(theme::WARN, r.conflict.toHtmlEscaped());
+        const auto shownValue = [&r](const QString &v) {
+            for (const Option &o : std::as_const(r.options)) if (o.value == v) return QCoreApplication::translate("OptimizationOptions", o.label.toUtf8().constData());
+            const QByteArray id = r.key.toUtf8();
+            bool ok = false;
+            const qint64 n = v.toLongLong(&ok);
+            return ok && r.kind == QLatin1String("int") ? Int64SpinBox::friendly(n, inBytes(r.key), integerunits::timeUnitForKey({id.constData(), std::size_t(id.size())})) : v;
+        };
+        if (const QStringList said = effectadvice::lines(r.effects, r.current, shownValue); !said.isEmpty())
+            tip += QStringLiteral("<div style='max-width:420px;'><br>%1</div>").arg(said.join(QLatin1Char('\n')).toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br>")));
         r.name->setToolTip(tip);
         r.name->setTextFormat(Qt::PlainText);
         r.cur = new QLabel(page);

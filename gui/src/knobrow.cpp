@@ -31,7 +31,7 @@ static bool sameEffects(const effectwords::Effects &a, const effectwords::Effect
 }
 bool Known::operator==(const Known &o) const { return kind == o.kind && sameEffects(effects, o.effects); }
 bool Face::operator==(const Face &o) const {
-    return title == o.title && brief == o.brief && stock == o.stock && stockInk == o.stockInk && live == o.live && caution == o.caution && staged == o.staged
+    return title == o.title && brief == o.brief && advice == o.advice && stock == o.stock && stockInk == o.stockInk && live == o.live && caution == o.caution && staged == o.staged
         && chosen == o.chosen && undo == o.undo && dim == o.dim && known == o.known;
 }
 
@@ -223,7 +223,7 @@ bool Row::event(QEvent *e) {
         const int x = static_cast<QHelpEvent *>(e)->pos().x(), effects = width() - PAD - c.effects;
         QString text;
         if (c.effects && x >= effects) text = spoken(face_.known);
-        else if (kind_ != Columns::Tuning || x < effects - c.undo - c.value - c.stock) text = face_.title + QLatin1Char('\n') + face_.brief;
+        else if (kind_ != Columns::Tuning || x < effects - c.undo - c.value - c.stock) text = face_.title + QLatin1Char('\n') + face_.brief + (face_.advice.isEmpty() ? QString() : QStringLiteral("\n\n") + face_.advice);
         else text = tr("Stock: %1\nNow: %2").arg(face_.stock.isEmpty() ? tr("unknown") : face_.stock, face_.live.isEmpty() ? tr("unknown") : face_.live);
         QToolTip::showText(static_cast<QHelpEvent *>(e)->globalPos(), text, this);
         return true;

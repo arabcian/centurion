@@ -3496,6 +3496,10 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
         run_why = Some(format!("{} {sw}", run_why.unwrap_or_default()));
     }
     if let Some(rw) = run_why { why.insert("run".into(), Value::String(rw)); }
+    let by_hand = if p.host {
+        hand_advice(&used, &|k| (p.cur(k).map(str::to_owned).or_else(|| tune::find(k).and_then(tune::reading)), p.boot_default(k).map(str::to_owned)),
+                    &|t, v| tune::validate(t, &json!(v)).is_ok() && !tune::wireless_pm_blocks(t.key, v))
+    } else { Vec::new() };
     let summary = format!("Autotuned for {} on {}.", goal.label().to_lowercase(), p.summary());
     json!({
         "ok": true, "goal": goal.key(), "goal_label": goal.label(), "name": goal.preset_name(),
@@ -3508,7 +3512,38 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
                                 // decision starts from (it adds its own credit).
                                 "weights": used.to_json(), "weights_adapted": w.to_json(), "storage_write": p.io.to_json()}},
         "rationale": why, "decisions": structured, "seen": seen, "skipped": skipped, "joint_search": search,
+        "advice": by_hand,
     })
+}
+
+/// At most this many rows are proposed for trying by hand.
+const HAND_ADVICE_MAX: usize = 12;
+/// What a proposal has to promise under the weights: one small step on a weight of 1.
+const HAND_ADVICE_MIN: f64 = 0.03;
+
+/// A row's live value and the one the machine booted with, where known.
+type LiveAndBoot = (Option<String>, Option<String>);
+
+/// The hand-set rows (effects.rs) whose estimated effects fit `w`: the best move of each, best first. `state` gives a
+/// row's live value and what the machine booted with. A row the user already changed is left alone, and nothing here
+/// ever enters the preset. The rows of the System tools pages are not autotune's to propose.
+fn hand_advice(w: &Weights, state: &dyn Fn(&str) -> LiveAndBoot, usable: &dyn Fn(&tune::Tunable, &str) -> bool) -> Vec<Value> {
+    let weights = [w.latency, w.throughput, w.power, w.footprint, w.stability, w.storage];
+    let covered = |key: &str| tune::SHADOWS.iter().any(|(global, when, keys)| keys.contains(&key)
+        && when.is_some_and(|value| state(global).0.as_deref() == Some(value)));
+    let mut found: Vec<(f64, &'static crate::effects::Effect, &'static crate::effects::Move)> = Vec::new();
+    for e in crate::effects::EFFECTS.iter().filter(|e| e.advise && tune::home(e.key).is_empty()) {
+        let Some(best) = e.moves.iter().map(|m| (m.utility(weights), m)).max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+        if best.0 < HAND_ADVICE_MIN - 1e-9 { continue; }
+        let Some(t) = tune::find(e.key).filter(|t| !t.caution) else { continue };
+        let (Some(live), boot) = state(e.key) else { continue };
+        let untouched = match e.stock { Some(stock) => live == stock, None => boot.as_ref() == Some(&live) };
+        if !untouched || live == best.1.to || covered(e.key) || !usable(t, best.1.to) { continue; }
+        found.push((best.0, e, best.1));
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    found.truncate(HAND_ADVICE_MAX);
+    found.iter().map(|(u, e, m)| json!({"key": e.key, "to": m.to, "dir": m.dir.key(), "u": round3(*u), "effects": m.effects_json()})).collect()
 }
 
 /// tune::validate for Int/Bool rows; Choice rows are checked against the live
@@ -3537,6 +3572,47 @@ mod tests {
     }
 
     use super::*;
+
+    /// Every row present, at the kernel's default (or, where that depends on the machine, at its boot value).
+    fn untouched(key: &str) -> LiveAndBoot {
+        let v = crate::effects::of(key).and_then(|e| e.stock).unwrap_or("as booted").to_owned();
+        (Some(v.clone()), Some(v))
+    }
+
+    #[test]
+    fn hand_advice_follows_the_weights() {
+        let list = |g: Goal| hand_advice(&Weights::for_goal(g), &untouched, &|_, _| true);
+        let first = |g: Goal| format!("{}={}", list(g)[0]["key"].as_str().unwrap(), list(g)[0]["to"].as_str().unwrap());
+        assert_eq!(first(Goal::Gaming), "net.tcp_rto_max_ms=10000");
+        assert_eq!(first(Goal::Throughput), "net.rmem_default=1048576");
+        assert_eq!(first(Goal::Desktop), "bat.cache_ms=10000");
+        assert_eq!(first(Goal::PowerSave), "fs.ext4_sb_update_s=86400");
+        assert_eq!([Goal::Gaming, Goal::Throughput, Goal::Desktop, Goal::PowerSave].map(|g| list(g).len()), [12, 12, 9, 3]);
+        for g in Goal::ALL { for a in list(g) { assert_eq!(tune::home(a["key"].as_str().unwrap()), ""); } }
+        for a in list(Goal::Gaming) { assert!(!tune::find(a["key"].as_str().unwrap()).unwrap().caution); }
+    }
+
+    #[test]
+    fn hand_advice_leaves_the_users_choices_and_covered_rows_alone() {
+        let keys = |state: &dyn Fn(&str) -> LiveAndBoot| hand_advice(&Weights::for_goal(Goal::Gaming), state, &|_, _| true)
+            .iter().map(|a| a["key"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert!(keys(&untouched).contains(&"net.tcp_rto_max_ms".to_owned()));
+        let changed = |k: &str| if k == "net.tcp_rto_max_ms" { (Some("30000".into()), Some("30000".into())) } else { untouched(k) };
+        assert!(!keys(&changed).contains(&"net.tcp_rto_max_ms".to_owned()));
+        let absent = |k: &str| if k == "net.tcp_rto_max_ms" { (None, None) } else { untouched(k) };
+        assert!(!keys(&absent).contains(&"net.tcp_rto_max_ms".to_owned()));
+        assert!(hand_advice(&Weights::for_goal(Goal::Gaming), &untouched, &|_, _| false).is_empty());
+    }
+
+    #[test]
+    fn autotune_never_sets_a_hand_set_row() {
+        for goal in Goal::ALL {
+            let out = autotune_with(goal, &legion());
+            assert!(out["advice"].as_array().unwrap().is_empty(), "another machine's rows are unknown here");
+            for k in out["preset"]["values"].as_object().unwrap().keys() { assert!(!crate::effects::hand_only(k), "{goal:?}: {k}"); }
+            for d in out["decisions"].as_array().unwrap() { assert!(!crate::effects::hand_only(d["key"].as_str().unwrap())); }
+        }
+    }
 
     #[test]
     fn active_or_unknown_sched_ext_drops_fair_class_tuning() {

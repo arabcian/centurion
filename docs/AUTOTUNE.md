@@ -1208,6 +1208,19 @@ or more still can). Boot parameters win:
 deeper ASPM states carry a larger risk; `pcie_aspm=off` → no ASPM rows.
 `kernel.watchdog` is never turned off (a hang would leave no log).
 
+## Settings to try by hand
+
+223 rows are set by hand only (`effects.rs`): the calibration never measures them and Autotune never writes them,
+because every further measured key makes small effects harder to tell apart. Each carries an estimate of what a change
+does to latency, throughput, power, memory, stability and storage, read from the kernel's source, not measured. The
+Optimize page shows it beside the setting ("If you change it"), the System tools pages in the tooltip.
+
+The report lists the ones that fit the goal's weights under `advice` (page: "You can try by hand"), at most 12:
+`u = Σ weight × effect` with 0.03, 0.08 and 0.15 for one, two and three steps, from 0.03 up. Left out are rows that this
+machine lacks, that carry a warning, that another setting overrides, that you already changed, that only matter in a
+special case (servers, RAID, network shares, virtual machines), and those of the System tools pages. The list never enters
+the preset, its score or its verification.
+
 ## Hard limits (audit)
 
 `centurion-autotune audit` and tune-helper check every preset/scene/live value:

@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Fine settings, and what each is expected to do
+- **223 more kernel settings** for all supported hardware: TCP and connection tracking, disk schedulers, ext4, XFS, btrfs and F2FS, software RAID and
+  encryption, NVMe, network shares, memory, Intel and AMD graphics, USB, virtual machines. A setting whose file this computer lacks is not shown.
+  189 are on Optimize under All. 34 that change neither speed nor power, or belong to a switch there, are on the Network, Storage and Kernel tuning pages.
+- **"If you change it":** each of them says what raising, lowering or switching it off is expected to do to latency, throughput, power, memory,
+  stability and storage. These are estimates from the kernel's source, not measurements. Press one to put the value in the draft.
+- **Autotune lists settings to try by hand** that fit the goal's weights. It never writes them and the calibration does not measure them.
+- Early memory reclaim (DAMON) shows its value again: only root can read that file, so it is now read through root's copy.
+
 ### Optimize: interrupts on the CCD you choose, and every NVMe drive by itself
 - **The CCD choice for interrupts shows what it did.** It moved the interrupts that can be moved, but the row kept reading "mixed", stayed in the
   waiting list and reported refused targets: it counted in those the kernel places itself, above all the queues of NVMe drives. These are left out

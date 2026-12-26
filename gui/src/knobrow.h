@@ -57,6 +57,7 @@ int rowHeight(const QWidget *w);
 
 struct Face {
     QString title, brief, stock, live;
+    QString advice;                  ///< what a change is expected to do, for the tooltip; empty where the panel beside the list says it
     const char *stockInk = nullptr;  ///< the colour of the stock column, where it holds a state
     bool caution = false, staged = false, chosen = false, undo = false, dim = false;
     Known known;

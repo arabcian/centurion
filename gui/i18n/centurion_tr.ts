@@ -18617,6 +18617,7 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>%1 of %2 interrupts can be moved. The kernel places the other %3 itself; that is no error.</source><translation>%2 kesmeden %1 tanesi taşınabilir. Kalan %3 kesmenin yerini çekirdek kendisi belirler; bu bir hata değildir.</translation></message>
         <message><source>None of the %1 interrupts can be moved: the kernel places them itself.</source><translation>%1 kesmenin hiçbiri taşınamaz: yerlerini çekirdek kendisi belirler.</translation></message>
         <message><source>They belong to the disk queues and answer on the core that asked for the data.</source><translation>Bunlar disk kuyruklarına aittir ve veriyi isteyen çekirdekte yanıt verir.</translation></message>
+        <message><source>&lt;br&gt;&lt;i&gt;The current value can only be read by root.&lt;/i&gt;</source><translation>&lt;br&gt;&lt;i&gt;Şu anki değeri yalnızca root okuyabilir.&lt;/i&gt;</translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -21207,6 +21208,224 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message><source>Sleep of this drive's PCIe link, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off for a drive that stalls, drops out or reports link errors while the others may keep sleeping. Under the 'performance' policy no link sleeps. A drive keeps its number until another one is added or removed (order of the serial numbers).</source><translation>Yukarıdaki ilke ve sürücü ne derse desin, bu diskin PCIe bağlantısının uykusu. l1 = bağlantı uyuyabilir; l1ss = en çok tasarruf eden daha derin L1.1/L1.2 durumları da açık; off = bağlantı hiç uyumaz. Takılan, kopan ya da bağlantı hatası veren bir disk için off seçin; diğerleri uyumaya devam edebilir. 'performance' ilkesinde hiçbir bağlantı uyumaz. Disk, başka bir disk takılıp çıkarılana kadar numarasını korur (seri numarası sırası).</translation></message>
         <message><source>Sleep of the PCIe links of the Wi-Fi and Ethernet adapters, whatever the policy above and the driver say. l1 = the link may sleep; l1ss = also the deeper L1.1/L1.2 states, which save the most; off = the link never sleeps. Use off when the connection drops or the ping jumps while idle. Under the 'performance' policy no link sleeps. The Wi-Fi/Bluetooth power management lock decides over this setting.</source><translation>Yukarıdaki ilke ve sürücü ne derse desin, Wi-Fi ve Ethernet bağdaştırıcılarının PCIe bağlantılarının uykusu. l1 = bağlantı uyuyabilir; l1ss = en çok tasarruf eden daha derin L1.1/L1.2 durumları da açık; off = bağlantı hiç uyumaz. Bağlantı kopuyorsa ya da boşta ping sıçrıyorsa off seçin. 'performance' ilkesinde hiçbir bağlantı uyumaz. Wi-Fi/Bluetooth güç yönetimi kilidi bu ayarın önüne geçer.</translation></message>
         <message><source>Temperature at which this drive reports a warning to the system (hwmon temp1_max); drives often leave the factory with different limits. It only moves the alarm: the drive's own thermal throttling and shutdown limits do not change. Drives round to a whole kelvin and forget it when powered off.</source><translation>Bu diskin sisteme uyarı bildirdiği sıcaklık (hwmon temp1_max); diskler fabrikadan çoğu zaman farklı sınırlarla çıkar. Yalnızca alarmı değiştirir: diskin kendi ısıl kısma ve kapanma sınırları değişmez. Diskler değeri tam kelvine yuvarlar ve güç kesilince unutur.</translation></message>
+        <message><source>Receive buffer a UDP or raw socket gets when the program sets none. Counts for sockets opened after the change.</source><translation>Program bir değer vermediğinde UDP ve ham soketlerin aldığı alım tamponu. Değişiklikten sonra açılan soketler için geçerlidir.</translation></message>
+        <message><source>Send buffer a UDP or raw socket gets when the program sets none. Counts for sockets opened after the change.</source><translation>Program bir değer vermediğinde UDP ve ham soketlerin aldığı gönderim tamponu. Değişiklikten sonra açılan soketler için geçerlidir.</translation></message>
+        <message><source>Memory per socket for options and zero-copy bookkeeping. Only programs that send without copying use much of it.</source><translation>Soket başına seçenekler ve kopyasız gönderim kayıtları için bellek. Çoğunu yalnızca kopyalamadan gönderen programlar kullanır.</translation></message>
+        <message><source>Builds packets from single pages instead of 32 KB blocks.</source><translation>Paketleri 32 KB'lık bloklar yerine tek sayfalarla kurar.</translation></message>
+        <message><source>Pages each CPU may charge for sockets before touching the shared counter. Matters most on processors with many cores.</source><translation>Her çekirdeğin ortak sayaca dokunmadan soketlere yazabileceği sayfa sayısı. En çok, çok çekirdekli işlemcilerde önemlidir.</translation></message>
+        <message><source>Takes the receive time before the packet is spread to another CPU. Only matters while RPS spreads packets over CPUs.</source><translation>Alım zamanını paket başka çekirdeğe dağıtılmadan önce alır. Yalnızca RPS paketleri işlemcilere dağıtırken önemlidir.</translation></message>
+        <message><source>TCP picks a new flow hash when a connection stalls, which can route around a bad path. Only helps where the network has several paths.</source><translation>TCP bağlantı takılınca yeni akış özeti seçer; bozuk yolun çevresinden dolaşabilir. Yalnızca ağda birden çok yol varsa işe yarar.</translation></message>
+        <message><source>How often a busy connection may move to the send queue of the CPU it runs on now. Only matters with a network card that has several send queues.</source><translation>Yoğun bir bağlantının, şu an çalıştığı çekirdeğin gönderim kuyruğuna ne sıklıkla geçebileceği. Yalnızca birden çok gönderim kuyruğu olan ağ kartında önemlidir.</translation></message>
+        <message><source>Packets that may wait in front of the queue discipline before they are dropped. Only matters when many CPUs send through one card at once.</source><translation>Kuyruk disiplininin önünde, atılmadan bekleyebilecek paket sayısı. Yalnızca birçok işlemci aynı anda tek karttan gönderirken önemlidir.</translation></message>
+        <message><source>Receive memory every UDP socket keeps even when memory is short. Only matters while network memory is short.</source><translation>Bellek darken bile her UDP soketinin koruduğu alım belleği. Yalnızca ağ belleği daraldığında önemlidir.</translation></message>
+        <message><source>Messages a local datagram socket holds before the sender waits. Counts for sockets opened after the change.</source><translation>Yerel datagram soketinin, gönderen beklemeden önce tuttuğu ileti sayısı. Değişiklikten sonra açılan soketler için geçerlidir.</translation></message>
+        <message><source>Upper limit for the data the kernel hands to the card at once. Wired cards only; most Wi-Fi drivers do not use it. Lower it only on a slow link: on a fast one it costs speed.</source><translation>Çekirdeğin karta tek seferde verdiği veri için üst sınır. Yalnızca kablolu kartlar; Wi-Fi sürücülerinin çoğu kullanmaz. Yalnızca yavaş hatta düşürün: hızlı hatta hız kaybettirir.</translation></message>
+        <message><source>Sends packets that only cross a bridge through iptables too. Shown only while the br_netfilter module is loaded, usually by Docker or Kubernetes.</source><translation>Yalnızca köprüden geçen paketleri de iptables'tan geçirir. Yalnızca br_netfilter modülü yüklüyken görünür; genellikle Docker veya Kubernetes yükler.</translation></message>
+        <message><source>Finished connections that may wait until a server program accepts them. Only for a computer that others connect to. Counts for sockets opened after the change.</source><translation>Sunucu programı kabul edene dek bekleyebilecek hazır bağlantı sayısı. Yalnızca başkalarının bağlandığı bilgisayar için. Değişiklikten sonra açılan soketler için geçerlidir.</translation></message>
+        <message><source>Connections a server keeps while the handshake is not finished. Only for a computer that others connect to. Counts for sockets opened after the change. The kernel picks the stock value from the amount of memory.</source><translation>El sıkışma bitmeden sunucunun tuttuğu bağlantı sayısı. Yalnızca başkalarının bağlandığı bilgisayar için. Değişiklikten sonra açılan soketler için geçerlidir. Çekirdek varsayılan değeri bellek miktarına göre seçer.</translation></message>
+        <message><source>How often a server repeats its answer to a client that went silent. Only for a computer that others connect to.</source><translation>Sunucunun, susan istemciye yanıtını kaç kez yinelediği. Yalnızca başkalarının bağlandığı bilgisayar için.</translation></message>
+        <message><source>Lets TCP measure delay exactly and recognise old packets; 2 leaves out the random offset. Counts for connections opened after the change.</source><translation>TCP'nin gecikmeyi tam ölçmesini ve eski paketleri tanımasını sağlar; 2 rastgele kaymayı kaldırır. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Tells the sender which packets are missing, so only those are sent again. Counts for connections opened after the change.</source><translation>Göndericiye hangi paketlerin eksik olduğunu söyler; yalnızca onlar yinelenir. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Tells the sender about packets that arrived twice, so it can undo a needless slow-down. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>İki kez gelen paketleri göndericiye bildirir; o da gereksiz yavaşlamayı geri alır. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>Sends the end of a transfer again soon instead of waiting for the long timeout. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Aktarımın sonunu uzun zaman aşımını beklemeden erken yineler. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>How TCP tells lost packets from reordered ones; 3 keeps the reordering window fixed, 5 ignores duplicate acknowledgements. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>TCP'nin kayıp paketi sırası karışmış paketten ayırma yolu; 3 yeniden sıralama penceresini sabit tutar, 5 yinelenen onayları saymaz. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>Notices when a timeout came from a short delay and not from a loss. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Zaman aşımının kayıptan değil kısa bir gecikmeden geldiğini fark eder. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>Connections with little traffic, such as games and SSH, repeat a lost packet at a steady pace six times. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Oyun ve SSH gibi az trafikli bağlantılar kayıp paketi altı kez sabit aralıkla yineler. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>First attempts of a new connection that come one second apart before the wait doubles. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Yeni bağlantının, bekleme ikiye katlanmadan önce birer saniye arayla yaptığı denemeler. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>How often a new connection is tried before the program gets an error.</source><translation>Program hata almadan önce yeni bağlantının kaç kez denendiği.</translation></message>
+        <message><source>How often data is repeated before an open connection is given up, about 15 minutes with 15.</source><translation>Açık bağlantı bırakılmadan verinin kaç kez yinelendiği; 15 ile yaklaşık 15 dakika.</translation></message>
+        <message><source>Limits how long TCP waits before the next attempt while the link is down. Counts for connections opened after the change. Needs Linux 6.15 or newer. A shorter wait also means the attempts run out sooner; the connection is still kept as long as the patience setting says.</source><translation>Hat yokken TCP'nin bir sonraki denemeden önce ne kadar bekleyeceğini sınırlar. Değişiklikten sonra açılan bağlantılar için geçerlidir. Linux 6.15 veya yenisi gerekir. Bekleme kısalınca denemeler de erken biter; bağlantı yine sabır ayarının belirlediği süre kadar tutulur.</translation></message>
+        <message><source>Packets that may arrive out of order before TCP assumes a loss. Only matters where packets arrive out of order.</source><translation>TCP kayıp saymadan önce sırası karışabilecek paket sayısı. Yalnızca paketlerin sırası karışıyorsa önemlidir.</translation></message>
+        <message><source>How far TCP may raise the reordering limit by itself. Only matters where packets arrive out of order.</source><translation>TCP'nin sıra karışması sınırını kendi başına ne kadar yükseltebileceği. Yalnızca paketlerin sırası karışıyorsa önemlidir.</translation></message>
+        <message><source>Seconds the lowest delay of a connection counts as its base value. Matters mostly when the same computer moves between networks.</source><translation>Bağlantının en düşük gecikmesinin temel değer sayıldığı saniye. En çok, bilgisayar ağdan ağa geçtiğinde önemlidir.</translation></message>
+        <message><source>Takes back receive space already promised when memory runs short. Only matters while network memory is short.</source><translation>Bellek azalınca söz verilmiş alım alanını geri alır. Yalnızca ağ belleği daraldığında önemlidir.</translation></message>
+        <message><source>Starts every connection fresh instead of using what the last one to that address learned. Matters mostly when the same computer moves between networks.</source><translation>Her bağlantıyı, aynı adrese giden öncekinin öğrendiklerini kullanmadan başlatır. En çok, bilgisayar ağdan ağa geçtiğinde önemlidir.</translation></message>
+        <message><source>Does not carry the slow-start limit of an old connection over to a new one.</source><translation>Eski bağlantının hızlı başlangıç sınırını yenisine taşımaz.</translation></message>
+        <message><source>Lets a new outgoing connection take a port that is still waiting after closing; 2 only inside this computer. Only matters with thousands of short connections.</source><translation>Yeni giden bağlantının, kapanıştan sonra bekleyen portu almasına izin verir; 2 yalnızca bu bilgisayarın içinde. Yalnızca binlerce kısa bağlantıda önemlidir.</translation></message>
+        <message><source>Joins small packets when they have to be sent again. Shows on lines that lose packets, such as Wi-Fi and mobile.</source><translation>Yeniden gönderilen küçük paketleri birleştirir. Wi-Fi ve mobil gibi paket kaybeden hatlarda görülür.</translation></message>
+        <message><source>Seconds Fast Open stays off after a network seems to swallow its packets. Only matters while TCP Fast Open is on.</source><translation>Ağ paketleri yutuyor gibi göründüğünde Fast Open'ın kapalı kaldığı saniye. Yalnızca TCP Fast Open açıkken önemlidir.</translation></message>
+        <message><source>Tries again without ECN when a network drops the first packets. Only matters while ECN is requested (tcp_ecn is 1).</source><translation>Ağ ilk paketleri atarsa bağlantıyı ECN olmadan yeniden dener. Yalnızca ECN istenirken (tcp_ecn 1) önemlidir.</translation></message>
+        <message><source>Packet size path probing starts from. Only matters while path probing (net.tcp_mtu_probing) is on.</source><translation>Yol yoklamasının başladığı paket boyutu. Yalnızca yol yoklaması (net.tcp_mtu_probing) açıkken önemlidir.</translation></message>
+        <message><source>Seconds until path probing tries a larger packet again. Only matters while path probing (net.tcp_mtu_probing) is on.</source><translation>Yol yoklamasının daha büyük paketi yeniden denemesine kadar geçen saniye. Yalnızca yol yoklaması (net.tcp_mtu_probing) açıkken önemlidir.</translation></message>
+        <message><source>Finds the socket of an incoming packet before the route, which saves one lookup. Switching it off only pays on a router.</source><translation>Gelen paketin soketini yönlendirmeden önce bulur, bir aramadan kazandırır. Kapatmak yalnızca yönlendiricide işe yarar.</translation></message>
+        <message><source>The early lookup for TCP only. Switching it off only pays on a router.</source><translation>Erken aramanın yalnızca TCP kısmı. Kapatmak yalnızca yönlendiricide işe yarar.</translation></message>
+        <message><source>The early lookup for UDP only. Switching it off only pays on a router.</source><translation>Erken aramanın yalnızca UDP kısmı. Kapatmak yalnızca yönlendiricide işe yarar.</translation></message>
+        <message><source>Leaves the fast start phase before the first loss when delay rises. Only for connections that use CUBIC congestion control.</source><translation>Gecikme artınca hızlı başlangıç aşamasını ilk kayıptan önce bırakır. Yalnızca CUBIC tıkanıklık denetimi kullanan bağlantılar için.</translation></message>
+        <message><source>A connection that loses packets again backs off further, so new ones get their share sooner. Only for connections that use CUBIC congestion control.</source><translation>Yeniden paket kaybeden bağlantı daha çok geri çekilir; yeniler payını daha erken alır. Yalnızca CUBIC tıkanıklık denetimi kullanan bağlantılar için.</translation></message>
+        <message><source>Never grows slower than classic TCP on short lines. Only for connections that use CUBIC congestion control.</source><translation>Kısa hatlarda klasik TCP'den yavaş büyümez. Yalnızca CUBIC tıkanıklık denetimi kullanan bağlantılar için.</translation></message>
+        <message><source>Keeps packet and byte counters for every tracked connection. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.</source><translation>İzlenen her bağlantı için paket ve bayt sayacı tutar. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Stores when each tracked connection began and ended. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.</source><translation>İzlenen her bağlantının başlangıç ve bitiş zamanını tutar. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Reports new and closed connections to programs that listen; 2 only while one listens. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.</source><translation>Açılan ve kapanan bağlantıları dinleyen programlara bildirir; 2 yalnızca dinleyen varken. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler. Değişiklikten sonra açılan bağlantılar için geçerlidir.</translation></message>
+        <message><source>Verifies the checksum so that damaged packets do not change a connection's state. Shown only while connection tracking is loaded, for example by a firewall.</source><translation>Bozuk paketler bağlantı durumunu değiştirmesin diye sağlama toplamını doğrular. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler.</translation></message>
+        <message><source>Seconds a quiet open connection stays in the table. Shown only while connection tracking is loaded, for example by a firewall.</source><translation>Sessiz ama açık bağlantının tabloda kaldığı saniye. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler.</translation></message>
+        <message><source>Seconds a UDP exchange with one answer stays in the table. Shown only while connection tracking is loaded, for example by a firewall.</source><translation>Tek yanıtlı UDP görüşmesinin tabloda kaldığı saniye. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler.</translation></message>
+        <message><source>Seconds a steady UDP stream such as a game or a call may pause before it is forgotten. Shown only while connection tracking is loaded, for example by a firewall.</source><translation>Oyun veya görüşme gibi sürekli UDP akışının unutulmadan ara verebileceği saniye. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler.</translation></message>
+        <message><source>New connections are dropped when the table is full. Shown only while connection tracking is loaded, for example by a firewall. The kernel picks the stock value from the amount of memory.</source><translation>Tablo dolunca yeni bağlantılar düşer. Yalnızca bağlantı izleme yüklüyken görünür; örneğin güvenlik duvarı yükler. Çekirdek varsayılan değeri bellek miktarına göre seçer.</translation></message>
+        <message><source>Access point signals that may be missed in a row before the link is checked. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.</source><translation>Bağlantı denetlenmeden önce art arda kaçabilecek erişim noktası işareti. Yalnızca denetimi çekirdeğe bırakan Wi-Fi sürücüleri kullanır; birçok Intel ve MediaTek kart bunu kendi yapar.</translation></message>
+        <message><source>How long an answer to a link check may take. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.</source><translation>Bağlantı denetimine yanıtın ne kadar sürebileceği. Yalnızca denetimi çekirdeğe bırakan Wi-Fi sürücüleri kullanır; birçok Intel ve MediaTek kart bunu kendi yapar.</translation></message>
+        <message><source>Unanswered checks before Wi-Fi disconnects and looks for another access point. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.</source><translation>Wi-Fi kopup başka erişim noktası aramadan önceki yanıtsız denetim sayısı. Yalnızca denetimi çekirdeğe bırakan Wi-Fi sürücüleri kullanır; birçok Intel ve MediaTek kart bunu kendi yapar.</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 5 cards out of their deepest sleep. Realtek rtw88 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.</source><translation>Realtek Wi-Fi 5 kartlarını en derin uykudan uzak tutar. Yalnızca Realtek rtw88 kartları. Sürücü bunu arayüzü başlatırken okur; sonrasında Wi-Fi'yi kapatıp açın.</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.</source><translation>Realtek Wi-Fi 6 ve 7 kartlarını düşük güç kipinden uzak tutar. Yalnızca Realtek rtw89 kartları. Sürücü bunu arayüzü başlatırken okur; sonrasında Wi-Fi'yi kapatıp açın.</translation></message>
+        <message><source>Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both. Intel Wi-Fi cards only. Counts from the next Wi-Fi connection on.</source><translation>U-APSD kullanamayacak bağlantı türleri: 1 erişim noktası, 2 doğrudan bağlantı, 3 ikisi. Yalnızca Intel Wi-Fi kartları. Sonraki Wi-Fi bağlantısından itibaren geçerlidir.</translation></message>
+        <message><source>Sends packets one by one on Marvell cards. Marvell mwifiex cards only.</source><translation>Marvell kartlarda paketleri tek tek gönderir. Yalnızca Marvell mwifiex kartları.</translation></message>
+        <message><source>Seconds a task may wait without a sign before the kernel reports it.</source><translation>Çekirdek bildirmeden önce bir görevin hiç ses vermeden bekleyebileceği saniye.</translation></message>
+        <message><source>How often all tasks are looked at; 0 uses the report time above.</source><translation>Tüm görevlere ne sıklıkla bakılacağı; 0 yukarıdaki bildirim süresini kullanır.</translation></message>
+        <message><source>Reports a CPU that ran kernel code for too long without a break. Has no effect while the watchdog as a whole (kernel.watchdog) is off.</source><translation>Çekirdek kodunu çok uzun süre aralıksız çalıştıran işlemciyi bildirir. Bekçinin tümü (kernel.watchdog) kapalıyken etkisizdir.</translation></message>
+        <message><source>Records how long each task waited for the disk, memory and CPU. Counts for tasks started after the change.</source><translation>Her görevin disk, bellek ve işlemci için ne kadar beklediğini kaydeder. Değişiklikten sonra başlayan görevler için geçerlidir.</translation></message>
+        <message><source>Measures how long every BPF program runs.</source><translation>Her BPF programının ne kadar çalıştığını ölçer.</translation></message>
+        <message><source>Length of the period in which real-time tasks may use their share. Must not be shorter than the real-time run time; set that row first when you lower it.</source><translation>Gerçek zamanlı görevlerin payını kullanabildiği dönemin uzunluğu. Gerçek zaman çalışma süresinden kısa olamaz; düşürürken önce o satırı ayarlayın.</translation></message>
+        <message><source>Timer ticks before the kernel first asks idle CPUs to finish a memory clean-up round. One tick is 1 to 10 ms depending on the kernel; the stock value depends on it and on the number of CPUs. Matters little while expedited RCU is on.</source><translation>Çekirdeğin, bellek temizleme turu için boştaki işlemcilere ilk sormasından önceki zamanlayıcı vuruşu. Bir vuruş çekirdeğe göre 1 ile 10 ms arasıdır; varsayılan değer buna ve işlemci sayısına bağlıdır. Hızlandırılmış RCU açıkken etkisi azdır.</translation></message>
+        <message><source>Timer ticks between the later checks of the same round. One tick is 1 to 10 ms depending on the kernel; the stock value depends on it and on the number of CPUs. Matters little while expedited RCU is on.</source><translation>Aynı turun sonraki denetimleri arasındaki zamanlayıcı vuruşu. Bir vuruş çekirdeğe göre 1 ile 10 ms arasıdır; varsayılan değer buna ve işlemci sayısına bağlıdır. Hızlandırılmış RCU açıkken etkisi azdır.</translation></message>
+        <message><source>The thread that ends a clean-up round wakes the waiting tasks itself. Stock is on since Linux 6.18; older kernels decide themselves. Matters little while expedited RCU is on.</source><translation>Temizleme turunu bitiren iş parçacığı bekleyen görevleri kendisi uyandırır. Linux 6.18'den beri açıktır; eski çekirdekler kendileri karar verir. Hızlandırılmış RCU açıkken etkisi azdır.</translation></message>
+        <message><source>A kernel job that runs longer than this no longer holds up the other jobs of its CPU.</source><translation>Bundan uzun süren çekirdek işi, aynı işlemcinin diğer işlerini artık bekletmez.</translation></message>
+        <message><source>Nice value of the threads that write cached data to disk.</source><translation>Önbellekteki veriyi diske yazan iş parçacıklarının nice değeri.</translation></message>
+        <message><source>Writeback threads may not leave the cores that share a cache with the writer. Only differs on processors with more than one last level cache.</source><translation>Yazma iş parçacıkları, yazanla önbellek paylaşan çekirdeklerin dışına çıkamaz. Yalnızca birden çok son düzey önbelleği olan işlemcilerde fark eder.</translation></message>
+        <message><source>A free CPU asks a busy one to push a waiting real-time task, instead of taking its lock. Only matters for real-time tasks, such as audio servers. Matters most on processors with many cores.</source><translation>Boş işlemci, bekleyen gerçek zamanlı görevi kilidi almak yerine dolu işlemciden kesmeyle ister. Yalnızca ses sunucusu gibi gerçek zamanlı görevler için önemlidir. En çok, çok çekirdekli işlemcilerde önemlidir.</translation></message>
+        <message><source>A CPU may borrow unused real-time share from the others. Only matters for real-time tasks, such as audio servers.</source><translation>İşlemci, diğerlerinin kullanmadığı gerçek zaman payını ödünç alabilir. Yalnızca ses sunucusu gibi gerçek zamanlı görevler için önemlidir.</translation></message>
+        <message><source>Lets programs that wait with UMWAIT use the deeper C0.2 state. Intel processors with WAITPKG only (12th generation, Atom Tremont and newer).</source><translation>UMWAIT ile bekleyen programların daha derin C0.2 durumunu kullanmasına izin verir. Yalnızca WAITPKG bulunan Intel işlemciler (12. nesil, Atom Tremont ve yenileri).</translation></message>
+        <message><source>Clock ticks a program may sleep with UMWAIT at once. Intel processors with WAITPKG only (12th generation, Atom Tremont and newer).</source><translation>Bir programın UMWAIT ile tek seferde uyuyabileceği saat vuruşu. Yalnızca WAITPKG bulunan Intel işlemciler (12. nesil, Atom Tremont ve yenileri).</translation></message>
+        <message><source>The CPU holds back turbo when it expects little gain. Only on some Intel desktop processors with hardware P-states.</source><translation>İşlemci az kazanç beklediğinde turboyu kısar. Yalnızca donanım P-durumlu bazı Intel masaüstü işlemcilerinde.</translation></message>
+        <message><source>The CPU chooses C1 instead of a deeper state when it is woken often. Only on Intel processors where the kernel offers it. Needs a recent kernel.</source><translation>İşlemci sık uyandırıldığında derin durum yerine C1'i seçer. Yalnızca çekirdeğin sunduğu Intel işlemcilerde. Yeni bir çekirdek gerekir.</translation></message>
+        <message><source>Sleep must last this many times the wake-up time before a deep state is chosen. Only for processors that use the ACPI idle driver. Read when the idle states are set up, for example at the next change of the power source.</source><translation>Derin durum seçilmeden önce uykunun, uyanma süresinin kaç katı sürmesi gerektiği. Yalnızca ACPI boşta sürücüsünü kullanan işlemciler için. Boşta durumları kurulurken, örneğin güç kaynağı değişince okunur.</translation></message>
+        <message><source>Load in percent at which the governor jumps to the highest clock. Shown only while this governor is in use.</source><translation>Yöneticinin en yüksek hıza sıçradığı yük yüzdesi. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Microseconds between two looks at the load. Shown only while this governor is in use.</source><translation>Yüke iki bakış arasındaki mikrosaniye. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Looks that are skipped while the clock is at its highest. Shown only while this governor is in use.</source><translation>En yüksek hızdayken atlanan bakış sayısı. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Time spent waiting for the disk raises the clock too. Shown only while this governor is in use.</source><translation>Diski bekleyerek geçen süre de hızı yükseltir. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Lowers every chosen clock by this many tenths of a percent. Shown only while this governor is in use.</source><translation>Seçilen her hızı bu kadar binde düşürür. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Load in percent above which the clock climbs one step. Shown only while this governor is in use. The slow down load must stay below the speed up load.</source><translation>Hızın bir basamak çıktığı yük yüzdesi. Yalnızca bu yönetici kullanılırken görünür. Yavaşlama yükü, hızlanma yükünün altında kalmalıdır.</translation></message>
+        <message><source>Load in percent below which the clock drops one step. Shown only while this governor is in use. The slow down load must stay below the speed up load.</source><translation>Hızın bir basamak indiği yük yüzdesi. Yalnızca bu yönetici kullanılırken görünür. Yavaşlama yükü, hızlanma yükünün altında kalmalıdır.</translation></message>
+        <message><source>How much of the highest clock one step is, in percent. Shown only while this governor is in use.</source><translation>Bir basamağın en yüksek hızın yüzde kaçı olduğu. Yalnızca bu yönetici kullanılırken görünür.</translation></message>
+        <message><source>Nanoseconds a CPU keeps looking for new work after a virtual machine goes idle. Only for a computer that runs KVM virtual machines. Counts for virtual machines started after the change.</source><translation>Sanal makine boşa düşünce işlemcinin yeni iş için baktığı nanosaniye. Yalnızca KVM sanal makinesi çalıştıran bilgisayar için. Değişiklikten sonra başlayan sanal makineler için geçerlidir.</translation></message>
+        <message><source>Length of the first awake wait, which then grows. Only for a computer that runs KVM virtual machines.</source><translation>Uzayarak devam eden uyanık beklemenin ilk süresi. Yalnızca KVM sanal makinesi çalıştıran bilgisayar için.</translation></message>
+        <message><source>Divides the awake wait by this number when it did not pay off. Only for a computer that runs KVM virtual machines.</source><translation>Uyanık bekleme işe yaramayınca süreyi bu sayıya böler. Yalnızca KVM sanal makinesi çalıştıran bilgisayar için.</translation></message>
+        <message><source>Nanoseconds this virtual machine keeps looking for work before it gives the CPU back. Only inside a virtual machine that uses the haltpoll governor.</source><translation>Bu sanal makinenin işlemciyi geri vermeden önce iş aradığı nanosaniye. Yalnızca haltpoll yöneticisini kullanan sanal makinenin içinde.</translation></message>
+        <message><source>Writes every task to the kernel log when a program is killed for memory.</source><translation>Bellek için bir program kapatıldığında tüm görevleri çekirdek günlüğüne yazar.</translation></message>
+        <message><source>The number the file name cache pressure is divided by; larger allows values below one percent. Works together with vm.vfs_cache_pressure: the pressure is that number divided by this one.</source><translation>Dosya adı önbelleği baskısının bölündüğü sayı; büyüğü yüzde birin altına inmeyi sağlar. vm.vfs_cache_pressure ile birlikte çalışır: baskı, o sayının buna bölümüdür.</translation></message>
+        <message><source>2 MB pages programs may take beyond the reserved ones, returned after use. Only programs that ask for reserved huge pages use it, such as databases and virtual machines.</source><translation>Programların ayrılanların üstünde alıp sonra geri verebileceği 2 MB sayfalar. Yalnızca ayrılmış büyük sayfa isteyen programlar kullanır; örneğin veri tabanları ve sanal makineler.</translation></message>
+        <message><source>Takes whole gigabytes out of normal use for programs that ask for 1 GB pages. Only programs that ask for reserved huge pages use it, such as databases and virtual machines. Works best right after start; later there may be no free gigabyte in one piece.</source><translation>1 GB sayfa isteyen programlar için bütün gigabaytları normal kullanımdan ayırır. Yalnızca ayrılmış büyük sayfa isteyen programlar kullanır; örneğin veri tabanları ve sanal makineler. En iyi açılıştan hemen sonra çalışır; sonra tek parça boş gigabayt kalmayabilir.</translation></message>
+        <message><source>Frees most of the bookkeeping of reserved huge pages, about 16 MB per GB. Only programs that ask for reserved huge pages use it, such as databases and virtual machines.</source><translation>Ayrılmış büyük sayfaların kayıtlarının çoğunu bırakır, GB başına yaklaşık 16 MB. Yalnızca ayrılmış büyük sayfa isteyen programlar kullanır; örneğin veri tabanları ve sanal makineler.</translation></message>
+        <message><source>Drops a file name from the cache as soon as the file is deleted.</source><translation>Dosya silinince adını önbellekten hemen atar.</translation></message>
+        <message><source>Pages one user's pipes may hold before new ones get a single page.</source><translation>Bir kullanıcının borularının, yenileri tek sayfaya düşmeden önce tutabileceği sayfa.</translation></message>
+        <message><source>Size a program may ask for when it connects two programs. Only programs that ask for a larger pipe use it.</source><translation>İki programı bağlayan borunun istenebilecek en büyük boyu. Yalnızca daha büyük boru isteyen programlar kullanır.</translation></message>
+        <message><source>Under pressure pages move to slower memory before anything is swapped out. Only with memory of different speeds, for example CXL memory.</source><translation>Bellek daralınca sayfalar takasa gitmeden önce yavaş belleğe taşınır. Yalnızca farklı hızda bellek varken, örneğin CXL belleği.</translation></message>
+        <message><source>Spreads pages over the memory nodes by their measured speed. Only with more than one memory node, usually servers with several processors. Only programs that use the weighted interleave policy notice it.</source><translation>Sayfaları bellek düğümlerine ölçülen hızlarına göre dağıtır. Yalnızca birden çok bellek düğümü varken; genellikle çok işlemcili sunucular. Yalnızca ağırlıklı dağıtım kuralını kullanan programlar fark eder.</translation></message>
+        <message><source>Page size for memory programs share, such as window contents. "advise" helps only programs that ask for it; "always" can waste much memory.</source><translation>Pencere içeriği gibi programların paylaştığı bellek için sayfa boyu. "advise" yalnızca isteyen programlara yarar; "always" çok bellek harcayabilir.</translation></message>
+        <message><source>How many places may share one merged page. Only matters while KSM page merging is on. The kernel refuses the change while merged pages exist.</source><translation>Birleştirilmiş tek sayfayı kaç yerin paylaşabileceği. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Birleştirilmiş sayfa varken çekirdek değişikliği reddeder.</translation></message>
+        <message><source>Merges equal pages also when they sit on different memory nodes. Only matters while KSM page merging is on. The kernel refuses the change while merged pages exist. Only with more than one memory node, usually servers with several processors.</source><translation>Eşit sayfaları farklı bellek düğümlerinde olsalar da birleştirir. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Birleştirilmiş sayfa varken çekirdek değişikliği reddeder. Yalnızca birden çok bellek düğümü varken; genellikle çok işlemcili sunucular.</translation></message>
+        <message><source>How often lists of merged pages are checked for leftovers. Only matters while KSM page merging is on.</source><translation>Birleştirilmiş sayfa listelerinin artıklar için ne sıklıkla tarandığı. Yalnızca KSM sayfa birleştirme açıkken önemlidir.</translation></message>
+        <message><source>Percent of one CPU that merging may use while the adviser is on. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.</source><translation>Danışman açıkken birleştirmenin kullanabileceği tek işlemci yüzdesi. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Yalnızca KSM danışmanı scan-time iken.</translation></message>
+        <message><source>Seconds in which all candidate pages should be scanned once. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.</source><translation>Tüm aday sayfaların bir kez taranması istenen saniye. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Yalnızca KSM danışmanı scan-time iken.</translation></message>
+        <message><source>Smallest number of pages the adviser scans per round. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.</source><translation>Danışmanın tur başına taradığı en az sayfa. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Yalnızca KSM danışmanı scan-time iken.</translation></message>
+        <message><source>Largest number of pages the adviser scans per round. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.</source><translation>Danışmanın tur başına taradığı en çok sayfa. Yalnızca KSM sayfa birleştirme açıkken önemlidir. Yalnızca KSM danışmanı scan-time iken.</translation></message>
+        <message><source>Microseconds memory must stay unused before early reclaim takes it. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.</source><translation>Belleğin erken geri kazanılmadan önce kullanılmadan kalması gereken mikrosaniye. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın.</translation></message>
+        <message><source>Most memory early reclaim may take back each second. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.</source><translation>Erken geri kazanımın saniyede alabileceği en çok bellek. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın.</translation></message>
+        <message><source>Milliseconds of CPU time early reclaim may use each second. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.</source><translation>Erken geri kazanımın saniyede kullanabileceği işlemci süresi, milisaniye. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın.</translation></message>
+        <message><source>Leaves program memory alone and takes back only file cache. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.</source><translation>Program belleğine dokunmaz, yalnızca dosya önbelleğini geri alır. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın.</translation></message>
+        <message><source>Free memory in tenths of a percent below which early reclaim starts. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change. Must stay between the lower limit (200) and the upper limit (500).</source><translation>Erken geri kazanımın başladığı boş bellek, binde olarak. Yalnızca erken geri kazanım (DAMON) için önemlidir. Erken geri kazanım açılırken okunur; değişiklikten sonra onu kapatıp açın. Alt sınır (200) ile üst sınır (500) arasında kalmalıdır.</translation></message>
+        <message><source>Marks hot and cold memory ahead of time, so the right pages leave when memory runs short. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on. Cannot run together with early reclaim (mm.damon_reclaim).</source><translation>Sıcak ve soğuk belleği önceden işaretler; bellek daralınca doğru sayfalar çıkar. DAMON bellek sıralaması olan çekirdek gerekir. Sınırlar açılırken okunur. Erken geri kazanım (mm.damon_reclaim) ile birlikte çalışamaz.</translation></message>
+        <message><source>Access rate in tenths of a percent above which memory counts as hot. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.</source><translation>Belleğin sıcak sayıldığı erişim sıklığı, binde olarak. DAMON bellek sıralaması olan çekirdek gerekir. Sınırlar açılırken okunur.</translation></message>
+        <message><source>Microseconds without use after which memory counts as cold. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.</source><translation>Belleğin soğuk sayılması için kullanılmadan geçen mikrosaniye. DAMON bellek sıralaması olan çekirdek gerekir. Sınırlar açılırken okunur.</translation></message>
+        <message><source>Milliseconds of CPU time sorting may use each second. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.</source><translation>Sıralamanın saniyede kullanabileceği işlemci süresi, milisaniye. DAMON bellek sıralaması olan çekirdek gerekir. Sınırlar açılırken okunur.</translation></message>
+        <message><source>Pages moved to the backing disk in parallel. Only with a backing disk set up for zram.</source><translation>Arka diske aynı anda taşınan sayfa sayısı. Yalnızca zram için arka disk kuruluysa.</translation></message>
+        <message><source>Writes to the backing disk stop when the budget in writeback_limit is used up. Only with a backing disk set up for zram. The budget starts at 0, so writing stops at once unless a program fills writeback_limit.</source><translation>writeback_limit içindeki bütçe bitince arka diske yazma durur. Yalnızca zram için arka disk kuruluysa. Bütçe 0'dan başlar; bir program writeback_limit'i doldurmazsa yazma hemen durur.</translation></message>
+        <message><source>Holds each disk to its own share of unwritten data, so a slow USB stick cannot fill memory.</source><translation>Her diski yazılmamış verideki kendi payında tutar; yavaş bir USB bellek belleği dolduramaz.</translation></message>
+        <message><source>Percent of the allowance for unwritten data one disk may use. Only binding when unwritten data nears the limit or the strict limit is on.</source><translation>Yazılmamış veri payının, tek diskin kullanabileceği yüzdesi. Yalnızca yazılmamış veri sınıra yaklaşınca veya katı sınır açıkken bağlayıcıdır.</translation></message>
+        <message><source>Checks whether a new request fits in front of a waiting one. Only while the disk uses mq-deadline.</source><translation>Yeni isteğin, bekleyen isteğin önüne eklenip eklenemeyeceğine bakar. Yalnızca disk mq-deadline kullanırken.</translation></message>
+        <message><source>Milliseconds a low priority request waits before it goes ahead of high ones. Only while the disk uses mq-deadline.</source><translation>Düşük öncelikli isteğin, yükseklerin önüne geçmeden beklediği milisaniye. Yalnızca disk mq-deadline kullanırken.</translation></message>
+        <message><source>KB the head may go back when BFQ picks the next request. Only while the disk uses BFQ. Only matters for hard disks with moving heads.</source><translation>BFQ sonraki isteği seçerken kafanın geri gidebileceği KB. Yalnızca disk BFQ kullanırken. Yalnızca hareketli kafalı sabit disklerde önemlidir.</translation></message>
+        <message><source>How many times dearer a step back counts than a step forward. Only while the disk uses BFQ. Only matters for hard disks with moving heads.</source><translation>Geri adımın ileri adımdan kaç kat pahalı sayıldığı. Yalnızca disk BFQ kullanırken. Yalnızca hareketli kafalı sabit disklerde önemlidir.</translation></message>
+        <message><source>Milliseconds until a waiting read goes first. Only while the disk uses BFQ.</source><translation>Bekleyen okumanın öne alınmasına kadar geçen milisaniye. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Milliseconds until a waiting background write goes first. Only while the disk uses BFQ.</source><translation>Bekleyen arka plan yazmasının öne alınmasına kadar geçen milisaniye. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Milliseconds one program may keep the disk to itself. Only while the disk uses BFQ.</source><translation>Bir programın diski tek başına tutabileceği milisaniye. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Sectors one program may read or write per turn; 0 lets BFQ measure the disk. Only while the disk uses BFQ.</source><translation>Bir programın sıra başına aktarabileceği sektör; 0 ile BFQ diski kendi ölçer. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Always waits for the next request of the same program and sends one at a time. Only while the disk uses BFQ.</source><translation>Hep aynı programın sonraki isteğini bekler ve istekleri tek tek yollar. Yalnızca disk BFQ kullanırken.</translation></message>
+        <message><source>Includes commands that programs send straight to the drive in the statistics. Needs a recent kernel.</source><translation>Programların sürücüye doğrudan yolladığı komutları da istatistiğe katar. Yeni bir çekirdek gerekir.</translation></message>
+        <message><source>Commands the drive may work on at the same time. SATA, SAS and USB (UAS) disks only. SATA drives take at most 32.</source><translation>Sürücünün aynı anda işleyebileceği komut sayısı. Yalnızca SATA, SAS ve USB (UAS) diskler. SATA sürücüler en çok 32 alır.</translation></message>
+        <message><source>Milliseconds before the queue grows again after the drive said it was full. SATA, SAS and USB (UAS) disks only.</source><translation>Sürücü dolu dedikten sonra kuyruğun yeniden büyümesine kadar geçen milisaniye. Yalnızca SATA, SAS ve USB (UAS) diskler.</translation></message>
+        <message><source>Seconds each recovery command may take when a drive stops answering. SATA, SAS and USB (UAS) disks only.</source><translation>Sürücü yanıt vermeyince her kurtarma komutunun sürebileceği saniye. Yalnızca SATA, SAS ve USB (UAS) diskler.</translation></message>
+        <message><source>Tells the drive which requests come from high priority programs. Only for SATA drives with NCQ priority; others refuse it.</source><translation>Hangi isteklerin yüksek öncelikli programlardan geldiğini sürücüye söyler. Yalnızca NCQ önceliği olan SATA sürücüler; diğerleri reddeder.</translation></message>
+        <message><source>Milliseconds a drive must be idle before it may enter device sleep. Only for SATA drives with device sleep. Read when the link sleep policy is set, so set the SATA link power row after it.</source><translation>Sürücünün aygıt uykusuna girmeden önce boşta kalması gereken milisaniye. Yalnızca aygıt uykusu olan SATA sürücüler için. Bağlantı uyku kuralı kurulurken okunur; SATA bağlantı gücü satırını sonra ayarlayın.</translation></message>
+        <message><source>Idle milliseconds before the drive enters its first sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.</source><translation>Sürücünün ilk uyku durumuna girmeden önce boşta geçen milisaniye. Yalnızca kendiliğinden uyuyan (APST) sürücüler için. Uyku tablosu yeniden kurulurken kullanılır: askıdan dönünce, denetleyici sıfırlanınca veya NVMe gecikme satırı değişince.</translation></message>
+        <message><source>Slowest wake-up in microseconds allowed for the first sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.</source><translation>İlk uyku durumu için izin verilen en yavaş uyanma, mikrosaniye. Yalnızca kendiliğinden uyuyan (APST) sürücüler için. Uyku tablosu yeniden kurulurken kullanılır: askıdan dönünce, denetleyici sıfırlanınca veya NVMe gecikme satırı değişince.</translation></message>
+        <message><source>Idle milliseconds before the drive enters its deepest sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.</source><translation>Sürücünün en derin uyku durumuna girmeden önce boşta geçen milisaniye. Yalnızca kendiliğinden uyuyan (APST) sürücüler için. Uyku tablosu yeniden kurulurken kullanılır: askıdan dönünce, denetleyici sıfırlanınca veya NVMe gecikme satırı değişince.</translation></message>
+        <message><source>Slowest wake-up in microseconds allowed for the deepest sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.</source><translation>En derin uyku durumu için izin verilen en yavaş uyanma, mikrosaniye. Yalnızca kendiliğinden uyuyan (APST) sürücüler için. Uyku tablosu yeniden kurulurken kullanılır: askıdan dönünce, denetleyici sıfırlanınca veya NVMe gecikme satırı değişince.</translation></message>
+        <message><source>Queues without interrupts for programs that ask for polling. Read when the controller starts; it counts after the next restart of the drive. Only programs that poll, such as fio with hipri, gain.</source><translation>Yoklama isteyen programlar için kesmesiz kuyruklar. Denetleyici başlarken okunur; sürücünün sonraki başlatılışından sonra geçerlidir. Yalnızca yoklama yapan programlar kazanır; örneğin hipri ile fio.</translation></message>
+        <message><source>Separates writes from reads, so a big copy does not hold reads up. Read when the controller starts; it counts after the next restart of the drive.</source><translation>Yazmaları okumalardan ayırır; büyük kopyalama okumaları bekletmez. Denetleyici başlarken okunur; sürücünün sonraki başlatılışından sonra geçerlidir.</translation></message>
+        <message><source>Request pieces of this average size and up are described by one entry instead of one per page. Whether this is quicker depends on the drive.</source><translation>Ortalama parça boyu bunu geçince istek, sayfa başına değil tek kayıtla tarif edilir. Bunun daha hızlı olup olmadığı sürücüye bağlıdır.</translation></message>
+        <message><source>How requests spread over several paths to the same drive. Only for drives reached over several paths.</source><translation>Aynı sürücüye giden birden çok yola isteklerin nasıl dağıldığı. Yalnızca birden çok yoldan erişilen sürücüler için.</translation></message>
+        <message><source>Stripes kept in memory while writes are gathered; memory is this × 4 KB × disks. Only for Linux software RAID 4, 5 and 6.</source><translation>Yazmalar toplanırken bellekte tutulan şerit; bellek bu sayı × 4 KB × disk kadardır. Yalnızca Linux yazılım RAID 4, 5 ve 6 için.</translation></message>
+        <message><source>Threads per CPU group that calculate parity. Only for Linux software RAID 4, 5 and 6.</source><translation>Eşlik hesaplayan, işlemci grubu başına iş parçacığı. Yalnızca Linux yazılım RAID 4, 5 ve 6 için.</translation></message>
+        <message><source>How often a full stripe may overtake one that needs reading first. Only for Linux software RAID 4, 5 and 6.</source><translation>Tam şeridin, önce okuma isteyen şeridi kaç kez geçebileceği. Yalnızca Linux yazılım RAID 4, 5 ve 6 için.</translation></message>
+        <message><source>Writes full pages straight from the program's cache. Only for Linux software RAID 4, 5 and 6.</source><translation>Tam sayfaları doğrudan önbellekten yazar. Yalnızca Linux yazılım RAID 4, 5 ve 6 için.</translation></message>
+        <message><source>KB/s per disk a rebuild keeps even while programs use the array. Only for Linux software RAID.</source><translation>Programlar diziyi kullanırken bile onarımın koruduğu disk başına KB/s. Yalnızca Linux yazılım RAID'i için.</translation></message>
+        <message><source>KB/s per disk a rebuild may reach while the array is idle. Only for Linux software RAID.</source><translation>Dizi boştayken onarımın ulaşabileceği disk başına KB/s. Yalnızca Linux yazılım RAID'i için.</translation></message>
+        <message><source>Bytes above which an encrypted read is split over the CPUs; 0 means 128 KB. Only for disks encrypted with dm-crypt (LUKS).</source><translation>Şifreli okumanın işlemcilere bölündüğü bayt sınırı; 0, 128 KB demektir. Yalnızca dm-crypt (LUKS) ile şifrelenmiş diskler için.</translation></message>
+        <message><source>Bytes above which an encrypted write is split over the CPUs; 0 means 128 KB. Only for disks encrypted with dm-crypt (LUKS).</source><translation>Şifreli yazmanın işlemcilere bölündüğü bayt sınırı; 0, 128 KB demektir. Yalnızca dm-crypt (LUKS) ile şifrelenmiş diskler için.</translation></message>
+        <message><source>Blocks of file records read together with the one asked for. ext4 volumes only.</source><translation>İstenenle birlikte okunan dosya kaydı blokları. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Files below this many blocks are packed close together. ext4 volumes only.</source><translation>Bu kadar bloktan küçük dosyalar yan yana dizilir. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Blocks reserved per CPU for small files. ext4 volumes only.</source><translation>Küçük dosyalar için işlemci başına ayrılan blok. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Free areas looked at before ext4 takes the best one. ext4 volumes only.</source><translation>ext4'ün en iyisini almadan önce baktığı boş alan. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Free areas ext4 looks at even after it found a fitting one. ext4 volumes only.</source><translation>ext4'ün uygun yer bulsa bile baktığı boş alan. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Block groups tried one after another before ext4 jumps to the best one. ext4 volumes only. Only matters for hard disks with moving heads.</source><translation>ext4 en iyisine atlamadan önce sırayla denenen blok grubu. Yalnızca ext4 bölümler. Yalnızca hareketli kafalı sabit disklerde önemlidir.</translation></message>
+        <message><source>Block groups whose maps are read in advance while searching for space. ext4 volumes only.</source><translation>Yer ararken haritası önden okunan blok grubu. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Gaps up to this size are written as zeros instead of splitting the file's map. ext4 volumes only.</source><translation>Bu boya kadarki boşluklar, dosya haritası bölünmek yerine sıfırla doldurulur. Yalnızca ext4 bölümler.</translation></message>
+        <message><source>Seconds between writes of the volume statistics. ext4 volumes only. Needs a recent kernel.</source><translation>Bölüm istatistiklerinin yazılması arasındaki saniye. Yalnızca ext4 bölümler. Yeni bir çekirdek gerekir.</translation></message>
+        <message><source>Hundredths of a second between background writes of file records. XFS volumes only.</source><translation>Dosya kayıtlarının arka planda yazılması arasındaki süre, saniyenin yüzde biri. Yalnızca XFS bölümler.</translation></message>
+        <message><source>Seconds space set aside behind growing files is kept. XFS volumes only.</source><translation>Büyüyen dosyaların arkasına ayrılan yerin tutulduğu saniye. Yalnızca XFS bölümler.</translation></message>
+        <message><source>Percent of use below which a data area is moved together in the background. btrfs volumes only. The kernel refuses a value while "tidy only when needed" is on.</source><translation>Veri alanının arka planda toplandığı doluluk yüzdesi. Yalnızca btrfs bölümler. "Gerekince topla" açıkken çekirdek değeri reddeder.</translation></message>
+        <message><source>btrfs picks the limit itself and tidies only when free space runs short. btrfs volumes only. Needs Linux 6.11 or newer.</source><translation>btrfs sınırı kendi seçer ve yalnızca boş yer azalınca toplar. Yalnızca btrfs bölümler. Linux 6.11 veya yenisi gerekir.</translation></message>
+        <message><source>Tidies during regular background work instead of when files are deleted. btrfs volumes only. Needs Linux 6.11 or newer.</source><translation>Dosya silinirken değil, düzenli arka plan işinde toplar. Yalnızca btrfs bölümler. Linux 6.11 veya yenisi gerekir.</translation></message>
+        <message><source>How reads spread over the disks of a mirrored volume. btrfs volumes only. More than "pid" is offered only by kernels with experimental btrfs features.</source><translation>Aynalı bölümde okumaların disklere nasıl dağıldığı. Yalnızca btrfs bölümler. "pid" dışındaki seçenekleri yalnızca deneysel btrfs özellikli çekirdekler sunar.</translation></message>
+        <message><source>Bytes per second a scrub may read from each disk. btrfs volumes only. Only matters while a scrub runs.</source><translation>Denetimin her diskten saniyede okuyabileceği bayt. Yalnızca btrfs bölümler. Yalnızca denetim (scrub) sürerken önemlidir.</translation></message>
+        <message><source>Share of memory F2FS may use for file and block records. F2FS volumes only.</source><translation>F2FS'nin dosya ve blok kayıtları için kullanabileceği bellek payı. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>Percent of changed block records that starts a write. F2FS volumes only.</source><translation>Yazmayı başlatan değişmiş blok kaydı yüzdesi. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>A save with at most this many blocks overwrites them where they are. F2FS volumes only. Only while the volume writes in place on fsync, which is the stock mode.</source><translation>En çok bu kadar bloklu kayıt, blokların bulunduğu yere yazılır. Yalnızca F2FS bölümler. Yalnızca bölüm fsync'te yerinde yazarken; varsayılan kip budur.</translation></message>
+        <message><source>Areas compared before one is chosen to be cleaned. F2FS volumes only.</source><translation>Temizlenecek alan seçilmeden önce karşılaştırılan alan sayısı. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>Quiet seconds before F2FS starts housekeeping. F2FS volumes only.</source><translation>F2FS'nin bakıma başlamasından önceki sessiz saniye. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>Milliseconds the cleaner sleeps when there is nothing to clean. F2FS volumes only.</source><translation>Temizlenecek bir şey yokken temizleyicinin uyuduğu milisaniye. Yalnızca F2FS bölümler.</translation></message>
+        <message><source>Discard commands sent in one round. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Bir turda yollanan discard komutu. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Free areas below this many 4 KB blocks are not reported to the drive. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Bu kadar 4 KB bloktan küçük boş alanlar sürücüye bildirilmez. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Holds discards back while programs read or write. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Programlar okurken veya yazarken discard'ı bekletir. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Milliseconds between rounds while discards wait. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Bekleyen discard varken turlar arası milisaniye. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Milliseconds until the next try when the disk was busy. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Disk doluyken sonraki denemeye kadar geçen milisaniye. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Milliseconds between looks when nothing waits. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Bekleyen yokken bakışlar arası milisaniye. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Percent of use above which discards go out without waiting. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Discard'ın beklemeden yollandığı doluluk yüzdesi. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Seconds shutdown may wait for remaining discards. F2FS volumes only. Only when the volume is mounted with discard.</source><translation>Kapanışın kalan discard'lar için bekleyebileceği saniye. Yalnızca F2FS bölümler. Yalnızca bölüm discard ile bağlandıysa.</translation></message>
+        <message><source>Read-ahead is multiplied by this for files a program reads from start to end. F2FS volumes only. Only for programs that announce sequential reading.</source><translation>Baştan sona okunacağı bildirilen dosyalarda önden okuma bu sayıyla çarpılır. Yalnızca F2FS bölümler. Yalnızca ardışık okuyacağını bildiren programlar için.</translation></message>
+        <message><source>Changed metadata pages that start a background write. F2FS volumes only. Needs Linux 7.4 or newer.</source><translation>Arka planda yazmayı başlatan değişmiş üst veri sayfası. Yalnızca F2FS bölümler. Linux 7.4 veya yenisi gerekir.</translation></message>
+        <message><source>Requests a FUSE file system such as sshfs or ntfs-3g may have under way. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change.</source><translation>sshfs veya ntfs-3g gibi FUSE dosya sisteminin aynı anda yürütebileceği istek. Yalnızca program olarak çalışan dosya sistemleri (FUSE) için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>Background requests at which the kernel holds back new writes. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change.</source><translation>Çekirdeğin yeni yazmaları geri tuttuğu arka plan isteği sayısı. Yalnızca program olarak çalışan dosya sistemleri (FUSE) için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>Lets FUSE programs that support it talk to the kernel over io_uring. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change. Needs Linux 6.14 or newer.</source><translation>Destekleyen FUSE programlarının çekirdekle io_uring üzerinden konuşmasını sağlar. Yalnızca program olarak çalışan dosya sistemleri (FUSE) için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir. Linux 6.14 veya yenisi gerekir.</translation></message>
+        <message><source>Seconds a folder of a network share is kept in memory. Only for Windows or Samba shares.</source><translation>Ağ paylaşımındaki klasörün bellekte tutulduğu saniye. Yalnızca Windows veya Samba paylaşımları için.</translation></message>
+        <message><source>Lets this computer keep files of a share in memory while nobody else changes them. Only for Windows or Samba shares. Counts for shares and file systems mounted after the change.</source><translation>Başkası değiştirmedikçe paylaşımdaki dosyaları bellekte tutmayı sağlar. Yalnızca Windows veya Samba paylaşımları için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>KB of writes that may be under way before NFS holds programs back. Only for NFS shares.</source><translation>NFS programları bekletmeden önce yolda olabilecek yazma, KB. Yalnızca NFS paylaşımları için.</translation></message>
+        <message><source>Requests one NFS 4.1 connection may have under way. Only for NFS shares. Counts for shares and file systems mounted after the change.</source><translation>Bir NFS 4.1 bağlantısının aynı anda yürütebileceği istek. Yalnızca NFS paylaşımları için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>Files the server may leave in this computer's care. Only for NFS shares.</source><translation>Sunucunun bu bilgisayara bırakabileceği dosya sayısı. Yalnızca NFS paylaşımları için.</translation></message>
+        <message><source>Requests one NFS connection may have under way at most. Only for NFS shares. Counts for shares and file systems mounted after the change.</source><translation>Bir NFS bağlantısının en çok yürütebileceği istek. Yalnızca NFS paylaşımları için. Değişiklikten sonra bağlanan paylaşımlar ve dosya sistemleri için geçerlidir.</translation></message>
+        <message><source>Which sleep states an idle USB 3 link may use. USB 3 devices only. A device that is plugged in later starts with the stock value.</source><translation>Boştaki USB 3 bağlantısının kullanabileceği uyku durumları. Yalnızca USB 3 aygıtlar. Sonradan takılan aygıt varsayılan değerle başlar.</translation></message>
+        <message><source>How often the mouse is asked for movement; 0 follows the mouse, 1 is 1000 times a second. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for.</source><translation>Fareye hareketin ne sıklıkla sorulduğu; 0 farenin istediği, 1 saniyede 1000 kez. Aygıt yeniden takılınca veya bilgisayar başlayınca geçerlidir. İstediğinden sık yoklanmak az aygıta yarar sağlar.</translation></message>
+        <message><source>How often USB game controllers are asked; 0 follows the controller. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for. Xbox-style controllers use another driver and are not affected.</source><translation>USB oyun kollarına ne sıklıkla sorulduğu; 0 kolun istediği. Aygıt yeniden takılınca veya bilgisayar başlayınca geçerlidir. İstediğinden sık yoklanmak az aygıta yarar sağlar. Xbox tarzı kollar başka sürücü kullanır ve etkilenmez.</translation></message>
+        <message><source>How often USB keyboards are asked; 0 follows the keyboard. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for.</source><translation>USB klavyelere ne sıklıkla sorulduğu; 0 klavyenin istediği. Aygıt yeniden takılınca veya bilgisayar başlayınca geçerlidir. İstediğinden sık yoklanmak az aygıta yarar sağlar.</translation></message>
+        <message><source>MB for programs that talk to USB devices directly, such as camera and radio software.</source><translation>Kamera ve radyo yazılımı gibi USB aygıtıyla doğrudan konuşan programlar için MB.</translation></message>
+        <message><source>Seconds to wait after a USB disk is plugged in. USB disks without UAS only.</source><translation>USB disk takıldıktan sonra beklenen saniye. Yalnızca UAS kullanmayan USB diskler.</translation></message>
+        <message><source>Lets idle links switch their clock off. Only for links that support clock power management.</source><translation>Boştaki bağlantıların saatini kapatmasını sağlar. Yalnızca saat güç yönetimini destekleyen bağlantılar.</translation></message>
+        <message><source>Milliseconds the screen refresh interrupt stays on after its last use. Many current drivers switch the interrupt off at once and ignore this. Read when the screen mode is set.</source><translation>Ekran yenileme kesmesinin son kullanımdan sonra açık kaldığı milisaniye. Güncel sürücülerin çoğu kesmeyi hemen kapatır ve bunu dikkate almaz. Ekran kipi ayarlanırken okunur.</translation></message>
+        <message><source>Checks outputs that cannot report a plugged-in screen themselves. Only for outputs without plug detection, such as VGA.</source><translation>Takılan ekranı kendisi bildiremeyen çıkışları yoklar. Yalnızca takılmayı algılamayan çıkışlar için, örneğin VGA.</translation></message>
+        <message><source>Milliseconds between checks whether the GPU still answers. Intel graphics with the i915 driver only.</source><translation>GPU'nun yanıt verip vermediğine bakışlar arası milisaniye. Yalnızca i915 sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Milliseconds a job has to make room for a more important one before it is reset. Intel graphics with the i915 driver only. Raise it for long compute jobs only.</source><translation>İşin, daha önemlisine yer açması için sıfırlanmadan önceki milisaniye. Yalnızca i915 sürücüsünü kullanan Intel grafikler. Yalnızca uzun hesaplama işleri için yükseltin.</translation></message>
+        <message><source>Milliseconds each program gets on the GPU when several want it. Intel graphics with the i915 driver only.</source><translation>Birden çok program isterken her birinin GPU'da aldığı milisaniye. Yalnızca i915 sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Nanoseconds the CPU watches for the GPU before it sleeps. Intel graphics with the i915 driver only.</source><translation>İşlemcinin uyumadan önce GPU'yu izlediği nanosaniye. Yalnızca i915 sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Lets the GPU clock drop below its most efficient point. Intel graphics with the i915 driver only.</source><translation>GPU hızının en verimli noktanın altına inmesine izin verir. Yalnızca i915 sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Clock used when a program is waiting for a frame. Intel graphics with the i915 driver only. The stock value is the highest clock of the chip.</source><translation>Bir program kare beklerken kullanılan hız. Yalnızca i915 sürücüsünü kullanan Intel grafikler. Varsayılan değer yonganın en yüksek hızıdır.</translation></message>
+        <message><source>Microseconds each program gets on the GPU when several want it. Intel graphics with the xe driver only.</source><translation>Birden çok program isterken her birinin GPU'da aldığı mikrosaniye. Yalnızca xe sürücüsünü kullanan Intel grafikler.</translation></message>
+        <message><source>Microseconds a job has to make room before it is stopped. Intel graphics with the xe driver only. Raise it for long compute jobs only.</source><translation>İşin durdurulmadan önce yer açması için tanınan mikrosaniye. Yalnızca xe sürücüsünü kullanan Intel grafikler. Yalnızca uzun hesaplama işleri için yükseltin.</translation></message>
+        <message><source>The idle card is switched off fully when it uses less memory than this, in MB. Intel Arc graphics cards only.</source><translation>Boştaki kart bundan az bellek kullanıyorsa tümüyle kapatılır, MB. Yalnızca Intel Arc ekran kartları.</translation></message>
+        <message><source>Shifts the shared power budget: positive to the graphics card, negative to the processor. Laptops with an AMD processor and an AMD graphics card with SmartShift only.</source><translation>Ortak güç bütçesini kaydırır: artı ekran kartına, eksi işlemciye. Yalnızca SmartShift'li, AMD işlemcili ve AMD ekran kartlı laptoplar.</translation></message>
+        <message><source>MB/s of buffers that may move into graphics memory at each submission; -1 picks 8. Only matters when graphics memory is nearly full.</source><translation>Her gönderimde ekran belleğine taşınabilecek tampon, MB/s; -1, 8 seçer. Yalnızca ekran belleği dolmaya yakınken önemlidir.</translation></message>
+        <message><source>Milliseconds a battery reading is reused before the firmware is asked again. Computers with a battery only.</source><translation>Pil okumasının, yazılıma yeniden sorulmadan kullanıldığı milisaniye. Yalnızca pilli bilgisayarlar.</translation></message>
+        <message><source>Milliseconds between looks at power and temperature for automatic power modes. AMD laptops whose maker uses the AMD platform framework only.</source><translation>Otomatik güç kipleri için güç ve sıcaklığa bakışlar arası milisaniye. Yalnızca üreticisi AMD platform çatısını kullanan AMD laptoplar.</translation></message>
+        <message><source>Milliseconds between decisions of the Smart PC power policy. AMD laptops whose maker uses the AMD platform framework only.</source><translation>Smart PC güç kuralının kararları arasındaki milisaniye. Yalnızca üreticisi AMD platform çatısını kullanan AMD laptoplar.</translation></message>
+        <message><source>Switches the audio helper chip off between recordings. AMD Renoir laptops only. Read when the audio driver starts.</source><translation>Kayıtlar arasında ses yardımcı yongasını kapatır. Yalnızca AMD Renoir laptoplar. Ses sürücüsü başlarken okunur.</translation></message>
     </context>
     <context>
         <name>OptimizationLabels</name>
@@ -22665,6 +22884,229 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         <message><source>NVMe 2 · PCIe ASPM</source><translation>NVMe 2 · PCIe ASPM</translation></message>
         <message><source>NVMe 2 · Temperature warning (°C)</source><translation>NVMe 2 · Sıcaklık uyarısı (°C)</translation></message>
         <message><source>Network · PCIe ASPM</source><translation>Ağ · PCIe ASPM</translation></message>
+        <message><source>Default receive buffer</source><translation>Varsayılan alım tamponu</translation></message>
+        <message><source>Default send buffer</source><translation>Varsayılan gönderim tamponu</translation></message>
+        <message><source>Socket option memory</source><translation>Soket seçenek belleği</translation></message>
+        <message><source>Small network pages only</source><translation>Yalnızca küçük ağ sayfaları</translation></message>
+        <message><source>Per-CPU network memory reserve</source><translation>Çekirdek başına ağ belleği payı</translation></message>
+        <message><source>Stamp packets on arrival</source><translation>Paketleri gelişte damgala</translation></message>
+        <message><source>New path after a timeout</source><translation>Zaman aşımında yeni yol</translation></message>
+        <message><source>Send queue change interval</source><translation>Gönderim kuyruğu değiştirme aralığı</translation></message>
+        <message><source>Packets waiting for the queue</source><translation>Kuyruğa girmeyi bekleyen paket</translation></message>
+        <message><source>Guaranteed UDP receive buffer</source><translation>Güvenceli UDP alım tamponu</translation></message>
+        <message><source>Local message queue</source><translation>Yerel ileti kuyruğu</translation></message>
+        <message><source>Bytes queued in the network card</source><translation>Ağ kartında bekleyen bayt</translation></message>
+        <message><source>Firewall on bridged traffic</source><translation>Köprü trafiğinde güvenlik duvarı</translation></message>
+        <message><source>Accept queue limit</source><translation>Kabul kuyruğu sınırı</translation></message>
+        <message><source>Half-open connection queue</source><translation>Yarı açık bağlantı kuyruğu</translation></message>
+        <message><source>Answers to a new connection</source><translation>Yeni bağlantıya yanıt denemesi</translation></message>
+        <message><source>TCP timestamps</source><translation>TCP zaman damgaları</translation></message>
+        <message><source>Selective acknowledgements</source><translation>Seçmeli onaylar</translation></message>
+        <message><source>Duplicate reports</source><translation>Yinelenen paket bildirimi</translation></message>
+        <message><source>Early repeat of the last packet</source><translation>Son paketin erken yinelenmesi</translation></message>
+        <message><source>Loss detection mode</source><translation>Kayıp algılama kipi</translation></message>
+        <message><source>False timeout detection</source><translation>Sahte zaman aşımını tanıma</translation></message>
+        <message><source>Quick repeats for small streams</source><translation>Küçük akışlarda hızlı yineleme</translation></message>
+        <message><source>Quick connection attempts</source><translation>Hızlı bağlantı denemeleri</translation></message>
+        <message><source>Connection attempts</source><translation>Bağlantı denemesi sayısı</translation></message>
+        <message><source>Patience with a dead connection</source><translation>Kopan bağlantıya sabır</translation></message>
+        <message><source>Longest wait between repeats</source><translation>Yinelemeler arası en uzun bekleme</translation></message>
+        <message><source>Allowed reordering at start</source><translation>Başta izin verilen sıra karışması</translation></message>
+        <message><source>Allowed reordering at most</source><translation>İzin verilen en çok sıra karışması</translation></message>
+        <message><source>Memory of the lowest delay</source><translation>En düşük gecikmenin hatırlanması</translation></message>
+        <message><source>Allow window to shrink</source><translation>Pencerenin küçülmesine izin</translation></message>
+        <message><source>Forget old connection speed</source><translation>Eski bağlantı hızını unut</translation></message>
+        <message><source>Forget the old speed limit</source><translation>Eski hız sınırını unut</translation></message>
+        <message><source>Reuse closed ports</source><translation>Kapanan portları yeniden kullan</translation></message>
+        <message><source>Merge repeated packets</source><translation>Yinelenen paketleri birleştir</translation></message>
+        <message><source>Fast Open pause after trouble</source><translation>Fast Open sorun molası</translation></message>
+        <message><source>Retry without ECN</source><translation>ECN olmadan yeniden dene</translation></message>
+        <message><source>First probe size</source><translation>İlk yoklama boyutu</translation></message>
+        <message><source>Time between size probes</source><translation>Boyut yoklamaları arası süre</translation></message>
+        <message><source>Early socket lookup</source><translation>Erken soket bulma</translation></message>
+        <message><source>Early socket lookup · TCP</source><translation>Erken soket bulma · TCP</translation></message>
+        <message><source>Early socket lookup · UDP</source><translation>Erken soket bulma · UDP</translation></message>
+        <message><source>CUBIC: careful start</source><translation>CUBIC: dikkatli başlangıç</translation></message>
+        <message><source>CUBIC: give way to others</source><translation>CUBIC: başkalarına yer ver</translation></message>
+        <message><source>CUBIC: at least classic speed</source><translation>CUBIC: en az klasik hız</translation></message>
+        <message><source>Count bytes per connection</source><translation>Bağlantı başına bayt say</translation></message>
+        <message><source>Note connection times</source><translation>Bağlantı zamanlarını kaydet</translation></message>
+        <message><source>Connection events</source><translation>Bağlantı olayları</translation></message>
+        <message><source>Check packets before tracking</source><translation>İzlemeden önce paketi doğrula</translation></message>
+        <message><source>Quiet TCP connection timeout</source><translation>Sessiz TCP bağlantısı süresi</translation></message>
+        <message><source>UDP entry timeout</source><translation>UDP kaydı süresi</translation></message>
+        <message><source>UDP stream timeout</source><translation>UDP akışı süresi</translation></message>
+        <message><source>Most tracked connections</source><translation>En çok izlenen bağlantı</translation></message>
+        <message><source>Missed beacons allowed</source><translation>İzin verilen kayıp işaret</translation></message>
+        <message><source>Wait for the access point</source><translation>Erişim noktasını bekleme</translation></message>
+        <message><source>Link checks before giving up</source><translation>Bırakmadan önceki denetim</translation></message>
+        <message><source>Realtek: no deep sleep (rtw88)</source><translation>Realtek: derin uyku yok (rtw88)</translation></message>
+        <message><source>Realtek: no low power (rtw89)</source><translation>Realtek: düşük güç yok (rtw89)</translation></message>
+        <message><source>Intel: U-APSD power saving off</source><translation>Intel: U-APSD güç tasarrufu kapalı</translation></message>
+        <message><source>Marvell: do not join packets</source><translation>Marvell: paket birleştirme yok</translation></message>
+        <message><source>Stuck task report</source><translation>Takılan görev bildirimi</translation></message>
+        <message><source>Stuck task check interval</source><translation>Takılan görev denetim aralığı</translation></message>
+        <message><source>Soft lockup watchdog</source><translation>Yazılım kilitlenme bekçisi</translation></message>
+        <message><source>Per-task wait accounting</source><translation>Görev başına bekleme kaydı</translation></message>
+        <message><source>BPF run time counters</source><translation>BPF çalışma süresi sayaçları</translation></message>
+        <message><source>Real-time period</source><translation>Gerçek zaman dönemi</translation></message>
+        <message><source>RCU: first check</source><translation>RCU: ilk denetim</translation></message>
+        <message><source>RCU: later checks</source><translation>RCU: sonraki denetimler</translation></message>
+        <message><source>RCU: wake waiters directly</source><translation>RCU: bekleyeni doğrudan uyandır</translation></message>
+        <message><source>Long kernel jobs step aside</source><translation>Uzun çekirdek işleri kenara</translation></message>
+        <message><source>Priority of disk writeback</source><translation>Diske yazmanın önceliği</translation></message>
+        <message><source>Keep writeback in its cache group</source><translation>Yazmayı kendi önbellek grubunda tut</translation></message>
+        <message><source>Real-time tasks: ask by interrupt</source><translation>Gerçek zaman: kesmeyle iste</translation></message>
+        <message><source>Real-time tasks: borrow time</source><translation>Gerçek zaman: süre ödünç al</translation></message>
+        <message><source>Light sleep for waiting programs</source><translation>Bekleyen programlar için hafif uyku</translation></message>
+        <message><source>Longest light sleep</source><translation>En uzun hafif uyku</translation></message>
+        <message><source>Thrifty turbo</source><translation>Tutumlu turbo</translation></message>
+        <message><source>Prefer the light idle state</source><translation>Hafif boşta durumu yeğle</translation></message>
+        <message><source>How long idle must last</source><translation>Boşta kalma eşiği</translation></message>
+        <message><source>ondemand: load for full clock</source><translation>ondemand: tam hız için yük</translation></message>
+        <message><source>ondemand: look interval</source><translation>ondemand: bakma aralığı</translation></message>
+        <message><source>ondemand: stay at full clock</source><translation>ondemand: tam hızda kal</translation></message>
+        <message><source>ondemand: disk waits count as load</source><translation>ondemand: disk bekleme yük sayılsın</translation></message>
+        <message><source>ondemand: lean to saving</source><translation>ondemand: tasarrufa yaslan</translation></message>
+        <message><source>conservative: load to speed up</source><translation>conservative: hızlanma yükü</translation></message>
+        <message><source>conservative: load to slow down</source><translation>conservative: yavaşlama yükü</translation></message>
+        <message><source>conservative: size of a step</source><translation>conservative: basamak boyu</translation></message>
+        <message><source>Virtual machines: wait awake</source><translation>Sanal makineler: uyanık bekle</translation></message>
+        <message><source>Virtual machines: first wait</source><translation>Sanal makineler: ilk bekleme</translation></message>
+        <message><source>Virtual machines: shorten the wait</source><translation>Sanal makineler: beklemeyi kısalt</translation></message>
+        <message><source>Inside a virtual machine: wait awake</source><translation>Sanal makine içinde: uyanık bekle</translation></message>
+        <message><source>List tasks when memory runs out</source><translation>Bellek bitince görevleri listele</translation></message>
+        <message><source>Fine scale for file name cache</source><translation>Dosya adı önbelleği ince ölçeği</translation></message>
+        <message><source>Extra huge pages on demand</source><translation>İstendikçe ek büyük sayfa</translation></message>
+        <message><source>Reserved 1 GB pages</source><translation>Ayrılmış 1 GB sayfalar</translation></message>
+        <message><source>Shrink huge page records</source><translation>Büyük sayfa kayıtlarını küçült</translation></message>
+        <message><source>Forget names of deleted files</source><translation>Silinen dosya adlarını unut</translation></message>
+        <message><source>Pipe memory per user</source><translation>Kullanıcı başına boru belleği</translation></message>
+        <message><source>Largest pipe</source><translation>En büyük boru</translation></message>
+        <message><source>Move cold pages to slow memory</source><translation>Soğuk sayfaları yavaş belleğe taşı</translation></message>
+        <message><source>Memory weights by bandwidth</source><translation>Bant genişliğine göre bellek payı</translation></message>
+        <message><source>Shared memory in 16 KB pages</source><translation>Paylaşılan bellekte 16 KB sayfa</translation></message>
+        <message><source>Shared memory in 32 KB pages</source><translation>Paylaşılan bellekte 32 KB sayfa</translation></message>
+        <message><source>Shared memory in 128 KB pages</source><translation>Paylaşılan bellekte 128 KB sayfa</translation></message>
+        <message><source>Shared memory in 256 KB pages</source><translation>Paylaşılan bellekte 256 KB sayfa</translation></message>
+        <message><source>Shared memory in 512 KB pages</source><translation>Paylaşılan bellekte 512 KB sayfa</translation></message>
+        <message><source>Shared memory in 1 MB pages</source><translation>Paylaşılan bellekte 1 MB sayfa</translation></message>
+        <message><source>KSM: owners per page</source><translation>KSM: sayfa başına ortak</translation></message>
+        <message><source>KSM: merge across memory nodes</source><translation>KSM: düğümler arası birleştir</translation></message>
+        <message><source>KSM: clean-up interval</source><translation>KSM: temizlik aralığı</translation></message>
+        <message><source>KSM adviser: most CPU</source><translation>KSM danışmanı: en çok işlemci</translation></message>
+        <message><source>KSM adviser: time per scan</source><translation>KSM danışmanı: tarama süresi</translation></message>
+        <message><source>KSM adviser: fewest pages</source><translation>KSM danışmanı: en az sayfa</translation></message>
+        <message><source>KSM adviser: most pages</source><translation>KSM danışmanı: en çok sayfa</translation></message>
+        <message><source>Early reclaim: cold after</source><translation>Erken geri kazanım: soğuma süresi</translation></message>
+        <message><source>Early reclaim: bytes per second</source><translation>Erken geri kazanım: saniyede bayt</translation></message>
+        <message><source>Early reclaim: time per second</source><translation>Erken geri kazanım: saniyede süre</translation></message>
+        <message><source>Early reclaim: files only</source><translation>Erken geri kazanım: yalnızca dosya</translation></message>
+        <message><source>Early reclaim: start below</source><translation>Erken geri kazanım: başlama eşiği</translation></message>
+        <message><source>Sort memory by use</source><translation>Belleği kullanıma göre sırala</translation></message>
+        <message><source>Memory sorting: hot above</source><translation>Bellek sıralama: sıcak eşiği</translation></message>
+        <message><source>Memory sorting: cold after</source><translation>Bellek sıralama: soğuma süresi</translation></message>
+        <message><source>Memory sorting: time per second</source><translation>Bellek sıralama: saniyede süre</translation></message>
+        <message><source>zram: pages written at once</source><translation>zram: tek seferde yazılan sayfa</translation></message>
+        <message><source>zram: limit writes to disk</source><translation>zram: diske yazmayı sınırla</translation></message>
+        <message><source>Dirty limit per disk at once</source><translation>Disk başına anında kirli sınır</translation></message>
+        <message><source>Most dirty data per disk</source><translation>Disk başına en çok kirli veri</translation></message>
+        <message><source>mq-deadline: join in front</source><translation>mq-deadline: öne ekle</translation></message>
+        <message><source>mq-deadline: patience of low priority</source><translation>mq-deadline: düşük önceliğin sabrı</translation></message>
+        <message><source>BFQ: largest step back</source><translation>BFQ: en büyük geri adım</translation></message>
+        <message><source>BFQ: price of a step back</source><translation>BFQ: geri adımın bedeli</translation></message>
+        <message><source>BFQ: longest wait for reads</source><translation>BFQ: okumanın en uzun beklemesi</translation></message>
+        <message><source>BFQ: longest wait for writes</source><translation>BFQ: yazmanın en uzun beklemesi</translation></message>
+        <message><source>BFQ: longest turn</source><translation>BFQ: en uzun sıra</translation></message>
+        <message><source>BFQ: data per turn</source><translation>BFQ: sıra başına veri</translation></message>
+        <message><source>BFQ: strict shares</source><translation>BFQ: kesin paylar</translation></message>
+        <message><source>Count direct commands too</source><translation>Doğrudan komutları da say</translation></message>
+        <message><source>SATA and SCSI queue depth</source><translation>SATA ve SCSI kuyruk derinliği</translation></message>
+        <message><source>Queue recovery time</source><translation>Kuyruğun toparlanma süresi</translation></message>
+        <message><source>Wait for each repair step</source><translation>Her onarım adımında bekleme</translation></message>
+        <message><source>SATA priority commands</source><translation>SATA öncelikli komutlar</translation></message>
+        <message><source>SATA deep sleep after</source><translation>SATA derin uykuya geçiş</translation></message>
+        <message><source>NVMe light sleep after</source><translation>NVMe hafif uykuya geçiş</translation></message>
+        <message><source>NVMe light sleep: wake-up limit</source><translation>NVMe hafif uyku: uyanma sınırı</translation></message>
+        <message><source>NVMe deep sleep after</source><translation>NVMe derin uykuya geçiş</translation></message>
+        <message><source>NVMe deep sleep: wake-up limit</source><translation>NVMe derin uyku: uyanma sınırı</translation></message>
+        <message><source>NVMe polling queues</source><translation>NVMe yoklama kuyrukları</translation></message>
+        <message><source>NVMe queues for writes only</source><translation>Yalnızca yazma için NVMe kuyrukları</translation></message>
+        <message><source>NVMe scatter list from</source><translation>NVMe dağınık liste eşiği</translation></message>
+        <message><source>NVMe path choice</source><translation>NVMe yol seçimi</translation></message>
+        <message><source>RAID 5/6 stripe cache</source><translation>RAID 5/6 şerit önbelleği</translation></message>
+        <message><source>RAID 5/6 worker threads</source><translation>RAID 5/6 iş parçacıkları</translation></message>
+        <message><source>RAID 5/6: full stripes first</source><translation>RAID 5/6: önce tam şeritler</translation></message>
+        <message><source>RAID 5/6: write without copying</source><translation>RAID 5/6: kopyalamadan yaz</translation></message>
+        <message><source>RAID rebuild: least speed</source><translation>RAID onarımı: en az hız</translation></message>
+        <message><source>RAID rebuild: most speed</source><translation>RAID onarımı: en çok hız</translation></message>
+        <message><source>Encryption: largest read</source><translation>Şifreleme: en büyük okuma</translation></message>
+        <message><source>Encryption: largest write</source><translation>Şifreleme: en büyük yazma</translation></message>
+        <message><source>ext4: file records read ahead</source><translation>ext4: önden okunan dosya kaydı</translation></message>
+        <message><source>ext4: small file limit</source><translation>ext4: küçük dosya sınırı</translation></message>
+        <message><source>ext4: space set aside for small files</source><translation>ext4: küçük dosyalara ayrılan yer</translation></message>
+        <message><source>ext4: longest search for space</source><translation>ext4: en uzun yer araması</translation></message>
+        <message><source>ext4: shortest search for space</source><translation>ext4: en kısa yer araması</translation></message>
+        <message><source>ext4: groups searched in order</source><translation>ext4: sırayla aranan grup</translation></message>
+        <message><source>ext4: free space maps read ahead</source><translation>ext4: önden okunan boş alan haritası</translation></message>
+        <message><source>ext4: fill gaps with zeros</source><translation>ext4: boşlukları sıfırla doldur</translation></message>
+        <message><source>ext4: statistics write interval</source><translation>ext4: istatistik yazma aralığı</translation></message>
+        <message><source>XFS: metadata write interval</source><translation>XFS: üst veri yazma aralığı</translation></message>
+        <message><source>XFS: keep spare space</source><translation>XFS: yedek yeri tut</translation></message>
+        <message><source>btrfs: tidy half-empty areas</source><translation>btrfs: yarı boş alanları topla</translation></message>
+        <message><source>btrfs: tidy only when needed</source><translation>btrfs: gerekince topla</translation></message>
+        <message><source>btrfs: tidy on a schedule</source><translation>btrfs: düzenli topla</translation></message>
+        <message><source>btrfs: which copy is read</source><translation>btrfs: hangi kopya okunur</translation></message>
+        <message><source>btrfs: check speed limit</source><translation>btrfs: denetim hız sınırı</translation></message>
+        <message><source>F2FS: memory for records</source><translation>F2FS: kayıtlar için bellek</translation></message>
+        <message><source>F2FS: unsaved block records</source><translation>F2FS: yazılmamış blok kaydı</translation></message>
+        <message><source>F2FS: small saves in place</source><translation>F2FS: küçük kayıt yerinde</translation></message>
+        <message><source>F2FS: search before cleaning</source><translation>F2FS: temizlik öncesi arama</translation></message>
+        <message><source>F2FS: idle after</source><translation>F2FS: boşta sayılma süresi</translation></message>
+        <message><source>F2FS: rest when clean</source><translation>F2FS: temizken dinlenme</translation></message>
+        <message><source>F2FS: discards per round</source><translation>F2FS: tur başına discard</translation></message>
+        <message><source>F2FS: smallest discard</source><translation>F2FS: en küçük discard</translation></message>
+        <message><source>F2FS: discard only when quiet</source><translation>F2FS: yalnızca sakinken discard</translation></message>
+        <message><source>F2FS: shortest discard pause</source><translation>F2FS: en kısa discard arası</translation></message>
+        <message><source>F2FS: pause while busy</source><translation>F2FS: yoğunken ara</translation></message>
+        <message><source>F2FS: longest discard pause</source><translation>F2FS: en uzun discard arası</translation></message>
+        <message><source>F2FS: hurry when full</source><translation>F2FS: dolunca acele et</translation></message>
+        <message><source>F2FS: discards at shutdown</source><translation>F2FS: kapanışta discard</translation></message>
+        <message><source>F2FS: read-ahead for streams</source><translation>F2FS: ardışık dosyada önden okuma</translation></message>
+        <message><source>F2FS: metadata write limit</source><translation>F2FS: üst veri yazma eşiği</translation></message>
+        <message><source>FUSE: background requests</source><translation>FUSE: arka plan istekleri</translation></message>
+        <message><source>FUSE: slow down from</source><translation>FUSE: yavaşlama eşiği</translation></message>
+        <message><source>FUSE: io_uring link</source><translation>FUSE: io_uring bağlantısı</translation></message>
+        <message><source>SMB: folder list cache</source><translation>SMB: klasör listesi önbelleği</translation></message>
+        <message><source>SMB: cache open files</source><translation>SMB: açık dosyaları önbellekle</translation></message>
+        <message><source>NFS: data on the way</source><translation>NFS: yoldaki veri</translation></message>
+        <message><source>NFS 4: requests at once</source><translation>NFS 4: aynı anda istek</translation></message>
+        <message><source>NFS 4: files kept locally</source><translation>NFS 4: yerelde tutulan dosya</translation></message>
+        <message><source>NFS 3: requests at once</source><translation>NFS 3: aynı anda istek</translation></message>
+        <message><source>USB 3 link sleep</source><translation>USB 3 bağlantı uykusu</translation></message>
+        <message><source>Mouse polling interval</source><translation>Fare yoklama aralığı</translation></message>
+        <message><source>Controller polling interval</source><translation>Oyun kolu yoklama aralığı</translation></message>
+        <message><source>Keyboard polling interval</source><translation>Klavye yoklama aralığı</translation></message>
+        <message><source>Memory for USB programs</source><translation>USB programları için bellek</translation></message>
+        <message><source>USB disk settling time</source><translation>USB diskin hazırlanma süresi</translation></message>
+        <message><source>PCIe clock sleep</source><translation>PCIe saat uykusu</translation></message>
+        <message><source>Screen interrupt timeout</source><translation>Ekran kesmesi süresi</translation></message>
+        <message><source>Look for screens every 10 s</source><translation>10 saniyede bir ekran ara</translation></message>
+        <message><source>Intel graphics: health check</source><translation>Intel grafik: sağlık denetimi</translation></message>
+        <message><source>Intel graphics: time to give way</source><translation>Intel grafik: yol verme süresi</translation></message>
+        <message><source>Intel graphics: turn length</source><translation>Intel grafik: sıra süresi</translation></message>
+        <message><source>Intel graphics: wait awake</source><translation>Intel grafik: uyanık bekle</translation></message>
+        <message><source>Intel graphics: below best efficiency</source><translation>Intel grafik: verimli hızın altı</translation></message>
+        <message><source>Intel graphics: boost clock</source><translation>Intel grafik: hızlandırma hızı</translation></message>
+        <message><source>Intel graphics (xe): turn length</source><translation>Intel grafik (xe): sıra süresi</translation></message>
+        <message><source>Intel graphics (xe): time to give way</source><translation>Intel grafik (xe): yol verme süresi</translation></message>
+        <message><source>Intel graphics card: full power-off</source><translation>Intel ekran kartı: tam kapanma</translation></message>
+        <message><source>AMD SmartShift: who gets the power</source><translation>AMD SmartShift: güç kime</translation></message>
+        <message><source>AMD graphics: memory move limit</source><translation>AMD grafik: bellek taşıma sınırı</translation></message>
+        <message><source>Battery reading kept for</source><translation>Pil okumasının saklanması</translation></message>
+        <message><source>AMD platform: sample interval</source><translation>AMD platform: örnekleme aralığı</translation></message>
+        <message><source>AMD Smart PC: decision interval</source><translation>AMD Smart PC: karar aralığı</translation></message>
+        <message><source>AMD microphone: power off when idle</source><translation>AMD mikrofon: boştayken kapat</translation></message>
     </context>
     <context>
         <name>OptimizationGroups</name>
@@ -22968,6 +23410,12 @@ Frekans kipine bir kez geçmek (Optimizasyonlar) sıralamayı kaydeder.</transla
         </message>
         <message><source>all CPUs (stock)</source><translation>tüm CPU'lar (stok)</translation></message>
         <message><source>all CPUs</source><translation>tüm CPU'lar</translation></message>
+        <message><source>round-robin</source><translation>sırayla (round-robin)</translation></message>
+        <message><source>queue-depth</source><translation>kuyruğu en kısa olan (queue-depth)</translation></message>
+        <message><source>pid</source><translation>işleme göre (pid)</translation></message>
+        <message><source>u1</source><translation>yalnızca U1</translation></message>
+        <message><source>u2</source><translation>yalnızca U2</translation></message>
+        <message><source>u1_u2</source><translation>U1 ve U2</translation></message>
     </context>
     <context>
         <name>privileged</name>
@@ -53198,6 +53646,451 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Switch it off if the connection drops or the ping jumps while idle</source><translation>Bağlantı kopuyor ya da boşta ping sıçrıyorsa kapatın</translation></message>
         <message><source>NVMe temperature alarm</source><translation>NVMe sıcaklık alarmı</translation></message>
         <message><source>Only moves the warning, not the drive's own protection (°C)</source><translation>Yalnız uyarıyı değiştirir, diskin kendi korumasını değil (°C)</translation></message>
+        <message><source>Default receive buffer</source><translation>Varsayılan alım tamponu</translation></message>
+        <message><source>Receive buffer a UDP or raw socket gets when the program sets none</source><translation>Program bir değer vermediğinde UDP ve ham soketlerin aldığı alım tamponu</translation></message>
+        <message><source>Default send buffer</source><translation>Varsayılan gönderim tamponu</translation></message>
+        <message><source>Send buffer a UDP or raw socket gets when the program sets none</source><translation>Program bir değer vermediğinde UDP ve ham soketlerin aldığı gönderim tamponu</translation></message>
+        <message><source>Socket option memory</source><translation>Soket seçenek belleği</translation></message>
+        <message><source>Memory per socket for options and zero-copy bookkeeping</source><translation>Soket başına seçenekler ve kopyasız gönderim kayıtları için bellek</translation></message>
+        <message><source>Small network pages only</source><translation>Yalnızca küçük ağ sayfaları</translation></message>
+        <message><source>Builds packets from single pages instead of 32 KB blocks</source><translation>Paketleri 32 KB'lık bloklar yerine tek sayfalarla kurar</translation></message>
+        <message><source>Per-CPU network memory reserve</source><translation>Çekirdek başına ağ belleği payı</translation></message>
+        <message><source>Pages each CPU may charge for sockets before touching the shared counter</source><translation>Her çekirdeğin ortak sayaca dokunmadan soketlere yazabileceği sayfa sayısı</translation></message>
+        <message><source>Stamp packets on arrival</source><translation>Paketleri gelişte damgala</translation></message>
+        <message><source>Takes the receive time before the packet is spread to another CPU</source><translation>Alım zamanını paket başka çekirdeğe dağıtılmadan önce alır</translation></message>
+        <message><source>New path after a timeout</source><translation>Zaman aşımında yeni yol</translation></message>
+        <message><source>TCP picks a new flow hash when a connection stalls, which can route around a bad path</source><translation>TCP bağlantı takılınca yeni akış özeti seçer; bozuk yolun çevresinden dolaşabilir</translation></message>
+        <message><source>Send queue change interval</source><translation>Gönderim kuyruğu değiştirme aralığı</translation></message>
+        <message><source>How often a busy connection may move to the send queue of the CPU it runs on now</source><translation>Yoğun bir bağlantının, şu an çalıştığı çekirdeğin gönderim kuyruğuna ne sıklıkla geçebileceği</translation></message>
+        <message><source>Packets waiting for the queue</source><translation>Kuyruğa girmeyi bekleyen paket</translation></message>
+        <message><source>Packets that may wait in front of the queue discipline before they are dropped</source><translation>Kuyruk disiplininin önünde, atılmadan bekleyebilecek paket sayısı</translation></message>
+        <message><source>Guaranteed UDP receive buffer</source><translation>Güvenceli UDP alım tamponu</translation></message>
+        <message><source>Receive memory every UDP socket keeps even when memory is short</source><translation>Bellek darken bile her UDP soketinin koruduğu alım belleği</translation></message>
+        <message><source>Local message queue</source><translation>Yerel ileti kuyruğu</translation></message>
+        <message><source>Messages a local datagram socket holds before the sender waits</source><translation>Yerel datagram soketinin, gönderen beklemeden önce tuttuğu ileti sayısı</translation></message>
+        <message><source>Bytes queued in the network card</source><translation>Ağ kartında bekleyen bayt</translation></message>
+        <message><source>Upper limit for the data the kernel hands to the card at once</source><translation>Çekirdeğin karta tek seferde verdiği veri için üst sınır</translation></message>
+        <message><source>Firewall on bridged traffic</source><translation>Köprü trafiğinde güvenlik duvarı</translation></message>
+        <message><source>Sends packets that only cross a bridge through iptables too</source><translation>Yalnızca köprüden geçen paketleri de iptables'tan geçirir</translation></message>
+        <message><source>Accept queue limit</source><translation>Kabul kuyruğu sınırı</translation></message>
+        <message><source>Finished connections that may wait until a server program accepts them</source><translation>Sunucu programı kabul edene dek bekleyebilecek hazır bağlantı sayısı</translation></message>
+        <message><source>Half-open connection queue</source><translation>Yarı açık bağlantı kuyruğu</translation></message>
+        <message><source>Connections a server keeps while the handshake is not finished</source><translation>El sıkışma bitmeden sunucunun tuttuğu bağlantı sayısı</translation></message>
+        <message><source>Answers to a new connection</source><translation>Yeni bağlantıya yanıt denemesi</translation></message>
+        <message><source>How often a server repeats its answer to a client that went silent</source><translation>Sunucunun, susan istemciye yanıtını kaç kez yinelediği</translation></message>
+        <message><source>TCP timestamps</source><translation>TCP zaman damgaları</translation></message>
+        <message><source>Lets TCP measure delay exactly and recognise old packets; 2 leaves out the random offset</source><translation>TCP'nin gecikmeyi tam ölçmesini ve eski paketleri tanımasını sağlar; 2 rastgele kaymayı kaldırır</translation></message>
+        <message><source>Selective acknowledgements</source><translation>Seçmeli onaylar</translation></message>
+        <message><source>Tells the sender which packets are missing, so only those are sent again</source><translation>Göndericiye hangi paketlerin eksik olduğunu söyler; yalnızca onlar yinelenir</translation></message>
+        <message><source>Duplicate reports</source><translation>Yinelenen paket bildirimi</translation></message>
+        <message><source>Tells the sender about packets that arrived twice, so it can undo a needless slow-down</source><translation>İki kez gelen paketleri göndericiye bildirir; o da gereksiz yavaşlamayı geri alır</translation></message>
+        <message><source>Early repeat of the last packet</source><translation>Son paketin erken yinelenmesi</translation></message>
+        <message><source>Sends the end of a transfer again soon instead of waiting for the long timeout</source><translation>Aktarımın sonunu uzun zaman aşımını beklemeden erken yineler</translation></message>
+        <message><source>Loss detection mode</source><translation>Kayıp algılama kipi</translation></message>
+        <message><source>How TCP tells lost packets from reordered ones; 3 keeps the reordering window fixed, 5 ignores duplicate acknowledgements</source><translation>TCP'nin kayıp paketi sırası karışmış paketten ayırma yolu; 3 yeniden sıralama penceresini sabit tutar, 5 yinelenen onayları saymaz</translation></message>
+        <message><source>False timeout detection</source><translation>Sahte zaman aşımını tanıma</translation></message>
+        <message><source>Notices when a timeout came from a short delay and not from a loss</source><translation>Zaman aşımının kayıptan değil kısa bir gecikmeden geldiğini fark eder</translation></message>
+        <message><source>Quick repeats for small streams</source><translation>Küçük akışlarda hızlı yineleme</translation></message>
+        <message><source>Connections with little traffic, such as games and SSH, repeat a lost packet at a steady pace six times</source><translation>Oyun ve SSH gibi az trafikli bağlantılar kayıp paketi altı kez sabit aralıkla yineler</translation></message>
+        <message><source>Quick connection attempts</source><translation>Hızlı bağlantı denemeleri</translation></message>
+        <message><source>First attempts of a new connection that come one second apart before the wait doubles</source><translation>Yeni bağlantının, bekleme ikiye katlanmadan önce birer saniye arayla yaptığı denemeler</translation></message>
+        <message><source>Connection attempts</source><translation>Bağlantı denemesi sayısı</translation></message>
+        <message><source>How often a new connection is tried before the program gets an error</source><translation>Program hata almadan önce yeni bağlantının kaç kez denendiği</translation></message>
+        <message><source>Patience with a dead connection</source><translation>Kopan bağlantıya sabır</translation></message>
+        <message><source>How often data is repeated before an open connection is given up, about 15 minutes with 15</source><translation>Açık bağlantı bırakılmadan verinin kaç kez yinelendiği; 15 ile yaklaşık 15 dakika</translation></message>
+        <message><source>Longest wait between repeats</source><translation>Yinelemeler arası en uzun bekleme</translation></message>
+        <message><source>Limits how long TCP waits before the next attempt while the link is down</source><translation>Hat yokken TCP'nin bir sonraki denemeden önce ne kadar bekleyeceğini sınırlar</translation></message>
+        <message><source>Allowed reordering at start</source><translation>Başta izin verilen sıra karışması</translation></message>
+        <message><source>Packets that may arrive out of order before TCP assumes a loss</source><translation>TCP kayıp saymadan önce sırası karışabilecek paket sayısı</translation></message>
+        <message><source>Allowed reordering at most</source><translation>İzin verilen en çok sıra karışması</translation></message>
+        <message><source>How far TCP may raise the reordering limit by itself</source><translation>TCP'nin sıra karışması sınırını kendi başına ne kadar yükseltebileceği</translation></message>
+        <message><source>Memory of the lowest delay</source><translation>En düşük gecikmenin hatırlanması</translation></message>
+        <message><source>Seconds the lowest delay of a connection counts as its base value</source><translation>Bağlantının en düşük gecikmesinin temel değer sayıldığı saniye</translation></message>
+        <message><source>Allow window to shrink</source><translation>Pencerenin küçülmesine izin</translation></message>
+        <message><source>Takes back receive space already promised when memory runs short</source><translation>Bellek azalınca söz verilmiş alım alanını geri alır</translation></message>
+        <message><source>Forget old connection speed</source><translation>Eski bağlantı hızını unut</translation></message>
+        <message><source>Starts every connection fresh instead of using what the last one to that address learned</source><translation>Her bağlantıyı, aynı adrese giden öncekinin öğrendiklerini kullanmadan başlatır</translation></message>
+        <message><source>Forget the old speed limit</source><translation>Eski hız sınırını unut</translation></message>
+        <message><source>Does not carry the slow-start limit of an old connection over to a new one</source><translation>Eski bağlantının hızlı başlangıç sınırını yenisine taşımaz</translation></message>
+        <message><source>Reuse closed ports</source><translation>Kapanan portları yeniden kullan</translation></message>
+        <message><source>Lets a new outgoing connection take a port that is still waiting after closing; 2 only inside this computer</source><translation>Yeni giden bağlantının, kapanıştan sonra bekleyen portu almasına izin verir; 2 yalnızca bu bilgisayarın içinde</translation></message>
+        <message><source>Merge repeated packets</source><translation>Yinelenen paketleri birleştir</translation></message>
+        <message><source>Joins small packets when they have to be sent again</source><translation>Yeniden gönderilen küçük paketleri birleştirir</translation></message>
+        <message><source>Fast Open pause after trouble</source><translation>Fast Open sorun molası</translation></message>
+        <message><source>Seconds Fast Open stays off after a network seems to swallow its packets</source><translation>Ağ paketleri yutuyor gibi göründüğünde Fast Open'ın kapalı kaldığı saniye</translation></message>
+        <message><source>Retry without ECN</source><translation>ECN olmadan yeniden dene</translation></message>
+        <message><source>Tries again without ECN when a network drops the first packets</source><translation>Ağ ilk paketleri atarsa bağlantıyı ECN olmadan yeniden dener</translation></message>
+        <message><source>First probe size</source><translation>İlk yoklama boyutu</translation></message>
+        <message><source>Packet size path probing starts from</source><translation>Yol yoklamasının başladığı paket boyutu</translation></message>
+        <message><source>Time between size probes</source><translation>Boyut yoklamaları arası süre</translation></message>
+        <message><source>Seconds until path probing tries a larger packet again</source><translation>Yol yoklamasının daha büyük paketi yeniden denemesine kadar geçen saniye</translation></message>
+        <message><source>Early socket lookup</source><translation>Erken soket bulma</translation></message>
+        <message><source>Finds the socket of an incoming packet before the route, which saves one lookup</source><translation>Gelen paketin soketini yönlendirmeden önce bulur, bir aramadan kazandırır</translation></message>
+        <message><source>Early socket lookup · TCP</source><translation>Erken soket bulma · TCP</translation></message>
+        <message><source>The early lookup for TCP only</source><translation>Erken aramanın yalnızca TCP kısmı</translation></message>
+        <message><source>Early socket lookup · UDP</source><translation>Erken soket bulma · UDP</translation></message>
+        <message><source>The early lookup for UDP only</source><translation>Erken aramanın yalnızca UDP kısmı</translation></message>
+        <message><source>CUBIC: careful start</source><translation>CUBIC: dikkatli başlangıç</translation></message>
+        <message><source>Leaves the fast start phase before the first loss when delay rises</source><translation>Gecikme artınca hızlı başlangıç aşamasını ilk kayıptan önce bırakır</translation></message>
+        <message><source>CUBIC: give way to others</source><translation>CUBIC: başkalarına yer ver</translation></message>
+        <message><source>A connection that loses packets again backs off further, so new ones get their share sooner</source><translation>Yeniden paket kaybeden bağlantı daha çok geri çekilir; yeniler payını daha erken alır</translation></message>
+        <message><source>CUBIC: at least classic speed</source><translation>CUBIC: en az klasik hız</translation></message>
+        <message><source>Never grows slower than classic TCP on short lines</source><translation>Kısa hatlarda klasik TCP'den yavaş büyümez</translation></message>
+        <message><source>Count bytes per connection</source><translation>Bağlantı başına bayt say</translation></message>
+        <message><source>Keeps packet and byte counters for every tracked connection</source><translation>İzlenen her bağlantı için paket ve bayt sayacı tutar</translation></message>
+        <message><source>Note connection times</source><translation>Bağlantı zamanlarını kaydet</translation></message>
+        <message><source>Stores when each tracked connection began and ended</source><translation>İzlenen her bağlantının başlangıç ve bitiş zamanını tutar</translation></message>
+        <message><source>Connection events</source><translation>Bağlantı olayları</translation></message>
+        <message><source>Reports new and closed connections to programs that listen; 2 only while one listens</source><translation>Açılan ve kapanan bağlantıları dinleyen programlara bildirir; 2 yalnızca dinleyen varken</translation></message>
+        <message><source>Check packets before tracking</source><translation>İzlemeden önce paketi doğrula</translation></message>
+        <message><source>Verifies the checksum so that damaged packets do not change a connection's state</source><translation>Bozuk paketler bağlantı durumunu değiştirmesin diye sağlama toplamını doğrular</translation></message>
+        <message><source>Quiet TCP connection timeout</source><translation>Sessiz TCP bağlantısı süresi</translation></message>
+        <message><source>Seconds a quiet open connection stays in the table</source><translation>Sessiz ama açık bağlantının tabloda kaldığı saniye</translation></message>
+        <message><source>UDP entry timeout</source><translation>UDP kaydı süresi</translation></message>
+        <message><source>Seconds a UDP exchange with one answer stays in the table</source><translation>Tek yanıtlı UDP görüşmesinin tabloda kaldığı saniye</translation></message>
+        <message><source>UDP stream timeout</source><translation>UDP akışı süresi</translation></message>
+        <message><source>Seconds a steady UDP stream such as a game or a call may pause before it is forgotten</source><translation>Oyun veya görüşme gibi sürekli UDP akışının unutulmadan ara verebileceği saniye</translation></message>
+        <message><source>Most tracked connections</source><translation>En çok izlenen bağlantı</translation></message>
+        <message><source>New connections are dropped when the table is full</source><translation>Tablo dolunca yeni bağlantılar düşer</translation></message>
+        <message><source>Missed beacons allowed</source><translation>İzin verilen kayıp işaret</translation></message>
+        <message><source>Access point signals that may be missed in a row before the link is checked</source><translation>Bağlantı denetlenmeden önce art arda kaçabilecek erişim noktası işareti</translation></message>
+        <message><source>Wait for the access point</source><translation>Erişim noktasını bekleme</translation></message>
+        <message><source>How long an answer to a link check may take</source><translation>Bağlantı denetimine yanıtın ne kadar sürebileceği</translation></message>
+        <message><source>Link checks before giving up</source><translation>Bırakmadan önceki denetim</translation></message>
+        <message><source>Unanswered checks before Wi-Fi disconnects and looks for another access point</source><translation>Wi-Fi kopup başka erişim noktası aramadan önceki yanıtsız denetim sayısı</translation></message>
+        <message><source>Realtek: no deep sleep (rtw88)</source><translation>Realtek: derin uyku yok (rtw88)</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 5 cards out of their deepest sleep</source><translation>Realtek Wi-Fi 5 kartlarını en derin uykudan uzak tutar</translation></message>
+        <message><source>Realtek: no low power (rtw89)</source><translation>Realtek: düşük güç yok (rtw89)</translation></message>
+        <message><source>Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode</source><translation>Realtek Wi-Fi 6 ve 7 kartlarını düşük güç kipinden uzak tutar</translation></message>
+        <message><source>Intel: U-APSD power saving off</source><translation>Intel: U-APSD güç tasarrufu kapalı</translation></message>
+        <message><source>Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both</source><translation>U-APSD kullanamayacak bağlantı türleri: 1 erişim noktası, 2 doğrudan bağlantı, 3 ikisi</translation></message>
+        <message><source>Marvell: do not join packets</source><translation>Marvell: paket birleştirme yok</translation></message>
+        <message><source>Sends packets one by one on Marvell cards</source><translation>Marvell kartlarda paketleri tek tek gönderir</translation></message>
+        <message><source>Stuck task report</source><translation>Takılan görev bildirimi</translation></message>
+        <message><source>Seconds a task may wait without a sign before the kernel reports it</source><translation>Çekirdek bildirmeden önce bir görevin hiç ses vermeden bekleyebileceği saniye</translation></message>
+        <message><source>Stuck task check interval</source><translation>Takılan görev denetim aralığı</translation></message>
+        <message><source>How often all tasks are looked at; 0 uses the report time above</source><translation>Tüm görevlere ne sıklıkla bakılacağı; 0 yukarıdaki bildirim süresini kullanır</translation></message>
+        <message><source>Soft lockup watchdog</source><translation>Yazılım kilitlenme bekçisi</translation></message>
+        <message><source>Reports a CPU that ran kernel code for too long without a break</source><translation>Çekirdek kodunu çok uzun süre aralıksız çalıştıran işlemciyi bildirir</translation></message>
+        <message><source>Per-task wait accounting</source><translation>Görev başına bekleme kaydı</translation></message>
+        <message><source>Records how long each task waited for the disk, memory and CPU</source><translation>Her görevin disk, bellek ve işlemci için ne kadar beklediğini kaydeder</translation></message>
+        <message><source>BPF run time counters</source><translation>BPF çalışma süresi sayaçları</translation></message>
+        <message><source>Measures how long every BPF program runs</source><translation>Her BPF programının ne kadar çalıştığını ölçer</translation></message>
+        <message><source>Real-time period</source><translation>Gerçek zaman dönemi</translation></message>
+        <message><source>Length of the period in which real-time tasks may use their share</source><translation>Gerçek zamanlı görevlerin payını kullanabildiği dönemin uzunluğu</translation></message>
+        <message><source>RCU: first check</source><translation>RCU: ilk denetim</translation></message>
+        <message><source>Timer ticks before the kernel first asks idle CPUs to finish a memory clean-up round</source><translation>Çekirdeğin, bellek temizleme turu için boştaki işlemcilere ilk sormasından önceki zamanlayıcı vuruşu</translation></message>
+        <message><source>RCU: later checks</source><translation>RCU: sonraki denetimler</translation></message>
+        <message><source>Timer ticks between the later checks of the same round</source><translation>Aynı turun sonraki denetimleri arasındaki zamanlayıcı vuruşu</translation></message>
+        <message><source>RCU: wake waiters directly</source><translation>RCU: bekleyeni doğrudan uyandır</translation></message>
+        <message><source>The thread that ends a clean-up round wakes the waiting tasks itself</source><translation>Temizleme turunu bitiren iş parçacığı bekleyen görevleri kendisi uyandırır</translation></message>
+        <message><source>Long kernel jobs step aside</source><translation>Uzun çekirdek işleri kenara</translation></message>
+        <message><source>A kernel job that runs longer than this no longer holds up the other jobs of its CPU</source><translation>Bundan uzun süren çekirdek işi, aynı işlemcinin diğer işlerini artık bekletmez</translation></message>
+        <message><source>Priority of disk writeback</source><translation>Diske yazmanın önceliği</translation></message>
+        <message><source>Nice value of the threads that write cached data to disk</source><translation>Önbellekteki veriyi diske yazan iş parçacıklarının nice değeri</translation></message>
+        <message><source>Keep writeback in its cache group</source><translation>Yazmayı kendi önbellek grubunda tut</translation></message>
+        <message><source>Writeback threads may not leave the cores that share a cache with the writer</source><translation>Yazma iş parçacıkları, yazanla önbellek paylaşan çekirdeklerin dışına çıkamaz</translation></message>
+        <message><source>Real-time tasks: ask by interrupt</source><translation>Gerçek zaman: kesmeyle iste</translation></message>
+        <message><source>A free CPU asks a busy one to push a waiting real-time task, instead of taking its lock</source><translation>Boş işlemci, bekleyen gerçek zamanlı görevi kilidi almak yerine dolu işlemciden kesmeyle ister</translation></message>
+        <message><source>Real-time tasks: borrow time</source><translation>Gerçek zaman: süre ödünç al</translation></message>
+        <message><source>A CPU may borrow unused real-time share from the others</source><translation>İşlemci, diğerlerinin kullanmadığı gerçek zaman payını ödünç alabilir</translation></message>
+        <message><source>Light sleep for waiting programs</source><translation>Bekleyen programlar için hafif uyku</translation></message>
+        <message><source>Lets programs that wait with UMWAIT use the deeper C0.2 state</source><translation>UMWAIT ile bekleyen programların daha derin C0.2 durumunu kullanmasına izin verir</translation></message>
+        <message><source>Longest light sleep</source><translation>En uzun hafif uyku</translation></message>
+        <message><source>Clock ticks a program may sleep with UMWAIT at once</source><translation>Bir programın UMWAIT ile tek seferde uyuyabileceği saat vuruşu</translation></message>
+        <message><source>Thrifty turbo</source><translation>Tutumlu turbo</translation></message>
+        <message><source>The CPU holds back turbo when it expects little gain</source><translation>İşlemci az kazanç beklediğinde turboyu kısar</translation></message>
+        <message><source>Prefer the light idle state</source><translation>Hafif boşta durumu yeğle</translation></message>
+        <message><source>The CPU chooses C1 instead of a deeper state when it is woken often</source><translation>İşlemci sık uyandırıldığında derin durum yerine C1'i seçer</translation></message>
+        <message><source>How long idle must last</source><translation>Boşta kalma eşiği</translation></message>
+        <message><source>Sleep must last this many times the wake-up time before a deep state is chosen</source><translation>Derin durum seçilmeden önce uykunun, uyanma süresinin kaç katı sürmesi gerektiği</translation></message>
+        <message><source>ondemand: load for full clock</source><translation>ondemand: tam hız için yük</translation></message>
+        <message><source>Load in percent at which the governor jumps to the highest clock</source><translation>Yöneticinin en yüksek hıza sıçradığı yük yüzdesi</translation></message>
+        <message><source>ondemand: look interval</source><translation>ondemand: bakma aralığı</translation></message>
+        <message><source>Microseconds between two looks at the load</source><translation>Yüke iki bakış arasındaki mikrosaniye</translation></message>
+        <message><source>ondemand: stay at full clock</source><translation>ondemand: tam hızda kal</translation></message>
+        <message><source>Looks that are skipped while the clock is at its highest</source><translation>En yüksek hızdayken atlanan bakış sayısı</translation></message>
+        <message><source>ondemand: disk waits count as load</source><translation>ondemand: disk bekleme yük sayılsın</translation></message>
+        <message><source>Time spent waiting for the disk raises the clock too</source><translation>Diski bekleyerek geçen süre de hızı yükseltir</translation></message>
+        <message><source>ondemand: lean to saving</source><translation>ondemand: tasarrufa yaslan</translation></message>
+        <message><source>Lowers every chosen clock by this many tenths of a percent</source><translation>Seçilen her hızı bu kadar binde düşürür</translation></message>
+        <message><source>conservative: load to speed up</source><translation>conservative: hızlanma yükü</translation></message>
+        <message><source>Load in percent above which the clock climbs one step</source><translation>Hızın bir basamak çıktığı yük yüzdesi</translation></message>
+        <message><source>conservative: load to slow down</source><translation>conservative: yavaşlama yükü</translation></message>
+        <message><source>Load in percent below which the clock drops one step</source><translation>Hızın bir basamak indiği yük yüzdesi</translation></message>
+        <message><source>conservative: size of a step</source><translation>conservative: basamak boyu</translation></message>
+        <message><source>How much of the highest clock one step is, in percent</source><translation>Bir basamağın en yüksek hızın yüzde kaçı olduğu</translation></message>
+        <message><source>Virtual machines: wait awake</source><translation>Sanal makineler: uyanık bekle</translation></message>
+        <message><source>Nanoseconds a CPU keeps looking for new work after a virtual machine goes idle</source><translation>Sanal makine boşa düşünce işlemcinin yeni iş için baktığı nanosaniye</translation></message>
+        <message><source>Virtual machines: first wait</source><translation>Sanal makineler: ilk bekleme</translation></message>
+        <message><source>Length of the first awake wait, which then grows</source><translation>Uzayarak devam eden uyanık beklemenin ilk süresi</translation></message>
+        <message><source>Virtual machines: shorten the wait</source><translation>Sanal makineler: beklemeyi kısalt</translation></message>
+        <message><source>Divides the awake wait by this number when it did not pay off</source><translation>Uyanık bekleme işe yaramayınca süreyi bu sayıya böler</translation></message>
+        <message><source>Inside a virtual machine: wait awake</source><translation>Sanal makine içinde: uyanık bekle</translation></message>
+        <message><source>Nanoseconds this virtual machine keeps looking for work before it gives the CPU back</source><translation>Bu sanal makinenin işlemciyi geri vermeden önce iş aradığı nanosaniye</translation></message>
+        <message><source>List tasks when memory runs out</source><translation>Bellek bitince görevleri listele</translation></message>
+        <message><source>Writes every task to the kernel log when a program is killed for memory</source><translation>Bellek için bir program kapatıldığında tüm görevleri çekirdek günlüğüne yazar</translation></message>
+        <message><source>Fine scale for file name cache</source><translation>Dosya adı önbelleği ince ölçeği</translation></message>
+        <message><source>The number the file name cache pressure is divided by; larger allows values below one percent</source><translation>Dosya adı önbelleği baskısının bölündüğü sayı; büyüğü yüzde birin altına inmeyi sağlar</translation></message>
+        <message><source>Extra huge pages on demand</source><translation>İstendikçe ek büyük sayfa</translation></message>
+        <message><source>2 MB pages programs may take beyond the reserved ones, returned after use</source><translation>Programların ayrılanların üstünde alıp sonra geri verebileceği 2 MB sayfalar</translation></message>
+        <message><source>Reserved 1 GB pages</source><translation>Ayrılmış 1 GB sayfalar</translation></message>
+        <message><source>Takes whole gigabytes out of normal use for programs that ask for 1 GB pages</source><translation>1 GB sayfa isteyen programlar için bütün gigabaytları normal kullanımdan ayırır</translation></message>
+        <message><source>Shrink huge page records</source><translation>Büyük sayfa kayıtlarını küçült</translation></message>
+        <message><source>Frees most of the bookkeeping of reserved huge pages, about 16 MB per GB</source><translation>Ayrılmış büyük sayfaların kayıtlarının çoğunu bırakır, GB başına yaklaşık 16 MB</translation></message>
+        <message><source>Forget names of deleted files</source><translation>Silinen dosya adlarını unut</translation></message>
+        <message><source>Drops a file name from the cache as soon as the file is deleted</source><translation>Dosya silinince adını önbellekten hemen atar</translation></message>
+        <message><source>Pipe memory per user</source><translation>Kullanıcı başına boru belleği</translation></message>
+        <message><source>Pages one user's pipes may hold before new ones get a single page</source><translation>Bir kullanıcının borularının, yenileri tek sayfaya düşmeden önce tutabileceği sayfa</translation></message>
+        <message><source>Largest pipe</source><translation>En büyük boru</translation></message>
+        <message><source>Size a program may ask for when it connects two programs</source><translation>İki programı bağlayan borunun istenebilecek en büyük boyu</translation></message>
+        <message><source>Move cold pages to slow memory</source><translation>Soğuk sayfaları yavaş belleğe taşı</translation></message>
+        <message><source>Under pressure pages move to slower memory before anything is swapped out</source><translation>Bellek daralınca sayfalar takasa gitmeden önce yavaş belleğe taşınır</translation></message>
+        <message><source>Memory weights by bandwidth</source><translation>Bant genişliğine göre bellek payı</translation></message>
+        <message><source>Spreads pages over the memory nodes by their measured speed</source><translation>Sayfaları bellek düğümlerine ölçülen hızlarına göre dağıtır</translation></message>
+        <message><source>Shared memory in 16 KB pages</source><translation>Paylaşılan bellekte 16 KB sayfa</translation></message>
+        <message><source>Page size for memory programs share, such as window contents</source><translation>Pencere içeriği gibi programların paylaştığı bellek için sayfa boyu</translation></message>
+        <message><source>Shared memory in 32 KB pages</source><translation>Paylaşılan bellekte 32 KB sayfa</translation></message>
+        <message><source>Shared memory in 128 KB pages</source><translation>Paylaşılan bellekte 128 KB sayfa</translation></message>
+        <message><source>Shared memory in 256 KB pages</source><translation>Paylaşılan bellekte 256 KB sayfa</translation></message>
+        <message><source>Shared memory in 512 KB pages</source><translation>Paylaşılan bellekte 512 KB sayfa</translation></message>
+        <message><source>Shared memory in 1 MB pages</source><translation>Paylaşılan bellekte 1 MB sayfa</translation></message>
+        <message><source>KSM: owners per page</source><translation>KSM: sayfa başına ortak</translation></message>
+        <message><source>How many places may share one merged page</source><translation>Birleştirilmiş tek sayfayı kaç yerin paylaşabileceği</translation></message>
+        <message><source>KSM: merge across memory nodes</source><translation>KSM: düğümler arası birleştir</translation></message>
+        <message><source>Merges equal pages also when they sit on different memory nodes</source><translation>Eşit sayfaları farklı bellek düğümlerinde olsalar da birleştirir</translation></message>
+        <message><source>KSM: clean-up interval</source><translation>KSM: temizlik aralığı</translation></message>
+        <message><source>How often lists of merged pages are checked for leftovers</source><translation>Birleştirilmiş sayfa listelerinin artıklar için ne sıklıkla tarandığı</translation></message>
+        <message><source>KSM adviser: most CPU</source><translation>KSM danışmanı: en çok işlemci</translation></message>
+        <message><source>Percent of one CPU that merging may use while the adviser is on</source><translation>Danışman açıkken birleştirmenin kullanabileceği tek işlemci yüzdesi</translation></message>
+        <message><source>KSM adviser: time per scan</source><translation>KSM danışmanı: tarama süresi</translation></message>
+        <message><source>Seconds in which all candidate pages should be scanned once</source><translation>Tüm aday sayfaların bir kez taranması istenen saniye</translation></message>
+        <message><source>KSM adviser: fewest pages</source><translation>KSM danışmanı: en az sayfa</translation></message>
+        <message><source>Smallest number of pages the adviser scans per round</source><translation>Danışmanın tur başına taradığı en az sayfa</translation></message>
+        <message><source>KSM adviser: most pages</source><translation>KSM danışmanı: en çok sayfa</translation></message>
+        <message><source>Largest number of pages the adviser scans per round</source><translation>Danışmanın tur başına taradığı en çok sayfa</translation></message>
+        <message><source>Early reclaim: cold after</source><translation>Erken geri kazanım: soğuma süresi</translation></message>
+        <message><source>Microseconds memory must stay unused before early reclaim takes it</source><translation>Belleğin erken geri kazanılmadan önce kullanılmadan kalması gereken mikrosaniye</translation></message>
+        <message><source>Early reclaim: bytes per second</source><translation>Erken geri kazanım: saniyede bayt</translation></message>
+        <message><source>Most memory early reclaim may take back each second</source><translation>Erken geri kazanımın saniyede alabileceği en çok bellek</translation></message>
+        <message><source>Early reclaim: time per second</source><translation>Erken geri kazanım: saniyede süre</translation></message>
+        <message><source>Milliseconds of CPU time early reclaim may use each second</source><translation>Erken geri kazanımın saniyede kullanabileceği işlemci süresi, milisaniye</translation></message>
+        <message><source>Early reclaim: files only</source><translation>Erken geri kazanım: yalnızca dosya</translation></message>
+        <message><source>Leaves program memory alone and takes back only file cache</source><translation>Program belleğine dokunmaz, yalnızca dosya önbelleğini geri alır</translation></message>
+        <message><source>Early reclaim: start below</source><translation>Erken geri kazanım: başlama eşiği</translation></message>
+        <message><source>Free memory in tenths of a percent below which early reclaim starts</source><translation>Erken geri kazanımın başladığı boş bellek, binde olarak</translation></message>
+        <message><source>Sort memory by use</source><translation>Belleği kullanıma göre sırala</translation></message>
+        <message><source>Marks hot and cold memory ahead of time, so the right pages leave when memory runs short</source><translation>Sıcak ve soğuk belleği önceden işaretler; bellek daralınca doğru sayfalar çıkar</translation></message>
+        <message><source>Memory sorting: hot above</source><translation>Bellek sıralama: sıcak eşiği</translation></message>
+        <message><source>Access rate in tenths of a percent above which memory counts as hot</source><translation>Belleğin sıcak sayıldığı erişim sıklığı, binde olarak</translation></message>
+        <message><source>Memory sorting: cold after</source><translation>Bellek sıralama: soğuma süresi</translation></message>
+        <message><source>Microseconds without use after which memory counts as cold</source><translation>Belleğin soğuk sayılması için kullanılmadan geçen mikrosaniye</translation></message>
+        <message><source>Memory sorting: time per second</source><translation>Bellek sıralama: saniyede süre</translation></message>
+        <message><source>Milliseconds of CPU time sorting may use each second</source><translation>Sıralamanın saniyede kullanabileceği işlemci süresi, milisaniye</translation></message>
+        <message><source>zram: pages written at once</source><translation>zram: tek seferde yazılan sayfa</translation></message>
+        <message><source>Pages moved to the backing disk in parallel</source><translation>Arka diske aynı anda taşınan sayfa sayısı</translation></message>
+        <message><source>zram: limit writes to disk</source><translation>zram: diske yazmayı sınırla</translation></message>
+        <message><source>Writes to the backing disk stop when the budget in writeback_limit is used up</source><translation>writeback_limit içindeki bütçe bitince arka diske yazma durur</translation></message>
+        <message><source>Dirty limit per disk at once</source><translation>Disk başına anında kirli sınır</translation></message>
+        <message><source>Holds each disk to its own share of unwritten data, so a slow USB stick cannot fill memory</source><translation>Her diski yazılmamış verideki kendi payında tutar; yavaş bir USB bellek belleği dolduramaz</translation></message>
+        <message><source>Most dirty data per disk</source><translation>Disk başına en çok kirli veri</translation></message>
+        <message><source>Percent of the allowance for unwritten data one disk may use</source><translation>Yazılmamış veri payının, tek diskin kullanabileceği yüzdesi</translation></message>
+        <message><source>mq-deadline: join in front</source><translation>mq-deadline: öne ekle</translation></message>
+        <message><source>Checks whether a new request fits in front of a waiting one</source><translation>Yeni isteğin, bekleyen isteğin önüne eklenip eklenemeyeceğine bakar</translation></message>
+        <message><source>mq-deadline: patience of low priority</source><translation>mq-deadline: düşük önceliğin sabrı</translation></message>
+        <message><source>Milliseconds a low priority request waits before it goes ahead of high ones</source><translation>Düşük öncelikli isteğin, yükseklerin önüne geçmeden beklediği milisaniye</translation></message>
+        <message><source>BFQ: largest step back</source><translation>BFQ: en büyük geri adım</translation></message>
+        <message><source>KB the head may go back when BFQ picks the next request</source><translation>BFQ sonraki isteği seçerken kafanın geri gidebileceği KB</translation></message>
+        <message><source>BFQ: price of a step back</source><translation>BFQ: geri adımın bedeli</translation></message>
+        <message><source>How many times dearer a step back counts than a step forward</source><translation>Geri adımın ileri adımdan kaç kat pahalı sayıldığı</translation></message>
+        <message><source>BFQ: longest wait for reads</source><translation>BFQ: okumanın en uzun beklemesi</translation></message>
+        <message><source>Milliseconds until a waiting read goes first</source><translation>Bekleyen okumanın öne alınmasına kadar geçen milisaniye</translation></message>
+        <message><source>BFQ: longest wait for writes</source><translation>BFQ: yazmanın en uzun beklemesi</translation></message>
+        <message><source>Milliseconds until a waiting background write goes first</source><translation>Bekleyen arka plan yazmasının öne alınmasına kadar geçen milisaniye</translation></message>
+        <message><source>BFQ: longest turn</source><translation>BFQ: en uzun sıra</translation></message>
+        <message><source>Milliseconds one program may keep the disk to itself</source><translation>Bir programın diski tek başına tutabileceği milisaniye</translation></message>
+        <message><source>BFQ: data per turn</source><translation>BFQ: sıra başına veri</translation></message>
+        <message><source>Sectors one program may read or write per turn; 0 lets BFQ measure the disk</source><translation>Bir programın sıra başına aktarabileceği sektör; 0 ile BFQ diski kendi ölçer</translation></message>
+        <message><source>BFQ: strict shares</source><translation>BFQ: kesin paylar</translation></message>
+        <message><source>Always waits for the next request of the same program and sends one at a time</source><translation>Hep aynı programın sonraki isteğini bekler ve istekleri tek tek yollar</translation></message>
+        <message><source>Count direct commands too</source><translation>Doğrudan komutları da say</translation></message>
+        <message><source>Includes commands that programs send straight to the drive in the statistics</source><translation>Programların sürücüye doğrudan yolladığı komutları da istatistiğe katar</translation></message>
+        <message><source>SATA and SCSI queue depth</source><translation>SATA ve SCSI kuyruk derinliği</translation></message>
+        <message><source>Commands the drive may work on at the same time</source><translation>Sürücünün aynı anda işleyebileceği komut sayısı</translation></message>
+        <message><source>Queue recovery time</source><translation>Kuyruğun toparlanma süresi</translation></message>
+        <message><source>Milliseconds before the queue grows again after the drive said it was full</source><translation>Sürücü dolu dedikten sonra kuyruğun yeniden büyümesine kadar geçen milisaniye</translation></message>
+        <message><source>Wait for each repair step</source><translation>Her onarım adımında bekleme</translation></message>
+        <message><source>Seconds each recovery command may take when a drive stops answering</source><translation>Sürücü yanıt vermeyince her kurtarma komutunun sürebileceği saniye</translation></message>
+        <message><source>SATA priority commands</source><translation>SATA öncelikli komutlar</translation></message>
+        <message><source>Tells the drive which requests come from high priority programs</source><translation>Hangi isteklerin yüksek öncelikli programlardan geldiğini sürücüye söyler</translation></message>
+        <message><source>SATA deep sleep after</source><translation>SATA derin uykuya geçiş</translation></message>
+        <message><source>Milliseconds a drive must be idle before it may enter device sleep</source><translation>Sürücünün aygıt uykusuna girmeden önce boşta kalması gereken milisaniye</translation></message>
+        <message><source>NVMe light sleep after</source><translation>NVMe hafif uykuya geçiş</translation></message>
+        <message><source>Idle milliseconds before the drive enters its first sleep state</source><translation>Sürücünün ilk uyku durumuna girmeden önce boşta geçen milisaniye</translation></message>
+        <message><source>NVMe light sleep: wake-up limit</source><translation>NVMe hafif uyku: uyanma sınırı</translation></message>
+        <message><source>Slowest wake-up in microseconds allowed for the first sleep state</source><translation>İlk uyku durumu için izin verilen en yavaş uyanma, mikrosaniye</translation></message>
+        <message><source>NVMe deep sleep after</source><translation>NVMe derin uykuya geçiş</translation></message>
+        <message><source>Idle milliseconds before the drive enters its deepest sleep state</source><translation>Sürücünün en derin uyku durumuna girmeden önce boşta geçen milisaniye</translation></message>
+        <message><source>NVMe deep sleep: wake-up limit</source><translation>NVMe derin uyku: uyanma sınırı</translation></message>
+        <message><source>Slowest wake-up in microseconds allowed for the deepest sleep state</source><translation>En derin uyku durumu için izin verilen en yavaş uyanma, mikrosaniye</translation></message>
+        <message><source>NVMe polling queues</source><translation>NVMe yoklama kuyrukları</translation></message>
+        <message><source>Queues without interrupts for programs that ask for polling</source><translation>Yoklama isteyen programlar için kesmesiz kuyruklar</translation></message>
+        <message><source>NVMe queues for writes only</source><translation>Yalnızca yazma için NVMe kuyrukları</translation></message>
+        <message><source>Separates writes from reads, so a big copy does not hold reads up</source><translation>Yazmaları okumalardan ayırır; büyük kopyalama okumaları bekletmez</translation></message>
+        <message><source>NVMe scatter list from</source><translation>NVMe dağınık liste eşiği</translation></message>
+        <message><source>Request pieces of this average size and up are described by one entry instead of one per page</source><translation>Ortalama parça boyu bunu geçince istek, sayfa başına değil tek kayıtla tarif edilir</translation></message>
+        <message><source>NVMe path choice</source><translation>NVMe yol seçimi</translation></message>
+        <message><source>How requests spread over several paths to the same drive</source><translation>Aynı sürücüye giden birden çok yola isteklerin nasıl dağıldığı</translation></message>
+        <message><source>RAID 5/6 stripe cache</source><translation>RAID 5/6 şerit önbelleği</translation></message>
+        <message><source>Stripes kept in memory while writes are gathered; memory is this × 4 KB × disks</source><translation>Yazmalar toplanırken bellekte tutulan şerit; bellek bu sayı × 4 KB × disk kadardır</translation></message>
+        <message><source>RAID 5/6 worker threads</source><translation>RAID 5/6 iş parçacıkları</translation></message>
+        <message><source>Threads per CPU group that calculate parity</source><translation>Eşlik hesaplayan, işlemci grubu başına iş parçacığı</translation></message>
+        <message><source>RAID 5/6: full stripes first</source><translation>RAID 5/6: önce tam şeritler</translation></message>
+        <message><source>How often a full stripe may overtake one that needs reading first</source><translation>Tam şeridin, önce okuma isteyen şeridi kaç kez geçebileceği</translation></message>
+        <message><source>RAID 5/6: write without copying</source><translation>RAID 5/6: kopyalamadan yaz</translation></message>
+        <message><source>Writes full pages straight from the program's cache</source><translation>Tam sayfaları doğrudan önbellekten yazar</translation></message>
+        <message><source>RAID rebuild: least speed</source><translation>RAID onarımı: en az hız</translation></message>
+        <message><source>KB/s per disk a rebuild keeps even while programs use the array</source><translation>Programlar diziyi kullanırken bile onarımın koruduğu disk başına KB/s</translation></message>
+        <message><source>RAID rebuild: most speed</source><translation>RAID onarımı: en çok hız</translation></message>
+        <message><source>KB/s per disk a rebuild may reach while the array is idle</source><translation>Dizi boştayken onarımın ulaşabileceği disk başına KB/s</translation></message>
+        <message><source>Encryption: largest read</source><translation>Şifreleme: en büyük okuma</translation></message>
+        <message><source>Bytes above which an encrypted read is split over the CPUs; 0 means 128 KB</source><translation>Şifreli okumanın işlemcilere bölündüğü bayt sınırı; 0, 128 KB demektir</translation></message>
+        <message><source>Encryption: largest write</source><translation>Şifreleme: en büyük yazma</translation></message>
+        <message><source>Bytes above which an encrypted write is split over the CPUs; 0 means 128 KB</source><translation>Şifreli yazmanın işlemcilere bölündüğü bayt sınırı; 0, 128 KB demektir</translation></message>
+        <message><source>ext4: file records read ahead</source><translation>ext4: önden okunan dosya kaydı</translation></message>
+        <message><source>Blocks of file records read together with the one asked for</source><translation>İstenenle birlikte okunan dosya kaydı blokları</translation></message>
+        <message><source>ext4: small file limit</source><translation>ext4: küçük dosya sınırı</translation></message>
+        <message><source>Files below this many blocks are packed close together</source><translation>Bu kadar bloktan küçük dosyalar yan yana dizilir</translation></message>
+        <message><source>ext4: space set aside for small files</source><translation>ext4: küçük dosyalara ayrılan yer</translation></message>
+        <message><source>Blocks reserved per CPU for small files</source><translation>Küçük dosyalar için işlemci başına ayrılan blok</translation></message>
+        <message><source>ext4: longest search for space</source><translation>ext4: en uzun yer araması</translation></message>
+        <message><source>Free areas looked at before ext4 takes the best one</source><translation>ext4'ün en iyisini almadan önce baktığı boş alan</translation></message>
+        <message><source>ext4: shortest search for space</source><translation>ext4: en kısa yer araması</translation></message>
+        <message><source>Free areas ext4 looks at even after it found a fitting one</source><translation>ext4'ün uygun yer bulsa bile baktığı boş alan</translation></message>
+        <message><source>ext4: groups searched in order</source><translation>ext4: sırayla aranan grup</translation></message>
+        <message><source>Block groups tried one after another before ext4 jumps to the best one</source><translation>ext4 en iyisine atlamadan önce sırayla denenen blok grubu</translation></message>
+        <message><source>ext4: free space maps read ahead</source><translation>ext4: önden okunan boş alan haritası</translation></message>
+        <message><source>Block groups whose maps are read in advance while searching for space</source><translation>Yer ararken haritası önden okunan blok grubu</translation></message>
+        <message><source>ext4: fill gaps with zeros</source><translation>ext4: boşlukları sıfırla doldur</translation></message>
+        <message><source>Gaps up to this size are written as zeros instead of splitting the file's map</source><translation>Bu boya kadarki boşluklar, dosya haritası bölünmek yerine sıfırla doldurulur</translation></message>
+        <message><source>ext4: statistics write interval</source><translation>ext4: istatistik yazma aralığı</translation></message>
+        <message><source>Seconds between writes of the volume statistics</source><translation>Bölüm istatistiklerinin yazılması arasındaki saniye</translation></message>
+        <message><source>XFS: metadata write interval</source><translation>XFS: üst veri yazma aralığı</translation></message>
+        <message><source>Hundredths of a second between background writes of file records</source><translation>Dosya kayıtlarının arka planda yazılması arasındaki süre, saniyenin yüzde biri</translation></message>
+        <message><source>XFS: keep spare space</source><translation>XFS: yedek yeri tut</translation></message>
+        <message><source>Seconds space set aside behind growing files is kept</source><translation>Büyüyen dosyaların arkasına ayrılan yerin tutulduğu saniye</translation></message>
+        <message><source>btrfs: tidy half-empty areas</source><translation>btrfs: yarı boş alanları topla</translation></message>
+        <message><source>Percent of use below which a data area is moved together in the background</source><translation>Veri alanının arka planda toplandığı doluluk yüzdesi</translation></message>
+        <message><source>btrfs: tidy only when needed</source><translation>btrfs: gerekince topla</translation></message>
+        <message><source>btrfs picks the limit itself and tidies only when free space runs short</source><translation>btrfs sınırı kendi seçer ve yalnızca boş yer azalınca toplar</translation></message>
+        <message><source>btrfs: tidy on a schedule</source><translation>btrfs: düzenli topla</translation></message>
+        <message><source>Tidies during regular background work instead of when files are deleted</source><translation>Dosya silinirken değil, düzenli arka plan işinde toplar</translation></message>
+        <message><source>btrfs: which copy is read</source><translation>btrfs: hangi kopya okunur</translation></message>
+        <message><source>How reads spread over the disks of a mirrored volume</source><translation>Aynalı bölümde okumaların disklere nasıl dağıldığı</translation></message>
+        <message><source>btrfs: check speed limit</source><translation>btrfs: denetim hız sınırı</translation></message>
+        <message><source>Bytes per second a scrub may read from each disk</source><translation>Denetimin her diskten saniyede okuyabileceği bayt</translation></message>
+        <message><source>F2FS: memory for records</source><translation>F2FS: kayıtlar için bellek</translation></message>
+        <message><source>Share of memory F2FS may use for file and block records</source><translation>F2FS'nin dosya ve blok kayıtları için kullanabileceği bellek payı</translation></message>
+        <message><source>F2FS: unsaved block records</source><translation>F2FS: yazılmamış blok kaydı</translation></message>
+        <message><source>Percent of changed block records that starts a write</source><translation>Yazmayı başlatan değişmiş blok kaydı yüzdesi</translation></message>
+        <message><source>F2FS: small saves in place</source><translation>F2FS: küçük kayıt yerinde</translation></message>
+        <message><source>A save with at most this many blocks overwrites them where they are</source><translation>En çok bu kadar bloklu kayıt, blokların bulunduğu yere yazılır</translation></message>
+        <message><source>F2FS: search before cleaning</source><translation>F2FS: temizlik öncesi arama</translation></message>
+        <message><source>Areas compared before one is chosen to be cleaned</source><translation>Temizlenecek alan seçilmeden önce karşılaştırılan alan sayısı</translation></message>
+        <message><source>F2FS: idle after</source><translation>F2FS: boşta sayılma süresi</translation></message>
+        <message><source>Quiet seconds before F2FS starts housekeeping</source><translation>F2FS'nin bakıma başlamasından önceki sessiz saniye</translation></message>
+        <message><source>F2FS: rest when clean</source><translation>F2FS: temizken dinlenme</translation></message>
+        <message><source>Milliseconds the cleaner sleeps when there is nothing to clean</source><translation>Temizlenecek bir şey yokken temizleyicinin uyuduğu milisaniye</translation></message>
+        <message><source>F2FS: discards per round</source><translation>F2FS: tur başına discard</translation></message>
+        <message><source>Discard commands sent in one round</source><translation>Bir turda yollanan discard komutu</translation></message>
+        <message><source>F2FS: smallest discard</source><translation>F2FS: en küçük discard</translation></message>
+        <message><source>Free areas below this many 4 KB blocks are not reported to the drive</source><translation>Bu kadar 4 KB bloktan küçük boş alanlar sürücüye bildirilmez</translation></message>
+        <message><source>F2FS: discard only when quiet</source><translation>F2FS: yalnızca sakinken discard</translation></message>
+        <message><source>Holds discards back while programs read or write</source><translation>Programlar okurken veya yazarken discard'ı bekletir</translation></message>
+        <message><source>F2FS: shortest discard pause</source><translation>F2FS: en kısa discard arası</translation></message>
+        <message><source>Milliseconds between rounds while discards wait</source><translation>Bekleyen discard varken turlar arası milisaniye</translation></message>
+        <message><source>F2FS: pause while busy</source><translation>F2FS: yoğunken ara</translation></message>
+        <message><source>Milliseconds until the next try when the disk was busy</source><translation>Disk doluyken sonraki denemeye kadar geçen milisaniye</translation></message>
+        <message><source>F2FS: longest discard pause</source><translation>F2FS: en uzun discard arası</translation></message>
+        <message><source>Milliseconds between looks when nothing waits</source><translation>Bekleyen yokken bakışlar arası milisaniye</translation></message>
+        <message><source>F2FS: hurry when full</source><translation>F2FS: dolunca acele et</translation></message>
+        <message><source>Percent of use above which discards go out without waiting</source><translation>Discard'ın beklemeden yollandığı doluluk yüzdesi</translation></message>
+        <message><source>F2FS: discards at shutdown</source><translation>F2FS: kapanışta discard</translation></message>
+        <message><source>Seconds shutdown may wait for remaining discards</source><translation>Kapanışın kalan discard'lar için bekleyebileceği saniye</translation></message>
+        <message><source>F2FS: read-ahead for streams</source><translation>F2FS: ardışık dosyada önden okuma</translation></message>
+        <message><source>Read-ahead is multiplied by this for files a program reads from start to end</source><translation>Baştan sona okunacağı bildirilen dosyalarda önden okuma bu sayıyla çarpılır</translation></message>
+        <message><source>F2FS: metadata write limit</source><translation>F2FS: üst veri yazma eşiği</translation></message>
+        <message><source>Changed metadata pages that start a background write</source><translation>Arka planda yazmayı başlatan değişmiş üst veri sayfası</translation></message>
+        <message><source>FUSE: background requests</source><translation>FUSE: arka plan istekleri</translation></message>
+        <message><source>Requests a FUSE file system such as sshfs or ntfs-3g may have under way</source><translation>sshfs veya ntfs-3g gibi FUSE dosya sisteminin aynı anda yürütebileceği istek</translation></message>
+        <message><source>FUSE: slow down from</source><translation>FUSE: yavaşlama eşiği</translation></message>
+        <message><source>Background requests at which the kernel holds back new writes</source><translation>Çekirdeğin yeni yazmaları geri tuttuğu arka plan isteği sayısı</translation></message>
+        <message><source>FUSE: io_uring link</source><translation>FUSE: io_uring bağlantısı</translation></message>
+        <message><source>Lets FUSE programs that support it talk to the kernel over io_uring</source><translation>Destekleyen FUSE programlarının çekirdekle io_uring üzerinden konuşmasını sağlar</translation></message>
+        <message><source>SMB: folder list cache</source><translation>SMB: klasör listesi önbelleği</translation></message>
+        <message><source>Seconds a folder of a network share is kept in memory</source><translation>Ağ paylaşımındaki klasörün bellekte tutulduğu saniye</translation></message>
+        <message><source>SMB: cache open files</source><translation>SMB: açık dosyaları önbellekle</translation></message>
+        <message><source>Lets this computer keep files of a share in memory while nobody else changes them</source><translation>Başkası değiştirmedikçe paylaşımdaki dosyaları bellekte tutmayı sağlar</translation></message>
+        <message><source>NFS: data on the way</source><translation>NFS: yoldaki veri</translation></message>
+        <message><source>KB of writes that may be under way before NFS holds programs back</source><translation>NFS programları bekletmeden önce yolda olabilecek yazma, KB</translation></message>
+        <message><source>NFS 4: requests at once</source><translation>NFS 4: aynı anda istek</translation></message>
+        <message><source>Requests one NFS 4.1 connection may have under way</source><translation>Bir NFS 4.1 bağlantısının aynı anda yürütebileceği istek</translation></message>
+        <message><source>NFS 4: files kept locally</source><translation>NFS 4: yerelde tutulan dosya</translation></message>
+        <message><source>Files the server may leave in this computer's care</source><translation>Sunucunun bu bilgisayara bırakabileceği dosya sayısı</translation></message>
+        <message><source>NFS 3: requests at once</source><translation>NFS 3: aynı anda istek</translation></message>
+        <message><source>Requests one NFS connection may have under way at most</source><translation>Bir NFS bağlantısının en çok yürütebileceği istek</translation></message>
+        <message><source>USB 3 link sleep</source><translation>USB 3 bağlantı uykusu</translation></message>
+        <message><source>Which sleep states an idle USB 3 link may use</source><translation>Boştaki USB 3 bağlantısının kullanabileceği uyku durumları</translation></message>
+        <message><source>Mouse polling interval</source><translation>Fare yoklama aralığı</translation></message>
+        <message><source>How often the mouse is asked for movement; 0 follows the mouse, 1 is 1000 times a second</source><translation>Fareye hareketin ne sıklıkla sorulduğu; 0 farenin istediği, 1 saniyede 1000 kez</translation></message>
+        <message><source>Controller polling interval</source><translation>Oyun kolu yoklama aralığı</translation></message>
+        <message><source>How often USB game controllers are asked; 0 follows the controller</source><translation>USB oyun kollarına ne sıklıkla sorulduğu; 0 kolun istediği</translation></message>
+        <message><source>Keyboard polling interval</source><translation>Klavye yoklama aralığı</translation></message>
+        <message><source>How often USB keyboards are asked; 0 follows the keyboard</source><translation>USB klavyelere ne sıklıkla sorulduğu; 0 klavyenin istediği</translation></message>
+        <message><source>Memory for USB programs</source><translation>USB programları için bellek</translation></message>
+        <message><source>MB for programs that talk to USB devices directly, such as camera and radio software</source><translation>Kamera ve radyo yazılımı gibi USB aygıtıyla doğrudan konuşan programlar için MB</translation></message>
+        <message><source>USB disk settling time</source><translation>USB diskin hazırlanma süresi</translation></message>
+        <message><source>Seconds to wait after a USB disk is plugged in</source><translation>USB disk takıldıktan sonra beklenen saniye</translation></message>
+        <message><source>PCIe clock sleep</source><translation>PCIe saat uykusu</translation></message>
+        <message><source>Lets idle links switch their clock off</source><translation>Boştaki bağlantıların saatini kapatmasını sağlar</translation></message>
+        <message><source>Screen interrupt timeout</source><translation>Ekran kesmesi süresi</translation></message>
+        <message><source>Milliseconds the screen refresh interrupt stays on after its last use</source><translation>Ekran yenileme kesmesinin son kullanımdan sonra açık kaldığı milisaniye</translation></message>
+        <message><source>Look for screens every 10 s</source><translation>10 saniyede bir ekran ara</translation></message>
+        <message><source>Checks outputs that cannot report a plugged-in screen themselves</source><translation>Takılan ekranı kendisi bildiremeyen çıkışları yoklar</translation></message>
+        <message><source>Intel graphics: health check</source><translation>Intel grafik: sağlık denetimi</translation></message>
+        <message><source>Milliseconds between checks whether the GPU still answers</source><translation>GPU'nun yanıt verip vermediğine bakışlar arası milisaniye</translation></message>
+        <message><source>Intel graphics: time to give way</source><translation>Intel grafik: yol verme süresi</translation></message>
+        <message><source>Milliseconds a job has to make room for a more important one before it is reset</source><translation>İşin, daha önemlisine yer açması için sıfırlanmadan önceki milisaniye</translation></message>
+        <message><source>Intel graphics: turn length</source><translation>Intel grafik: sıra süresi</translation></message>
+        <message><source>Milliseconds each program gets on the GPU when several want it</source><translation>Birden çok program isterken her birinin GPU'da aldığı milisaniye</translation></message>
+        <message><source>Intel graphics: wait awake</source><translation>Intel grafik: uyanık bekle</translation></message>
+        <message><source>Nanoseconds the CPU watches for the GPU before it sleeps</source><translation>İşlemcinin uyumadan önce GPU'yu izlediği nanosaniye</translation></message>
+        <message><source>Intel graphics: below best efficiency</source><translation>Intel grafik: verimli hızın altı</translation></message>
+        <message><source>Lets the GPU clock drop below its most efficient point</source><translation>GPU hızının en verimli noktanın altına inmesine izin verir</translation></message>
+        <message><source>Intel graphics: boost clock</source><translation>Intel grafik: hızlandırma hızı</translation></message>
+        <message><source>Clock used when a program is waiting for a frame</source><translation>Bir program kare beklerken kullanılan hız</translation></message>
+        <message><source>Intel graphics (xe): turn length</source><translation>Intel grafik (xe): sıra süresi</translation></message>
+        <message><source>Microseconds each program gets on the GPU when several want it</source><translation>Birden çok program isterken her birinin GPU'da aldığı mikrosaniye</translation></message>
+        <message><source>Intel graphics (xe): time to give way</source><translation>Intel grafik (xe): yol verme süresi</translation></message>
+        <message><source>Microseconds a job has to make room before it is stopped</source><translation>İşin durdurulmadan önce yer açması için tanınan mikrosaniye</translation></message>
+        <message><source>Intel graphics card: full power-off</source><translation>Intel ekran kartı: tam kapanma</translation></message>
+        <message><source>The idle card is switched off fully when it uses less memory than this, in MB</source><translation>Boştaki kart bundan az bellek kullanıyorsa tümüyle kapatılır, MB</translation></message>
+        <message><source>AMD SmartShift: who gets the power</source><translation>AMD SmartShift: güç kime</translation></message>
+        <message><source>Shifts the shared power budget: positive to the graphics card, negative to the processor</source><translation>Ortak güç bütçesini kaydırır: artı ekran kartına, eksi işlemciye</translation></message>
+        <message><source>AMD graphics: memory move limit</source><translation>AMD grafik: bellek taşıma sınırı</translation></message>
+        <message><source>MB/s of buffers that may move into graphics memory at each submission; -1 picks 8</source><translation>Her gönderimde ekran belleğine taşınabilecek tampon, MB/s; -1, 8 seçer</translation></message>
+        <message><source>Battery reading kept for</source><translation>Pil okumasının saklanması</translation></message>
+        <message><source>Milliseconds a battery reading is reused before the firmware is asked again</source><translation>Pil okumasının, yazılıma yeniden sorulmadan kullanıldığı milisaniye</translation></message>
+        <message><source>AMD platform: sample interval</source><translation>AMD platform: örnekleme aralığı</translation></message>
+        <message><source>Milliseconds between looks at power and temperature for automatic power modes</source><translation>Otomatik güç kipleri için güç ve sıcaklığa bakışlar arası milisaniye</translation></message>
+        <message><source>AMD Smart PC: decision interval</source><translation>AMD Smart PC: karar aralığı</translation></message>
+        <message><source>Milliseconds between decisions of the Smart PC power policy</source><translation>Smart PC güç kuralının kararları arasındaki milisaniye</translation></message>
+        <message><source>AMD microphone: power off when idle</source><translation>AMD mikrofon: boştayken kapat</translation></message>
+        <message><source>Switches the audio helper chip off between recordings</source><translation>Kayıtlar arasında ses yardımcı yongasını kapatır</translation></message>
+        <message><source>TCP</source><translation>TCP</translation></message>
+        <message><source>Connection tracking</source><translation>Bağlantı izleme</translation></message>
+        <message><source>RAID and encryption</source><translation>RAID ve şifreleme</translation></message>
+        <message><source>Virtual machines</source><translation>Sanal makineler</translation></message>
     </context>
     <context>
         <name>EffectWords</name>
@@ -53816,6 +54709,9 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>Settings changed. Review them before applying.</source><translation>Ayarlar değişti. Uygulamadan önce gözden geçir.</translation></message>
         <message><source>Drive</source><translation>Disk</translation></message>
         <message><source>Device</source><translation>Aygıt</translation></message>
+        <message><source>You can try by hand</source><translation>Elle deneyebileceklerin</translation></message>
+        <message><source>These are estimates from the kernel's source, not measurements. Autotune never writes them itself. Press a value to put it in the draft.</source><translation>Bunlar kaynaktan çıkarılmış tahminlerdir, ölçülmedi. Autotune bunları kendisi yazmaz. Bir değere basarsan taslağa eklenir.</translation></message>
+        <message><source>waiting</source><translation>bekliyor</translation></message>
     </context>
     <context>
         <name>TuneReasons</name>
@@ -54045,5 +54941,144 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
         <message><source>Retry when the device is available. The kernel may manage this setting.</source><translation>Aygıt hazır olunca yeniden dene. Bu ayarı çekirdek yönetiyor olabilir.</translation></message>
         <message><source>The restored value did not stick. Check for competing power profiles or services.</source><translation>Geri yazılan değer kalmadı. Aynı ayarı değiştiren bir güç profili ya da hizmet olup olmadığına bak.</translation></message>
         <message><source>Some original values could not be verified. Refresh the readings before retrying.</source><translation>Bazı asıl değerler doğrulanamadı. Yeniden denemeden önce değerleri yeniden oku.</translation></message>
+    </context>
+    <context>
+        <name>KnobEffects</name>
+        <message><source>Packets use 32 KB blocks again: less work per byte, but large free blocks are needed.</source><translation>Paketler yine 32 KB blok kullanır: bayt başına iş azalır ama büyük boş blok gerekir.</translation></message>
+        <message><source>Time is taken after spreading: a busy receiving CPU gets relief, time stamps get later.</source><translation>Zaman dağıtımdan sonra alınır: yoğun alıcı çekirdek rahatlar, zaman damgaları gecikir.</translation></message>
+        <message><source>A stalled connection stays on the same network path.</source><translation>Takılan bağlantı aynı ağ yolunda kalır.</translation></message>
+        <message><source>A busy flow does not change its queue again.</source><translation>Yoğun akış kuyruğunu bir daha değiştirmez.</translation></message>
+        <message><source>Bridged packets skip the firewall. Faster, but Docker and Kubernetes network rules can stop working.</source><translation>Köprü paketleri güvenlik duvarını atlar. Daha hızlıdır ama Docker ve Kubernetes ağ kuralları çalışmayabilir.</translation></message>
+        <message><source>12 bytes per packet are saved, but delay is measured poorly and very fast links can mix up old packets.</source><translation>Paket başına 12 bayt kazanılır ama gecikme kötü ölçülür, çok hızlı hatlarda eski paketler karışabilir.</translation></message>
+        <message><source>After a loss much more is sent again; Wi-Fi and mobile links suffer most.</source><translation>Kayıptan sonra çok daha fazla veri yinelenir; en çok Wi-Fi ve mobil hatlar etkilenir.</translation></message>
+        <message><source>The sender no longer notices needless repeats and stays slower after them.</source><translation>Gönderici gereksiz yinelemeyi fark etmez, sonrasında daha yavaş kalır.</translation></message>
+        <message><source>A lost last packet costs a full timeout, 200 ms or more.</source><translation>Kaybolan son paket tam bir zaman aşımına, 200 ms veya fazlasına mal olur.</translation></message>
+        <message><source>Speed drops after every timeout, also when nothing was lost; Wi-Fi feels it most.</source><translation>Hiçbir şey kaybolmasa da her zaman aşımında hız düşer; en çok Wi-Fi etkilenir.</translation></message>
+        <message><source>Every further attempt waits twice as long, also for small streams.</source><translation>Küçük akışlarda da her deneme bir öncekinin iki katı bekler.</translation></message>
+        <message><source>The wait doubles from the first attempt on.</source><translation>Bekleme ilk denemeden itibaren ikiye katlanır.</translation></message>
+        <message><source>Every sample counts as the lowest one, so loss detection becomes jumpy.</source><translation>Her ölçüm en düşük sayılır, kayıp algılama kararsızlaşır.</translation></message>
+        <message><source>Promised space is kept, as the standard asks.</source><translation>Standardın istediği gibi söz verilen alan korunur.</translation></message>
+        <message><source>New connections start with the delay and limits remembered from the last one.</source><translation>Yeni bağlantılar bir öncekinden hatırlanan gecikme ve sınırlarla başlar.</translation></message>
+        <message><source>One bad connection can make the next ones to that address start slowly.</source><translation>Tek bir kötü bağlantı, aynı adrese sonrakileri yavaş başlatabilir.</translation></message>
+        <message><source>A closed port always waits a minute; programs with very many short connections can run out of ports.</source><translation>Kapanan port hep bir dakika bekler; çok sayıda kısa bağlantı açan programlar portsuz kalabilir.</translation></message>
+        <message><source>Small packets are repeated one by one.</source><translation>Küçük paketler tek tek yinelenir.</translation></message>
+        <message><source>Fast Open is not paused; on a network that blocks it each connection start is slow.</source><translation>Fast Open'a ara verilmez; onu engelleyen ağda her bağlantı yavaş başlar.</translation></message>
+        <message><source>On a network that blocks ECN connections fail instead of falling back.</source><translation>ECN'yi engelleyen ağda bağlantılar yedeğe geçmek yerine başarısız olur.</translation></message>
+        <message><source>Every packet needs a route lookup. Only a machine that mostly forwards packets gains.</source><translation>Her paket için yönlendirme araması gerekir. Yalnızca çoğunlukla paket ileten makine kazanır.</translation></message>
+        <message><source>TCP packets need a route lookup each.</source><translation>Her TCP paketi yönlendirme araması gerektirir.</translation></message>
+        <message><source>UDP packets of connected sockets, such as games and QUIC, need a route lookup each.</source><translation>Oyun ve QUIC gibi bağlı soketlerin her UDP paketi yönlendirme araması gerektirir.</translation></message>
+        <message><source>The start runs until packets are lost: quicker on long clean lines, more queueing for everyone else.</source><translation>Başlangıç paket kaybına dek sürer: uzun ve temiz hatlarda hızlı, herkes için daha uzun kuyruk.</translation></message>
+        <message><source>One long download holds its share longer, others wait.</source><translation>Uzun bir indirme payını daha uzun tutar, diğerleri bekler.</translation></message>
+        <message><source>On short lines a transfer recovers more slowly after a loss.</source><translation>Kısa hatlarda aktarım kayıptan sonra daha yavaş toparlanır.</translation></message>
+        <message><source>No counters; tools that show traffic per connection stay empty.</source><translation>Sayaç tutulmaz; bağlantı başına trafik gösteren araçlar boş kalır.</translation></message>
+        <message><source>Start and end times are not stored.</source><translation>Başlangıç ve bitiş zamanı tutulmaz.</translation></message>
+        <message><source>Programs that follow connections, such as conntrackd, see nothing.</source><translation>conntrackd gibi bağlantıları izleyen programlar hiçbir şey görmez.</translation></message>
+        <message><source>Damaged packets can enter the table. Little is saved when the card checks them anyway.</source><translation>Bozuk paketler tabloya girebilir. Kart zaten doğruluyorsa kazanç çok azdır.</translation></message>
+        <message><source>The card may use its deepest sleep: longer battery life, some units lose the link.</source><translation>Kart en derin uykuyu kullanır: pil uzar, bazı kartlarda bağlantı kopar.</translation></message>
+        <message><source>The card may use low power mode between packets.</source><translation>Kart paketler arasında düşük güç kipini kullanır.</translation></message>
+        <message><source>Intel cards may sleep between voice packets; some access points handle it badly.</source><translation>Intel kartlar ses paketleri arasında uyuyabilir; bazı erişim noktaları bunu kötü işler.</translation></message>
+        <message><source>Small packets are joined into larger frames again.</source><translation>Küçük paketler yine büyük çerçevelerde birleşir.</translation></message>
+        <message><source>Stuck tasks are not reported; the Health page loses these findings.</source><translation>Takılan görevler bildirilmez; Sağlık sayfası bu bulguları kaybeder.</translation></message>
+        <message><source>The report time is used as the interval.</source><translation>Aralık olarak bildirim süresi kullanılır.</translation></message>
+        <message><source>A blocked CPU is no longer reported, so the cause of a freeze is harder to find.</source><translation>Kilitlenen işlemci bildirilmez; donmanın nedeni zor bulunur.</translation></message>
+        <message><source>Tools such as iotop cannot show the share of time spent waiting.</source><translation>iotop gibi araçlar bekleme payını gösteremez.</translation></message>
+        <message><source>No counters; bpftool shows no run time.</source><translation>Sayaç tutulmaz; bpftool çalışma süresi göstermez.</translation></message>
+        <message><source>Waiting tasks are woken one by one through callbacks, which is slower.</source><translation>Bekleyen görevler geri çağrılarla tek tek uyandırılır; daha yavaştır.</translation></message>
+        <message><source>A long kernel job blocks the jobs behind it, and is not reported.</source><translation>Uzun çekirdek işi arkasındakileri bekletir ve bildirilmez.</translation></message>
+        <message><source>The scheduler may move writeback to a free core elsewhere.</source><translation>Zamanlayıcı yazma işini başka boş çekirdeğe taşıyabilir.</translation></message>
+        <message><source>The free CPU takes the busy one's run queue lock itself.</source><translation>Boş işlemci, dolu işlemcinin kilidini kendisi alır.</translation></message>
+        <message><source>Each CPU keeps its own share, so a runaway real-time task cannot take all of one.</source><translation>Her işlemci kendi payında kalır; kontrolden çıkan gerçek zamanlı görev bir işlemciyi tümüyle alamaz.</translation></message>
+        <message><source>Waiting programs use only the lighter C0.1 state and wake a little sooner.</source><translation>Bekleyen programlar yalnızca hafif C0.1 durumunu kullanır, biraz erken uyanır.</translation></message>
+        <message><source>0 removes the limit: a program may stay in light sleep until something wakes it.</source><translation>0 sınırı kaldırır: program bir şey uyandırana dek hafif uykuda kalabilir.</translation></message>
+        <message><source>Turbo is used in full whenever temperature and power allow.</source><translation>Sıcaklık ve güç izin verdikçe turbo tam kullanılır.</translation></message>
+        <message><source>The CPU goes into the state the kernel asked for: less power, slower wake-up under many interrupts.</source><translation>İşlemci çekirdeğin istediği duruma girer: az güç, çok kesmede yavaş uyanış.</translation></message>
+        <message><source>Waiting for the disk counts as idle, so the clock drops during file work.</source><translation>Disk beklemek boşta sayılır, dosya işlerinde hız düşer.</translation></message>
+        <message><source>The governor uses the clock it calculated.</source><translation>Yönetici hesapladığı hızı kullanır.</translation></message>
+        <message><source>The CPU sleeps at once when a virtual machine is idle: less power, slower answers.</source><translation>Sanal makine boşken işlemci hemen uyur: az güç, yavaş yanıt.</translation></message>
+        <message><source>A wait that did not pay off falls back to zero at once.</source><translation>İşe yaramayan bekleme hemen sıfıra döner.</translation></message>
+        <message><source>The virtual machine gives the CPU back at once.</source><translation>Sanal makine işlemciyi hemen geri verir.</translation></message>
+        <message><source>The log no longer says what filled the memory; recovery is a little quicker with thousands of tasks.</source><translation>Günlük belleği neyin doldurduğunu söylemez; binlerce görev varken toparlanma biraz hızlanır.</translation></message>
+        <message><source>Only reserved huge pages can be used.</source><translation>Yalnızca ayrılmış büyük sayfalar kullanılabilir.</translation></message>
+        <message><source>No memory is set aside.</source><translation>Bellek ayrılmaz.</translation></message>
+        <message><source>Bookkeeping stays in full; reserving and returning huge pages is quicker.</source><translation>Kayıtlar tam kalır; büyük sayfa ayırmak ve geri vermek daha hızlıdır.</translation></message>
+        <message><source>Deleted names stay cached, which makes asking for them again quick.</source><translation>Silinen adlar önbellekte kalır, yeniden sorulduğunda yanıt hızlıdır.</translation></message>
+        <message><source>0 removes the limit: any program can fill memory with pipes.</source><translation>0 sınırı kaldırır: herhangi bir program belleği borularla doldurabilir.</translation></message>
+        <message><source>Cold pages are swapped out or dropped although slower memory is free.</source><translation>Yavaş bellek boşken bile soğuk sayfalar takasa gider veya atılır.</translation></message>
+        <message><source>The weights stay as they are and no longer follow the measured speed.</source><translation>Paylar olduğu gibi kalır, ölçülen hızı izlemez.</translation></message>
+        <message><source>Shared memory uses 4 KB pages at this size.</source><translation>Bu boyda paylaşılan bellek 4 KB sayfa kullanır.</translation></message>
+        <message><source>Shared memory uses smaller pages.</source><translation>Paylaşılan bellek daha küçük sayfa kullanır.</translation></message>
+        <message><source>Pages stay on the node of their program: quicker access, less memory saved.</source><translation>Sayfalar programın kendi düğümünde kalır: erişim hızlanır, daha az bellek kazanılır.</translation></message>
+        <message><source>0 removes the size limit; only the time limit remains.</source><translation>0 boyut sınırını kaldırır; yalnızca süre sınırı kalır.</translation></message>
+        <message><source>0 removes the time limit; only the size limit remains.</source><translation>0 süre sınırını kaldırır; yalnızca boyut sınırı kalır.</translation></message>
+        <message><source>Cold program memory is swapped out too.</source><translation>Soğuk program belleği de takasa gider.</translation></message>
+        <message><source>The kernel sorts pages only when memory is already short.</source><translation>Çekirdek sayfaları yalnızca bellek daralınca sıralar.</translation></message>
+        <message><source>0 removes the time limit.</source><translation>0 süre sınırını kaldırır.</translation></message>
+        <message><source>Nothing limits how much zram writes to the disk.</source><translation>zram'in diske ne kadar yazdığı sınırlanmaz.</translation></message>
+        <message><source>A slow disk may use the whole allowance and make other programs wait.</source><translation>Yavaş disk tüm payı kullanıp diğer programları bekletebilir.</translation></message>
+        <message><source>The check is skipped; only patterns that write backwards lose.</source><translation>Denetim atlanır; yalnızca geriye doğru yazan düzenler kaybeder.</translation></message>
+        <message><source>The head only moves forward.</source><translation>Kafa yalnızca ileri gider.</translation></message>
+        <message><source>BFQ picks the size from the speed of the disk.</source><translation>BFQ boyu diskin hızına göre seçer.</translation></message>
+        <message><source>BFQ relaxes its rules when that brings more speed.</source><translation>BFQ daha çok hız getirince kurallarını gevşetir.</translation></message>
+        <message><source>Direct commands do not show up in iostat.</source><translation>Doğrudan komutlar iostat'ta görünmez.</translation></message>
+        <message><source>1 switches command queuing (NCQ) off. It works around drives with faulty firmware.</source><translation>1 komut kuyruğunu (NCQ) kapatır. Hatalı yazılımlı sürücüler için çözümdür.</translation></message>
+        <message><source>The drive treats all requests alike.</source><translation>Sürücü tüm istekleri eşit görür.</translation></message>
+        <message><source>The first sleep state is not used.</source><translation>İlk uyku durumu kullanılmaz.</translation></message>
+        <message><source>The deepest sleep state is not used. It works around drives that vanish after idling.</source><translation>En derin uyku kullanılmaz. Boşta kaldıktan sonra kaybolan sürücüler için çözümdür.</translation></message>
+        <message><source>All queues use interrupts; polled requests are handled like normal ones.</source><translation>Tüm kuyruklar kesme kullanır; yoklamalı istekler normal işlenir.</translation></message>
+        <message><source>Reads and writes share the queues.</source><translation>Okuma ve yazma aynı kuyrukları paylaşır.</translation></message>
+        <message><source>Requests are always described page by page, which every drive supports.</source><translation>İstekler hep sayfa sayfa tarif edilir; her sürücü bunu destekler.</translation></message>
+        <message><source>One thread does all the work, which limits fast SSD arrays.</source><translation>Tüm işi tek iş parçacığı yapar; hızlı SSD dizilerini sınırlar.</translation></message>
+        <message><source>0 lets full stripes always go first.</source><translation>0 ile tam şeritler her zaman öne geçer.</translation></message>
+        <message><source>Each page is copied first, so changes during the write cannot hurt.</source><translation>Her sayfa önce kopyalanır; yazma sırasındaki değişiklik zarar vermez.</translation></message>
+        <message><source>The built-in limit of 128 KB is used.</source><translation>Yerleşik 128 KB sınırı kullanılır.</translation></message>
+        <message><source>Only the block asked for is read; listing big folders gets slow, most of all on a hard disk.</source><translation>Yalnızca istenen blok okunur; büyük klasörleri listelemek yavaşlar, en çok sabit diskte.</translation></message>
+        <message><source>ext4 jumps to the best group at once, which costs long head movements on a hard disk.</source><translation>ext4 hemen en iyi gruba atlar; sabit diskte uzun kafa hareketine mal olur.</translation></message>
+        <message><source>The first large writes after mounting wait for each map.</source><translation>Bağlandıktan sonraki ilk büyük yazmalar her haritayı bekler.</translation></message>
+        <message><source>Gaps are never filled; files written at random places get longer maps.</source><translation>Boşluklar doldurulmaz; rastgele yazılan dosyaların haritası uzar.</translation></message>
+        <message><source>Half-empty areas stay until a manual balance.</source><translation>Yarı boş alanlar elle dengeleme yapılana dek kalır.</translation></message>
+        <message><source>btrfs does not tidy by itself; a volume can report full too early.</source><translation>btrfs kendi toplamaz; bölüm erken dolu görünebilir.</translation></message>
+        <message><source>Tidying starts only when enough data is deleted.</source><translation>Toplama yalnızca yeterince veri silinince başlar.</translation></message>
+        <message><source>A scrub reads as fast as it can.</source><translation>Denetim olabildiğince hızlı okur.</translation></message>
+        <message><source>Discards go out also while programs use the disk.</source><translation>Discard, programlar diski kullanırken de yollanır.</translation></message>
+        <message><source>The number of pages no longer starts a write, only the interval does.</source><translation>Yazmayı sayfa sayısı değil yalnızca süre başlatır.</translation></message>
+        <message><source>FUSE programs use the older /dev/fuse way.</source><translation>FUSE programları eski /dev/fuse yolunu kullanır.</translation></message>
+        <message><source>Every folder listing asks the server again.</source><translation>Her klasör listelemesi sunucuya yeniden sorar.</translation></message>
+        <message><source>Every read and write goes to the server; helps programs that several people write to at once.</source><translation>Her okuma ve yazma sunucuya gider; aynı anda birkaç kişinin yazdığı programlara yarar.</translation></message>
+        <message><source>USB 3 links stay awake. It works around disks and docks that drop out.</source><translation>USB 3 bağlantıları uyanık kalır. Kopan disk ve yuvalar için çözümdür.</translation></message>
+        <message><source>The interval the mouse itself asks for is used.</source><translation>Farenin kendi istediği aralık kullanılır.</translation></message>
+        <message><source>The interval the controller itself asks for is used.</source><translation>Kolun kendi istediği aralık kullanılır.</translation></message>
+        <message><source>The interval the keyboard itself asks for is used.</source><translation>Klavyenin kendi istediği aralık kullanılır.</translation></message>
+        <message><source>0 removes the limit.</source><translation>0 sınırı kaldırır.</translation></message>
+        <message><source>The disk is used at once; old or slow ones may not answer yet.</source><translation>Disk hemen kullanılır; eski veya yavaş olanlar henüz yanıt vermeyebilir.</translation></message>
+        <message><source>The clock always runs. It works around cards that drop out after idling.</source><translation>Saat hep çalışır. Boşta kaldıktan sonra kopan kartlar için çözümdür.</translation></message>
+        <message><source>0 keeps the interrupt on all the time.</source><translation>0 ile kesme hep açık kalır.</translation></message>
+        <message><source>Screens on such outputs are found only when you ask. It cures regular short hitches.</source><translation>Bu çıkışlardaki ekranlar yalnızca istenince bulunur. Düzenli kısa takılmaları giderir.</translation></message>
+        <message><source>A hung GPU is found late or never; the screen can freeze.</source><translation>Takılan GPU geç bulunur veya hiç bulunmaz; ekran donabilir.</translation></message>
+        <message><source>A long job is never pushed aside; the desktop waits for it.</source><translation>Uzun iş hiç kenara itilmez; masaüstü onu bekler.</translation></message>
+        <message><source>Programs run one after the other without turns.</source><translation>Programlar sıra değişmeden art arda çalışır.</translation></message>
+        <message><source>The CPU sleeps at once and is woken by an interrupt.</source><translation>İşlemci hemen uyur ve kesmeyle uyandırılır.</translation></message>
+        <message><source>The clock stays at or above the most efficient point.</source><translation>Hız en verimli noktada veya üstünde kalır.</translation></message>
+        <message><source>The card never switches off fully and wakes sooner.</source><translation>Kart hiç tümüyle kapanmaz ve daha erken uyanır.</translation></message>
+        <message><source>0 lets the firmware divide the power.</source><translation>0 ile gücü yazılım kendi böler.</translation></message>
+        <message><source>Every program that looks at the battery asks the firmware, which can cause short hitches.</source><translation>Pile bakan her program yazılıma sorar; kısa takılmalara yol açabilir.</translation></message>
+        <message><source>The chip stays on.</source><translation>Yonga açık kalır.</translation></message>
+        <message><source>If you change it</source><translation>Değiştirirsen</translation></message>
+        <message><source>estimate, not measured</source><translation>tahmin, ölçülmedi</translation></message>
+        <message><source>a little better</source><translation>biraz iyi</translation></message>
+        <message><source>better</source><translation>iyi</translation></message>
+        <message><source>much better</source><translation>çok iyi</translation></message>
+        <message><source>a little worse</source><translation>biraz kötü</translation></message>
+        <message><source>worse</source><translation>kötü</translation></message>
+        <message><source>much worse</source><translation>çok kötü</translation></message>
+        <message><source>Raise to %1</source><translation>%1 değerine çıkarırsan</translation></message>
+        <message><source>Lower to %1</source><translation>%1 değerine düşürürsen</translation></message>
+        <message><source>Switch it on</source><translation>Açarsan</translation></message>
+        <message><source>Switch it off</source><translation>Kapatırsan</translation></message>
+        <message><source>Set to %1</source><translation>%1 yaparsan</translation></message>
+        <message><source>%1 %2</source><translation>%1 %2</translation></message>
+        <message><source>compared with the kernel's default</source><translation>çekirdek varsayılanına göre</translation></message>
+        <message><source>This setting has no off position.</source><translation>Bu ayarın kapalı hâli yok.</translation></message>
+        <message><source>When off: %1</source><translation>Kapalıyken: %1</translation></message>
+        <message><source>Now: %1, the kernel's default is %2</source><translation>Şu an: %1, çekirdek varsayılanı: %2</translation></message>
     </context>
 </TS>

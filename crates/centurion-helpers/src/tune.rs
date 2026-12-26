@@ -19,6 +19,7 @@
 
 use crate::{canonical_in_sysfs, read_trimmed, sysfs_write};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub const CPU_DIR: &str = "/sys/devices/system/cpu";
@@ -248,6 +249,10 @@ pub enum Target {
     F2fsAll(&'static str),
     /// debugfs sched/domains/cpu*/domain*/<attr> of every CPU's scheduling domain whose `name` is the given level (SMT / MC / PKG).
     SchedDomain(&'static str, &'static str),
+    /// Every file in /sys that one of these patterns names; `*` stands for (a part of) one path component.
+    Glob(&'static [&'static str]),
+    /// link/clkpm (clock power management) of every PCIe link, with the exceptions of `PciAspm`.
+    PciLinkClkpm,
 }
 
 pub struct Tunable {
@@ -260,6 +265,8 @@ pub struct Tunable {
     pub target: Target,
     /// Lives under debugfs (needs it mounted; root-only readable).
     pub debugfs: bool,
+    /// Everybody sees the file, only root may read it (mode 0600): users read root's copy.
+    pub root_only: bool,
     /// Can visibly hurt stability, thermals or idle power; the GUI marks it.
     pub caution: bool,
     /// Only offered on this CPU vendor.
@@ -268,10 +275,11 @@ pub struct Tunable {
 
 const fn t(key: &'static str, group: &'static str, label: &'static str, help: &'static str,
            kind: Kind, options: Options, target: Target) -> Tunable {
-    Tunable { key, group, label, help, kind, options, target, debugfs: false, caution: false, vendor: Vendor::Any }
+    Tunable { key, group, label, help, kind, options, target, debugfs: false, root_only: false, caution: false, vendor: Vendor::Any }
 }
 const fn int(min: i64, max: i64) -> Kind { Kind::Int { min, max } }
 const fn dbg(mut x: Tunable) -> Tunable { x.debugfs = true; x }
+const fn root(mut x: Tunable) -> Tunable { x.root_only = true; x }
 const fn warn(mut x: Tunable) -> Tunable { x.caution = true; x }
 const fn amd(mut x: Tunable) -> Tunable { x.vendor = Vendor::Amd; x }
 const fn intel(mut x: Tunable) -> Tunable { x.vendor = Vendor::Intel; x }
@@ -312,6 +320,9 @@ pub const SHADOWS: &[(&str, Option<&str>, &[&str])] = &[
     ("vm.dirty_bytes", None, &["vm.dirty_ratio"]),
     ("vm.dirty_background_bytes", None, &["vm.dirty_background_ratio"]),
     ("kernel.rcu_normal", Some("1"), &["kernel.rcu_expedited"]),
+    ("mm.damon_reclaim", Some("1"), &["mm.damon_lru_sort"]),  // only one DAMON user of physical memory at a time: EBUSY
+    ("net.ip_early_demux", Some("0"), &["net.tcp_early_demux", "net.udp_early_demux"]),
+    ("fs.btrfs_dynamic_reclaim", Some("1"), &["fs.btrfs_reclaim_pct"]),  // the threshold is the kernel's then: EINVAL
 ];
 
 /// A global row and the narrower rows that refine it: they are applied after it and both may stand in one preset. While
@@ -478,6 +489,58 @@ pub const TUNABLES: &[Tunable] = &[
     t("clock.source", "CPU", "Clocksource",
       "The clock the kernel reads for every timestamp (gettimeofday, clock_gettime, scheduler and timer bookkeeping). tsc = the CPU's own counter, read in user space in a few nanoseconds: the only right choice whenever it is offered. hpet / acpi_pm are fallbacks the kernel switches to when it has judged the TSC unstable at boot (a firmware quirk, a bad resume); they cost a slow device read - often a microsecond or more - on every time query, which games and browsers make hundreds of thousands of times per second: frame rates can drop by a large fraction. A clock the kernel has ruled out is no longer in the list, so picking tsc here is safe when it is listed. Autotune repairs this row to tsc for every goal and never benchmarks it.",
       Kind::Choice, Options::ListAt("/sys/devices/system/clocksource/clocksource0/available_clocksource"), Target::File("/sys/devices/system/clocksource/clocksource0/current_clocksource")),
+    // Hand-set rows with estimated effects (effects.rs)
+    t("cpu.umwait_c02", "CPU", "Light sleep for waiting programs",
+      "Lets programs that wait with UMWAIT use the deeper C0.2 state. Intel processors with WAITPKG only (12th generation, Atom Tremont and newer).",
+      Kind::Bool, NO, Target::File("/sys/devices/system/cpu/umwait_control/enable_c02")),
+    t("cpu.umwait_max_time", "CPU", "Longest light sleep",
+      "Clock ticks a program may sleep with UMWAIT at once. Intel processors with WAITPKG only (12th generation, Atom Tremont and newer).",
+      Kind::Choice, Options::Fixed(&["0", "10000", "50000", "100000", "200000", "1000000"]), Target::File("/sys/devices/system/cpu/umwait_control/max_time")),
+    t("cpu.intel_ee", "CPU", "Thrifty turbo",
+      "The CPU holds back turbo when it expects little gain. Only on some Intel desktop processors with hardware P-states.",
+      Kind::Bool, NO, Target::File("/sys/devices/system/cpu/intel_pstate/energy_efficiency")),
+    t("cpu.intel_c1_demotion", "CPU", "Prefer the light idle state",
+      "The CPU chooses C1 instead of a deeper state when it is woken often. Only on Intel processors where the kernel offers it. Needs a recent kernel.",
+      Kind::Bool, NO, Target::File("/sys/devices/system/cpu/intel_c1_demotion")),
+    t("cpu.acpi_latency_factor", "CPU", "How long idle must last",
+      "Sleep must last this many times the wake-up time before a deep state is chosen. Only for processors that use the ACPI idle driver. Read when the idle states are set up, for example at the next change of the power source.",
+      int(1, 20), NO, Target::File("/sys/module/processor/parameters/latency_factor")),
+    t("cpu.ondemand_up_threshold", "CPU", "ondemand: load for full clock",
+      "Load in percent at which the governor jumps to the highest clock. Shown only while this governor is in use.",
+      int(1, 100), NO, Target::Glob(&["/sys/devices/system/cpu/cpufreq/ondemand/up_threshold", "/sys/devices/system/cpu/cpufreq/policy*/ondemand/up_threshold"])),
+    t("cpu.ondemand_sampling_us", "CPU", "ondemand: look interval",
+      "Microseconds between two looks at the load. Shown only while this governor is in use.",
+      int(1000, 1_000_000), NO, Target::Glob(&["/sys/devices/system/cpu/cpufreq/ondemand/sampling_rate", "/sys/devices/system/cpu/cpufreq/policy*/ondemand/sampling_rate"])),
+    t("cpu.ondemand_down_factor", "CPU", "ondemand: stay at full clock",
+      "Looks that are skipped while the clock is at its highest. Shown only while this governor is in use.",
+      int(1, 1000), NO, Target::Glob(&["/sys/devices/system/cpu/cpufreq/ondemand/sampling_down_factor", "/sys/devices/system/cpu/cpufreq/policy*/ondemand/sampling_down_factor"])),
+    t("cpu.ondemand_io_busy", "CPU", "ondemand: disk waits count as load",
+      "Time spent waiting for the disk raises the clock too. Shown only while this governor is in use.",
+      Kind::Bool, NO, Target::Glob(&["/sys/devices/system/cpu/cpufreq/ondemand/io_is_busy", "/sys/devices/system/cpu/cpufreq/policy*/ondemand/io_is_busy"])),
+    t("cpu.ondemand_powersave_bias", "CPU", "ondemand: lean to saving",
+      "Lowers every chosen clock by this many tenths of a percent. Shown only while this governor is in use.",
+      int(0, 1000), NO, Target::Glob(&["/sys/devices/system/cpu/cpufreq/ondemand/powersave_bias", "/sys/devices/system/cpu/cpufreq/policy*/ondemand/powersave_bias"])),
+    t("cpu.conservative_up_threshold", "CPU", "conservative: load to speed up",
+      "Load in percent above which the clock climbs one step. Shown only while this governor is in use. The slow down load must stay below the speed up load.",
+      int(2, 100), NO, Target::Glob(&["/sys/devices/system/cpu/cpufreq/conservative/up_threshold", "/sys/devices/system/cpu/cpufreq/policy*/conservative/up_threshold"])),
+    t("cpu.conservative_down_threshold", "CPU", "conservative: load to slow down",
+      "Load in percent below which the clock drops one step. Shown only while this governor is in use. The slow down load must stay below the speed up load.",
+      int(1, 99), NO, Target::Glob(&["/sys/devices/system/cpu/cpufreq/conservative/down_threshold", "/sys/devices/system/cpu/cpufreq/policy*/conservative/down_threshold"])),
+    t("cpu.conservative_freq_step", "CPU", "conservative: size of a step",
+      "How much of the highest clock one step is, in percent. Shown only while this governor is in use.",
+      int(1, 100), NO, Target::Glob(&["/sys/devices/system/cpu/cpufreq/conservative/freq_step", "/sys/devices/system/cpu/cpufreq/policy*/conservative/freq_step"])),
+    t("kvm.halt_poll_ns", "CPU", "Virtual machines: wait awake",
+      "Nanoseconds a CPU keeps looking for new work after a virtual machine goes idle. Only for a computer that runs KVM virtual machines. Counts for virtual machines started after the change.",
+      int(0, 2_000_000), NO, Target::File("/sys/module/kvm/parameters/halt_poll_ns")),
+    t("kvm.halt_poll_grow_start", "CPU", "Virtual machines: first wait",
+      "Length of the first awake wait, which then grows. Only for a computer that runs KVM virtual machines.",
+      int(0, 1_000_000), NO, Target::File("/sys/module/kvm/parameters/halt_poll_ns_grow_start")),
+    t("kvm.halt_poll_shrink", "CPU", "Virtual machines: shorten the wait",
+      "Divides the awake wait by this number when it did not pay off. Only for a computer that runs KVM virtual machines.",
+      int(0, 64), NO, Target::File("/sys/module/kvm/parameters/halt_poll_ns_shrink")),
+    t("kvm.guest_halt_poll_ns", "CPU", "Inside a virtual machine: wait awake",
+      "Nanoseconds this virtual machine keeps looking for work before it gives the CPU back. Only inside a virtual machine that uses the haltpoll governor.",
+      int(0, 2_000_000), NO, Target::File("/sys/module/haltpoll/parameters/guest_halt_poll_ns")),
     // ── Memory ────────────────────────────────────────────────────────────
     t("thp.enabled", "Memory", "THP enabled",
       "Transparent HugePages: promotes small pages into 2 MB pages where possible, cutting TLB misses for large allocations. madvise = only for memory ranges the app explicitly opts into (Proton/DXVK/most game engines already do this) - the recommended default, no surprise stalls. always = the kernel tries everywhere, which can add a synchronous compaction stall the first time a large allocation needs a huge page; only worth it if you profiled a specific non-madvise-aware workload. never = off, for debugging a THP-related issue.",
@@ -963,9 +1026,24 @@ pub const TUNABLES: &[Tunable] = &[
     t("mm.ksm_sleep_ms", "Memory", "KSM sleep_millisecs",
       "Kernel Samepage Merging: how long (ms) ksmd sleeps between two scan passes (stock 20). Longer = less background CPU and fewer wake-ups, slower merging; shorter = the opposite. Has no effect while KSM is off (mm.ksm_run = 0, as here). Never part of a calibration.",
       int(0, 10_000), NO, Target::File("/sys/kernel/mm/ksm/sleep_millisecs")),
-    t("mm.damon_reclaim", "Memory", "DAMON proactive reclaim",
+    root(t("damon.reclaim_min_age_us", "Memory", "Early reclaim: cold after",
+      "Microseconds memory must stay unused before early reclaim takes it. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.",
+      int(1_000_000, 86_400_000_000), NO, Target::File("/sys/module/damon_reclaim/parameters/min_age"))),
+    root(t("damon.reclaim_quota_bytes", "Memory", "Early reclaim: bytes per second",
+      "Most memory early reclaim may take back each second. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.",
+      int(0, 17_179_869_184), NO, Target::File("/sys/module/damon_reclaim/parameters/quota_sz"))),
+    root(t("damon.reclaim_quota_ms", "Memory", "Early reclaim: time per second",
+      "Milliseconds of CPU time early reclaim may use each second. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.",
+      int(0, 1000), NO, Target::File("/sys/module/damon_reclaim/parameters/quota_ms"))),
+    root(t("damon.reclaim_skip_anon", "Memory", "Early reclaim: files only",
+      "Leaves program memory alone and takes back only file cache. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change.",
+      Kind::Bool, NO, Target::File("/sys/module/damon_reclaim/parameters/skip_anon"))),
+    root(t("damon.reclaim_start_free", "Memory", "Early reclaim: start below",
+      "Free memory in tenths of a percent below which early reclaim starts. Only matters for early reclaim (DAMON). It is read when early reclaim is switched on, so switch that off and on after a change. Must stay between the lower limit (200) and the upper limit (500).",
+      int(0, 1000), NO, Target::File("/sys/module/damon_reclaim/parameters/wmarks_mid"))),
+    root(t("mm.damon_reclaim", "Memory", "DAMON proactive reclaim",
       "DAMON_RECLAIM: a kernel thread watches memory access and reclaims (pages out, to zram or disk swap) regions nobody has touched for 2 minutes, before memory actually runs short, so a game or browser that suddenly needs memory finds it free instead of waiting for reclaim. It is active only while free memory is between about 20 % and 40-50 % of RAM and spends at most 10 ms of CPU per second. A page it took out comes back with a fault on the next access. Off (stock) = reclaim only under real pressure. Background work measured in minutes: never part of a calibration.",
-      Kind::Bool, NO, Target::File("/sys/module/damon_reclaim/parameters/enabled")),
+      Kind::Bool, NO, Target::File("/sys/module/damon_reclaim/parameters/enabled"))),
     t("kernel.numa_promote_rate_limit", "Memory", "numa_balancing_promote_rate_limit_MBps",
       "Memory tiering only: the most MB per second NUMA balancing may promote from the slow memory tier to the fast one (stock 65536). Without a second memory tier, as on this laptop, nothing is promoted and the value changes nothing. Never part of a calibration.",
       int(0, 1_000_000), NO, Target::File("/proc/sys/kernel/numa_balancing_promote_rate_limit_MBps")),
@@ -996,6 +1074,94 @@ pub const TUNABLES: &[Tunable] = &[
     t("mm.swap_vma_readahead", "Memory", "Swap VMA readahead",
       "How the kernel reads ahead when it swaps pages back in: true = per-VMA readahead, which follows the access pattern of each mapping (good when a game or browser touches its memory in strides), false = the older readahead around the swap slot (good for sequential swap layouts). Only matters when the machine actually swaps, including to zram. Used together with vm.page-cluster.",
       Kind::Bool, NO, Target::File("/sys/kernel/mm/swap/vma_ra_enabled")),
+    // Hand-set rows with estimated effects (effects.rs)
+    t("vm.oom_dump_tasks", "Memory", "List tasks when memory runs out",
+      "Writes every task to the kernel log when a program is killed for memory.",
+      Kind::Bool, NO, Target::File("/proc/sys/vm/oom_dump_tasks")),
+    t("vm.vfs_cache_pressure_denom", "Memory", "Fine scale for file name cache",
+      "The number the file name cache pressure is divided by; larger allows values below one percent. Works together with vm.vfs_cache_pressure: the pressure is that number divided by this one.",
+      int(100, 100_000), NO, Target::File("/proc/sys/vm/vfs_cache_pressure_denom")),
+    t("vm.nr_overcommit_hugepages", "Memory", "Extra huge pages on demand",
+      "2 MB pages programs may take beyond the reserved ones, returned after use. Only programs that ask for reserved huge pages use it, such as databases and virtual machines.",
+      int(0, 1_048_576), NO, Target::File("/proc/sys/vm/nr_overcommit_hugepages")),
+    warn(t("vm.nr_hugepages_1g", "Memory", "Reserved 1 GB pages",
+      "Takes whole gigabytes out of normal use for programs that ask for 1 GB pages. Only programs that ask for reserved huge pages use it, such as databases and virtual machines. Works best right after start; later there may be no free gigabyte in one piece.",
+      int(0, 1024), NO, Target::File("/sys/kernel/mm/hugepages/hugepages-1048576kB/nr_hugepages"))),
+    t("vm.hugetlb_optimize_vmemmap", "Memory", "Shrink huge page records",
+      "Frees most of the bookkeeping of reserved huge pages, about 16 MB per GB. Only programs that ask for reserved huge pages use it, such as databases and virtual machines.",
+      Kind::Bool, NO, Target::File("/proc/sys/vm/hugetlb_optimize_vmemmap")),
+    t("fs.dentry_negative", "Memory", "Forget names of deleted files",
+      "Drops a file name from the cache as soon as the file is deleted.",
+      Kind::Bool, NO, Target::File("/proc/sys/fs/dentry-negative")),
+    t("fs.pipe_user_pages_soft", "Memory", "Pipe memory per user",
+      "Pages one user's pipes may hold before new ones get a single page.",
+      int(0, 4_194_304), NO, Target::File("/proc/sys/fs/pipe-user-pages-soft")),
+    t("fs.pipe_max_size", "Memory", "Largest pipe",
+      "Size a program may ask for when it connects two programs. Only programs that ask for a larger pipe use it.",
+      int(65_536, 67_108_864), NO, Target::File("/proc/sys/fs/pipe-max-size")),
+    t("mm.numa_demotion", "Memory", "Move cold pages to slow memory",
+      "Under pressure pages move to slower memory before anything is swapped out. Only with memory of different speeds, for example CXL memory.",
+      Kind::Bool, NO, Target::File("/sys/kernel/mm/numa/demotion_enabled")),
+    t("mm.weighted_interleave_auto", "Memory", "Memory weights by bandwidth",
+      "Spreads pages over the memory nodes by their measured speed. Only with more than one memory node, usually servers with several processors. Only programs that use the weighted interleave policy notice it.",
+      Kind::Bool, NO, Target::File("/sys/kernel/mm/mempolicy/weighted_interleave/auto")),
+    t("thp.shmem_16k", "Memory", "Shared memory in 16 KB pages",
+      "Page size for memory programs share, such as window contents. \"advise\" helps only programs that ask for it; \"always\" can waste much memory.",
+      Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-16kB/shmem_enabled")),
+    t("thp.shmem_32k", "Memory", "Shared memory in 32 KB pages",
+      "Page size for memory programs share, such as window contents. \"advise\" helps only programs that ask for it; \"always\" can waste much memory.",
+      Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-32kB/shmem_enabled")),
+    t("thp.shmem_128k", "Memory", "Shared memory in 128 KB pages",
+      "Page size for memory programs share, such as window contents. \"advise\" helps only programs that ask for it; \"always\" can waste much memory.",
+      Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-128kB/shmem_enabled")),
+    t("thp.shmem_256k", "Memory", "Shared memory in 256 KB pages",
+      "Page size for memory programs share, such as window contents. \"advise\" helps only programs that ask for it; \"always\" can waste much memory.",
+      Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-256kB/shmem_enabled")),
+    t("thp.shmem_512k", "Memory", "Shared memory in 512 KB pages",
+      "Page size for memory programs share, such as window contents. \"advise\" helps only programs that ask for it; \"always\" can waste much memory.",
+      Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-512kB/shmem_enabled")),
+    t("thp.shmem_1m", "Memory", "Shared memory in 1 MB pages",
+      "Page size for memory programs share, such as window contents. \"advise\" helps only programs that ask for it; \"always\" can waste much memory.",
+      Kind::Choice, BR, Target::File("/sys/kernel/mm/transparent_hugepage/hugepages-1024kB/shmem_enabled")),
+    t("mm.ksm_max_page_sharing", "Memory", "KSM: owners per page",
+      "How many places may share one merged page. Only matters while KSM page merging is on. The kernel refuses the change while merged pages exist.",
+      int(2, 65_536), NO, Target::File("/sys/kernel/mm/ksm/max_page_sharing")),
+    t("mm.ksm_merge_across_nodes", "Memory", "KSM: merge across memory nodes",
+      "Merges equal pages also when they sit on different memory nodes. Only matters while KSM page merging is on. The kernel refuses the change while merged pages exist. Only with more than one memory node, usually servers with several processors.",
+      Kind::Bool, NO, Target::File("/sys/kernel/mm/ksm/merge_across_nodes")),
+    t("mm.ksm_chain_prune_ms", "Memory", "KSM: clean-up interval",
+      "How often lists of merged pages are checked for leftovers. Only matters while KSM page merging is on.",
+      int(0, 600_000), NO, Target::File("/sys/kernel/mm/ksm/stable_node_chains_prune_millisecs")),
+    t("mm.ksm_advisor_max_cpu", "Memory", "KSM adviser: most CPU",
+      "Percent of one CPU that merging may use while the adviser is on. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.",
+      int(1, 100), NO, Target::File("/sys/kernel/mm/ksm/advisor_max_cpu")),
+    t("mm.ksm_advisor_target_s", "Memory", "KSM adviser: time per scan",
+      "Seconds in which all candidate pages should be scanned once. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.",
+      int(10, 3600), NO, Target::File("/sys/kernel/mm/ksm/advisor_target_scan_time")),
+    t("mm.ksm_advisor_min_pages", "Memory", "KSM adviser: fewest pages",
+      "Smallest number of pages the adviser scans per round. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.",
+      int(1, 100_000), NO, Target::File("/sys/kernel/mm/ksm/advisor_min_pages_to_scan")),
+    t("mm.ksm_advisor_max_pages", "Memory", "KSM adviser: most pages",
+      "Largest number of pages the adviser scans per round. Only matters while KSM page merging is on. Only while the KSM adviser is set to scan-time.",
+      int(1, 1_000_000), NO, Target::File("/sys/kernel/mm/ksm/advisor_max_pages_to_scan")),
+    root(t("damon.lru_hot_permille", "Memory", "Memory sorting: hot above",
+      "Access rate in tenths of a percent above which memory counts as hot. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.",
+      int(1, 1000), NO, Target::File("/sys/module/damon_lru_sort/parameters/hot_thres_access_freq"))),
+    root(t("damon.lru_cold_age_us", "Memory", "Memory sorting: cold after",
+      "Microseconds without use after which memory counts as cold. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.",
+      int(1_000_000, 86_400_000_000), NO, Target::File("/sys/module/damon_lru_sort/parameters/cold_min_age"))),
+    root(t("damon.lru_quota_ms", "Memory", "Memory sorting: time per second",
+      "Milliseconds of CPU time sorting may use each second. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on.",
+      int(0, 1000), NO, Target::File("/sys/module/damon_lru_sort/parameters/quota_ms"))),
+    root(t("mm.damon_lru_sort", "Memory", "Sort memory by use",
+      "Marks hot and cold memory ahead of time, so the right pages leave when memory runs short. Needs a kernel with DAMON memory sorting. Limits are read when it is switched on. Cannot run together with early reclaim (mm.damon_reclaim).",
+      Kind::Bool, NO, Target::File("/sys/module/damon_lru_sort/parameters/enabled"))),
+    t("zram.writeback_batch", "Memory", "zram: pages written at once",
+      "Pages moved to the backing disk in parallel. Only with a backing disk set up for zram.",
+      int(1, 1024), NO, Target::Glob(&["/sys/block/zram*/writeback_batch_size"])),
+    t("zram.writeback_limit_on", "Memory", "zram: limit writes to disk",
+      "Writes to the backing disk stop when the budget in writeback_limit is used up. Only with a backing disk set up for zram. The budget starts at 0, so writing stops at once unless a program fills writeback_limit.",
+      Kind::Bool, NO, Target::Glob(&["/sys/block/zram*/writeback_limit_enable"])),
     t("net.netdev_budget", "Network", "Receive budget per softirq (packets)",
       "How many packets one network softirq pass may process before yielding the CPU (stock 300). Higher = better throughput under heavy traffic, but other work on that core waits longer; lower = lower latency for everything else, at the risk of dropped packets on a very busy link. Works together with the time budget row below: whichever limit is hit first ends the pass.",
       int(1, 10_000), NO, Target::File("/proc/sys/net/core/netdev_budget")),
@@ -1149,6 +1315,49 @@ pub const TUNABLES: &[Tunable] = &[
     warn(t("irq.nvidia", "Scheduler", "NVIDIA GPU IRQ CPU affinity",
       "Only NVIDIA display-controller MSI interrupts, not all PCI devices in the GPU tree. May be kernel-managed; do not change for a GPU experiencing Xid errors.",
       Kind::Choice, Options::Special, Target::DeviceIrq("nvidia"))),
+    // Hand-set rows with estimated effects (effects.rs)
+    t("kernel.hung_task_timeout_s", "Scheduler", "Stuck task report",
+      "Seconds a task may wait without a sign before the kernel reports it.",
+      int(0, 3600), NO, Target::File("/proc/sys/kernel/hung_task_timeout_secs")),
+    t("kernel.hung_task_check_s", "Scheduler", "Stuck task check interval",
+      "How often all tasks are looked at; 0 uses the report time above.",
+      int(0, 3600), NO, Target::File("/proc/sys/kernel/hung_task_check_interval_secs")),
+    warn(t("kernel.soft_watchdog", "Scheduler", "Soft lockup watchdog",
+      "Reports a CPU that ran kernel code for too long without a break. Has no effect while the watchdog as a whole (kernel.watchdog) is off.",
+      Kind::Bool, NO, Target::File("/proc/sys/kernel/soft_watchdog"))),
+    t("kernel.task_delayacct", "Scheduler", "Per-task wait accounting",
+      "Records how long each task waited for the disk, memory and CPU. Counts for tasks started after the change.",
+      Kind::Bool, NO, Target::File("/proc/sys/kernel/task_delayacct")),
+    t("kernel.bpf_stats", "Scheduler", "BPF run time counters",
+      "Measures how long every BPF program runs.",
+      Kind::Bool, NO, Target::File("/proc/sys/kernel/bpf_stats_enabled")),
+    warn(t("kernel.sched_rt_period_us", "Scheduler", "Real-time period",
+      "Length of the period in which real-time tasks may use their share. Must not be shorter than the real-time run time; set that row first when you lower it.",
+      int(1000, 10_000_000), NO, Target::File("/proc/sys/kernel/sched_rt_period_us"))),
+    t("kernel.rcu_first_fqs", "Scheduler", "RCU: first check",
+      "Timer ticks before the kernel first asks idle CPUs to finish a memory clean-up round. One tick is 1 to 10 ms depending on the kernel; the stock value depends on it and on the number of CPUs. Matters little while expedited RCU is on.",
+      int(0, 1000), NO, Target::File("/sys/module/rcutree/parameters/jiffies_till_first_fqs")),
+    t("kernel.rcu_next_fqs", "Scheduler", "RCU: later checks",
+      "Timer ticks between the later checks of the same round. One tick is 1 to 10 ms depending on the kernel; the stock value depends on it and on the number of CPUs. Matters little while expedited RCU is on.",
+      int(1, 1000), NO, Target::File("/sys/module/rcutree/parameters/jiffies_till_next_fqs")),
+    t("kernel.rcu_wake_from_gp", "Scheduler", "RCU: wake waiters directly",
+      "The thread that ends a clean-up round wakes the waiting tasks itself. Stock is on since Linux 6.18; older kernels decide themselves. Matters little while expedited RCU is on.",
+      Kind::Bool, NO, Target::File("/sys/module/rcutree/parameters/rcu_normal_wake_from_gp")),
+    t("wq.cpu_intensive_us", "Scheduler", "Long kernel jobs step aside",
+      "A kernel job that runs longer than this no longer holds up the other jobs of its CPU.",
+      int(0, 1_000_000), NO, Target::File("/sys/module/workqueue/parameters/cpu_intensive_thresh_us")),
+    t("wq.writeback_nice", "Scheduler", "Priority of disk writeback",
+      "Nice value of the threads that write cached data to disk.",
+      int(-20, 19), NO, Target::File("/sys/devices/virtual/workqueue/writeback/nice")),
+    t("wq.writeback_strict", "Scheduler", "Keep writeback in its cache group",
+      "Writeback threads may not leave the cores that share a cache with the writer. Only differs on processors with more than one last level cache.",
+      Kind::Bool, NO, Target::File("/sys/devices/virtual/workqueue/writeback/affinity_strict")),
+    dbg(t("sched.feat_rt_push_ipi", "Scheduler", "Real-time tasks: ask by interrupt",
+      "A free CPU asks a busy one to push a waiting real-time task, instead of taking its lock. Only matters for real-time tasks, such as audio servers. Matters most on processors with many cores.",
+      Kind::Bool, NO, Target::SchedFeature("RT_PUSH_IPI"))),
+    warn(dbg(t("sched.feat_rt_runtime_share", "Scheduler", "Real-time tasks: borrow time",
+      "A CPU may borrow unused real-time share from the others. Only matters for real-time tasks, such as audio servers.",
+      Kind::Bool, NO, Target::SchedFeature("RT_RUNTIME_SHARE")))),
     t("net.rps_cpus", "Network", "NIC RX steering (RPS)",
       "CPU mask for each physical NIC receive queue. Disabled by default on many multi-queue NICs; direct RPS to a separate CCD only if IRQ placement warrants it. RPS uses a hex CPU mask.",
       Kind::Choice, Options::Special, Target::NetQueueMask("rps_cpus")),
@@ -1278,6 +1487,217 @@ pub const TUNABLES: &[Tunable] = &[
     t("btrfs.discard_max_size", "Storage", "btrfs async discard max size (bytes)",
       "Largest single TRIM request btrfs async discard sends (default 64 MiB). Smaller = each TRIM occupies the drive for less time (shorter latency spikes for reads behind it), more requests in total.",
       int(4096, 1_073_741_824), NO, Target::BtrfsDiscard("max_discard_size")),
+    // Hand-set rows with estimated effects (effects.rs)
+    t("disk.bdi_strict_limit", "Storage", "Dirty limit per disk at once",
+      "Holds each disk to its own share of unwritten data, so a slow USB stick cannot fill memory.",
+      Kind::Bool, NO, Target::Glob(&["/sys/class/bdi/*/strict_limit"])),
+    t("disk.bdi_max_ratio", "Storage", "Most dirty data per disk",
+      "Percent of the allowance for unwritten data one disk may use. Only binding when unwritten data nears the limit or the strict limit is on.",
+      int(1, 100), NO, Target::Glob(&["/sys/class/bdi/*/max_ratio"])),
+    t("disk.dl_front_merges", "Storage", "mq-deadline: join in front",
+      "Checks whether a new request fits in front of a waiting one. Only while the disk uses mq-deadline.",
+      Kind::Bool, NO, Target::PerBlock("iosched/front_merges")),
+    t("disk.dl_prio_aging_ms", "Storage", "mq-deadline: patience of low priority",
+      "Milliseconds a low priority request waits before it goes ahead of high ones. Only while the disk uses mq-deadline.",
+      int(0, 600_000), NO, Target::PerBlock("iosched/prio_aging_expire")),
+    t("disk.bfq_back_seek_max", "Storage", "BFQ: largest step back",
+      "KB the head may go back when BFQ picks the next request. Only while the disk uses BFQ. Only matters for hard disks with moving heads.",
+      int(0, 1_048_576), NO, Target::PerBlock("iosched/back_seek_max")),
+    t("disk.bfq_back_seek_penalty", "Storage", "BFQ: price of a step back",
+      "How many times dearer a step back counts than a step forward. Only while the disk uses BFQ. Only matters for hard disks with moving heads.",
+      int(1, 100), NO, Target::PerBlock("iosched/back_seek_penalty")),
+    t("disk.bfq_fifo_sync_ms", "Storage", "BFQ: longest wait for reads",
+      "Milliseconds until a waiting read goes first. Only while the disk uses BFQ.",
+      int(1, 60_000), NO, Target::PerBlock("iosched/fifo_expire_sync")),
+    t("disk.bfq_fifo_async_ms", "Storage", "BFQ: longest wait for writes",
+      "Milliseconds until a waiting background write goes first. Only while the disk uses BFQ.",
+      int(1, 60_000), NO, Target::PerBlock("iosched/fifo_expire_async")),
+    t("disk.bfq_timeout_sync_ms", "Storage", "BFQ: longest turn",
+      "Milliseconds one program may keep the disk to itself. Only while the disk uses BFQ.",
+      int(1, 10_000), NO, Target::PerBlock("iosched/timeout_sync")),
+    t("disk.bfq_max_budget", "Storage", "BFQ: data per turn",
+      "Sectors one program may read or write per turn; 0 lets BFQ measure the disk. Only while the disk uses BFQ.",
+      int(0, 1_048_576), NO, Target::PerBlock("iosched/max_budget")),
+    t("disk.bfq_strict", "Storage", "BFQ: strict shares",
+      "Always waits for the next request of the same program and sends one at a time. Only while the disk uses BFQ.",
+      Kind::Bool, NO, Target::PerBlock("iosched/strict_guarantees")),
+    t("disk.iostats_passthrough", "Storage", "Count direct commands too",
+      "Includes commands that programs send straight to the drive in the statistics. Needs a recent kernel.",
+      Kind::Bool, NO, Target::PerBlock("iostats_passthrough")),
+    t("disk.sata_queue_depth", "Storage", "SATA and SCSI queue depth",
+      "Commands the drive may work on at the same time. SATA, SAS and USB (UAS) disks only. SATA drives take at most 32.",
+      int(1, 256), NO, Target::Glob(&["/sys/block/sd*/device/queue_depth"])),
+    t("disk.sata_ramp_up_ms", "Storage", "Queue recovery time",
+      "Milliseconds before the queue grows again after the drive said it was full. SATA, SAS and USB (UAS) disks only.",
+      int(0, 600_000), NO, Target::Glob(&["/sys/block/sd*/device/queue_ramp_up_period"])),
+    warn(t("disk.scsi_eh_timeout_s", "Storage", "Wait for each repair step",
+      "Seconds each recovery command may take when a drive stops answering. SATA, SAS and USB (UAS) disks only.",
+      int(1, 120), NO, Target::Glob(&["/sys/block/sd*/device/eh_timeout"]))),
+    t("disk.sata_ncq_prio", "Storage", "SATA priority commands",
+      "Tells the drive which requests come from high priority programs. Only for SATA drives with NCQ priority; others refuse it.",
+      Kind::Bool, NO, Target::Glob(&["/sys/block/sd*/device/ncq_prio_enable"])),
+    t("disk.sata_devslp_ms", "Storage", "SATA deep sleep after",
+      "Milliseconds a drive must be idle before it may enter device sleep. Only for SATA drives with device sleep. Read when the link sleep policy is set, so set the SATA link power row after it.",
+      int(10, 10_000), NO, Target::File("/sys/module/libahci/parameters/devslp_idle_timeout")),
+    t("nvme.poll_queues", "Storage", "NVMe polling queues",
+      "Queues without interrupts for programs that ask for polling. Read when the controller starts; it counts after the next restart of the drive. Only programs that poll, such as fio with hipri, gain.",
+      int(0, 256), NO, Target::File("/sys/module/nvme/parameters/poll_queues")),
+    t("nvme.write_queues", "Storage", "NVMe queues for writes only",
+      "Separates writes from reads, so a big copy does not hold reads up. Read when the controller starts; it counts after the next restart of the drive.",
+      int(0, 256), NO, Target::File("/sys/module/nvme/parameters/write_queues")),
+    t("nvme.sgl_threshold", "Storage", "NVMe scatter list from",
+      "Request pieces of this average size and up are described by one entry instead of one per page. Whether this is quicker depends on the drive.",
+      int(0, 1_048_576), NO, Target::File("/sys/module/nvme/parameters/sgl_threshold")),
+    t("nvme.iopolicy", "Storage", "NVMe path choice",
+      "How requests spread over several paths to the same drive. Only for drives reached over several paths.",
+      Kind::Choice, Options::Fixed(&["numa", "round-robin", "queue-depth"]), Target::Glob(&["/sys/class/nvme-subsystem/*/iopolicy"])),
+    t("raid.stripe_cache", "Storage", "RAID 5/6 stripe cache",
+      "Stripes kept in memory while writes are gathered; memory is this × 4 KB × disks. Only for Linux software RAID 4, 5 and 6.",
+      int(17, 32_768), NO, Target::Glob(&["/sys/block/md*/md/stripe_cache_size"])),
+    t("raid.group_threads", "Storage", "RAID 5/6 worker threads",
+      "Threads per CPU group that calculate parity. Only for Linux software RAID 4, 5 and 6.",
+      int(0, 256), NO, Target::Glob(&["/sys/block/md*/md/group_thread_cnt"])),
+    t("raid.preread_bypass", "Storage", "RAID 5/6: full stripes first",
+      "How often a full stripe may overtake one that needs reading first. Only for Linux software RAID 4, 5 and 6.",
+      int(0, 32_768), NO, Target::Glob(&["/sys/block/md*/md/preread_bypass_threshold"])),
+    t("raid.skip_copy", "Storage", "RAID 5/6: write without copying",
+      "Writes full pages straight from the program's cache. Only for Linux software RAID 4, 5 and 6.",
+      Kind::Bool, NO, Target::Glob(&["/sys/block/md*/md/skip_copy"])),
+    t("raid.sync_min_kbps", "Storage", "RAID rebuild: least speed",
+      "KB/s per disk a rebuild keeps even while programs use the array. Only for Linux software RAID.",
+      int(0, 10_000_000), NO, Target::File("/proc/sys/dev/raid/speed_limit_min")),
+    t("raid.sync_max_kbps", "Storage", "RAID rebuild: most speed",
+      "KB/s per disk a rebuild may reach while the array is idle. Only for Linux software RAID.",
+      int(1000, 100_000_000), NO, Target::File("/proc/sys/dev/raid/speed_limit_max")),
+    t("crypt.max_read", "Storage", "Encryption: largest read",
+      "Bytes above which an encrypted read is split over the CPUs; 0 means 128 KB. Only for disks encrypted with dm-crypt (LUKS).",
+      int(0, 1_048_576), NO, Target::File("/sys/module/dm_crypt/parameters/max_read_size")),
+    t("crypt.max_write", "Storage", "Encryption: largest write",
+      "Bytes above which an encrypted write is split over the CPUs; 0 means 128 KB. Only for disks encrypted with dm-crypt (LUKS).",
+      int(0, 1_048_576), NO, Target::File("/sys/module/dm_crypt/parameters/max_write_size")),
+    t("fs.ext4_inode_readahead", "Storage", "ext4: file records read ahead",
+      "Blocks of file records read together with the one asked for. ext4 volumes only.",
+      Kind::Choice, Options::Fixed(&["0", "8", "16", "32", "64", "128", "256"]), Target::Glob(&["/sys/fs/ext4/*/inode_readahead_blks"])),
+    t("fs.ext4_stream_req", "Storage", "ext4: small file limit",
+      "Files below this many blocks are packed close together. ext4 volumes only.",
+      int(0, 65_536), NO, Target::Glob(&["/sys/fs/ext4/*/mb_stream_req"])),
+    t("fs.ext4_group_prealloc", "Storage", "ext4: space set aside for small files",
+      "Blocks reserved per CPU for small files. ext4 volumes only.",
+      int(1, 32_768), NO, Target::Glob(&["/sys/fs/ext4/*/mb_group_prealloc"])),
+    t("fs.ext4_max_to_scan", "Storage", "ext4: longest search for space",
+      "Free areas looked at before ext4 takes the best one. ext4 volumes only.",
+      int(1, 10_000), NO, Target::Glob(&["/sys/fs/ext4/*/mb_max_to_scan"])),
+    t("fs.ext4_min_to_scan", "Storage", "ext4: shortest search for space",
+      "Free areas ext4 looks at even after it found a fitting one. ext4 volumes only.",
+      int(1, 10_000), NO, Target::Glob(&["/sys/fs/ext4/*/mb_min_to_scan"])),
+    t("fs.ext4_linear_groups", "Storage", "ext4: groups searched in order",
+      "Block groups tried one after another before ext4 jumps to the best one. ext4 volumes only. Only matters for hard disks with moving heads.",
+      int(0, 4096), NO, Target::Glob(&["/sys/fs/ext4/*/mb_max_linear_groups"])),
+    t("fs.ext4_prefetch", "Storage", "ext4: free space maps read ahead",
+      "Block groups whose maps are read in advance while searching for space. ext4 volumes only.",
+      int(0, 4096), NO, Target::Glob(&["/sys/fs/ext4/*/mb_prefetch"])),
+    t("fs.ext4_zeroout_kb", "Storage", "ext4: fill gaps with zeros",
+      "Gaps up to this size are written as zeros instead of splitting the file's map. ext4 volumes only.",
+      int(0, 4096), NO, Target::Glob(&["/sys/fs/ext4/*/extent_max_zeroout_kb"])),
+    t("fs.ext4_sb_update_s", "Storage", "ext4: statistics write interval",
+      "Seconds between writes of the volume statistics. ext4 volumes only. Needs a recent kernel.",
+      int(0, 86_400), NO, Target::Glob(&["/sys/fs/ext4/*/sb_update_sec"])),
+    t("fs.xfs_syncd_cs", "Storage", "XFS: metadata write interval",
+      "Hundredths of a second between background writes of file records. XFS volumes only.",
+      int(100, 720_000), NO, Target::File("/proc/sys/fs/xfs/xfssyncd_centisecs")),
+    t("fs.xfs_prealloc_s", "Storage", "XFS: keep spare space",
+      "Seconds space set aside behind growing files is kept. XFS volumes only.",
+      int(1, 86_400), NO, Target::File("/proc/sys/fs/xfs/speculative_prealloc_lifetime")),
+    warn(t("fs.btrfs_reclaim_pct", "Storage", "btrfs: tidy half-empty areas",
+      "Percent of use below which a data area is moved together in the background. btrfs volumes only. The kernel refuses a value while \"tidy only when needed\" is on.",
+      int(0, 100), NO, Target::Glob(&["/sys/fs/btrfs/*/allocation/data/bg_reclaim_threshold"]))),
+    t("fs.btrfs_dynamic_reclaim", "Storage", "btrfs: tidy only when needed",
+      "btrfs picks the limit itself and tidies only when free space runs short. btrfs volumes only. Needs Linux 6.11 or newer.",
+      Kind::Bool, NO, Target::Glob(&["/sys/fs/btrfs/*/allocation/data/dynamic_reclaim"])),
+    t("fs.btrfs_periodic_reclaim", "Storage", "btrfs: tidy on a schedule",
+      "Tidies during regular background work instead of when files are deleted. btrfs volumes only. Needs Linux 6.11 or newer.",
+      Kind::Bool, NO, Target::Glob(&["/sys/fs/btrfs/*/allocation/data/periodic_reclaim"])),
+    t("fs.btrfs_read_policy", "Storage", "btrfs: which copy is read",
+      "How reads spread over the disks of a mirrored volume. btrfs volumes only. More than \"pid\" is offered only by kernels with experimental btrfs features.",
+      Kind::Choice, BR, Target::Glob(&["/sys/fs/btrfs/*/read_policy"])),
+    t("fs.btrfs_scrub_max", "Storage", "btrfs: check speed limit",
+      "Bytes per second a scrub may read from each disk. btrfs volumes only. Only matters while a scrub runs.",
+      int(0, 10_737_418_240), NO, Target::Glob(&["/sys/fs/btrfs/*/devinfo/*/scrub_speed_max"])),
+    t("fs.f2fs_ram_thresh", "Storage", "F2FS: memory for records",
+      "Share of memory F2FS may use for file and block records. F2FS volumes only.",
+      int(1, 100), NO, Target::F2fsAll("ram_thresh")),
+    t("fs.f2fs_dirty_nats", "Storage", "F2FS: unsaved block records",
+      "Percent of changed block records that starts a write. F2FS volumes only.",
+      int(1, 100), NO, Target::F2fsAll("dirty_nats_ratio")),
+    t("fs.f2fs_min_fsync", "Storage", "F2FS: small saves in place",
+      "A save with at most this many blocks overwrites them where they are. F2FS volumes only. Only while the volume writes in place on fsync, which is the stock mode.",
+      int(0, 512), NO, Target::F2fsAll("min_fsync_blocks")),
+    t("fs.f2fs_victim_search", "Storage", "F2FS: search before cleaning",
+      "Areas compared before one is chosen to be cleaned. F2FS volumes only.",
+      int(1, 65_536), NO, Target::F2fsAll("max_victim_search")),
+    t("fs.f2fs_idle_s", "Storage", "F2FS: idle after",
+      "Quiet seconds before F2FS starts housekeeping. F2FS volumes only.",
+      int(1, 3600), NO, Target::F2fsAll("idle_interval")),
+    t("fs.f2fs_no_gc_sleep_ms", "Storage", "F2FS: rest when clean",
+      "Milliseconds the cleaner sleeps when there is nothing to clean. F2FS volumes only.",
+      int(1000, 3_600_000), NO, Target::F2fsAll("gc_no_gc_sleep_time")),
+    t("fs.f2fs_discard_batch", "Storage", "F2FS: discards per round",
+      "Discard commands sent in one round. F2FS volumes only. Only when the volume is mounted with discard.",
+      int(1, 1024), NO, Target::F2fsAll("max_discard_request")),
+    t("fs.f2fs_discard_gran", "Storage", "F2FS: smallest discard",
+      "Free areas below this many 4 KB blocks are not reported to the drive. F2FS volumes only. Only when the volume is mounted with discard.",
+      int(1, 512), NO, Target::F2fsAll("discard_granularity")),
+    t("fs.f2fs_discard_io_aware", "Storage", "F2FS: discard only when quiet",
+      "Holds discards back while programs read or write. F2FS volumes only. Only when the volume is mounted with discard.",
+      Kind::Bool, NO, Target::F2fsAll("discard_io_aware")),
+    t("fs.f2fs_discard_min_ms", "Storage", "F2FS: shortest discard pause",
+      "Milliseconds between rounds while discards wait. F2FS volumes only. Only when the volume is mounted with discard.",
+      int(1, 60_000), NO, Target::F2fsAll("min_discard_issue_time")),
+    t("fs.f2fs_discard_mid_ms", "Storage", "F2FS: pause while busy",
+      "Milliseconds until the next try when the disk was busy. F2FS volumes only. Only when the volume is mounted with discard.",
+      int(1, 600_000), NO, Target::F2fsAll("mid_discard_issue_time")),
+    t("fs.f2fs_discard_max_ms", "Storage", "F2FS: longest discard pause",
+      "Milliseconds between looks when nothing waits. F2FS volumes only. Only when the volume is mounted with discard.",
+      int(1000, 3_600_000), NO, Target::F2fsAll("max_discard_issue_time")),
+    t("fs.f2fs_discard_urgent", "Storage", "F2FS: hurry when full",
+      "Percent of use above which discards go out without waiting. F2FS volumes only. Only when the volume is mounted with discard.",
+      int(1, 100), NO, Target::F2fsAll("discard_urgent_util")),
+    t("fs.f2fs_umount_discard_s", "Storage", "F2FS: discards at shutdown",
+      "Seconds shutdown may wait for remaining discards. F2FS volumes only. Only when the volume is mounted with discard.",
+      int(0, 60), NO, Target::F2fsAll("umount_discard_timeout")),
+    t("fs.f2fs_seq_ra", "Storage", "F2FS: read-ahead for streams",
+      "Read-ahead is multiplied by this for files a program reads from start to end. F2FS volumes only. Only for programs that announce sequential reading.",
+      int(2, 256), NO, Target::F2fsAll("seq_file_ra_mul")),
+    t("fs.f2fs_wb_dirty", "Storage", "F2FS: metadata write limit",
+      "Changed metadata pages that start a background write. F2FS volumes only. Needs Linux 7.4 or newer.",
+      int(0, 1_048_576), NO, Target::F2fsAll("cache_wb_dirty_threshold")),
+    t("fuse.max_bgreq", "Storage", "FUSE: background requests",
+      "Requests a FUSE file system such as sshfs or ntfs-3g may have under way. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change.",
+      int(12, 65_535), NO, Target::File("/sys/module/fuse/parameters/max_user_bgreq")),
+    t("fuse.congestion", "Storage", "FUSE: slow down from",
+      "Background requests at which the kernel holds back new writes. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change.",
+      int(9, 65_535), NO, Target::File("/sys/module/fuse/parameters/max_user_congthresh")),
+    t("fuse.uring", "Storage", "FUSE: io_uring link",
+      "Lets FUSE programs that support it talk to the kernel over io_uring. Only for file systems that run as a program (FUSE). Counts for shares and file systems mounted after the change. Needs Linux 6.14 or newer.",
+      Kind::Bool, NO, Target::File("/sys/module/fuse/parameters/enable_uring")),
+    t("smb.dir_cache_s", "Storage", "SMB: folder list cache",
+      "Seconds a folder of a network share is kept in memory. Only for Windows or Samba shares.",
+      int(0, 65_000), NO, Target::File("/sys/module/cifs/parameters/dir_cache_timeout")),
+    t("smb.oplocks", "Storage", "SMB: cache open files",
+      "Lets this computer keep files of a share in memory while nobody else changes them. Only for Windows or Samba shares. Counts for shares and file systems mounted after the change.",
+      Kind::Bool, NO, Target::File("/sys/module/cifs/parameters/enable_oplocks")),
+    t("nfs.congestion_kb", "Storage", "NFS: data on the way",
+      "KB of writes that may be under way before NFS holds programs back. Only for NFS shares.",
+      int(1024, 1_048_576), NO, Target::File("/proc/sys/fs/nfs/nfs_congestion_kb")),
+    t("nfs.max_slots", "Storage", "NFS 4: requests at once",
+      "Requests one NFS 4.1 connection may have under way. Only for NFS shares. Counts for shares and file systems mounted after the change.",
+      int(1, 1024), NO, Target::File("/sys/module/nfs/parameters/max_session_slots")),
+    t("nfs.delegations", "Storage", "NFS 4: files kept locally",
+      "Files the server may leave in this computer's care. Only for NFS shares.",
+      int(16, 1_000_000), NO, Target::File("/sys/module/nfsv4/parameters/delegation_watermark")),
+    t("sunrpc.tcp_max_slots", "Storage", "NFS 3: requests at once",
+      "Requests one NFS connection may have under way at most. Only for NFS shares. Counts for shares and file systems mounted after the change.",
+      int(2, 65_536), NO, Target::File("/proc/sys/sunrpc/tcp_max_slot_table_entries")),
     // ── Network ───────────────────────────────────────────────────────────
     t("net.tcp_congestion", "Network", "TCP congestion control",
       "Algorithm that decides how fast TCP sends. cubic (default) backs off on packet loss, so a lossy Wi-Fi link or a busy uplink makes it swing between too fast and too slow - visible as latency spikes in online games and uneven downloads. bbr models the path's bandwidth and round-trip time instead and keeps queues short: steadier latency and better throughput on Wi-Fi and long routes. bbr is loaded on demand (tcp_bbr module). Only affects new connections.",
@@ -1318,6 +1738,187 @@ pub const TUNABLES: &[Tunable] = &[
     t("net.napi_threaded", "Network", "Threaded NAPI",
       "Per network interface: receive processing (NAPI) runs in its own napi/<if>-<n> kernel threads instead of as softirq on whatever CPU took the interrupt (default 0). Threads are scheduled like any other task: the game CPU partition (soft park) moves them off the game's CCD by itself, so network work stops stealing time from game threads there. Interfaces whose driver cannot do it refuse the write.",
       int(0, 1), NO, Target::NetIf("threaded")),
+    // Hand-set rows with estimated effects (effects.rs)
+    t("net.rmem_default", "Network", "Default receive buffer",
+      "Receive buffer a UDP or raw socket gets when the program sets none. Counts for sockets opened after the change.",
+      int(4096, 16_777_216), NO, Target::File("/proc/sys/net/core/rmem_default")),
+    t("net.wmem_default", "Network", "Default send buffer",
+      "Send buffer a UDP or raw socket gets when the program sets none. Counts for sockets opened after the change.",
+      int(4608, 16_777_216), NO, Target::File("/proc/sys/net/core/wmem_default")),
+    t("net.optmem_max", "Network", "Socket option memory",
+      "Memory per socket for options and zero-copy bookkeeping. Only programs that send without copying use much of it.",
+      int(20_480, 4_194_304), NO, Target::File("/proc/sys/net/core/optmem_max")),
+    t("net.high_order_alloc_disable", "Network", "Small network pages only",
+      "Builds packets from single pages instead of 32 KB blocks.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/core/high_order_alloc_disable")),
+    t("net.mem_pcpu_rsv", "Network", "Per-CPU network memory reserve",
+      "Pages each CPU may charge for sockets before touching the shared counter. Matters most on processors with many cores.",
+      int(1, 16_384), NO, Target::File("/proc/sys/net/core/mem_pcpu_rsv")),
+    t("net.netdev_tstamp_prequeue", "Network", "Stamp packets on arrival",
+      "Takes the receive time before the packet is spread to another CPU. Only matters while RPS spreads packets over CPUs.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/core/netdev_tstamp_prequeue")),
+    t("net.txrehash", "Network", "New path after a timeout",
+      "TCP picks a new flow hash when a connection stalls, which can route around a bad path. Only helps where the network has several paths.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/core/txrehash")),
+    t("net.txq_reselection_ms", "Network", "Send queue change interval",
+      "How often a busy connection may move to the send queue of the CPU it runs on now. Only matters with a network card that has several send queues.",
+      int(0, 60_000), NO, Target::File("/proc/sys/net/core/txq_reselection_ms")),
+    t("net.qdisc_max_burst", "Network", "Packets waiting for the queue",
+      "Packets that may wait in front of the queue discipline before they are dropped. Only matters when many CPUs send through one card at once.",
+      int(64, 65_536), NO, Target::File("/proc/sys/net/core/qdisc_max_burst")),
+    t("net.udp_rmem_min", "Network", "Guaranteed UDP receive buffer",
+      "Receive memory every UDP socket keeps even when memory is short. Only matters while network memory is short.",
+      int(4096, 1_048_576), NO, Target::File("/proc/sys/net/ipv4/udp_rmem_min")),
+    t("net.unix_max_dgram_qlen", "Network", "Local message queue",
+      "Messages a local datagram socket holds before the sender waits. Counts for sockets opened after the change.",
+      int(1, 4096), NO, Target::File("/proc/sys/net/unix/max_dgram_qlen")),
+    t("net.bql_limit_max", "Network", "Bytes queued in the network card",
+      "Upper limit for the data the kernel hands to the card at once. Wired cards only; most Wi-Fi drivers do not use it. Lower it only on a slow link: on a fast one it costs speed.",
+      int(3000, 1_879_048_192), NO, Target::NetQueueAttr("byte_queue_limits/limit_max")),
+    warn(t("net.bridge_nf_iptables", "Network", "Firewall on bridged traffic",
+      "Sends packets that only cross a bridge through iptables too. Shown only while the br_netfilter module is loaded, usually by Docker or Kubernetes.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/bridge/bridge-nf-call-iptables"))),
+    t("net.somaxconn", "Network", "Accept queue limit",
+      "Finished connections that may wait until a server program accepts them. Only for a computer that others connect to. Counts for sockets opened after the change.",
+      int(128, 65_535), NO, Target::File("/proc/sys/net/core/somaxconn")),
+    t("net.tcp_max_syn_backlog", "Network", "Half-open connection queue",
+      "Connections a server keeps while the handshake is not finished. Only for a computer that others connect to. Counts for sockets opened after the change. The kernel picks the stock value from the amount of memory.",
+      int(128, 65_536), NO, Target::File("/proc/sys/net/ipv4/tcp_max_syn_backlog")),
+    t("net.tcp_synack_retries", "Network", "Answers to a new connection",
+      "How often a server repeats its answer to a client that went silent. Only for a computer that others connect to.",
+      int(0, 10), NO, Target::File("/proc/sys/net/ipv4/tcp_synack_retries")),
+    t("net.tcp_timestamps", "Network", "TCP timestamps",
+      "Lets TCP measure delay exactly and recognise old packets; 2 leaves out the random offset. Counts for connections opened after the change.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2"]), Target::File("/proc/sys/net/ipv4/tcp_timestamps")),
+    t("net.tcp_sack", "Network", "Selective acknowledgements",
+      "Tells the sender which packets are missing, so only those are sent again. Counts for connections opened after the change.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_sack")),
+    t("net.tcp_dsack", "Network", "Duplicate reports",
+      "Tells the sender about packets that arrived twice, so it can undo a needless slow-down. Shows on lines that lose packets, such as Wi-Fi and mobile.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_dsack")),
+    t("net.tcp_early_retrans", "Network", "Early repeat of the last packet",
+      "Sends the end of a transfer again soon instead of waiting for the long timeout. Shows on lines that lose packets, such as Wi-Fi and mobile.",
+      Kind::Choice, Options::Fixed(&["0", "3"]), Target::File("/proc/sys/net/ipv4/tcp_early_retrans")),
+    t("net.tcp_recovery", "Network", "Loss detection mode",
+      "How TCP tells lost packets from reordered ones; 3 keeps the reordering window fixed, 5 ignores duplicate acknowledgements. Shows on lines that lose packets, such as Wi-Fi and mobile.",
+      Kind::Choice, Options::Fixed(&["1", "3", "5", "7"]), Target::File("/proc/sys/net/ipv4/tcp_recovery")),
+    t("net.tcp_frto", "Network", "False timeout detection",
+      "Notices when a timeout came from a short delay and not from a loss. Shows on lines that lose packets, such as Wi-Fi and mobile.",
+      Kind::Choice, Options::Fixed(&["0", "2"]), Target::File("/proc/sys/net/ipv4/tcp_frto")),
+    t("net.tcp_thin_linear_timeouts", "Network", "Quick repeats for small streams",
+      "Connections with little traffic, such as games and SSH, repeat a lost packet at a steady pace six times. Shows on lines that lose packets, such as Wi-Fi and mobile.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_thin_linear_timeouts")),
+    t("net.tcp_syn_linear_timeouts", "Network", "Quick connection attempts",
+      "First attempts of a new connection that come one second apart before the wait doubles. Shows on lines that lose packets, such as Wi-Fi and mobile.",
+      int(0, 127), NO, Target::File("/proc/sys/net/ipv4/tcp_syn_linear_timeouts")),
+    t("net.tcp_syn_retries", "Network", "Connection attempts",
+      "How often a new connection is tried before the program gets an error.",
+      int(1, 127), NO, Target::File("/proc/sys/net/ipv4/tcp_syn_retries")),
+    t("net.tcp_retries2", "Network", "Patience with a dead connection",
+      "How often data is repeated before an open connection is given up, about 15 minutes with 15.",
+      int(3, 100), NO, Target::File("/proc/sys/net/ipv4/tcp_retries2")),
+    t("net.tcp_rto_max_ms", "Network", "Longest wait between repeats",
+      "Limits how long TCP waits before the next attempt while the link is down. Counts for connections opened after the change. Needs Linux 6.15 or newer. A shorter wait also means the attempts run out sooner; the connection is still kept as long as the patience setting says.",
+      int(1000, 120_000), NO, Target::File("/proc/sys/net/ipv4/tcp_rto_max_ms")),
+    t("net.tcp_reordering", "Network", "Allowed reordering at start",
+      "Packets that may arrive out of order before TCP assumes a loss. Only matters where packets arrive out of order.",
+      int(3, 127), NO, Target::File("/proc/sys/net/ipv4/tcp_reordering")),
+    t("net.tcp_max_reordering", "Network", "Allowed reordering at most",
+      "How far TCP may raise the reordering limit by itself. Only matters where packets arrive out of order.",
+      int(3, 10_000), NO, Target::File("/proc/sys/net/ipv4/tcp_max_reordering")),
+    t("net.tcp_min_rtt_wlen", "Network", "Memory of the lowest delay",
+      "Seconds the lowest delay of a connection counts as its base value. Matters mostly when the same computer moves between networks.",
+      int(0, 86_400), NO, Target::File("/proc/sys/net/ipv4/tcp_min_rtt_wlen")),
+    t("net.tcp_shrink_window", "Network", "Allow window to shrink",
+      "Takes back receive space already promised when memory runs short. Only matters while network memory is short.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_shrink_window")),
+    t("net.tcp_no_metrics_save", "Network", "Forget old connection speed",
+      "Starts every connection fresh instead of using what the last one to that address learned. Matters mostly when the same computer moves between networks.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_no_metrics_save")),
+    t("net.tcp_no_ssthresh_metrics_save", "Network", "Forget the old speed limit",
+      "Does not carry the slow-start limit of an old connection over to a new one.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_no_ssthresh_metrics_save")),
+    t("net.tcp_tw_reuse", "Network", "Reuse closed ports",
+      "Lets a new outgoing connection take a port that is still waiting after closing; 2 only inside this computer. Only matters with thousands of short connections.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2"]), Target::File("/proc/sys/net/ipv4/tcp_tw_reuse")),
+    t("net.tcp_retrans_collapse", "Network", "Merge repeated packets",
+      "Joins small packets when they have to be sent again. Shows on lines that lose packets, such as Wi-Fi and mobile.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_retrans_collapse")),
+    t("net.tcp_fastopen_blackhole_s", "Network", "Fast Open pause after trouble",
+      "Seconds Fast Open stays off after a network seems to swallow its packets. Only matters while TCP Fast Open is on.",
+      int(0, 86_400), NO, Target::File("/proc/sys/net/ipv4/tcp_fastopen_blackhole_timeout_sec")),
+    t("net.tcp_ecn_fallback", "Network", "Retry without ECN",
+      "Tries again without ECN when a network drops the first packets. Only matters while ECN is requested (tcp_ecn is 1).",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_ecn_fallback")),
+    t("net.tcp_base_mss", "Network", "First probe size",
+      "Packet size path probing starts from. Only matters while path probing (net.tcp_mtu_probing) is on.",
+      int(512, 65_535), NO, Target::File("/proc/sys/net/ipv4/tcp_base_mss")),
+    t("net.tcp_probe_interval", "Network", "Time between size probes",
+      "Seconds until path probing tries a larger packet again. Only matters while path probing (net.tcp_mtu_probing) is on.",
+      int(10, 86_400), NO, Target::File("/proc/sys/net/ipv4/tcp_probe_interval")),
+    t("net.ip_early_demux", "Network", "Early socket lookup",
+      "Finds the socket of an incoming packet before the route, which saves one lookup. Switching it off only pays on a router.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/ip_early_demux")),
+    t("net.tcp_early_demux", "Network", "Early socket lookup · TCP",
+      "The early lookup for TCP only. Switching it off only pays on a router.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_early_demux")),
+    t("net.udp_early_demux", "Network", "Early socket lookup · UDP",
+      "The early lookup for UDP only. Switching it off only pays on a router.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/udp_early_demux")),
+    t("net.cubic_hystart", "Network", "CUBIC: careful start",
+      "Leaves the fast start phase before the first loss when delay rises. Only for connections that use CUBIC congestion control.",
+      Kind::Bool, NO, Target::File("/sys/module/tcp_cubic/parameters/hystart")),
+    t("net.cubic_fast_convergence", "Network", "CUBIC: give way to others",
+      "A connection that loses packets again backs off further, so new ones get their share sooner. Only for connections that use CUBIC congestion control.",
+      Kind::Bool, NO, Target::File("/sys/module/tcp_cubic/parameters/fast_convergence")),
+    t("net.cubic_tcp_friendliness", "Network", "CUBIC: at least classic speed",
+      "Never grows slower than classic TCP on short lines. Only for connections that use CUBIC congestion control.",
+      Kind::Bool, NO, Target::File("/sys/module/tcp_cubic/parameters/tcp_friendliness")),
+    t("conntrack.acct", "Network", "Count bytes per connection",
+      "Keeps packet and byte counters for every tracked connection. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/netfilter/nf_conntrack_acct")),
+    t("conntrack.timestamp", "Network", "Note connection times",
+      "Stores when each tracked connection began and ended. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/netfilter/nf_conntrack_timestamp")),
+    t("conntrack.events", "Network", "Connection events",
+      "Reports new and closed connections to programs that listen; 2 only while one listens. Shown only while connection tracking is loaded, for example by a firewall. Counts for connections opened after the change.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2"]), Target::File("/proc/sys/net/netfilter/nf_conntrack_events")),
+    t("conntrack.checksum", "Network", "Check packets before tracking",
+      "Verifies the checksum so that damaged packets do not change a connection's state. Shown only while connection tracking is loaded, for example by a firewall.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/netfilter/nf_conntrack_checksum")),
+    t("conntrack.tcp_established_s", "Network", "Quiet TCP connection timeout",
+      "Seconds a quiet open connection stays in the table. Shown only while connection tracking is loaded, for example by a firewall.",
+      int(300, 1_209_600), NO, Target::File("/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established")),
+    t("conntrack.udp_s", "Network", "UDP entry timeout",
+      "Seconds a UDP exchange with one answer stays in the table. Shown only while connection tracking is loaded, for example by a firewall.",
+      int(5, 3600), NO, Target::File("/proc/sys/net/netfilter/nf_conntrack_udp_timeout")),
+    t("conntrack.udp_stream_s", "Network", "UDP stream timeout",
+      "Seconds a steady UDP stream such as a game or a call may pause before it is forgotten. Shown only while connection tracking is loaded, for example by a firewall.",
+      int(10, 7200), NO, Target::File("/proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream")),
+    t("conntrack.max", "Network", "Most tracked connections",
+      "New connections are dropped when the table is full. Shown only while connection tracking is loaded, for example by a firewall. The kernel picks the stock value from the amount of memory.",
+      int(4096, 4_194_304), NO, Target::File("/proc/sys/net/netfilter/nf_conntrack_max")),
+    t("net.mac80211_beacon_loss", "Network", "Missed beacons allowed",
+      "Access point signals that may be missed in a row before the link is checked. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.",
+      int(3, 100), NO, Target::File("/sys/module/mac80211/parameters/beacon_loss_count")),
+    t("net.mac80211_probe_wait_ms", "Network", "Wait for the access point",
+      "How long an answer to a link check may take. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.",
+      int(100, 5000), NO, Target::File("/sys/module/mac80211/parameters/probe_wait_ms")),
+    t("net.mac80211_probe_tries", "Network", "Link checks before giving up",
+      "Unanswered checks before Wi-Fi disconnects and looks for another access point. Used only by Wi-Fi cards whose driver leaves this check to the kernel; many Intel and MediaTek cards do it themselves.",
+      int(1, 20), NO, Target::File("/sys/module/mac80211/parameters/max_probe_tries")),
+    t("net.rtw88_no_deep_sleep", "Network", "Realtek: no deep sleep (rtw88)",
+      "Keeps Realtek Wi-Fi 5 cards out of their deepest sleep. Realtek rtw88 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.",
+      Kind::Bool, NO, Target::File("/sys/module/rtw88_core/parameters/disable_lps_deep")),
+    t("net.rtw89_no_sleep", "Network", "Realtek: no low power (rtw89)",
+      "Keeps Realtek Wi-Fi 6 and 7 cards out of low power mode. Realtek rtw89 cards only. The driver reads it when it starts the interface, so switch Wi-Fi off and on afterwards.",
+      Kind::Bool, NO, Target::File("/sys/module/rtw89_core/parameters/disable_ps_mode")),
+    t("net.iwlwifi_uapsd", "Network", "Intel: U-APSD power saving off",
+      "Which kinds of links may not use U-APSD: 1 access point, 2 direct link, 3 both. Intel Wi-Fi cards only. Counts from the next Wi-Fi connection on.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2", "3"]), Target::File("/sys/module/iwlwifi/parameters/uapsd_disable")),
+    t("net.mwifiex_no_amsdu", "Network", "Marvell: do not join packets",
+      "Sends packets one by one on Marvell cards. Marvell mwifiex cards only.",
+      Kind::Bool, NO, Target::File("/sys/module/mwifiex/parameters/disable_tx_amsdu")),
     // ── Devices ───────────────────────────────────────────────────────────
     t("pci.aspm", "Devices", "PCIe ASPM policy",
       "PCIe Active State Power Management policy. 'performance' keeps every PCIe link at full power, no link-state transitions: removes the wake-up latency that shows as GPU or NVMe micro-jitter when a link drops to a power-saving state between traffic bursts - right for a plugged-in gaming session. 'powersave'/'powersupersave' let links drop to save power (better battery life, small idle power win) but on some hardware combinations actively cause dropouts on NVMe or Wi-Fi rather than just adding latency - if you see random Wi-Fi disconnects or NVMe timeouts, try 'performance' or 'default' here even outside gaming. 'default' defers to what the BIOS/ACPI tables request per device.",
@@ -1455,6 +2056,19 @@ pub const TUNABLES: &[Tunable] = &[
     t("pm.nvme_latency_us", "Power", "NVMe APST latency tolerance (µs)",
       "Ceiling on the entry+exit latency of the NVMe power states that Autonomous Power State Transition may use, per controller (power/pm_qos_latency_tolerance_us). The driver reprograms APST immediately. 0 = APST off: the drive never enters a non-operational state - no wake-up hitch when a game streams from an idle drive, but ~0.5-1 W more at idle and a warmer drive. 100000 (the usual default) = every state the drive offers. A middle value keeps the shallow states only. n/a when the drive has no APST.",
       int(0, 1_000_000), NO, Target::NvmeLatency),
+    // Hand-set rows with estimated effects (effects.rs)
+    t("nvme.apst_primary_ms", "Power", "NVMe light sleep after",
+      "Idle milliseconds before the drive enters its first sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.",
+      int(0, 60_000), NO, Target::File("/sys/module/nvme_core/parameters/apst_primary_timeout_ms")),
+    t("nvme.apst_primary_tol_us", "Power", "NVMe light sleep: wake-up limit",
+      "Slowest wake-up in microseconds allowed for the first sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.",
+      int(0, 1_000_000), NO, Target::File("/sys/module/nvme_core/parameters/apst_primary_latency_tol_us")),
+    t("nvme.apst_secondary_ms", "Power", "NVMe deep sleep after",
+      "Idle milliseconds before the drive enters its deepest sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.",
+      int(0, 600_000), NO, Target::File("/sys/module/nvme_core/parameters/apst_secondary_timeout_ms")),
+    t("nvme.apst_secondary_tol_us", "Power", "NVMe deep sleep: wake-up limit",
+      "Slowest wake-up in microseconds allowed for the deepest sleep state. Only for drives with automatic sleep (APST). Used when the sleep table is rebuilt: after a wake from suspend, a controller reset or a change of the NVMe latency row.",
+      int(0, 1_000_000), NO, Target::File("/sys/module/nvme_core/parameters/apst_secondary_latency_tol_us")),
     amd(t("gpu.amdgpu_dpm", "Devices", "iGPU DPM level (amdgpu)",
       "Forces the integrated Radeon GPU's power state. 'low' pins the iGPU to its lowest performance level, freeing shared SoC power/thermal budget for the CPU cores - worth trying specifically when gaming on the discrete GPU, since the iGPU is doing nothing but display output/compositing anyway. 'auto' (default) lets the driver manage it dynamically. 'high' forces maximum iGPU performance, only useful running GPU work on the iGPU itself (rare on a laptop with a discrete GPU) - not something a gaming preset should set.",
       Kind::Choice, Options::Fixed(&["auto", "low", "high"]), Target::AmdgpuDpm)),
@@ -1470,6 +2084,79 @@ pub const TUNABLES: &[Tunable] = &[
     intel(t("gpu.intel_slpc_profile", "Devices", "iGPU SLPC power profile (i915)",
       "GuC SLPC power profile of the Intel iGPU: base = stock frequency management, power_saving = the GuC keeps the iGPU clock lower and ramps more slowly. power_saving is a free battery win when the dGPU does the rendering.",
       Kind::Choice, BR, Target::IntelGt { i915: "slpc_power_profile", xe: "" })),
+    // Hand-set rows with estimated effects (effects.rs)
+    t("usb.lpm_u1_u2", "Devices", "USB 3 link sleep",
+      "Which sleep states an idle USB 3 link may use. USB 3 devices only. A device that is plugged in later starts with the stock value.",
+      Kind::Choice, Options::Fixed(&["0", "u1", "u2", "u1_u2"]), Target::Glob(&["/sys/bus/usb/devices/*/*-port*/usb3_lpm_permit"])),
+    t("usb.mouse_poll_ms", "Devices", "Mouse polling interval",
+      "How often the mouse is asked for movement; 0 follows the mouse, 1 is 1000 times a second. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2", "4", "8"]), Target::File("/sys/module/usbhid/parameters/mousepoll")),
+    t("usb.joystick_poll_ms", "Devices", "Controller polling interval",
+      "How often USB game controllers are asked; 0 follows the controller. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for. Xbox-style controllers use another driver and are not affected.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2", "4", "8"]), Target::File("/sys/module/usbhid/parameters/jspoll")),
+    t("usb.keyboard_poll_ms", "Devices", "Keyboard polling interval",
+      "How often USB keyboards are asked; 0 follows the keyboard. Counts from the next time the device is plugged in or the computer starts. Few devices gain from polling faster than they ask for.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2", "4", "8"]), Target::File("/sys/module/usbhid/parameters/kbpoll")),
+    t("usb.usbfs_memory_mb", "Devices", "Memory for USB programs",
+      "MB for programs that talk to USB devices directly, such as camera and radio software.",
+      int(0, 4096), NO, Target::File("/sys/module/usbcore/parameters/usbfs_memory_mb")),
+    t("usb.storage_delay_s", "Devices", "USB disk settling time",
+      "Seconds to wait after a USB disk is plugged in. USB disks without UAS only.",
+      int(0, 30), NO, Target::File("/sys/module/usb_storage/parameters/delay_use")),
+    t("pci.clkpm", "Devices", "PCIe clock sleep",
+      "Lets idle links switch their clock off. Only for links that support clock power management.",
+      Kind::Bool, NO, Target::PciLinkClkpm),
+    root(t("gpu.vblank_off_ms", "Devices", "Screen interrupt timeout",
+      "Milliseconds the screen refresh interrupt stays on after its last use. Many current drivers switch the interrupt off at once and ignore this. Read when the screen mode is set.",
+      int(0, 60_000), NO, Target::File("/sys/module/drm/parameters/vblankoffdelay"))),
+    root(t("gpu.output_poll", "Devices", "Look for screens every 10 s",
+      "Checks outputs that cannot report a plugged-in screen themselves. Only for outputs without plug detection, such as VGA.",
+      Kind::Bool, NO, Target::File("/sys/module/drm_kms_helper/parameters/poll"))),
+    warn(t("gpu.i915_heartbeat_ms", "Devices", "Intel graphics: health check",
+      "Milliseconds between checks whether the GPU still answers. Intel graphics with the i915 driver only.",
+      int(0, 60_000), NO, Target::Glob(&["/sys/class/drm/card*/engine/*/heartbeat_interval_ms"]))),
+    t("gpu.i915_preempt_ms", "Devices", "Intel graphics: time to give way",
+      "Milliseconds a job has to make room for a more important one before it is reset. Intel graphics with the i915 driver only. Raise it for long compute jobs only.",
+      int(0, 60_000), NO, Target::Glob(&["/sys/class/drm/card*/engine/*/preempt_timeout_ms"])),
+    t("gpu.i915_timeslice_ms", "Devices", "Intel graphics: turn length",
+      "Milliseconds each program gets on the GPU when several want it. Intel graphics with the i915 driver only.",
+      int(0, 1000), NO, Target::Glob(&["/sys/class/drm/card*/engine/*/timeslice_duration_ms"])),
+    t("gpu.i915_busywait_ns", "Devices", "Intel graphics: wait awake",
+      "Nanoseconds the CPU watches for the GPU before it sleeps. Intel graphics with the i915 driver only.",
+      int(0, 1_000_000), NO, Target::Glob(&["/sys/class/drm/card*/engine/*/max_busywait_duration_ns"])),
+    t("gpu.i915_ignore_eff", "Devices", "Intel graphics: below best efficiency",
+      "Lets the GPU clock drop below its most efficient point. Intel graphics with the i915 driver only.",
+      Kind::Bool, NO, Target::Glob(&["/sys/class/drm/card*/gt/gt*/slpc_ignore_eff_freq"])),
+    t("gpu.i915_boost_mhz", "Devices", "Intel graphics: boost clock",
+      "Clock used when a program is waiting for a frame. Intel graphics with the i915 driver only. The stock value is the highest clock of the chip.",
+      int(100, 5000), NO, Target::Glob(&["/sys/class/drm/card*/gt/gt*/rps_boost_freq_mhz"])),
+    t("gpu.xe_timeslice_us", "Devices", "Intel graphics (xe): turn length",
+      "Microseconds each program gets on the GPU when several want it. Intel graphics with the xe driver only.",
+      int(1, 10_000_000), NO, Target::Glob(&["/sys/class/drm/card*/device/tile*/gt*/engines/*/timeslice_duration_us"])),
+    t("gpu.xe_preempt_us", "Devices", "Intel graphics (xe): time to give way",
+      "Microseconds a job has to make room before it is stopped. Intel graphics with the xe driver only. Raise it for long compute jobs only.",
+      int(1, 10_000_000), NO, Target::Glob(&["/sys/class/drm/card*/device/tile*/gt*/engines/*/preempt_timeout_us"])),
+    t("gpu.xe_d3cold_mb", "Devices", "Intel graphics card: full power-off",
+      "The idle card is switched off fully when it uses less memory than this, in MB. Intel Arc graphics cards only.",
+      int(0, 300), NO, Target::Glob(&["/sys/class/drm/card*/device/vram_d3cold_threshold"])),
+    t("gpu.amd_smartshift", "Devices", "AMD SmartShift: who gets the power",
+      "Shifts the shared power budget: positive to the graphics card, negative to the processor. Laptops with an AMD processor and an AMD graphics card with SmartShift only.",
+      int(-100, 100), NO, Target::Glob(&["/sys/class/drm/card*/device/smartshift_bias"])),
+    root(t("gpu.amdgpu_moverate", "Devices", "AMD graphics: memory move limit",
+      "MB/s of buffers that may move into graphics memory at each submission; -1 picks 8. Only matters when graphics memory is nearly full.",
+      int(-1, 65_536), NO, Target::File("/sys/module/amdgpu/parameters/moverate"))),
+    t("bat.cache_ms", "Devices", "Battery reading kept for",
+      "Milliseconds a battery reading is reused before the firmware is asked again. Computers with a battery only.",
+      int(0, 600_000), NO, Target::File("/sys/module/battery/parameters/cache_time")),
+    t("amd.pmf_metrics_ms", "Devices", "AMD platform: sample interval",
+      "Milliseconds between looks at power and temperature for automatic power modes. AMD laptops whose maker uses the AMD platform framework only.",
+      int(100, 60_000), NO, Target::File("/sys/module/amd_pmf/parameters/metrics_table_loop_ms")),
+    t("amd.pmf_actions_ms", "Devices", "AMD Smart PC: decision interval",
+      "Milliseconds between decisions of the Smart PC power policy. AMD laptops whose maker uses the AMD platform framework only.",
+      int(100, 60_000), NO, Target::File("/sys/module/amd_pmf/parameters/pb_actions_ms")),
+    t("snd.acp_power_gating", "Devices", "AMD microphone: power off when idle",
+      "Switches the audio helper chip off between recordings. AMD Renoir laptops only. Read when the audio driver starts.",
+      Kind::Bool, NO, Target::File("/sys/module/snd_rn_pci_acp3x/parameters/acp_power_gating")),
     // ── Stability ─────────────────────────────────────────────────────────
     t("mce.check_interval", "Stability", "MCE poll interval (s)",
       "Polling interval (seconds) for correctable machine-check errors (early-warning signs of a marginal core/memory, short of a full crash). Stock is 300s. 10s (what the CO validation preset uses) catches a marginal Curve Optimizer offset within seconds of it starting to misbehave instead of up to 5 minutes later - pair with `dmesg -w` or rasdaemon open in a terminal while stress-testing a new offset. Set it back to the stock 300 s for normal use. 0 (no polling) is not offered: correctable errors - the early warning of failing RAM or a marginal core - would then go unnoticed until something crashes.",
@@ -1645,7 +2332,7 @@ pub fn debugfs_mounted() -> bool {
         .unwrap_or(false)
 }
 
-/// World-readable copy of the live debugfs tunable values, written by root
+/// World-readable copy of the live values that only root can read (debugfs, 0600 module parameters), written by root
 /// (tune-helper) after every privileged operation. debugfs itself stays 0700:
 /// unprivileged callers read this file instead, so nothing is opened up.
 pub const DEBUGFS_SNAPSHOT: &str = "/run/centurion/debugfs.json";
@@ -1654,18 +2341,17 @@ pub const DEBUGFS_SNAPSHOT: &str = "/run/centurion/debugfs.json";
 fn save_debugfs_snapshot() -> Result<(), String> {
     if unsafe { libc::geteuid() } != 0 { return Err("debugfs snapshot requires root".into()); }
     let mut m = Map::new();
-    if debugfs_mounted() {
-        for t in TUNABLES.iter().filter(|t| t.debugfs && vendor_ok(t)) {
-            let fs = files(t);
-            // A present but unreadable field is not an absent kernel capability.
-            if !fs.is_empty() { m.insert(t.key.to_owned(), current_with(t,&fs).map(Value::String).unwrap_or(Value::Null)); }
-        }
+    let mounted = debugfs_mounted();
+    for t in TUNABLES.iter().filter(|t| (t.root_only || (t.debugfs && mounted)) && vendor_ok(t)) {
+        let fs = files(t);
+        // A present but unreadable field is not an absent kernel capability.
+        if !fs.is_empty() { m.insert(t.key.to_owned(), current_with(t,&fs).map(Value::String).unwrap_or(Value::Null)); }
     }
     crate::secure_dir("/run/centurion")?;
     crate::write_root_file(DEBUGFS_SNAPSHOT, Value::Object(m).to_string().as_bytes())
 }
 pub fn write_debugfs_snapshot() {
-    if unsafe { libc::geteuid() } == 0 && ensure_debugfs() { let _ = save_debugfs_snapshot(); }
+    if unsafe { libc::geteuid() } == 0 { ensure_debugfs(); let _ = save_debugfs_snapshot(); }
 }
 
 /// Read-only refresh does not mount debugfs; atomically replaces stale values if unmounted.
@@ -1678,13 +2364,15 @@ pub fn refresh_debugfs_snapshot() -> Value {
 }
 
 /// Read the root-owned snapshot once per describe, rather than once per row.
-fn debugfs_snapshot() -> Option<Map<String, Value>> {
-    if !debugfs_mounted() { return None; }
+fn root_snapshot() -> Option<Map<String, Value>> {
     use std::os::unix::fs::MetadataExt;
     let md = std::fs::symlink_metadata(DEBUGFS_SNAPSHOT).ok()?;
     if !md.is_file() || md.uid() != 0 || md.mode() & 0o022 != 0 || md.len() > 1 << 20 { return None; }
     serde_json::from_str(&std::fs::read_to_string(DEBUGFS_SNAPSHOT).ok()?).ok()
 }
+
+/// The snapshot for debugfs rows: worth nothing once debugfs is gone.
+fn debugfs_snapshot() -> Option<Map<String, Value>> { if debugfs_mounted() { root_snapshot() } else { None } }
 
 /// Mounts debugfs if needed (root only). Never fails the request.
 pub fn ensure_debugfs() -> bool {
@@ -2500,7 +3188,7 @@ pub fn firmware_owned(t: &Tunable, err: &str) -> bool {
 pub fn user_switch(t: &Tunable) -> bool { matches!(t.target, Target::Rfkill(_)) }
 
 /// Rows that neither calibration nor autotune touch (docs/KNOBS.md, Autotune "—") and no built-in
-/// preset sets: the Optimizations tab leaves them out and the Health → System tools pages show them
+/// preset sets, and the hand-set rows without an effect on speed or power: the Optimizations tab leaves them out and the Health → System tools pages show them
 /// (network, storage and kernel tuning). Same keys, same presets, same apply/restore - only the page differs.
 pub const HOME_NETWORK: &[&str] = &[
     "net.tcp_rmem_max", "net.tcp_wmem_max", "net.tcp_rto_min_us", "net.tcp_comp_sack_delay_ns",
@@ -2524,6 +3212,10 @@ pub const HOME_NETWORK: &[&str] = &[
     "bt.conn_max_interval", "net.netdev_budget", "net.netdev_budget_usecs", "net.dev_weight",
     "net.gro_normal_batch", "net.tcp_limit_output_bytes", "net.tcp_autocorking", "net.tcp_pacing_ss_ratio",
     "net.tcp_pacing_ca_ratio", "net.tcp_ecn", "net.rmem_max", "net.wmem_max",
+    // Hand-set rows without an effect on speed or power, and the parts of a switch that is on this page
+    "net.txrehash", "net.udp_rmem_min", "net.somaxconn", "net.tcp_max_syn_backlog", "net.tcp_synack_retries",
+    "net.tcp_shrink_window", "net.tcp_tw_reuse", "net.tcp_ecn_fallback", "conntrack.tcp_established_s", "conntrack.udp_s",
+    "conntrack.udp_stream_s", "conntrack.max",
 ];
 pub const HOME_STORAGE: &[&str] = &[
     "blk.async_depth", "blk.io_timeout_ms", "blk.discard_max_bytes", "blk.write_cache",
@@ -2538,6 +3230,8 @@ pub const HOME_STORAGE: &[&str] = &[
     "blk.kyber_read_lat_ns", "blk.kyber_write_lat_ns", "blk.dl_read_expire_ms", "blk.dl_write_expire_ms",
     "blk.dl_fifo_batch", "blk.dl_writes_starved", "blk.bfq_low_latency", "blk.bfq_slice_idle_ms",
     "btrfs.discard_iops_limit", "btrfs.discard_kbps_limit", "btrfs.discard_max_size",
+    // Hand-set rows without an effect on speed or power, and the parts of a switch that is on this page
+    "fs.btrfs_reclaim_pct", "fs.btrfs_dynamic_reclaim", "fs.btrfs_periodic_reclaim",
 ];
 pub const HOME_KERNEL: &[&str] = &[
     "vm.overcommit_memory", "vm.overcommit_ratio", "vm.admin_reserve_kbytes", "vm.user_reserve_kbytes",
@@ -2557,6 +3251,12 @@ pub const HOME_KERNEL: &[&str] = &[
     "sched.feat_hrtick_dl", "sched.feat_paranoid_avg",
     "sched.numa_scan_size_mb", "sched.numa_scan_period_min_ms", "sched.numa_scan_period_max_ms",
     "sched.numa_scan_delay_ms", "sched.numa_hot_threshold_ms",
+    // Hand-set rows without an effect on speed or power, and the parts of a switch that is on this page
+    "kernel.hung_task_timeout_s", "kernel.hung_task_check_s", "mm.ksm_max_page_sharing", "mm.ksm_merge_across_nodes",
+    "mm.ksm_chain_prune_ms", "mm.ksm_advisor_max_cpu", "mm.ksm_advisor_target_s", "mm.ksm_advisor_min_pages",
+    "mm.ksm_advisor_max_pages", "damon.reclaim_min_age_us", "damon.reclaim_quota_bytes", "damon.reclaim_quota_ms",
+    "damon.reclaim_skip_anon", "damon.reclaim_start_free", "mm.damon_lru_sort", "damon.lru_hot_permille",
+    "damon.lru_cold_age_us", "damon.lru_quota_ms", "zram.writeback_limit_on",
 ];
 
 /// Takes the System tools rows (HOME_*) out of `values` and returns their keys. Autotune never sets
@@ -2579,7 +3279,7 @@ fn is_irq(t: &Tunable) -> bool { matches!(t.target, Target::Irq | Target::Device
 fn is_aspm(t: &Tunable) -> bool { matches!(t.target, Target::PciAspm | Target::PciAspmNvme(_) | Target::PciAspmNetwork) }
 
 pub fn best_effort(t: &Tunable) -> bool {
-    is_irq(t) || is_aspm(t) || matches!(t.target, Target::NetQueueMask(_) | Target::PciLatency | Target::PcieLinkCap(_) | Target::PciRuntimePm | Target::UsbRuntimePm | Target::UsbAutosuspendMs | Target::AhciPortRuntime | Target::AhciDisk(_))
+    is_irq(t) || is_aspm(t) || matches!(t.target, Target::NetQueueMask(_) | Target::PciLatency | Target::PciLinkClkpm | Target::PcieLinkCap(_) | Target::PciRuntimePm | Target::UsbRuntimePm | Target::UsbAutosuspendMs | Target::AhciPortRuntime | Target::AhciDisk(_))
 }
 
 // ── command-backed targets (Wi-Fi power save, sched_ext) ─────────────────
@@ -2640,11 +3340,13 @@ pub const WIRELESS_PM_LOCK: &str = "/etc/centurion/wireless-pm-lock";
 pub fn wireless_pm_locked() -> bool { crate::read_root_file(WIRELESS_PM_LOCK, 64).is_some() }
 
 /// Whether the master switch, when on, keeps this row from taking `value`: Wi-Fi power save altogether (the switch
-/// holds it off), the mt76 sleep switches only when they would be turned on.
+/// holds it off), the mt76, rtw88 and rtw89 sleep switches only when they would let the adapter sleep.
 fn wireless_pm_holds(key: &str, value: &str) -> bool {
     match key {
         "net.wifi_power_save" => true,
         "net.mt76_runtime_pm" | "net.mt76_deep_sleep" => bool_norm(value) == Some("1"),
+        // These say "no sleep": 0 is the value that lets the adapter sleep.
+        "net.rtw88_no_deep_sleep" | "net.rtw89_no_sleep" => bool_norm(value) == Some("0"),
         _ => false,
     }
 }
@@ -3004,17 +3706,21 @@ fn aspm_state(files: impl Iterator<Item = (PathBuf, Option<String>)>) -> Option<
 }
 
 const ASPM_FILES: &[&str] = &["l1_aspm", "l1_1_aspm", "l1_2_aspm"];
+const CLKPM_FILES: &[&str] = &["clkpm"];
 
 /// <device>/link/<file> → <device>
 fn aspm_device(file: &Path) -> Option<&Path> { file.parent()?.parent() }
 
-fn pci_aspm_files() -> Vec<PathBuf> {
+fn pci_aspm_files() -> Vec<PathBuf> { pci_link_files(ASPM_FILES) }
+
+/// link/<one of `names`> of every PCIe device outside the GPU tree that is awake.
+fn pci_link_files(names: &[&str]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = Vec::new();
     let tree = gpu_tree();
     for e in std::fs::read_dir(PCI_DEVICES).into_iter().flatten().flatten() {
         let Ok(dev) = std::fs::canonicalize(e.path()) else { continue };
         if pci_unsafe_to_touch(&dev.join("link").join("l1_aspm"), &tree, true) { continue; }
-        for f in ASPM_FILES {
+        for f in names {
             if let Some(c) = canonical_in_sysfs(&e.path().join("link").join(f)) {
                 if c.starts_with("/sys/devices") && c.is_file() { v.push(c); }
             }
@@ -3233,6 +3939,45 @@ fn zram_slot_path(slot: usize) -> Vec<PathBuf> {
     devs.get(slot).map(|d| d.join("mem_limit")).filter(|p| p.is_file())
         .and_then(|p| canonical_in_sysfs(&p)).into_iter().collect()
 }
+/// More files than this no row writes.
+const GLOB_MAX: usize = 1024;
+
+/// Whether `name` fits one component of a pattern. A name that starts with a dot fits only a pattern that does
+/// (i915 keeps its defaults in `.defaults` next to the live values).
+fn component_fits(pattern: &str, name: &str) -> bool {
+    if name.starts_with('.') && !pattern.starts_with('.') { return false; }
+    let mut parts = pattern.split('*');
+    let Some(mut rest) = name.strip_prefix(parts.next().unwrap_or("")) else { return false };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else { return rest.is_empty() };
+    for part in parts {
+        let Some(at) = rest.find(part) else { return false };
+        rest = &rest[at + part.len()..];
+    }
+    rest.ends_with(last)
+}
+
+/// The files `patterns` name under `root` ("/" outside tests). The patterns come from the table, never from a request;
+/// links may be followed, and the caller drops what they lead to outside /sys.
+fn glob_files(root: &Path, patterns: &[&str]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for pattern in patterns {
+        let mut at = vec![root.to_path_buf()];
+        for part in pattern.split('/').filter(|p| !p.is_empty()) {
+            at = if part.contains('*') {
+                at.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+                    .filter(|e| e.file_name().to_str().is_some_and(|n| component_fits(part, n))).map(|e| e.path()).collect()
+            } else {
+                at.into_iter().map(|d| d.join(part)).filter(|p| p.exists()).collect()
+            };
+        }
+        out.extend(at.into_iter().filter(|p| p.is_file()));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Class-based PCI MSI IRQs; no arbitrary IRQ number can be requested by a user.
 fn device_irq_files(class: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -3706,6 +4451,8 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
         Target::PciAspmNvme(slot) => nvme_pci(slot).map(|dev| pci_aspm_files().into_iter().filter(|f| aspm_device(f) == Some(&dev)).collect()).unwrap_or_default(),
         Target::PciAspmNetwork => pci_aspm_files().into_iter()
             .filter(|f| aspm_device(f).and_then(|d| read(&d.join("class"))).is_some_and(|c| c.starts_with("0x02"))).collect(),
+        Target::PciLinkClkpm => pci_link_files(CLKPM_FILES),
+        Target::Glob(patterns) => glob_files(Path::new("/"), patterns).iter().filter_map(|p| canonical_in_sysfs(p)).collect::<BTreeSet<_>>().into_iter().take(GLOB_MAX).collect(),
         Target::PcieLinkCap(slot) => pcie_cap_files(slot),
         Target::SchedExt | Target::SchedExtMode => if crate::scx::available().is_empty() && !crate::scx::active() { vec![] } else { vec![PathBuf::from(crate::scx::STATE)] },
         Target::CcdPark => {
@@ -3841,11 +4588,11 @@ pub fn options(t: &Tunable) -> Vec<(String, String)> {
             same(files(t).first().and_then(|f| read(f)).map(|s| parse_bracketed(&s).1).unwrap_or_default()),
         (Options::Bracketed, Target::NvmeQueue(_, _)) =>
             same(files(t).first().and_then(|f| read(f)).map(|s| parse_bracketed(&s).1).unwrap_or_default()),
-        (Options::Bracketed, Target::PerBlock(_)) => {
+        (Options::Bracketed, Target::PerBlock(_) | Target::Glob(_)) => {
             // Options every disk supports (a preset must be writable everywhere).
             let mut common: Option<Vec<String>> = None;
             for f in files(t) {
-                let o = read(&f).map(|s| parse_bracketed(&s).1).unwrap_or_default();
+                let o: Vec<String> = read(&f).map(|s| parse_bracketed(&s).1).unwrap_or_default().iter().map(|o| policy_name(o).to_owned()).collect();
                 common = Some(match common { None => o, Some(c) => c.into_iter().filter(|x| o.contains(x)).collect() });
             }
             same(common.unwrap_or_default())
@@ -3952,14 +4699,17 @@ fn parse_int(raw: &str) -> Option<i64> {
     match s.strip_prefix("0x") { Some(h) => i64::from_str_radix(h, 16).ok(), None => s.parse().ok() }
 }
 
-/// Current value in preset terms; "mixed" if per-file values differ; None if unreadable. Without root a debugfs row
-/// comes from root's copy (DEBUGFS_SNAPSHOT), so a plan made as a user knows the same rows as the run made as root.
+/// Current value in preset terms; "mixed" if per-file values differ; None if unreadable. Without root a row only
+/// root may read comes from root's copy (DEBUGFS_SNAPSHOT), so a plan made as a user knows the same rows as the run made as root.
 pub fn current(t: &Tunable) -> Option<String> {
     current_with(t, &files(t)).or_else(|| {
-        if !t.debugfs || unsafe { libc::geteuid() } == 0 { return None; }
-        copied(&debugfs_snapshot()?, t.key)
+        if !needs_root(t) || unsafe { libc::geteuid() } == 0 { return None; }
+        copied(&if t.debugfs { debugfs_snapshot() } else { root_snapshot() }?, t.key)
     })
 }
+
+/// Whether a user learns this row's value only from root's copy.
+pub fn needs_root(t: &Tunable) -> bool { t.debugfs || t.root_only }
 
 /// A row's value in root's copy; None for one that is not there or that root could not read either.
 fn copied(copy: &Map<String, Value>, key: &str) -> Option<String> { copy.get(key)?.as_str().map(str::to_owned) }
@@ -4106,7 +4856,7 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
         Kind::Bool if inverted(p) => match bool_norm(&raw) { Some("1") => "0".to_owned(), Some(_) => "1".to_owned(), None => raw },
         Kind::Bool => bool_norm(&raw).map(str::to_owned).unwrap_or(raw),
         Kind::Int { .. } => parse_int(&raw).map(|n| n.to_string()).unwrap_or(raw),
-        Kind::Choice => restorable_at(p, &raw),
+        Kind::Choice => policy_name(&restorable_at(p, &raw)).to_owned(),
     });
     let first = vals.next()?;
     Some(if vals.all(|v| v == first) { first } else { "mixed".into() })
@@ -4361,9 +5111,20 @@ fn min_policy_state(files: &[PathBuf]) -> Option<(String, usize)> {
     Some((value, capped))
 }
 
+/// btrfs shows a read policy with its parameter ("round-robin:262144") and takes it without one.
+fn policy_name(shown: &str) -> &str { shown.split_once(':').map_or(shown, |(name, _)| name) }
+
+/// Millisecond rows the kernel stores in jiffies.
+fn in_ticks(key: &str) -> bool {
+    key == "net.txq_reselection_ms" || key == "disk.dl_prio_aging_ms" || (key.starts_with("disk.bfq_") && key.ends_with("_ms"))
+}
+
 /// True if writing `data` over a file whose saved value is `orig` changes nothing.
 pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
     if orig == data { return true; }
+    // The kernel keeps these in its own ticks and rounds.
+    if in_ticks(t.key) { return matches!((parse_int(orig), parse_int(data)), (Some(a), Some(b)) if (a - b).abs() < mglru_ttl_step_ms().clamp(1, 10) && (a == 0) == (b == 0)); }
+    if t.key == "fs.btrfs_read_policy" && !data.contains(':') { return policy_name(orig) == data; }
     if matches!(t.options, Options::ListFile("energy_performance_available_preferences")) {
         return epp_mode(orig) == epp_mode(data);
     }
@@ -4442,12 +5203,12 @@ fn write_checked_inner(f: &Path, data: &str) -> Result<(), String> {
     sysfs_write(&real, data.as_bytes()).map_err(|e| format!("{s}: {e}"))
 }
 
-/// `.../link/l1*_aspm` and PCI `power/control` files: writes that can resume a device.
+/// `.../link/l1*_aspm`, `.../link/clkpm` and PCI `power/control` files: writes that can resume a device.
 fn is_pci_link_or_power(real: &Path) -> bool {
     let name = real.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let parent = real.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("");
     let in_pci = real.starts_with("/sys/devices") && real.to_string_lossy().contains("/0000:");
-    in_pci && ((parent == "link" && ASPM_FILES.contains(&name)) || (parent == "power" && name == "control" && !real.to_string_lossy().contains("/usb")))
+    in_pci && ((parent == "link" && (ASPM_FILES.contains(&name) || CLKPM_FILES.contains(&name))) || (parent == "power" && name == "control" && !real.to_string_lossy().contains("/usb")))
 }
 
 /// One independent OFD/flock held by BOTH parent and child. After a timeout
@@ -4761,7 +5522,8 @@ pub fn describe() -> Value { describe_with(false) }
 /// poll's reply (built here, piped, parsed there, then ignored — the GUI only reads them when it
 /// builds its rows, which it does from a full describe).
 pub fn describe_with(light: bool) -> Value {
-    let debugfs = debugfs_snapshot();
+    let copy = root_snapshot();
+    let debugfs = copy.as_ref().filter(|_| debugfs_mounted());
     // One /proc walk per describe, not one per IRQ row (the light poll runs every 4 s).
     let irqbalance = irqbalance_running();
     let reclaim_off = read(Path::new("/proc/sys/vm/zone_reclaim_mode")).as_deref() == Some("0");
@@ -4781,10 +5543,10 @@ pub fn describe_with(light: bool) -> Value {
             "kind": match t.kind { Kind::Choice => "choice", Kind::Int { .. } => "int", Kind::Bool => "bool" },
             "options": opts, "min": min, "max": max,
             // debugfs is root-only (0700): unprivileged callers cannot tell; root checks at write time.
-            "available": !fs.is_empty() || (t.debugfs && debugfs.as_ref().map(|m| m.contains_key(t.key)).unwrap_or(true)),
-            "debugfs": t.debugfs, "caution": t.caution, "hotplug": is_hotplug(t.key), "user_switch": user_switch(t), "home": home(t.key),
+            "available": !fs.is_empty() || (t.debugfs && debugfs.map(|m| m.contains_key(t.key)).unwrap_or(true)),
+            "debugfs": t.debugfs, "root_only": t.root_only, "caution": t.caution, "hotplug": is_hotplug(t.key), "user_switch": user_switch(t), "home": home(t.key),
             "files": fs.len(), "slow": slow_to_read(t), "draft_identity": draft,
-            "current": current.or_else(|| if t.debugfs { debugfs.as_ref().and_then(|m| copied(m, t.key)) } else { None }),
+            "current": current.or_else(|| if t.debugfs { debugfs } else if t.root_only { copy.as_ref() } else { None }.and_then(|m| copied(m, t.key))),
         });
         if is_irq(t) { row["irqs"] = json!({"movable": fs.len(), "kept": kept}); }
         if matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::NvmeControllerLatency(..) | Target::NvmeIrq(_)
@@ -4834,7 +5596,10 @@ pub fn describe_with(light: bool) -> Value {
                 row["conflict"] = json!(format!("Lowest nonlinear is limited by scaling_max_freq on {n} policies. Raise the CCD ceiling only if you want a higher floor."));
             }
         }
-        if !light { row["help"] = json!(t.help); row["paths"] = json!(sample_paths(&fs)); }
+        if !light {
+            if let Some(e) = crate::effects::of(t.key) { row["effects"] = e.to_json(); }
+            row["help"] = json!(t.help); row["paths"] = json!(sample_paths(&fs));
+        }
         if is_irq(t) && irqbalance {
             row["conflict"] = json!("irqbalance is running: it would undo this setting within seconds. Applying a CCD stops it; restoring starts it again.");
         }
@@ -5668,6 +6433,51 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn patterns_find_every_card_and_skip_hidden_directories() {
+        let dir = std::env::temp_dir().join(format!("centurion-glob-{}", std::process::id()));
+        let file = |p: &str| { let f = dir.join(p); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); std::fs::write(f, "1").unwrap(); };
+        for card in ["card0", "card1"] { for e in ["rcs0", "vcs0", "vcs0/.defaults", ".defaults"] { file(&format!("class/{card}/engine/{e}/ms")); } }
+        file("class/card0-eDP-1/other");
+        std::os::unix::fs::symlink(dir.join("class/card1"), dir.join("class/card2")).unwrap();
+        let found = |p: &[&str]| glob_files(&dir, p).iter().map(|f| f.strip_prefix(&dir).unwrap().display().to_string()).collect::<Vec<_>>();
+        assert_eq!(found(&["/class/card*/engine/*/ms"]), ["class/card0/engine/rcs0/ms", "class/card0/engine/vcs0/ms", "class/card1/engine/rcs0/ms",
+            "class/card1/engine/vcs0/ms", "class/card2/engine/rcs0/ms", "class/card2/engine/vcs0/ms"]);
+        assert_eq!(found(&["/class/card0/engine/rcs*/ms", "/class/card*/engine/rcs0/ms", "/none/*/ms"]).len(), 3);  // merged, no file twice
+        assert!(found(&["/class/card*/engine"]).is_empty());  // a directory is no value
+        for (p, n, fits) in [("policy*", "policy12", true), ("policy*", "xpolicy1", false), ("*-port*", "usb1-port3", true), ("*-port*", "usb1", false),
+                             ("a*a", "a", false), ("*", ".defaults", false), ("md*", "md127", true)] { assert_eq!(component_fits(p, n), fits, "{p} {n}"); }
+        // A link that leaves /sys is dropped before anything is read or written.
+        assert!(canonical_in_sysfs(&dir.join("class/card2/engine/rcs0/ms")).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+        for t in TUNABLES { if let Target::Glob(p) = t.target { assert!(!p.is_empty() && p.iter().all(|p| p.starts_with("/sys/") && !p.contains("..") && p.contains('*') || p.contains("/cpufreq/")), "{}", t.key); } }
+    }
+    #[test]
+    fn values_the_kernel_shows_differently() {
+        let policy = find("fs.btrfs_read_policy").unwrap();
+        assert!(same_value(policy, "round-robin:262144", "round-robin") && !same_value(policy, "pid", "round-robin"));
+        assert!(!same_value(policy, "round-robin:262144", "round-robin:4096"));  // a saved original keeps its parameter
+        let ticks = find("disk.bfq_fifo_sync_ms").unwrap();
+        assert!(same_value(ticks, "60", "60") && !same_value(ticks, "60", "125") && !same_value(ticks, "0", "1"));
+        assert!(!in_ticks("fs.f2fs_discard_min_ms") && !in_ticks("disk.sata_ramp_up_ms"));
+    }
+    #[test]
+    fn the_new_conflicts_and_guards() {
+        let of = |v: Value| shadowed(v.as_object().unwrap()).into_iter().map(|x| x.0).collect::<Vec<_>>();
+        assert_eq!(of(json!({"mm.damon_reclaim": "1", "mm.damon_lru_sort": "1"})), ["mm.damon_lru_sort"]);
+        assert!(of(json!({"mm.damon_reclaim": "0", "mm.damon_lru_sort": "1"})).is_empty());
+        assert_eq!(of(json!({"net.ip_early_demux": "0", "net.tcp_early_demux": "1", "net.udp_early_demux": "1"})).len(), 2);
+        assert_eq!(of(json!({"fs.btrfs_dynamic_reclaim": "1", "fs.btrfs_reclaim_pct": 30})), ["fs.btrfs_reclaim_pct"]);
+        // 1 = no sleep, so the lock refuses 0.
+        assert!(wireless_pm_holds("net.rtw89_no_sleep", "0") && !wireless_pm_holds("net.rtw89_no_sleep", "1") && wireless_pm_holds("net.rtw88_no_deep_sleep", "N"));
+        assert!(is_pci_link_or_power(Path::new("/sys/devices/pci0000:00/0000:00:01.1/link/clkpm")));
+        assert!(!is_pci_link_or_power(Path::new("/sys/devices/pci0000:00/0000:00:01.1/link/other")));
+        // DAMON reads its limits when it is switched on, a scheduler brings its own files: the order of the table is the order of the writes.
+        let at = |k: &str| TUNABLES.iter().position(|t| t.key == k).unwrap();
+        assert!(at("damon.reclaim_quota_ms") < at("mm.damon_reclaim") && at("damon.lru_quota_ms") < at("mm.damon_lru_sort") && at("blk.scheduler") < at("disk.bfq_strict"));
+        assert_eq!(TUNABLES[0].key, "cpu.pstate_status");
+        assert_eq!(TUNABLES[TUNABLES.len() - 2..].iter().map(|t| t.key).collect::<Vec<_>>(), HOTPLUG_KEYS);
+    }
+    #[test]
     fn epp_steps_only_where_the_driver_takes_numbers() {
         let dir = std::env::temp_dir().join(format!("centurion-rawepp-{}", std::process::id()));
         let paths: Vec<_> = (0..2).map(|i| dir.join(format!("policy{i}/energy_performance_preference"))).collect();
@@ -5741,7 +6551,7 @@ mod tests {
         let m = |v: Value| v.as_object().unwrap().clone();
         assert_eq!(shadowed(&m(json!({"kernel.rcu_normal": "1", "kernel.rcu_expedited": "1"}))), [("kernel.rcu_expedited", "kernel.rcu_normal")]);
         assert!(shadowed(&m(json!({"kernel.rcu_normal": "0", "kernel.rcu_expedited": "1"}))).is_empty());
-        assert_eq!(TUNABLES.len(), 369);
+        assert_eq!(TUNABLES.len(), 592);
     }
     #[test]
     fn column_and_nvme_rows_change_only_their_number() {
@@ -5949,6 +6759,11 @@ mod tests {
 
     #[test]
     fn root_only_rows_are_read_from_roots_copy() {
+        for k in ["mm.damon_reclaim", "mm.damon_lru_sort", "gpu.vblank_off_ms"] {
+            let t = find(k).unwrap();
+            assert!(t.root_only && !t.debugfs && needs_root(t), "{k}");
+        }
+        assert_eq!(TUNABLES.iter().filter(|t| t.root_only).count(), 13);
         let copy = json!({"sched.llc_epoch_period": "3", "sched.feat_ni_random": "1", "sched.preempt": null});
         let copy = copy.as_object().unwrap();
         assert_eq!(copied(copy, "sched.llc_epoch_period").as_deref(), Some("3"));

@@ -563,7 +563,13 @@ pub const EXCLUDED: &[(&str, &str)] = &[
 
 /// A key the calibration never tests (see `EXCLUDED`). Measurements of such a key that an older
 /// version logged are context for the model, never a decision.
-pub fn excluded(key: &str) -> bool { EXCLUDED.iter().any(|(k, _)| *k == key) }
+pub fn excluded(key: &str) -> bool { why_excluded(key).is_some() }
+
+/// Why: the reason in `EXCLUDED`, or that the row is one of the hand-set ones (effects.rs).
+pub fn why_excluded(key: &str) -> Option<&'static str> {
+    EXCLUDED.iter().find(|(k, _)| *k == key).map(|(_, why)| *why)
+        .or_else(|| crate::effects::hand_only(key).then_some("set by hand only: its effect is an estimate, never measured"))
+}
 
 /// Candidate values per key where the generic rule (Choice: its options;
 /// Bool: flip; Int: live/2 and live*2) is wrong or unsafe. Values the kernel

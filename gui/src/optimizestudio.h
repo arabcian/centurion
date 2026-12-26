@@ -315,7 +315,7 @@ private:
     QLabel *weightsNote_ = nullptr, *optionsNote_ = nullptr;
     QHash<QString, knobs::ChangeRow *> reportRows_;
     QString reportChosen_;
-    bool openPlaced_ = false, openLeft_ = false, openClose_ = false;
+    bool openPlaced_ = false, openLeft_ = false, openClose_ = false, openByHand_ = false;
 
     // Presets
     tunerail::Side *presetKeys_ = nullptr;

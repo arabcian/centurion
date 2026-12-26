@@ -2,7 +2,7 @@
 
 ## 26 Aralık 2026 güncellemesi
 
-Toplam 362 ayar tanımı var. Değerler çekirdek kaynağından ve belgelerinden seçildi; etkileri henüz bir makinede ölçülmedi.
+Toplam 592 ayar tanımı var; 223 satır ikinci turda eklendi, listesi [en sonda](#elle-ayarlanan-satırlar-223). Bu bölüm ilk turu (362) anlatır. Değerler çekirdek kaynağından ve belgelerinden seçildi; etkileri henüz bir makinede ölçülmedi.
 
 | Sayfa | Anahtar | Kapsam ve sınırlar |
 |---|---|---|
@@ -90,7 +90,7 @@ Kaynak koddan üretildi (2026-11-01; 2026-11-23: 13 EEVDF feature biti, /sys dö
 - **Autotune**: *ölçüm (joint)* = ortak modelden seçilir; *kural + ölçüm* = kural ön bilgidir, ölçüm güvenle aksini gösterirse ezer; *yalnız kural* = ölçülmeden kuralla; — = hiç ayarlanmaz (yalnız elle).
 - Birleşik knoblar (`thp`, `vm.dirty`, `launch.slice_us`, `cpu.epp_dies`) TUNABLES dışında tanımlıdır; `thp` 5 mod, idle+load; `vm.dirty` IO fazı; `cpu.epp_dies` birden çok CCD varken iki CCD'nin EPP'si, idle+load.
 
-Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
+Not (223 elle ayarlanan satır hariç, onların sayfası kendi tablosunda): Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırlar (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
 
 Özet: 265 knob · kalibre + autotune 124 · yalnız autotune kuralı 57 · hiçbiri 84
 
@@ -404,3 +404,234 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen satırl
 |---|---|---|---|---|
 | `mce.check_interval` | hayır | — | — | grup kalibrasyon kapsamı dışında |
 
+## Elle ayarlanan satırlar (223)
+
+`crates/centurion-helpers/src/effects.rs` tablosu. Kalibrasyon bunları ölçmez, Autotune yazmaz. Etkiler Linux 7.4 kaynağından ve belgelerinden çıkarılmış **tahmindir, hiçbiri
+makinede ölçülmedi**: −3…+3, artı her zaman daha iyi demektir (güç +1 = daha az güç). "Varsayılan" çekirdeğin kendi değeridir; "—" makineye göre değişir. Dosyası olmayan makinede satır
+görünmez. Sayfa: hız ve güç üzerinde etkisi olmayanlar ile o sayfadaki bir anahtarın parçaları Sistem araçları'ndadır (34 satır), gerisi Optimize → Tümü'dedir (189 satır).
+
+| Knob | Ad | Sayfa | Varsayılan | Değer → tahmini etki |
+|---|---|---|---|---|
+| `net.rmem_default` | Varsayılan alım tamponu | Optimize | 212992 | 1048576 → işlem hacmi +1, kararlılık +1, bellek −1; 65536 → bellek +1, işlem hacmi −1, kararlılık −1 |
+| `net.wmem_default` | Varsayılan gönderim tamponu | Optimize | 212992 | 1048576 → işlem hacmi +1, bellek −1; 65536 → bellek +1, işlem hacmi −1 |
+| `net.optmem_max` | Soket seçenek belleği | Optimize | 131072 | 524288 → işlem hacmi +1, bellek −1; 20480 → bellek +1, işlem hacmi −1 |
+| `net.high_order_alloc_disable` | Yalnızca küçük ağ sayfaları | Optimize | 0 | 1 → işlem hacmi −1, bellek +1 |
+| `net.mem_pcpu_rsv` | Çekirdek başına ağ belleği payı | Optimize | 256 | 1024 → işlem hacmi +1, bellek −1; 64 → bellek +1, işlem hacmi −1 |
+| `net.netdev_tstamp_prequeue` | Paketleri gelişte damgala | Optimize | 1 | 0 → işlem hacmi +1, gecikme −1 |
+| `net.txrehash` | Zaman aşımında yeni yol | Ağ ayarları | 1 | 0 → kararlılık −1 |
+| `net.txq_reselection_ms` | Gönderim kuyruğu değiştirme aralığı | Optimize | 1000 | 5000 → kararlılık +1, işlem hacmi −1; 100 → işlem hacmi +1, kararlılık −1; 0 → işlem hacmi −1 |
+| `net.qdisc_max_burst` | Kuyruğa girmeyi bekleyen paket | Optimize | 1000 | 4000 → işlem hacmi +1, gecikme −1, bellek −1; 250 → gecikme +1, işlem hacmi −1 |
+| `net.udp_rmem_min` | Güvenceli UDP alım tamponu | Ağ ayarları | 4096 | 16384 → kararlılık +1, bellek −1 |
+| `net.unix_max_dgram_qlen` | Yerel ileti kuyruğu | Optimize | 10 | 512 → gecikme +1, işlem hacmi +1, bellek −1; 5 → gecikme −1, işlem hacmi −1 |
+| `net.bql_limit_max` | Ağ kartında bekleyen bayt | Optimize | 1879048192 | 100000 → gecikme +1, işlem hacmi −1 |
+| `net.bridge_nf_iptables` | Köprü trafiğinde güvenlik duvarı | Optimize | 1 | 0 → işlem hacmi +1, güç +1, kararlılık −2 |
+| `net.somaxconn` | Kabul kuyruğu sınırı | Ağ ayarları | 4096 | 16384 → kararlılık +1, bellek −1; 1024 → bellek +1, kararlılık −1 |
+| `net.tcp_max_syn_backlog` | Yarı açık bağlantı kuyruğu | Ağ ayarları | — | 8192 → kararlılık +1, bellek −1; 256 → bellek +1, kararlılık −1 |
+| `net.tcp_synack_retries` | Yeni bağlantıya yanıt denemesi | Ağ ayarları | 5 | 2 → bellek +1, kararlılık −1; 7 → kararlılık +1, bellek −1 |
+| `net.tcp_timestamps` | TCP zaman damgaları | Optimize | 1 | 0 → gecikme −1, kararlılık −2 |
+| `net.tcp_sack` | Seçmeli onaylar | Optimize | 1 | 0 → işlem hacmi −2, gecikme −2 |
+| `net.tcp_dsack` | Yinelenen paket bildirimi | Optimize | 1 | 0 → işlem hacmi −1 |
+| `net.tcp_early_retrans` | Son paketin erken yinelenmesi | Optimize | 3 | 0 → gecikme −2 |
+| `net.tcp_recovery` | Kayıp algılama kipi | Optimize | 1 | 3 → gecikme +1, işlem hacmi −1; 5 → işlem hacmi +1, gecikme −1 |
+| `net.tcp_frto` | Sahte zaman aşımını tanıma | Optimize | 2 | 0 → işlem hacmi −1 |
+| `net.tcp_thin_linear_timeouts` | Küçük akışlarda hızlı yineleme | Optimize | 0 | 1 → gecikme +1 |
+| `net.tcp_syn_linear_timeouts` | Hızlı bağlantı denemeleri | Optimize | 4 | 6 → gecikme +1; 2 → gecikme −1; 0 → gecikme −1 |
+| `net.tcp_syn_retries` | Bağlantı denemesi sayısı | Optimize | 6 | 3 → gecikme +1, kararlılık −1; 8 → kararlılık +1, gecikme −1 |
+| `net.tcp_retries2` | Kopan bağlantıya sabır | Optimize | 15 | 8 → gecikme +1, kararlılık −1; 20 → kararlılık +1, gecikme −1 |
+| `net.tcp_rto_max_ms` | Yinelemeler arası en uzun bekleme | Optimize | 120000 | 10000 → gecikme +2, güç −1 |
+| `net.tcp_reordering` | Başta izin verilen sıra karışması | Optimize | 3 | 10 → işlem hacmi +1, gecikme −1 |
+| `net.tcp_max_reordering` | İzin verilen en çok sıra karışması | Optimize | 300 | 1000 → işlem hacmi +1, gecikme −1; 100 → gecikme +1, işlem hacmi −1 |
+| `net.tcp_min_rtt_wlen` | En düşük gecikmenin hatırlanması | Optimize | 300 | 60 → gecikme +1, işlem hacmi −1; 600 → işlem hacmi +1, gecikme −1; 0 → işlem hacmi −1, kararlılık −1 |
+| `net.tcp_shrink_window` | Pencerenin küçülmesine izin | Ağ ayarları | 0 | 1 → bellek +1, kararlılık −1 |
+| `net.tcp_no_metrics_save` | Eski bağlantı hızını unut | Optimize | 0 | 1 → kararlılık +1, işlem hacmi −1 |
+| `net.tcp_no_ssthresh_metrics_save` | Eski hız sınırını unut | Optimize | 1 | 0 → işlem hacmi −1 |
+| `net.tcp_tw_reuse` | Kapanan portları yeniden kullan | Ağ ayarları | 2 | 1 → bellek +1, kararlılık −1; 0 → kararlılık +1, bellek −1 |
+| `net.tcp_retrans_collapse` | Yinelenen paketleri birleştir | Optimize | 1 | 0 → işlem hacmi −1 |
+| `net.tcp_fastopen_blackhole_s` | Fast Open sorun molası | Optimize | 0 | 3600 → kararlılık +1, gecikme −1 |
+| `net.tcp_ecn_fallback` | ECN olmadan yeniden dene | Ağ ayarları | 1 | 0 → kararlılık −2 |
+| `net.tcp_base_mss` | İlk yoklama boyutu | Optimize | 1024 | 1220 → işlem hacmi +1, kararlılık −1; 512 → kararlılık +1, işlem hacmi −1 |
+| `net.tcp_probe_interval` | Boyut yoklamaları arası süre | Optimize | 600 | 120 → işlem hacmi +1, kararlılık −1; 3600 → kararlılık +1, işlem hacmi −1 |
+| `net.ip_early_demux` | Erken soket bulma | Optimize | 1 | 0 → işlem hacmi −1, güç −1, gecikme −1 |
+| `net.tcp_early_demux` | Erken soket bulma · TCP | Optimize | 1 | 0 → işlem hacmi −1, güç −1 |
+| `net.udp_early_demux` | Erken soket bulma · UDP | Optimize | 1 | 0 → gecikme −1, güç −1 |
+| `net.cubic_hystart` | CUBIC: dikkatli başlangıç | Optimize | 1 | 0 → işlem hacmi +1, gecikme −2 |
+| `net.cubic_fast_convergence` | CUBIC: başkalarına yer ver | Optimize | 1 | 0 → işlem hacmi +1, gecikme −1 |
+| `net.cubic_tcp_friendliness` | CUBIC: en az klasik hız | Optimize | 1 | 0 → işlem hacmi −1 |
+| `conntrack.acct` | Bağlantı başına bayt say | Optimize | 0 | 1 → işlem hacmi −1, bellek −1 |
+| `conntrack.timestamp` | Bağlantı zamanlarını kaydet | Optimize | 0 | 1 → işlem hacmi −1, bellek −1 |
+| `conntrack.events` | Bağlantı olayları | Optimize | 2 | 0 → işlem hacmi +1, kararlılık −1; 1 → işlem hacmi −1, bellek −1 |
+| `conntrack.checksum` | İzlemeden önce paketi doğrula | Optimize | 1 | 0 → işlem hacmi +1, kararlılık −1 |
+| `conntrack.tcp_established_s` | Sessiz TCP bağlantısı süresi | Ağ ayarları | 432000 | 86400 → bellek +1, kararlılık −1; 864000 → kararlılık +1, bellek −1 |
+| `conntrack.udp_s` | UDP kaydı süresi | Ağ ayarları | 30 | 60 → kararlılık +1, bellek −1; 15 → bellek +1, kararlılık −1 |
+| `conntrack.udp_stream_s` | UDP akışı süresi | Ağ ayarları | 120 | 300 → kararlılık +1, bellek −1; 60 → bellek +1, kararlılık −1 |
+| `conntrack.max` | En çok izlenen bağlantı | Ağ ayarları | — | 524288 → kararlılık +1, bellek −1; 65536 → bellek +1, kararlılık −1 |
+| `net.mac80211_beacon_loss` | İzin verilen kayıp işaret | Optimize | 7 | 15 → kararlılık +1, gecikme −1; 5 → gecikme +1, kararlılık −1 |
+| `net.mac80211_probe_wait_ms` | Erişim noktasını bekleme | Optimize | 500 | 1000 → kararlılık +1, gecikme −1; 250 → gecikme +1, kararlılık −1 |
+| `net.mac80211_probe_tries` | Bırakmadan önceki denetim | Optimize | 5 | 8 → kararlılık +1, gecikme −1; 3 → gecikme +1, kararlılık −1 |
+| `net.rtw88_no_deep_sleep` | Realtek: derin uyku yok (rtw88) | Optimize | 0 | 1 → gecikme +1, kararlılık +1, güç −1 |
+| `net.rtw89_no_sleep` | Realtek: düşük güç yok (rtw89) | Optimize | 0 | 1 → gecikme +1, kararlılık +1, güç −1 |
+| `net.iwlwifi_uapsd` | Intel: U-APSD güç tasarrufu kapalı | Optimize | 3 | 0 → güç +1, gecikme −1, kararlılık −1 |
+| `net.mwifiex_no_amsdu` | Marvell: paket birleştirme yok | Optimize | 0 | 1 → gecikme +1, işlem hacmi −1 |
+| `kernel.hung_task_timeout_s` | Takılan görev bildirimi | Çekirdek ayarları | 120 | 300 → güç +1, kararlılık −1; 60 → kararlılık +1, güç −1; 0 → güç +1, kararlılık −2 |
+| `kernel.hung_task_check_s` | Takılan görev denetim aralığı | Çekirdek ayarları | 0 | 60 → kararlılık +1, güç −1 |
+| `kernel.soft_watchdog` | Yazılım kilitlenme bekçisi | Optimize | 1 | 0 → gecikme +1, güç +1, kararlılık −2 |
+| `kernel.task_delayacct` | Görev başına bekleme kaydı | Optimize | 0 | 1 → gecikme −1, işlem hacmi −1 |
+| `kernel.bpf_stats` | BPF çalışma süresi sayaçları | Optimize | 0 | 1 → işlem hacmi −1, gecikme −1 |
+| `kernel.sched_rt_period_us` | Gerçek zaman dönemi | Optimize | 1000000 | 2000000 → işlem hacmi +1, gecikme −1, kararlılık −1 |
+| `kernel.rcu_first_fqs` | RCU: ilk denetim | Optimize | — | 10 → güç +1, gecikme −1, bellek −1; 1 → gecikme +1, bellek +1, güç −1 |
+| `kernel.rcu_next_fqs` | RCU: sonraki denetimler | Optimize | — | 10 → güç +1, gecikme −1, bellek −1; 1 → gecikme +1, bellek +1, güç −1 |
+| `kernel.rcu_wake_from_gp` | RCU: bekleyeni doğrudan uyandır | Optimize | — | 1 → gecikme +1; 0 → gecikme −1 |
+| `wq.cpu_intensive_us` | Uzun çekirdek işleri kenara | Optimize | 10000 | 5000 → gecikme +1, işlem hacmi −1; 30000 → işlem hacmi +1, gecikme −1; 0 → gecikme −1, kararlılık −1 |
+| `wq.writeback_nice` | Diske yazmanın önceliği | Optimize | 0 | 5 → gecikme +1, işlem hacmi −1, bellek −1; -5 → işlem hacmi +1, bellek +1, gecikme −1 |
+| `wq.writeback_strict` | Yazmayı kendi önbellek grubunda tut | Optimize | 0 | 1 → güç +1, işlem hacmi −1 |
+| `sched.feat_rt_push_ipi` | Gerçek zaman: kesmeyle iste | Optimize | — | 1 → gecikme +1, güç −1; 0 → gecikme −1, güç +1 |
+| `sched.feat_rt_runtime_share` | Gerçek zaman: süre ödünç al | Optimize | 0 | 1 → gecikme +1, kararlılık −2 |
+| `cpu.umwait_c02` | Bekleyen programlar için hafif uyku | Optimize | 1 | 0 → gecikme +1, güç −1 |
+| `cpu.umwait_max_time` | En uzun hafif uyku | Optimize | 100000 | 200000 → güç +1, gecikme −1; 50000 → gecikme +1, güç −1; 0 → güç +1, kararlılık −1 |
+| `cpu.intel_ee` | Tutumlu turbo | Optimize | — | 1 → güç +1, işlem hacmi −1, gecikme −1; 0 → işlem hacmi +1, gecikme +1, güç −2 |
+| `cpu.intel_c1_demotion` | Hafif boşta durumu yeğle | Optimize | — | 1 → gecikme +1, güç −1; 0 → güç +1, gecikme −1 |
+| `cpu.acpi_latency_factor` | Boşta kalma eşiği | Optimize | 2 | 4 → gecikme +1, güç −1; 1 → güç +1, gecikme −1 |
+| `cpu.ondemand_up_threshold` | ondemand: tam hız için yük | Optimize | — | 60 → gecikme +1, işlem hacmi +1, güç −2; 98 → güç +1, gecikme −1, işlem hacmi −1 |
+| `cpu.ondemand_sampling_us` | ondemand: bakma aralığı | Optimize | — | 4000 → gecikme +1, güç −1; 40000 → güç +1, gecikme −1 |
+| `cpu.ondemand_down_factor` | ondemand: tam hızda kal | Optimize | 1 | 10 → işlem hacmi +1, gecikme +1, güç −1 |
+| `cpu.ondemand_io_busy` | ondemand: disk bekleme yük sayılsın | Optimize | — | 1 → gecikme +1, işlem hacmi +1, güç −1; 0 → güç +1, işlem hacmi −1 |
+| `cpu.ondemand_powersave_bias` | ondemand: tasarrufa yaslan | Optimize | 0 | 100 → güç +1, işlem hacmi −1, gecikme −1 |
+| `cpu.conservative_up_threshold` | conservative: hızlanma yükü | Optimize | 80 | 60 → gecikme +1, işlem hacmi +1, güç −1; 95 → güç +1, gecikme −1, işlem hacmi −1 |
+| `cpu.conservative_down_threshold` | conservative: yavaşlama yükü | Optimize | 20 | 40 → güç +1, gecikme −1; 10 → gecikme +1, güç −1 |
+| `cpu.conservative_freq_step` | conservative: basamak boyu | Optimize | 5 | 20 → gecikme +1, işlem hacmi +1, güç −1; 3 → güç +1, gecikme −1 |
+| `kvm.halt_poll_ns` | Sanal makineler: uyanık bekle | Optimize | 200000 | 400000 → gecikme +1, güç −1; 50000 → güç +1, gecikme −1; 0 → güç +2, gecikme −1, işlem hacmi −1 |
+| `kvm.halt_poll_grow_start` | Sanal makineler: ilk bekleme | Optimize | 10000 | 50000 → gecikme +1, güç −1; 5000 → güç +1, gecikme −1 |
+| `kvm.halt_poll_shrink` | Sanal makineler: beklemeyi kısalt | Optimize | 2 | 4 → güç +1, gecikme −1; 0 → güç +1, gecikme −1 |
+| `kvm.guest_halt_poll_ns` | Sanal makine içinde: uyanık bekle | Optimize | 200000 | 400000 → gecikme +1, güç −1; 50000 → güç +1, gecikme −1; 0 → güç +1, gecikme −1 |
+| `vm.oom_dump_tasks` | Bellek bitince görevleri listele | Optimize | 1 | 0 → gecikme +1, kararlılık −1 |
+| `vm.vfs_cache_pressure_denom` | Dosya adı önbelleği ince ölçeği | Optimize | 100 | 1000 → gecikme +1, bellek −2 |
+| `vm.nr_overcommit_hugepages` | İstendikçe ek büyük sayfa | Optimize | 0 | 1024 → işlem hacmi +1, bellek −1 |
+| `vm.nr_hugepages_1g` | Ayrılmış 1 GB sayfalar | Optimize | 0 | 4 → işlem hacmi +1, bellek −3 |
+| `vm.hugetlb_optimize_vmemmap` | Büyük sayfa kayıtlarını küçült | Optimize | 0 | 1 → bellek +1, işlem hacmi −1 |
+| `fs.dentry_negative` | Silinen dosya adlarını unut | Optimize | 0 | 1 → bellek +1, işlem hacmi −1 |
+| `fs.pipe_user_pages_soft` | Kullanıcı başına boru belleği | Optimize | 16384 | 65536 → işlem hacmi +1, bellek −1; 4096 → bellek +1, işlem hacmi −1; 0 → işlem hacmi +1, kararlılık −1 |
+| `fs.pipe_max_size` | En büyük boru | Optimize | 1048576 | 4194304 → işlem hacmi +1, bellek −1 |
+| `mm.numa_demotion` | Soğuk sayfaları yavaş belleğe taşı | Optimize | 0 | 1 → işlem hacmi +1, bellek +1, gecikme −1 |
+| `mm.weighted_interleave_auto` | Bant genişliğine göre bellek payı | Optimize | 1 | 0 → işlem hacmi −1 |
+| `thp.shmem_16k` | Paylaşılan bellekte 16 KB sayfa | Optimize | never | within_size → işlem hacmi +1, bellek −1; advise → işlem hacmi +1 |
+| `thp.shmem_32k` | Paylaşılan bellekte 32 KB sayfa | Optimize | never | within_size → işlem hacmi +1, bellek −1; advise → işlem hacmi +1 |
+| `thp.shmem_128k` | Paylaşılan bellekte 128 KB sayfa | Optimize | never | within_size → işlem hacmi +1, bellek −1; advise → işlem hacmi +1 |
+| `thp.shmem_256k` | Paylaşılan bellekte 256 KB sayfa | Optimize | never | within_size → işlem hacmi +1, bellek −1; advise → işlem hacmi +1 |
+| `thp.shmem_512k` | Paylaşılan bellekte 512 KB sayfa | Optimize | never | within_size → işlem hacmi +1, bellek −2; advise → işlem hacmi +1, bellek −1 |
+| `thp.shmem_1m` | Paylaşılan bellekte 1 MB sayfa | Optimize | never | within_size → işlem hacmi +1, bellek −2; advise → işlem hacmi +1, bellek −1 |
+| `mm.ksm_max_page_sharing` | KSM: sayfa başına ortak | Çekirdek ayarları | 256 | 1024 → bellek +1, gecikme −1; 64 → gecikme +1, bellek −1 |
+| `mm.ksm_merge_across_nodes` | KSM: düğümler arası birleştir | Çekirdek ayarları | 1 | 0 → işlem hacmi +1, bellek −1 |
+| `mm.ksm_chain_prune_ms` | KSM: temizlik aralığı | Çekirdek ayarları | 2000 | 10000 → güç +1, bellek −1; 500 → bellek +1, güç −1 |
+| `mm.ksm_advisor_max_cpu` | KSM danışmanı: en çok işlemci | Çekirdek ayarları | 70 | 20 → güç +1, gecikme +1, bellek −1; 90 → bellek +1, güç −1 |
+| `mm.ksm_advisor_target_s` | KSM danışmanı: tarama süresi | Çekirdek ayarları | 200 | 600 → güç +1, bellek −1; 60 → bellek +1, güç −2 |
+| `mm.ksm_advisor_min_pages` | KSM danışmanı: en az sayfa | Çekirdek ayarları | 500 | 2000 → bellek +1, güç −1; 100 → güç +1, bellek −1 |
+| `mm.ksm_advisor_max_pages` | KSM danışmanı: en çok sayfa | Çekirdek ayarları | 30000 | 60000 → bellek +1, güç −1; 5000 → güç +1, gecikme +1, bellek −1 |
+| `damon.reclaim_min_age_us` | Erken geri kazanım: soğuma süresi | Çekirdek ayarları | 120000000 | 600000000 → gecikme +1, bellek −1; 30000000 → bellek +1, gecikme −1 |
+| `damon.reclaim_quota_bytes` | Erken geri kazanım: saniyede bayt | Çekirdek ayarları | 134217728 | 536870912 → bellek +1, gecikme −1; 33554432 → gecikme +1, bellek −1; 0 → bellek +1, gecikme −2 |
+| `damon.reclaim_quota_ms` | Erken geri kazanım: saniyede süre | Çekirdek ayarları | 10 | 50 → bellek +1, güç −1, gecikme −1; 5 → güç +1, bellek −1; 0 → bellek +1, güç −2, gecikme −1 |
+| `damon.reclaim_skip_anon` | Erken geri kazanım: yalnızca dosya | Çekirdek ayarları | 0 | 1 → gecikme +1, bellek −1 |
+| `damon.reclaim_start_free` | Erken geri kazanım: başlama eşiği | Çekirdek ayarları | 400 | 500 → bellek +1, gecikme −1, güç −1; 250 → gecikme +1, güç +1, bellek −1 |
+| `mm.damon_lru_sort` | Belleği kullanıma göre sırala | Çekirdek ayarları | 0 | 1 → işlem hacmi +1, gecikme +1, güç −1 |
+| `damon.lru_hot_permille` | Bellek sıralama: sıcak eşiği | Çekirdek ayarları | 500 | 700 → bellek +1, gecikme −1; 200 → gecikme +1, bellek −1 |
+| `damon.lru_cold_age_us` | Bellek sıralama: soğuma süresi | Çekirdek ayarları | 120000000 | 600000000 → gecikme +1, bellek −1; 30000000 → bellek +1, gecikme −1 |
+| `damon.lru_quota_ms` | Bellek sıralama: saniyede süre | Çekirdek ayarları | 10 | 50 → işlem hacmi +1, güç −1; 5 → güç +1, işlem hacmi −1; 0 → güç −2, gecikme −1 |
+| `zram.writeback_batch` | zram: tek seferde yazılan sayfa | Optimize | 32 | 128 → işlem hacmi +1, bellek −1; 8 → bellek +1, işlem hacmi −1 |
+| `zram.writeback_limit_on` | zram: diske yazmayı sınırla | Çekirdek ayarları | 0 | 1 → depolama +2, bellek −1 |
+| `disk.bdi_strict_limit` | Disk başına anında kirli sınır | Optimize | 0 | 1 → gecikme +1, bellek +1, işlem hacmi −1 |
+| `disk.bdi_max_ratio` | Disk başına en çok kirli veri | Optimize | 100 | 25 → gecikme +1, bellek +1, işlem hacmi −1 |
+| `disk.dl_front_merges` | mq-deadline: öne ekle | Optimize | 1 | 0 → gecikme +1, işlem hacmi −1 |
+| `disk.dl_prio_aging_ms` | mq-deadline: düşük önceliğin sabrı | Optimize | 10000 | 2000 → kararlılık +1, gecikme −1; 30000 → gecikme +1, kararlılık −1 |
+| `disk.bfq_back_seek_max` | BFQ: en büyük geri adım | Optimize | 16384 | 65536 → işlem hacmi +1, gecikme −1; 0 → gecikme +1, işlem hacmi −1 |
+| `disk.bfq_back_seek_penalty` | BFQ: geri adımın bedeli | Optimize | 2 | 1 → işlem hacmi +1, gecikme −1; 4 → gecikme +1, işlem hacmi −1 |
+| `disk.bfq_fifo_sync_ms` | BFQ: okumanın en uzun beklemesi | Optimize | 125 | 60 → gecikme +1, işlem hacmi −1; 250 → işlem hacmi +1, gecikme −1 |
+| `disk.bfq_fifo_async_ms` | BFQ: yazmanın en uzun beklemesi | Optimize | 250 | 1000 → gecikme +1, bellek −1; 125 → bellek +1, gecikme −1 |
+| `disk.bfq_timeout_sync_ms` | BFQ: en uzun sıra | Optimize | — | 60 → gecikme +1, işlem hacmi −1; 250 → işlem hacmi +1, gecikme −1 |
+| `disk.bfq_max_budget` | BFQ: sıra başına veri | Optimize | 0 | 32768 → işlem hacmi +1, gecikme −1; 4096 → gecikme +1, işlem hacmi −1 |
+| `disk.bfq_strict` | BFQ: kesin paylar | Optimize | 0 | 1 → gecikme +1, işlem hacmi −3 |
+| `disk.iostats_passthrough` | Doğrudan komutları da say | Optimize | 0 | 1 → işlem hacmi −1 |
+| `disk.sata_queue_depth` | SATA ve SCSI kuyruk derinliği | Optimize | — | 8 → gecikme +1, işlem hacmi −1; 1 → kararlılık +1, işlem hacmi −2, gecikme −1 |
+| `disk.sata_ramp_up_ms` | Kuyruğun toparlanma süresi | Optimize | 120000 | 30000 → işlem hacmi +1, kararlılık −1; 300000 → kararlılık +1, işlem hacmi −1 |
+| `disk.scsi_eh_timeout_s` | Her onarım adımında bekleme | Optimize | 10 | 5 → gecikme +1, kararlılık −1; 30 → kararlılık +1, gecikme −1 |
+| `disk.sata_ncq_prio` | SATA öncelikli komutlar | Optimize | 0 | 1 → gecikme +1, işlem hacmi −1 |
+| `disk.sata_devslp_ms` | SATA derin uykuya geçiş | Optimize | 1000 | 200 → güç +1, gecikme −1; 5000 → gecikme +1, güç −1 |
+| `nvme.apst_primary_ms` | NVMe hafif uykuya geçiş | Optimize | 100 | 50 → güç +1, gecikme −1; 500 → gecikme +1, güç −1 |
+| `nvme.apst_primary_tol_us` | NVMe hafif uyku: uyanma sınırı | Optimize | 15000 | 5000 → gecikme +1, güç −1; 30000 → güç +1, gecikme −1; 0 → gecikme +1, güç −2 |
+| `nvme.apst_secondary_ms` | NVMe derin uykuya geçiş | Optimize | 2000 | 500 → güç +1, gecikme −1; 10000 → gecikme +1, güç −1 |
+| `nvme.apst_secondary_tol_us` | NVMe derin uyku: uyanma sınırı | Optimize | 100000 | 25000 → gecikme +1, güç −1; 0 → gecikme +1, kararlılık +1, güç −2 |
+| `nvme.poll_queues` | NVMe yoklama kuyrukları | Optimize | 0 | 2 → gecikme +2, güç −1 |
+| `nvme.write_queues` | Yalnızca yazma için NVMe kuyrukları | Optimize | 0 | 4 → gecikme +1, işlem hacmi −1 |
+| `nvme.sgl_threshold` | NVMe dağınık liste eşiği | Optimize | 32768 | 8192 → işlem hacmi +1, kararlılık −1; 0 → işlem hacmi −1, kararlılık +1 |
+| `nvme.iopolicy` | NVMe yol seçimi | Optimize | numa | round-robin → işlem hacmi +1, gecikme −1; queue-depth → işlem hacmi +1, gecikme +1 |
+| `raid.stripe_cache` | RAID 5/6 şerit önbelleği | Optimize | 256 | 4096 → işlem hacmi +2, bellek −1; 128 → bellek +1, işlem hacmi −1 |
+| `raid.group_threads` | RAID 5/6 iş parçacıkları | Optimize | 0 | 4 → işlem hacmi +2, güç −1 |
+| `raid.preread_bypass` | RAID 5/6: önce tam şeritler | Optimize | 1 | 8 → işlem hacmi +1, gecikme −1; 0 → işlem hacmi +1, gecikme −1 |
+| `raid.skip_copy` | RAID 5/6: kopyalamadan yaz | Optimize | 0 | 1 → işlem hacmi +1, güç +1, kararlılık −1 |
+| `raid.sync_min_kbps` | RAID onarımı: en az hız | Optimize | 1000 | 50000 → kararlılık +1, gecikme −1, işlem hacmi −1 |
+| `raid.sync_max_kbps` | RAID onarımı: en çok hız | Optimize | 200000 | 1000000 → kararlılık +1, gecikme −1; 50000 → gecikme +1, kararlılık −1 |
+| `crypt.max_read` | Şifreleme: en büyük okuma | Optimize | 0 | 1048576 → işlem hacmi +1, gecikme −1; 65536 → gecikme +1, işlem hacmi −1 |
+| `crypt.max_write` | Şifreleme: en büyük yazma | Optimize | 0 | 1048576 → işlem hacmi +1, gecikme −1; 65536 → gecikme +1, işlem hacmi −1 |
+| `fs.ext4_inode_readahead` | ext4: önden okunan dosya kaydı | Optimize | 32 | 128 → işlem hacmi +1, bellek −1; 8 → bellek +1, işlem hacmi −1; 0 → işlem hacmi −2, bellek +1 |
+| `fs.ext4_stream_req` | ext4: küçük dosya sınırı | Optimize | 16 | 64 → işlem hacmi +1, depolama −1; 4 → depolama +1, işlem hacmi −1 |
+| `fs.ext4_group_prealloc` | ext4: küçük dosyalara ayrılan yer | Optimize | 512 | 2048 → işlem hacmi +1, depolama −1; 128 → depolama +1, işlem hacmi −1 |
+| `fs.ext4_max_to_scan` | ext4: en uzun yer araması | Optimize | 200 | 50 → gecikme +1, işlem hacmi −1; 1000 → işlem hacmi +1, gecikme −1 |
+| `fs.ext4_min_to_scan` | ext4: en kısa yer araması | Optimize | 10 | 50 → işlem hacmi +1, gecikme −1; 2 → gecikme +1, işlem hacmi −1 |
+| `fs.ext4_linear_groups` | ext4: sırayla aranan grup | Optimize | 4 | 16 → işlem hacmi +1, gecikme −1; 0 → gecikme +1, işlem hacmi −1 |
+| `fs.ext4_prefetch` | ext4: önden okunan boş alan haritası | Optimize | — | 128 → gecikme +1, bellek −1; 0 → gecikme −1 |
+| `fs.ext4_zeroout_kb` | ext4: boşlukları sıfırla doldur | Optimize | 32 | 128 → işlem hacmi +1, depolama −1, gecikme −1; 0 → depolama +1, işlem hacmi −1 |
+| `fs.ext4_sb_update_s` | ext4: istatistik yazma aralığı | Optimize | 3600 | 86400 → depolama +1, güç +1 |
+| `fs.xfs_syncd_cs` | XFS: üst veri yazma aralığı | Optimize | 3000 | 12000 → güç +1, depolama +1, kararlılık −1; 1000 → kararlılık +1, güç −1 |
+| `fs.xfs_prealloc_s` | XFS: yedek yeri tut | Optimize | 300 | 1800 → işlem hacmi +1; 60 → işlem hacmi −1 |
+| `fs.btrfs_reclaim_pct` | btrfs: yarı boş alanları topla | Depolama ayarları | 0 | 30 → kararlılık +1, depolama −2, güç −1 |
+| `fs.btrfs_dynamic_reclaim` | btrfs: gerekince topla | Depolama ayarları | 0 | 1 → kararlılık +2, depolama −1 |
+| `fs.btrfs_periodic_reclaim` | btrfs: düzenli topla | Depolama ayarları | 0 | 1 → gecikme +1, depolama −1 |
+| `fs.btrfs_read_policy` | btrfs: hangi kopya okunur | Optimize | pid | round-robin → işlem hacmi +1, gecikme −1 |
+| `fs.btrfs_scrub_max` | btrfs: denetim hız sınırı | Optimize | 0 | 209715200 → gecikme +1, kararlılık −1 |
+| `fs.f2fs_ram_thresh` | F2FS: kayıtlar için bellek | Optimize | 1 | 4 → gecikme +1, işlem hacmi +1, bellek −1 |
+| `fs.f2fs_dirty_nats` | F2FS: yazılmamış blok kaydı | Optimize | 10 | 20 → depolama +1, işlem hacmi +1, kararlılık −1; 5 → kararlılık +1, depolama −1 |
+| `fs.f2fs_min_fsync` | F2FS: küçük kayıt yerinde | Optimize | 8 | 32 → gecikme +1, işlem hacmi −1; 2 → işlem hacmi +1, gecikme −1 |
+| `fs.f2fs_victim_search` | F2FS: temizlik öncesi arama | Optimize | 4096 | 16384 → depolama +1, gecikme −1; 1024 → gecikme +1, depolama −1 |
+| `fs.f2fs_idle_s` | F2FS: boşta sayılma süresi | Optimize | 5 | 15 → gecikme +1, kararlılık −1; 2 → kararlılık +1, gecikme −1 |
+| `fs.f2fs_no_gc_sleep_ms` | F2FS: temizken dinlenme | Optimize | 300000 | 900000 → güç +1, kararlılık −1; 60000 → kararlılık +1, güç −1 |
+| `fs.f2fs_discard_batch` | F2FS: tur başına discard | Optimize | 8 | 32 → işlem hacmi +1, gecikme −1; 4 → gecikme +1, işlem hacmi −1 |
+| `fs.f2fs_discard_gran` | F2FS: en küçük discard | Optimize | 16 | 64 → gecikme +1, depolama −1; 1 → depolama +1, gecikme −1 |
+| `fs.f2fs_discard_io_aware` | F2FS: yalnızca sakinken discard | Optimize | 1 | 0 → gecikme −1, depolama +1 |
+| `fs.f2fs_discard_min_ms` | F2FS: en kısa discard arası | Optimize | 50 | 200 → gecikme +1, depolama −1; 20 → depolama +1, gecikme −1 |
+| `fs.f2fs_discard_mid_ms` | F2FS: yoğunken ara | Optimize | 500 | 2000 → gecikme +1, güç +1, depolama −1; 200 → depolama +1, gecikme −1 |
+| `fs.f2fs_discard_max_ms` | F2FS: en uzun discard arası | Optimize | 60000 | 300000 → güç +1, depolama −1; 20000 → depolama +1, güç −1 |
+| `fs.f2fs_discard_urgent` | F2FS: dolunca acele et | Optimize | 80 | 90 → gecikme +1, depolama −1; 60 → depolama +1, gecikme −1 |
+| `fs.f2fs_umount_discard_s` | F2FS: kapanışta discard | Optimize | 5 | 1 → gecikme +1, depolama −1; 15 → depolama +1, gecikme −1 |
+| `fs.f2fs_seq_ra` | F2FS: ardışık dosyada önden okuma | Optimize | 2 | 8 → işlem hacmi +1, bellek −1 |
+| `fs.f2fs_wb_dirty` | F2FS: üst veri yazma eşiği | Optimize | 8192 | 32768 → işlem hacmi +1, kararlılık −1, bellek −1; 2048 → kararlılık +1, bellek +1, işlem hacmi −1; 0 → kararlılık −1, bellek −1 |
+| `fuse.max_bgreq` | FUSE: arka plan istekleri | Optimize | — | 4096 → işlem hacmi +1, bellek −1; 64 → bellek +1, işlem hacmi −1 |
+| `fuse.congestion` | FUSE: yavaşlama eşiği | Optimize | — | 3072 → işlem hacmi +1, bellek −1; 48 → gecikme +1, bellek +1, işlem hacmi −1 |
+| `fuse.uring` | FUSE: io_uring bağlantısı | Optimize | 0 | 1 → işlem hacmi +1, gecikme +1, kararlılık −1 |
+| `smb.dir_cache_s` | SMB: klasör listesi önbelleği | Optimize | 30 | 120 → gecikme +1, bellek −1; 10 → bellek +1, gecikme −1; 0 → bellek +1, gecikme −2 |
+| `smb.oplocks` | SMB: açık dosyaları önbellekle | Optimize | 1 | 0 → işlem hacmi −2, gecikme −2, kararlılık +1 |
+| `nfs.congestion_kb` | NFS: yoldaki veri | Optimize | — | 262144 → işlem hacmi +1, bellek −1, gecikme −1; 32768 → gecikme +1, işlem hacmi −1 |
+| `nfs.max_slots` | NFS 4: aynı anda istek | Optimize | 64 | 180 → işlem hacmi +1, bellek −1; 16 → bellek +1, işlem hacmi −1 |
+| `nfs.delegations` | NFS 4: yerelde tutulan dosya | Optimize | 5000 | 20000 → gecikme +1, işlem hacmi +1, bellek −1; 1000 → bellek +1, gecikme −1 |
+| `sunrpc.tcp_max_slots` | NFS 3: aynı anda istek | Optimize | 65536 | 128 → gecikme +1, kararlılık +1, işlem hacmi −1 |
+| `usb.lpm_u1_u2` | USB 3 bağlantı uykusu | Optimize | u1_u2 | u1 → gecikme +1, güç −1; 0 → gecikme +1, kararlılık +1, güç −1 |
+| `usb.mouse_poll_ms` | Fare yoklama aralığı | Optimize | 0 | 1 → gecikme +1, güç −1; 8 → güç +1, gecikme −1 |
+| `usb.joystick_poll_ms` | Oyun kolu yoklama aralığı | Optimize | 0 | 1 → gecikme +1, güç −1; 8 → güç +1, gecikme −1 |
+| `usb.keyboard_poll_ms` | Klavye yoklama aralığı | Optimize | 0 | 1 → gecikme +1, güç −1; 8 → güç +1, gecikme −1 |
+| `usb.usbfs_memory_mb` | USB programları için bellek | Optimize | 16 | 256 → işlem hacmi +1, kararlılık +1, bellek −1; 0 → işlem hacmi +1, kararlılık −1 |
+| `usb.storage_delay_s` | USB diskin hazırlanma süresi | Optimize | 1 | 5 → kararlılık +1, gecikme −1; 0 → gecikme +1, kararlılık −1 |
+| `pci.clkpm` | PCIe saat uykusu | Optimize | — | 0 → gecikme +1, kararlılık +1, güç −1 |
+| `gpu.vblank_off_ms` | Ekran kesmesi süresi | Optimize | 5000 | 1000 → güç +1; 0 → gecikme +1, güç −1 |
+| `gpu.output_poll` | 10 saniyede bir ekran ara | Optimize | 1 | 0 → gecikme +1, güç +1, kararlılık −1 |
+| `gpu.i915_heartbeat_ms` | Intel grafik: sağlık denetimi | Optimize | 2500 | 10000 → işlem hacmi +1, kararlılık −1; 0 → işlem hacmi +1, kararlılık −2 |
+| `gpu.i915_preempt_ms` | Intel grafik: yol verme süresi | Optimize | 640 | 7500 → kararlılık +1, gecikme −1; 200 → gecikme +1, kararlılık −1; 0 → gecikme −2 |
+| `gpu.i915_timeslice_ms` | Intel grafik: sıra süresi | Optimize | 1 | 5 → işlem hacmi +1, gecikme −1; 0 → işlem hacmi +1, gecikme −2 |
+| `gpu.i915_busywait_ns` | Intel grafik: uyanık bekle | Optimize | 8000 | 50000 → gecikme +1, güç −1; 0 → güç +1, gecikme −1 |
+| `gpu.i915_ignore_eff` | Intel grafik: verimli hızın altı | Optimize | 0 | 1 → güç +1, gecikme −1, işlem hacmi −1 |
+| `gpu.i915_boost_mhz` | Intel grafik: hızlandırma hızı | Optimize | — | 800 → güç +1, gecikme −2 |
+| `gpu.xe_timeslice_us` | Intel grafik (xe): sıra süresi | Optimize | 1000 | 5000 → işlem hacmi +1, gecikme −1; 500 → gecikme +1, işlem hacmi −1 |
+| `gpu.xe_preempt_us` | Intel grafik (xe): yol verme süresi | Optimize | 640000 | 5000000 → kararlılık +1, gecikme −1; 200000 → gecikme +1, kararlılık −1 |
+| `gpu.xe_d3cold_mb` | Intel ekran kartı: tam kapanma | Optimize | 300 | 100 → gecikme +1, güç −1; 0 → gecikme +1, güç −2 |
+| `gpu.amd_smartshift` | AMD SmartShift: güç kime | Optimize | 0 | 50 → işlem hacmi +1, gecikme −1; -50 → gecikme +1, işlem hacmi −1 |
+| `gpu.amdgpu_moverate` | AMD grafik: bellek taşıma sınırı | Optimize | -1 | 64 → işlem hacmi +1, gecikme −1 |
+| `bat.cache_ms` | Pil okumasının saklanması | Optimize | 1000 | 10000 → güç +1, gecikme +1; 0 → güç −1, gecikme −1 |
+| `amd.pmf_metrics_ms` | AMD platform: örnekleme aralığı | Optimize | 1000 | 5000 → güç +1, gecikme −1; 500 → gecikme +1, güç −1 |
+| `amd.pmf_actions_ms` | AMD Smart PC: karar aralığı | Optimize | 1000 | 5000 → güç +1, gecikme −1; 500 → gecikme +1, güç −1 |
+| `snd.acp_power_gating` | AMD mikrofon: boştayken kapat | Optimize | 0 | 1 → güç +1, gecikme −1 |

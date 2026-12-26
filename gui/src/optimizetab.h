@@ -128,6 +128,8 @@ private:
         QList<Option> options;
         qint64 min = 0, max = 0;
         bool available = false, debugfs = false, caution = false, hotplug = false;
+        bool rootOnly = false;    // the file can be seen by all and read by root only; `debugfs` is set for it too
+        QJsonObject effects;      // what a change is expected to do (effectadvice.h); empty for most rows
         bool userSwitch = false;  // radio on/off (rf.*): never filled in from the boot snapshot
         bool storageBound = false;
         bool touched = false;  // user edited the editor since the last sync

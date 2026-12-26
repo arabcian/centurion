@@ -5,6 +5,7 @@
 #include "calibrationreportpage.h"
 #include "consolelog.h"
 #include "diagsources.h"
+#include "effectadvice.h"
 #include "i18n.h"
 #include "knobcatalog.h"
 #include "int64spinbox.h"
@@ -476,6 +477,21 @@ void Page::about() {
         }
     }
 
+    if (!r->effects.isEmpty()) {
+        const auto say = [this, r](const QString &v) { return shown(*r, v); };
+        caption(about_, effectadvice::heading());
+        words(about_, effectadvice::estimate(), "muted");
+        for (const auto &m : r->effects.value("moves").toArray()) {
+            const QString to = m.toObject().value("to").toString(), what = effectadvice::action(m.toObject(), say), does = effectadvice::effects(m.toObject().value("effects").toObject());
+            const bool can = r->available && to != wanted && r->shadowedBy.isEmpty() && tab_->validFor(*r, to);
+            QLabel *l = words(about_, (can ? linked(QStringLiteral("to"), what) : what.toHtmlEscaped()) + QStringLiteral(" · ") + does.toHtmlEscaped());
+            l->setTextFormat(Qt::RichText);
+            connect(l, &QLabel::linkActivated, this, [this, id, to] { stage(id, to); });
+        }
+        words(about_, effectadvice::whenOff(r->effects), "muted")->setTextFormat(Qt::PlainText);
+        if (const QString basis = effectadvice::basis(r->effects, r->current, say); !basis.isEmpty()) words(about_, basis, "muted")->setTextFormat(Qt::PlainText);
+    }
+
     caption(about_, tr("Where the value comes from"));
     if (!r->available && !r->last.value("irqs").toObject().value("kept").toInt()) words(about_, tr("Not present on this kernel or hardware."));
     // A numbered drive: which one that is. The label ends with its model and its name.
@@ -820,7 +836,7 @@ void Page::chooseGoal(const QString &goal) {
     balanceIndex_ = report_.balance;
     taken_ = report_.taken;
     reportChosen_.clear();
-    openPlaced_ = openLeft_ = openClose_ = false;
+    openPlaced_ = openLeft_ = openClose_ = openByHand_ = false;
     reportSignature_.clear();
     reportSideSignature_.clear();
     setView(View::Autotune);
@@ -993,7 +1009,7 @@ void Page::fillReport() {
     for (const auto &v : report_.d.value("decisions").toArray()) source.insert(v.toObject().value("key").toString(), v.toObject().value("source").toString());
     const auto measured = [&source](const QString &key) { const QString s = source.value(key); return !s.isEmpty() && s != QLatin1String("structural"); };
 
-    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(table_.size()), QString::number(working()), search_->text().trimmed()};
+    QStringList signature{goal_, QString::number(report_.when), QString::number(balanceIndex_), QString::number(openPlaced_), QString::number(openLeft_), QString::number(openClose_), QString::number(openByHand_), QString::number(table_.size()), QString::number(working()), search_->text().trimmed()};
     int byMeasurement = 0, proposed = 0;
     for (const Change &c : all.changes) {
         signature << c.key + QLatin1Char('=') + text(c.from) + QLatin1Char('>') + text(c.to);
@@ -1003,6 +1019,7 @@ void Page::fillReport() {
     reportIssues_ = excluded.isEmpty() ? QString() :
         tab_->issueDetails({{"values", values}}, {{"results", excluded}});
     signature << reportIssues_;
+    for (const auto &a : report_.d.value("advice").toArray()) if (const Row *r = tab_->row(a.toObject().value("key").toString())) signature << r->current + QLatin1Char(pending(*r) ? '*' : ' ');
     QSet<QString> ignored;
     for (const auto &item : std::as_const(excluded)) ignored.insert(item.toObject().value("key").toString());
     QStringList placed;
@@ -1104,6 +1121,29 @@ void Page::fillReport() {
     fold(QStringLiteral("close"), openClose_, tr("Close calls"), closeLines, int(report_.d.value("sensitivity").toArray().size()), &Page::openClose_);
     fold(QStringLiteral("placed"), openPlaced_, tr("In place already"), placedLines, int(placedLines.size()), &Page::openPlaced_);
     fold(QStringLiteral("left"), openLeft_, tr("Not possible here, and why"), leftLines, int(leftLines.size()), &Page::openLeft_);
+    // Settings autotune never writes, with effects nobody measured: pressing a value puts it in the draft.
+    QStringList handLines;
+    int byHand = 0;
+    for (const auto &v : report_.d.value("advice").toArray()) {
+        const QJsonObject a = v.toObject();
+        const QString key = a.value("key").toString(), to = a.value("to").toString();
+        const Row *r = tab_->row(key);
+        if (!r || !r->available || !r->home.isEmpty() || r->current == to || !tab_->validFor(*r, to)) continue;
+        ++byHand;
+        const QString what = effectadvice::action(a, [this, r](const QString &x) { return shown(*r, x); });
+        handLines << QStringLiteral("<b>%1</b> · %2 · %3").arg(titleOf(key).toHtmlEscaped(), pending(*r) ? tr("waiting").toHtmlEscaped() : linked(key + QLatin1Char('=') + to, what), effectadvice::effects(a.value("effects").toObject()).toHtmlEscaped());
+    }
+    if (byHand) handLines.prepend(tr("These are estimates from the kernel's source, not measurements. Autotune never writes them itself. Press a value to put it in the draft.").toHtmlEscaped());
+    fold(QStringLiteral("hand"), openByHand_, tr("You can try by hand"), handLines, byHand, &Page::openByHand_);
+    if (openByHand_ && byHand) {
+        auto *l = static_cast<QLabel *>(order.constLast());
+        disconnect(l, &QLabel::linkActivated, this, nullptr);
+        connect(l, &QLabel::linkActivated, this, [this](const QString &link) {
+            const qsizetype at = link.indexOf(QLatin1Char('='));
+            if (at <= 0) return;
+            stage(link.left(at), link.mid(at + 1));
+        });
+    }
     reportList_->arrange(order);
 }
 

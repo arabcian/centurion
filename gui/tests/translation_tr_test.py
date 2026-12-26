@@ -37,7 +37,7 @@ class TurkishCatalogueTest(unittest.TestCase):
         cls.catalog = catalogue()
 
     def test_all_optimization_help_translated_in_full(self):
-        self.assertEqual(369, len(self.rows))
+        self.assertEqual(592, len(self.rows))
         texts = self.catalog['OptimizationBackend']
         for key, _group, _name, original in self.rows:
             with self.subTest(key=key):

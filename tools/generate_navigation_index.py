@@ -15,7 +15,7 @@ out = ['// Generated from tune.rs by tools/generate_navigation_index.py. Do not 
 for k,g,l,_h in records: out.append('    {'+', '.join(json.dumps(x,ensure_ascii=False) for x in (k,g,l,homes.get(k,'')))+'},')
 out += ['};']
 # Which knob writes which kernel file: lets the read-only Kernel Parameters page name the knob behind a row.
-# '*' stands for one path component (cpuN, policyN, domainN); per-device targets (disks, NICs, IRQs) are left out.
+# '*' stands for one path component (cpuN, policyN, domainN); per-device targets (disks, NICs, PCIe links, IRQs) are left out.
 body = src[src.index('pub const TUNABLES'):src.index('pub const RETIRED_KEYS')]
 paths = []
 for part in re.split(r'(?=\bt\(\s*")', body)[1:]:
@@ -33,6 +33,7 @@ for part in re.split(r'(?=\bt\(\s*")', body)[1:]:
     if re.search(r'Target::FloorFreq\b', part): found.append('/sys/devices/system/cpu/cpufreq/policy*/amd_pstate_floor_freq')
     if re.search(r'Target::Boost\b', part): found += ['/sys/devices/system/cpu/cpufreq/policy*/boost', '/sys/devices/system/cpu/cpufreq/boost', '/sys/devices/system/cpu/intel_pstate/no_turbo']
     if re.search(r'Target::CState\b', part): found.append('/sys/devices/system/cpu/cpu*/cpuidle/state*/disable')
+    for m in re.finditer(r'Target::Glob\(&\[([^\]]*)\]\)', part): found += re.findall(pat, m.group(1))
     for f in found:
         if (f, key) not in paths: paths.append((f, key))
 assert len(paths) > 150

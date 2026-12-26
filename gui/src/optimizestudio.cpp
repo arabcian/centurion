@@ -4,6 +4,7 @@
 #include "bootadvisor.h"
 #include "consolelog.h"
 #include "diagsources.h"
+#include "effectadvice.h"
 #include "draftidentity.h"
 #include "int64spinbox.h"
 #include "integerunits.h"
@@ -555,6 +556,8 @@ void Page::rowChanged(OptimizeTab::Row &r) {
     f.chosen = r.home.isEmpty() && r.key == chosen_;
     f.undo = f.staged || r.open || away(r);
     f.dim = !r.available || !r.shadowedBy.isEmpty();
+    // A System tools page has no panel that explains the setting.
+    if (!r.home.isEmpty()) f.advice = effectadvice::lines(r.effects, r.current, [&r, this](const QString &v) { return shown(r, v); }).join(QLatin1Char('\n'));
     f.known = known(r.key, value, stock);
     w->setFace(f);
 }
