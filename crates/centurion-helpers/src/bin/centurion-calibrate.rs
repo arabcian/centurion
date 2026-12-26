@@ -193,6 +193,30 @@ impl JournalEntry {
 #[derive(Default)]
 struct Journal { entries: Vec<JournalEntry> }
 
+/// How long a written value may take to show (ms between the readings, 1 s in all). cpufreq passes
+/// `scaling_min_freq` / `scaling_max_freq` to a kernel worker, so the file shows the old value for a moment
+/// after the write returned.
+const SETTLE_MS: [u64; 7] = [2, 8, 20, 70, 200, 300, 400];
+
+/// Which of `n` written values are not in effect. All are read again in each round, so that the last round
+/// saw every one of them right at the same time; a value that never arrives is still an error.
+fn unsettled(n: usize, mut confirm: impl FnMut(usize) -> bool, mut pause: impl FnMut(Duration)) -> Vec<usize> {
+    let mut waits = SETTLE_MS.iter();
+    loop {
+        let bad: Vec<usize> = (0..n).filter(|i| !confirm(*i)).collect();
+        if bad.is_empty() { return bad; }
+        let Some(ms) = waits.next() else { return bad };
+        pause(Duration::from_millis(*ms));
+    }
+}
+
+/// What a phase ends with when a value did not read back in `restore_settled`.
+const RESTORE_INCOMPLETE: &str = "calibration restore incomplete; stop measurements";
+/// The phase errors once the session's last restore confirmed every value: "incomplete" is over by then.
+fn after_final_restore(errors: Vec<String>) -> Vec<String> {
+    errors.into_iter().map(|e| e.replace(RESTORE_INCOMPLETE, "a restored value could not be confirmed at once, so the phase ended early; everything is back now")).collect()
+}
+
 impl Journal {
     fn load() -> Result<Journal, String> {
         let text = match centurion_helpers::read_root_file(JOURNAL, 8 << 20) {
@@ -280,12 +304,12 @@ impl Journal {
         self.entries.extend(pending);
         if let Err(e) = self.save() { self.entries.truncate(old_len); return Err(e); }
         for (f, data, stamp) in &writes { Self::write(t, f, data, stamp.as_ref())?; }
-        for (f, data, stamp) in &writes {
-            if !Self::confirmed(t, f, data, stamp.as_ref()) {
-                return Err(format!("{key} {}: candidate readback not confirmed", f.display()));
-            }
-        }
-        Ok(())
+        let late = unsettled(writes.len(), |i| { let (f, data, stamp) = &writes[i]; Self::confirmed(t, f, data, stamp.as_ref()) }, std::thread::sleep);
+        late.first().map_or(Ok(()), |i| {
+            let (f, data, _) = &writes[*i];
+            Err(format!("{key} {}: candidate readback not confirmed (set {data}, reads {})", f.display(),
+                        tune::baseline_value(t, f).as_deref().unwrap_or("nothing")))
+        })
     }
     fn restore(&mut self) -> Vec<String> {
         self.restore_with(JournalEntry::restore, JournalEntry::confirmed, |journal| journal.save(), || {
@@ -294,7 +318,7 @@ impl Journal {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(e.to_string()),
             }
-        })
+        }, std::thread::sleep)
     }
 
     // A later scheduler restore can reset queue values that succeeded this
@@ -305,6 +329,7 @@ impl Journal {
         mut confirm: impl FnMut(&JournalEntry) -> bool,
         persist: impl FnOnce(&Self) -> Result<(), String>,
         unlink: impl FnOnce() -> Result<(), String>,
+        pause: impl FnMut(Duration),
     ) -> Vec<String> {
         let mut errs = Vec::new();
         let mut written = vec![false; self.entries.len()];
@@ -319,10 +344,9 @@ impl Journal {
             }
         }
         // A later write may have reset an earlier one. Verify only after the batch.
-        for (entry, wrote) in self.entries.iter().zip(written) {
-            if wrote && !confirm(entry) {
-                errs.push(format!("{} {}: restore readback not confirmed", entry.key, entry.path.display()));
-            }
+        let wrote: Vec<&JournalEntry> = self.entries.iter().zip(written).filter(|(_, w)| *w).map(|(e, _)| e).collect();
+        for i in unsettled(wrote.len(), |i| confirm(wrote[i]), pause) {
+            errs.push(format!("{} {}: restore readback not confirmed", wrote[i].key, wrote[i].path.display()));
         }
         if errs.is_empty() {
             match unlink() {
@@ -1372,7 +1396,7 @@ impl Runner<'_> {
         let errs = self.j.restore();
         self.restore_s += t.elapsed().as_secs_f64();
         for e in &errs { eprintln!("\nrestore: {e}"); }
-        if errs.is_empty() { centurion_helpers::stability::inflight_clear(); Ok(()) } else { Err("calibration restore incomplete; stop measurements".into()) }
+        if errs.is_empty() { centurion_helpers::stability::inflight_clear(); Ok(()) } else { Err(RESTORE_INCOMPLETE.into()) }
     }
     /// One run of `cfg` (all other knobs at their reference). None = a value could not be written,
     /// or the run was thrown away. `BARREN_MAX` thrown-away runs in a row end the phase (Err).
@@ -3120,6 +3144,8 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     let restore_error = rn.restore_settled().err();
     if let Some(b) = rn.ballast.take() { b.stop(); }
     if let Some(e) = restore_error { return Err(e); }
+    let phase_errors = after_final_restore(phase_errors);
+    for e in phase_errors.iter().filter(|e| e.contains("everything is back now")) { eprintln!("\n{e}"); }
     cal.prune_contexts(&ctx.cx);
     if rn.gate_s >= 10.0 { eprintln!("\nwaited {:.0} s in all for the die (and the drive in the IO phase) to cool back to its starting temperature between runs", rn.gate_s); }
     // Everything is restored here: a signature that cannot be stored is a failed session, not a success.
@@ -4961,18 +4987,44 @@ mod tests {
         }, |j| {
             assert_eq!(j.encode().unwrap(), bytes);
             Err("disk full".into())
-        }, || panic!("partial restore must not unlink"));
-        assert_eq!(calls.into_inner(), ["write /b", "write /d", "write /c", "write /a", "read /a", "read /b", "read /d"]);
+        }, || panic!("partial restore must not unlink"), |_| ());
+        let calls = calls.into_inner();
+        assert_eq!(calls.iter().filter(|c| *c == "read /a").count(), SETTLE_MS.len() + 1, "a value that never arrives ends the wait");
+        assert_eq!(calls[..7], ["write /b", "write /d", "write /c", "write /a", "read /a", "read /b", "read /d"]);
         assert_eq!(errors, ["cpu.boost /c: busy", "cpu.boost /a: restore readback not confirmed", "journal: disk full"]);
         assert_eq!(journal.encode().unwrap(), bytes);
-        let errors = journal.restore_with(|_| Ok(()), |_| true, |_| panic!(), || Err("unlink failed".into()));
+        let errors = journal.restore_with(|_| Ok(()), |_| true, |_| panic!(), || Err("unlink failed".into()), |_| panic!("nothing to wait for"));
         assert_eq!(errors, ["journal: unlink failed"]);
         assert_eq!(journal.encode().unwrap(), bytes);
         let mut retried = 0;
-        let errors = journal.restore_with(|_| { retried += 1; Ok(()) }, |_| true, |_| panic!(), || Ok(()));
+        let errors = journal.restore_with(|_| { retried += 1; Ok(()) }, |_| true, |_| panic!(), || Ok(()), |_| ());
         assert!(errors.is_empty());
         assert_eq!(retried, 4);
         assert!(journal.entries.is_empty());
+    }
+
+    /// scaling_min_freq shows the old value until a kernel worker has run.
+    #[test]
+    fn a_value_that_shows_late_is_confirmed_and_one_that_never_shows_is_not() {
+        let mut journal = Journal::decode(&json!([["cpu.min_freq", "/p0", "1506850", null], ["cpu.min_freq", "/p1", "1506850", null]]).to_string()).unwrap();
+        let waited = std::cell::Cell::new(Duration::ZERO);
+        let errs = journal.restore_with(|_| Ok(()), |e| e.path.ends_with("p0") || waited.get() >= Duration::from_millis(25),
+                                        |_| panic!("nothing failed"), || Ok(()), |d| waited.set(waited.get() + d));
+        assert!(errs.is_empty() && journal.entries.is_empty(), "{errs:?}");
+        assert!(waited.get() < Duration::from_millis(200), "{:?}", waited.get());
+        waited.set(Duration::ZERO);
+        assert_eq!(unsettled(3, |i| i != 1, |d| waited.set(waited.get() + d)), [1]);
+        assert_eq!(waited.get(), Duration::from_secs(1));
+        // Right at first, reset by a later write while another one was awaited: not confirmed.
+        let round = std::cell::Cell::new(0);
+        assert_eq!(unsettled(2, |i| if i == 0 { round.get() == 0 } else { round.get() > 0 }, |_| round.set(round.get() + 1)), [0]);
+    }
+
+    #[test]
+    fn a_restore_that_succeeded_in_the_end_is_not_reported_as_incomplete() {
+        let e = after_final_restore(vec![format!("idle: {RESTORE_INCOMPLETE}"), "load: interrupted".into()]);
+        assert!(!e[0].contains("incomplete") && e[0].starts_with("idle: ") && e[0].contains("everything is back"), "{}", e[0]);
+        assert_eq!(e[1], "load: interrupted");
     }
 
     /// In a process of its own: signal handlers and STOP are process-wide.
