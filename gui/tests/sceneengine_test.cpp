@@ -960,6 +960,10 @@ int sceneEngineTest(int argc, char **argv) {
         for (const auto &request : needed) steps << request.step;
         CHECK(steps == QStringList({"Firmware limits", "CPU curve", "CPU curve", "Fan curve", "Command",
                                     "Hook · before", "Hook · after", "Hook · exit"}));
+        QString stopped;
+        window.optimize_->approveNext(0, {{"Mine", OptimizeTab::presetObject("Mine")}}, {},
+            [&](const QString &why) { stopped = why; });
+        CHECK(stopped.contains("unlock session ended"));
         auto report = collect();
         CHECK(find(report, Waiting::Scene, "A").isEmpty());  // a power profile needs no approval
         CHECK(find(report, Waiting::Scene, "B").contains("Firmware limits") && find(report, Waiting::Scene, "B").contains("Fan curve"));

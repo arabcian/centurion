@@ -170,7 +170,7 @@ private:
     void aboutReport();
     QString flip(const QString &key, const QString &said) const;
     QString launchBoost() const;
-    tuneplan::Plan reportPlan(bool everything = false) const;
+    tuneplan::Plan reportPlan(bool everything = false, QJsonArray *excluded = nullptr) const;
     void chooseGoal(const QString &goal);
     void openEvidence(int which);
     bool isTaken(const tuneplan::Change &c) const;
@@ -188,7 +188,7 @@ private:
     void fillPresets();
     void fillPreset();
     void aboutPreset();
-    tuneplan::Plan presetPlan(const QString &name) const;
+    tuneplan::Plan presetPlan(const QString &name, bool editing = false) const;
     QString proof(const QString &name, const QJsonObject &preset, QString *title, const char **tone) const;
     void withPreset(const std::function<void()> &then);
     void copyPreset();
@@ -209,7 +209,6 @@ private:
     QTabWidget *pages_;
     View view_ = View::Settings;
     QTimer updateTimer_, forecastTimer_, sayTimer_, trialTimer_, draftTimer_;
-    qint64 unlockWanted_ = 0;
 
     dials::Ring *ring_ = nullptr;
     QLabel *head_ = nullptr, *sub_ = nullptr;
@@ -294,6 +293,7 @@ private:
     struct Report { QJsonObject d; qint64 when = 0; QJsonObject request; };  ///< request: what Explore… asks again, after a quick search
     QHash<QString, Report> reports_;     ///< by goal
     Report report_;
+    QString reportIssues_;
     calibrationplan::Plan need_;         ///< invalid: not known (yet)
     qint64 needStamp_ = -1;
     QString goal_, reportSignature_, reportSideSignature_;
@@ -333,7 +333,6 @@ private:
     std::optional<tuneplan::Plan> takenBack_;  ///< waits for the readback: until then the rows hold the tried values
     std::optional<tuneplan::Plan> trialPlan_;  ///< what goes back into the editors when it is taken back
 
-    std::function<void()> unlocked_;     ///< goes on once after the PIN
 };
 
 }  // namespace optimizestudio

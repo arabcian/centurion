@@ -1,4 +1,5 @@
 #include "presetapprovals.h"
+#include "tuneissues.h"
 #include "consolelog.h"
 #include "privileged.h"
 
@@ -256,12 +257,18 @@ void showList(QWidget *parent, const Actions &actions) {
     };
     QObject::connect(table, &QTreeWidget::currentItemChanged, dialog, retitle);
     QObject::connect(again, &QPushButton::clicked, dialog, refresh);
-    QObject::connect(open, &QPushButton::clicked, dialog, [openPage = actions.openPage, selected] { openPage(pageFor(selected())); });
+    QObject::connect(open, &QPushButton::clicked, dialog, [openPage = actions.openPage, review = actions.reviewPreset, selected, table, dialog] {
+        const auto kind = selected();
+        const QString name = table->currentItem() ? table->currentItem()->text(0) : QString();
+        dialog->close();
+        openPage(pageFor(kind));
+        if (review && kind == Waiting::Preset && !name.isEmpty()) review(name);
+    });
     QObject::connect(approve, &QPushButton::clicked, dialog, [ask = actions.approve, dialog, approve, refresh] {
         ask(dialog, approve->property("presets").toStringList(), [guard = QPointer<QDialog>(dialog), refresh](const QString &error) {
             if (!guard) return;
             refresh();
-            if (!error.isEmpty()) QMessageBox::warning(guard, QCoreApplication::translate("PresetApprovals", "Approve presets"), error);
+            if (!error.isEmpty()) tuneissues::show(guard, QCoreApplication::translate("PresetApprovals", "Approve presets"), error);
         });
     });
     QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::close);

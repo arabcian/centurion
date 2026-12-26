@@ -1146,6 +1146,7 @@ void MainWindow::showApprovalList() {
         });
     };
     actions.openPage = [this](const QString &page) { showTab(page); };
+    actions.reviewPreset = [this](const QString &name) { optimize_->reviewPreset(name); };
     actions.approve = [this](QWidget *window, const QStringList &names, auto done) { optimize_->approveWaiting(window, names, std::move(done)); };
     presetapprovals::showList(this, actions);
 }

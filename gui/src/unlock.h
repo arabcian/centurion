@@ -34,6 +34,8 @@ public:
     bool canWrite(quint64 session) const { return session && session == writeSession(); }
     /// Asks for the PIN (or for a new one when none is set) and unlocks.
     void requestUnlock(QWidget *parent);
+    // Continue only after this prompt succeeds, never after a later, unrelated unlock.
+    bool requestUnlockFor(QWidget *parent, std::function<void()> then);
     /// Locks the UI. `keepScenes`: scene steps keep the grant (window closed, app still in the tray).
     void lock(bool keepScenes);
     /// Sets a new PIN (administrator password), then unlocks with it.
@@ -57,6 +59,8 @@ private:
     QTimer idleTimer_;
     quint64 session_ = 0;
     bool unlocked_ = false;
+    std::function<void()> continuation_;
+    void finishPrompt() { continuation_ = {}; busy_ = false; }
     bool busy_ = false;
     bool revoking_ = false;
     bool hiddenDuringUnlock_ = false;

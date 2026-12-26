@@ -8,6 +8,7 @@
 #include <QLineEdit>
 #include "../src/notifyprefs.h"
 #include "../src/optimizestudio.h"
+#include <QPlainTextEdit>
 #include "../src/optimizetab.h"
 #include "../src/knobrow.h"
 #include "../src/int64spinbox.h"
@@ -2720,7 +2721,8 @@ static void optimizeLazyTest() {
     }
     // What the first design of the page had left out: each is reachable where its subject stands.
     CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    f.write(R"({"ok":true,"state":{"active":true,"keys":["vm.swappiness"]},"boot":{"preset":"Gone","values":{"vm.swappiness":35}},"tunables":[
+    f.write(R"({"ok":true,"state":{"active":true,"keys":["vm.swappiness"]},"boot":{"preset":"Gone","values":{"vm.swappiness":35}},
+        "conflicts":[{"kind":"swap","message":"Disk swap first"},{"kind":"power","message":"EPP mismatch"}],"tunables":[
         {"key":"vm.swappiness","group":"Memory","home":"","label":"Swappiness","kind":"int","available":true,"current":"35","min":0,"max":200},
         {"key":"vm.max_map_count","group":"Memory","home":"","label":"Max map count","kind":"int","available":false,"current":"","min":0,"max":100}]})");
     f.close();
@@ -2743,6 +2745,16 @@ static void optimizeLazyTest() {
             return found;
         };
         const auto press = [&](QLabel *l) { CHECK(l); Q_EMIT l->linkActivated(QStringLiteral("x")); settle(); };
+        auto *conflicts = label("conflicts");
+        CHECK(conflicts);
+        Q_EMIT conflicts->linkActivated(QStringLiteral("conflicts"));
+        settle();
+        auto *issues = page->findChild<QDialog *>("optimizationIssues");
+        CHECK(issues && issues->isVisible());
+        auto *body = issues->findChild<QPlainTextEdit *>();
+        CHECK(body && body->toPlainText().contains("Disk swap first") && body->toPlainText().contains("EPP mismatch"));
+        issues->close();
+        settle();
         // The values can be read again without knowing the F5 key.
         CHECK(label("Read the values again"));
         // Settings this computer does not have are counted, and shown when they are asked for.
@@ -2768,6 +2780,20 @@ static void optimizeLazyTest() {
         const QJsonObject quick = report(R"(,"explore_available":true)"), deep = report(R"j(,"alternatives":[{"label":"Leaner memory (x)","weights":{"memory":2.0},"changes":[{"key":"vm.swappiness","from":"10","value":"20"}],"predicted":{}}],
             "sensitivity":[{"key":"vm.swappiness","value":"10","flips":["power -30 % -> 60","latency +30 % -> (leave)"]}],"sensitivity_untried":["memory"])j");
         CHECK(!quick.isEmpty() && !deep.isEmpty());
+        auto bad = quick;
+        bad["preset"] = QJsonObject{{"values", QJsonObject{{"vm.swappiness", 250}, {"vm.max_map_count", 55}, {"old.setting", 17}}}};
+        page->showReport(bad);
+        settle();
+        CHECK(!label("Every setting of this proposal is in place already."));
+        press(label("Show excluded values"));
+        issues = page->findChild<QDialog *>("optimizationIssues");
+        CHECK(issues && issues->isVisible());
+        body = issues->findChild<QPlainTextEdit *>();
+        CHECK(body && body->toPlainText().contains("vm.swappiness") && body->toPlainText().contains("250")
+              && body->toPlainText().contains("0…200") && body->toPlainText().contains("old.setting")
+              && body->toPlainText().contains("vm.max_map_count"));
+        issues->close();
+        settle();
         page->showReport(quick);
         settle();
         CHECK(button("Full report…") && label("launch boost: priority (nice) -5 · precise timers"));
@@ -2785,6 +2811,24 @@ static void optimizeLazyTest() {
         for (auto *bar : tab.findChildren<QTabBar *>()) if (bar->isVisible() && bar->count() == 4 && bar->tabText(0) == QStringLiteral("Settings")) bar->setCurrentIndex(2);
         settle();
         CHECK(button("Written at every boot"));
+        auto *filter = tab.findChild<QLineEdit *>("optimizeSettingSearch");
+        CHECK(filter);
+        page->openPreset("Mine");
+        settle();
+        CHECK(button("Apply 1 change(s)"));
+        filter->setText("NoSuchOptimizationPreset");
+        settle();
+        CHECK(!button("Apply 1 change(s)") && !button("Approve…"));
+        filter->setText("Mine");
+        settle();
+        CHECK(button("Apply 1 change(s)"));
+        bool checked = false;
+        QObject::connect(&tab, &OptimizeTab::presetApprovalCheckRequested, &tab, [&] { checked = true; });
+        press(label("Check the approvals again"));
+        CHECK(checked && label("Checking preset approvals"));
+        tab.setPresetApprovalCheck(false, false);
+        settle();
+        CHECK(label("Some approvals could not be checked"));
         QList<QWidget *> owned;
         for (const char *home : {"network", "storage", "kernel"}) owned << tab.homePage(QString::fromLatin1(home));
         qDeleteAll(owned);

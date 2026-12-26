@@ -78,8 +78,16 @@ int main(int argc, char **argv) {
         return pendingOp == QStringLiteral("unlock") && bool(pendingReply);
     };
 
+    int actions = 0;
+    unlock::Manager::setPrompt([](QWidget *, const QString &, bool) { return QString(); });
+    if (!manager.requestUnlockFor(&window, [&] { ++actions; })) return 30;
+    if (manager.requestUnlockFor(&window, [&] { ++actions; })) return 31;
+    reply({{"ok", true}, {"pin_set", true}});  // Cancel. A later unlock must not resume this action.
+    unlock::Manager::setPrompt({});
     if (!enterPin()) return 1;
     reply({{"ok", true}, {"unlocked", true}});
+    app.processEvents();
+    if (actions != 0) return 32;
     const auto oldSession = manager.writeSession();
     if (!manager.canWrite(oldSession)) return 2;
     manager.lock(true);
@@ -87,6 +95,15 @@ int main(int argc, char **argv) {
     reply({{"ok", true}, {"locked", true}, {"scenes_only", true}});
     if (manager.unlocked() || pendingReply || manager.canWrite(oldSession) || manager.canWrite(0)) return 4;
 
+    unlock::Manager::setPrompt([](QWidget *, const QString &, bool) { return QStringLiteral("123456"); });
+    if (!manager.requestUnlockFor(&window, [&] { ++actions; })) return 33;
+    reply({{"ok", true}, {"pin_set", true}});
+    reply({{"ok", true}});
+    app.processEvents();
+    if (actions != 1) return 34;
+    manager.lock(true);
+    reply({{"ok", true}});
+    unlock::Manager::setPrompt({});
     if (!enterPin(QStringLiteral("123456789012"))) return 5;
     manager.lock(true);
     reply({{"ok", true}, {"unlocked", true}});

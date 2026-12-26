@@ -158,7 +158,14 @@ static QString helperForOp(const QString &op) {
 }
 
 // Root-owned copy of a preset that tune-profile-helper / centurion-gamemode apply by name.
-static QString storeFile(const QString &name) { return QStringLiteral("/etc/centurion/presets/") + name + QStringLiteral(".json"); }
+static QString storeFile(const QString &name) {
+#ifdef CENTURION_HOME_TEST
+    // Test scenes use an isolated XDG config. Installed presets must not participate.
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/fixture-approved/" + name + ".json";
+#else
+    return QStringLiteral("/etc/centurion/presets/") + name + QStringLiteral(".json");
+#endif
+}
 static bool storeHas(const QString &name) { return QFile::exists(storeFile(name)); }
 
 // Radio on/off rows (rf.wlan / rf.bluetooth / rf.wwan; tune::user_switch in the helper). Their early-boot
@@ -2851,11 +2858,29 @@ QList<presetapprovals::Waiting> OptimizeTab::waitingApprovals(const QMap<QString
     return out;
 }
 
+void OptimizeTab::reviewPreset(const QString &name) {
+    if (name.isEmpty() || !presetNames().contains(name)) {
+        showStatus(tr("This preset is no longer available."), theme::WARN);
+        return;
+    }
+    if (studio_) studio_->openPreset(name);
+    else reloadPresets(name);
+}
+
 void OptimizeTab::setPresetApprovalCheck(bool running, bool complete) {
     presetApprovalCheck_->setEnabled(!running);
     const QString text = running ? tr("Checking preset approvals…")
         : complete ? tr("Recheck preset approvals") : tr("Approval status unknown. Recheck");
     presetApprovalCheck_->setText(text);
+    if (studio_ && presetApprovalCheck_->property("userRequested").toBool()) {
+        if (running) studio_->say(text, theme::MUTED, 0);
+        else {
+            presetApprovalCheck_->setProperty("userRequested", false);
+            studio_->say(complete ? tr("Approval check finished. Review the status of the selected preset.")
+                                  : tr("Some approvals could not be checked. Try again."),
+                         complete ? theme::OK : theme::WARN, 10000);
+        }
+    }
     if (!running) {
         reloadPresets({}, true);
         if (studio_) studio_->refreshed();
@@ -5150,20 +5175,10 @@ void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, 
 void OptimizeTab::approveWaiting(QWidget *over, const QStringList &names, std::function<void(const QString &error)> done) {
     auto &manager = unlock::Manager::instance();
     if (!manager.unlocked()) {
-        // One wait at a time, and not for an unlock that comes much later for another reason.
-        delete over->findChild<QTimer *>(QStringLiteral("approvalUnlockWait"), Qt::FindDirectChildrenOnly);
-        auto *wait = new QTimer(over);
-        wait->setObjectName(QStringLiteral("approvalUnlockWait"));
-        wait->setSingleShot(true);
-        connect(wait, &QTimer::timeout, wait, &QObject::deleteLater);
-        connect(&manager, &unlock::Manager::changed, wait, [this, over, names, done, wait](bool unlocked) {
-            if (!unlocked) return;
-            wait->disconnect();
-            wait->deleteLater();
-            QTimer::singleShot(0, over, [this, over, names, done] { if (unlock::Manager::instance().unlocked()) approveWaiting(over, names, done); });
-        });
-        wait->start(120000);
-        manager.requestUnlock(over);
+        const QPointer<OptimizeTab> self(this);
+        if (!manager.requestUnlockFor(over, [self, over, names, done] {
+                if (self) self->approveWaiting(over, names, done);
+            })) done(tr("Another PIN operation is in progress. Try again when it finishes."));
         return;
     }
     const auto session = manager.writeSession();
@@ -5247,10 +5262,14 @@ void OptimizeTab::approveWaiting(QWidget *over, const QStringList &names, std::f
     if (!manager.canWrite(session)) { done(tr("Centurion was locked meanwhile. Nothing was approved.")); return; }
     QList<Approval> chosen;
     for (int i = 0; i < shown.size(); ++i) if (tree->topLevelItem(i)->checkState(0) == Qt::Checked) chosen << shown.at(i);
-    approveNext(std::move(chosen), {}, std::move(done));
+    approveNext(session, std::move(chosen), {}, std::move(done));
 }
 
-void OptimizeTab::approveNext(QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done) {
+void OptimizeTab::approveNext(quint64 session, QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done) {
+    if (!left.isEmpty() && !unlock::Manager::instance().canWrite(session)) {
+        errors << tr("The unlock session ended. Remaining presets were not approved: %1").arg(left.size());
+        left.clear();
+    }
     if (left.isEmpty()) {
         reloadPresets();
         Q_EMIT presetApprovalCheckRequested();
@@ -5260,9 +5279,9 @@ void OptimizeTab::approveNext(QList<Approval> left, QStringList errors, std::fun
     if (busy_) { done((errors << tr("Another optimization operation is running. Try again when it has finished.")).join(QLatin1Char('\n'))); return; }
     const auto [name, preset] = left.takeFirst();
     // The next one starts once runOp() has finished with this reply.
-    const auto next = [this, name, left, errors, done](const QString &error) {
-        QTimer::singleShot(0, this, [this, left, done, errors = error.isEmpty() ? errors : errors + QStringList{QStringLiteral("%1: %2").arg(name, error)}] {
-            approveNext(left, errors, done);
+    const auto next = [this, session, name, left, errors, done](const QString &error) {
+        QTimer::singleShot(0, this, [this, session, left, done, errors = error.isEmpty() ? errors : errors + QStringList{QStringLiteral("%1: %2").arg(name, error)}] {
+            approveNext(session, left, errors, done);
         });
     };
     runOp({{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")}, {"storage_targets", preset.value("storage_targets")}},

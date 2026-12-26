@@ -76,7 +76,9 @@ int main(int argc, char **argv) {
     QStringList asked;
     presetapprovals::Actions actions;
     actions.collect = [&](auto done) { done(report); };
-    actions.openPage = [](const QString &) {};
+    QString reviewed, opened;
+    actions.openPage = [&](const QString &page) { opened = page; };
+    actions.reviewPreset = [&](const QString &name) { reviewed = name; };
     // Approving empties the report; the list has to read it again.
     actions.approve = [&](QWidget *, const QStringList &names, auto done) { asked = names; report.waiting.clear(); done({}); };
     const auto lists = [&] { return host.findChildren<QDialog *>("presetApprovalList").size(); };
@@ -97,6 +99,16 @@ int main(int argc, char **argv) {
         CHECK(table->topLevelItemCount() == 0 && !approve->isEnabled());
     }
 
+    report.waiting = {{Waiting::Preset, "Mine", "review", {}, true}};
+    auto *open = host.findChild<QPushButton *>("presetApprovalOpen");
+    CHECK(open);
+    if (open && table) {
+        for (auto *button : host.findChildren<QPushButton *>())
+            if (button->text() == "Check again") button->click();
+        CHECK(table->topLevelItemCount() == 1);
+        open->click();
+        CHECK(opened == "Optimizations" && reviewed == "Mine");
+    }
     CHECK(helper.remove());
     QWidget missing;
     presetapprovals::check(&missing, answer);  // no helper: still one answer

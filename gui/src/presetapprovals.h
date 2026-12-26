@@ -49,6 +49,7 @@ struct Actions {
     std::function<void(std::function<void(const Report &)>)> collect;
     /// Gets the page id: "Optimizations", "Scenes" or "Ryzen Curve".
     std::function<void(const QString &page)> openPage;
+    std::function<void(const QString &name)> reviewPreset;
     /// Shows the values of these presets over `window` and approves the ones the user confirms, then calls `done`
     /// with what went wrong (empty: nothing). A user who cancels gets no call.
     std::function<void(QWidget *window, const QStringList &names, std::function<void(const QString &error)> done)> approve;

@@ -119,11 +119,7 @@ Page::Page(OptimizeTab *tab, QTabWidget *pages, const Loan &loan) : QWidget(tab)
         // The helper takes the values back by itself; its next answer says that it did.
         if (trialDeadline_ - TrialBar::nowMs() < -1200) tab_->refresh();
     });
-    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this](bool on) {
-        updateSoon();
-        const auto then = std::exchange(unlocked_, nullptr);
-        if (on && then && QDateTime::currentSecsSinceEpoch() - unlockWanted_ < 90) QTimer::singleShot(0, this, then);
-    });
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, &Page::updateSoon);
     auto *refresh = new QShortcut(QKeySequence(Qt::Key_F5), this);
     connect(refresh, &QShortcut::activated, tab_, &OptimizeTab::refreshDebugfs);
     auto *find = new QShortcut(QKeySequence::Find, this);
@@ -202,7 +198,7 @@ QWidget *Page::buildTabRow() {
             if (evidence_ && !search_->text().isEmpty()) { evidence_ = 0; setView(View::Autotune); }
             else fillReport();
             break;
-        case View::Presets: presetKeysSignature_.clear(); fillPresets(); break;
+        case View::Presets: presetKeysSignature_.clear(); update_(); break;
         case View::History: fillHistory(true); break;
         case View::Settings: if (page_ >= 0) page_ = -1; setView(View::Settings); listRows(false); break;
         }
@@ -646,6 +642,7 @@ bool Page::calibrating() const { return tab_->calRequest_ || (tab_->calStopActio
 
 QString Page::blocked(const Shown &shown, bool trial) const {
     if (tab_->busy_) return tr("Writing…");
+    if (!trial_.isEmpty()) return tr("Finish the current trial first.");
     if (tab_->helperMissing_) return tr("The helper is not installed.");
     if (privileged::coSearchActive()) return privileged::coSearchUnavailable();
     if (calibrating()) return tr("A calibration is running. Its measurements need the settings as they are.");
@@ -654,10 +651,8 @@ QString Page::blocked(const Shown &shown, bool trial) const {
 }
 
 void Page::whenUnlocked(std::function<void()> then) {
-    if (unlock::Manager::instance().unlocked()) { then(); return; }
-    unlocked_ = std::move(then);
-    unlockWanted_ = QDateTime::currentSecsSinceEpoch();
-    unlock::Manager::instance().requestUnlock(this);
+    if (!unlock::Manager::instance().requestUnlockFor(this, std::move(then)))
+        say(tr("Another PIN operation is in progress. Try again when it finishes."), theme::WARN, SAID_MS);
 }
 
 void Page::act() {
@@ -686,6 +681,10 @@ void Page::act() {
         const QJsonObject preset = tab_->presetObject(name);
         if (OptimizeTab::storeFresh(name, preset)) { write(now, trial); return; }
         whenUnlocked([this, still, name, preset, trial] {
+            if (preset != tab_->presetObject(name)) {
+                say(tr("Preset changed during unlock. Review it before approving."), theme::WARN, 0);
+                return;
+            }
             still([&](const Shown &) {
                 tab_->approvePreset(name, preset, [this, name, preset, trial, still] {
                     QTimer::singleShot(0, this, [this, name, preset, trial, still] {
@@ -733,6 +732,11 @@ void Page::write(const Shown &shown, bool trial, const QString &home) {
 
 bool Page::applyNamed(const QString &name, bool confirmRisk) {
     const Shown shown = resolve(presetPlan(name));
+    if (shown.plan.kind != Plan::Replace || (shown.changes.isEmpty() && !shown.missing.isEmpty())) {
+        say(tr("No applicable values. Review the preset and its approval."), theme::WARN, 0);
+        return false;
+    }
+    if (const auto why = blocked(shown, false); !why.isEmpty()) { say(why.toHtmlEscaped(), theme::WARN, 10000); return false; }
     if (shown.changes.isEmpty()) { say(tr("“%1” is in place already.").arg(name), theme::OK, SAID_MS); return true; }
     QStringList risky;
     for (const Change &c : shown.changes) if (c.risky) risky << titleOf(c.key);
@@ -800,7 +804,7 @@ void Page::setTrial(const QJsonObject &trial) {
         trialTimer_.stop();
         const auto plan = std::exchange(trialPlan_, std::nullopt);
         if (ran && !deciding_) {
-            say(tr("No answer came: the old values are back."), theme::WARN, 0);
+            say(tr("Trial expired. Check the current values."), theme::WARN, 0);
             takenBack_ = plan;
         }
     } else {
@@ -827,7 +831,8 @@ void Page::decideTrial(bool keep) {
         deciding_ = false;
         if (!reply.value("ok").toBool()) {
             // Too late, or not all of it worked: the next readback says what stands.
-            say(keep ? tr("The time was over: the old values are back.") : tr("Taking it back failed: %1").arg(reply.value("error").toString()), keep ? theme::WARN : theme::DANGER, 0);
+            const auto why = reply.value("error").toString(tr("Check the current values."));
+            say((keep ? tr("Keeping the trial failed: %1") : tr("Taking it back failed: %1")).arg(why).toHtmlEscaped(), theme::DANGER, 0);
             return;
         }
         trialPlan_.reset();
@@ -837,6 +842,9 @@ void Page::decideTrial(bool keep) {
             say(tr("The old values are back."), theme::OK, SAID_MS);
             takenBack_ = plan;
         }
+    }, [this](const QString &error) {
+        deciding_ = false;
+        say(error.toHtmlEscaped(), theme::DANGER, 0);
     });
     updateBars();
 }
@@ -845,7 +853,7 @@ void Page::undoLast() {
     loadHistory();
     const QString boot = diagsrc::bootId();
     const int last = tunehistory::last(history_, boot);
-    if (last < 0) return;
+    if (last < 0) { say(tr("No recent change is available to undo."), theme::WARN, SAID_MS); return; }
     Plan plan = tunehistory::before(history_, last, boot);
     plan.origin = Plan::Undo;
     plan.preset = tunehistory::presetBefore(history_, last, boot);
@@ -854,7 +862,10 @@ void Page::undoLast() {
     const QByteArray wanted = identity(shown);
     whenUnlocked([this, plan, wanted] {
         const Shown again = resolve(plan);
-        if (identity(again) == wanted && blocked(again, false).isEmpty()) write(again, false);
+        const auto why = blocked(again, false);
+        if (!why.isEmpty()) say(why.toHtmlEscaped(), theme::WARN, SAID_MS);
+        else if (identity(again) != wanted) say(tr("Settings changed. Review them before undoing."), theme::WARN, SAID_MS);
+        else write(again, false);
     });
 }
 
@@ -925,14 +936,14 @@ void Page::updateBars() {
                 speak((why.isEmpty() ? tr("This only reads. Nothing is written.") : why).toHtmlEscaped(), why.isEmpty() ? nullptr : theme::WARN);
             } else {
                 bar->setPrimary(n ? apply : tr("Nothing to change"), n && why.isEmpty() && !tab_->autoRunning_);
-                speak((!why.isEmpty() ? why : n ? tr("Tried for 20 seconds first. Not proven yet: saved as a preset, it can be measured against stock.") : tr("This computer already runs with the proposal.")).toHtmlEscaped(), why.isEmpty() ? nullptr : theme::WARN);
+                speak((!why.isEmpty() ? why : n ? tr("Tried for 20 seconds first. Not proven yet: saved as a preset, it can be measured against stock.") : !reportIssues_.isEmpty() ? tr("Review excluded settings in the proposal.") : tr("No selected changes to apply.")).toHtmlEscaped(), why.isEmpty() ? nullptr : theme::WARN);
             }
             break;
         case View::Presets: {
             const int risky = int(std::count_if(shown.changes.cbegin(), shown.changes.cend(), [](const Change &c) { return c.risky; }));
             bar->setSides(tr("Edit in Settings"), tr("Save the current state…"), true);
             bar->first->setEnabled(!preset_.isEmpty());
-            bar->setPrimary(n ? apply : shown.missing.isEmpty() ? tr("Already in place") : tr("Some settings unavailable"), n && why.isEmpty());
+            bar->setPrimary(shown.plan.kind != Plan::Replace ? tr("No applicable values") : n ? apply : shown.missing.isEmpty() ? tr("Already in place") : tr("Some settings unavailable"), n && why.isEmpty());
             speak((!why.isEmpty() ? why : risky ? tr("%n risky setting(s): tried for 20 seconds first", nullptr, risky)
                    : n ? tr("Afterwards the system is exactly this preset: other changes go back to stock.") : QString()).toHtmlEscaped(), why.isEmpty() ? nullptr : theme::WARN);
             break;
@@ -961,7 +972,7 @@ void Page::actSide(int which) {
 }
 
 void Page::editInSettings() {
-    const Plan plan = viewPlan();
+    const Plan plan = view_ == View::Presets ? presetPlan(preset_, true) : viewPlan();
     const QString from = view_ == View::Presets ? preset_ : report_.d.value("name").toString();
     if (view_ == View::Autotune) {
         const QJsonObject preset = report_.d.value("preset").toObject();

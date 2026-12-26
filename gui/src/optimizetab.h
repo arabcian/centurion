@@ -87,6 +87,7 @@ public:
     /// In words; empty for a preset without an approved copy. `fresh`: the copy is what the preset holds now.
     QString approvalBadge(const QString &name, bool *fresh) const;
     static bool storeFresh(const QString &name, const QJsonObject &preset, QByteArray *storeBytes = nullptr);
+    void reviewPreset(const QString &name);
     void setPresetApprovalCheck(bool running, bool complete);
     /// Presets (and the startup copy) that wait for approval, judged by the latest presetapprovals::check().
     /// `sceneUse`: preset name -> scenes that use it. Built-in presets nobody edited or uses are left out.
@@ -292,7 +293,7 @@ private:
     void runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then = {},
                std::function<void(const QString &)> unreached = {});
     struct Approval { QString name; QJsonObject preset; };
-    void approveNext(QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done);
+    void approveNext(quint64 session, QList<Approval> left, QStringList errors, std::function<void(const QString &error)> done);
     // Stores the preset's values root-owned (tune-helper preset_save) so it can be applied by name; then() runs on success.
     void approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then);
     QMap<QString, QPushButton *> homeApply_;
