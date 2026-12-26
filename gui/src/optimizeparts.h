@@ -174,8 +174,8 @@ private:
     std::function<void()> calibrate_;
 };
 
-/// The six weights as bars with a word: the panel beside the list. Solid is measured, hatched is estimated, the white
-/// line is the waiting value (hollow when it is an estimate).
+/// The six weights as bars with a word: the panel beside the list. Solid is measured, hatched is estimated. The white
+/// line is the waiting value; the paler part of a bar is what it adds to the running one.
 class WeightBars final : public QWidget {
 public:
     struct Line {
@@ -187,8 +187,8 @@ public:
         QStringList said;
         for (const Line &l : lines_) {
             said << l.name + QStringLiteral(": ") + l.word + (l.under.isEmpty() ? QString() : QStringLiteral(" (") + l.under + QLatin1Char(')'));
-            for (const auto &m : {l.bar, l.opposite}) if (m && m->verdict.arrows) (m->measured ? solid_ : hatched_) = true;
-            if (l.then) (l.then->measured ? line_ : hollow_) = true;
+            for (const auto &m : {l.bar, l.opposite, l.then}) if (m && m->verdict.arrows) (m->measured ? solid_ : hatched_) = true;
+            line_ = line_ || l.then;
         }
         setAccessibleName(said.join(QStringLiteral(", ")));
         QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -234,10 +234,18 @@ protected:
                 const double reach = m->share * half;
                 if (std::abs(reach) > 1) fill(p, QRectF(std::min(middle, middle + reach), track.y(), std::abs(reach), track.height()), *m);
             }
+            if (l.then) {
+                const double now = l.bar && l.bar->share * l.then->share > 0 ? l.bar->share * half : 0, will = l.then->share * half;
+                if (std::abs(will) > std::abs(now) + 1) {
+                    p.setOpacity(0.6);
+                    fill(p, QRectF(middle + std::min(now, will), track.y(), std::abs(will - now), track.height()), *l.then);
+                    p.setOpacity(1);
+                }
+            }
             p.setPen(Qt::NoPen);
             p.setBrush(dials::alpha(dials::token(theme::FG), 0.35));
             p.drawRect(QRectF(middle - 0.5, track.y() - 2, 1, track.height() + 4));
-            if (l.then) stroke(p, std::clamp(middle + l.then->share * half, track.left() + 2.5, track.right() - 2.5), track, l.then->measured);
+            if (l.then) stroke(p, std::clamp(middle + l.then->share * half, track.left() + 1.5, track.right() - 1.5), track);
             p.setBrush(Qt::NoBrush);
             p.setPen(dials::token(l.tone > 0 ? theme::OK : l.tone < 0 ? theme::WARN : theme::FG_DIM));
             p.drawText(row, Qt::AlignRight | Qt::AlignVCenter, p.fontMetrics().elidedText(l.word, Qt::ElideRight, int(width() - name - bar - 8)));
@@ -265,17 +273,10 @@ private:
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 2, 2);
         p.setPen(Qt::NoPen);
     }
-    static void stroke(QPainter &p, double x, const QRectF &track, bool measured) {
-        const QColor ink = dials::light() ? dials::token(theme::FG) : QColor(Qt::white);
-        if (measured) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(ink);
-            p.drawRoundedRect(QRectF(x - 1.5, track.y() - 3, 3, track.height() + 6), 1.5, 1.5);
-            return;
-        }
-        p.setPen(QPen(ink, 1.2));
-        p.setBrush(dials::pit());
-        p.drawRoundedRect(QRectF(x - 2.4, track.y() - 2.5, 4.8, track.height() + 5), 2, 2);
+    static void stroke(QPainter &p, double x, const QRectF &track) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(dials::light() ? dials::token(theme::FG) : QColor(Qt::white));
+        p.drawRoundedRect(QRectF(x - 1.5, track.y() - 3, 3, track.height() + 6), 1.5, 1.5);
     }
     /// What the marks mean, only those that are there, on as many lines as they need. Returns the height; `p`: also paints.
     int legend(QPainter *p, double top) const {
@@ -302,8 +303,7 @@ private:
         };
         entry(solid_, QT_TRANSLATE_NOOP("WeightGraph", "measured"), [&](const QRectF &r) { fill(*p, r, solid); });
         entry(hatched_, QT_TRANSLATE_NOOP("WeightGraph", "estimate"), [&](const QRectF &r) { fill(*p, r, hatched); });
-        entry(line_, QT_TRANSLATE_NOOP("WeightGraph", "waiting"), [&](const QRectF &r) { stroke(*p, r.center().x(), r, true); });
-        entry(hollow_, QT_TRANSLATE_NOOP("WeightGraph", "waiting, estimate"), [&](const QRectF &r) { stroke(*p, r.center().x(), r, false); });
+        entry(line_, QT_TRANSLATE_NOOP("WeightGraph", "waiting"), [&](const QRectF &r) { stroke(*p, r.center().x(), r); });
         return any ? int(y - top) + small() : 0;
     }
     int line() const { return fontMetrics().height() + 6; }
@@ -317,7 +317,7 @@ private:
     }
     using QWidget::height;
     QList<Line> lines_;
-    bool solid_ = false, hatched_ = false, line_ = false, hollow_ = false;
+    bool solid_ = false, hatched_ = false, line_ = false;
 };
 
 /// One measured value with its four verdicts; a press puts the value in the editor.

@@ -54158,7 +54158,6 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>measured</source><translation>ölçüm</translation></message>
         <message><source>estimate</source><translation>tahmin</translation></message>
         <message><source>waiting</source><translation>bekleyen</translation></message>
-        <message><source>waiting, estimate</source><translation>bekleyen, tahmin</translation></message>
     </context>
     <context>
         <name>EffectWords</name>

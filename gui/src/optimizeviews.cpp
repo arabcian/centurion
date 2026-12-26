@@ -516,6 +516,8 @@ void Page::about() {
     }
     const QString stock = stockOf(*r), wanted = pending(*r) ? tab_->editorValue(*r) : r->current, id = r->key;
     head(about_, picture(r->group), title(*r), r->key);
+    aboutWeights(*r);
+    about_->addSpacing(theme::GAP_S);
     QString help = r->help.isEmpty() ? brief(*r) : r->help;
     const bool cut = !longHelp_ && help.size() > HELP + 60;
     if (cut) {
@@ -531,8 +533,6 @@ void Page::about() {
     if (!r->shadowedBy.isEmpty()) warn(tr("“%1” decides over this setting while it waits.").arg(r->shadowedBy));
     if (!r->conflict.isEmpty()) warn(QCoreApplication::translate("OptimizationBackend", r->conflict.toUtf8().constData()));
     if (r->caution) warn(tr("Can cost stability, heat or idle power. It is tried for 20 seconds first."));
-
-    aboutWeights(*r);
 
     caption(about_, tr("On this computer"));
     const knobs::Known measured = known(id, wanted, stock);
