@@ -256,7 +256,7 @@ impl Rig {
                 if s.stage() != stage { ctx::shader_barrier(d, cmd); }
                 stage = s.stage();
                 #[cfg(feature = "fault-inject")]
-                if ((s.pass == 3 && (s.phase == 0 || s.phase == 2 || s.scattered())) || (s.retention() && s.pass == 1))
+                if ((s.pass == 3 && (s.phase == 0 || s.phase == 2)) || (s.special() && s.pass == 1))
                     && s.verify && s.chunk == (if s.scattered() { self.chunks.len()-1 } else { 0 }) && s.off == 0 { inject(self, d, cmd, s); }
                 let words = (s.len / 4) as u32;
                 let (x, y) = dims(&self.ctx.limits, words as u64).expect("Rig::new checked the biggest chunk");
@@ -291,7 +291,7 @@ fn halt(t0: Instant, seconds: u64) -> Option<Halt> {
     else { None }
 }
 
-/// Pass 3 only: after its write dispatch a fill flips one bit of one word (the last chunk, so the global
+/// Pass 3, or pass 1 of `scattered` and `retention`, whose passes are long: after its write dispatch a fill flips one bit of one word (the last chunk, so the global
 /// index is beyond the first chunk's range whenever there is more than one). The word and the value it
 /// should hold go to stderr for the integration test to compare with the `error` line.
 #[cfg(feature = "fault-inject")]
@@ -409,8 +409,13 @@ impl Combo {
     }
 }
 
-fn test(rig: &Rig, t0: Instant, active: Instant, seconds: u64, profile: VramProfile,
-        mut combo: Option<&mut Combo>, hold_seconds: u64, st: &mut State) -> Result<Halt, vk::Result> {
+/// How long the test runs, and how long `retention` leaves the memory alone.
+#[derive(Clone, Copy)]
+struct Times { seconds: u64, hold_seconds: u64 }
+
+fn test(rig: &Rig, t0: Instant, active: Instant, times: Times, profile: VramProfile,
+        mut combo: Option<&mut Combo>, st: &mut State) -> Result<Halt, vk::Result> {
+    let Times { seconds, hold_seconds } = times;
     let sizes = rig.sizes();
     let mut flying: VecDeque<Flight> = VecDeque::new();
     let first = match profile { VramProfile::Invert => Step::INVERT_FIRST,
@@ -534,7 +539,7 @@ pub fn run(pci: &str, percent: u32, seconds: u64, profile: VramProfile, hold_sec
     emit(&json!({"ev": "phase", "phase": "active"}));
     let active = Instant::now(); // --seconds excludes startup calibration
     st.active_start = Some(active);
-    let outcome = test(&rig, t0, active, seconds, profile, combo.as_mut(), hold_seconds, &mut st);
+    let outcome = test(&rig, t0, active, Times { seconds, hold_seconds }, profile, combo.as_mut(), &mut st);
     let t = t0.elapsed().as_secs_f64();
     st.gpu = rig.ctx.measured();
     if let Some(c) = &combo { st.experiment = c.load.info().map(|(_,v)| v); }
