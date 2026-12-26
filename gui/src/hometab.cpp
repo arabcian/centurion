@@ -387,7 +387,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
         const QByteArray a = accent.toLatin1();
         // A plate per profile with its LED colour on the left edge; the active one is lit
         // (a wash of its colour fading to the right, a matching hairline frame).
-        b->setStyleSheet(QStringLiteral(
+        b->setStyleSheet(theme::flat(QStringLiteral(
             "QPushButton { background: %1; color: %2; border: 1px solid %3; border-left: 3px solid %9; border-radius: 7px;"
             " padding: 3px 12px 3px 10px; font-weight: 500; text-align: left; }"
             "QPushButton:hover { background: %4; color: %5; border-color: %6; border-left-color: %8; }"
@@ -396,7 +396,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
             .arg(theme::BG2, theme::FG_DIM, theme::BORDER_SOFT, theme::BG3, theme::FG, theme::BORDER,
                  theme::rgba(a.constData(), 0.30), theme::rgba(a.constData(), 1.0), theme::rgba(a.constData(), 0.45),
                  theme::rgba(a.constData(), 0.10), theme::rgba(a.constData(), 0.55))
-            .arg(theme::rgba(a.constData(), 0.03)));
+            .arg(theme::rgba(a.constData(), 0.03))));
         reserveBold();
     });
     return b;

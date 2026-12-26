@@ -55,7 +55,7 @@ protected:
             const double base = key_ ? 0.10 : 0.04;
             face.setColorAt(0, alpha(ink, base + (lit ? 0.18 : on ? 0.10 : 0.06)));
             face.setColorAt(1, alpha(ink, base + (lit ? 0.09 : on ? 0.05 : 0)));
-            p.setBrush(face);
+            p.setBrush(theme::shade(face));
             p.setPen(QPen(alpha(ink, isDown() ? 0.6 : lit ? 0.38 : 0.18), 1));
             p.drawRoundedRect(box, key_ ? box.height() / 2 : 11, key_ ? box.height() / 2 : 11);
         }

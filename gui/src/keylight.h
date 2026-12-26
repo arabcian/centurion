@@ -23,7 +23,7 @@ inline void deck(QPainter &p, const QRectF &r, double round) {
     shell.setColorAt(0.08, dials::blend(night(), cream(), 0.06));
     shell.setColorAt(1, night());
     p.setPen(QPen(dials::alpha(cream(), 0.24), 1));
-    p.setBrush(shell);
+    p.setBrush(theme::shade(shell));
     p.drawRoundedRect(r, round, round);
 }
 
@@ -130,7 +130,8 @@ public:
         inside.addRoundedRect(deck_.adjusted(1, 1, -1, -1), Round, Round);
         p.setClipPath(inside, Qt::IntersectClip);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
-        const QImage glow = mix(colors);
+        // Plain graphics: no light between the keys, so the picture stays empty.
+        const QImage glow = theme::richGraphics() ? mix(colors) : mix(QList<QColor>(colors.size()));
         p.drawImage(QRectF(deck_.topLeft(), QSizeF(glow.size()) * Coarse), glow);
         p.restore();
         // The ring of light around a cap, as it looks on the case where the cap stands. Solid colours: a hundred
@@ -154,7 +155,7 @@ public:
             const Cap &c = caps_[i];
             if (!seen(c.halo.boundingRect())) continue;
             const bool lit = colors[i].isValid() && shines(colors[i]);
-            if (lit) p.fillPath(c.halo, on(c.rect, colors[i], c.bar ? 0.22 : 0.20));
+            if (lit && theme::richGraphics()) p.fillPath(c.halo, on(c.rect, colors[i], c.bar ? 0.22 : 0.20));
             if (c.bar) {
                 p.fillPath(c.shape, lit ? colors[i] : dials::blend(night(), cream(), 0.12));
                 continue;
@@ -164,7 +165,7 @@ public:
             face.setColorAt(0, dials::blend(base, cream(), 0.09));
             face.setColorAt(0.5, base);
             face.setColorAt(1, lit ? dials::blend(base, edge, 0.30) : dials::blend(base, Qt::black, 0.15));
-            p.fillPath(c.shape, face);
+            p.fillPath(c.shape, theme::shade(face));
             p.fillPath(c.rim, dials::blend(base, edge, lit ? 0.92 : 0.45));
         }
         // Legends after all caps, by size: the font changes a few times instead of a hundred.

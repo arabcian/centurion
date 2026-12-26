@@ -55,7 +55,7 @@ protected:
             face.setColorAt(0, wash(56));
             face.setColorAt(1, wash(20));
             p.setPen(QPen(wash(72), 1));
-            p.setBrush(face);
+            p.setBrush(theme::shade(face));
             p.drawRoundedRect(QRectF(0.5, 0.5, 35, 35), 9.5, 9.5);
         }
         const auto stroke = [](const QColor &c, double w) { return QPen(c, w, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin); };
@@ -123,7 +123,7 @@ protected:
             QLinearGradient under(0, 8, 0, 27.5);
             under.setColorAt(0, wash(150));
             under.setColorAt(1, wash(20));
-            p.fillPath(area, under);
+            p.fillPath(area, theme::shade(under));
             if (!is("sustained")) {  // the level it falls back to
                 QPen dash = stroke(wash(170), 1.2);
                 dash.setDashPattern({0.4, 2.6});
@@ -463,7 +463,7 @@ protected:
         face.setColorAt(0, dials::alpha(dials::blend(ground, light ? dials::token(theme::BG2) : QColor(Qt::white), light ? 0.10 : 0.20), 0.75));
         face.setColorAt(1, dials::alpha(dials::blend(ground, light ? dials::token(theme::BORDER) : QColor(Qt::black), light ? 0.25 : 0.30), 0.55));
         p.setPen(QPen(dials::alpha(dials::token(theme::FG), light ? 0.16 : 0.20), 1));
-        p.setBrush(face);
+        p.setBrush(theme::shade(face));
         p.drawEllipse(c, inner, inner);
         p.drawLine(c - QPointF(0, inner * 0.62), c + QPointF(0, inner * 0.62));
         QFont big = font(), small = font();

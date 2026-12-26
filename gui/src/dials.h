@@ -27,7 +27,7 @@ inline QColor pit() { return light() ? alpha(token(theme::BORDER), 0.55) : QColo
 
 /// A stroke with a soft halo, instead of a blur: three wider, fainter passes under the line itself.
 inline void glow(QPainter &p, const QPainterPath &path, const QColor &ink, double width, double strength = 1) {
-    if (!light())
+    if (!light() && theme::richGraphics())
         for (const auto &[wider, faint] : {std::pair(5.0, 0.07), std::pair(3.2, 0.11), std::pair(1.9, 0.18)})
             p.strokePath(path, QPen(alpha(ink, faint * strength), width * wider, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.strokePath(path, QPen(ink, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -35,7 +35,7 @@ inline void glow(QPainter &p, const QPainterPath &path, const QColor &ink, doubl
 
 /// The same for a broad band, where three passes would show as steps.
 inline void halo(QPainter &p, const QPainterPath &path, const QColor &ink, double width, double reach, double strength = 1) {
-    if (!light())
+    if (!light() && theme::richGraphics())
         for (int i = 14; i > 0; --i) {
             const double t = i / 14.0;
             p.strokePath(path, QPen(alpha(ink, 0.034 * strength * (1.25 - t)), width + 2 * reach * t, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -67,7 +67,7 @@ inline void tile(QPainter &p, const QRectF &box, const QString &glyph, const QCo
     face.setColorAt(0, alpha(ink, 0.40));
     face.setColorAt(1, alpha(ink, 0.12));
     p.setPen(QPen(alpha(ink, 0.45), 1));
-    p.setBrush(face);
+    p.setBrush(theme::shade(face));
     p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), box.width() * 0.32, box.width() * 0.32);
     p.setBrush(Qt::NoBrush);
     const double inset = box.width() * 0.23;

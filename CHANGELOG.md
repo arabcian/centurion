@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Plain graphics
+- The painting can be switched to plain: the same pages and controls, drawn without light, gradients, glass or
+  animation, with the plain palettes and the older icons. It is off here. `CENTURION_GRAPHICS=plain` turns it on,
+  which is how the two can be compared on one computer.
+
 ### Home (Experimental look): three equal cards with five power profiles
 - Where the machine offers five profiles, the profile card was wider than the processor and graphics cards in a narrow window. It now gets a row of
   its own as soon as three equal cards no longer fit.

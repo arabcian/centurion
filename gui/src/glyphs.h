@@ -386,7 +386,7 @@ inline void paintTile(QPainter &p, const QRectF &box, const QString &name) {
     face.setColorAt(0, wash(64));
     face.setColorAt(1, wash(22));
     p.setPen(QPen(wash(90), 1));
-    p.setBrush(face);
+    p.setBrush(theme::shade(face));
     const double radius = box.width() * 0.26, inset = box.width() * 0.2;
     p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
     p.restore();

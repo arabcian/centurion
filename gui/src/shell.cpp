@@ -23,6 +23,11 @@
 namespace shell {
 
 void Backdrop::paintEvent(QPaintEvent *event) {
+    if (!theme::richGraphics()) {
+        QPainter p(this);
+        p.fillRect(event->rect(), QColor(QLatin1String(theme::BG0)));
+        return;
+    }
     const QSize pixels = size() * devicePixelRatioF();
     if (scene_.size() != pixels || revision_ != theme::revision()) {
         revision_ = theme::revision();

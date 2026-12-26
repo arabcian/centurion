@@ -96,7 +96,7 @@ static QIcon brandIcon(const QString &name) {
     QFile f(QStringLiteral(":/%1.svg").arg(name));
     if (!f.open(QIODevice::ReadOnly)) return {};
     QByteArray svg = f.readAll();
-    if (theme::experimentalEnabled()) {
+    if (theme::experimentalEnabled() && theme::richGraphics()) {
         // The helmet and the frame take the accent, never too dark for the lines drawn on them.
         // The crest is the same in every theme.
         static constexpr float MIN_LIGHTNESS = 0.66f;
@@ -112,13 +112,13 @@ static QIcon brandIcon(const QString &name) {
 }
 
 QIcon appIcon() {
-    return brandIcon(theme::experimentalEnabled() ? QStringLiteral("centurion") : QStringLiteral("centurion-classic"));
+    return brandIcon(theme::experimentalEnabled() && theme::richGraphics() ? QStringLiteral("centurion") : QStringLiteral("centurion-classic"));
 }
 
 /// The same helmet without the tile and with fewer, larger parts: it fills the 16-24 px of a panel, and its
 /// dark outline separates it from light and dark panels alike.
 static QIcon trayIcon() {
-    return theme::experimentalEnabled() ? brandIcon(QStringLiteral("centurion-tray")) : appIcon();
+    return theme::experimentalEnabled() && theme::richGraphics() ? brandIcon(QStringLiteral("centurion-tray")) : appIcon();
 }
 
 Tray::Tray(MainWindow *win) : QSystemTrayIcon(trayIcon(), win), win_(win), menu_(new QMenu), notifier_(new Notifier(this)) {
@@ -556,7 +556,7 @@ static QIcon glyphIcon(const char *body, const char *color) {
                                        "<g transform='translate(5 5) scale(.5833)' stroke-width='2.2'>";
     QByteArray svg = QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='@' "
                                        "stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'>")
-                     + (theme::experimentalEnabled() ? LIT : PLAIN) + body + "</g></svg>";
+                     + (theme::experimentalEnabled() && theme::richGraphics() ? LIT : PLAIN) + body + "</g></svg>";
     svg.replace('@', color).replace("%surface", theme::BG1);
     static QHash<QByteArray, QIcon> drawn;  // the menu is filled anew on every change
     QIcon &icon = drawn[svg];

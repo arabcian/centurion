@@ -41,6 +41,7 @@ int main(int argc, char **argv) {
     QTemporaryDir home;
     qputenv("XDG_CONFIG_HOME", home.path().toUtf8());
     QApplication app(argc, argv);
+    qputenv("CENTURION_GRAPHICS", "rich");  // the two interfaces differ only in the pictures of the painted one
     qputenv("CENTURION_UI", "classic");
     theme::load();
     CHECK(!theme::experimentalEnabled());

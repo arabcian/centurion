@@ -53,7 +53,7 @@ protected:
         halo.setColorAt(1, dials::alpha(ink, 0));
         p.setPen(Qt::NoPen);
         p.setBrush(halo);
-        p.drawEllipse(c, s * 0.5, s * 0.5);
+        if (theme::richGraphics()) p.drawEllipse(c, s * 0.5, s * 0.5);
         p.setPen(QPen(dials::alpha(ink, 0.75), std::max(1.4, s * 0.008), Qt::SolidLine, Qt::RoundCap));
         for (int i = 0; i < 60; ++i) {
             const double a = i * M_PI / 30, from = s * 0.435, to = s * (i % 5 ? 0.458 : 0.482);
@@ -69,12 +69,12 @@ protected:
         edge.setColorAt(0, dials::blend(ink, Qt::white, 0.60));
         edge.setColorAt(0.5, ink);
         edge.setColorAt(1, dials::blend(ink, Qt::black, 0.50));
-        p.setBrush(face);
-        p.setPen(QPen(edge, rim));
+        p.setBrush(theme::shade(face));
+        p.setPen(QPen(theme::shade(edge), rim));
         p.drawEllipse(c, r, r);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(255, 255, 255, light ? 90 : 18));
-        p.drawEllipse(c - QPointF(0, r * 0.52), r * 0.62, r * 0.30);
+        if (theme::richGraphics()) p.drawEllipse(c - QPointF(0, r * 0.52), r * 0.62, r * 0.30);
 
         const QColor mark = light ? dials::blend(ink, Qt::black, 0.15) : dials::blend(ink, Qt::white, 0.72);
         const double u = r * 0.36;

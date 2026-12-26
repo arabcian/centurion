@@ -63,7 +63,7 @@ protected:
         halo.setColorAt(1, dials::alpha(ink, 0));
         p.setPen(Qt::NoPen);
         p.setBrush(halo);
-        p.drawEllipse(c, s * 0.5, s * 0.5);
+        if (theme::richGraphics()) p.drawEllipse(c, s * 0.5, s * 0.5);
         p.setPen(QPen(dials::alpha(ink, 0.75), std::max(1.4, s * 0.008), Qt::SolidLine, Qt::RoundCap));
         for (int i = 0; i < 60; ++i) {
             const double a = i * M_PI / 30, r = s * 0.452, tip = s * (i % 5 ? 0.470 : 0.490);
@@ -79,15 +79,15 @@ protected:
         edge.setColorAt(0, dials::blend(ink, Qt::white, 0.60));
         edge.setColorAt(0.5, ink);
         edge.setColorAt(1, dials::blend(ink, Qt::black, 0.50));
-        p.setBrush(face);
-        p.setPen(QPen(edge, rim));
+        p.setBrush(theme::shade(face));
+        p.setPen(QPen(theme::shade(edge), rim));
         p.drawEllipse(c, r, r);
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(QColor(255, 255, 255, light ? 150 : 46), 1));
-        p.drawEllipse(c, r - rim, r - rim);
+        if (theme::richGraphics()) p.drawEllipse(c, r - rim, r - rim);
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(255, 255, 255, light ? 90 : 18));
-        p.drawEllipse(c - QPointF(0, r * 0.52), r * 0.62, r * 0.30);
+        if (theme::richGraphics()) p.drawEllipse(c - QPointF(0, r * 0.52), r * 0.62, r * 0.30);
         if (profile_.isEmpty()) return;
         const int side = int(s * 0.40);
         const double ratio = devicePixelRatioF();
@@ -130,21 +130,21 @@ protected:
             halo.setColorAt(1, dials::alpha(face, 0));
             p.setPen(Qt::NoPen);
             p.setBrush(halo);
-            p.drawEllipse(c, FACE * 0.66, FACE * 0.66);
+            if (theme::richGraphics()) p.drawEllipse(c, FACE * 0.66, FACE * 0.66);
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(profileInk(profile_), 2.4));
             p.drawEllipse(c, r + 2.4, r + 2.4);
         }
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(0, 0, 0, dials::light() ? 38 : 90));
-        p.drawEllipse(c + QPointF(0, 2), r - 1.5, r - 1.5);
+        if (theme::richGraphics()) p.drawEllipse(c + QPointF(0, 2), r - 1.5, r - 1.5);
         // Dark glass lit in the profile's colour; the active one is lit more.
         const QColor ground = dials::token(theme::BG1), ink = profileInk(profile_);
         const double lamp = isChecked() ? 0.62 : underMouse() && isEnabled() ? 0.42 : 0.28;
         QLinearGradient glass(c - QPointF(0, r), c + QPointF(0, r));
         glass.setColorAt(0, dials::blend(ground, face, lamp));
         glass.setColorAt(1, dials::blend(ground, face, lamp * 0.35));
-        p.setBrush(glass);
+        p.setBrush(theme::shade(glass));
         p.setPen(QPen(dials::blend(ground, face, isChecked() ? 0.85 : 0.55), 1.2));
         p.drawEllipse(c, r - 1.5, r - 1.5);
         const int side = int(r * 1.12);
@@ -193,7 +193,7 @@ protected:
                 if (dials::light()) { lit.setColorAt(0, Qt::white); lit.setColorAt(1, dials::token(theme::BG0)); }
                 else { lit.setColorAt(0, dials::alpha(dials::token(theme::FG), 0.30)); lit.setColorAt(1, dials::alpha(dials::token(theme::FG), 0.12)); }
                 p.setPen(QPen(dials::alpha(dials::token(isEnabled() && hasFocus() ? theme::ACCENT : theme::FG), hasFocus() ? 0.9 : 0.25), 1));
-                p.setBrush(lit);
+                p.setBrush(theme::shade(lit));
                 p.drawRoundedRect(cell, cell.height() / 2, cell.height() / 2);
             } else if (i == hover_ && isEnabled()) {
                 p.setPen(Qt::NoPen);

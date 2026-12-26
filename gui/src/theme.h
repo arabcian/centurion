@@ -1,5 +1,6 @@
 #pragma once
 // Single source of truth for the look — port of theme.py.
+#include <QBrush>
 #include <QColor>
 #include <QIcon>
 #include <QObject>
@@ -54,6 +55,14 @@ QString currentTheme();
 QIcon themePreviewIcon(const QString &id);
 /// Experimental interface is selected by default on this branch; classic remains available.
 bool experimentalEnabled();
+/// Whether pages are painted with light, gradients, glass faces and animation. Off: the same layout, drawn flat
+/// with the plain palettes and icons. Only drawing code asks this; what stands where is experimentalEnabled().
+/// CENTURION_GRAPHICS=plain|rich overrides the build's default.
+bool richGraphics();
+/// `g` as it is painted: itself, or one flat colour between its ends.
+QBrush shade(const QGradient &g);
+/// A style sheet with its linear gradients turned into flat colours, when graphics are plain.
+QString flat(QString sheet);
 bool saveUiMode(bool experimental);
 /// Density is a startup presentation preference; no hardware state changes.
 bool compactDensity();

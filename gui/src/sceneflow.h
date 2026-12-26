@@ -27,7 +27,7 @@ public:
         setMouseTracking(true);
         viewport()->setAutoFillBackground(false);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        glide_.setDuration(190);
+        glide_.setDuration(theme::richGraphics() ? 190 : 0);
         glide_.setEasingCurve(QEasingCurve::OutCubic);
         QObject::connect(&glide_, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) { shift_ = v.toDouble(); viewport()->update(); });
     }
@@ -174,7 +174,7 @@ private:
         p.save();
         p.setOpacity(c.row == over_ ? 1 : 1 - 0.09 * std::min(4.0, std::abs(c.slot)));
         // The halo of the middle card, in its own colour.
-        if (near > 0.02) {
+        if (near > 0.02 && theme::richGraphics()) {
             p.setPen(Qt::NoPen);
             for (int i = 5; i > 0; --i) {
                 QPainterPath around;
@@ -186,16 +186,16 @@ private:
         face.setColorAt(0, dials::blend(tone, Qt::white, 0.12));
         face.setColorAt(0.55, tone);
         face.setColorAt(1, dials::blend(tone, night, 0.45));
-        p.fillPath(shape, face);
+        p.fillPath(shape, theme::richGraphics() ? QBrush(face) : QBrush(tone));
         QRadialGradient sheen(QPointF(box.center().x(), box.top() - box.height() * 0.25), box.height());
         sheen.setColorAt(0, QColor(255, 255, 255, 70));
         sheen.setColorAt(1, QColor(255, 255, 255, 0));
-        p.fillPath(shape, sheen);
+        if (theme::richGraphics()) p.fillPath(shape, sheen);
         QLinearGradient foot(box.topLeft(), box.bottomLeft());
         foot.setColorAt(0.42, dials::alpha(night, 0));
         foot.setColorAt(0.72, dials::alpha(night, 0.72));
         foot.setColorAt(1, dials::alpha(night, 0.92));
-        p.fillPath(shape, foot);
+        p.fillPath(shape, theme::richGraphics() ? QBrush(foot) : QBrush(dials::alpha(night, 0.60)));
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(dials::alpha(near > 0.5 ? cream : QColor(Qt::white), near > 0.5 ? 0.92 : c.row == over_ ? 0.55 : 0.22), near > 0.5 ? 2.5 : 1));
         p.drawRoundedRect(box.adjusted(0.7, 0.7, -0.7, -0.7), radius, radius);

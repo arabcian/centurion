@@ -506,7 +506,7 @@ void LineChart::paintEvent(QPaintEvent *) {
                 continue;
             }
             p.setPen(Qt::NoPen);
-            p.setBrush(fill);
+            p.setBrush(theme::shade(fill));
             p.drawPolygon(area);
         }
     }
@@ -1215,7 +1215,7 @@ void ForestChart::paintStudio(QPainter &p) const {
         const QColor body=faded(ink,clear?0.42:0.26),gone=faded(ink,0);
         fill.setColorAt(0,r.lo<-scale_?gone:body);fill.setColorAt(0.12,body);
         fill.setColorAt(0.88,body);fill.setColorAt(1,r.hi>scale_?gone:body);
-        p.setPen(Qt::NoPen);p.setBrush(fill);p.drawRoundedRect(bar,5,5);
+        p.setPen(Qt::NoPen);p.setBrush(theme::richGraphics()?QBrush(fill):QBrush(body));p.drawRoundedRect(bar,5,5);
         p.setBrush(ink);p.drawEllipse(QPointF(x(r.mean),y),5,5);
         p.setFont(strong);p.setPen(clear?ink:colorFrom(theme::FG_DIM));
         p.drawText(QRectF(right+theme::GAP_L,row.top(),valueW+2,rowH),Qt::AlignRight|Qt::AlignVCenter,written(r.mean));
