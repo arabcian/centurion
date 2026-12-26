@@ -26,6 +26,16 @@ pub struct Move { pub dir: Dir, pub to: &'static str, pub fx: [i8; 6] }
 pub struct Effect {
     pub key: &'static str, pub stock: Option<&'static str>, pub moves: &'static [Move],
     pub off: Option<(&'static str, &'static str)>, pub advise: bool,
+    /// Where a tuned row's estimate comes from: the kind of source and its address. None for the hand-set rows.
+    pub evidence: Option<(Basis, &'static str)>,
+}
+
+/// `Docs`: the direction comes from documentation or source code. `Published`: someone published a measurement.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Basis { Docs, Published }
+
+impl Basis {
+    pub fn key(self) -> &'static str { match self { Basis::Docs => "docs", Basis::Published => "published" } }
 }
 
 impl Move {
@@ -41,22 +51,30 @@ impl Move {
 
 impl Effect {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "stock": self.stock,
             "moves": self.moves.iter().map(|m| json!({"dir": m.dir.key(), "to": m.to, "effects": m.effects_json()})).collect::<Vec<_>>(),
             "off": self.off.map(|(value, text)| json!({"value": value, "text": text})),
-        })
+        });
+        if let Some((basis, source)) = self.evidence {
+            v["basis"] = json!(basis.key());
+            v["source"] = json!(source);
+        }
+        v
     }
 }
 
-pub fn of(key: &str) -> Option<&'static Effect> { EFFECTS.iter().find(|e| e.key == key) }
+/// The estimate for a row, hand-set or tuned (effects_tuned.rs).
+pub fn of(key: &str) -> Option<&'static Effect> {
+    EFFECTS.iter().find(|e| e.key == key).or_else(|| crate::effects_tuned::of(key))
+}
 
 /// Rows that are set by hand only: neither the calibration nor autotune touches them.
-pub fn hand_only(key: &str) -> bool { of(key).is_some() }
+pub fn hand_only(key: &str) -> bool { EFFECTS.iter().any(|e| e.key == key) }
 
-const fn mv(dir: Dir, to: &'static str, fx: [i8; 6]) -> Move { Move { dir, to, fx } }
+pub(crate) const fn mv(dir: Dir, to: &'static str, fx: [i8; 6]) -> Move { Move { dir, to, fx } }
 const fn e(key: &'static str, stock: Option<&'static str>, moves: &'static [Move], off: Option<(&'static str, &'static str)>, advise: bool) -> Effect {
-    Effect { key, stock, moves, off, advise }
+    Effect { key, stock, moves, off, advise, evidence: None }
 }
 
 use Dir::{Down, Off, On, To, Up};
