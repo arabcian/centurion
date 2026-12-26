@@ -173,11 +173,19 @@ fn droop_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("dro
 #[test]
 fn step_faults_are_found() { faults_are_found_by_the_shader_and_by_the_cpu("step", "step"); }
 
-/// The mix starts with droop, so the disturbed passes are its; they count as errors of that load.
+/// The mix starts with classic, so the disturbed pass is its, and the error counts for that load.
 #[cfg(feature = "fault-inject")]
 #[test]
 fn mix_faults_are_found() {
-    faults_are_found_by_the_shader_and_by_the_cpu("mix", "droop");
+    let Some(dev) = cpu_device() else { return };
+    let (lines, code, stderr) = run(&["core", "--device", &dev, "--seconds", "10"]);
+    let errors: Vec<&Value> = lines.iter().filter(|l| l["ev"] == "error").collect();
+    assert_eq!((errors.len(), errors[0]["pass"].as_u64(), errors[0]["pattern"].as_str()), (1, Some(3), Some("core")), "{lines:?}");
+    let word = stderr.lines().find_map(|l| l.strip_prefix("fault-inject: word ")).expect("fault-inject line on stderr");
+    assert_eq!(errors[0]["word"].as_u64().unwrap().to_string(), word);
+    let end = end(&lines);
+    assert_eq!((end["status"].as_str(), code, end["errors"].as_u64()), (Some("fail"), 1, Some(1)));
+    assert_eq!(["classic", "droop", "exact", "step"].map(|l| end["loads"][l]["errors"].as_u64().unwrap()), [1, 0, 0, 0]);
 }
 
 /// `gpu_busy_pct` and `submit_ms_max` come from GPU timestamps, which lavapipe has. Their values say nothing

@@ -51,7 +51,7 @@ impl Log<'_> {
 }
 
 /// What one load did in a test, for `end`.
-pub struct Done { pub name: &'static str, pub passes: u64, pub errors: u64, pub gpu_s: f64 }
+pub struct Done { pub name: &'static str, pub passes: u64, pub errors: u64, pub gpu_s: f64, pub longest: f64 }
 
 /// One kind of work for the core test. `pass` counts from 0 over all loads; a pass runs in slot `pass % DEPTH`.
 pub trait Load {
@@ -196,31 +196,22 @@ fn halt(deadline: Option<Instant>) -> Option<Halt> {
     else { None }
 }
 
-/// The turns of the mix: in every minute (or in the whole test, when that is shorter) each load gets its share,
-/// droop and classic in two parts, so no turn is over 15 s and a test of 5 s still has them all. The shares are a first
-/// guess: more droop, which asks most of the voltage; more steady load in the longer tests, which are about heat.
-struct Turns { cycle: f64, turns: [(Kind, f64); 6] }
+/// The turns of the mix: in every minute (or in the whole test, when that is shorter) each load gets its share, classic
+/// and droop in two parts, so a test of 5 s has them all. Classic comes first and has most of the time: on the one real
+/// unstable curve measured so far it alone found errors (docs/GPUSTRESS.md §5d).
+struct Turns { cycle: f64 }
 
 impl Turns {
-    fn new(seconds: u64) -> Turns {
-        let (exact, classic, droop, step) = match seconds {
-            0..=60 => (0.2, 0.2, 0.4, 0.2),
-            61..=1799 => (0.1, 0.3, 0.4, 0.2),
-            _ => (0.1, 0.35, 0.35, 0.2),
-        };
-        Turns {
-            cycle: seconds.min(60) as f64,
-            turns: [(Kind::Droop, droop / 2.0), (Kind::Classic, classic / 2.0), (Kind::Exact, exact),
-                    (Kind::Droop, droop / 2.0), (Kind::Classic, classic / 2.0), (Kind::Step, step)],
-        }
-    }
+    const ALL: [(Kind, f64); 6] = [(Kind::Classic, 0.3), (Kind::Droop, 0.1), (Kind::Exact, 0.1), (Kind::Classic, 0.3), (Kind::Droop, 0.1), (Kind::Step, 0.1)];
+
+    fn new(seconds: u64) -> Turns { Turns { cycle: seconds.min(60) as f64 } }
     fn at(&self, elapsed: f64) -> Kind {
         let mut at = elapsed % self.cycle / self.cycle;
-        for (kind, share) in self.turns {
+        for (kind, share) in Turns::ALL {
             if at < share { return kind; }
             at -= share;
         }
-        self.turns[5].0
+        Turns::ALL[5].0
     }
 }
 
@@ -250,6 +241,7 @@ fn reap(ctx: &Ctx, entries: &mut [Entry], flying: &mut VecDeque<(usize, Instant)
     done.passes += 1;
     if let Some(t) = took {
         done.gpu_s += t;
+        done.longest = done.longest.max(t);
         load.took(t);
     }
     st.bytes_checked += BYTES;
@@ -325,7 +317,7 @@ pub fn run(pci: &str, seconds: u64, kind: Kind) -> i32 {
     emit(&json!({"ev": "start", "mode": "core", "load": kind.name(), "suite": suite(&entries), "pci": gpu.pci, "name": gpu.name, "driver": gpu.driver, "bytes": BYTES, "chunks": 1}));
 
     let t0 = Instant::now();
-    let mut st = State { loads: entries.iter().map(|e| Done { name: e.kind.name(), passes: 0, errors: 0, gpu_s: 0.0 }).collect(), ..State::default() };
+    let mut st = State { loads: entries.iter().map(|e| Done { name: e.kind.name(), passes: 0, errors: 0, gpu_s: 0.0, longest: 0.0 }).collect(), ..State::default() };
     let outcome = test(&ctx, &mut entries, t0, seconds, &mut st);
     let t = t0.elapsed().as_secs_f64();
     st.gpu = ctx.measured();
@@ -377,15 +369,15 @@ mod tests {
 
     #[test]
     fn every_test_has_every_load_in_its_share() {
-        for (seconds, droop, longest) in [(5u64, 0.4, 1.0), (60, 0.4, 12.0), (600, 0.4, 12.0), (3600, 0.35, 12.0)] {
+        for seconds in [5u64, 60, 600, 3600] {
             let t = Turns::new(seconds);
-            assert!((t.turns.iter().map(|t| t.1).sum::<f64>() - 1.0).abs() < 1e-9);
-            assert!(t.turns.iter().all(|x| x.1 * t.cycle <= longest + 1e-9));
             const N: usize = 100_000;
             let at: Vec<Kind> = (0..N).map(|k| t.at(k as f64 / N as f64 * seconds as f64)).collect();
-            let share = |kind| at.iter().filter(|k| **k == kind).count() as f64 / N as f64;
-            assert!((share(Kind::Droop) - droop).abs() < 0.01 && (share(Kind::Step) - 0.2).abs() < 0.01, "{seconds}");
-            assert!(share(Kind::Classic) > 0.19 && share(Kind::Exact) > 0.09, "{seconds}");
+            assert_eq!(at[0], Kind::Classic);
+            for (kind, share) in [(Kind::Classic, 0.6), (Kind::Droop, 0.2), (Kind::Exact, 0.1), (Kind::Step, 0.1)] {
+                let got = at.iter().filter(|k| **k == kind).count() as f64 / N as f64;
+                assert!((got - share).abs() < 0.01, "{seconds} s, {kind:?}: {got}");
+            }
         }
     }
 }

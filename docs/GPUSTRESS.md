@@ -67,7 +67,8 @@ centurion-gpustress core --device <pci> --seconds <s> [--load mix|classic|exact|
 - Fields are only ever added. `start` of the core test also has `"load":"mix|classic|exact|droop|step"` and `"suite":N`.
 - `suite` says how much a core test tries: 2 = droop and load steps are in it (the mix), 1 = not (one load alone, or a mix whose
   droop load found no room for its table). Tools from before the field ran `classic` alone. It goes up when a later mix tries more.
-- `end` of the core test has `"loads":{"droop":{"passes":P,"errors":E,"gpu_s":S},…}`, one entry per load; the errors of its start-up runs included.
+- `end` of the core test has `"loads":{"droop":{"passes":P,"errors":E,"gpu_s":S,"submit_ms_max":M},…}`, one entry per load; the errors of its
+  calibration runs included. `M` leaves those runs out, so an overall `submit_ms_max` above every `M` was one of them.
 - `gpu_busy_pct` (GPU timestamps only) and `submit_ms_max` in `end`: see §3a. `timing` says which clock measured (`gpu` or
   `host`), `timing_invalid` how many submissions could not be timed. They are a measurement, not part of the verdict.
 - `end` of a run that a Vulkan error ended has `vk_result` and `reason`: `device_lost`, `timeout` (status `device_lost`, but the driver
@@ -205,16 +206,11 @@ Goal: the clock and voltage changes between idle and load, and partial load.
 
 ## 5d. Core mode, `--load mix`
 
-- Every minute (or the whole test, when shorter) has the turns droop, classic, exact, droop, classic, step, so a turn is at most 12 s and a
+- Every minute (or the whole test, when shorter) has the turns classic 30 %, droop 10 %, exact 10 %, classic 30 %, droop 10 %, step 10 %, so a
   test of 5 s has them all. Every load is made ready before the time starts, then again when its last calibration is 60 s old.
-
-| Test time | exact | classic | droop | step |
-|---|---|---|---|---|
-| up to 60 s | 20 % | 20 % | 40 % | 20 % |
-| under 30 min | 10 % | 30 % | 40 % | 20 % |
-| 30 min and more | 10 % | 35 % | 35 % | 20 % |
-
-- The shares are a first guess, to be changed when real cards show which load fails first.
+- **Why classic has 60 %.** On the one unstable curve measured so far (RTX 5080 Laptop, 10 min each) `classic` found every error; droop,
+  exact and step found none in 238, 59 and 34 s of GPU time. The first version gave classic 30 % after 12 s of droop and needed 41 s to the first
+  error, classic alone 10 s. It is one card and one curve: the shares change when others show something else.
 - Loads follow each other without a pause, except before `step` pieces and a new calibration.
 
 ## 6. Failure handling

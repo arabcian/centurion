@@ -85,7 +85,7 @@ fn end_with(status: &str, t: f64, st: &State, msg: &str, more: &[(&str, Value)])
         line["timing_invalid"] = json!(m.invalid);
     }
     if !st.loads.is_empty() {
-        line["loads"] = st.loads.iter().map(|l| (l.name.to_string(), json!({"passes": l.passes, "errors": l.errors, "gpu_s": secs(l.gpu_s)}))).collect::<serde_json::Map<_, _>>().into();
+        line["loads"] = st.loads.iter().map(|l| (l.name.to_string(), json!({"passes": l.passes, "errors": l.errors, "gpu_s": secs(l.gpu_s), "submit_ms_max": (l.longest * 10_000.0).round() / 10.0}))).collect::<serde_json::Map<_, _>>().into();
     }
     for (k, v) in more { line[*k] = v.clone(); }
     emit(&line);

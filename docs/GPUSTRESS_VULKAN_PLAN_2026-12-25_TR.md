@@ -157,9 +157,29 @@ ve undervolt eğrisinde `classic` ile `exact` (10'ar dakika) da hatasız geçti;
 burada yok. AMD ve Intel'de ve kararsız olduğu bilinen bir eğride ölçüm yapılmadı; `exact` yükünün gerçek bir hatayı yakaladığı henüz görülmedi.
 
 **Faz 2 durumu (2026-12-25):** K3 (`droop`), K4 (`step`), `mix` (varsayılan) ve A9 (`suite`, `loads`) yazıldı; `power` (K2) gelene kadar
-payını `classic` alıyor. Dilimler en çok 12 s. Yalnız lavapipe'ta (yazılımsal Vulkan) denendi: bu, denetimin doğru çalıştığını gösterir;
-yükün gerilimi gerçekten düşürdüğünü göstermez. Bitiş ölçütü **açık**: bilinen kararsız bir eğride `classic` ile `mix`in hata bulma süresi
-gerçek kartta karşılaştırılmalı. K4'ün ölçütü (kaydedilen saat aralığı) de ölçülmedi.
+payını `classic` alıyor.
+
+**Faz 2 ölçümü (2026-12-26, abaecdd):** aynı kart ve sürücü. Kullanıcının çıktıları.
+
+| Eğri | Test | Süre | Tur | Hata | İlk hata | `gpu_busy_pct` | `submit_ms_max` |
+|---|---|---|---|---|---|---|---|
+| belirtilmedi | `droop` | 120 s | 1473 | 0 | - | 99,97 | 121,3 |
+| belirtilmedi | `step` | 120 s | 774 | 0 | - | - | 96,5 |
+| belirtilmedi | `mix` | 120 s | 1255 | 0 | - | 99,97 | 114,1 |
+| kararsız | `classic` | 600 s | 6027 | 278 | 10,1 s | 99,98 | 112,7 |
+| kararsız | `mix` (ilk paylar) | 600 s | 7126 | 105 | 41,4 s | 99,95 | 1292,5 |
+
+`mix` içindeki 105 hatanın tamamı `classic`te (178 s GPU süresi); `droop` 238 s, `exact` 59 s, `step` 34 s'de hata bulmadı. Sonuç:
+
+- Faz 2 ölçütü (karşılaştırma) yapıldı ve yeni testler bu kartta **yarar göstermedi**; ilk paylarla `mix` eski testten geç buldu.
+- K3'ün kendi ölçütü sağlanmadı. Bölüm 4'teki kural gereği payı düşürüldü: `classic` %60 (ve ilk sırada), `droop` %20, `exact` %10, `step` %10,
+  her sürede aynı. Bölüm 5'teki tablo artık geçerli değil. Yeni paylar gerçek kartta henüz ölçülmedi.
+- Olası neden (**doğrulanmadı**): `droop` ve `step`in hesap kısmı `exact` adımıdır; çoğu tamsayı işidir ve f32 sonuçları hep tam sayıdır. `classic`
+  yoğun, yuvarlamalı FMA yapar. K3 yoğun hesapla (K2 ya da `classic` adımı) yeniden denenmeli.
+- Tek bir kart ve eğridir; `droop`un başka yerde işe yaramayacağını göstermez. Aynı nedenle A9'un eski `classic` geçişlerini zayıf sayması da
+  bu ölçümle desteklenmiyor.
+- 1292,5 ms'lik gönderim 250 ms sınırının üstünde; nedeni bilinmiyor. `end` artık her yükün en uzun gönderimini ayrı yazıyor.
+- K4'ün ölçütü (kaydedilen saat aralığı) ölçülmedi.
 
 Her faz, GPUSTRESS.md'nin ilgili bölümünü, TECHNICAL.md / HANDBOOK.md metnini ve `centurion_tr.ts`
 çevirisini aynı değişiklikte günceller.
