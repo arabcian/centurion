@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Safe mode from the terminal gives the fans back
+- **`centurion-safe-mode` hands a fixed fan speed back to the embedded controller.** The window's own safe mode did this already; the terminal
+  command left the fixed speed in place. Not tried on a real Legion yet.
+
 ### NVIDIA Curve: core tests count again, and one profile is one row in the history
 - **Test results reach the profile marks and the undervolt planner** when no VRAM lock was written since boot. That state was taken for unknown and
   the result left out. A lock write that failed is still unknown. Results recorded before this change without a lock record still do not count:
