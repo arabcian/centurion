@@ -2107,6 +2107,8 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
         return;
     }
     if (win_->intel()) {
+        // The trial's countdown would reset this profile when it ends.
+        if (win_->intel()->trialActive()) { done(false, tr("a trial apply is still running: keep or revert it first")); return; }
         QFile f(inteluv::profilesDir() + '/' + name + ".json");
         if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) { done(false, tr("profile '%1' not found").arg(name)); return; }
         auto request = intelCurveRequest(QJsonDocument::fromJson(f.readAll()).object());

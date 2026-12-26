@@ -98,6 +98,7 @@ static bool slotsMapped(const ryzen::Layout &layout, int ccd) {
     if (layout.parked.contains(ccd)) return true;
     ryzen::Layout one;
     one.cores[ccd] = layout.cores.value(ccd);
+    one.smuSlots[ccd] = layout.smuSlots.value(ccd);
     if (one.cores[ccd].size() != SLOTS_PER_CCD) one.offline = layout.offline;
     return ryzen::slotMappingProblem(one).isEmpty();
 }
@@ -232,8 +233,12 @@ static std::pair<int, int> cpuFamilyModel() {
 int ryzen::coFloor() { return coFloorFor(cpuFamilyModel().first, cpuFamilyModel().second); }
 bool ryzen::perCoreSupported() { return perCoreSupportedFor(cpuFamilyModel().first, cpuFamilyModel().second); }
 
+static QMap<int, QList<int>> smuSlots;
+void ryzen::rememberSmuSlots(const QMap<int, QList<int>> &slots) { smuSlots = slots; }
+
 ryzen::Layout ryzen::detect() {
     Layout out;
+    out.smuSlots = smuSlots;
     const QDir sys(QStringLiteral("/sys/devices/system/cpu"));
     // Online CPUs only, and L3 lists that overlap are one CCD: during hot-plug
     // one CPU can still report "0-7,16-23" and its neighbour "0-7" for the
@@ -338,13 +343,16 @@ ryzen::Layout ryzen::detect() {
 
 QString ryzen::slotMappingProblem(const Layout &layout) {
     std::vector<slotmap::CoreIds> ccds;
+    std::vector<std::vector<int>> smu;
     for (auto it = layout.cores.cbegin(); it != layout.cores.cend(); ++it) {
         if (layout.parked.contains(it.key())) continue;
         slotmap::CoreIds ids;
         for (const PhysCore &c : it.value()) ids.push_back(c.coreId);
         ccds.push_back(std::move(ids));
+        const QList<int> answered = layout.smuSlots.value(it.key());
+        smu.emplace_back(answered.cbegin(), answered.cend());
     }
-    return QString::fromStdString(slotmap::problem(ccds, std::vector<int>(layout.offline.cbegin(), layout.offline.cend())));
+    return QString::fromStdString(slotmap::problem(ccds, std::vector<int>(layout.offline.cbegin(), layout.offline.cend()), smu));
 }
 
 QString ryzen::profilesDir() {
@@ -1349,7 +1357,11 @@ void RyzenTab::trialControl(const QString &op, const QString &id, qint64 deadlin
     privileged::runUntilExit(helperPath(), QJsonObject{{"op", op}, {"params", QJsonObject{{"trial", id}}}}, this,
         [this, id, deadline](const privileged::Result &r) {
             const bool restored = r.json.contains("rollback_verification");
-            if (r.json.value("kept").toBool()) {
+            // Closed elsewhere (a reset from the tray or a scene): there is nothing left to keep or revert.
+            const bool ended = r.json.value("trial_missing").toBool();
+            if (ended) {
+                trial_->showManagedResult(tr("This trial had already ended. Check the live values."), false);
+            } else if (r.json.value("kept").toBool()) {
                 trial_->showManagedResult(tr("Trial curve kept."), true);
                 log(tr("Trial curve kept."), "ok");
             } else if (r.json.value("rollback_verification").toString() == QLatin1String("verified")) {
@@ -1359,7 +1371,7 @@ void RyzenTab::trialControl(const QString &op, const QString &id, qint64 deadlin
             }
             if (!r.ok()) log(tr("Trial operation failed: %1").arg(r.message()), "err");
             reportRollback(r.json);
-            if (restored) curveChanged(false);
+            if (restored || ended) curveChanged(false);
             // Refused (locked, another operation): the helper's trial still runs, so keep its buttons.
             else if (!r.ok() && TrialBar::nowMs() < deadline) offerTrial(id, deadline);
         }, PKEXEC_TIMEOUT_MS);
@@ -1509,6 +1521,8 @@ bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                     if (perCore || op == QLatin1String("reset")) slotsEdited_ = false;
                 }
                 curveChanged(perCore || writeParams.contains("profile"));
+            } else if (r.json.value("state").toString() == QLatin1String("unknown")) {
+                curveChanged(false);  // the fields no longer say what the CPU runs with
             }
             if (r.ok() && then) then();
         }, PKEXEC_TIMEOUT_MS);
@@ -1595,14 +1609,20 @@ void RyzenTab::saveProfile() {
     bool saveAllCore = true, savePerCore = true;
     if (advanced_->includeOffsets()) {
         QStringList problems{fieldProblem(tr("All-core"), coall_->text())};
-        bool differs = false;
+        bool differs = false, filled = false;
         const QString all = coall_->text().trimmed();
         for (Slot *s : activeSlots()) {
             if (s->disable->isChecked()) continue;
             problems << fieldProblem(QStringLiteral("CCD%1/S%2").arg(s->ccd).arg(s->slot), s->entry->text());
             const auto [st, v] = parse(*s);
+            filled |= st == Parse::Ok;
             differs |= !all.isEmpty() && st == Parse::Ok && v != all.toInt();
         }
+        // A per-core profile puts every core it leaves out back to 0, the all-core offset does not.
+        for (Slot &s : slots_)
+            differs |= filled && all.toInt() != 0 && !s.disable->isChecked() && !parkedNow_.contains(s.ccd)
+                && (layout_.smuSlots.isEmpty() || layout_.smuSlots.value(s.ccd).contains(s.slot))
+                && (!activeCcds_.contains(s.ccd) || parse(s).first == Parse::Empty);
         problems.removeAll(QString());
         if (!problems.isEmpty()) {
             QMessageBox::warning(this, tr("Invalid Values"), tr("Nothing was saved. Fix these first:\n\n%1").arg(problems.join('\n')));
@@ -1719,11 +1739,14 @@ bool RyzenTab::loadProfile() {
     bool hidden = false;
     for (const Slot &s : slots_) hidden |= !activeCcds_.contains(s.ccd) && (s.disable->isChecked() || !s.entry->text().isEmpty());
     if (hidden) rAll_->setChecked(true);  // same set Scenes / centurion-gamemode apply
-    loadedName_ = name;
-    loadedState_ = currentState();
+    // Advanced settings alone say nothing about the offsets: the fields go on showing the CPU's own.
+    const bool offsets = coall.isDouble() || !d.value("cores").toArray().isEmpty();
+    loadedName_ = offsets ? name : QString();
+    loadedState_ = offsets ? currentState() : QJsonObject();
     loadedOp_ = profileOp(loadedState_);
     coallEdited_ = slotsEdited_ = false;
     liveNote_->hide();
+    if (!offsets) requestLiveOffsets();
     log(tr("Profile loaded: %1").arg(name));
     if (missing) log(tr("%1 slot(s) in the profile do not exist on this topology (%2 CCD(s)) and were ignored.")
                          .arg(missing).arg(ccdCount_), "err");
@@ -1750,8 +1773,9 @@ void RyzenTab::deleteProfile() {
 bool RyzenTab::applyNamedProfile(const QString &name) {
     if (privileged::coSearchActive()) { log(privileged::coSearchUnavailable(), "err"); return false; }
     if (busy_ || trialActive()) { log(tr("Previous operation still running, please wait."), "err"); return false; }
-    const int i = profileCombo_->findData(name);
-    if (i < 0) { reloadProfiles(); QMessageBox::warning(this, tr("No Profile"), tr("Profile '%1' no longer exists.").arg(name)); return false; }
+    int i = profileCombo_->findData(name);
+    if (i < 0) { reloadProfiles(); i = profileCombo_->findData(name); }  // saved since the list was read
+    if (i < 0) { QMessageBox::warning(this, tr("No Profile"), tr("Profile '%1' no longer exists.").arg(name)); return false; }
     profileCombo_->setCurrentIndex(i);
     if (!loadProfile()) return false;
 
@@ -1764,6 +1788,7 @@ bool RyzenTab::applyNamedProfile(const QString &name) {
         self->setBusy(false);
         self->advanced_->profileApplied(message);
         self->log(message, ok ? "ok" : "err");
+        self->curveChanged(ok);
         if (!ok) QMessageBox::warning(self, tr("Apply profile"), message);
     });
     return true;
@@ -2040,6 +2065,10 @@ void RyzenTab::refreshLiveOffsets() {
                 unavailable(tr("The helper returned inconsistent all-core and per-core offsets."));
                 return;
             }
+            QMap<int, QList<int>> answered;
+            for (auto it = perCore.cbegin(); it != perCore.cend(); ++it) answered[it.key().first] << it.key().second;
+            ryzen::rememberSmuSlots(answered);
+            updateParked();  // whether list position and slot agree
             fillingFields_ = true;
             if (all.isNull()) coall_->setPlaceholderText(tr("Mixed"));
             setValue(coall_, uniform ? QString::number(common) : QString());

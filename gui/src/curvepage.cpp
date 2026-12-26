@@ -509,7 +509,8 @@ void CurvePage::onFault(const QJsonObject &e) {
             lastCpuReset_ = nowMs;
             const bool intel = sysinfo::isIntel();
             privileged::run(privileged::helperPath(intel ? QStringLiteral("intel-uv-helper") : QStringLiteral("ryzen-co-helper")),
-                            QJsonObject{{"op", "reset"}}, this,
+                            // Intel "hold": the boot service must not bring the suspect curve back.
+                            intel ? QJsonObject{{"op", "reset"}, {"hold", true}} : QJsonObject{{"op", "reset"}}, this,
                             [this, st](const privileged::Result &r) {
                                 if (r.ok()) Q_EMIT curveReset(QStringLiteral("cpu"), profileOf(st), tr("CPU curve reset to stock."));
                                 else Q_EMIT alert(tr("CPU curve guard"), tr("Could not reset the CPU curve: ") + r.message());
