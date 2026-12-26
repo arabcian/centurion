@@ -85,6 +85,8 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShowEvent>
+#include <QGuiApplication>
+#include <QScreen>
 #include <QSpinBox>
 #include <QTimer>
 #include <QThreadPool>
@@ -1564,6 +1566,19 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         syncActivity();
     });
 
+    // Requery when the desktop reports a change; reopening the page also
+    // refreshes the list for compositors that do not expose every panel mode.
+    auto refreshDisplay = [this] { if (isVisible()) queryRates(); };
+    auto watchScreen = [this, refreshDisplay](QScreen *screen) {
+        connect(screen, &QScreen::refreshRateChanged, this, refreshDisplay);
+        connect(screen, &QScreen::geometryChanged, this, refreshDisplay);
+    };
+    for (auto *screen : QGuiApplication::screens()) watchScreen(screen);
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, [watchScreen, refreshDisplay](QScreen *screen) {
+        watchScreen(screen);
+        refreshDisplay();
+    });
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, refreshDisplay);
     fillOptions();
     reloadAuto();
     reloadList();
@@ -1574,12 +1589,22 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
 void ScenesTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     // Profiles may have been saved or deleted in other tabs meanwhile.
-    const Scene cur = fromEditor();
-    const Scene saved = loaded_;
+    Scene cur = fromEditor();
+    Scene saved = loaded_;
+    bool conflict = false, sceneChanged = false;
+    if (!saved.name.isEmpty()) {
+        if (const auto current = scenes::load(saved.name); current && *current != saved) {
+            if (cur == saved) {
+                setEditor(*current);
+                cur = saved = *current;
+                sceneChanged = true;
+            } else conflict = true;
+        }
+    }
     // Scenes saved outside this tab (first-run wizard): the list follows, unsaved edits stay.
     QStringList shown;
     for (int i = 0; i < list_->count(); ++i) shown << list_->item(i)->data(Qt::UserRole).toString();
-    const bool listChanged = shown != scenes::cardOrder();
+    const bool listChanged = sceneChanged || shown != scenes::cardOrder();
     if (listChanged) reloadList();
     fillOptions();
     if (!saved.name.isEmpty() && loaded_.name == saved.name) {
@@ -1590,9 +1615,10 @@ void ScenesTab::showEvent(QShowEvent *e) {
     }
     updateDirty();
     if (listChanged) noteDeletedScene();
+    if (conflict) setStatus(tr("Scene '%1' changed on disk. Copy your edits to a new scene or reload before saving.").arg(saved.name), theme::WARN);
     reloadAuto();
     updatePowerLabel();
-    queryRates();      // once: the panel's refresh rates (as the user, through the desktop's tool)
+    queryRates();      // panel refresh rates, including changes since the last visit
     syncExtraRows();   // Over Drive support may have been probed by Home meanwhile
 }
 
@@ -1747,23 +1773,35 @@ void ScenesTab::fillRefresh(double keep) {
 }
 
 void ScenesTab::queryRates() {
-    if (ratesAsked_) return;
+    if (ratesAsked_) { ratesRefreshPending_ = true; return; }
     ratesAsked_ = true;
     auto *p = new QProcess(this);
     consolelog::watch(p);
-    connect(p, &QProcess::finished, this, [this, p](int, QProcess::ExitStatus) {
-        const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
+    const auto complete = [this, p] {
+        ratesAsked_ = false;
         p->deleteLater();
-        if (!o.value("ok").toBool()) return;
-        display_ = o;
-        rates_.clear();
-        for (const QJsonValue &v : o.value("rates").toArray()) rates_ << v.toDouble();
-        const double keep = refresh_->currentData().toDouble();
-        const bool dirty = fromEditor() != loaded_;
-        fillRefresh(keep);
-        if (!dirty) updateDirty();
+        if (std::exchange(ratesRefreshPending_, false) && isVisible())
+            QTimer::singleShot(0, this, &ScenesTab::queryRates);
+    };
+    connect(p, &QProcess::finished, this, [this, p, complete](int code, QProcess::ExitStatus exit) {
+        const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
+        if (exit == QProcess::NormalExit && code == 0 && o.value("ok").toBool()) {
+            display_ = o;
+            rates_.clear();
+            for (const QJsonValue &v : o.value("rates").toArray()) {
+                const double rate = v.toDouble();
+                if (std::isfinite(rate) && rate > 0 && !rates_.contains(rate)) rates_ << rate;
+            }
+            const double keep = refresh_->currentData().toDouble();
+            fillRefresh(keep);
+            updateDirty();
+        }
+        complete();  // retry on a later visit or display change, including after failure
     });
-    connect(p, &QProcess::errorOccurred, p, [p](QProcess::ProcessError e) { if (e == QProcess::FailedToStart) p->deleteLater(); });
+    connect(p, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) complete();
+    });
+    QTimer::singleShot(10000, p, [p] { if (p->state() != QProcess::NotRunning) p->kill(); });
     p->start(scenes::displayTool(), {QStringLiteral("list")});
 }
 
@@ -2101,7 +2139,9 @@ void ScenesTab::captureFanTable(const QString &note) {
 bool ScenesTab::saveCurrent() {
     if (!unlock::Manager::instance().unlocked()) { setStatus(tr("Unlock Centurion first."), theme::WARN); return false; }
     const Scene s = fromEditor();
-    if (const auto current = scenes::load(s.name); current && *current != loaded_) {
+    const auto current = scenes::load(s.name);
+    if ((!current && QFileInfo::exists(scenes::dir() + '/' + s.name + ".json"))
+        || (current && *current != loaded_)) {
         setStatus(tr("Scene '%1' changed on disk. Copy your edits to a new scene or reload before saving.").arg(s.name), theme::WARN);
         return false;
     }
@@ -2113,7 +2153,7 @@ bool ScenesTab::saveCurrent() {
         auto *it = list_->item(i);
         if (it->data(Qt::UserRole).toString() == s.name) { decorateCard(it,s); listed = true; }
     }
-    if (!listed) reloadList(s.name);
+    if (!listed) { reloadList(s.name); reloadAuto(); }
     updateDirty();
     win_->shortcuts()->sync();
     updateShortcutNote();
@@ -2155,6 +2195,7 @@ void ScenesTab::newScene(bool duplicate) {
     if (!scenes::save(s, &err)) { setStatus(tr("Could not save: %1").arg(err), theme::DANGER); return; }
     loaded_ = {};  // no unsaved-changes prompt for the scene we are leaving (duplicate carries them)
     reloadList(name);
+    reloadAuto();
     setStatus(duplicate ? tr("Duplicated as '%1'.").arg(name) : tr("Created '%1'. Pick what it should set, then Save.").arg(name), theme::OK);
 }
 
@@ -2276,7 +2317,11 @@ void ScenesTab::storeAuto() {
     a.onAc = onAc_->currentData().toString();
     a.onBattery = onBattery_->currentData().toString();
     QString err;
-    if (!eng_->setAuto(a, &err)) { setStatus(tr("Could not save the automatic switching setting: %1").arg(err), theme::DANGER); return; }
+    if (!eng_->setAuto(a, &err)) {
+        reloadAuto();
+        setStatus(tr("Could not save the automatic switching setting: %1").arg(err), theme::DANGER);
+        return;
+    }
     if (a.enabled && a.onAc.isEmpty() && a.onBattery.isEmpty()) setStatus(tr("Pick a scene for AC and/or battery."), theme::WARN);
     reloadList(loaded_.name);
     updatePowerLabel();
