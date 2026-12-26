@@ -54149,6 +54149,17 @@ F2FS en hızlı bütün boş bloklara yazar (her biri 2 MiB).</translation></mes
         <message><source>Virtual machines</source><translation>Sanal makineler</translation></message>
     </context>
     <context>
+        <name>WeightGraph</name>
+        <message><source>Stability</source><translation>Kararlılık</translation></message>
+        <message><source>Storage</source><translation>Depolama</translation></message>
+        <message><source>Good: less risk of errors, stalls or lost data.</source><translation>İyi: hata, takılma ya da veri kaybı riski azalır.</translation></message>
+        <message><source>Good: the drives answer sooner, do more or use less power.</source><translation>İyi: diskler daha çabuk yanıt verir, daha çok iş yapar ya da daha az güç çeker.</translation></message>
+        <message><source>unknown</source><translation>bilinmiyor</translation></message>
+        <message><source>measured</source><translation>ölçüm</translation></message>
+        <message><source>estimate</source><translation>tahmin</translation></message>
+        <message><source>waiting</source><translation>bekleyen</translation></message>
+    </context>
+    <context>
         <name>EffectWords</name>
         <message><source>Latency</source><translation>Gecikme</translation></message>
         <message><source>Throughput</source><translation>İş hacmi</translation></message>
@@ -54239,6 +54250,25 @@ Now: %2</source><translation>Stok: %1
     </context>
     <context>
         <name>optimizestudio::Page</name>
+        <message><source>Nobody has described the stock value of this computer: the estimates count from the kernel's default.</source><translation>Bu bilgisayarın stok değeri tanımlanmamış: tahminler çekirdeğin varsayılanından sayılır.</translation></message>
+        <message><source>not in the bar: %1</source><translation>çubukta yok: %1</translation></message>
+        <message><source>Measured settings: %1</source><translation>Ölçülmüş ayarlar: %1</translation></message>
+        <message><source>Source</source><translation>Kaynak</translation></message>
+        <message><source>Effect on the weights</source><translation>Ağırlıklara etkisi</translation></message>
+        <message><source>Weights of “%1”: nothing is known to add up.</source><translation>“%1” ağırlıkları: toplanacak bilinen bir etki yok.</translation></message>
+        <message><source>Weights of “%1”: the change makes hardly a difference (%2).</source><translation>“%1” ağırlıkları: değişiklik neredeyse hiç fark etmiyor (%2).</translation></message>
+        <message><source>Weights of “%1”: hardly a difference to stock (%2).</source><translation>“%1” ağırlıkları: stoktan neredeyse farksız (%2).</translation></message>
+        <message><source>Weights of “%1”: the change is for the better (%2).</source><translation>“%1” ağırlıkları: değişiklik iyi yönde (%2).</translation></message>
+        <message><source>Weights of “%1”: better than stock (%2).</source><translation>“%1” ağırlıkları: stoktan daha iyi (%2).</translation></message>
+        <message><source>Weights of “%1”: the change is for the worse (%2).</source><translation>“%1” ağırlıkları: değişiklik kötü yönde (%2).</translation></message>
+        <message><source>Weights of “%1”: worse than stock (%2).</source><translation>“%1” ağırlıkları: stoktan daha kötü (%2).</translation></message>
+        <message><source>Not every bar could be counted.</source><translation>Her çubuk hesaba katılamadı.</translation></message>
+        <message><source>Load share %1, heat share %2 and CPU→GPU budget %3 are no effects of a setting: they decide how measurements count.</source><translation>Yük payı %1, ısı payı %2 ve CPU→GPU bütçesi %3 bir ayarın etkisi değildir: ölçümlerin nasıl sayılacağını belirler.</translation></message>
+        <message numerus="yes"><source>%n waiting change(s) together</source><translation><numerusform>Bekleyen %n değişiklik birlikte</numerusform></translation></message>
+        <message><source>Strongest estimates: %1.</source><translation>En güçlü tahminler: %1.</translation></message>
+        <message><source>≈ both ways</source><translation>≈ iki yönlü</translation></message>
+        <message><source>Estimates are not added up. Each hatched bar is the strongest single effect, with the name of its setting.</source><translation>Tahminler toplanmaz. Her taralı çubuk, ayarının adıyla en güçlü tek etkidir.</translation></message>
+        <message><source>Effect unknown: %1</source><translation>Etkisi bilinmiyor: %1</translation></message>
         <message><source>Nothing was measured on this computer yet. Press to calibrate.</source><translation>Bu bilgisayarda henüz ölçüm yok. Kalibre etmek için bas.</translation></message>
         <message><source>The bar compares the running settings with the stock ones, the white line shows where the waiting changes lead. It is the calibration's model of your computer, not FPS and not percent.</source><translation>Çubuk çalışan ayarları stok ayarlarla karşılaştırır, beyaz çizgi bekleyen değişikliklerin nereye götürdüğünü gösterir. Bu, kalibrasyonun bilgisayarın için kurduğu modeldir; FPS ya da yüzde değildir.</translation></message>
         <message><source>Undo last change</source><translation>Son değişikliği geri al</translation></message>
@@ -55000,6 +55030,8 @@ Gömülü: CONFIG_CMDLINE.</translation></message>
     </context>
     <context>
         <name>KnobEffects</name>
+        <message><source>from documentation or source code</source><translation>belgeden ya da kaynak koddan</translation></message>
+        <message><source>from a measurement published for another computer</source><translation>başka bir bilgisayar için yayımlanmış ölçümden</translation></message>
         <message><source>Packets use 32 KB blocks again: less work per byte, but large free blocks are needed.</source><translation>Paketler yine 32 KB blok kullanır: bayt başına iş azalır ama büyük boş blok gerekir.</translation></message>
         <message><source>Time is taken after spreading: a busy receiving CPU gets relief, time stamps get later.</source><translation>Zaman dağıtımdan sonra alınır: yoğun alıcı çekirdek rahatlar, zaman damgaları gecikir.</translation></message>
         <message><source>A stalled connection stays on the same network path.</source><translation>Takılan bağlantı aynı ağ yolunda kalır.</translation></message>

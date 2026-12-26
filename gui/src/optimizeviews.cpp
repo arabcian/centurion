@@ -378,6 +378,99 @@ bool Page::reveal(const QString &key) {
     return true;
 }
 
+weightgraph::Estimate Page::guess(const Row &r, const QString &value) const {
+    const QString stock = stockOf(r);
+    return weightgraph::against(r.effects, stock, value == OptimizeTab::STOCK ? stock : value, r.kind == QLatin1String("int"));
+}
+
+void Page::aboutWeights(const Row &r) {
+    const QString stock = stockOf(r);
+    const auto side = [&](const QString &value) {
+        weightgraph::Side s;
+        s.stock = value == stock || value == OptimizeTab::STOCK;
+        if (const knobs::Known k = known(r.key, value, stock); k.kind == knobs::Known::Measured) s.measured = k.effects;
+        s.estimate = guess(r, value);
+        return s;
+    };
+    const bool waiting = pending(r);
+    const weightgraph::Graph g = weightgraph::graph(side(r.current), waiting ? std::optional(side(tab_->editorValue(r))) : std::nullopt);
+    caption(about_, tr("Effect on the weights"));
+    QList<WeightBars::Line> lines;
+    for (std::size_t i = 0; i < weightgraph::AXES; ++i) {
+        const auto &a = g[i];
+        const auto &says = waiting ? a.then : a.now;
+        lines.append({weightgraph::axis(i), weightgraph::word(a, waiting), {}, weightgraph::meaning(i), a.now, std::nullopt, a.then, says && !a.unknown ? says->verdict.arrows : 0});
+    }
+    about_->addWidget(new WeightBars(lines));
+
+    const QString goal = tab_->autoGoal_->currentData().toString(), name = goalName(goal);
+    const QList<double> weights = tab_->goalWeights(goal);
+    const QLocale locale(i18n::effective());
+    const auto number = [&locale](double v) { return locale.toString(v, 'f', 2); };
+    QString said = tr("Weights of “%1”: nothing is known to add up.").arg(name);
+    if (const auto t = weightgraph::total(g, waiting, weights)) {
+        const QString worth = (t->estimated ? QStringLiteral("≈ ") : QString()) + (t->worth > 0 ? QStringLiteral("+") : QString()) + locale.toString(t->worth, 'f', 3);
+        said = (std::abs(t->worth) < 0.005 ? (waiting ? tr("Weights of “%1”: the change makes hardly a difference (%2).") : tr("Weights of “%1”: hardly a difference to stock (%2)."))
+                : t->worth > 0 ? (waiting ? tr("Weights of “%1”: the change is for the better (%2).") : tr("Weights of “%1”: better than stock (%2)."))
+                               : (waiting ? tr("Weights of “%1”: the change is for the worse (%2).") : tr("Weights of “%1”: worse than stock (%2)."))).arg(name, worth);
+        if (t->partly) said += QLatin1Char(' ') + tr("Not every bar could be counted.");
+    }
+    QLabel *l = words(about_, said.toHtmlEscaped() + QLatin1Char(' ') + linked(QStringLiteral("w"), tr("Weights…")));
+    l->setTextFormat(Qt::RichText);
+    connect(l, &QLabel::linkActivated, this, [this] { tab_->editAutotuneWeights(); });
+    if (guess(r, r.current).known && !weightgraph::estimate(r.effects, stock, stock, r.kind == QLatin1String("int")).known)
+        words(about_, tr("Nobody has described the stock value of this computer: the estimates count from the kernel's default."), "muted");
+    if (weights.size() == 9)
+        words(about_, tr("Load share %1, heat share %2 and CPU→GPU budget %3 are no effects of a setting: they decide how measurements count.").arg(number(weights.at(6)), number(weights.at(7)), number(weights.at(8))), "muted");
+}
+
+void Page::aboutWaiting(const Shown &waiting) {
+    QList<std::pair<QString, weightgraph::Estimate>> guessed;
+    QStringList unknown;
+    int counted = 0;  // changes the calibration knows
+    const bool answered = forecast_.state == Forecast::Ready && forecast_.key == QJsonDocument(question(waiting)).toJson(QJsonDocument::Compact);
+    for (const Change &c : waiting.changes) {
+        const Row *r = tab_->row(c.key);
+        if (!r) continue;
+        const QString stock = stockOf(*r), to = c.toStock ? stock : text(c.to);
+        const auto kind = known(c.key, to, stock).kind;
+        // What the calibration knows is in its own forecast, with how the settings act on each other.
+        if ((kind == knobs::Known::Measured || kind == knobs::Known::Grouped) && !(answered && forecast_.unknown.contains(c.key))) { ++counted; continue; }
+        const auto e = weightgraph::difference(guess(*r, r->current), guess(*r, to));
+        if (e.known) guessed.append({c.key, e}); else unknown << titleOf(c.key);
+    }
+    const auto strongest = weightgraph::strongest(guessed);
+    caption(about_, tr("%n waiting change(s) together", nullptr, int(waiting.changes.size())));
+    QList<WeightBars::Line> lines;
+    for (std::size_t i = 0; i < weightgraph::AXES; ++i) {
+        WeightBars::Line l{weightgraph::axis(i), QStringLiteral("–"), {}, weightgraph::meaning(i), {}, {}, {}, 0};
+        QStringList names;
+        const auto &[good, bad] = strongest[i];
+        if (good) names << QStringLiteral("+ ") + titleOf(good->key);
+        if (bad) names << QStringLiteral("− ") + titleOf(bad->key);
+        const QString said = names.join(QStringLiteral(" · "));
+        if (!names.isEmpty()) l.tip += QLatin1Char(' ') + tr("Strongest estimates: %1.").arg(said);
+        if (const auto e = answered ? weightgraph::forecastOf(forecast_.change, counted, i) : std::nullopt) {
+            l.bar = weightgraph::measured(*e, effectwords::STATE);
+            l.word = effectwords::word(l.bar->verdict);
+            l.tone = l.bar->verdict.arrows;
+            if (!said.isEmpty()) l.under = tr("not in the bar: %1").arg(said);
+        } else if (good || bad) {
+            l.under = said;
+            if (good) l.bar = weightgraph::estimated(good->step);
+            if (bad) l.opposite = weightgraph::estimated(bad->step);
+            const auto say = [](const weightgraph::Named &n) { return QStringLiteral("≈ ") + effectwords::word(weightgraph::estimated(n.step).verdict); };
+            l.word = good && bad ? tr("≈ both ways") : say(good ? *good : *bad);
+            l.tone = good && bad ? 0 : good ? 1 : -1;
+        }
+        lines.append(l);
+    }
+    about_->addWidget(new WeightBars(lines));
+    if (!guessed.isEmpty()) words(about_, tr("Estimates are not added up. Each hatched bar is the strongest single effect, with the name of its setting."), "muted");
+    if (counted && !answered) words(about_, tr("Measured settings: %1").arg(forecast_.state == Forecast::Failed ? tr("not worked out") : tr("working out…")), "muted");
+    if (!unknown.isEmpty()) words(about_, tr("Effect unknown: %1").arg(unknown.join(QStringLiteral(", "))), "muted")->setTextFormat(Qt::PlainText);
+}
+
 void Page::about() {
     const Row *r = tab_->row(chosen_);
     const bool searching = !search_->text().trimmed().isEmpty(), all = searching || level_ == Level::Changed;  // no group is open
@@ -388,6 +481,12 @@ void Page::about() {
     if (r) for (const QString &part : tab_->narrower(r->key)) if (const Row *x = tab_->row(part)) signature << x->current;
     if (r) signature << r->conflict << r->current << stockOf(*r) << (pending(*r) ? tab_->editorValue(*r) : QString()) << r->shadowedBy << r->liveTip << refused_.value(r->key)
                      << text(tab_->boot_.value("values").toObject().value(r->key)) << tab_->state_.value("preset").toString() << r->storageInstance;
+    const Shown shownPlan = resolve(rowsPlan({}));
+    const QJsonObject asked = question(shownPlan);
+    const QString goal = tab_->autoGoal_->currentData().toString();
+    signature << goal << QString::fromUtf8(QJsonDocument(asked.value("values").toObject()).toJson(QJsonDocument::Compact)) << QString::number(int(forecast_.state))
+              << QString::number(!shownPlan.changes.isEmpty() && forecast_.key == QJsonDocument(asked).toJson(QJsonDocument::Compact)) << forecast_.unknown;
+    for (const double w : tab_->goalWeights(goal)) signature << QString::number(w);
     const QString print = signature.join(QLatin1Char('\n'));
     if (print == aboutSignature_) return;
     aboutSignature_ = print;
@@ -402,6 +501,7 @@ void Page::about() {
             head(about_, all ? QStringLiteral("sliders") : picture(group_), all ? tr("Changed settings") : groupName(group_), under);
             words(about_, all ? tr("What waits for Apply and what differs from stock, from every group.") : introduction(group_));
         }
+        if (!shownPlan.changes.isEmpty()) aboutWaiting(shownPlan);
         if (!tab_->reportedConflicts_.isEmpty()) {
             caption(about_, tr("Conflicts"));
             for (const auto &c : std::as_const(tab_->reportedConflicts_)) words(about_, QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), QCoreApplication::translate("OptimizationBackend", c.toObject().value("message").toString().toUtf8().constData()).toHtmlEscaped()));
@@ -416,6 +516,8 @@ void Page::about() {
     }
     const QString stock = stockOf(*r), wanted = pending(*r) ? tab_->editorValue(*r) : r->current, id = r->key;
     head(about_, picture(r->group), title(*r), r->key);
+    aboutWeights(*r);
+    about_->addSpacing(theme::GAP_S);
     QString help = r->help.isEmpty() ? brief(*r) : r->help;
     const bool cut = !longHelp_ && help.size() > HELP + 60;
     if (cut) {
@@ -436,7 +538,6 @@ void Page::about() {
     const knobs::Known measured = known(id, wanted, stock);
     switch (measured.kind) {
     case knobs::Known::Measured:
-        about_->addWidget(new EffectBars(measured.effects));
         words(about_, tr("Measured against stock · %n run(s) · Linux %1", nullptr, measuredRows_).arg(measuredKernel_), "muted");
         break;
     case knobs::Known::Grouped: {
@@ -480,7 +581,12 @@ void Page::about() {
     if (!r->effects.isEmpty()) {
         const auto say = [this, r](const QString &v) { return shown(*r, v); };
         caption(about_, effectadvice::heading());
-        words(about_, effectadvice::estimate(), "muted");
+        const QString origin = effectadvice::origin(r->effects), source = effectadvice::source(r->effects);
+        QLabel *basisLine = words(about_, (effectadvice::estimate() + (origin.isEmpty() ? QString() : QStringLiteral(" · ") + origin)).toHtmlEscaped()
+                                              + (source.isEmpty() ? QString() : QStringLiteral(" · ") + linked(source.toHtmlEscaped(), tr("Source"))), "muted");
+        basisLine->setTextFormat(Qt::RichText);
+        basisLine->setOpenExternalLinks(true);
+        if (!source.isEmpty()) basisLine->setToolTip(source.toHtmlEscaped());
         for (const auto &m : r->effects.value("moves").toArray()) {
             const QString to = m.toObject().value("to").toString(), what = effectadvice::action(m.toObject(), say), does = effectadvice::effects(m.toObject().value("effects").toObject());
             const bool can = r->available && to != wanted && r->shadowedBy.isEmpty() && tab_->validFor(*r, to);
@@ -488,7 +594,7 @@ void Page::about() {
             l->setTextFormat(Qt::RichText);
             connect(l, &QLabel::linkActivated, this, [this, id, to] { stage(id, to); });
         }
-        words(about_, effectadvice::whenOff(r->effects), "muted")->setTextFormat(Qt::PlainText);
+        if (const QString off = effectadvice::whenOff(r->effects); !off.isEmpty()) words(about_, off, "muted")->setTextFormat(Qt::PlainText);
         if (const QString basis = effectadvice::basis(r->effects, r->current, say); !basis.isEmpty()) words(about_, basis, "muted")->setTextFormat(Qt::PlainText);
     }
 
@@ -516,6 +622,8 @@ void Page::about() {
             connect(l, &QLabel::linkActivated, this, [this, part] { reveal(part); });
         }
     }
+
+    if (shownPlan.changes.size() > 1) aboutWaiting(shownPlan);
 
     // Which presets set it, and to what: one line per value, in the order of the presets.
     QStringList given;

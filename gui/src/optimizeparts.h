@@ -6,11 +6,13 @@
 #include "knobrow.h"
 #include "pageparts.h"
 #include "trialbar.h"
+#include "weightgraph.h"
 
 #include <QAbstractButton>
 #include <QFrame>
 #include <QLabel>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QTimer>
 #include <functional>
@@ -172,35 +174,150 @@ private:
     std::function<void()> calibrate_;
 };
 
-/// The four effects of one setting as bars with a word: the panel beside the list.
-class EffectBars final : public QWidget {
+/// The six weights as bars with a word: the panel beside the list. Solid is measured, hatched is estimated. The white
+/// line is the waiting value; the paler part of a bar is what it adds to the running one.
+class WeightBars final : public QWidget {
 public:
-    explicit EffectBars(const effectwords::Effects &effects, QWidget *parent = nullptr) : QWidget(parent), effects_(effects) {
-        setFixedHeight(4 * line());
+    struct Line {
+        QString name, word, under, tip;            ///< under: a second, smaller line
+        std::optional<weightgraph::Mark> bar, opposite, then;  ///< opposite: a second bar, to the other side
+        int tone = 0;                              ///< of the word: better, worse, neither
+    };
+    explicit WeightBars(const QList<Line> &lines, QWidget *parent = nullptr) : QWidget(parent), lines_(lines) {
         QStringList said;
-        for (int i = 0; i < 4; ++i) said << effectwords::objective(i) + QStringLiteral(": ") + word(i);
+        for (const Line &l : lines_) {
+            said << l.name + QStringLiteral(": ") + l.word + (l.under.isEmpty() ? QString() : QStringLiteral(" (") + l.under + QLatin1Char(')'));
+            for (const auto &m : {l.bar, l.opposite, l.then}) if (m && m->verdict.arrows) (m->measured ? solid_ : hatched_) = true;
+            line_ = line_ || l.then;
+        }
         setAccessibleName(said.join(QStringLiteral(", ")));
+        QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setSizePolicy(policy);
+        setFixedHeight(tall());
     }
 protected:
+    void changeEvent(QEvent *e) override { QWidget::changeEvent(e); if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange) setFixedHeight(tall()); }
+    bool event(QEvent *e) override {
+        if (e->type() != QEvent::ToolTip) return QWidget::event(e);
+        const auto *help = static_cast<QHelpEvent *>(e);
+        int y = 0;
+        for (const Line &l : lines_) {
+            y += height(l);
+            if (help->pos().y() >= y) continue;
+            QToolTip::showText(help->globalPos(), QStringLiteral("<div style='max-width:340px;'><b>%1: %2</b><br>%3</div>").arg(l.name.toHtmlEscaped(), l.word.toHtmlEscaped(), l.tip.toHtmlEscaped()), this);
+            return true;
+        }
+        QToolTip::hideText();
+        return true;
+    }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        const double name = width() * 0.30, bar = width() * 0.27;
-        for (int i = 0; i < 4; ++i) {
-            const QRectF row(0, i * line(), width(), line());
-            const auto &e = effects_[std::size_t(i)];
-            const effectwords::Verdict v = e ? effectwords::judge(*e, effectwords::KNOB) : effectwords::Verdict{};
+        // The bar gets what the longest name and the longest word leave.
+        double name = 0, said = 0;
+        for (const Line &l : lines_) { name = std::max(name, fontMetrics().horizontalAdvance(l.name) + 8.0); said = std::max(said, fontMetrics().horizontalAdvance(l.word) + 9.0); }
+        name = std::min(name, width() * 0.40);
+        const double bar = std::clamp(width() - name - said, 40.0, width() * 0.40);
+        double y = 0;
+        for (const Line &l : lines_) {
+            const QRectF row(0, y, width(), line());
+            y += height(l);
+            p.setFont(font());
             p.setPen(dials::token(theme::FG));
-            p.drawText(row, Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(effectwords::objective(i), Qt::ElideRight, int(name - 4)));
-            paintBalance(p, QRectF(name, row.center().y() - 2, bar, 4), e, std::nullopt, effectwords::KNOB);
-            p.setPen(dials::token(v.arrows > 0 ? theme::OK : v.arrows < 0 ? theme::WARN : theme::FG_DIM));
-            p.drawText(row, Qt::AlignRight | Qt::AlignVCenter, p.fontMetrics().elidedText(word(i), Qt::ElideRight, int(width() - name - bar - 8)));
+            p.drawText(row, Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(l.name, Qt::ElideRight, int(name - 4)));
+            const QRectF track(name, row.center().y() - 4, bar, 8);
+            p.setPen(Qt::NoPen);
+            p.setBrush(dials::pit());
+            p.drawRoundedRect(track, 4, 4);
+            const double middle = track.center().x(), half = track.width() / 2;
+            for (const auto &m : {l.bar, l.opposite}) if (m) {
+                const double reach = m->share * half;
+                if (std::abs(reach) > 1) fill(p, QRectF(std::min(middle, middle + reach), track.y(), std::abs(reach), track.height()), *m);
+            }
+            if (l.then) {
+                const double now = l.bar && l.bar->share * l.then->share > 0 ? l.bar->share * half : 0, will = l.then->share * half;
+                if (std::abs(will) > std::abs(now) + 1) {
+                    p.setOpacity(0.6);
+                    fill(p, QRectF(middle + std::min(now, will), track.y(), std::abs(will - now), track.height()), *l.then);
+                    p.setOpacity(1);
+                }
+            }
+            p.setPen(Qt::NoPen);
+            p.setBrush(dials::alpha(dials::token(theme::FG), 0.35));
+            p.drawRect(QRectF(middle - 0.5, track.y() - 2, 1, track.height() + 4));
+            if (l.then) stroke(p, std::clamp(middle + l.then->share * half, track.left() + 1.5, track.right() - 1.5), track);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(dials::token(l.tone > 0 ? theme::OK : l.tone < 0 ? theme::WARN : theme::FG_DIM));
+            p.drawText(row, Qt::AlignRight | Qt::AlignVCenter, p.fontMetrics().elidedText(l.word, Qt::ElideRight, int(width() - name - bar - 8)));
+            if (l.under.isEmpty()) continue;
+            p.setFont(knobs::smallFont(this));
+            p.setPen(dials::token(theme::MUTED));
+            p.drawText(QRectF(8, row.bottom(), width() - 8, small()), Qt::AlignLeft | Qt::AlignVCenter, p.fontMetrics().elidedText(l.under, Qt::ElideRight, width() - 8));
         }
+        legend(&p, y + 6);
     }
+    void resizeEvent(QResizeEvent *e) override { QWidget::resizeEvent(e); setFixedHeight(tall()); }
 private:
-    int line() const { return fontMetrics().height() + 5; }
-    QString word(int i) const { const auto &e = effects_[std::size_t(i)]; return e ? effectwords::word(effectwords::judge(*e, effectwords::KNOB)) : QStringLiteral("–"); }
-    effectwords::Effects effects_;
+    static void fill(QPainter &p, const QRectF &r, const weightgraph::Mark &m) {
+        const QColor ink = dials::token(m.verdict.arrows > 0 ? theme::OK : m.verdict.arrows < 0 ? theme::WARN : theme::MUTED);
+        QPainterPath shape;
+        shape.addRoundedRect(r, 2, 2);
+        if (m.measured) { p.fillPath(shape, ink); return; }
+        p.save();
+        p.setClipPath(shape, Qt::IntersectClip);
+        p.setPen(QPen(ink, 1.3));
+        for (double x = r.left() - r.height(); x < r.right(); x += 4) p.drawLine(QPointF(x, r.bottom()), QPointF(x + r.height(), r.top()));
+        p.restore();
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(ink, 1));
+        p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 2, 2);
+        p.setPen(Qt::NoPen);
+    }
+    static void stroke(QPainter &p, double x, const QRectF &track) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(dials::light() ? dials::token(theme::FG) : QColor(Qt::white));
+        p.drawRoundedRect(QRectF(x - 1.5, track.y() - 3, 3, track.height() + 6), 1.5, 1.5);
+    }
+    /// What the marks mean, only those that are there, on as many lines as they need. Returns the height; `p`: also paints.
+    int legend(QPainter *p, double top) const {
+        const QFont font = knobs::smallFont(this);
+        const QFontMetrics metrics(font);
+        weightgraph::Mark solid, hatched;
+        solid.measured = true;
+        double x = 0, y = top;
+        bool any = false;
+        const auto entry = [&](bool there, const char *text, const auto &draw) {
+            if (!there) return;
+            const QString said = weightgraph::tr(text);
+            const double wide = 21 + metrics.horizontalAdvance(said) + 2;
+            if (x > 0 && x + wide > width()) { x = 0; y += small() + 2; }
+            any = true;
+            if (p) {
+                draw(QRectF(x, y + (small() - 8) / 2.0, 16, 8));
+                p->setBrush(Qt::NoBrush);
+                p->setFont(font);
+                p->setPen(dials::token(theme::MUTED));
+                p->drawText(QRectF(x + 21, y, wide - 21, small()), Qt::AlignLeft | Qt::AlignVCenter, said);
+            }
+            x += wide + 12;
+        };
+        entry(solid_, QT_TRANSLATE_NOOP("WeightGraph", "measured"), [&](const QRectF &r) { fill(*p, r, solid); });
+        entry(hatched_, QT_TRANSLATE_NOOP("WeightGraph", "estimate"), [&](const QRectF &r) { fill(*p, r, hatched); });
+        entry(line_, QT_TRANSLATE_NOOP("WeightGraph", "waiting"), [&](const QRectF &r) { stroke(*p, r.center().x(), r); });
+        return any ? int(y - top) + small() : 0;
+    }
+    int line() const { return fontMetrics().height() + 6; }
+    int small() const { return QFontMetrics(knobs::smallFont(this)).height(); }
+    int height(const Line &l) const { return line() + (l.under.isEmpty() ? 0 : small() + 3); }
+    int tall() const {
+        const int signs = legend(nullptr, 0);
+        int all = signs ? signs + 8 : 0;
+        for (const Line &l : lines_) all += height(l);
+        return all;
+    }
+    using QWidget::height;
+    QList<Line> lines_;
+    bool solid_ = false, hatched_ = false, line_ = false;
 };
 
 /// One measured value with its four verdicts; a press puts the value in the editor.

@@ -7,6 +7,7 @@
 #include "optimizetab.h"
 #include "tunehistory.h"
 #include "tuneplan.h"
+#include "weightgraph.h"
 
 #include <QHash>
 #include <QPointer>
@@ -164,6 +165,9 @@ private:
     void setLevel(Level level);
     void choose(const QString &key, bool pressed);
     void about();
+    void aboutWeights(const Row &r);     ///< the bars of one setting, and what they come to under the weights of the goal
+    void aboutWaiting(const Shown &waiting);  ///< the same for all waiting changes, each effect by the name of its setting
+    weightgraph::Estimate guess(const Row &r, const QString &value) const;
     void readAgain();                    ///< the link that reads every value again
     void openPage(int index);
     int pageCount() const;

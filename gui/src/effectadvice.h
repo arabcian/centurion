@@ -41,9 +41,10 @@ inline QString action(const QJsonObject &move, const Shown &shown) {
     return tr(QT_TRANSLATE_NOOP("KnobEffects", "Set to %1")).arg(to);
 }
 
-/// What is true while the feature is off, or that it has no such position.
+/// What is true while the feature is off, or that it has no such position. Rows with a "basis" do not speak about it.
 inline QString whenOff(const QJsonObject &all) {
     const QJsonObject off = all.value("off").toObject();
+    if (off.isEmpty() && all.contains("basis")) return {};
     if (off.isEmpty()) return tr(QT_TRANSLATE_NOOP("KnobEffects", "This setting has no off position."));
     return tr(QT_TRANSLATE_NOOP("KnobEffects", "When off: %1")).arg(tr(off.value("text").toString().toUtf8().constData()));
 }
@@ -58,12 +59,25 @@ inline QString basis(const QJsonObject &all, const QString &live, const Shown &s
 inline QString heading() { return tr(QT_TRANSLATE_NOOP("KnobEffects", "If you change it")); }
 inline QString estimate() { return tr(QT_TRANSLATE_NOOP("KnobEffects", "estimate, not measured")); }
 
+/// Where the estimate comes from ("basis"); empty where the table does not say.
+inline QString origin(const QJsonObject &all) {
+    const QString basis = all.value("basis").toString();
+    if (basis == QLatin1String("docs")) return tr(QT_TRANSLATE_NOOP("KnobEffects", "from documentation or source code"));
+    if (basis == QLatin1String("published")) return tr(QT_TRANSLATE_NOOP("KnobEffects", "from a measurement published for another computer"));
+    return {};
+}
+/// The page it was read on, only when it is a web address.
+inline QString source(const QJsonObject &all) {
+    const QString url = all.value("source").toString();
+    return url.startsWith(QLatin1String("https://")) ? url : QString();
+}
+
 /// All of it for a tooltip, one line each, not escaped. Empty for a setting without an estimate.
 inline QStringList lines(const QJsonObject &all, const QString &live, const Shown &shown) {
     if (all.isEmpty()) return {};
     QStringList out{heading() + QStringLiteral(" (") + estimate() + QStringLiteral("):")};
     for (const auto &m : all.value("moves").toArray()) out << action(m.toObject(), shown) + QStringLiteral(": ") + effects(m.toObject().value("effects").toObject());
-    out << whenOff(all);
+    if (const QString off = whenOff(all); !off.isEmpty()) out << off;
     if (const QString b = basis(all, live, shown); !b.isEmpty()) out << b;
     return out;
 }

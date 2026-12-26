@@ -75,7 +75,7 @@ set(CENTURION_GUI_SOURCES
     src/vfcurvewidget.cpp src/vfcurvewidget.h
     src/nvidiatab.cpp    src/nvidiatab.h src/curvejournal.h src/curveplan.h
     src/optimizestudio.cpp src/optimizestudio.h src/optimizeviews.cpp src/optimizeparts.h src/knobrow.cpp src/knobrow.h
-    src/effectwords.h src/effectadvice.h src/tuneplan.h src/tunehistory.h src/knobcatalog.h
+    src/effectwords.h src/weightgraph.h src/effectadvice.h src/tuneplan.h src/tunehistory.h src/knobcatalog.h
     src/optimizetab.cpp  src/optimizetab.h src/calibrationdialog.cpp src/calibrationdialog.h src/calibrationplan.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationcharts.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
     src/optimization_translation_sources.cpp
     src/autotunereport.cpp src/autotunereport.h
@@ -695,6 +695,9 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-tuneplan-test tests/tuneplan_test.cpp src/tuneplan.h src/effectwords.h src/knobcatalog.h src/tunehistory.h)
     target_link_libraries(centurion-tuneplan-test PRIVATE Qt6::Core)
     add_test(NAME tuneplan COMMAND centurion-tuneplan-test)
+    add_executable(centurion-weightgraph-test tests/weightgraph_test.cpp src/weightgraph.h src/effectwords.h)
+    target_link_libraries(centurion-weightgraph-test PRIVATE Qt6::Core)
+    add_test(NAME weightgraph COMMAND centurion-weightgraph-test)
     add_executable(centurion-tuneissues-test tests/tuneissues_test.cpp src/tuneissues.h)
     target_link_libraries(centurion-tuneissues-test PRIVATE Qt6::Widgets)
     add_test(NAME tuneissues COMMAND centurion-tuneissues-test)

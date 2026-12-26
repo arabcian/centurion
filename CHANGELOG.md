@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Optimize: what a setting does to the weights, as six bars
+- **"Effect on the weights"** in the panel at the right: latency, throughput, power, memory, stability and storage. The bars follow the editor at once,
+  before Apply, also for settings the calibration and Autotune never touch. Right is better; for power that means less of it.
+- **Solid is measured on this computer, hatched is an estimate.** An estimate is marked "≈" and never stands beside a measurement on the same bar. A value
+  nobody has described says "unknown" and has no bar.
+- **One line says what it comes to** under the weights of the chosen goal, your own ones included. Load share, heat share and the CPU→GPU budget are
+  named below it: they decide how measurements count and are no effect of a setting.
+- **Several waiting changes** are shown together. Their estimates are not added up: each bar names the setting with the strongest effect in either direction.
+
 ### Safe mode from the terminal gives the fans back
 - **`centurion-safe-mode` hands a fixed fan speed back to the embedded controller.** The window's own safe mode did this already; the terminal
   command left the fixed speed in place. Not tried on a real Legion yet.
