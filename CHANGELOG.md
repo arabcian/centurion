@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration: the frequency floor is measured again
+- **`cpu.min_freq` gave no result** and the session could end with "restore incomplete; stop measurements" although every setting was back. The kernel
+  sets a new frequency limit a moment after the write returns; the calibration read it back at once and saw the old value. It now reads again for up to
+  one second. A value that has not arrived by then is still an error, and the message says what was set and what was read.
+- **A restore that succeeded on the second try** is reported as such, not as incomplete.
+
 ### Home (Experimental look): three equal cards with five power profiles
 - Where the machine offers five profiles, the profile card was wider than the processor and graphics cards in a narrow window. It now gets a row of
   its own as soon as three equal cards no longer fit.
