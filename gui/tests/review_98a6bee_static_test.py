@@ -36,7 +36,7 @@ def f03_a_stale_revert_never_resets_a_newer_write():
         assert revert.index('id != trialId_') < revert.index('busy_')
         assert '[this, id] { revertTrial(id); }' in revert
     # A reset keeps the trial until it is confirmed (a cancelled password prompt or a failure keeps the revert).
-    reset = body(nvidia, 'void NvidiaTab::resetCurveImpl(bool fromTrial)', 'void NvidiaTab::vramLock()')
+    reset = body(nvidia, 'void NvidiaTab::resetCurveImpl(bool fromTrial', 'void NvidiaTab::vramLock()')
     assert reset.index('if (!ok) {') < reset.index('trial_->cancel()')
     failed = body(reset, 'if (!ok) {', '\n        }\n')
     assert 'trial_->arm(' in failed and failed.rstrip().endswith('return;')
@@ -46,7 +46,7 @@ def f03_a_stale_revert_never_resets_a_newer_write():
 
 
 def f05_released_vram_lock_is_cleared_from_the_draft():
-    reset = body(nvidia, 'void NvidiaTab::resetCurveImpl(bool fromTrial)', 'void NvidiaTab::vramLock()')
+    reset = body(nvidia, 'void NvidiaTab::resetCurveImpl(bool fromTrial', 'void NvidiaTab::vramLock()')
     assert 'if (fromTrial) clearReleasedLocks(reply);' in reset
     released = body(nvidia, 'bool nvidiaLockReleased(', '\n}\n')
     assert '"components"' in released and '"mem_lock"' in released
