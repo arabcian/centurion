@@ -32,6 +32,7 @@ jobs:
           for v in vulkan1.1 vulkan1.2; do xargs -0 -n1 spirv-val --target-env $v < /tmp/spv; done
       - run: python3 tests/nvcurve_safety_static_test.py
       - run: python3 tests/test_llt_model_sync_static.py
+      - run: python3 tests/test_legion_session.py
 
   deny:
     runs-on: ubuntu-24.04

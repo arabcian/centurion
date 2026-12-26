@@ -86,6 +86,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Fixed: a frame held back by the limit of three whole-keyboard flashes a second came out brighter than it was drawn.
 
 ### Build
+- `tools/legion_session.py` records a hardware acceptance session: GPU offsets before and after, and how a GPU trial ends when Centurion or its
+  helper is killed. It writes no hardware setting.
 - No more "loop not unrolled" warnings from `ld.lld` in a build with PGO and LTO.
 
 ### CO Search
