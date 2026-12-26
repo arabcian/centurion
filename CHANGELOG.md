@@ -42,6 +42,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Apply to next tests** lines up with the All-core start row.
 
 ### Fixed
+- **NVIDIA curve, trials:**
+  - A trial whose result could not be recorded, or whose apply was killed halfway, ends at stock within a second. It stayed applied before.
+  - A trial that ran out goes back before the next GPU write even when its timer is gone.
+  - A stock reset that fails no longer cancels the trial's automatic way back.
+- NVIDIA curve: a profile with a core cap applies again while the cap of the running curve is not known (another tool, a refused write).
+  That curve goes to stock first, so it never runs under a higher cap than its own.
 - **Optimize (Experimental look), four small gaps:**
   - Presets and Autotune no longer count a setting that another setting in the same preset decides over; the count is what gets written.
   - The note beside an Autotune proposal names the groups of settings with little data, and how many rules one more session could replace.

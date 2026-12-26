@@ -611,6 +611,7 @@ fn cmd_reset_all(a: &Args) {
     }
     for e in &r.errs { eprintln!("✗ {e}"); }
     if !r.ok() { exit(1); }
+    if let Err(e) = nvcurve::trial::superseded() { eprintln!("· trial journal: {e}"); }
 }
 
 /// Mirror the root helper's plausible field bounds without replacing its
@@ -708,8 +709,9 @@ fn main() {
         .then(|| write_allowed(resets).unwrap_or_else(|e| die(1, format!("nvcurve: {e}"))));
     let _lock = ((writes || sensor_probe || profile_mutation) && !a.flag("--dry-run") && as_root)
         .then(|| ops::gpu_write_lock().unwrap_or_else(|e| die(1, format!("nvcurve: {e}"))));
-    if writes && !a.flag("--dry-run") && as_root {
-        ops::guard_cli_trial(c0==Some("reset-all")).unwrap_or_else(|e| die(1, format!("nvcurve: {e}")));
+    // The trial of the GUI is respected here too; reset-all ends it once it succeeded.
+    if writes && !a.flag("--dry-run") && as_root && c0 != Some("reset-all") {
+        nvcurve::trial::before_write().unwrap_or_else(|e| die(1, format!("nvcurve: {e}")));
     }
     match a.pos.first().map(String::as_str) {
         Some("read") => cmd_read(&a),

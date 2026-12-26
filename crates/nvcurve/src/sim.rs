@@ -68,6 +68,8 @@ pub struct Card {
     pub mizer: u32,
     /// What limits::record_lock keeps in /run/nvcurve-gui.
     pub records: std::collections::BTreeMap<String, Option<(u32, u32)>>,
+    /// The managed trial's journal (trial.rs).
+    pub trial: Option<serde_json::Value>,
     /// Calls so far; `fault` hits call number .0, or every call from it on when .2 is set.
     pub calls: usize,
     pub fault: Option<(usize, Fault, bool)>,
@@ -84,7 +86,7 @@ thread_local! { static CARD: RefCell<Option<Card>> = const { RefCell::new(None) 
 
 impl Card {
     pub fn new(quirks: Quirks) -> Card {
-        Card { quirks, ct: [0; CT_POINTS], mem: [0; 16], cap: None, lock: None, power_w: DEFAULT_POWER_W, mizer: 2, records: Default::default(), calls: 0,
+        Card { quirks, ct: [0; CT_POINTS], mem: [0; 16], cap: None, lock: None, power_w: DEFAULT_POWER_W, mizer: 2, records: Default::default(), trial: None, calls: 0,
             fault: None, hit: None, writes: Vec::new(), rules: Vec::new(), mem_ceiling: MAX_MEM_RAW, violations: Vec::new() }
     }
     pub fn core(&self) -> &[i32] { &self.ct[..CORE_POINTS] }

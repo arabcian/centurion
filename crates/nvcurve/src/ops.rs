@@ -34,23 +34,6 @@ pub fn gpu_write_lock() -> Result<std::fs::File, String> {
     Err("another nvcurve GPU write is still running (waited 60 s)".into())
 }
 
-/// CLI must respect the GUI managed trial while holding the GPU write lock.
-pub fn guard_cli_trial(emergency:bool)->Result<(),String> {
-    let path=Path::new("/run/nvcurve-gui/nvcurve_trial_owner.json");
-    match std::fs::symlink_metadata(path) {
-        Err(e) if e.kind()==std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e)=>return Err(e.to_string()),
-        Ok(_)=>{}
-    }
-    let mut v:Value=serde_json::from_str(&crate::atomicio::read_regular(path,256*1024).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-    if matches!(v["state"].as_str(),Some("pending"|"active"|"restoring")) {
-        if !emergency { return Err("GPU trial pending; use Keep/Revert before another GPU write".into()); }
-        v["state"]=json!("superseded");
-        write_json(path,&v,0o644).map_err(|e|e.to_string())?;
-    }
-    Ok(())
-}
-
 /// Try acquiring the same lock without waiting. Optional private-register
 /// sensor polls should skip a sample rather than waiting behind a GPU write.
 pub fn gpu_try_lock() -> Result<Option<std::fs::File>, String> {

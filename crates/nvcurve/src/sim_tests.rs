@@ -279,3 +279,97 @@ fn any_driver_call_may_fail() {
 fn any_driver_call_may_fail_on_any_driver() {
     sweep(drivers(), &[(Fault::Refused, false), (Fault::Refused, true), (Fault::Late, false), (Fault::Late, true), (Fault::Ignored, false), (Fault::Ignored, true)]);
 }
+
+// ── managed trial ───────────────────────────────────────────────────────────
+
+const TRIAL_ID: &str = "00000000-0000-4000-8000-000000000001";
+/// Applies `first`, then arms a trial of `second` without starting its time.
+fn armed(first: Step, second: Step) -> Held {
+    sim::install(card(RTX5080));
+    run(ResetAll).unwrap();
+    // A lock is only known once nvcurve wrote it.
+    crate::hal::limits::reset_mem_locked_clocks(0).unwrap();
+    run(first).unwrap();
+    let before = held();
+    let ask = serde_json::json!({"trial": true, "request_id": TRIAL_ID});
+    crate::trial::arm(ask.as_object().unwrap(), &profile(second)).unwrap();
+    before
+}
+fn trial_state() -> String { sim::card(|c| c.trial.as_ref().unwrap()["state"].as_str().unwrap().to_owned()) }
+fn run_out() { sim::card(|c| c.trial.as_mut().unwrap()["deadline_ms"] = 0.into()); }
+
+#[test]
+fn an_expired_trial_goes_back_without_its_worker() {
+    for (a, b) in [(Empty, Manual), (Manual, Stable), (Stable, Manual), (Manual, Game)] {
+        let before = armed(a, b);
+        run(b).unwrap();
+        crate::trial::finish(Some(TRIAL_ID)).unwrap();
+        let on = held();
+        assert!(crate::trial::before_write().is_err());
+        assert_eq!((held(), trial_state().as_str()), (on, "active"), "a running trial is left alone");
+        run_out();
+        crate::trial::before_write().unwrap();
+        assert_eq!((held(), trial_state().as_str()), (before, "restored"), "{a:?} → {b:?}");
+        assert!(sim::card(|c| c.violations.is_empty()), "{:?}", sim::card(|c| c.violations.clone()));
+    }
+}
+
+#[test]
+fn a_trial_whose_apply_died_ends_at_stock() {
+    for (a, b) in [(Empty, Manual), (Manual, Stable), (Stable, Manual), (Manual, Game)] {
+        let before = armed(a, b);
+        run(b).unwrap();  // killed here: no verified target was recorded
+        crate::trial::before_write().unwrap();
+        let stock = Held { core: vec![0; CORE_POINTS], mem_mhz: 0, cap: None, lock: None, power_w: before.power_w };
+        assert_eq!((held(), trial_state().as_str()), (stock, "stock"), "{a:?} → {b:?}");
+        assert!(sim::card(|c| c.violations.is_empty()), "{:?}", sim::card(|c| c.violations.clone()));
+    }
+    // Killed before its first write: nothing to take back.
+    let before = armed(Manual, Stable);
+    crate::trial::before_write().unwrap();
+    assert_eq!((held(), trial_state().as_str()), (before, "restored"));
+}
+
+#[test]
+fn a_trial_that_cannot_be_recorded_does_not_stay() {
+    armed(Empty, Manual);
+    run(Manual).unwrap();
+    // The first driver call of the read-back after the apply fails.
+    sim::card(|c| { c.calls = 0; c.fault = Some((1, Fault::Refused, false)); });
+    let result = crate::trial::finish(Some(TRIAL_ID));
+    assert!(sim::card(|c| c.hit.is_some()) && result.is_err(), "{result:?}");
+    assert_eq!((held().core, held().mem_mhz, held().cap, trial_state().as_str()), (vec![0; CORE_POINTS], 0, None, "stock"));
+}
+
+#[test]
+fn a_failed_reset_leaves_the_trial_to_its_timer() {
+    let before = armed(Stable, Manual);
+    run(Manual).unwrap();
+    crate::trial::finish(Some(TRIAL_ID)).unwrap();
+    sim::card(|c| { c.calls = 0; c.fault = Some((1, Fault::Refused, true)); });
+    assert!(run(ResetAll).is_err());
+    sim::card(|c| c.fault = None);
+    run_out();
+    crate::trial::before_write().unwrap();
+    assert_eq!((held(), trial_state().as_str()), (before, "restored"));
+    // One that succeeded ends it.
+    armed(Stable, Manual);
+    run(Manual).unwrap();
+    crate::trial::finish(Some(TRIAL_ID)).unwrap();
+    run(ResetAll).unwrap();
+    crate::trial::superseded().unwrap();
+    crate::trial::before_write().unwrap();
+    assert_eq!(trial_state(), "superseded");
+}
+
+/// A curve whose cap is not known (another tool, a refused cap write) goes to stock before a new cap may rise.
+#[test]
+fn an_unknown_cap_does_not_block_the_next_profile() {
+    sim::install(card(RTX5080));
+    run(Stable).unwrap();
+    sim::card(|c| { c.records.remove("core_cap"); });
+    let from = held();
+    run(Manual).unwrap();
+    assert_eq!(held(), after(&from, Manual));
+    assert!(sim::card(|c| c.violations.is_empty()), "{:?}", sim::card(|c| c.violations.clone()));
+}
