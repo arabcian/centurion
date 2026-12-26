@@ -635,3 +635,132 @@ görünmez. Sayfa: hız ve güç üzerinde etkisi olmayanlar ile o sayfadaki bir
 | `amd.pmf_metrics_ms` | AMD platform: örnekleme aralığı | Optimize | 1000 | 5000 → güç +1, gecikme −1; 500 → gecikme +1, güç −1 |
 | `amd.pmf_actions_ms` | AMD Smart PC: karar aralığı | Optimize | 1000 | 5000 → güç +1, gecikme −1; 500 → gecikme +1, güç −1 |
 | `snd.acp_power_gating` | AMD mikrofon: boştayken kapat | Optimize | 0 | 1 → güç +1, gecikme −1 |
+
+## Araştırılmış etkiler (155)
+
+`crates/centurion-helpers/src/effects_tuned.rs` tablosu: kalibrasyonun ölçebildiği satırlar ve yalnızca ağırlık grafiğinde görünecek olanlar. Değerler belgelerden ve yayımlanmış testlerden
+çıkarılmış **tahmindir, hiçbiri bu makinede ölçülmedi**; gerçek ölçüm varsa o geçerlidir. Kaynak yönü destekler, büyüklük (−3…+3) yorumdur. Artı her zaman daha iyidir. Bu satırlar
+kalibrasyondan çıkarılmaz. "Belge" = belge veya kaynak kod, "yayın" = yayımlanmış ölçüm. Birden çok adı olan satırlar aynı kaydı paylaşır. `cpu.min_freq` kaydı yalnız AMD içindir. Varsayılanı
+"—" olan satırda etki, makinenin açılıştaki değerine göre okunmalıdır. `sched.preempt` için `none` ve `voluntary`, `lazy` destekleyen yeni çekirdeklerde kabul edilmeyebilir.
+
+| Knob | Varsayılan | Değer → tahmini etki | Dayanak |
+|---|---|---|---|
+| `cpu.governor`, `cpu.governor_ccd0`, `cpu.governor_ccd1` | — | performance → gecikme +1, işlem hacmi +1, güç −2 | [belge](https://docs.kernel.org/admin-guide/pm/cpufreq.html) |
+| `cpu.epp`, `cpu.epp_ccd0`, `cpu.epp_ccd1` | — | performance → gecikme +1, işlem hacmi +1, güç −2; balance_power → gecikme −1, işlem hacmi −1, güç +1; power → gecikme −2, işlem hacmi −2, güç +2 | [belge](https://docs.kernel.org/admin-guide/pm/amd-pstate.html) |
+| `cpu.epp_pcore`, `cpu.epp_ecore` | — | performance → gecikme +1, işlem hacmi +1, güç −2; balance_power → gecikme −1, işlem hacmi −1, güç +1; power → gecikme −2, işlem hacmi −2, güç +2 | [belge](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) |
+| `cpu.epp_boost` | 0 | 1 → gecikme +2, güç −1 | [yayın](https://lkml.iu.edu/2607.3/07278.html) |
+| `cpu.boost`, `cpu.boost_ccd0`, `cpu.boost_ccd1` | 1 | 0 → gecikme −1, işlem hacmi −2, güç +2 | [belge](https://docs.kernel.org/admin-guide/pm/cpufreq.html) |
+| `cpu.min_freq` | lowest_nonlinear | cpuinfo_min → işlem hacmi −1 | [yayın](https://patchew.org/linux/20241017053927.25285-1-Dhananjay.Ugwekar@amd.com) |
+| `cpu.max_freq_ccd0`, `cpu.max_freq_ccd1`, `cpu.max_freq_pcore`, `cpu.max_freq_ecore` | — | 3000000 → gecikme −1, işlem hacmi −2, güç +2 | [belge](https://docs.kernel.org/admin-guide/pm/cpufreq.html) |
+| `cpu.hwp_dynamic_boost` | 0 | 1 → gecikme +1, güç −1 | [belge](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) |
+| `cpu.max_perf_pct` | 100 | 80 → gecikme −1, işlem hacmi −2, güç +2 | [belge](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) |
+| `cpu.min_perf_pct` | — | 50 → gecikme +1, güç −2 | [belge](https://docs.kernel.org/admin-guide/pm/intel_pstate.html) |
+| `cpu.epb` | 6 | 0 → gecikme +1, işlem hacmi +1, güç −2; 15 → gecikme −1, işlem hacmi −2, güç +2 | [belge](https://docs.kernel.org/admin-guide/pm/intel_epb.html) |
+| `cpu.uncore_max_khz` | — | 2000000 → gecikme −1, işlem hacmi −1, güç +1 | [belge](https://docs.kernel.org/admin-guide/pm/intel_uncore_frequency_scaling.html) |
+| `cpu.uncore_min_khz` | — | 2000000 → gecikme +1, güç −1 | [belge](https://docs.kernel.org/admin-guide/pm/intel_uncore_frequency_scaling.html) |
+| `cpu.rapl_pl1` | — | 35 → işlem hacmi −1, güç +2; 120 → işlem hacmi +1, güç −2 | [yayın](https://arxiv.org/html/2506.16046v1) |
+| `cpu.rapl_pl2` | — | 65 → işlem hacmi −1, güç +1; 160 → işlem hacmi +1, güç −1 | [yayın](https://arxiv.org/html/2506.16046v1) |
+| `cpu.tcc_offset` | — | 10 → işlem hacmi −1, güç +1 | [belge](https://docs.kernel.org/driver-api/thermal/intel_dptf.html) |
+| `cpu.cstate_max` | all | 1 → gecikme +2, güç −2; 2 → gecikme +1, güç −1 | [belge](https://docs.kernel.org/admin-guide/pm/cpuidle.html) |
+| `cpu.wake_latency_us`, `cpu.wake_latency_ccd0`, `cpu.wake_latency_ccd1` | 0 | 20 → gecikme +1, güç −2 | [belge](https://docs.kernel.org/admin-guide/pm/cpuidle.html) |
+| `cpu.schedutil_rate_limit_us` | — | 10000 → gecikme −1, işlem hacmi +1; 500 → gecikme +1, işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/pm/cpufreq.html) |
+| `cpu.smt` | on | off → işlem hacmi −2 | [yayın](https://www.tomshardware.com/pc-components/cpus/zen-4-smt-focused-testing-suggests-intel-made-a-mistake-ditching-hyper-threading-on-lunar-lake) |
+| `thp.enabled` | always | madvise → işlem hacmi −1, bellek +2; never → işlem hacmi −2, bellek +2 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.shmem_enabled` | never | advise → işlem hacmi +1; within_size → işlem hacmi +1, bellek −1; always → işlem hacmi +1, bellek −2 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.defrag` | madvise | always → gecikme −2, işlem hacmi +1; defer → gecikme +1, işlem hacmi −1; defer+madvise → işlem hacmi +1; never → gecikme +1, işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.khugepaged_defrag` | 1 | 0 → gecikme +1, işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.mthp_16k`, `thp.mthp_32k`, `thp.mthp_64k`, `thp.mthp_128k`, `thp.mthp_256k` | never | madvise → işlem hacmi +1; always → işlem hacmi +1, bellek −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.mthp_512k`, `thp.mthp_1m` | never | madvise → işlem hacmi +1; always → işlem hacmi +1, bellek −2 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.mthp_shmem_64k` | never | advise → işlem hacmi +1; within_size → işlem hacmi +1, bellek −1; always → işlem hacmi +1, bellek −2 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.khp_max_ptes_none` | 511 | 64 → işlem hacmi −1, bellek +2 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.khp_pages_to_scan` | 4096 | 16384 → işlem hacmi +1, güç −1; 1024 → işlem hacmi −1, güç +1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.khp_scan_sleep_ms` | 10000 | 60000 → işlem hacmi −1, güç +1; 1000 → işlem hacmi +1, güç −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.khp_max_ptes_swap` | 64 | 0 → işlem hacmi −1, bellek +1, depolama +1; 256 → işlem hacmi +1, bellek −1, depolama −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `thp.use_zero_page`, `thp.shrink_underused` | 1 | 0 → bellek −1 | [belge](https://docs.kernel.org/admin-guide/mm/transhuge.html) |
+| `mm.lru_gen` | 7 | 0 → işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/mm/multigen_lru.html) |
+| `mm.lru_gen_min_ttl` | 0 | 1000 → gecikme +2, kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/mm/multigen_lru.html) |
+| `mm.ksm_run` | 0 | 1 → işlem hacmi −1, güç −1, bellek +2 | [belge](https://docs.kernel.org/admin-guide/mm/ksm.html) |
+| `vm.compact_unevictable_allowed` | 1 | 0 → gecikme +1, işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.max_map_count` | 65530 | 1048576 → kararlılık +1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.compaction_proactiveness` | 20 | 0 → gecikme +1, işlem hacmi −1, güç +1; 60 → gecikme −1, işlem hacmi +1, güç −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.watermark_boost_factor` | 15000 | 0 → işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.watermark_scale_factor` | 10 | 125 → gecikme +1, bellek −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.min_free_kbytes` | — | 262144 → bellek −1, kararlılık +1; 16384 → bellek +1, kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.page_cluster` | 3 | 0 → gecikme +1, işlem hacmi −1; 5 → gecikme −1, işlem hacmi +1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.dirty_background_ratio` | 10 | 5 → gecikme +1, işlem hacmi −1; 20 → gecikme −1, işlem hacmi +1 | [belge](https://documentation.suse.com/sles/15-SP6/html/SLES-all/cha-tuning-memory.html) |
+| `vm.dirty_ratio` | 20 | 10 → gecikme +1, işlem hacmi −1; 40 → gecikme −1, işlem hacmi +1 | [belge](https://documentation.suse.com/sles/15-SP6/html/SLES-all/cha-tuning-memory.html) |
+| `vm.dirty_background_bytes` | — | 67108864 → gecikme +1, işlem hacmi −1; 1073741824 → gecikme −1, işlem hacmi +1 | [belge](https://documentation.suse.com/sles/15-SP6/html/SLES-all/cha-tuning-memory.html) |
+| `vm.dirty_bytes` | — | 268435456 → gecikme +1, işlem hacmi −1; 4294967296 → gecikme −1, işlem hacmi +1 | [belge](https://documentation.suse.com/sles/15-SP6/html/SLES-all/cha-tuning-memory.html) |
+| `vm.dirty_writeback_centisecs` | 500 | 1500 → güç +1, kararlılık −1; 100 → güç −1, kararlılık +1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.dirty_expire_centisecs` | 3000 | 6000 → gecikme −1, işlem hacmi +1, kararlılık −1; 1000 → gecikme +1, işlem hacmi −1, kararlılık +1 | [belge](https://documentation.suse.com/sles/15-SP6/html/SLES-all/cha-tuning-memory.html) |
+| `vm.vfs_cache_pressure` | 100 | 50 → gecikme +1, bellek −1; 200 → gecikme −1, işlem hacmi −1, bellek +1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `vm.defrag_mode` | 0 | 1 → işlem hacmi +1 | [belge](https://docs.kernel.org/admin-guide/sysctl/vm.html) |
+| `zswap.enabled` | 0 | 1 → gecikme +1, güç −1, depolama +1 | [belge](https://docs.kernel.org/admin-guide/mm/zswap.html) |
+| `zswap.compressor` | lzo | lz4 → gecikme +1; zstd → gecikme −1, bellek +1 | [yayın](https://lwn.net/Articles/751795/) |
+| `zswap.max_pool_percent` | 20 | 40 → bellek −1, depolama +1; 10 → bellek +1, depolama −1 | [belge](https://docs.kernel.org/admin-guide/mm/zswap.html) |
+| `zswap.shrinker_enabled` | 0 | 1 → bellek +1, depolama −1 | [belge](https://docs.kernel.org/admin-guide/mm/zswap.html) |
+| `zswap.accept_threshold` | 90 | 100 → işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/mm/zswap.html) |
+| `zram.1_mem_limit_bytes`, `zram.2_mem_limit_bytes` | 0 | 4294967296 → bellek +1, kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/blockdev/zram.html) |
+| `mm.fault_around_bytes` | 65536 | 4096 → işlem hacmi −1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/mm/memory.c) |
+| `vm.laptop_mode` | 0 | 5 → güç +1, kararlılık −1 | [belge](https://www.kernel.org/doc/html/v6.6/admin-guide/laptops/laptop-mode.html) |
+| `sched.ext_mode` | auto | gaming → gecikme +1, işlem hacmi −1; lowlatency → gecikme +1, işlem hacmi −1; powersave → gecikme −1, işlem hacmi −1, güç +1; server → gecikme −1, işlem hacmi +1 | [belge](https://wiki.cachyos.org/configuration/sched-ext/) |
+| `kernel.split_lock_mitigate` | 1 | 0 → gecikme +1, işlem hacmi +1, kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/kernel.html) |
+| `kernel.watchdog` | 1 | 0 → gecikme +1, güç +1, kararlılık −2 | [belge](https://docs.kernel.org/admin-guide/sysctl/kernel.html) |
+| `kernel.nmi_watchdog` | 1 | 0 → güç +1, kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/kernel.html) |
+| `kernel.rcu_expedited` | 0 | 1 → gecikme −1, güç −1 | [belge](https://docs.kernel.org/admin-guide/kernel-parameters.html) |
+| `kernel.rcu_normal` | 0 | 1 → gecikme +1, güç +1 | [belge](https://docs.kernel.org/admin-guide/kernel-parameters.html) |
+| `kernel.timer_migration` | 1 | 0 → güç −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/kernel.html) |
+| `kernel.sched_autogroup` | — | 1 → gecikme +1; 0 → gecikme −1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/init/Kconfig) |
+| `kernel.cfs_bandwidth_slice_us` | 5000 | 10000 → gecikme −1, işlem hacmi +1; 1000 → gecikme +1, işlem hacmi −1 | [belge](https://docs.kernel.org/scheduler/sched-bwc.html) |
+| `kernel.sched_util_clamp_min_rt_default` | 1024 | 256 → gecikme −1, güç +1 | [belge](https://docs.kernel.org/scheduler/sched-util-clamp.html) |
+| `kernel.sched_energy_aware` | 1 | 0 → güç −1 | [belge](https://docs.kernel.org/scheduler/sched-energy.html) |
+| `kernel.sched_schedstats` | 0 | 1 → işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/sysctl/kernel.html) |
+| `sched.itmt` | 1 | 0 → işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/pm/amd-pstate.html) |
+| `sched.preempt` | lazy | none → gecikme −2, işlem hacmi +1; voluntary → gecikme −1, işlem hacmi +1; full → gecikme +1, işlem hacmi −1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/Kconfig.preempt) |
+| `sched.base_slice_ns` | — | 1000000 → gecikme +1, işlem hacmi −1; 6000000 → gecikme −1, işlem hacmi +1 | [belge](https://docs.kernel.org/scheduler/sched-design-CFS.html) |
+| `sched.min_base_slice_ns` | 2000000 | 1000000 → gecikme +1, işlem hacmi −1; 4000000 → gecikme −1, işlem hacmi +1 | [belge](https://docs.kernel.org/scheduler/sched-design-CFS.html) |
+| `sched.nr_migrate` | 32 | 128 → gecikme −1, işlem hacmi +1; 8 → gecikme +1, işlem hacmi −1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/sched/core.c) |
+| `sched.llc_balance` | 1 | 0 → işlem hacmi −1 | [yayın](https://www.phoronix.com/review/cache-aware-scheduling-amd-turin/4) |
+| `sched.llc_aggr_tolerance` | 1 | 0 → işlem hacmi −1 | [belge](https://lkml.iu.edu/2512.3/05189.html) |
+| `sched.feat_run_to_parity` | 1 | 0 → gecikme +1, işlem hacmi −1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/sched/features.h) |
+| `sched.feat_preempt_short` | 1 | 0 → gecikme −1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/sched/features.h) |
+| `sched.feat_sis_util`, `sched.feat_ttwu_queue`, `sched.feat_cache_hot_buddy` | 1 | 0 → işlem hacmi −1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/kernel/sched/features.h) |
+| `sched.feat_wakeup_preemption` | 1 | 0 → gecikme −2, işlem hacmi +1 | [belge](https://docs.kernel.org/scheduler/sched-design-CFS.html) |
+| `sched.feat_util_est` | 1 | 0 → gecikme −1 | [belge](https://docs.kernel.org/scheduler/schedutil.html) |
+| `kernel.sched_bore` | 1 | 0 → gecikme −1 | [belge](https://data.gpo.zugaina.org/CachyOS-kernels/sys-kernel/cachyos-kernel/files/7.1.5/sched-dev/0001-bore.patch) |
+| `sched.rseq_slice_ext_nsec` | 5000 | 50000 → gecikme −1 | [belge](https://docs.kernel.org/userspace-api/rseq.html) |
+| `blk.scheduler` | — | bfq → gecikme +1 | [belge](https://docs.kernel.org/block/bfq-iosched.html) |
+| `blk.nvme1.scheduler`, `blk.nvme2.scheduler` | none | bfq → gecikme +1, işlem hacmi −2 | [belge](https://docs.kernel.org/block/bfq-iosched.html) |
+| `blk.wbt_lat_usec`, `blk.nvme1.wbt_lat_usec`, `blk.nvme2.wbt_lat_usec` | — | 0 → gecikme −1, işlem hacmi +1 | [belge](https://docs.kernel.org/admin-guide/abi-stable.html) |
+| `blk.rq_affinity`, `blk.nvme1.rq_affinity`, `blk.nvme2.rq_affinity` | 1 | 0 → işlem hacmi −1 | [belge](https://docs.kernel.org/admin-guide/abi-stable.html) |
+| `blk.read_ahead_kb`, `blk.nvme1.read_ahead_kb`, `blk.nvme2.read_ahead_kb` | 128 | 512 → işlem hacmi +1, bellek −1; 32 → işlem hacmi −1, bellek +1 | [belge](https://documentation.suse.com/sles/15-SP6/html/SLES-all/cha-tuning-memory.html) |
+| `net.tcp_congestion` | cubic | bbr → gecikme +1, işlem hacmi +1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/net/ipv4/Kconfig) |
+| `net.default_qdisc` | pfifo_fast | fq_codel → gecikme +2 | [belge](https://man7.org/linux/man-pages/man8/tc-fq_codel.8.html) |
+| `net.wifi_power_save` | — | 1 → gecikme −2, güç +1; 0 → gecikme +2, güç −1 | [yayın](https://www.ctrl.blog/entry/linux-wifi-dpm-latency) |
+| `net.eee` | — | 1 → gecikme −1, güç +1; 0 → gecikme +1, güç −1 | [yayın](https://cse.usf.edu/~kchriste/energy/ieeeCommLetter11_1.pdf) |
+| `rf.wlan` | 1 | 0 → güç +1 | [yayın](https://fedoraproject.org/wiki/SIGs/PowerManagement/WifiPowerConsumption) |
+| `pci.aspm` | default | performance → gecikme +1, güç −2; powersave → gecikme −1, güç +1; powersupersave → gecikme −1, güç +2 | [belge](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/power_management_guide/aspm) |
+| `pci.aspm_links` | — | l1 → gecikme −1, güç +1, kararlılık −1; l1ss → gecikme −1, güç +2, kararlılık −1 | [belge](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/power_management_guide/aspm) |
+| `pci.aspm_nvme1`, `pci.aspm_nvme2`, `pci.aspm_network` | — | off → gecikme +1, güç −1; l1 → gecikme −1, güç +1; l1ss → gecikme −1, güç +2 | [belge](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/power_management_guide/aspm) |
+| `pci.link_cap1`, `pci.link_cap2`, `pci.link_cap3`, `pci.link_cap4` | 0 | 1 → işlem hacmi −1; 2 → işlem hacmi −2 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/pci/pcie/bwctrl.c) |
+| `pm.mem_sleep` | — | deep → güç +1; s2idle → güç −1 | [belge](https://docs.kernel.org/admin-guide/pm/sleep-states.html) |
+| `pm.ec_no_wakeup` | 0 | 1 → güç +1 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/acpi/ec.c) |
+| `pm.sync_on_suspend` | 1 | 0 → kararlılık −1 | [belge](https://docs.kernel.org/admin-guide/abi-testing.html) |
+| `snd.hda_power_save` | — | 0 → gecikme +1, güç −1; 10 → gecikme −1, güç +1 | [belge](https://docs.kernel.org/sound/designs/powersave.html) |
+| `snd.hda_power_save_controller` | — | 1 → gecikme −1, güç +1; 0 → gecikme +1, güç −1 | [belge](https://docs.kernel.org/sound/designs/powersave.html) |
+| `usb.autosuspend` | 2 | -1 → gecikme +1, güç −1 | [belge](https://docs.kernel.org/driver-api/usb/power-management.html) |
+| `usb.autosuspend_ms` | 2000 | -1 → gecikme +1, güç −1 | [belge](https://docs.kernel.org/driver-api/usb/power-management.html) |
+| `gpu.amdgpu_abm` | 0 | 3 → güç +1 | [belge](https://linrunner.de/tlp/settings/graphics.html) |
+| `gpu.amdgpu_dpm` | auto | low → gecikme −1, işlem hacmi −1, güç +1; high → gecikme +1, işlem hacmi +1, güç −2 | [belge](https://linrunner.de/tlp/settings/graphics.html) |
+| `disk.apm_0`, `disk.apm_1`, `disk.apm_2`, `disk.apm_3` | — | 128 → gecikme −1, güç +1; 1 → gecikme −2, güç +2, kararlılık −1; 254 → gecikme +1, güç −1 | [belge](https://linrunner.de/tlp/settings/disks.html) |
+| `pm.ahci_runtime_timeout` | — | 5000 → gecikme −1, güç +1; 60000 → gecikme +1, güç −1 | [belge](https://docs.kernel.org/power/runtime_pm.html) |
+| `pm.ahci_disk_runtime`, `pm.ahci_port_runtime`, `pm.pci_runtime`, `pm.usb_runtime` | on | auto → gecikme −1, güç +1 | [belge](https://linrunner.de/tlp/settings/runtimepm.html) |
+| `pm.sata_alpm` | — | max_performance → gecikme +1, güç −1; medium_power → gecikme −1, güç +1; med_power_with_dipm → gecikme −1, güç +1; min_power → gecikme −1, güç +2, kararlılık −1 | [belge](https://linrunner.de/tlp/settings/disks.html) |
+| `pm.nvme_latency_us`, `pm.nvme1_latency_us`, `pm.nvme2_latency_us` | 100000 | 0 → gecikme +1, güç −2; 25000 → gecikme +1, güç −1 | [yayın](https://lkml.iu.edu/hypermail/linux/kernel/1609.2/00007.html) |
+| `npu.power_mode` | default | low → işlem hacmi −1, güç +1; high → işlem hacmi +1, güç −1; turbo → işlem hacmi +1, güç −2 | [belge](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/drivers/accel/amdxdna/aie2_pm.c) |
+| `mce.check_interval` | 300 | 10 → kararlılık +1 | [belge](https://docs.kernel.org/admin-guide/abi-testing.html) |
+
+### Etkisi bilinmeyenler (101)
+
+Yönünü destekleyen güvenilir bir kaynak bulunamadı ya da yön makineye veya iş yüküne göre değişiyor. Bunlara tahmin yazılmadı:
+`cpu.pstate_status`, `cpu.intel_pstate_status`, `cpu.dynamic_epp`, `cpu.floor_freq`, `cpu.x3d_mode`, `cpu.idle_governor`, `cpu.ccd_park`, `clock.source`, `vm.swappiness`, `vm.zone_reclaim_mode`, `vm.page_lock_unfairness`, `vm.stat_interval`, `vm.percpu_pagelist_high_fraction`, `vm.extfrag_threshold`, `mm.tlb_single_page_flush_ceiling`, `mm.swap_vma_readahead`, `f2fs.fs1.live.iostat_enable`, `f2fs.fs1.live.gc_idle`, `f2fs.fs1.live.gc_min_sleep_time`, `f2fs.fs2.live.iostat_enable`, `f2fs.fs2.live.gc_idle`, `f2fs.fs2.live.gc_min_sleep_time`, `fs.f2fs_cp_interval_s`, `fs.f2fs_wb_interval_ms`, `sched.ext`, `kernel.numa_balancing`, `sched.migration_cost_ns`, `sched.cgroup_mode`, `sched.llc_imb_pct`, `sched.llc_overload_pct`, `sched.llc_epoch_period`, `sched.llc_epoch_affinity_timeout`, `kernel.sched_burst_inherit_type`, `kernel.sched_burst_smoothness`, `kernel.sched_burst_cache_lifetime`, `kernel.sched_burst_penalty_offset`, `kernel.sched_burst_penalty_scale`, `kernel.infinity_smt_divisor`, `sched.feat_delay_dequeue`, `sched.feat_delay_zero`, `sched.feat_place_lag`, `sched.feat_place_deadline_initial`, `sched.feat_place_rel_deadline`, `sched.feat_wa_bias`, `sched.feat_wa_idle`, `sched.feat_wa_weight`, `sched.feat_hrtick`, `sched.feat_next_buddy`, `sched.feat_pick_buddy`, `net.rps_cpus`, `wq.affinity_scope`, `sched.feat_ni_random`, `kernel.sched_rr_timeslice_ms`, `sched.mc_imbalance_pct`, `sched.mc_min_interval`, `sched.mc_max_interval`, `sched.mc_busy_factor`, `sched.pkg_imbalance_pct`, `sched.pkg_min_interval`, `sched.pkg_max_interval`, `sched.pkg_busy_factor`, `wq.cpumask`, `irq.affinity`, `irq.nvme`, `irq.nvme1`, `irq.nvme2`, `irq.network`, `irq.nvidia`, `net.xps_cpus`, `net.mt76_runtime_pm`, `net.mt76_idle_timeout`, `net.mt76_deep_sleep`, `net.wol`, `blk.nomerges`, `blk.iostats`, `blk.add_random`, `blk.nr_requests`, `blk.max_sectors_kb`, `blk.nvme1.nomerges`, `blk.nvme1.iostats`, `blk.nvme1.nr_requests`, `blk.nvme1.max_sectors_kb`, `blk.nvme2.nomerges`, `blk.nvme2.iostats`, `blk.nvme2.nr_requests`, `blk.nvme2.max_sectors_kb`, `pm.freeze_filesystems`, `pm.async`, `pm.image_size`, `pm.hibernate_threads`, `pm.disk_events_poll_ms`, `pci.latency_timer`, `snd.acp_pdm_gain`, `nvme.temp_warn_c`, `nvme1.temp_warn_c`, `nvme2.temp_warn_c`, `rf.bluetooth`, `rf.wwan`, `gpu.intel_max_mhz`, `gpu.intel_min_mhz`, `gpu.intel_slpc_profile`.
