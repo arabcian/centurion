@@ -177,6 +177,46 @@ static void drummerTests(const LampLayout &layout) {
     });
 }
 
+// Aksak rhythms: the light falls on the long and the short beats, also when a person plays and leaves some out.
+static void aksakTests(const LampLayout &layout) {
+    struct Rhythm {
+        const char *name;
+        QVector<int> groups;
+        double quick;  // seconds
+    };
+    std::minstd_rand chance(5);
+    for (const Rhythm &rhythm : {Rhythm{"5/8", {2, 3}, 0.2}, Rhythm{"7/8", {2, 2, 3}, 0.17}, Rhythm{"7/8 long first", {3, 2, 2}, 0.24},
+                                 Rhythm{"9/8", {2, 2, 2, 3}, 0.15}, Rhythm{"10/8", {3, 2, 2, 3}, 0.2}})
+        for (const double loose : {0.0, 0.04}) {
+            const auto slip = [&] { return loose * (chance() % 1000 / 999.0 - 0.5); };
+            QVector<double> beats, kicks, hats;
+            double at = 0.5;
+            for (int bar = 0; at < 34; ++bar) {
+                const double quick = rhythm.quick * (1 + loose * std::sin(at / 3));
+                for (int group = 0; group < rhythm.groups.size(); ++group) {
+                    beats << at;
+                    const bool out = loose > 0 && (bar * rhythm.groups.size() + group) % 11 == 8;
+                    if (!out) (group ? hats : kicks) << at + slip();  // düm on the first, tek on the others
+                    at += rhythm.groups[group] * quick;
+                }
+            }
+            QVector<double> lights;
+            play(layout, drums(at + 3, kicks, hats), LiveMode::BassBloom, 0.09, [&](double, const QByteArray &, const AudioLevels &levels) {
+                if (levels.ear.beat.count != lights.size()) lights << levels.ear.beat.at + SoundEar::Lead;
+            });
+            int all = 0, met = 0;
+            for (const double beat : beats) {
+                if (beat < 14) continue;  // it has to hear the bar a few times first
+                ++all;
+                met += std::any_of(lights.cbegin(), lights.cend(), [&](double light) { return std::abs(light - beat) <= 0.05; });
+            }
+            if (qEnvironmentVariableIsSet("CENTURION_TEST_VERBOSE"))
+                std::cerr << "aksak " << rhythm.name << ", up to " << loose / 2 << " s off: " << met << " of " << all << " beats are lit on time\n";
+            check(met >= 0.85 * all, "the unequal beats of an aksak rhythm are lit on time");
+            check(lights.last() < at + 1, "the light stops with the aksak rhythm");
+        }
+}
+
 // How far two frames are apart, 0..1: the mean over the lamps [first, end) of the largest change of a channel.
 static double apart(const QByteArray &a, const QByteArray &b, int first, int end) {
     double sum = 0;
@@ -365,6 +405,7 @@ int main() {
     flashTests();
     earTests(board);
     drummerTests(board);
+    aksakTests(board);
     const QJsonArray map{QJsonArray{2, 300, 200}, QJsonArray{0, 100, 200},
                          QJsonArray{3, 400, 200}, QJsonArray{1, 200, 200}};
     const auto lamps = streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", 61800}});

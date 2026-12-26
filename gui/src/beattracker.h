@@ -42,7 +42,7 @@ public:
         all_[at(n_)] = float(std::min(4.0, all / (std::sqrt(spread_[0]) + 0.05)));
         main_[at(n_)] = float(std::min(4.0, main / (std::sqrt(spread_[1]) + 0.05)));
         score_[at(n_)] = float(0.13 * main_[at(n_)] + 0.87 * chain(n_));
-        if (n_ % 47 == 0) findTempo();
+        if (searched()) findTempo();
         if (!planned_ && n_ >= last_ + period_ / 2) plan();
         if (planned_ && n_ >= next_) {
             planned_ = false;
@@ -74,13 +74,26 @@ public:
         return false;
     }
 
+    /// For UnevenBeat, in steps: the time, how strong the hit at step `i` was for the beat and in all bands together,
+    /// whether the last step() looked for the tempo, and how much of the sound repeats after `lag` < longest() steps.
+    static constexpr int Kept = 640;
+    long now() const { return n_; }
+    double beatHit(long i) const { return read(main_, n_, i); }
+    double anyHit(long i) const { return read(all_, n_, i); }
+    bool searched() const { return n_ % SearchEvery == 0; }
+    double longest() const { return lags_ - 1; }
+    double repeats(double lag) const {
+        const int i = int(lag);
+        return i + 1 >= lags_ ? 0.0 : std::max(0.0, std::lerp(double(same_[i]), double(same_[i + 1]), lag - i));
+    }
+
     /// Seconds from one beat to the next.
     double period() const { return period_ * Step; }
     /// How sure the next beat is, 0..1.
     double sure() const { return sure_; }
 
 private:
-    static constexpr int N = 640, Beats = 4, Slots = 4 * Beats, Tempi = 101;
+    static constexpr int N = Kept, SearchEvery = 47, Beats = 4, Slots = 4 * Beats, Tempi = 101;
     using Ring = std::array<float, N>;
     static constexpr std::array Tempo{1.0, 0.7, 0.8, 0.6}, Beat{1.4, 0.5, 1.0, 0.12};
     static constexpr double Shortest = 0.34 / Step, Longest = 1.0 / Step;
@@ -195,8 +208,8 @@ private:
     void findTempo() {
         const int have = int(std::min<long>(n_, N - 1)), lags = std::min(int(4.2 / Step), have - 100);
         if (lags < int(1.2 / Step)) return;
+        lags_ = lags;
         std::array<float, N> hits;
-        std::array<float, N> same{};
         double mean = 0, energy = 1e-6;
         for (int i = 0; i < have; ++i) mean += all_[at(n_ - i)];
         mean /= have;
@@ -209,12 +222,8 @@ private:
         for (int lag = int(0.16 / Step); lag < lags; ++lag) {
             float sum = 0;
             for (int i = 0; i + lag < have; ++i) sum += hits[i] * hits[i + lag];
-            same[lag] = float(sum / energy * std::exp(lag * Step / 4) * 0.8);
+            same_[lag] = float(sum / energy * std::exp(lag * Step / 4) * 0.8);
         }
-        const auto repeats = [&](double lag) {
-            const int i = int(lag);
-            return i + 1 >= lags ? 0.0 : std::max(0.0, std::lerp(double(same[i]), double(same[i + 1]), lag - i));
-        };
         std::array<float, Tempi> now{};
         double most = 0;
         int best = 0;
@@ -235,7 +244,8 @@ private:
     std::array<double, Voices> before_{}, usual_{};
     std::array<double, 2> spread_{};
     std::array<double, 5> sums_{};
-    Ring all_{}, main_{}, score_{};
+    Ring all_{}, main_{}, score_{}, same_{};  // same_ by lag
+    int lags_ = 0;
     std::array<float, Tempi> tempi_ = [] { std::array<float, Tempi> t; t.fill(1); return t; }();
     double period_ = 0.5 / Step, last_ = -1000, next_ = 0;
     bool planned_ = false;

@@ -2,8 +2,9 @@
 // What the sound effects hear. Every new sample passes four filters (bass, mids, highs, treble), so a hit between two
 // frames is never missed. Each band has its own automatic gain: a hi-hat fills its layer as well as a kick drum does.
 // The bass drum sets the beat. The keyboard shows a frame about 0.2 s after the sound, so what is known to come is
-// drawn Lead seconds early: the next beats of a drum that repeats exactly, else those BeatTracker expects.
-#include "beattracker.h"
+// drawn Lead seconds early: the next beats of a drum that repeats exactly, else those BeatTracker expects,
+// or UnevenBeat in aksak rhythms.
+#include "unevenbeat.h"
 #include <QByteArrayView>
 #include <QtEndian>
 #include <algorithm>
@@ -180,7 +181,9 @@ private:
     }
 
     void track(const std::array<double, Bands> &levels) {
-        if (quiet_ < Rest) tracker_.step(levels);
+        if (quiet_ >= Rest) return;
+        tracker_.step(levels);
+        uneven_.step(tracker_);
     }
 
     static double strength(double rise) { return 0.3 + 0.8 * rise; }
@@ -210,7 +213,7 @@ private:
         drums_[0] = now_;
         tracker_.heard(BeatTracker::Kick, hops_ * HopSeconds);
         const double power = strength(rise);
-        if (age(beat) < Slack || foreseenNear(repeat_ > 0 ? Slack : Loose)) {
+        if (age(beat) < Slack || foreseenNear(repeat_ > 0 && !uneven_.sure() ? Slack : Loose)) {
             // It was drawn already, foreseen or by the click of this same hit.
             beat.power = std::max(beat.power, std::min(1.0, power));
         } else {
@@ -252,8 +255,12 @@ private:
 
     void foresee() {
         BeatTracker::Due due;
-        while (tracker_.take(Lead, due)) follow(due);
-        if (repeat_ <= 0 || quiet_ > 0.1) return;
+        // In an aksak bar its groups are the beat; the even one is taken and dropped.
+        const bool aksak = uneven_.sure();
+        while (tracker_.take(Lead, due))
+            if (!aksak) follow(due, tracker_.period());
+        while (uneven_.take(Lead, due)) follow(due, uneven_.gap());
+        if (aksak || repeat_ <= 0 || quiet_ > 0.1) return;
         double next = 1e9;
         for (const double t : drums_) {
             const double due = t + repeat_;
@@ -270,18 +277,18 @@ private:
     }
 
     // What the tracker expects, drawn as if the sound were already as far as the light will be.
-    void follow(const BeatTracker::Due &due) {
-        if (quiet_ > tracker_.period()) return;  // the music has stopped
+    void follow(const BeatTracker::Due &due, double gap) {
+        if (quiet_ > gap) return;  // the music has stopped
         const double at = now_ + due.in;
         if (due.snare && std::abs(at - expectedSnare_) > Loose && at - Lead - snare.at > Loose) {
             strike(snare, usual_ * due.power, at - Lead);
             expectedSnare_ = at;
         }
-        if (repeat_ > 0 || !(due.beat || due.kick) || std::abs(at - expected_[0]) < Loose) return;
+        if ((repeat_ > 0 && !uneven_.sure()) || !(due.beat || due.kick) || std::abs(at - expected_[0]) < Loose) return;
         std::move_backward(expected_.begin(), expected_.end() - 1, expected_.end());
         expected_[0] = at;
         strike(beat, usual_ * due.power, at - Lead);
-        gap_ = std::clamp(tracker_.period(), 0.2, 1.5);
+        gap_ = std::clamp(gap, 0.2, 1.5);
         ++foreseen;
     }
 
@@ -295,6 +302,7 @@ private:
     std::array<std::array<Memory, 2>, 2> memory_{};
     Lanes peak_{};
     BeatTracker tracker_;
+    UnevenBeat uneven_;
     std::array<double, Bands> tracked_{};
     int hops_ = 0;
     double missed_ = 0, expectedSnare_ = -1000;
